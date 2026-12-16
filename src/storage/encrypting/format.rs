@@ -13,6 +13,15 @@ pub const ENCRYPTION_MARKER_KEY: &str = crate::types::meta_keys::ENCRYPTED;
 /// key fingerprint in the object's seal.
 pub const ENCRYPTION_KEY_ID_KEY: &str = "dg-encryption-key-id";
 
+/// The user-metadata key that tells, above the wrapper, that the seal of an
+/// object opened at a `previous_locations` bucket and not at its own. Never
+/// stored: the read rule sets it, and a caller's copy is dropped.
+pub const SEAL_LOCATION_KEY: &str = "dg-seal-location";
+
+/// The value of [`SEAL_LOCATION_KEY`] for a seal that opened at a previous
+/// location.
+pub const PREVIOUS_LOCATION_VALUE: &str = "previous";
+
 /// AES-256 encryption key (32 bytes). Zeroized on drop.
 #[derive(Clone)]
 pub struct EncryptionKey(pub(crate) [u8; 32]);

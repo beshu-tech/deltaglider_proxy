@@ -324,6 +324,7 @@ fn test_wrap_backend_with_aes_mode_accepts_hex_key() {
         "enc-backend",
         inner,
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some(HEX32_KEY_A.into()),
             key_id: Some("abc".into()),
             legacy_key: None,
@@ -346,6 +347,7 @@ fn test_wrap_backend_with_aes_mode_rejects_malformed_hex() {
         "bad",
         inner,
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some("not-hex!".into()),
             key_id: None,
             legacy_key: None,
@@ -379,6 +381,7 @@ fn test_key_id_collision_detected_at_construction() {
         "a",
         DynStorageBackend::new_box(NullInner),
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some(HEX32_KEY_A.into()),
             key_id: Some("shared-id".into()),
             legacy_key: None,
@@ -392,6 +395,7 @@ fn test_key_id_collision_detected_at_construction() {
         "b",
         DynStorageBackend::new_box(NullInner),
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some(HEX32_KEY_B.into()),
             key_id: Some("shared-id".into()),
             legacy_key: None,
@@ -422,6 +426,7 @@ fn test_key_id_collision_allowed_with_same_key() {
         "primary",
         DynStorageBackend::new_box(NullInner),
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some(HEX32_KEY_A.into()),
             key_id: Some("portable".into()),
             legacy_key: None,
@@ -435,6 +440,7 @@ fn test_key_id_collision_allowed_with_same_key() {
         "replica",
         DynStorageBackend::new_box(NullInner),
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some(HEX32_KEY_A.into()),
             key_id: Some("portable".into()),
             legacy_key: None,
@@ -497,6 +503,7 @@ fn test_native_encryption_for_maps_modes_correctly() {
     assert!(matches!(native_encryption_for(&E::default()), N::None));
     assert!(matches!(
         native_encryption_for(&E::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some("hex".into()),
             key_id: None,
             legacy_key: None,
@@ -547,6 +554,7 @@ fn test_resolve_legacy_shim_absent_is_none_none() {
     let (k, kid) = resolve_legacy_shim(
         "b",
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some(HEX32_KEY_A.into()),
             key_id: None,
             legacy_key: None,
@@ -689,6 +697,7 @@ fn test_resolve_legacy_shim_rejects_bad_hex() {
     let result = resolve_legacy_shim(
         "my-backend",
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: None,
             key_id: None,
             legacy_key: Some("not-hex".into()),
@@ -845,6 +854,7 @@ async fn a_proxy_backend_without_a_key_refuses_writes_and_keeps_reads() {
         "keyless",
         DynStorageBackend::new_box(fs),
         &crate::config::BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: None,
             key_id: None,
             legacy_key: None,

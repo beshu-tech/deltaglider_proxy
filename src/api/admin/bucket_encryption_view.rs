@@ -29,6 +29,10 @@ pub struct EffectiveEncryption {
     /// The decrypt-only legacy key id of the site (bucket or backend).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_key_id: Option<String>,
+    /// The real buckets whose sealed objects the bucket also opens
+    /// (`previous_locations` of its own block).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub previous_locations: Vec<String>,
     /// SSE-KMS: the KMS key (an identifier, not a secret).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kms_key_id: Option<String>,
@@ -214,6 +218,7 @@ pub fn effective_encryption(
         has_key,
         key_id,
         legacy_key_id,
+        previous_locations: e.config.previous_locations().to_vec(),
         kms_key_id,
         key_env,
         encrypts,

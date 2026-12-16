@@ -69,7 +69,8 @@ use std::collections::HashMap;
 use crate::config::{BackendEncryptionConfig, Config};
 use crate::config_db::job_store::{JobRun, RunStatus};
 use crate::storage::encrypting::{
-    ENCRYPTION_KEY_ID_KEY, ENCRYPTION_MARKER_KEY, PRESENTED_MARKER_VALUE,
+    ENCRYPTION_KEY_ID_KEY, ENCRYPTION_MARKER_KEY, PRESENTED_MARKER_VALUE, PREVIOUS_LOCATION_VALUE,
+    SEAL_LOCATION_KEY,
 };
 
 /// The at-rest state every object in a bucket SHOULD be in, derived from
@@ -156,15 +157,24 @@ pub fn resolve_desired(config: &Config, bucket: &str) -> Result<DesiredEncryptio
 /// | absent | Plain         | no       |
 /// | absent | Proxy         | yes      |
 /// | present| Plain         | yes (decrypt) |
-/// | present| Proxy(k)      | iff stamped key-id ≠ k (or absent) |
+/// | present| Proxy(k)      | iff stamped key-id ≠ k (or absent), or the seal opened at a previous location |
 pub fn needs_rewrite(user_metadata: &HashMap<String, String>, desired: &DesiredEncryption) -> bool {
     match desired {
         DesiredEncryption::Plain => matches!(
             user_metadata.get(ENCRYPTION_MARKER_KEY).map(String::as_str),
             Some(PRESENTED_MARKER_VALUE)
         ),
-        DesiredEncryption::Proxy { key_id } => !stamped_with_key_id(user_metadata, key_id),
+        DesiredEncryption::Proxy { key_id } => {
+            !stamped_with_key_id(user_metadata, key_id)
+                || opened_at_previous_location(user_metadata)
+        }
     }
+}
+
+/// Did the seal of this object open at a `previous_locations` bucket? Then
+/// a rewrite seals it for the current location.
+pub fn opened_at_previous_location(user_metadata: &HashMap<String, String>) -> bool {
+    user_metadata.get(SEAL_LOCATION_KEY).map(String::as_str) == Some(PREVIOUS_LOCATION_VALUE)
 }
 
 /// Is this object encrypted under the key `key_id`? Its presented
@@ -358,6 +368,24 @@ mod tests {
     }
 
     #[test]
+    fn a_previous_location_marker_needs_a_rewrite_for_proxy_only() {
+        let proxy = DesiredEncryption::Proxy {
+            key_id: "kid-1".into(),
+        };
+        let at_old = meta(&[
+            ("dg-encrypted", "v2"),
+            ("dg-encryption-key-id", "kid-1"),
+            ("dg-seal-location", "previous"),
+        ]);
+        assert!(needs_rewrite(&at_old, &proxy), "same key, old location");
+        assert!(opened_at_previous_location(&at_old));
+        let at_home = meta(&[("dg-encrypted", "v2"), ("dg-encryption-key-id", "kid-1")]);
+        assert!(!needs_rewrite(&at_home, &proxy));
+        let other = meta(&[("dg-seal-location", "elsewhere")]);
+        assert!(!opened_at_previous_location(&other));
+    }
+
+    #[test]
     fn stamped_with_key_id_truth_table() {
         let old = meta(&[("dg-encrypted", "v2"), ("dg-encryption-key-id", "kid-old")]);
         assert!(stamped_with_key_id(&old, "kid-old"));
@@ -463,6 +491,7 @@ mod tests {
 
         // Singleton proxy with explicit key_id.
         *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some("00".repeat(32)),
             key_id: Some("explicit-id".into()),
             legacy_key: None,
@@ -477,6 +506,7 @@ mod tests {
 
         // A derived key id is `fp-` and the key's fingerprint.
         *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some("00".repeat(32)),
             key_id: None,
             legacy_key: None,
@@ -493,6 +523,7 @@ mod tests {
 
         // Proxy without key = reject.
         *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: None,
             key_id: None,
             legacy_key: None,

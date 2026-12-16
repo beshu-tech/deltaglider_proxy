@@ -48,6 +48,9 @@ pub struct MaintenanceJobView {
     /// Re-encrypt: of `objects_skipped`, the objects that a client wrote
     /// after the job read them; each keeps the client's version.
     pub objects_skipped_changed: i64,
+    /// Re-encrypt: the objects sealed for the current location after their
+    /// seal opened at a previous one.
+    pub objects_relocated: i64,
     /// Move: the sources deleted. Copy or move: the items already at their
     /// destination (their source is not deleted).
     pub objects_deleted: i64,
@@ -102,6 +105,7 @@ impl From<JobRun> for MaintenanceJobView {
             objects_skipped: j.counters.skipped,
             objects_failed: j.counters.failed,
             objects_skipped_changed: j.counters.changed,
+            objects_relocated: j.counters.relocated,
             objects_deleted: j.counters.deleted,
             objects_in_place: j.counters.in_place,
             bytes_done: j.counters.bytes,

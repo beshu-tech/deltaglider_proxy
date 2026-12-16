@@ -1520,6 +1520,9 @@ impl ObjectVisitor for Reencrypt<'_> {
             self.adoptions.add();
             return Visit::Adopted { bytes };
         }
+        if super::opened_at_previous_location(&targets[0].1.user_metadata) {
+            return Visit::Relocated { bytes };
+        }
         Visit::Done { bytes }
     }
 }
@@ -1541,6 +1544,11 @@ pub(crate) enum Visit {
     /// conversion's cutoff): counted as done, and listed in the failure
     /// ring as information.
     Adopted {
+        bytes: i64,
+    },
+    /// Rewritten: its seal opened at a previous location, and it is sealed
+    /// for the current one now. Counted as done and as `relocated`.
+    Relocated {
         bytes: i64,
     },
     Skipped,
@@ -1865,6 +1873,22 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
                 self.c.done += 1;
                 self.c.bytes += bytes;
                 record_adoption(self.db, self.job, key, "converted").await?;
+            }
+            Visit::Relocated { bytes } => {
+                self.c.done += 1;
+                self.c.bytes += bytes;
+                if let Err(e) = self
+                    .db
+                    .lock()
+                    .await
+                    .jobs()
+                    .oneoff_count_relocated(self.job.id)
+                {
+                    warn!(
+                        "maintenance: relocated count failed for job #{}: {e}",
+                        self.job.id
+                    );
+                }
             }
             Visit::Skipped => self.c.skipped += 1,
             Visit::Changed => {

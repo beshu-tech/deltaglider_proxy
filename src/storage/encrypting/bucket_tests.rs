@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::storage::filesystem::FilesystemBackend;
+use crate::storage::RewriteBasis;
 use crate::storage::{ObjectAt, ObjectVariant};
 use std::collections::HashMap;
 
@@ -557,4 +558,138 @@ fn a_bucket_may_hold_sealed_objects_only_with_a_configured_key() {
     assert!(!others.bucket_may_hold_sealed("beshu"));
     assert!(!others.bucket_may_hold_sealed("plain"));
     assert!(others.bucket_may_hold_sealed("keyed"));
+}
+
+/// `releases` holds the history; `restored` is the new name of the bucket
+/// and lists `releases` as a previous location. Both use the backend key.
+fn restore_config(previous: &[&str]) -> EncryptionConfig {
+    EncryptionConfig {
+        key: Some(key(0xaa)),
+        key_id: Some("local-a".into()),
+        buckets: HashMap::from([(
+            "db-archive".to_string(),
+            BucketKeys {
+                key: Some(key(0xaa)),
+                key_id: Some("local-a".into()),
+                previous_locations: previous.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            },
+        )]),
+        ..Default::default()
+    }
+}
+
+impl Rig {
+    /// Copy the stored object of `from` to `to` on the raw backend: the
+    /// restore of a bucket's files under another name.
+    async fn copy_raw(&self, from: &str, to: &str, name: &str) {
+        let inner = &self.wrapper.inner;
+        let raw = inner
+            .get_passthrough_metadata(from, "", name)
+            .await
+            .unwrap();
+        let body = inner.get_passthrough(from, "", name).await.unwrap();
+        inner
+            .put_passthrough(to, "", name, bytes::Bytes::from(body), &raw)
+            .await
+            .unwrap();
+    }
+
+    async fn shown(&self, bucket: &str, name: &str) -> FileMetadata {
+        self.wrapper
+            .get_passthrough_metadata(bucket, "", name)
+            .await
+            .unwrap()
+    }
+}
+
+fn at_previous(m: &FileMetadata) -> bool {
+    m.user_metadata.get(SEAL_LOCATION_KEY).map(String::as_str) == Some(PREVIOUS_LOCATION_VALUE)
+}
+
+#[tokio::test]
+async fn a_restored_bucket_reads_only_through_its_previous_locations() {
+    let r = rig(restore_config(&[])).await;
+    r.put("releases", "x", b"history").await.unwrap();
+    r.copy_raw("releases", "db-archive", "x").await;
+    // Without the entry the copy is refused, in every read.
+    assert!(r
+        .wrapper
+        .get_passthrough("db-archive", "", "x")
+        .await
+        .is_err());
+    assert!(r
+        .wrapper
+        .get_passthrough_metadata("db-archive", "", "x")
+        .await
+        .is_err());
+    r.cfg.store(Arc::new(restore_config(&["releases"])));
+    assert_eq!(r.get("db-archive", "x").await, b"history");
+    assert!(at_previous(&r.shown("db-archive", "x").await));
+    // The original is read at its own location: no marker.
+    assert!(!at_previous(&r.shown("releases", "x").await));
+    // Another entry does not open it.
+    r.cfg.store(Arc::new(restore_config(&["other-old"])));
+    assert!(r
+        .wrapper
+        .get_passthrough("db-archive", "", "x")
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn writes_seal_for_the_current_location_only() {
+    let r = rig(restore_config(&["releases"])).await;
+    r.put("db-archive", "new", b"written here").await.unwrap();
+    assert!(!at_previous(&r.shown("db-archive", "new").await));
+    // The entry is removed: the object still reads, and the copy of a
+    // new object into `releases` does not (it was never sealed for it).
+    r.cfg.store(Arc::new(restore_config(&[])));
+    assert_eq!(r.get("db-archive", "new").await, b"written here");
+    r.copy_raw("db-archive", "releases", "new").await;
+    assert!(r
+        .wrapper
+        .get_passthrough("releases", "", "new")
+        .await
+        .is_err());
+}
+
+/// A metadata rewrite seals for the current location: the object leaves
+/// the old one and reads with no entry.
+#[tokio::test]
+async fn a_reseal_moves_the_object_to_the_current_location() {
+    let r = rig(restore_config(&["releases"])).await;
+    r.put("releases", "x", b"history").await.unwrap();
+    r.copy_raw("releases", "db-archive", "x").await;
+    let shown = r.shown("db-archive", "x").await;
+    assert!(at_previous(&shown));
+    r.wrapper
+        .put_passthrough_metadata("db-archive", "", "x", &shown, &RewriteBasis::none())
+        .await
+        .unwrap();
+    assert!(!at_previous(&r.shown("db-archive", "x").await));
+    r.cfg.store(Arc::new(restore_config(&[])));
+    assert_eq!(r.get("db-archive", "x").await, b"history");
+}
+
+/// A caller's copy of the location marker is dropped on a write, and it
+/// is not part of the digest of the clear metadata.
+#[tokio::test]
+async fn a_caller_cannot_plant_the_location_marker() {
+    let r = rig(restore_config(&[])).await;
+    let mut m = meta("x", 1);
+    m.user_metadata
+        .insert(SEAL_LOCATION_KEY.into(), PREVIOUS_LOCATION_VALUE.into());
+    r.wrapper
+        .put_passthrough("db-archive", "", "x", bytes::Bytes::from_static(b"p"), &m)
+        .await
+        .unwrap();
+    let raw = r
+        .wrapper
+        .inner
+        .get_passthrough_metadata("db-archive", "", "x")
+        .await
+        .unwrap();
+    assert!(!raw.user_metadata.contains_key(SEAL_LOCATION_KEY));
+    assert!(!at_previous(&r.shown("db-archive", "x").await));
 }

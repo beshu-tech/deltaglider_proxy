@@ -421,6 +421,10 @@ pub enum BackendEncryptionConfig {
         legacy_key: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         legacy_key_id: Option<String>,
+        /// Real bucket names whose sealed objects this bucket also opens
+        /// (a restore under another name). A bucket block only; reads only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        previous_locations: Vec<String>,
     },
 
     /// S3 native SSE-KMS. Proxy does not wrap; AWS encrypts on write.
@@ -635,6 +639,15 @@ impl BackendEncryptionConfig {
             | Self::Aes256GcmProxy { legacy_key_id, .. }
             | Self::SseKms { legacy_key_id, .. }
             | Self::SseS3 { legacy_key_id, .. } => legacy_key_id.as_deref(),
+        }
+    }
+    /// The real bucket names that this block also reads (proxy mode only).
+    pub fn previous_locations(&self) -> &[String] {
+        match self {
+            Self::Aes256GcmProxy {
+                previous_locations, ..
+            } => previous_locations,
+            Self::None { .. } | Self::SseKms { .. } | Self::SseS3 { .. } => &[],
         }
     }
     /// Mutable accessor for the `legacy_key` slot — used by

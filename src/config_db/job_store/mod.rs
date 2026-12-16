@@ -124,6 +124,9 @@ pub struct RunCounters {
     /// Re-encrypt, delete: objects a client changed after the job (or the
     /// browser) read them.
     pub changed: i64,
+    /// Re-encrypt: objects whose seal opened at a previous location and
+    /// that the job sealed for the current one.
+    pub relocated: i64,
     /// Move: items whose destination is their own source.
     pub in_place: i64,
     /// Scan: the stored bytes of the scanned objects (`bytes` = their

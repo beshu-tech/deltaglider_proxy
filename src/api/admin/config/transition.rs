@@ -1291,6 +1291,7 @@ mod keyless_proxy_gate_tests {
 
     fn proxy(key: Option<&str>) -> BackendEncryptionConfig {
         BackendEncryptionConfig::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: key.map(str::to_string),
             key_id: None,
             legacy_key: None,

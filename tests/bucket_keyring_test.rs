@@ -402,6 +402,230 @@ async fn an_override_on_a_bucket_with_history_minio() {
     override_added_on_history(env, &bucket, patch).await;
 }
 
+// ── Scenario: a restored bucket under another name (previous_locations) ──
+
+impl Env {
+    /// Run a re-encrypt job on `bucket` and return its run row.
+    async fn reencrypt_run(&self, bucket: &str) -> serde_json::Value {
+        let endpoint = self.server.endpoint();
+        let resp = self
+            .admin
+            .post(format!("{endpoint}/_/api/admin/jobs"))
+            .json(&json!({ "kind": "reencrypt", "params": { "buckets": [bucket] } }))
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.status().is_success(), "reencrypt: {}", resp.status());
+        let started: serde_json::Value = resp.json().await.unwrap();
+        let id = format!(
+            "maintenance:{}",
+            started["started"][0]["job_id"]
+                .as_i64()
+                .unwrap_or_else(|| panic!("{started}"))
+        );
+        wait_job_done(&self.admin, &endpoint, bucket).await;
+        let runs: serde_json::Value = self
+            .admin
+            .get(format!("{endpoint}/_/api/admin/jobs/{id}/runs"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        runs["runs"][0].clone()
+    }
+
+    /// Wait until the newest run of job `id` is settled.
+    async fn wait_run_settled(&self, id: &str) {
+        let endpoint = self.server.endpoint();
+        for _ in 0..600 {
+            let runs: serde_json::Value = self
+                .admin
+                .get(format!("{endpoint}/_/api/admin/jobs/{id}/runs"))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let status = runs["runs"][0]["status"].as_str().unwrap_or("");
+            if matches!(status, "completed" | "failed") {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("run of {id} did not settle within 60s");
+    }
+
+    /// Does GET of `bucket/key` answer an error?
+    async fn get_fails(&self, bucket: &str, key: &str) -> bool {
+        self.server
+            .s3_client()
+            .await
+            .get_object()
+            .bucket(bucket)
+            .key(key)
+            .send()
+            .await
+            .is_err()
+    }
+
+    /// Move the files of bucket `old` to bucket `new` on the raw backend
+    /// (what a restore under another name does).
+    async fn move_bucket_files(&self, old: &str, new: &str) {
+        match &self.store {
+            Store::Fs(root) => std::fs::rename(root.join(old), root.join(new)).unwrap(),
+            Store::Minio => {
+                let s3 = common::minio_client().await;
+                s3.create_bucket().bucket(new).send().await.unwrap();
+                let listed = s3.list_objects_v2().bucket(old).send().await.unwrap();
+                for o in listed.contents() {
+                    let key = o.key().unwrap();
+                    s3.copy_object()
+                        .copy_source(format!("{old}/{key}"))
+                        .bucket(new)
+                        .key(key)
+                        .send()
+                        .await
+                        .unwrap_or_else(|e| panic!("raw copy {key}: {e:?}"));
+                    s3.delete_object()
+                        .bucket(old)
+                        .key(key)
+                        .send()
+                        .await
+                        .unwrap();
+                }
+                s3.delete_bucket().bucket(old).send().await.unwrap();
+            }
+        }
+    }
+}
+
+/// The files of `old` are restored as bucket `new` (the config names `new`
+/// only). The seals bind the old bucket name, so every read is refused;
+/// `previous_locations` opens them; the re-encrypt job seals them for
+/// `new`; the entry is removed and everything still reads.
+async fn restore_under_another_name(env: Env, old: &str, new: &str) {
+    let v1 = generate_binary(120_000, 11);
+    let v2 = mutate_binary(&v1, 0.05);
+    common::expect_server_errors("an entry-less restore answers 500 on every read");
+    env.put(old, "photo.jpg", b"old passthrough body").await;
+    env.put(old, "app.zip", &v1).await;
+    env.put(old, "app2.zip", &v2).await;
+    env.move_bucket_files(old, new).await;
+    let mut patch = json!({ "buckets": {} });
+    patch["buckets"][old] = serde_json::Value::Null;
+    patch["buckets"][new] = json!({
+        "backend": "local-disk",
+        "encryption": override_json(KB, "releases-b"),
+    });
+    // The old bucket leaves the config: its removal is a confirmed downgrade.
+    let (code, v) = env
+        .storage_patch_with(patch, &[("X-DGP-Confirm-Encryption-Downgrade", old)])
+        .await;
+    assert!(code == 200 && v["ok"] == true, "restore apply: {code} {v}");
+    // The apply starts the conversion job (job 1) on its own; it ends before the entry exists.
+    env.wait_run_settled("maintenance:1").await;
+    for key in ["photo.jpg", "app.zip", "app2.zip"] {
+        assert!(
+            env.get_fails(new, key).await,
+            "{key} is refused without the entry"
+        );
+    }
+
+    let mut patch = json!({ "buckets": {} });
+    patch["buckets"][new] = json!({
+        "encryption": { "previous_locations": [old] },
+    });
+    env.storage_patch_ok(patch).await;
+    let s3 = env.server.s3_client().await;
+    assert_eq!(env.get(new, "photo.jpg").await, b"old passthrough body");
+    assert_eq!(env.get(new, "app.zip").await, v1);
+    assert_eq!(env.get(new, "app2.zip").await, v2);
+    let head = s3
+        .head_object()
+        .bucket(new)
+        .key("app2.zip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head.content_length(), Some(v2.len() as i64));
+    let ranged = s3
+        .get_object()
+        .bucket(new)
+        .key("app2.zip")
+        .range("bytes=10-19")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ranged.body.collect().await.unwrap().to_vec(), v2[10..20]);
+    let listed = s3.list_objects_v2().bucket(new).send().await.unwrap();
+    let sizes: std::collections::BTreeMap<_, _> = listed
+        .contents()
+        .iter()
+        .map(|o| (o.key().unwrap().to_string(), o.size().unwrap()))
+        .collect();
+    assert_eq!(sizes.len(), 3, "{sizes:?}");
+
+    let run = env.reencrypt_run(new).await;
+    assert_eq!(run["errors"], 0, "{run}");
+    assert!(
+        run["objects_relocated"].as_i64().unwrap() >= 3,
+        "photo.jpg, the delta and the reference are relocated: {run}"
+    );
+    let mut patch = json!({ "buckets": {} });
+    patch["buckets"][new] = json!({ "encryption": { "previous_locations": null } });
+    env.storage_patch_ok(patch).await;
+    assert_eq!(env.get(new, "photo.jpg").await, b"old passthrough body");
+    assert_eq!(env.get(new, "app.zip").await, v1);
+    assert_eq!(env.get(new, "app2.zip").await, v2);
+    let listed = s3.list_objects_v2().bucket(new).send().await.unwrap();
+    let sizes: std::collections::BTreeMap<_, _> = listed
+        .contents()
+        .iter()
+        .map(|o| (o.key().unwrap().to_string(), o.size().unwrap()))
+        .collect();
+    assert_eq!(sizes["photo.jpg"], 20);
+    assert_eq!(sizes["app2.zip"], v2.len() as i64);
+    // A second job has nothing left to relocate.
+    let again = env.reencrypt_run(new).await;
+    assert_eq!(again["objects_relocated"], 0, "{again}");
+}
+
+#[tokio::test]
+async fn a_restored_bucket_reads_through_previous_locations() {
+    let env = spawn(
+        Shape::NamedFs,
+        None,
+        &format!(
+            "    releases: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b }} }}\n"
+        ),
+        "",
+        "releases",
+    )
+    .await;
+    restore_under_another_name(env, "releases", "restored").await;
+}
+
+#[tokio::test]
+async fn a_restored_bucket_reads_through_previous_locations_minio() {
+    skip_unless_minio!();
+    let old = common::unique_bucket("be-old");
+    let new = common::unique_bucket("be-new");
+    let env = spawn(
+        Shape::NamedMinio,
+        None,
+        &format!(
+            "    {old}: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b }} }}\n"
+        ),
+        "",
+        &old,
+    )
+    .await;
+    restore_under_another_name(env, &old, &new).await;
+}
+
 // ── Scenario: rotation A → B ────────────────────────────────────────────
 
 /// A new key on the override: the admin API keeps the old one as the

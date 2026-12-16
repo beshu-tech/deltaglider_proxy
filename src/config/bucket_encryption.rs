@@ -51,6 +51,9 @@ impl EncryptionSite {
 /// [`Config::bucket_encryption_errors`].
 pub const BUCKET_ENCRYPTION_MODES: &[&str] = &["none", "aes256-gcm-proxy", "sse-kms", "sse-s3"];
 
+/// The most `previous_locations` that one bucket lists.
+pub const MAX_PREVIOUS_LOCATIONS: usize = 4;
+
 /// The native S3 modes: a filesystem backend refuses them on a bucket.
 const NATIVE_MODES: &[&str] = &["sse-kms", "sse-s3"];
 
@@ -262,6 +265,90 @@ impl Config {
         }
         errors.extend(self.alias_encryption_disagreements());
         errors.extend(self.bucket_key_id_collisions());
+        errors
+    }
+
+    /// The fatal rules of `previous_locations`: only on a bucket's own
+    /// block, bucket names only, never a live bucket of this config.
+    pub(super) fn previous_location_errors(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        for named in &self.backends {
+            if !named.encryption.previous_locations().is_empty() {
+                errors.push(format!(
+                    "backend '{}': encryption.previous_locations belongs to a bucket's own \
+                     encryption block, not to a backend: on a backend it would let every \
+                     bucket on it open the objects of the listed buckets",
+                    named.name
+                ));
+            }
+        }
+        // Every name that a live bucket of this config answers to.
+        let live: std::collections::BTreeSet<String> = self
+            .buckets
+            .keys()
+            .flat_map(|n| {
+                self.bucket_storage(n)
+                    .map(|(_, real)| real)
+                    .into_iter()
+                    .chain(std::iter::once(n.clone()))
+            })
+            .collect();
+        let mut listed_by: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+        for (bucket, policy) in &self.buckets {
+            let Some(enc) = &policy.encryption else {
+                continue;
+            };
+            let list = enc.previous_locations();
+            if list.is_empty() {
+                continue;
+            }
+            let at = format!("bucket '{bucket}'");
+            let own = self.bucket_storage(bucket).map(|(_, real)| real);
+            if list.len() > MAX_PREVIOUS_LOCATIONS {
+                errors.push(format!(
+                    "{at}: encryption.previous_locations holds {} names, at most \
+                     {MAX_PREVIOUS_LOCATIONS} are allowed",
+                    list.len()
+                ));
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for name in list {
+                if let Err(e) = crate::security::validate_bucket_name(name) {
+                    errors.push(format!(
+                        "{at}: encryption.previous_locations entry '{name}' is not a bucket \
+                         name ({e}). It lists a bucket name only, no prefix"
+                    ));
+                    continue;
+                }
+                if !seen.insert(name.as_str()) {
+                    errors.push(format!(
+                        "{at}: encryption.previous_locations lists '{name}' twice"
+                    ));
+                }
+                if own.as_deref() == Some(name.as_str()) {
+                    errors.push(format!(
+                        "{at}: encryption.previous_locations lists the bucket's own storage \
+                         bucket '{name}'"
+                    ));
+                } else if live.contains(name.as_str()) {
+                    errors.push(format!(
+                        "{at}: encryption.previous_locations entry '{name}' is a bucket of \
+                         this config. A live bucket in the list lets a writer with access to \
+                         the backend copy its objects here. List only a bucket name that no \
+                         bucket of this config uses"
+                    ));
+                }
+                listed_by.entry(name).or_default().push(bucket);
+            }
+        }
+        for (name, buckets) in listed_by {
+            if buckets.len() > 1 {
+                errors.push(format!(
+                    "buckets {buckets:?} all list '{name}' in encryption.previous_locations. \
+                     One old bucket name can be restored into one bucket only"
+                ));
+            }
+        }
         errors
     }
 

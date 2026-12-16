@@ -592,6 +592,7 @@ pub(super) fn resolve_bucket_keys(
         // override that is not native gets no SSE headers on a backend
         // whose own mode is native.
         keys.native = native_encryption_for(o.config);
+        keys.previous_locations = o.config.previous_locations().to_vec();
         if let Some(slot) = site.legacy {
             let crate::config::SiteKey {
                 key, key_id: kid, ..

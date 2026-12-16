@@ -115,6 +115,10 @@ storage:
   #       key_id: releases-2026
   #   legacy_key: "..."
   #   legacy_key_id: releases-2025
+  # A bucket's own `encryption` block (not a backend's) can also list
+  # `previous_locations: [old-bucket-name]`: the old names of a bucket whose
+  # files were restored under a new name. Remove the entry after the
+  # re-encrypt job.
   #
   # Named backends (instead of `s3:` / `filesystem:`): each bucket routes
   # to one with `buckets.<name>.backend`; the rest go to default_backend.

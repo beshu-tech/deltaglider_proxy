@@ -179,7 +179,8 @@ pub(super) async fn heal_one<B: StorageBackend>(
         return Ok(None);
     };
     let at = seal::location(bucket, prefix, object);
-    let Ok((facts, entry)) = seal::open(&raw, &sealed, &at, cfg.ring()) else {
+    let Ok((facts, entry, _)) = seal::open(&raw, &sealed, &at, cfg.ring(), cfg.previous_of(bucket))
+    else {
         return Ok(None);
     };
     if v2::plaintext_len_of(miss.stored_size) != Some(seal::body_len(&facts)) {

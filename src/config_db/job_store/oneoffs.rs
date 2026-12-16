@@ -657,6 +657,12 @@ impl JobStore<'_> {
         bump_counter(self.conn(), id, "changed")
     }
 
+    /// Count one object that a re-encrypt job sealed for the current
+    /// location after its seal opened at a previous one.
+    pub fn oneoff_count_relocated(&self, id: i64) -> Result<(), ConfigDbError> {
+        bump_counter(self.conn(), id, "relocated")
+    }
+
     /// Replace the params JSON of a one-off.
     pub fn oneoff_set_params(&self, id: i64, params: Option<&str>) -> Result<(), ConfigDbError> {
         self.conn().execute(

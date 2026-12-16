@@ -1218,6 +1218,7 @@ access:
         use crate::config::BackendEncryptionConfig as E;
         let real_key = "a".repeat(64);
         let current = with_default_encryption(E::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some(real_key.clone()),
             key_id: Some("k1".into()),
             legacy_key: None,
@@ -1225,6 +1226,7 @@ access:
         });
         // Incoming: same mode, key redacted to None; YAML has no `key:` field.
         let mut incoming = with_default_encryption(E::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: None,
             key_id: Some("k1".into()),
             legacy_key: None,
@@ -1249,12 +1251,14 @@ access:
     fn doc_apply_explicit_null_key_is_not_preserved() {
         use crate::config::BackendEncryptionConfig as E;
         let current = with_default_encryption(E::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: Some("b".repeat(64)),
             key_id: None,
             legacy_key: None,
             legacy_key_id: None,
         });
         let mut incoming = with_default_encryption(E::Aes256GcmProxy {
+            previous_locations: Vec::new(),
             key: None,
             key_id: None,
             legacy_key: None,

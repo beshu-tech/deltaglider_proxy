@@ -23,7 +23,9 @@
 //! `dg-encrypted: v2` and `dg-encryption-key-id: <id of the key>`.
 
 use super::v2::{self, Location, ObjectMeta, Sealed, SealedFacts, SiteKey};
-use super::{ENCRYPTION_KEY_ID_KEY, ENCRYPTION_MARKER_KEY};
+use super::{
+    ENCRYPTION_KEY_ID_KEY, ENCRYPTION_MARKER_KEY, PREVIOUS_LOCATION_VALUE, SEAL_LOCATION_KEY,
+};
 use crate::storage::traits::{StorageError, StoredObject};
 use crate::types::{FileMetadata, StorageInfo};
 use std::collections::HashMap;
@@ -41,8 +43,12 @@ pub const DISK_MARKER: &str = "aes-256-gcm-chunked-v1";
 
 /// Every user-metadata key that the wrapper owns. A write stores only its
 /// own decision; a caller's copy of any of them is dropped.
-pub const ENCRYPTION_MARKER_KEYS: [&str; 3] =
-    [ENCRYPTION_MARKER_KEY, ENCRYPTION_KEY_ID_KEY, SEALED_KEY];
+pub const ENCRYPTION_MARKER_KEYS: [&str; 4] = [
+    ENCRYPTION_MARKER_KEY,
+    ENCRYPTION_KEY_ID_KEY,
+    SEALED_KEY,
+    SEAL_LOCATION_KEY,
+];
 
 fn enc_err(msg: impl Into<String>) -> StorageError {
     StorageError::Encryption(msg.into())
@@ -358,14 +364,26 @@ pub fn is_plaintext_refusal(e: &StorageError) -> bool {
     matches!(e, StorageError::Encryption(msg) if msg.contains(PLAINTEXT_REFUSAL))
 }
 
-/// Open the seal of `raw` at `at` with a key of `ring`: the facts, and the
-/// ring entry of the key.
+/// Where a seal opened: at the object's own location or at a bucket of
+/// `previous_locations`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenedAt {
+    Current,
+    Previous,
+}
+
+/// Open the seal of `raw` at `at` with a key of `ring`: the facts, the
+/// ring entry of the key and where the seal opened. A seal that does not
+/// open at `at` is tried at each bucket of `previous` with the same
+/// prefix and object: a seal binds its prefix and name, so only the bucket
+/// of the location can differ.
 pub fn open<'r>(
     raw: &FileMetadata,
     sealed: &Sealed,
     at: &Location<'_>,
     ring: &'r Keyring,
-) -> Result<(SealedFacts, &'r RingEntry), StorageError> {
+    previous: &[String],
+) -> Result<(SealedFacts, &'r RingEntry, OpenedAt), StorageError> {
     let entry = ring
         .get(&sealed.fp)
         .ok_or_else(|| StorageError::KeyNotHeld {
@@ -379,7 +397,26 @@ pub fn open<'r>(
                 super::sentinel::label(&sealed.fp)
             ),
         })?;
-    let facts = entry.site.object(sealed.salt).open(at, sealed)?;
+    let keys = entry.site.object(sealed.salt);
+    let (facts, opened) = match keys.open(at, sealed) {
+        Ok(facts) => (facts, OpenedAt::Current),
+        Err(e) if previous.is_empty() => return Err(e),
+        Err(e) => match previous.iter().find_map(|bucket| {
+            let old = Location { bucket, ..*at };
+            keys.open(&old, sealed).ok()
+        }) {
+            Some(facts) => (facts, OpenedAt::Previous),
+            None => {
+                return Err(match e {
+                    StorageError::Encryption(m) => enc_err(format!(
+                        "{m} (also tried the previous locations of this bucket: {})",
+                        previous.join(", ")
+                    )),
+                    other => other,
+                })
+            }
+        },
+    };
     if facts.headers != client_headers(raw) {
         return Err(enc_err(format!(
             "the clear metadata of an object in bucket '{}' was changed on the backend \
@@ -387,12 +424,17 @@ pub fn open<'r>(
             at.bucket
         )));
     }
-    Ok((facts, entry))
+    Ok((facts, entry, opened))
 }
 
 /// The logical metadata of a sealed object, as callers above the wrapper
 /// see it.
-pub fn present(raw: &FileMetadata, facts: &SealedFacts, key_id: &str) -> FileMetadata {
+pub fn present(
+    raw: &FileMetadata,
+    facts: &SealedFacts,
+    key_id: &str,
+    opened: OpenedAt,
+) -> FileMetadata {
     let mut m = raw.clone();
     m.file_size = facts.file_size;
     m.md5 = facts.md5.map(hex::encode).unwrap_or_default();
@@ -421,6 +463,12 @@ pub fn present(raw: &FileMetadata, facts: &SealedFacts, key_id: &str) -> FileMet
     );
     m.user_metadata
         .insert(ENCRYPTION_KEY_ID_KEY.to_string(), key_id.to_string());
+    if opened == OpenedAt::Previous {
+        m.user_metadata.insert(
+            SEAL_LOCATION_KEY.to_string(),
+            PREVIOUS_LOCATION_VALUE.to_string(),
+        );
+    }
     m
 }
 
@@ -468,8 +516,9 @@ mod tests {
         let (_, keys) = site.fresh_object();
         let stored = seal(meta, &at(object), &keys).unwrap();
         let sealed = sealed_of(&stored).unwrap().unwrap();
-        let (facts, entry) = open(&stored, &sealed, &at(object), &ring).unwrap();
-        (stored.clone(), present(&stored, &facts, &entry.id))
+        let (facts, entry, opened) = open(&stored, &sealed, &at(object), &ring, &[]).unwrap();
+        assert_eq!(opened, OpenedAt::Current);
+        (stored.clone(), present(&stored, &facts, &entry.id, opened))
     }
 
     #[test]
@@ -546,9 +595,9 @@ mod tests {
         ] {
             let mut edited = stored.clone();
             edit(&mut edited);
-            assert!(open(&edited, &sealed, &here, &ring).is_err());
+            assert!(open(&edited, &sealed, &here, &ring, &[]).is_err());
         }
-        assert!(open(&stored, &sealed, &here, &ring).is_ok());
+        assert!(open(&stored, &sealed, &here, &ring, &[]).is_ok());
     }
 
     #[test]
@@ -566,7 +615,8 @@ mod tests {
             &stored,
             &sealed,
             &at(StoredObject::Passthrough("b.zip")),
-            &ring
+            &ring,
+            &[]
         )
         .is_err());
         let err = open(
@@ -574,6 +624,7 @@ mod tests {
             &sealed,
             &at(StoredObject::Passthrough("app.zip")),
             &Keyring::default(),
+            &[],
         )
         .unwrap_err()
         .to_string();
@@ -596,13 +647,78 @@ mod tests {
             .unwrap();
             let sealed = sealed_of(&stored).unwrap().unwrap();
             let here = location("releases", sealed_at, StoredObject::Passthrough("app.zip"));
-            assert!(open(&stored, &sealed, &here, &ring).is_ok());
+            assert!(open(&stored, &sealed, &here, &ring, &[]).is_ok());
             let there = location("releases", opened_at, StoredObject::Passthrough("app.zip"));
             assert!(
-                open(&stored, &sealed, &there, &ring).is_err(),
+                open(&stored, &sealed, &there, &ring, &[]).is_err(),
                 "sealed at {sealed_at:?}, opened at {opened_at:?}"
             );
         }
+    }
+
+    /// Sealed for bucket `a`: the object opens in `b` only when `a` is listed.
+    #[test]
+    fn a_seal_opens_only_at_its_own_or_a_listed_location() {
+        let (ring, site) = ring();
+        let (_, keys) = site.fresh_object();
+        let object = StoredObject::Passthrough("app.zip");
+        let stored = seal(&passthrough(), &location("a-old", "v1/", object), &keys).unwrap();
+        let sealed = sealed_of(&stored).unwrap().unwrap();
+        let in_b = location("b-new", "v1/", object);
+        let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let (facts, entry, opened) =
+            open(&stored, &sealed, &in_b, &ring, &list(&["c-other", "a-old"])).unwrap();
+        assert_eq!(opened, OpenedAt::Previous);
+        let shown = present(&stored, &facts, &entry.id, opened);
+        assert_eq!(
+            shown.user_metadata[SEAL_LOCATION_KEY],
+            PREVIOUS_LOCATION_VALUE
+        );
+        for refused in [list(&[]), list(&["c-other"])] {
+            let err = open(&stored, &sealed, &in_b, &ring, &refused).unwrap_err();
+            assert!(matches!(err, StorageError::Encryption(_)), "{err}");
+        }
+        let err = open(&stored, &sealed, &in_b, &ring, &list(&["c-other"]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("previous locations") && err.contains("c-other"),
+            "{err}"
+        );
+        // At its own location the listed names are never asked.
+        let own = location("a-old", "v1/", object);
+        let (_, _, at_own) = open(&stored, &sealed, &own, &ring, &list(&["b-new"])).unwrap();
+        assert_eq!(at_own, OpenedAt::Current);
+    }
+
+    /// A previous location changes the bucket only: another prefix or name
+    /// stays refused.
+    #[test]
+    fn a_previous_location_never_changes_prefix_or_name() {
+        let (ring, site) = ring();
+        let (_, keys) = site.fresh_object();
+        let stored = seal(
+            &passthrough(),
+            &location("a-old", "a/x", StoredObject::Passthrough("f")),
+            &keys,
+        )
+        .unwrap();
+        let sealed = sealed_of(&stored).unwrap().unwrap();
+        let previous = vec!["a-old".to_string()];
+        for (prefix, object) in [
+            ("b/y", StoredObject::Passthrough("f")),
+            ("a/x", StoredObject::Passthrough("g")),
+            ("a/x", StoredObject::Delta("f")),
+            ("a/x/", StoredObject::Passthrough("f")),
+        ] {
+            let there = location("b-new", prefix, object);
+            assert!(
+                open(&stored, &sealed, &there, &ring, &previous).is_err(),
+                "{prefix:?} {object:?}"
+            );
+        }
+        let same = location("b-new", "a/x", StoredObject::Passthrough("f"));
+        assert!(open(&stored, &sealed, &same, &ring, &previous).is_ok());
     }
 
     #[test]

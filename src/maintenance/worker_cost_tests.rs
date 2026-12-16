@@ -1357,7 +1357,7 @@ async fn a_large_reencrypt_visit_at_a_full_spool_disk_defers_and_leaves_the_obje
     engine.spool_dir().gate().set(Level::Ok);
     assert!(matches!(
         visitor.visit(&engine, "large.jpg", None).await,
-        Visit::Done { .. } | Visit::Adopted { .. }
+        Visit::Done { .. } | Visit::Adopted { .. } | Visit::Relocated { .. }
     ));
 }
 

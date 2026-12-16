@@ -780,6 +780,9 @@ impl Metrics {
             .register(Box::new(crate::storage::LISTING_TOKEN_MISSES.clone()))
             .expect("duplicate metric name");
         registry
+            .register(Box::new(crate::storage::PREVIOUS_LOCATION_READS.clone()))
+            .expect("duplicate metric name");
+        registry
             .register(Box::new(
                 crate::storage::encrypting::conversion::PLAINTEXT_READS.clone(),
             ))

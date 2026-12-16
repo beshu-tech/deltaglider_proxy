@@ -862,3 +862,149 @@ fn a_bucket_key_swapped_under_its_id_or_left_with_no_legacy_key_is_refused() {
         "{errs:?}"
     );
 }
+/// `db-archive` with its own key and the given `previous_locations`.
+fn restored(list: &str) -> String {
+    named(&format!(
+        "{{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", \
+         key_id: db-archive-2026, previous_locations: {list} }} }}"
+    ))
+}
+
+#[test]
+fn previous_locations_accepts_old_bucket_names_and_round_trips() {
+    let doc = restored("[db-archive-2025, old.bucket]");
+    let cfg = Config::from_yaml_str(&doc).unwrap();
+    assert!(cfg.check_fatal().is_empty(), "{:?}", cfg.check_fatal());
+    let e = cfg.encryption_for_bucket("db-archive").unwrap();
+    assert_eq!(
+        e.config.previous_locations(),
+        ["db-archive-2025", "old.bucket"]
+    );
+    let again = Config::from_yaml_str(&cfg.to_canonical_yaml().unwrap()).unwrap();
+    assert_eq!(
+        again
+            .encryption_for_bucket("db-archive")
+            .unwrap()
+            .config
+            .previous_locations(),
+        ["db-archive-2025", "old.bucket"]
+    );
+    // An empty list is not written back.
+    let none = Config::from_yaml_str(&restored("[]")).unwrap();
+    assert!(!none
+        .to_canonical_yaml()
+        .unwrap()
+        .contains("previous_locations"));
+}
+
+#[test]
+fn previous_locations_refuses_a_live_bucket_and_the_other_bad_shapes() {
+    let five = "[old-aaa, old-bbb, old-ccc, old-ddd, old-eee]";
+    let rows: [(&str, &str); 8] = [
+        ("[releases]", "is a bucket of this config"),
+        ("[db-archive]", "bucket's own storage bucket"),
+        ("[old-aaa, old-aaa]", "twice"),
+        (five, "at most 4"),
+        ("[Old_Bucket]", "is not a bucket name"),
+        ("[\"old-aaa/v1\"]", "is not a bucket name"),
+        ("[local-disk]", ""),
+        ("[\"\"]", "is not a bucket name"),
+    ];
+    for (list, want) in rows {
+        let errs = fatal(&restored(list));
+        if want.is_empty() {
+            // A backend name is not a bucket: accepted.
+            assert!(errs.is_empty(), "{list}: {errs:?}");
+            continue;
+        }
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("previous_locations") && e.contains(want)),
+            "{list} -> {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn previous_locations_names_a_live_alias_target_too() {
+    let doc = format!(
+        r#"
+storage:
+  backends:
+    - name: local-disk
+      type: filesystem
+      path: /tmp/dgp-bucket-enc-b
+  buckets:
+    db-archive:
+      backend: local-disk
+      encryption: {{ mode: aes256-gcm-proxy, key: "{KB}", key_id: db-archive-2026, previous_locations: [prod-archive] }}
+    cold:
+      backend: local-disk
+      alias: prod-archive
+"#
+    );
+    let errs = fatal(&doc);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("prod-archive") && e.contains("is a bucket of this config")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn two_buckets_cannot_list_the_same_previous_location() {
+    let doc = format!(
+        r#"
+storage:
+  backends:
+    - name: local-disk
+      type: filesystem
+      path: /tmp/dgp-bucket-enc-b
+  buckets:
+    one:
+      backend: local-disk
+      encryption: {{ mode: aes256-gcm-proxy, key: "{KB}", key_id: one-2026, previous_locations: [old-aaa] }}
+    two:
+      backend: local-disk
+      encryption: {{ mode: aes256-gcm-proxy, key: "{KA}", key_id: two-2026, previous_locations: [old-aaa] }}
+"#
+    );
+    let errs = fatal(&doc);
+    assert!(
+        errs.iter().any(|e| e.contains("all list 'old-aaa'")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn previous_locations_belongs_to_a_bucket_block_in_proxy_mode_only() {
+    // On a backend block.
+    let on_backend = format!(
+        r#"
+storage:
+  backends:
+    - name: local-disk
+      type: filesystem
+      path: /tmp/dgp-bucket-enc-b
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "{KA}"
+        previous_locations: [old-aaa]
+"#
+    );
+    let errs = fatal(&on_backend);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("backend 'local-disk'") && e.contains("previous_locations")),
+        "{errs:?}"
+    );
+    // In another mode the field is an unknown field: a load error.
+    for block in [
+        "{ mode: none, previous_locations: [old-aaa] }",
+        "{ mode: sse-s3, previous_locations: [old-aaa] }",
+    ] {
+        let doc = named(&format!("{{ backend: local-disk, encryption: {block} }}"));
+        let e = Config::from_yaml_str(&doc).unwrap_err().to_string();
+        assert!(e.contains("previous_locations"), "{block}: {e}");
+    }
+}

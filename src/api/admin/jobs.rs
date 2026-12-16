@@ -283,6 +283,11 @@ pub struct JobRunEntry {
     /// client's version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub objects_skipped_changed: Option<i64>,
+    /// Re-encrypt only: of `objects_processed`, the objects whose seal
+    /// opened at a `previous_locations` bucket and that the job sealed for
+    /// the current one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objects_relocated: Option<i64>,
 }
 
 /// Unified failure entry — field union; `object_key` is always set
@@ -355,7 +360,7 @@ pub(super) fn replication_row_progress(run: Option<&JobRun>) -> JobProgress {
 
 pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
     let percent = crate::maintenance::display_percent(j);
-    let (target, detail) = match (j.kind.as_str(), j.params.as_deref()) {
+    let (target, mut detail) = match (j.kind.as_str(), j.params.as_deref()) {
         ("migrate", Some(p)) => match migrate::parse_params(p) {
             Ok(mp) => (
                 Some(mp.target_backend.clone()),
@@ -417,6 +422,10 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
         },
         _ => (None, serde_json::json!({})),
     };
+    if j.kind == "reencrypt" {
+        // The objects that the job sealed for the current bucket name.
+        detail["relocated"] = j.counters.relocated.into();
+    }
     // A verify is named after its rule; every other one-off after its bucket.
     let name = detail
         .get("rule")
@@ -578,6 +587,7 @@ fn lifecycle_run_entry(r: JobRun) -> serde_json::Value {
         bytes_egress_saved: 0,
         reconstructed: 0,
         objects_skipped_changed: None,
+        objects_relocated: None,
     };
     let mut v = serde_json::to_value(entry).unwrap_or_default();
     if let (true, Some(obj)) = (known, v.as_object_mut()) {
@@ -643,6 +653,7 @@ fn maintenance_run_entry(job: &JobRun) -> JobRunEntry {
         bytes_egress_saved: 0,
         reconstructed: 0,
         objects_skipped_changed: (job.kind == "reencrypt").then_some(job.counters.changed),
+        objects_relocated: (job.kind == "reencrypt").then_some(job.counters.relocated),
     }
 }
 
@@ -1018,6 +1029,7 @@ fn replication_run_entry(r: JobRun) -> JobRunEntry {
         bytes_egress_saved: r.counters.bytes_egress_saved,
         reconstructed: r.counters.reconstructed,
         objects_skipped_changed: None,
+        objects_relocated: None,
     }
 }
 

@@ -51,6 +51,20 @@ pub use format::*;
 pub use sentinel::KeySentinel;
 pub use witness::{WitnessGate, WitnessGateState, WITNESS_BACKEND_DEFAULT, WITNESS_CLIENT_REFUSAL};
 
+/// Reads of a sealed object that opened at a `previous_locations` bucket,
+/// by the bucket that read it. It falls to zero when the restore is done.
+pub static PREVIOUS_LOCATION_READS: std::sync::LazyLock<prometheus::IntCounterVec> =
+    std::sync::LazyLock::new(|| {
+        prometheus::IntCounterVec::new(
+            prometheus::Opts::new(
+                "deltaglider_encryption_previous_location_reads_total",
+                "Reads of a sealed object that opened at a previous location of its bucket",
+            ),
+            &["bucket"],
+        )
+        .expect("valid metric")
+    });
+
 /// The id of a key that the config does not name: `fp-` and the hex of
 /// its v2 fingerprint (issue #120). It depends on the key alone, so the
 /// same key has the same id on every backend and a rename changes nothing.
@@ -295,6 +309,9 @@ pub struct BucketKeys {
     pub write_mode: WriteMode,
     /// The bucket's decrypt-only key id, if any (its key is in the keyring).
     pub legacy_key_id: Option<String>,
+    /// Real buckets whose sealed objects this bucket also opens (reads
+    /// only, `previous_locations`).
+    pub previous_locations: Vec<String>,
     /// The native SSE headers of the bucket's writes (an S3 backend reads
     /// them per request through [`EncryptionConfig::native_for`]).
     /// `None` for a proxy-AES or plaintext override.
@@ -323,6 +340,13 @@ impl EncryptionConfig {
             }
             ring
         })
+    }
+
+    /// The previous locations of `bucket` (real name), or none.
+    pub(crate) fn previous_of(&self, bucket: &str) -> &[String] {
+        self.buckets
+            .get(bucket)
+            .map_or(&[], |b| b.previous_locations.as_slice())
     }
 
     /// Can `bucket` hold a sealed object under this config? Only when a key
@@ -1581,9 +1605,13 @@ impl<B: StorageBackend> EncryptingBackend<B> {
                         sentinel.sighted(bucket, sealed.fp, &at, std::time::Instant::now());
                     }
                 }
-                let (facts, entry) = seal::open(raw, &sealed, &at, cfg.ring())?;
+                let (facts, entry, opened) =
+                    seal::open(raw, &sealed, &at, cfg.ring(), cfg.previous_of(bucket))?;
+                if opened == seal::OpenedAt::Previous {
+                    PREVIOUS_LOCATION_READS.with_label_values(&[bucket]).inc();
+                }
                 Ok(Opened {
-                    meta: seal::present(raw, &facts, &entry.id),
+                    meta: seal::present(raw, &facts, &entry.id, opened),
                     sealed: Some(SealedBody {
                         site: entry.site.clone(),
                         salt: sealed.salt,
@@ -1736,7 +1764,7 @@ impl<B: StorageBackend> EncryptingBackend<B> {
         };
         let cfg = self.config.load();
         let at = seal::location(bucket, prefix, object);
-        let (old, entry) = seal::open(raw, &sealed, &at, cfg.ring())?;
+        let (old, entry, _) = seal::open(raw, &sealed, &at, cfg.ring(), cfg.previous_of(bucket))?;
         let keys = entry.site.object(sealed.salt);
         let mut stored = seal::seal(&named(meta, object), &at, &keys)?;
         let facts = seal::facts_of(&named(meta, object))?;
