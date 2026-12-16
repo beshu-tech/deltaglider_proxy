@@ -870,6 +870,44 @@ async fn a_listed_old_name_is_never_a_live_bucket_minio() {
     drop_raw_bucket(&old).await;
 }
 
+/// The warning of an apply that lists an old name also covers a backend that the
+/// same apply adds: the new engine lists the buckets, not the running one.
+#[tokio::test]
+async fn an_apply_warns_about_an_old_name_on_a_backend_it_adds() {
+    let env = spawn(
+        Shape::NamedFs,
+        None,
+        &format!(
+            "    releases: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b }} }}\n"
+        ),
+        "",
+        "releases",
+    )
+    .await;
+    let (Store::Fs(local), Some(dr)) = (&env.store, &env.dr) else {
+        panic!("filesystem shape")
+    };
+    let added = dr.parent().unwrap().join("added");
+    std::fs::create_dir_all(added.join("old-aaa")).unwrap();
+    let backends = json!([
+        { "name": "local-disk", "type": "filesystem", "path": local },
+        { "name": "aws-dr", "type": "filesystem", "path": dr },
+        { "name": "added-disk", "type": "filesystem", "path": added,
+          "encryption": { "mode": "aes256-gcm-proxy", "key": KA, "key_id": "added-a" } },
+    ]);
+    let applied = env
+        .storage_patch_ok(json!({
+            "backends": backends,
+            "buckets": { "releases": { "encryption": { "previous_locations": ["old-aaa"] } } },
+        }))
+        .await
+        .to_string();
+    assert!(
+        applied.contains("exists on backend 'added-disk'"),
+        "{applied}"
+    );
+}
+
 /// The refusal follows the config, not an apply: a config file that lists an
 /// existing bucket is enforced from the first start.
 #[tokio::test]
