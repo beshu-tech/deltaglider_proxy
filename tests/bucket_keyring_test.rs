@@ -778,16 +778,31 @@ async fn a_plain_bucket_next_to_an_encrypted_one_lists_original_sizes_minio() {
         enc_markers.iter().all(|k| !k.contains("!!1")),
         "sealed objects write no !!1 facts: {enc_markers:?}"
     );
-    // An old release's plain deltas: no facts.
-    for k in facts_keys(&raw, &plain, "rel/").await {
-        raw.delete_object()
-            .bucket(&plain)
-            .key(k)
-            .send()
-            .await
-            .unwrap();
+    // An old release's plain deltas: no facts. A background write can land after the
+    // count above, so delete until the folder stays empty.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let keys = facts_keys(&raw, &plain, "rel/").await;
+        if keys.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if facts_keys(&raw, &plain, "rel/").await.is_empty() {
+                break;
+            }
+            continue;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "facts keep coming: {keys:?}"
+        );
+        for k in keys {
+            raw.delete_object()
+                .bucket(&plain)
+                .key(k)
+                .send()
+                .await
+                .unwrap();
+        }
     }
-    assert!(facts_keys(&raw, &plain, "rel/").await.is_empty());
     // A forged `!!1` entry for a sealed delta (exact stored ETag and size).
     let stored = "rel/v001.zip.delta";
     let head = raw
