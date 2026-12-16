@@ -1561,3 +1561,79 @@ fn delta_facts_only_for_a_reader_of_the_whole_folder() {
     assert!(write_fact_headers(&stored, Reader::OutsideFolder).is_empty());
     assert!(!write_fact_headers(&stored, Reader::Authenticated).is_empty());
 }
+
+/// Issue #130: with `opaque_etag`, no response map or write header carries
+/// a hash of the plaintext: the MD5, the multipart ETag, the file SHA-256
+/// or the SHA-256 of the reference. The marker values below are unique
+/// strings, so a new key that copies one of them is caught too.
+#[test]
+fn an_opaque_bucket_shows_no_plaintext_hash_in_any_map_or_header() {
+    const MD5: &str = "11111111111111111111111111111111";
+    const FILE: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    const REF: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    const MULTI: &str = "44444444444444444444444444444444-2";
+    let hashes = [MD5, FILE, REF, MULTI];
+    let mut delta = FileMetadata::new_delta(
+        "app.zip".into(),
+        FILE.into(),
+        MD5.into(),
+        100,
+        "reference.bin".into(),
+        REF.into(),
+        7,
+        None,
+    );
+    delta.multipart_etag = Some(format!("\"{MULTI}\""));
+    let mut whole = FileMetadata::new_passthrough("a.txt".into(), FILE.into(), MD5.into(), 5, None);
+    whole.multipart_etag = delta.multipart_etag.clone();
+    for (what, mut meta) in [("delta", delta), ("passthrough", whole)] {
+        // The control: a bucket that shows the MD5 shows the hashes.
+        let shown = response_metadata_map(&meta, Reader::Authenticated);
+        assert!(
+            shown.values().any(|v| v.contains(FILE)),
+            "{what}: the control map holds the file SHA-256"
+        );
+        meta.opaque_etag = Some("\"stored\"".into());
+        let readers = [
+            Reader::Authenticated,
+            Reader::OutsideFolder,
+            Reader::Anonymous,
+        ];
+        for reader in readers {
+            let mut texts: Vec<String> = Vec::new();
+            for (k, v) in response_metadata_map(&meta, reader) {
+                texts.push(format!("{k}={v}"));
+            }
+            for (k, v) in list_metadata_map(&meta, reader) {
+                texts.push(format!("{k}={v}"));
+            }
+            let stored = crate::types::StoreResult::new(meta.clone(), 7);
+            for (k, v) in write_fact_headers(&stored, reader) {
+                texts.push(format!("{k}={}", v.to_str().unwrap_or("")));
+            }
+            texts.push(meta.etag());
+            for text in &texts {
+                for hash in hashes {
+                    assert!(
+                        !text.contains(hash),
+                        "{what}/{reader:?}: `{text}` holds a plaintext hash"
+                    );
+                }
+            }
+        }
+    }
+    // The baseline flag is a storage fact, not a hash: it stays.
+    let mut baseline = FileMetadata::new_delta(
+        "app.zip".into(),
+        FILE.into(),
+        MD5.into(),
+        100,
+        "reference.bin".into(),
+        FILE.into(),
+        7,
+        None,
+    );
+    baseline.opaque_etag = Some("\"stored\"".into());
+    assert!(list_metadata_map(&baseline, Reader::Authenticated)
+        .contains_key(&format!("x-amz-meta-{}", crate::types::meta_keys::BASELINE)));
+}

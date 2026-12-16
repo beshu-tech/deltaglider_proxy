@@ -3356,3 +3356,203 @@ async fn opaque_etag_is_one_value_everywhere() {
         .await;
     assert!(stale.is_err(), "stale If-Match PUT must fail with 412");
 }
+
+/// One response as text: status, headers and body (a body only where the
+/// caller asks for it, because a GET body is the plaintext itself).
+async fn response_text(resp: reqwest::Response, with_body: bool) -> String {
+    let mut out = format!("{}\n", resp.status());
+    for (name, value) in resp.headers() {
+        out.push_str(&format!("{name}: {}\n", value.to_str().unwrap_or("")));
+    }
+    if with_body {
+        out.push_str(&String::from_utf8_lossy(&resp.bytes().await.unwrap()));
+    }
+    out.to_lowercase()
+}
+
+/// Issue #130: with `opaque_etag: true`, no response of any surface (write
+/// answers, HEAD, GET, range GET, every LIST shape, copy, Complete, form
+/// POST) holds a hash of a plaintext: the MD5, the SHA-256, the SHA-256 of a
+/// delta reference or the composite ETag of a multipart upload.
+#[tokio::test]
+async fn opaque_etag_shows_no_plaintext_hash_on_any_surface() {
+    skip_unless_minio!();
+    use aws_sdk_s3::primitives::ByteStream;
+    use md5::{Digest, Md5};
+    use sha2::Sha256;
+
+    let bucket = common::unique_bucket("opaque-hash");
+    let backend_enc = format!(
+        "{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: opaque-2026, opaque_etag: true }}"
+    );
+    let buckets_yaml = format!("    {bucket}: {{ backend: local-disk, max_delta_ratio: 0.95 }}\n");
+    let env = spawn(
+        Shape::NamedMinio,
+        Some(&backend_enc),
+        &buckets_yaml,
+        "",
+        &bucket,
+    )
+    .await;
+    let s3 = env.server.s3_client().await;
+    let http = env.server.http();
+    let ep = env.server.endpoint();
+    let url = |key: &str| format!("{ep}/{bucket}/{key}");
+    let md5_hex = |d: &[u8]| hex::encode(Md5::digest(d));
+    let sha_hex = |d: &[u8]| hex::encode(Sha256::digest(d));
+
+    let plain = b"opaque hash walk passthrough payload".to_vec();
+    let v1 = common::generate_binary(100_000, 91);
+    let v2 = common::mutate_binary(&v1, 0.05);
+    let part1 = vec![0x41u8; 64 * 1024];
+    let part2 = vec![0x42u8; 32 * 1024];
+    let multi: Vec<u8> = [part1.clone(), part2.clone()].concat();
+    let form = b"hi".to_vec();
+    let mut hashes: Vec<String> = Vec::new();
+    for body in [&plain, &v1, &v2, &multi, &form] {
+        hashes.push(md5_hex(body));
+        hashes.push(sha_hex(body));
+    }
+    // The composite ETag of the multipart upload.
+    let mut parts_md5 = Md5::digest(&part1).to_vec();
+    parts_md5.extend_from_slice(&Md5::digest(&part2));
+    hashes.push(format!("{}-2", md5_hex(&parts_md5)));
+
+    let mut surfaces: Vec<(String, String)> = Vec::new();
+
+    // Writes: PutObject (passthrough, reference, delta), copies.
+    for (key, body) in [
+        ("plain.txt", &plain),
+        ("rel/v1.zip", &v1),
+        ("rel/v2.zip", &v2),
+    ] {
+        let resp = http
+            .put(url(key))
+            .body(body.clone())
+            .send()
+            .await
+            .expect("PUT");
+        assert!(resp.status().is_success(), "{key}: {}", resp.status());
+        surfaces.push((format!("PUT {key}"), response_text(resp, true).await));
+    }
+    for (from, to) in [
+        ("plain.txt", "copy-plain.txt"),
+        ("rel/v2.zip", "rel/copy-v2.zip"),
+    ] {
+        let resp = http
+            .put(url(to))
+            .header("x-amz-copy-source", format!("/{bucket}/{from}"))
+            .send()
+            .await
+            .expect("copy");
+        assert!(resp.status().is_success(), "copy {from}: {}", resp.status());
+        surfaces.push((format!("COPY {from}"), response_text(resp, true).await));
+    }
+
+    // Multipart: parts through the SDK, Complete by hand to read its answer.
+    let create = s3
+        .create_multipart_upload()
+        .bucket(&bucket)
+        .key("multi.bin")
+        .send()
+        .await
+        .expect("CreateMultipartUpload");
+    let upload_id = create.upload_id().unwrap().to_string();
+    let mut etags = Vec::new();
+    for (n, part) in [(1, &part1), (2, &part2)] {
+        let up = s3
+            .upload_part()
+            .bucket(&bucket)
+            .key("multi.bin")
+            .upload_id(&upload_id)
+            .part_number(n)
+            .body(ByteStream::from(part.clone()))
+            .send()
+            .await
+            .expect("UploadPart");
+        etags.push(up.e_tag().unwrap().to_string());
+    }
+    let xml = format!(
+        "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>{}</ETag></Part>\
+         <Part><PartNumber>2</PartNumber><ETag>{}</ETag></Part></CompleteMultipartUpload>",
+        etags[0], etags[1]
+    );
+    let resp = http
+        .post(format!("{}?uploadId={upload_id}", url("multi.bin")))
+        .body(xml)
+        .send()
+        .await
+        .expect("Complete");
+    assert!(resp.status().is_success(), "Complete: {}", resp.status());
+    surfaces.push(("COMPLETE multi.bin".into(), response_text(resp, true).await));
+
+    // Form POST.
+    let resp = common::signed_form_post(&ep, &bucket, AUTH)
+        .send()
+        .await
+        .expect("form POST");
+    assert_eq!(resp.status(), 204);
+    surfaces.push(("FORM POST".into(), response_text(resp, true).await));
+
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    // Reads: HEAD, GET and range GET of every object.
+    let keys = [
+        "plain.txt",
+        "rel/v1.zip",
+        "rel/v2.zip",
+        "multi.bin",
+        "copy-plain.txt",
+        "rel/copy-v2.zip",
+        "post/x.txt",
+    ];
+    for key in keys {
+        let head = http.head(url(key)).send().await.expect("HEAD");
+        assert_eq!(head.status(), 200, "HEAD {key}");
+        surfaces.push((format!("HEAD {key}"), response_text(head, false).await));
+        let get = http.get(url(key)).send().await.expect("GET");
+        assert_eq!(get.status(), 200, "GET {key}");
+        surfaces.push((format!("GET {key}"), response_text(get, false).await));
+        let range = http
+            .get(url(key))
+            .header("range", "bytes=0-1")
+            .send()
+            .await
+            .expect("range GET");
+        assert_eq!(range.status(), 206, "range {key}");
+        surfaces.push((format!("RANGE {key}"), response_text(range, false).await));
+    }
+    // Every LIST shape, with and without the metadata extension.
+    for (name, query) in [
+        ("LIST v2", "list-type=2"),
+        ("LIST v2 metadata", "list-type=2&metadata=true"),
+        ("LIST v1", ""),
+        ("LIST v1 metadata", "metadata=true"),
+        ("LIST delimiter", "list-type=2&delimiter=%2F"),
+    ] {
+        let resp = http
+            .get(format!("{ep}/{bucket}?{query}"))
+            .send()
+            .await
+            .expect("LIST");
+        assert!(resp.status().is_success(), "{name}: {}", resp.status());
+        surfaces.push((name.to_string(), response_text(resp, true).await));
+    }
+
+    // The walk reached every surface, and sees a hash when there is one.
+    assert!(surfaces.len() >= 3 * keys.len() + 5, "{}", surfaces.len());
+    assert!(
+        surfaces
+            .iter()
+            .any(|(n, t)| n == "LIST v2" && t.contains("<etag>")),
+        "the LIST names an ETag"
+    );
+    for (name, text) in &surfaces {
+        for hash in &hashes {
+            assert!(
+                !text.contains(hash.as_str()),
+                "{name} shows the plaintext hash {hash}:\n{text}"
+            );
+        }
+    }
+}

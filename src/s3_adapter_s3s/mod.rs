@@ -555,10 +555,36 @@ fn strip_fingerprint_metadata(
     metadata.remove(crate::types::meta_keys::H_TOOL);
 }
 
+/// The metadata keys that hold a hash of the plaintext. A bucket with
+/// `opaque_etag` shows none of them: one is a content oracle for a reader
+/// that may not read the content.
+const PLAINTEXT_HASH_KEYS: [&str; 4] = [
+    crate::types::meta_keys::MD5,
+    crate::types::meta_keys::FILE_SHA256,
+    crate::types::meta_keys::REF_SHA256,
+    "dg-multipart-etag",
+];
+
 /// The user-visible metadata map for HEAD/GET, already scrubbed for `reader`.
 /// Every HEAD/GET output builder goes through here, so a new output path
 /// cannot forget the provenance strip.
 fn response_metadata_map(
+    meta: &FileMetadata,
+    reader: Reader,
+) -> std::collections::HashMap<String, String> {
+    let mut map = full_metadata_map(meta, reader);
+    if meta.has_opaque_etag() {
+        for key in PLAINTEXT_HASH_KEYS {
+            map.remove(key);
+        }
+    }
+    map
+}
+
+/// [`response_metadata_map`] before the hashes of a bucket with
+/// `opaque_etag` go: for a fact that a LIST derives from them (the
+/// baseline) and shows without them.
+fn full_metadata_map(
     meta: &FileMetadata,
     reader: Reader,
 ) -> std::collections::HashMap<String, String> {
@@ -571,11 +597,6 @@ fn response_metadata_map(
         }
     }
     strip_fingerprint_metadata(&mut map, reader);
-    if meta.has_opaque_etag() {
-        // Never leak the plaintext MD5 (or multipart MD5) in any response header.
-        map.remove(crate::types::meta_keys::MD5);
-        map.remove("dg-multipart-etag");
-    }
     if !reader.sees_delta_facts() {
         for key in DELTA_FACT_KEYS {
             map.remove(key);
@@ -689,6 +710,7 @@ pub(crate) fn write_fact_headers(
     if !writer.sees_delta_facts() {
         return Vec::new();
     }
+    let hides_hashes = result.metadata.has_opaque_etag();
     let [storage_type, stored_size, ref_sha256, baseline] = WRITE_FACT_HEADERS;
     let meta = &result.metadata;
     let mut out = vec![
@@ -701,9 +723,12 @@ pub(crate) fn write_fact_headers(
             axum::http::HeaderValue::from(meta.stored_size()),
         ),
     ];
-    if let crate::types::StorageInfo::Delta {
-        ref_sha256: sha, ..
-    } = &meta.storage_info
+    if let (
+        false,
+        crate::types::StorageInfo::Delta {
+            ref_sha256: sha, ..
+        },
+    ) = (hides_hashes, &meta.storage_info)
     {
         match axum::http::HeaderValue::from_str(sha) {
             Ok(value) if !sha.is_empty() => out.push((ref_sha256, value)),

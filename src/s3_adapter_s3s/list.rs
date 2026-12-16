@@ -486,7 +486,7 @@ pub(super) fn list_metadata_map(
     if !reader.sees_delta_facts() {
         return std::collections::HashMap::new();
     }
-    let full = response_metadata_map(meta, reader);
+    let full = full_metadata_map(meta, reader);
     let baseline = is_baseline_delta(&full);
     let mut listed: std::collections::HashMap<String, String> = full
         .into_iter()
