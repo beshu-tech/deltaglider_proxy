@@ -16,10 +16,14 @@ import { bucketKeyEff, eff } from '../test/encryption';
 const SECTION = '/_/api/admin/config/section/storage';
 const VALIDATE = '/_/api/admin/config/section/storage/validate';
 const USAGE = '/_/api/admin/backends/hetzner-fsn1/legacy-key-usage';
+const ORIGINS = '/_/api/admin/buckets';
 
 let http: ReturnType<typeof mockFetch>;
+/** What the server holds now: the review reads it and builds the body from it. */
+let served: EffectiveEncryption;
 beforeEach(() => {
   http = mockFetch();
+  http.on('GET', ORIGINS, () => json({ buckets: [{ name: 'db-archive', effective_encryption: served }] }));
   http.on('GET', SECTION, json({ buckets: {} }));
   http.on('POST', VALIDATE, json({ ok: true, warnings: [], diff: { storage: { 'buckets.db-archive.encryption.mode': { before: 'x', after: 'y' } } } }));
   http.on('PUT', SECTION, json({ ok: true, warnings: [] }));
@@ -27,6 +31,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function renderGroup(e: EffectiveEncryption, onApplied = vi.fn(), blockedReason: string | null = null) {
+  served = e;
   renderWithQuery(<BucketEncryptionGroup bucket="db-archive" eff={e} onApplied={onApplied} blockedReason={blockedReason} />);
   return onApplied;
 }
@@ -241,6 +246,7 @@ test('apply sends the reviewed version and body without re-fetching, and returns
   const user = userEvent.setup();
   const onApplied = vi.fn();
   const initial = eff({ pinned: false, backend: 'hetzner-fsn1', bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3'] });
+  served = initial;
   const { rerender } = renderWithQuery(
     <BucketEncryptionGroup bucket="db-archive" eff={initial} onApplied={onApplied} />,
   );
@@ -273,4 +279,16 @@ test('apply sends the reviewed version and body without re-fetching, and returns
   expect(
     await screen.findByText(/The storage settings changed in another tab or by another admin\. Nothing is applied\. Review the change again\./),
   ).toBeInTheDocument();
+});
+
+test('the review builds its body from the read of this moment, not from the page', async () => {
+  const user = userEvent.setup();
+  renderGroup(eff({ pinned: false, backend: 'hetzner-fsn1', bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3'] }));
+  // Another admin moved the bucket after the page loaded.
+  served = eff({ pinned: false, backend: 'aws-dr', bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3'] });
+  await user.click(screen.getByText('SSE-S3 on this bucket'));
+  await user.click(screen.getByRole('button', { name: 'Review & apply' }));
+  await screen.findByRole('dialog');
+  const body = http.callsTo('POST', VALIDATE)[0].body as { buckets: Record<string, { backend?: string }> };
+  expect(body.buckets['db-archive'].backend).toBe('aws-dr');
 });

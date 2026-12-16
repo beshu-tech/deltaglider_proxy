@@ -34,7 +34,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { BackendCapabilityVerdict, EffectiveEncryption, SectionApplyResponse } from '../adminApi';
 import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import AtomicWritesNotice from './AtomicWritesNotice';
-import { ConfigConflictError, getSectionVersioned, validateSection } from '../adminApi';
+import { ConfigConflictError, getBucketOrigins, getSectionVersioned, validateSection } from '../adminApi';
 import { applySection, persistFailureText, sectionApplyErrorText } from '../applySection';
 import {
   bucketEncryptionBody,
@@ -196,6 +196,13 @@ export default function BucketEncryptionGroup({
     }
   };
 
+  /** The bucket's effective encryption now, read after the version: the body is built from it. */
+  const readNow = async (): Promise<EffectiveEncryption> => {
+    const now = (await getBucketOrigins()).buckets.find((b) => b.name === bucket)?.effective_encryption;
+    if (!now) throw new Error(`The bucket ${bucket} is gone`);
+    return now;
+  };
+
   /** Validate (with the confirmation headers), then open the apply dialog. */
   const review = async (change: BucketEncryptionChange) => {
     setError(null);
@@ -218,11 +225,12 @@ export default function BucketEncryptionGroup({
     setBusy(true);
     try {
       const { version } = await getSectionVersioned('storage');
-      const body = bucketEncryptionBody(bucket, eff, change);
-      const confirm = confirmFor(bucket, eff, change);
+      const now = await readNow();
+      const body = bucketEncryptionBody(bucket, now, change);
+      const confirm = confirmFor(bucket, now, change);
       const response = await validateSection('storage', body, confirm);
       setPurge(false);
-      setDialog({ response, change, body, version, confirm, eff });
+      setDialog({ response, change, body, version, confirm, eff: now });
     } catch (e) {
       setError(plainError(e, 'The proxy refused the change.'));
     } finally {
@@ -278,10 +286,12 @@ export default function BucketEncryptionGroup({
   /** One-step write (no review dialog): read the current version, then clear the legacy key. */
   const clearLegacy = async (): Promise<boolean> => {
     let version: string | null;
+    let now: EffectiveEncryption;
     setBusy(true);
     setError(null);
     try {
       ({ version } = await getSectionVersioned('storage'));
+      now = await readNow();
     } catch (e) {
       setError(plainError(e, 'The proxy could not apply the encryption change. Try again.'));
       setBusy(false);
@@ -289,10 +299,10 @@ export default function BucketEncryptionGroup({
     }
     const legacyChange: BucketEncryptionChange = { kind: 'clear-legacy' };
     return sendEncryption(
-      bucketEncryptionBody(bucket, eff, legacyChange),
+      bucketEncryptionBody(bucket, now, legacyChange),
       version,
-      confirmFor(bucket, eff, legacyChange),
-      eff,
+      confirmFor(bucket, now, legacyChange),
+      now,
       sectionApplyErrorText(new ConfigConflictError('', null), ''),
     );
   };
