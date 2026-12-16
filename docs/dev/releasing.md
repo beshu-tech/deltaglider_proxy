@@ -69,6 +69,9 @@ A candidate stays on staging for at least 24 hours. During that time:
   old multipart upload and an old config database are read by the new binary.
 - Run `scripts/test-prod-config.sh` with the candidate's release binary against
   the production state.
+  The script cuts the network (`unshare`) so that the real backend credentials
+  cannot reach a real backend. It needs the `${env:NAME}` variables of the
+  YAML in its environment, for example under `doppler run`.
 - Read the `/_/metrics` gauges after 24 hours. The spool use, the memory budget
   and the disk gauges must return to their idle values. The request error
   counters (`deltaglider_http_requests_total` with status 5xx) must stay flat.
