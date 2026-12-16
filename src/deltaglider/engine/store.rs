@@ -1742,6 +1742,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             }
         };
         put.lock.begin_commit();
+        // counter: unchanged (the same bytes under repaired metadata).
         xnode
             .put_reference_from_file(
                 &*self.storage,
@@ -1802,8 +1803,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             size,
             ref_meta.content_type.clone(),
         );
-        // counter: unchanged (the same bytes under repaired metadata). The
-        // heal holds its spool, so this reservation never waits.
+        // The heal holds its spool, so this reservation never waits.
         let reserved = self
             .reserve_storage_spool(bucket, size, false, HeldSpool::of(&spool))
             .await?;
@@ -1851,6 +1851,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
                 return Ok(ReferenceHeal::Mismatch { recorded, actual })
             }
         };
+        // counter: unchanged (the same bytes under repaired metadata).
         xnode
             .put_reference_from_file(
                 &*self.storage,

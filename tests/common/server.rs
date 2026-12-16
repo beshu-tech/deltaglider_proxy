@@ -113,6 +113,9 @@ pub struct TestServer {
     /// Keeps `port` reserved against other test processes until drop.
     _port_lease: PortLease,
     _data_dir: Option<TempDir>,
+    /// Per-instance spool directory (`DGP_SPOOL_DIR`) so parallel tests never
+    /// share cached references or temp files in the system temp dir.
+    _spool_dir: TempDir,
     bucket: String,
     /// Auth credentials for the test server (None = open access).
     auth_creds: Option<(String, String)>,
@@ -196,7 +199,11 @@ fn end_with_parent(_cmd: &mut Command) {}
 ///   two identical assertion-style mutations in one second collide.
 ///
 /// `production_security` leaves both at their production defaults.
-fn proxy_command(config_path: &std::path::Path, production_security: bool) -> Command {
+fn proxy_command(
+    config_path: &std::path::Path,
+    spool_dir: &std::path::Path,
+    production_security: bool,
+) -> Command {
     let mut cmd = proxy_binary();
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("DGP_") {
@@ -208,6 +215,7 @@ fn proxy_command(config_path: &std::path::Path, production_security: bool) -> Co
     // must never land in the repo root (see `spawns_set_current_dir`).
     cmd.current_dir(config_path.parent().expect("config dir"))
         .env("DGP_CONFIG", config_path)
+        .env("DGP_SPOOL_DIR", spool_dir)
         .env("RUST_LOG", "deltaglider_proxy=warn")
         .env("DGP_DEBUG_HEADERS", "true")
         // The test client is the "reverse proxy": its X-Forwarded-For names
@@ -323,8 +331,9 @@ impl TestServer {
         };
         let config_path = config_dir.join("test.yaml");
         std::fs::write(&config_path, &full_config).expect("Failed to write test config");
+        let spool_dir = tempfile::tempdir().expect("Failed to create spool temp dir");
 
-        let mut cmd = proxy_command(&config_path, production_security);
+        let mut cmd = proxy_command(&config_path, spool_dir.path(), production_security);
         if let Some(ref key) = encryption_key {
             cmd.env("DGP_ENCRYPTION_KEY", key);
         }
@@ -338,6 +347,7 @@ impl TestServer {
             port,
             _port_lease: port_lease,
             _data_dir: data_dir,
+            _spool_dir: spool_dir,
             bucket: bucket.to_string(),
             auth_creds,
             config_path,
@@ -1169,7 +1179,11 @@ impl TestServer {
         extra: &[(&str, &str)],
         secs: u64,
     ) -> (Option<std::process::ExitStatus>, String) {
-        let mut cmd = proxy_command(&self.config_path, self.production_security);
+        let mut cmd = proxy_command(
+            &self.config_path,
+            self._spool_dir.path(),
+            self.production_security,
+        );
         for (key, value) in &self.extra_env {
             cmd.env(key, value);
         }
@@ -1206,7 +1220,11 @@ impl TestServer {
     /// directory with `extra` env vars (give it its own `DGP_LISTEN_ADDR`),
     /// and leave it running. The caller polls it and reads its output.
     pub fn spawn_sibling(&self, extra: &[(&str, &str)]) -> SiblingProcess {
-        let mut cmd = proxy_command(&self.config_path, self.production_security);
+        let mut cmd = proxy_command(
+            &self.config_path,
+            self._spool_dir.path(),
+            self.production_security,
+        );
         for (key, value) in &self.extra_env {
             cmd.env(key, value);
         }
@@ -1254,7 +1272,11 @@ impl TestServer {
             self.port, self.port
         );
 
-        let mut cmd = proxy_command(&self.config_path, self.production_security);
+        let mut cmd = proxy_command(
+            &self.config_path,
+            self._spool_dir.path(),
+            self.production_security,
+        );
         for (key, value) in &self.extra_env {
             cmd.env(key, value);
         }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A commit task that a client write spawns runs on the clock of its request
 //! (`DGP_REQUEST_TIMEOUT_SECS`): the backend write pauses it, so a slow
 //! backend never ends the request with `504` while its write runs. Each test
