@@ -119,9 +119,31 @@ async fn spawn(
 }
 
 impl Env {
+    /// A bucket that encrypts is refused (503) until the boot probe has a verdict: retry.
     async fn create(&self, bucket: &str) {
         let client = self.server.s3_client().await;
-        let _ = client.create_bucket().bucket(bucket).send().await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut refused = false;
+        loop {
+            match client.create_bucket().bucket(bucket).send().await {
+                Ok(_) => break,
+                Err(e)
+                    if e.as_service_error()
+                        .is_some_and(|se| se.meta().code() == Some("SlowDown")) =>
+                {
+                    refused = true;
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "create {bucket}: {e:?}"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                Err(_) => break,
+            }
+        }
+        if refused {
+            common::expect_server_errors("create waits for the verdict of the boot probe (503)");
+        }
     }
 
     async fn put(&self, bucket: &str, key: &str, body: &[u8]) {
@@ -479,24 +501,37 @@ impl Env {
             Store::Minio => {
                 let s3 = common::minio_client().await;
                 s3.create_bucket().bucket(new).send().await.unwrap();
-                let listed = s3.list_objects_v2().bucket(old).send().await.unwrap();
-                for o in listed.contents() {
-                    let key = o.key().unwrap();
-                    s3.copy_object()
-                        .copy_source(format!("{old}/{key}"))
-                        .bucket(new)
-                        .key(key)
-                        .send()
-                        .await
-                        .unwrap_or_else(|e| panic!("raw copy {key}: {e:?}"));
-                    s3.delete_object()
-                        .bucket(old)
-                        .key(key)
-                        .send()
-                        .await
-                        .unwrap();
+                // The proxy writes facts in the background: move until a listing is empty.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                loop {
+                    let listed = s3.list_objects_v2().bucket(old).send().await.unwrap();
+                    if listed.contents().is_empty()
+                        && s3.delete_bucket().bucket(old).send().await.is_ok()
+                    {
+                        break;
+                    }
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "bucket {old} did not empty"
+                    );
+                    for o in listed.contents() {
+                        let key = o.key().unwrap();
+                        s3.copy_object()
+                            .copy_source(format!("{old}/{key}"))
+                            .bucket(new)
+                            .key(key)
+                            .send()
+                            .await
+                            .unwrap_or_else(|e| panic!("raw copy {key}: {e:?}"));
+                        s3.delete_object()
+                            .bucket(old)
+                            .key(key)
+                            .send()
+                            .await
+                            .unwrap();
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 }
-                s3.delete_bucket().bucket(old).send().await.unwrap();
             }
         }
     }
