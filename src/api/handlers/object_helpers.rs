@@ -411,8 +411,8 @@ async fn admit_client(
 /// A write that stores bytes under a name that another bucket lists in
 /// `previous_locations`: refused with a final 409, before any body or part
 /// is sent. The wrapper refuses the same write again (second layer). The
-/// router resolves the bucket's backend first, so the judged backend is the
-/// one that stores it.
+/// check reads the config only: the router asks every backend with a proxy
+/// key, whichever backend stores the bucket.
 pub(crate) async fn reserved_name_refusal(
     state: &Arc<AppState>,
     bucket: &str,

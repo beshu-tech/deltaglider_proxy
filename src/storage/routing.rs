@@ -1656,7 +1656,8 @@ impl StorageBackend for RoutingBackend {
             .and_then(|route| route.real_bucket.as_deref())
             .unwrap_or(bucket);
         for backend in self.backends.values() {
-            for name in [bucket, real] {
+            let names = [bucket, real];
+            for name in &names[..if real == bucket { 1 } else { 2 }] {
                 if let Some(why) = backend.reserved_name(name).await {
                     return Some(why);
                 }
