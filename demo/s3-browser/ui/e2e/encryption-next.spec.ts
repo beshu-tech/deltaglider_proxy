@@ -6,6 +6,8 @@
  */
 import { test, expect, request, type Page } from './fixtures';
 
+test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
+
 const PASSWORD = 'testpass';
 const BUCKET = `enc-next-${Date.now().toString(36)}`;
 const BODY = 'plain text that the proxy will encrypt '.repeat(50);
@@ -36,6 +38,11 @@ test.afterAll(async ({ baseURL }) => {
   await api.delete(`/${BUCKET}/a.txt`);
   await api.delete(`/${BUCKET}`);
   await api.dispose();
+  // The policy of the bucket stays in the config: a later spec that adds a backend would be refused.
+  const ctx = await request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL ?? '' } });
+  expect((await ctx.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
+  await ctx.put('/_/api/admin/config/section/storage', { data: { buckets: { [BUCKET]: null } } });
+  await ctx.dispose();
 });
 
 test('a bucket gets a key, converts, and turns off with a confirmation', async ({ page, baseURL }) => {
