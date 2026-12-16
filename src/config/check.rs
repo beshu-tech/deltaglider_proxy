@@ -519,6 +519,7 @@ impl Config {
         errors.extend(self.coordination_bucket_exposures());
         errors.extend(self.bucket_encryption_errors());
         errors.extend(self.previous_location_errors());
+        errors.extend(self.reserved_destination_errors());
         errors.extend(self.opaque_etag_errors());
         errors.extend(self.kms_key_id_errors());
         errors.extend(self.public_url.as_deref().and_then(public_url_error));

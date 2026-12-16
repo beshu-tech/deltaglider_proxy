@@ -1845,6 +1845,11 @@ async fn plan_action(
             destination_key,
             delete_source_after_success,
         } => {
+            // A reserved name takes no write: refuse BEFORE the shortcut below, or the identical
+            // copies of a restore would let a move delete its sources.
+            if let Some(why) = engine.reserved_name(destination_bucket).await {
+                return Err(copy_failure_message(destination_bucket, destination_key, &why).into());
+            }
             // A transition meets the same expired objects again: a copy-mode
             // run on every run, a move-mode run after a deferral that kept
             // the page's source deletes back. The destination already holds
@@ -2977,6 +2982,94 @@ mod tests {
         let out = run(Some(gate)).await;
         assert_eq!(out.status, "completed", "{out:?}");
         assert_eq!(out.objects_copied, 3, "{out:?}");
+    }
+
+    /// A move rule into a name that a bucket lists in `previous_locations` fails its objects
+    /// BEFORE the "destination already holds it" shortcut: the identical copies that a restore
+    /// left there must never let the run delete the sources.
+    #[tokio::test]
+    async fn a_move_into_a_reserved_name_keeps_every_source() {
+        const K: &str = "5555555555555555555555555555555555555555555555555555555555555555";
+        let dir = tempfile::tempdir().unwrap();
+        let make = |listing: &str| {
+            Config::from_yaml_str(&format!(
+                "storage:\n  filesystem: {}\n  buckets:\n    new:\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{K}\", key_id: new-k{listing} }}\n",
+                dir.path().display()
+            ))
+            .unwrap()
+        };
+        let transition = |delete_source_after_success| LifecycleRule {
+            name: "to-dst".into(),
+            expire_after: Some("1ms".into()),
+            action: crate::config_sections::LifecycleAction::Transition(
+                crate::config_sections::LifecycleTransitionAction {
+                    destination: crate::config_sections::BucketPrefix {
+                        bucket: "dst".into(),
+                        prefix: String::new(),
+                    },
+                    delete_source_after_success,
+                },
+            ),
+            ..rule()
+        };
+        // First engine: the destination holds identical copies (a restore).
+        let first = Arc::new(DynEngine::new(&make(""), None).await.unwrap());
+        for b in ["b", "dst"] {
+            first.create_bucket(b).await.unwrap();
+        }
+        store_all(&first, &["x/1.bin", "x/2.bin"]).await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let db = jobs_db();
+        let copy_rule = transition(false);
+        db.lock()
+            .await
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &copy_rule.name, 0)
+            .unwrap();
+        let out = super::run_rule(
+            db.clone(),
+            &first,
+            &copy_rule,
+            10,
+            "scheduler",
+            3600,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.objects_copied, 2, "{out:?}");
+        drop(first);
+        // Second engine: `new` lists `dst`. The move rule must not delete a source.
+        let engine = Arc::new(
+            DynEngine::new(&make(", previous_locations: [dst]"), None)
+                .await
+                .unwrap(),
+        );
+        let db = jobs_db();
+        let move_rule = transition(true);
+        db.lock()
+            .await
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &move_rule.name, 0)
+            .unwrap();
+        let out = super::run_rule(
+            db.clone(),
+            &engine,
+            &move_rule,
+            10,
+            "scheduler",
+            3600,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!((out.objects_deleted, out.objects_moved), (0, 0), "{out:?}");
+        assert!(out.errors >= 1, "{out:?}");
+        for k in ["x/1.bin", "x/2.bin"] {
+            assert!(engine.head("b", k).await.is_ok(), "{k} was deleted");
+        }
     }
 
     #[tokio::test]

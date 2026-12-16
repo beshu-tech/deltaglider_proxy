@@ -417,10 +417,7 @@ pub(crate) async fn reserved_name_refusal(
     state: &Arc<AppState>,
     bucket: &str,
 ) -> Result<(), S3Error> {
-    use crate::storage::StorageBackend;
-    let engine = state.engine.load_full();
-    let storage = engine.storage();
-    match storage.reserved_name(bucket).await {
+    match state.engine.load().reserved_name(bucket).await {
         Some(why) => Err(S3Error::Gated {
             reason: "reserved-name",
             error: Box::new(S3Error::InvalidBucketState(why)),

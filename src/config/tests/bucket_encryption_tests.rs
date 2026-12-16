@@ -1107,3 +1107,33 @@ storage:
         assert!(e.contains("opaque_etag"), "{block}: {e}");
     }
 }
+
+/// A listed old name takes no write, so a replication rule or a lifecycle transition that
+/// writes into it is a fatal config error: its "destination already holds it" paths must
+/// never see a restored copy there.
+#[test]
+fn a_rule_that_writes_into_a_listed_old_name_is_refused() {
+    let replication = format!(
+        "{}  replication:\n    rules:\n      - name: copy-in\n        source: {{ bucket: releases }}\n        destination: {{ bucket: old-aaa }}\n",
+        restored("[old-aaa]")
+    );
+    let lifecycle = format!(
+        "{}  lifecycle:\n    rules:\n      - name: move-in\n        bucket: releases\n        expire_after: 30d\n        action:\n          type: transition\n          destination: {{ bucket: old-aaa, prefix: \"\" }}\n          delete_source_after_success: true\n",
+        restored("[old-aaa]")
+    );
+    for (doc, rule) in [(replication, "copy-in"), (lifecycle, "move-in")] {
+        let errs = fatal(&doc);
+        assert!(
+            errs.iter().any(|e| e.contains(rule)
+                && e.contains("previous_locations")
+                && e.contains("old-aaa")),
+            "{rule}: {errs:?}"
+        );
+    }
+    // A rule that reads from the old name, or writes elsewhere, is fine.
+    let from_old = format!(
+        "{}  replication:\n    rules:\n      - name: copy-out\n        source: {{ bucket: old-aaa }}\n        destination: {{ bucket: releases }}\n",
+        restored("[old-aaa]")
+    );
+    assert!(fatal(&from_old).is_empty(), "{:?}", fatal(&from_old));
+}

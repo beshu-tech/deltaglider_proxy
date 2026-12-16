@@ -447,6 +447,13 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         self.storage.storage_identity(a) == self.storage.storage_identity(b)
     }
 
+    /// The fixed text when the name of `bucket` is listed in some bucket's
+    /// `previous_locations` on the backend that stores it: no write to it
+    /// ever succeeds (see [`crate::storage::StorageBackend::reserved_name`]).
+    pub async fn reserved_name(&self, bucket: &str) -> Option<String> {
+        self.storage.reserved_name(bucket).await
+    }
+
     /// Why this node refuses writes to `bucket` now (the encryption
     /// witness), from memory; `None` when it writes.
     pub fn write_refusal(&self, bucket: &str) -> Option<String> {
