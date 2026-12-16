@@ -2,7 +2,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { FILES_ONLY_TIP, MISSING_ON_BACKEND_HINT, ONLY_HIDDEN_HINT, nothingStoredHint } from '../listingNotes';
+import { FILES_ONLY_TIP, MISSING_ON_BACKEND_HINT, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
 import { invalidateListBucketsCache, setBucket } from '../s3client';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
@@ -23,7 +23,7 @@ const gz = (name: string) => ({ key: name, size: 10, lastModified: '2026-12-01T1
 test('a folder with only hidden system files says so, and where to show them', async () => {
   showObjects(DELETER, { s3: { objects: [], folders: [], allFolders: ['.dg/'] } });
   expect(await screen.findByText('Only System Files')).toBeInTheDocument();
-  expect(screen.getByText(ONLY_HIDDEN_HINT)).toBeInTheDocument();
+  expect(screen.getByText(onlyHiddenHint('folder'))).toBeInTheDocument();
 });
 
 test('an empty folder below the root explains that a folder exists only while it holds files', async () => {

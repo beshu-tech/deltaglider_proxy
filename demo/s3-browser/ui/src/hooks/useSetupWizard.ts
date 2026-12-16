@@ -11,6 +11,7 @@ import {
   adminStepErrors,
   fsPathError,
   INITIAL_WIZARD,
+  keysAfterSetup,
   MAX_STEP,
   s3StepError,
   SETUP_TEXT,
@@ -20,6 +21,7 @@ import {
   type WizardState,
 } from '../setupWizardView';
 import { generateSetupYaml, setupEnvControl, setupStepComplete } from '../setupYaml';
+import { getCredentials, setCredentials } from '../s3client';
 import { isAbsolutePath } from '../utils';
 
 /** What an apply came to. */
@@ -146,6 +148,8 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     try {
       const resp = await applyConfigYaml(generatedYaml);
       if (!resp.applied) return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };
+      const keys = keysAfterSetup(state, envControl, getCredentials().accessKeyId, configQuery.data?.access_key_id ?? '');
+      if (keys) await setCredentials(keys.accessKeyId, keys.secretAccessKey);
       if (resp.warnings && resp.warnings.length > 0) {
         setAppliedWarnings(resp.warnings);
         return { kind: 'warnings', warnings: resp.warnings };

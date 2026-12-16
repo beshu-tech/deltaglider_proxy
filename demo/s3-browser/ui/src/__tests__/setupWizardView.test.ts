@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { adminStepErrors, appliedWarningsTitle, fsPathError, joinList, overwriteText, s3StepError, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
+import { adminStepErrors, appliedWarningsTitle, fsPathError, joinList, keysAfterSetup, overwriteText, s3StepError, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
 
 const NO_ENV = { adminAccessKeyId: false, adminSecretKey: false, backendKind: null } as const;
 const admin = (o: Partial<Parameters<typeof adminStepErrors>[0]> = {}) => ({ adminAccessKeyId: '', adminSecretKey: '', adminSecretKeyConfirm: '', ...o });
@@ -58,4 +58,14 @@ test('the overwrite warning names what is lost, or says that it cannot tell', ()
   expect(overwriteText(null, 'The current configuration did not load.')).toContain('cannot tell what would be lost');
   expect(appliedWarningsTitle(1)).toBe('The configuration is applied, with 1 warning');
   expect(appliedWarningsTitle(2)).toBe('The configuration is applied, with 2 warnings');
+});
+
+test('a tab takes the new bootstrap keys only when it signed with the replaced ones, or with none', () => {
+  const answers = { adminAccessKeyId: 'NEW', adminSecretKey: 'new-secret-1234' };
+  const taken = { accessKeyId: 'NEW', secretAccessKey: 'new-secret-1234' };
+  expect(keysAfterSetup(answers, NO_ENV, 'OLD', 'OLD')).toEqual(taken);
+  expect(keysAfterSetup(answers, NO_ENV, '', '')).toEqual(taken);
+  expect(keysAfterSetup(answers, NO_ENV, 'AKIA-DANA', 'OLD')).toBeNull();
+  expect(keysAfterSetup(answers, { ...NO_ENV, adminSecretKey: true }, 'OLD', 'OLD')).toBeNull();
+  expect(keysAfterSetup(answers, { ...NO_ENV, adminAccessKeyId: true }, 'OLD', 'OLD')).toEqual({ ...taken, accessKeyId: 'OLD' });
 });

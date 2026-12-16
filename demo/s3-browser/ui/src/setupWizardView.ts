@@ -183,3 +183,18 @@ export function testTitle(t: TestOutcome): string {
 export function testBody(t: TestOutcome): string {
   return t.success ? t.buckets?.slice(0, 10).join(', ') || SETUP_TEXT.noBuckets : t.error ?? '';
 }
+
+/**
+ * The bootstrap S3 keys that this tab signs with after an apply; null: keep its keys. Only a tab
+ * that signed with the replaced bootstrap keys, or with none, takes the new ones. Pure.
+ */
+export function keysAfterSetup(
+  state: Pick<WizardState, 'adminAccessKeyId' | 'adminSecretKey'>,
+  env: Pick<SetupEnvControl, 'adminAccessKeyId' | 'adminSecretKey'>,
+  signedWith: string,
+  replacedKeyId: string,
+): { accessKeyId: string; secretAccessKey: string } | null {
+  const accessKeyId = env.adminAccessKeyId ? replacedKeyId : state.adminAccessKeyId || replacedKeyId;
+  if (env.adminSecretKey || !state.adminSecretKey || !accessKeyId) return null;
+  return signedWith && signedWith !== replacedKeyId ? null : { accessKeyId, secretAccessKey: state.adminSecretKey };
+}

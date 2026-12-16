@@ -5,7 +5,9 @@ import { readStorage, writeStorage } from './safeStorage';
 
 /** The words of the notes around a folder listing, for both interfaces. */
 
-export const ONLY_HIDDEN_HINT = 'This folder holds only hidden system files. Turn on "Show system files" in the account menu to see them.';
+/** `menu`: where the interface keeps its switch. */
+export const onlyHiddenHint = (menu: 'account' | 'folder'): string =>
+  `This folder holds only hidden system files. Turn on "Show ${menu === 'folder' ? 'System Files' : 'system files'}" in the ${menu} menu to see them.`;
 export const MISSING_ON_BACKEND_HINT =
   "The bucket is in this proxy's configuration, but not on the backend it routes to. Check the bucket's backend under Settings, Storage, Buckets, or create the bucket on that backend.";
 export const MISSING_ON_BACKEND_RE = /NoSuchBucket|bucket does not exist/i;

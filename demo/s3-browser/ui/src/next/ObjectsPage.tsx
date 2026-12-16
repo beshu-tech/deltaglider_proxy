@@ -21,7 +21,7 @@ import { isSessionExpired } from '../errorHandling';
 import { needsSignIn } from '../plainError';
 import { failureText } from './errorText';
 import { CompressedNote, FilesOnlyTip } from './ListingNotes';
-import { MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, ONLY_HIDDEN_HINT, nothingStoredHint } from '../listingNotes';
+import { MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
 import { formatBytes, prefixSegments, relativeTime } from '../utils';
 import { isCommandCombo } from '../keyboard';
 import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
@@ -597,7 +597,7 @@ export default function ObjectsPage({
   // A folder made with New Folder… holds its marker: it exists, so it is an Empty Folder, not a typo.
   const emptyFolder =
     !q && !s3.showHidden && s3.allFolders.length > 0
-      ? { title: 'Only System Files', description: ONLY_HIDDEN_HINT }
+      ? { title: 'Only System Files', description: onlyHiddenHint('folder') }
       : prefix && !s3.objects.some((o) => o.key === prefix)
         ? { title: 'Nothing Is Stored Here', description: nothingStoredHint(bucket, prefix, uploadHere) }
         : { title: 'Empty Folder', description: uploadHere ? 'Upload files to add them here' : undefined };

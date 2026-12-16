@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-aria-components';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { SetupView } from '../next/SetupPage';
+import { disconnect, getCredentials } from '../s3client';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -151,6 +152,26 @@ test('apply warnings stay on screen until the admin continues', async () => {
   expect(go).not.toHaveBeenCalledWith('/_/admin/dashboard?ui=next');
   await user.click(screen.getByRole('button', { name: 'Continue' }));
   expect(go).toHaveBeenLastCalledWith('/_/admin/dashboard?ui=next');
+});
+
+test('the tab signs with the new bootstrap keys after the apply, and the warnings stay', async () => {
+  config();
+  http.on('POST', '/_/api/admin/config/apply', json({ applied: true, persisted: true, requires_restart: false, warnings: ['listen_addr needs a restart'] }));
+  http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
+  await user.type(screen.getByRole('textbox', { name: 'Data Directory' }), '/srv/dg');
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Access Key ID' }), 'NEWADMIN');
+  const [secret, again] = screen.getAllByLabelText(/Secret Access Key/);
+  await user.type(secret, 'new-secret-1234');
+  await user.type(again, 'new-secret-1234');
+  for (let i = 0; i < 2; i++) await user.click(await screen.findByRole('button', { name: 'Next' }));
+  await user.click(await screen.findByRole('button', { name: 'Save and Start' }));
+  expect(await screen.findByText('listen_addr needs a restart')).toBeInTheDocument();
+  expect(getCredentials()).toEqual({ accessKeyId: 'NEWADMIN', secretAccessKey: 'new-secret-1234' });
+  disconnect();
 });
 
 test('a refused apply says why and stays on the review', async () => {

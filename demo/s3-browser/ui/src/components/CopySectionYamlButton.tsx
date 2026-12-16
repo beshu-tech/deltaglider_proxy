@@ -9,7 +9,7 @@
  *
  * The System page's "Configuration as YAML" card opens `SectionYamlModal`.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Input, Modal, Space } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import type { SectionName } from '../adminApi';
@@ -33,13 +33,6 @@ export function SectionYamlModal({ section, open, onClose }: SectionYamlModalPro
   const [error, setError] = useState<PlainError | null>(null);
   const [loading, setLoading] = useState(false);
   const { copy, copied } = useCopyToClipboard();
-  const mountedRef = useRef(true);
-  useEffect(
-    () => () => {
-      mountedRef.current = false;
-    },
-    []
-  );
 
   useEffect(() => {
     if (!open || !section) return;
@@ -50,7 +43,7 @@ export function SectionYamlModal({ section, open, onClose }: SectionYamlModalPro
     setAccessEmptyExplainer(false);
     getSectionYaml(section)
       .then((text) => {
-        if (cancelled || !mountedRef.current) return;
+        if (cancelled) return;
         if (section === 'access' && isRedactedEmptyAccessYaml(text)) {
           setAccessEmptyExplainer(true);
           setYaml(`${ACCESS_EMPTY_YAML_EXPLAINER}${text.trim()}\n`);
@@ -60,12 +53,12 @@ export function SectionYamlModal({ section, open, onClose }: SectionYamlModalPro
         }
       })
       .catch((e) => {
-        if (cancelled || !mountedRef.current) return;
+        if (cancelled) return;
         setYaml('');
         setError(plainError(e, `Could not load the ${section} section YAML`));
       })
       .finally(() => {
-        if (!cancelled && mountedRef.current) setLoading(false);
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;

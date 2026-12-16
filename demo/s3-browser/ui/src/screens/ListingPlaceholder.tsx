@@ -8,7 +8,7 @@ import { parentPrefix } from '../utils';
 import { plainError } from '../plainError';
 import { SPACE } from '../components/shared-styles';
 import { useColors } from '../ThemeContext';
-import { MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, ONLY_HIDDEN_HINT, nothingStoredHint } from '../listingNotes';
+import { MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
 
 interface Props {
   bucket: string;
@@ -125,7 +125,7 @@ export default function ListingPlaceholder({
       <EmptyState
         icon={<FolderOpenOutlined />}
         title="Only system files"
-        hint={ONLY_HIDDEN_HINT}
+        hint={onlyHiddenHint('account')}
       />
     );
   }

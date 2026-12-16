@@ -15,12 +15,13 @@ export function useDemoData(onDone: () => void) {
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState('');
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode runs the effect twice: each mount sets it again.
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const generate = async () => {
     setGenerating(true);
     try {
