@@ -156,6 +156,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
   } else if (v.unknownDocId) {
     body = (
       <Placeholder
+        level={1}
         icon="file"
         title="No Page at This Address"
         description={DOCS_TEXT.noPageHint(docId ?? '')}

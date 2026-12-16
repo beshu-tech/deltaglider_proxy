@@ -8,7 +8,7 @@ import { parseSort, toObjectsUrl } from '../objectsUrl';
 import { buildBrowserUrl } from '../urlState';
 import { anyOverlayOpen } from '../keyboard';
 import { isApplePlatform } from '../platform';
-import { isTextEntry } from '../kit/focus';
+import { isTextEntry, useRevealFocus } from '../kit/focus';
 import { isGoToKey } from './shortcuts';
 import { uploadBatchToast } from './uploadsView';
 import { FrameContext } from './frameContext';
@@ -35,6 +35,7 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
   children: ReactNode;
 }) {
   const [goTo, setGoTo] = useState(false);
+  useRevealFocus();
   const openGoTo = useCallback(() => setGoTo(true), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

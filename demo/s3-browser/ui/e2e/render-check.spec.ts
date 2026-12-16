@@ -4544,3 +4544,76 @@ test.describe('System and Compression Health', () => {
     }
   }
 });
+
+test.describe('Setup Wizard, admin sign-in and docs', () => {
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Setup Wizard, admin sign-in and docs render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // The gate screen of a Settings address: the flag stays on it and on the way back.
+        await page.goto('/_/admin/setup?ui=next');
+        await expect(page.getByRole('textbox', { name: 'Admin Password' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `gate-${tag}`);
+        await page.getByRole('textbox', { name: 'Admin Password' }).fill(PASSWORD);
+        await page.getByRole('button', { name: 'Sign In' }).click();
+        await expect(page.getByRole('heading', { level: 1, name: 'Setup Wizard' })).toBeVisible({ timeout: 30_000 });
+        expect(page.url()).toContain('ui=next');
+
+        // Each step until the last one; the wizard never applies here.
+        for (let step = 0; step < 6; step++) {
+          await check(page, testInfo, `setup-${step}-${tag}`);
+          const next = page.getByRole('button', { name: 'Next', exact: true });
+          if (!(await next.isVisible()) || (await next.isDisabled())) break;
+          await next.click();
+        }
+        expect.soft(await keyboardDefects(page, 120), `${tag}: wizard tab stops`).toEqual([]);
+
+        // The docs viewer: index, an article, the search palette and a missing page.
+        await page.goto('/_/docs?ui=next');
+        await expect(page.getByRole('heading', { level: 1, name: 'DeltaGlider Proxy' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `docs-index-${tag}`);
+        await page.getByRole('main').getByRole('link').first().click();
+        await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
+        expect(page.url()).toContain('ui=next');
+        await check(page, testInfo, `docs-article-${tag}`);
+        await page.getByRole('button', { name: 'Search the Docs' }).click();
+        await page.keyboard.type('replication');
+        await expect(page.getByRole('dialog').getByRole('option').first()).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `docs-search-${tag}`);
+        await page.keyboard.press('Escape');
+        await page.goto('/_/docs/no-such-page?ui=next');
+        await expect(page.getByText(/There is no document at/)).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `docs-missing-${tag}`);
+      });
+    }
+  }
+});
+
+test.describe('Objects listing notes', () => {
+  test.beforeAll(async ({ playwright, baseURL }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    for (const n of ['a', 'b', 'c']) expect((await api.put(`/${BUCKET}/packed/${n}.tar.xz`, { data: Buffer.alloc(30_000, n.charCodeAt(0)) })).ok()).toBe(true);
+    await api.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of [390, 1280]) {
+      test(`Objects listing notes render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        await page.goto(`/_/browse/${BUCKET}/packed/?ui=next`);
+        await expect(page.getByText(/compressed files here are stored whole/)).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `notes-compressed-${tag}`);
+        await page.getByRole('button', { name: 'Dismiss the compressed files note' }).click();
+        await expect(page.getByText(/compressed files here are stored whole/)).toHaveCount(0);
+        await page.goto(`/_/browse/${BUCKET}/no-such-folder/?ui=next`);
+        await expect(page.getByRole('heading', { name: 'Nothing Is Stored Here' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `notes-empty-${tag}`);
+      });
+    }
+  }
+});

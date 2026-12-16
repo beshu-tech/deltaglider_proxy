@@ -26,7 +26,8 @@ export function CompressedNote({ objects, location }: { objects: readonly Listed
               setClosed((n) => n + 1);
             }}
           >
-            Dismiss
+            Dismiss{' '}
+            <span className="kit-sr-only">the compressed files note</span>
           </Button>
         </>
       }
@@ -54,7 +55,8 @@ export function FilesOnlyTip({ userKey }: { userKey: string }) {
               setClosed(true);
             }}
           >
-            Dismiss
+            Dismiss{' '}
+            <span className="kit-sr-only">the tip</span>
           </Button>
         </>
       }

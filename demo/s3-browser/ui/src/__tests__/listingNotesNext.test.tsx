@@ -44,7 +44,7 @@ test('three compressed files stored whole get a note that closes for the folder'
   const note = await screen.findByText(/3 compressed files here are stored whole/);
   expect(note).toHaveTextContent('gzip --rsyncable');
   expect(screen.getByRole('link', { name: 'Which formats work well' }).getAttribute('href')).toMatch(/^\/_\/docs\/.*ui=next/);
-  await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+  await user.click(screen.getByRole('button', { name: 'Dismiss the compressed files note' }));
   expect(screen.queryByText(/compressed files here are stored whole/)).toBeNull();
 });
 
@@ -59,7 +59,7 @@ test('a files-only session sees the tip with a link to Settings; closing it is r
   const { unmount } = showObjects(DELETER, { props: { filesOnlyKey: 'AK' } });
   expect(await screen.findByText(new RegExp(`^${FILES_ONLY_TIP.title}\\.`))).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Open Settings' }).getAttribute('href')).toMatch(/^\/_\/admin\/.*ui=next/);
-  await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+  await user.click(screen.getByRole('button', { name: 'Dismiss the tip' }));
   expect(screen.queryByText(new RegExp(FILES_ONLY_TIP.title))).toBeNull();
   unmount();
   showObjects(DELETER, { props: { filesOnlyKey: 'AK' } });

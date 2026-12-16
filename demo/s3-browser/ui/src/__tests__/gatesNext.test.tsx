@@ -106,7 +106,7 @@ test('the docs index lists the groups; an unknown address says so and links the 
 
 test('an unknown doc address says that no page exists', async () => {
   renderDocs('configuration');
-  expect(await screen.findByText('No Page at This Address')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 1, name: 'No Page at This Address' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Go to the Docs Index' }).getAttribute('href')).toBe('/_/docs?ui=next');
 });
 

@@ -147,3 +147,18 @@ export function isTextEntry(target: EventTarget | null): boolean {
   if (target instanceof HTMLInputElement) return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(target.type);
   return target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable;
 }
+
+/**
+ * A native box or switch is a 1 px input at the start of its row, so the browser counts it as
+ * visible while the row lies under a bar. Scroll the whole row (or label) into view on focus.
+ */
+export function useRevealFocus(): void {
+  useEffect(() => {
+    const onFocus = (e: FocusEvent) => {
+      if (!(e.target instanceof HTMLElement)) return;
+      (e.target.closest('label, .kit-row') ?? e.target).scrollIntoView?.({ block: 'nearest' });
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => document.removeEventListener('focusin', onFocus);
+  }, []);
+}

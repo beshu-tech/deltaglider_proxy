@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { expect, onTestFinished, test, vi } from 'vitest';
-import { ReturnFocus, useFocusKeeper } from '../kit/focus';
+import { ReturnFocus, useFocusKeeper, useRevealFocus } from '../kit/focus';
 
 /** A list whose rows each have a link and a Delete button; the delete lands later, as a refetch does. */
 function List({ initial }: { initial: string[] }) {
@@ -173,4 +173,28 @@ test('a closed layer leaves focus alone when the page already moved it', async (
   await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Done' })).toBeNull());
   await new Promise((r) => window.setTimeout(r, 30));
   expect(screen.getByRole('button', { name: 'Elsewhere' })).toHaveFocus();
+});
+
+test('focus on a native box or switch scrolls its whole row into view, not only the 1 px input', () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  onTestFinished(() => void delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView);
+  function Rows() {
+    useRevealFocus();
+    return (
+      <div>
+        <label className="kit-row" data-testid="row">
+          <input type="checkbox" aria-label="Default" />
+        </label>
+        <button type="button">Plain</button>
+      </div>
+    );
+  }
+  render(<Rows />);
+  act(() => screen.getByRole('checkbox', { name: 'Default' }).focus());
+  expect(scroll).toHaveBeenCalledTimes(1);
+  expect(scroll.mock.contexts[0]).toBe(screen.getByTestId('row'));
+  expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+  act(() => screen.getByRole('button', { name: 'Plain' }).focus());
+  expect(scroll.mock.contexts[1]).toBe(screen.getByRole('button', { name: 'Plain' }));
 });
