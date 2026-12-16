@@ -2517,7 +2517,7 @@ mod tests {
             std::time::Duration::from_secs(60),
             admitted::bounded(
                 Some(timeout),
-                &crate::maintenance::gate::Admitted::for_test(),
+                crate::maintenance::gate::Admitted::for_test(),
                 std::future::pending(),
             ),
         )
@@ -4426,8 +4426,8 @@ mod multipart_abort_tests {
                     .await,
             );
             let copy = stream_copy_passthrough(&engine, &lock, req, &meta);
-            let _ = admitted::bounded(None, &crate::maintenance::gate::Admitted::for_test(), copy)
-                .await;
+            let _ =
+                admitted::bounded(None, crate::maintenance::gate::Admitted::for_test(), copy).await;
         });
         crate::test_wait::until("the copy reached its Complete request", || {
             spy.completes_started.load(Ordering::SeqCst) > 0

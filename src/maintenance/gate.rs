@@ -1646,7 +1646,7 @@ mod tests {
         let frees = admit_all(Some(&gate), &["b"]).unwrap();
         let other = admit_stores(Some(&gate), &["other"]).unwrap();
         let none = Admitted::for_test();
-        for a in [&store, &frees, &other, &none] {
+        for a in [&store, &frees, &other, none] {
             assert!(!a.is_cut(), "nothing is armed");
         }
         let wait = async { store.cut().await };
