@@ -1852,28 +1852,169 @@ pub(crate) mod test_support {
         assert_eq!(a.storage_identity("b"), again.storage_identity("b"));
     }
 
-    /// Every `S3Backend::new` in the sources, but the engine's own, names its
-    /// server for the locks: `.in_test_storage(..)` follows it.
+    /// A token of a source file, with its line.
+    struct Tok {
+        text: String,
+        line: usize,
+    }
+
+    /// The tokens of a source file with their delimiters (`(`/`)`, `{`/`}`,
+    /// `[`/`]`): comments and strings are gone.
+    fn tokens(text: &str) -> Option<Vec<Tok>> {
+        use proc_macro2::{Delimiter, TokenTree};
+        fn walk(ts: proc_macro2::TokenStream, out: &mut Vec<Tok>) {
+            for t in ts {
+                let line = t.span().start().line;
+                let mut push = |text: String| out.push(Tok { text, line });
+                match t {
+                    TokenTree::Ident(i) => {
+                        let name = i.to_string();
+                        push(name.strip_prefix("r#").map_or(name.clone(), str::to_string));
+                    }
+                    TokenTree::Punct(p) => push(p.as_char().to_string()),
+                    TokenTree::Literal(_) => {}
+                    TokenTree::Group(g) => {
+                        let (open, close) = match g.delimiter() {
+                            Delimiter::Parenthesis => ("(", ")"),
+                            Delimiter::Brace => ("{", "}"),
+                            Delimiter::Bracket => ("[", "]"),
+                            Delimiter::None => ("", ""),
+                        };
+                        if !open.is_empty() {
+                            push(open.to_string());
+                        }
+                        walk(g.stream(), out);
+                        if !close.is_empty() {
+                            out.push(Tok {
+                                text: close.to_string(),
+                                line,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(text.parse().ok()?, &mut out);
+        Some(out)
+    }
+
+    /// The lines of the calls `S3Backend::new(..)` (also through an alias or
+    /// `<S3Backend>::new`) whose chain, up to the next `;` or the end of its
+    /// block, has no `in_test_storage`. The body of `exempt_fn` is exempt.
+    fn unnamed_backends(toks: &[Tok], exempt_fn: Option<&str>) -> Vec<usize> {
+        let is = |i: usize, t: &str| toks.get(i).is_some_and(|x| x.text == t);
+        let mut names = vec!["S3Backend".to_string()];
+        for i in 0..toks.len() {
+            // `use ..S3Backend as X`, `type X = S3Backend`.
+            if is(i, "S3Backend") && is(i + 1, "as") {
+                if let Some(x) = toks.get(i + 2) {
+                    names.push(x.text.clone());
+                }
+            }
+            if is(i, "type") && is(i + 2, "=") && is(i + 3, "S3Backend") {
+                names.push(toks[i + 1].text.clone());
+            }
+        }
+        let exempt = exempt_fn.and_then(|name| {
+            let at = (0..toks.len()).find(|&i| is(i, "fn") && is(i + 1, name))?;
+            let open = (at..toks.len()).find(|&i| is(i, "{"))?;
+            let mut depth = 0usize;
+            for (i, t) in toks.iter().enumerate().skip(open) {
+                match t.text.as_str() {
+                    "{" | "(" | "[" => depth += 1,
+                    "}" | ")" | "]" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(open..i);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        });
+        let mut bad = Vec::new();
+        for i in 0..toks.len() {
+            if !names.contains(&toks[i].text) {
+                continue;
+            }
+            let j = if is(i + 1, ">") { i + 2 } else { i + 1 };
+            if !(is(j, ":") && is(j + 1, ":") && is(j + 2, "new") && is(j + 3, "(")) {
+                continue;
+            }
+            if exempt.as_ref().is_some_and(|r| r.contains(&i)) {
+                continue;
+            }
+            let (mut depth, mut named) = (0usize, false);
+            for t in &toks[j + 3..] {
+                match t.text.as_str() {
+                    "(" | "{" | "[" => depth += 1,
+                    ")" | "}" | "]" if depth == 0 => break,
+                    ")" | "}" | "]" => depth -= 1,
+                    ";" if depth == 0 => break,
+                    "in_test_storage" => named = true,
+                    _ => {}
+                }
+            }
+            if !named {
+                bad.push(toks[i].line);
+            }
+        }
+        bad
+    }
+
+    /// Every `S3Backend::new` in the sources, but the engine's own
+    /// (`build_raw_backend_native`), names its server for the locks:
+    /// `.in_test_storage(..)` is in its chain.
     #[test]
     fn every_test_backend_made_by_new_names_its_storage() {
-        let call = ["S3Backend", "::new("].concat();
         let mut bad = Vec::new();
         for path in crate::source_scan::rust_files("src") {
             let rel = crate::source_scan::rel(&path);
-            if rel.ends_with("engine/construction.rs") || rel.ends_with("storage/s3/mod.rs") {
-                continue;
-            }
             let text = crate::source_scan::read(&rel);
-            for (at, _) in text.match_indices(&call) {
-                let tail: String = text[at..].chars().take(500).collect();
-                if !tail.contains("in_test_storage(") {
-                    bad.push(format!("{rel}:{}", text[..at].lines().count() + 1));
-                }
+            let Some(toks) = tokens(&text) else {
+                assert!(
+                    !text.contains("S3Backend"),
+                    "{rel} does not lex and names S3Backend"
+                );
+                continue;
+            };
+            let exempt = rel
+                .ends_with("engine/construction.rs")
+                .then_some("build_raw_backend_native");
+            for line in unnamed_backends(&toks, exempt) {
+                bad.push(format!("{rel}:{line}"));
             }
         }
         assert!(
             bad.is_empty(),
             "S3Backend built without `.in_test_storage(endpoint)` (two tests would share locks): {bad:?}"
+        );
+    }
+
+    /// The walker catches what the old text window let through.
+    #[test]
+    fn the_backend_walker_sees_every_spelling_of_the_call() {
+        let bad = |src: &str| unnamed_backends(&tokens(src).unwrap(), None).len();
+        let ok =
+            "async fn f() { let s = S3Backend::new(&c, n).await.unwrap().in_test_storage(&e); }";
+        assert_eq!(bad(ok), 0);
+        // Two calls side by side: the second names nothing.
+        let adjacent = "async fn f() { let a = S3Backend::new(&c, n).await.unwrap().in_test_storage(&e);\n let b = S3Backend::new(&c, n).await.unwrap(); }";
+        assert_eq!(bad(adjacent), 1);
+        assert_eq!(bad("use x::S3Backend as B; fn f() { B::new(&c, n); }"), 1);
+        assert_eq!(bad("type B = S3Backend; fn f() { B::new(&c, n); }"), 1);
+        assert_eq!(bad("fn f() { <S3Backend>::new(&c, n); }"), 1);
+        assert_eq!(
+            bad("fn f() { S3Backend::new(&c, n); // .in_test_storage(&e)\n }"),
+            1
+        );
+        assert_eq!(bad("fn f() -> S3Backend { r#S3Backend::new(&c, n) }\nfn g() { x.in_test_storage(&e); }"), 1);
+        // A call at the end of a block stops at the block.
+        assert_eq!(
+            bad("fn f() { { S3Backend::new(&c, n) }\n g().in_test_storage(&e); }"),
+            1
         );
     }
 
