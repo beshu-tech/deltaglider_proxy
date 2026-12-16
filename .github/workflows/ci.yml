@@ -361,6 +361,7 @@ jobs:
               multipart_relay_test::
               replication_target_only_test::
               replication_test::
+              slow_body_test::
               storage_status_test::
               storage_resilience_test::
               unmanaged_objects_test::

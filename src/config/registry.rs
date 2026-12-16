@@ -78,8 +78,8 @@ const REGISTERED: &[EnvVarEntry] = &[
     },
     EnvVarEntry {
         name: "DGP_MAX_PASSTHROUGH_OBJECT_SIZE",
-        description: "Max passthrough object size in bytes for the streaming multipart copy path",
-        example: "68719476736",
+        description: "Max passthrough object size in bytes for the streaming multipart copy path, or auto (default: the higher of 64 GiB and max_object_size)",
+        example: "auto",
         category: "Delta Engine",
     },
     EnvVarEntry {

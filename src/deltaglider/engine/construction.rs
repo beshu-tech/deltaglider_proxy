@@ -702,7 +702,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             ),
             cache: Arc::new(ReferenceCache::new(config.cache_size_mb)),
             max_object_size: config.max_object_size_bytes(),
-            max_passthrough_object_size: config.max_passthrough_object_size,
+            max_passthrough_object_size: config.max_passthrough_bytes(),
             codec_semaphore: Arc::new(Semaphore::new(codec_concurrency)),
             prefix_locks: shared_prefix_locks(),
             reference_lock: None,

@@ -779,9 +779,13 @@ where
             },
             request_slots,
         ))
-        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
-            axum::http::StatusCode::GATEWAY_TIMEOUT,
-            std::time::Duration::from_secs(config.tuning.request_timeout_secs),
+        // The total time of the request, 504 at its end; a body that is read
+        // under the stall rule and the phases with a bound of their own pause it.
+        .layer(middleware::from_fn_with_state(
+            crate::request_deadline::RequestBudget(std::time::Duration::from_secs(
+                config.tuning.request_timeout_secs,
+            )),
+            crate::request_deadline::request_deadline,
         ))
         .layer({
             // SECURITY: In production (single-port architecture), CORS is not

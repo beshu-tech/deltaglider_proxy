@@ -272,13 +272,13 @@ pub(crate) fn heartbeat_secs(replication: &ReplicationConfig) -> i64 {
     }
 }
 
-/// Per-object copy timeout. `None` when disabled ("0s"/0 or unparseable —
-/// unparseable should never reach here; config load validates humantime).
+/// Per-object copy total. `None` for `auto` (the stall rule of the copy
+/// stream bounds the copy), `0s`, or text that does not parse (a config
+/// warning names it).
 pub(crate) fn object_timeout(replication: &ReplicationConfig) -> Option<Duration> {
-    match humantime::parse_duration(&replication.object_timeout) {
-        Ok(d) if d.is_zero() => None,
-        Ok(d) => Some(d),
-        Err(_) => None,
+    match crate::config_sections::parse_object_timeout(&replication.object_timeout) {
+        Ok(crate::config_sections::ObjectTimeout::Total(d)) => Some(d),
+        _ => None,
     }
 }
 
@@ -286,6 +286,20 @@ pub(crate) fn object_timeout(replication: &ReplicationConfig) -> Option<Duration
 mod tests {
     use super::*;
     use crate::config_sections::ReplicationConfig;
+
+    #[test]
+    fn only_a_set_total_bounds_a_copy() {
+        let with = |text: &str| {
+            object_timeout(&ReplicationConfig {
+                object_timeout: text.to_string(),
+                ..ReplicationConfig::default()
+            })
+        };
+        assert_eq!(with("auto"), None, "auto: the stall rule bounds the copy");
+        assert_eq!(with("0s"), None);
+        assert_eq!(with("30m"), Some(Duration::from_secs(1800)));
+        assert_eq!(object_timeout(&ReplicationConfig::default()), None);
+    }
 
     #[test]
     fn scheduler_tick_uses_configured_duration() {

@@ -542,7 +542,7 @@ pub(super) fn completion_stores_from_parts(
     total_parts_size: u64,
 ) -> bool {
     !engine.write_tries_delta(bucket, key, user_metadata, total_parts_size)
-        || total_parts_size > engine.tuning().mpu_delta_reconstruct_max_bytes
+        || total_parts_size > engine.tuning().mpu_reconstruct_max()
 }
 
 pub(super) async fn list_multipart_uploads(

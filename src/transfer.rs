@@ -186,11 +186,10 @@ impl ObjectTransferOutcome {
 /// with the [`crate::maintenance::gate::Admitted`] proof of its destination bucket. Source guard
 /// `background_writers_are_admitted`: those modules write only through
 /// here.
-/// The per-object copy timeout of the background copies that have no
-/// configured one (lifecycle transitions): the default of
-/// `replication.object_timeout`.
-pub(crate) const DEFAULT_OBJECT_TIMEOUT: std::time::Duration =
-    std::time::Duration::from_secs(30 * 60);
+/// The per-object copy total of the background copies that have no
+/// configured one (lifecycle transitions): none, as `replication.object_timeout:
+/// auto`; the stall rule of the copy stream bounds the copy.
+pub(crate) const DEFAULT_OBJECT_TIMEOUT: Option<std::time::Duration> = None;
 
 /// The lock a copy holds on its destination object. Shared, so a commit
 /// that runs in its own task ([`detached_commit`]) keeps it to its end.
@@ -2327,6 +2326,13 @@ async fn spooled_copy(
                 max: limit,
             }
             .into(),
+            e @ IngestError::Stalled { .. } => CopyError::storage(
+                "source stream stalled",
+                crate::storage::StorageError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    e.to_string(),
+                )),
+            ),
             IngestError::Engine(e) => e.into(),
         })?;
     if !meta.file_sha256.is_empty() && body.hashes().sha256() != meta.file_sha256 {

@@ -464,8 +464,9 @@ pub struct ReplicationConfig {
     #[serde(default = "default_max_failures")]
     pub max_failures_retained: u32,
 
-    /// Per-object copy timeout (humantime). Bounds a stalled copy so it fails
-    /// fast instead of hanging until lease lapse. `0s` disables. Default `30m`.
+    /// Per-object copy limit: `auto` (default; no total, the body stall rule
+    /// of the copy stream ends a stalled copy) or a humantime total. `0s` =
+    /// no limit at all.
     #[serde(default = "default_object_timeout")]
     pub object_timeout: String,
 
@@ -546,9 +547,33 @@ fn default_heartbeat_interval() -> String {
 }
 
 fn default_object_timeout() -> String {
-    // Per-object copy ceiling — bounds a stalled copy instead of hanging until
-    // lease lapse. "0s" disables (rely on the data-plane per-part timeout).
-    "30m".to_string()
+    "auto".to_string()
+}
+
+/// What `replication.object_timeout` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectTimeout {
+    /// No total: the stall rule of the copy stream bounds the copy.
+    Auto,
+    /// A total for one copy.
+    Total(std::time::Duration),
+    /// `0s`: no limit.
+    Off,
+}
+
+/// Pure: parse `replication.object_timeout` (`auto` or a humantime).
+pub fn parse_object_timeout(text: &str) -> Result<ObjectTimeout, String> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("auto") {
+        return Ok(ObjectTimeout::Auto);
+    }
+    match humantime::parse_duration(text) {
+        Ok(d) if d.is_zero() => Ok(ObjectTimeout::Off),
+        Ok(d) => Ok(ObjectTimeout::Total(d)),
+        Err(e) => Err(format!(
+            "replication.object_timeout={text} is neither 'auto' nor a valid humantime duration: {e}"
+        )),
+    }
 }
 
 fn default_object_skip_after_failures() -> u32 {
@@ -1668,7 +1693,7 @@ pub struct AdvancedSection {
     pub max_object_size: Option<crate::config::limits::BytesOrAuto>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_passthrough_object_size: Option<u64>,
+    pub max_passthrough_object_size: Option<crate::config::limits::BytesOrAuto>,
 
     /// Seconds a verified reconstruction of a large delta object stays
     /// cached for more range reads of it (`0` = off, default 60).
@@ -2281,6 +2306,10 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
                 cfg.heartbeat_interval, cfg.lease_ttl
             ));
         }
+    }
+
+    if let Err(message) = parse_object_timeout(&cfg.object_timeout) {
+        warnings.push(message);
     }
 
     // Concurrency knobs: warn on out-of-range, the worker clamps at use.
@@ -3600,6 +3629,32 @@ mod tests {
         cfg.rules[0].batch_size = 0;
         let warnings = validate_replication(&cfg);
         assert!(warnings.iter().any(|w| w.contains("batch_size")));
+    }
+
+    #[test]
+    fn object_timeout_reads_auto_a_total_or_off() {
+        use std::time::Duration;
+        for (text, want) in [
+            ("auto", Ok(ObjectTimeout::Auto)),
+            (" AUTO ", Ok(ObjectTimeout::Auto)),
+            ("30m", Ok(ObjectTimeout::Total(Duration::from_secs(1800)))),
+            ("1h 5s", Ok(ObjectTimeout::Total(Duration::from_secs(3605)))),
+            ("0s", Ok(ObjectTimeout::Off)),
+        ] {
+            assert_eq!(parse_object_timeout(text), want, "{text}");
+        }
+        for bad in ["", "soon", "-1", "30"] {
+            assert!(parse_object_timeout(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(ReplicationConfig::default().object_timeout, "auto");
+        let mut cfg = ReplicationConfig::default();
+        assert!(validate_replication(&cfg)
+            .iter()
+            .all(|w| !w.contains("object_timeout")));
+        cfg.object_timeout = "soon".into();
+        assert!(validate_replication(&cfg)
+            .iter()
+            .any(|w| w.contains("object_timeout")));
     }
 
     #[test]

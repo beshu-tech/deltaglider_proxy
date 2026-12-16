@@ -1873,6 +1873,8 @@ impl<B: StorageBackend> EncryptingBackend<B> {
                 ))
             }
         };
+        // The encrypting write reads its files in 256 KiB steps: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let (ct, stored) = self
             .encrypt_into_spool(
                 &site,

@@ -762,6 +762,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         // max_stdout guard was missing on the streaming path).
         let output_cap = metadata.file_size;
 
+        // The codec's stall watchdog bounds this phase: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         // A Write sink that tees to the spool file AND a running SHA-256, capped.
         let actual_sha = tokio::task::spawn_blocking(move || -> Result<String, EngineError> {
             struct HashingWriter<W: Write> {

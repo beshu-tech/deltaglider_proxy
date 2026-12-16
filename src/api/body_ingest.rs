@@ -221,6 +221,7 @@ where
         e @ IngestError::SpoolTooSmall { .. } => S3Error::EntityTooLargeReason(e.to_string()),
         e @ IngestError::TooLong { .. } => S3Error::InvalidArgument(e.to_string()),
         e @ IngestError::Incomplete { .. } => S3Error::IncompleteBody(e.to_string()),
+        e @ IngestError::Stalled { .. } => S3Error::RequestTimeout(e.to_string()),
         IngestError::Engine(e) => e.into(),
     }
 }

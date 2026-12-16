@@ -149,7 +149,7 @@ storage:
   #   lease_ttl: "300s"
   #   heartbeat_interval: "60s"
   #   max_failures_retained: 100
-  #   object_timeout: "30m"          # 0s disables
+  #   object_timeout: "auto"         # auto: a stalled copy stream ends the copy; "30m" = a total; 0s = no limit
   #   object_skip_after_failures: 5  # 0 = never skip a failing object
   #   transfers: 4                   # objects copied at once
   #   upload_concurrency: 4          # parts in flight per large object
@@ -291,7 +291,7 @@ storage:
 #   filtered_list_max_engine_pages: 50   # backend pages one filtered LIST may read
 #   max_object_size: auto           # bytes or "auto" (default): 37.5 % of the spool budget
                                     # with the default limits (DGP_SPOOL_MAX_BYTES=auto)
-#   max_passthrough_object_size: 68719476736   # default 64 GiB
+#   max_passthrough_object_size: auto   # default: the higher of 64 GiB and max_object_size
 #   range_spool_ttl_secs: 60        # keep a verified delta reconstruction for more range reads
                                     # (0 = off; also turns off the reference cache, DGP_REFERENCE_CACHE_MAX_BYTES)
 #   codec_concurrency: 16           # xdelta3 processes at once

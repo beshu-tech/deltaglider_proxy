@@ -29,12 +29,13 @@
 //! the permits (RAII), so nothing partial is kept.
 
 use bytes::{Bytes, BytesMut};
-use futures::{Stream, StreamExt};
+use futures::{Future, Stream, StreamExt};
 use md5::{Digest as _, Md5};
 use sha2::Sha256;
 
 use crate::deltaglider::memory_budget::MemoryPermit;
 use crate::deltaglider::spool::{mib_ceil, HeldSpool, Spool, SpoolFillError, SpoolReservation};
+use crate::deltaglider::stall_guard::{StallClock, StallPolicy, Verdict};
 use crate::deltaglider::{
     DeltaGliderEngine, EngineError, KnownSha256, SpoolWait, BLOCKING_HASH_THRESHOLD,
 };
@@ -414,6 +415,9 @@ pub enum IngestError<E> {
     TooLong { declared: u64 },
     /// The body ended before `declared` bytes (IncompleteBody).
     Incomplete { declared: u64, received: u64 },
+    /// The body was sent below the rate rule: in one window of `window_secs`
+    /// it sent less than `min_bytes` (`RequestTimeout`, 400).
+    Stalled { window_secs: u64, min_bytes: u64 },
     /// No spool budget now (`Overloaded`, a 503 SlowDown) or a spool
     /// write failed.
     Engine(EngineError),
@@ -458,6 +462,14 @@ impl<E: std::fmt::Display> std::fmt::Display for IngestError<E> {
             Self::Incomplete { declared, received } => write!(
                 f,
                 "the body ended after {received} of its declared {declared} bytes"
+            ),
+            Self::Stalled {
+                window_secs,
+                min_bytes,
+            } => write!(
+                f,
+                "the body sent less than {min_bytes} bytes in {window_secs} seconds \
+                 (DGP_RESPONSE_STALL_SECS, DGP_RESPONSE_MAX_HOLD_SECS)"
             ),
             Self::Engine(e) => e.fmt(f),
         }
@@ -551,7 +563,7 @@ struct Reserve {
 
 async fn into_spool<B, S, E>(
     engine: &DeltaGliderEngine<B>,
-    mut stream: S,
+    stream: S,
     plan: IngestPlan,
     reserve: Reserve,
 ) -> Result<IngestedBody, IngestError<E>>
@@ -578,12 +590,33 @@ where
     let spool = storage
         .file()
         .map_err(|e| IngestError::Engine(EngineError::Storage(e.into())))?;
+    // A body above the spool threshold holds a reservation: it is cut only
+    // when it sends less than the rate rule asks, and the request's total
+    // clock waits while it is read. A smaller body keeps the total.
+    let tuning = engine.tuning();
+    // A body with no exact length (a form file: `declared` is a cap) asks the floor only.
+    let policy = (plan.declared > engine.spool_threshold()).then(|| {
+        StallPolicy::for_request_body(
+            if plan.strict_length { plan.declared } else { 0 },
+            tuning.response_stall_secs,
+            tuning.response_max_hold_secs,
+        )
+    });
+    let _total_clock = policy.map(|_| crate::request_deadline::pause());
+    let mut stream = PacedBody::new(stream, policy);
     // Capped at the declared length, which the reservation covers.
     let fill = spool
         .fill_from_stream(&mut stream, plan.declared, plan.sha256)
         .await
         .map_err(|e| match e {
-            SpoolFillError::Source(e) => IngestError::Source(e),
+            SpoolFillError::Source(Paced::Stalled {
+                window_secs,
+                min_bytes,
+            }) => IngestError::Stalled {
+                window_secs,
+                min_bytes,
+            },
+            SpoolFillError::Source(Paced::Source(e)) => IngestError::Source(e),
             SpoolFillError::Write(e) => IngestError::Engine(EngineError::Storage(e.into())),
             SpoolFillError::Overrun { .. } => IngestError::TooLong {
                 declared: plan.declared,
@@ -596,6 +629,104 @@ where
         hashes: fill.hashes,
         storage,
     })
+}
+
+/// A body stream that failed, or that the rate rule cut.
+enum Paced<E> {
+    Source(E),
+    Stalled { window_secs: u64, min_bytes: u64 },
+}
+
+/// A request body under the rate rule ([`StallPolicy`]): in each window of
+/// client time it must send the minimum, or the next poll fails with
+/// [`Paced::Stalled`]. The time that the consumer spends on a chunk (the
+/// spool write) is not the client's and does not count. With no policy the
+/// stream passes through.
+struct PacedBody<S> {
+    inner: S,
+    rule: Option<(StallClock, StallPolicy)>,
+    base: tokio::time::Instant,
+    wake: std::pin::Pin<Box<tokio::time::Sleep>>,
+    /// When the consumer got the last chunk: its processing runs since.
+    handed_out: bool,
+}
+
+impl<S> PacedBody<S> {
+    fn new(inner: S, policy: Option<StallPolicy>) -> Self {
+        Self {
+            inner,
+            rule: policy.map(|p| (StallClock::new(0, p), p)),
+            base: tokio::time::Instant::now(),
+            wake: Box::pin(tokio::time::sleep(std::time::Duration::ZERO)),
+            handed_out: false,
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX / 2)
+    }
+}
+
+impl<S, E> Stream for PacedBody<S>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+{
+    type Item = Result<Bytes, Paced<E>>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+        let this = &mut *self;
+        if this.rule.is_none() {
+            return this
+                .inner
+                .poll_next_unpin(cx)
+                .map(|item| item.map(|r| r.map_err(Paced::Source)));
+        }
+        if std::mem::take(&mut this.handed_out) {
+            // The consumer is back: the time since the last chunk was its own.
+            let now = this.now_ms();
+            if let Some((clock, _)) = this.rule.as_mut() {
+                clock.chunk(now, 0);
+            }
+        }
+        loop {
+            let now = this.now_ms();
+            let (clock, policy) = this.rule.as_mut().expect("rule checked above");
+            match clock.check(now) {
+                Verdict::Cut => {
+                    return Poll::Ready(Some(Err(Paced::Stalled {
+                        window_secs: policy.window.as_secs(),
+                        min_bytes: policy.min_bytes,
+                    })));
+                }
+                Verdict::Wait(ms) => this
+                    .wake
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + std::time::Duration::from_millis(ms)),
+            }
+            match this.inner.poll_next_unpin(cx) {
+                Poll::Ready(Some(Ok(chunk))) => {
+                    let now = this.now_ms();
+                    if let Some((clock, _)) = this.rule.as_mut() {
+                        clock.chunk(now, chunk.len() as u64);
+                        clock.wait_begins(now);
+                    }
+                    this.handed_out = true;
+                    return Poll::Ready(Some(Ok(chunk)));
+                }
+                Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(Paced::Source(e)))),
+                Poll::Ready(None) => return Poll::Ready(None),
+                Poll::Pending => {
+                    if this.wake.as_mut().poll(cx).is_pending() {
+                        return Poll::Pending;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// [`ingest`] of a body that is in memory already (tests that store a
@@ -634,6 +765,102 @@ fn check_length<E>(plan: IngestPlan, received: u64) -> Result<(), IngestError<E>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- the rate rule on a request body ----
+
+    const KIB: u64 = 1024;
+
+    fn rule(window_secs: u64) -> Option<StallPolicy> {
+        Some(StallPolicy {
+            window: std::time::Duration::from_secs(window_secs),
+            min_bytes: 64 * KIB,
+        })
+    }
+
+    /// A body that sends `(size, pause before it)` pieces.
+    fn timed(
+        pieces: Vec<(usize, u64)>,
+    ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Unpin {
+        Box::pin(futures::stream::unfold(
+            pieces.into_iter(),
+            |mut it| async move {
+                let (len, pause) = it.next()?;
+                tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
+                Some((Ok(Bytes::from(vec![1u8; len])), it))
+            },
+        ))
+    }
+
+    async fn drain<S>(mut body: PacedBody<S>) -> Result<u64, (u64, u64)>
+    where
+        S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin,
+    {
+        let mut total = 0;
+        while let Some(chunk) = body.next().await {
+            match chunk {
+                Ok(c) => total += c.len() as u64,
+                Err(Paced::Stalled {
+                    window_secs,
+                    min_bytes,
+                }) => return Err((window_secs, min_bytes)),
+                Err(Paced::Source(e)) => panic!("{e}"),
+            }
+        }
+        Ok(total)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_steady_body_is_never_cut_however_long_it_takes() {
+        // 100 KiB every 30 s for 20 minutes.
+        let pieces = vec![(100 * KIB as usize, 30); 40];
+        let sent = drain(PacedBody::new(timed(pieces), rule(60)))
+            .await
+            .unwrap();
+        assert_eq!(sent, 40 * 100 * KIB);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_body_is_cut_after_one_window() {
+        let started = tokio::time::Instant::now();
+        let err = drain(PacedBody::new(timed(vec![(10, 0), (10, 3600)]), rule(60)))
+            .await
+            .unwrap_err();
+        assert_eq!(err, (60, 64 * KIB));
+        assert_eq!(started.elapsed().as_secs(), 60);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_trickle_below_the_minimum_is_cut() {
+        // 1 KiB every 20 s: 3 KiB per window.
+        let err = drain(PacedBody::new(
+            timed(vec![(KIB as usize, 20); 50]),
+            rule(60),
+        ))
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, 60);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_consumers_own_time_is_not_the_clients() {
+        let mut body = PacedBody::new(timed(vec![(100 * KIB as usize, 1); 3]), rule(60));
+        for _ in 0..3 {
+            let chunk = body.next().await.unwrap().ok().unwrap();
+            assert_eq!(chunk.len() as u64, 100 * KIB);
+            // The spool write takes ten minutes.
+            tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+        }
+        assert!(body.next().await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn with_no_rule_the_stream_passes_through() {
+        let sent = drain(PacedBody::new(timed(vec![(10, 7200), (10, 7200)]), None))
+            .await
+            .unwrap();
+        assert_eq!(sent, 20);
+    }
+
     use proptest::prelude::*;
 
     const MIB: u64 = 1024 * 1024;

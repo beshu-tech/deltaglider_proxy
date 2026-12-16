@@ -613,6 +613,8 @@ impl S3Backend {
         // deadline use their total.
         let body = FileBody::open(files).await?;
         let stored_size = body.len();
+        // `upload_timeouts` bounds this upload by its progress: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         // One PutObject takes at most 5 GiB: a larger body is a backend
         // multipart upload, with the same condition on its Complete.
         // Boxed: the future of the multipart upload stays out of the frame

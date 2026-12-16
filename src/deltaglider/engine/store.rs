@@ -1373,6 +1373,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let delta_path = delta_spool.path().to_path_buf();
         let encode_start = Instant::now();
 
+        // The codec's stall watchdog bounds this phase: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         // Encode body→delta spool, aborting if the delta exceeds the cap (ratio
         // loses — Spike C). A capped-write error signals "passthrough wins".
         let encoded = tokio::task::spawn_blocking(move || -> Result<Option<u64>, EngineError> {
@@ -2995,6 +2997,117 @@ mod delta_ceiling_tests {
         assert_eq!(reason.as_deref(), Some("delta-unavailable"));
         let (delta, _) = second_put(budget, between).await;
         assert!(delta, "the same size is a delta in a plain bucket");
+    }
+
+    /// A multipart Complete as the multipart store makes it: the relay parts
+    /// of the upload hold their spool reservations, then the Complete joins
+    /// them into one file and encodes it. The second object's storage form
+    /// and passthrough reason.
+    async fn second_multipart(budget: u64, size: u64) -> (bool, Option<String>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let backend = FilesystemBackend::new(tmp.path().join("data"))
+            .await
+            .unwrap();
+        backend.create_bucket("b").await.unwrap();
+        let mut engine =
+            DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None);
+        engine.spool = Arc::new(
+            crate::deltaglider::spool::SpoolDir::new(tmp.path().join("spool"), budget).unwrap(),
+        );
+        let v1: Vec<u8> = (0..size as u32)
+            .map(|n| (n.wrapping_mul(2654435761) >> 13) as u8)
+            .collect();
+        let mut v2 = v1.clone();
+        v2[size as usize / 2..size as usize / 2 + 100].fill(0xAB);
+        // The baseline, as a plain PUT (its reservations end with the call).
+        let body = engine.spool_acquire_ungated(size).await.unwrap();
+        tokio::fs::write(body.path(), &v1).await.unwrap();
+        let lock = engine
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/a.zip",
+                crate::types::WriteOrigin::Client,
+            )
+            .await;
+        engine
+            .store_spooled_delta(
+                &lock,
+                "b",
+                "rel/a.zip",
+                &body,
+                size,
+                None,
+                HashMap::new(),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        drop(lock);
+        drop(body);
+        // The upload: one relay file of 1 MiB per part, each holding its
+        // reservation until the Complete ends.
+        let mut held = Vec::new();
+        let mut parts = Vec::new();
+        for chunk in v2.chunks(MIB as usize) {
+            let part = engine
+                .spool_acquire_ungated(chunk.len() as u64)
+                .await
+                .unwrap();
+            tokio::fs::write(part.path(), chunk).await.unwrap();
+            parts.push(super::RelayPart::of_file(part.path()));
+            held.push(part);
+        }
+        let lock = engine
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/b.zip",
+                crate::types::WriteOrigin::Client,
+            )
+            .await;
+        engine
+            .store_relayed_parts_delta_with_multipart_etag(
+                &lock,
+                "b",
+                "rel/b.zip",
+                &parts,
+                size,
+                None,
+                HashMap::new(),
+                "\"0123456789abcdef0123456789abcdef-2\"".to_string(),
+            )
+            .await
+            .unwrap();
+        drop(lock);
+        drop(held);
+        let meta = engine.head("b", "rel/b.zip").await.unwrap();
+        (
+            matches!(meta.storage_info, crate::types::StorageInfo::Delta { .. }),
+            meta.passthrough_reason,
+        )
+    }
+
+    /// The Complete of a multipart upload holds the relay parts, the joined
+    /// file, the reference and the delta output: four files, as
+    /// `DELTA_FILES_WITH_BODY_COPY` says.
+    #[tokio::test]
+    async fn the_multipart_delta_ceiling_is_a_quarter_of_the_budget() {
+        let budget = 32 * MIB;
+        let ceiling = crate::config::limits::delta_ceiling_with_body_copy(budget);
+        assert_eq!(ceiling, 8 * MIB);
+        let (delta, _) = second_multipart(budget, ceiling - MIB).await;
+        assert!(delta, "an upload below the quarter is a delta");
+        // Above a quarter but below a third: a plain PUT takes a delta, a
+        // multipart Complete does not.
+        let between = ceiling + MIB;
+        assert!(between < crate::config::limits::delta_ceiling(budget));
+        let (delta, reason) = second_multipart(budget, between).await;
+        assert!(!delta, "an upload above the quarter is stored whole");
+        assert_eq!(reason.as_deref(), Some("delta-unavailable"));
+        let (delta, _) = second_put(budget, between).await;
+        assert!(delta, "the same size is a delta for a plain PUT");
     }
 }
 

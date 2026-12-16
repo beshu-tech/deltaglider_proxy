@@ -1364,7 +1364,7 @@ async fn completion_assembles_only_a_delta_candidate() {
         },
     );
     let engine: DynEngine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &config, None);
-    let limit = engine.tuning().mpu_delta_reconstruct_max_bytes;
+    let limit = engine.tuning().mpu_reconstruct_max();
     let none = HashMap::new();
     let hint = HashMap::from([("dg-no-delta".to_string(), "true".to_string())]);
     let parts =

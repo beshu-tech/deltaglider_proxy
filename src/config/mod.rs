@@ -134,10 +134,12 @@ pub struct Config {
     /// Maximum passthrough object size for the streaming multipart paths
     /// (Phase B). Decoupled from `max_object_size` (which gates the
     /// buffered delta/reference RAM ceiling) because streaming copies are
-    /// O(part_size) in memory and can handle far larger objects. Default
-    /// 64 GiB.
-    #[serde(default = "default_max_passthrough_object_size")]
-    pub max_passthrough_object_size: u64,
+    /// O(part_size) in memory and can handle far larger objects. `auto`
+    /// (default): the higher of 64 GiB and `max_object_size`
+    /// ([`limits::max_passthrough`]). Read the effective value with
+    /// [`Config::max_passthrough_bytes`].
+    #[serde(default)]
+    pub max_passthrough_object_size: limits::BytesOrAuto,
 
     /// Seconds a verified reconstruction of a large delta object stays
     /// cached, so the other range reads of the object skip the decode
@@ -1017,10 +1019,6 @@ pub(crate) fn default_max_delta_ratio() -> f32 {
     0.75
 }
 
-pub(crate) fn default_max_passthrough_object_size() -> u64 {
-    64 * 1024 * 1024 * 1024 // 64 GiB
-}
-
 pub(crate) fn default_range_spool_ttl_secs() -> u64 {
     60
 }
@@ -1119,7 +1117,7 @@ impl Default for Config {
             listen_addr: default_listen_addr(),
             max_delta_ratio: default_max_delta_ratio(),
             max_object_size: limits::BytesOrAuto::Auto,
-            max_passthrough_object_size: default_max_passthrough_object_size(),
+            max_passthrough_object_size: limits::BytesOrAuto::Auto,
             range_spool_ttl_secs: default_range_spool_ttl_secs(),
             cache_size_mb: default_cache_size_mb(),
             metadata_cache_mb: default_metadata_cache_mb(),
@@ -1464,6 +1462,8 @@ impl Config {
                         self.tuning.multipart_principal_share_percent,
                     ),
                     max_object_size: self.max_object_size,
+                    mpu_reconstruct: self.tuning.mpu_delta_reconstruct_max_bytes,
+                    max_passthrough: self.max_passthrough_object_size,
                     s3_backend,
                     s3_proxy_encrypted,
                     shares_device_now,
@@ -1505,6 +1505,16 @@ impl Config {
                     l.effective.max_object_size
                 }),
         }
+    }
+
+    /// The effective `max_passthrough_object_size` in bytes
+    /// ([`limits::max_passthrough`] over the effective `max_object_size`).
+    pub fn max_passthrough_bytes(&self) -> u64 {
+        limits::max_passthrough(
+            self.max_passthrough_object_size,
+            self.max_object_size_bytes(),
+        )
+        .0
     }
 
     /// Spool space of the kept reference files, in bytes; 0 (also before the

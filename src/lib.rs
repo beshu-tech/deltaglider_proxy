@@ -46,6 +46,7 @@ pub mod metrics;
 pub mod multipart;
 pub mod rate_limiter;
 pub mod replication;
+pub mod request_deadline;
 pub mod s3_adapter_s3s;
 pub mod security;
 pub mod serve;

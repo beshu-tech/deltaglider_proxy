@@ -31,13 +31,20 @@ pub struct CodecTimeouts {
     pub buffered_secs: u64,
     /// `DGP_CODEC_STALL_SECS`: no-progress limit of a streaming op.
     pub stall_secs: u64,
-    /// `DGP_CODEC_ABSOLUTE_SECS`: hard ceiling of a streaming op.
+    /// `DGP_CODEC_ABSOLUTE_SECS`: hard ceiling of a streaming op; 0 = off.
     pub absolute_secs: u64,
+}
+
+impl CodecTimeouts {
+    /// The hard ceiling of a streaming op; `None` = off.
+    pub fn absolute(&self) -> Option<std::time::Duration> {
+        (self.absolute_secs != 0).then(|| std::time::Duration::from_secs(self.absolute_secs))
+    }
 }
 
 const DEFAULT_CODEC_BUFFERED_SECS: u64 = 60;
 const DEFAULT_CODEC_STALL_SECS: u64 = 30;
-const DEFAULT_CODEC_ABSOLUTE_SECS: u64 = 2 * 60 * 60;
+const DEFAULT_CODEC_ABSOLUTE_SECS: u64 = 0;
 
 impl Default for CodecTimeouts {
     fn default() -> Self {
@@ -510,7 +517,7 @@ tunables! {
     env;
     rows {
         num request_timeout_secs: u64 = Num::new(300).at_least(1);
-            env "DGP_REQUEST_TIMEOUT_SECS", "Server", "300", "Per-request timeout in seconds (default: 300)";
+            env "DGP_REQUEST_TIMEOUT_SECS", "Server", "300", "Per-request timeout in seconds, answered with 504 (default: 300). The clock waits while the proxy reads a request body above the spool threshold (the body stall rule DGP_RESPONSE_STALL_SECS bounds it) and while it encodes, decodes or uploads the object";
         num max_concurrent_requests: usize = Num::new(1024).at_least(1);
             env "DGP_MAX_CONCURRENT_REQUESTS", "Server", "1024", "Max concurrent S3 API requests (default: 1024). A request that finds every slot taken waits for one, up to DGP_REQUEST_TIMEOUT_SECS";
         num header_read_timeout_secs: u64 = Num::new(crate::serve::DEFAULT_HEADER_READ_TIMEOUT.as_secs()).at_least(1);
@@ -528,9 +535,9 @@ tunables! {
         num spool_read_max_percent: u8 = Num::new(DEFAULT_SPOOL_READ_MAX_PERCENT).between(1, 100);
             env "DGP_SPOOL_READ_MAX_PERCENT", "Server", "75", "The most of DGP_SPOOL_MAX_BYTES that all READ requests together may hold (response streams of spool files and the downloads that fill them), 1-100, default: 75. Writes always keep the rest (25 % by default). An upload that needs more than that part can get a retryable 503 SlowDown while reads hold their cap; lower this value, or set max_object_size to that part, so that every admitted object finds space. One read on an idle proxy may be larger than the cap. 100 turns the cap off";
         num response_stall_secs: u64 = Num::new(DEFAULT_RESPONSE_STALL_SECS).at_least(1);
-            env "DGP_RESPONSE_STALL_SECS", "Server", "60", "The length in seconds of one window in which a response body that holds spool space (a large delta GET) must be read at its minimum rate, or it ends and releases the space (default: 60, at least 1). The minimum per window is 64 KiB, or more for a large file (see DGP_RESPONSE_MAX_HOLD_SECS). A client above the rate is never cut, however long the download takes";
+            env "DGP_RESPONSE_STALL_SECS", "Server", "60", "The length in seconds of one window in which a body that holds spool space must move at its minimum rate, or it ends and releases the space: a response body (a large delta GET, read by the client) and a request body above the spool threshold (a PutObject, UploadPart or form upload, sent by the client). A cut request body answers 400 RequestTimeout (default: 60, at least 1). The minimum per window is 64 KiB, or more for a large file (see DGP_RESPONSE_MAX_HOLD_SECS). A client above the rate is never cut, however long the download takes";
         num response_max_hold_secs: u64 = Num::new(DEFAULT_RESPONSE_MAX_HOLD_SECS).at_least(1);
-            env "DGP_RESPONSE_MAX_HOLD_SECS", "Server", "21600", "The time in seconds in which a response body that holds spool space is released whatever its client does (default: 21600, 6 hours, at least 1). Each stall window the client must take at least min(held bytes, bytes the response sends) times window / this value (64 KiB at the least): 48.5 KiB/s for a 1 GiB response, 1.2 MiB/s for 25 GiB; a range sends less than the file it holds";
+            env "DGP_RESPONSE_MAX_HOLD_SECS", "Server", "21600", "The time in seconds in which a body that holds spool space (a response body or a request body above the spool threshold) is released whatever its client does (default: 21600, 6 hours, at least 1). Each stall window the client must take at least min(held bytes, bytes the response sends) times window / this value (64 KiB at the least): 48.5 KiB/s for a 1 GiB response, 1.2 MiB/s for 25 GiB; a range sends less than the file it holds";
         flag cors_permissive: bool = Flag::new(false);
             env "DGP_CORS_PERMISSIVE", "Server", "true", "Enable permissive CORS for dev mode (default: false)";
         flag debug_headers: bool = Flag::new(false);
@@ -553,8 +560,8 @@ tunables! {
             env "DGP_CODEC_TIMEOUT_SECS", "Delta Engine", "60", "xdelta3 subprocess timeout in seconds for the buffered path (default: 60)";
         num codec_stall_secs: u64 = Num::new(DEFAULT_CODEC_STALL_SECS).at_least(1);
             env "DGP_CODEC_STALL_SECS", "Delta Engine", "30", "Streaming codec: kill xdelta3 if no stdout progress for this long (default: 30)";
-        num codec_absolute_secs: u64 = Num::new(DEFAULT_CODEC_ABSOLUTE_SECS).at_least(1);
-            env "DGP_CODEC_ABSOLUTE_SECS", "Delta Engine", "7200", "Streaming codec: absolute ceiling for one op, regardless of progress (default: 7200)";
+        num codec_absolute_secs: u64 = Num::new(DEFAULT_CODEC_ABSOLUTE_SECS);
+            env "DGP_CODEC_ABSOLUTE_SECS", "Delta Engine", "0", "Streaming codec: absolute ceiling in seconds for one op, regardless of progress (default: 0 = off; the stall rule DGP_CODEC_STALL_SECS still kills an op that makes no progress)";
         num spool_threshold_bytes: Option<u64> = Maybe::new();
             env "DGP_SPOOL_THRESHOLD_BYTES", "Delta Engine", "16777216", "Upload bodies larger than this are read into a spool file, and delta objects larger than this reconstruct (GET) or encode (PUT) through a spool file (default: 16 MiB, capped at max_object_size)";
         num spool_acquire_timeout_secs: u64 = Num::new(120).at_least(1);
@@ -573,8 +580,8 @@ tunables! {
             env "DGP_SHUTDOWN_TIMEOUT_SECS", "Server", "10", "Seconds that the exit waits for running blocking tasks (an xdelta3 run) after the drain steps; then the process exits (default: 10, minimum 1)";
         num state_lock_wait_secs: u64 = Num::new(DEFAULT_STATE_LOCK_WAIT_SECS);
             env "DGP_STATE_LOCK_WAIT_SECS", "Server", "60", "Seconds that a starting process waits for another process to release the state directory lock before it exits (default: 60; 0 = do not wait)";
-        num mpu_delta_reconstruct_max_bytes: u64 = Num::new(64 * 1024 * 1024);
-            env "DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES", "Delta Engine", "67108864", "Largest multipart upload for which CompleteMultipartUpload tries a delta. It decides only whether a delta is tried, not how much memory an upload uses: every part goes to a relay file in the spool, and a delta candidate is joined into one spool file and delta-encoded as a stream. A larger upload, or one that tries no delta, is stored from its parts without a delta (default: 64 MiB)";
+        num mpu_delta_reconstruct_max_bytes: Option<u64> = Maybe::new();
+            env "DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES", "Delta Engine", "auto", "Largest multipart upload for which CompleteMultipartUpload tries a delta. It decides only whether a delta is tried, not how much memory an upload uses: every part goes to a relay file in the spool, and a delta candidate is joined into one spool file and delta-encoded as a stream. A larger upload, or one that tries no delta, is stored from its parts without a delta. Unset (default) = auto: a quarter of the spool budget, at most 4 GiB; 0 = never try a delta for a multipart upload";
         num stream_copy_threshold: u64 = Num::new(tp::STREAM_COPY_THRESHOLD).at_least(1);
             env "DGP_STREAM_COPY_THRESHOLD", "Replication", "67108864", "Object size (bytes) at/above which passthrough copies stream via multipart";
         num multipart_part_size: u64 = Num::new(tp::MULTIPART_PART_SIZE).at_least(tp::S3_MIN_PART_SIZE);
@@ -727,6 +734,17 @@ impl RuntimeTuning {
     /// `DGP_REPLAY_WINDOW_SECS` as a duration.
     pub fn replay_window(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.replay_window_secs)
+    }
+
+    /// The largest multipart upload for which Complete tries a delta: the
+    /// effective limit of the snapshot, else the env value, else 64 MiB.
+    pub fn mpu_reconstruct_max(&self) -> u64 {
+        match &self.limits {
+            Some(l) => l.effective.mpu_reconstruct_max,
+            None => {
+                super::limits::mpu_reconstruct_max(self.mpu_delta_reconstruct_max_bytes, None).0
+            }
+        }
     }
 
     /// The xdelta3 deadlines.
@@ -892,7 +910,10 @@ mod tests {
         ),
         ("DGP_CODEC_TIMEOUT_SECS", Zero::Floor1),
         ("DGP_CODEC_STALL_SECS", Zero::Floor1),
-        ("DGP_CODEC_ABSOLUTE_SECS", Zero::Floor1),
+        (
+            "DGP_CODEC_ABSOLUTE_SECS",
+            Zero::Meaningful("no absolute ceiling: only the stall rule bounds an op"),
+        ),
         (
             "DGP_SPOOL_THRESHOLD_BYTES",
             Zero::Meaningful("every body takes the spool path"),
@@ -1240,7 +1261,12 @@ mod tests {
                 t.codec_stall_secs,
                 t.codec_absolute_secs
             ),
-            (60, 30, 7200)
+            (60, 30, 0)
+        );
+        assert_eq!(
+            t.codec_timeouts().absolute(),
+            None,
+            "no absolute ceiling by default"
         );
         assert_eq!(t.spool_threshold_bytes, None);
         assert_eq!(t.spool_acquire_timeout_secs, 120);
@@ -1266,7 +1292,8 @@ mod tests {
         );
         assert_eq!(t.shutdown_timeout_secs, DEFAULT_SHUTDOWN_TIMEOUT_SECS);
         assert_eq!(t.state_lock_wait_secs, DEFAULT_STATE_LOCK_WAIT_SECS);
-        assert_eq!(t.mpu_delta_reconstruct_max_bytes, 64 * 1024 * 1024);
+        assert_eq!(t.mpu_delta_reconstruct_max_bytes, None);
+        assert_eq!(t.mpu_reconstruct_max(), 64 * 1024 * 1024);
         assert_eq!(
             (
                 t.stream_copy_threshold,
@@ -1369,7 +1396,8 @@ mod tests {
         );
         assert_eq!(t.shutdown_timeout_secs, 17);
         assert_eq!(t.state_lock_wait_secs, 19);
-        assert_eq!(t.mpu_delta_reconstruct_max_bytes, 14);
+        assert_eq!(t.mpu_delta_reconstruct_max_bytes, Some(14));
+        assert_eq!(t.mpu_reconstruct_max(), 14);
         // Clamped: at least one second, never a negative TTL.
         assert_eq!(
             t.ready_settings(),

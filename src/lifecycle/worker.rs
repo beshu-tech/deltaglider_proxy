@@ -1867,7 +1867,7 @@ async fn plan_action(
             // Bounded like a replication copy: the admission keeps the
             // destination counted until the copy ends.
             let copied = crate::transfer::admitted::copy_with_retries(
-                Some(crate::transfer::DEFAULT_OBJECT_TIMEOUT),
+                crate::transfer::DEFAULT_OBJECT_TIMEOUT,
                 engine,
                 ObjectTransferRequest {
                     source_bucket: &rule.bucket,

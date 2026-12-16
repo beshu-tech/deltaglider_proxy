@@ -14,7 +14,7 @@ interface PausedBackend {
 }
 
 /** What the two cleanup buttons would free now (server: `Cleanup`). */
-export interface StorageCleanup {
+interface StorageCleanup {
   unfinished_uploads: { count: number; bytes: number };
   cached_bytes: number;
 }

@@ -25,10 +25,9 @@ use tracing::{debug, instrument, warn};
 ///   a progress clock on every chunk; the watchdog kills the child only if NO
 ///   progress is made for this long. Spike B measured the largest normal
 ///   inter-chunk gap at ~13ms on a 1.6GB decode, so 30s has a ~2300× margin.
-/// - `absolute_secs` (default 2h) caps one streaming op regardless of
-///   progress: the stall timeout alone cannot bound a crafted delta that makes
-///   xdelta3 trickle a byte every few seconds. It should never fire for a
-///   legitimate transfer.
+/// - `absolute_secs` (default 0 = off) caps one streaming op regardless of
+///   progress. Off, only the stall rule bounds an op: a legitimate transfer of
+///   any size may run as long as it makes progress.
 pub use crate::config::tuning::CodecTimeouts;
 
 /// Shared progress clock for the streaming watchdog. The pump stores the
@@ -320,7 +319,7 @@ fn pipe_streaming<R, W>(
     mut sink: W,
     child_id: u32,
     stall_timeout: Duration,
-    ceiling: Duration,
+    ceiling: Option<Duration>,
     progress: &ProgressClock,
 ) -> (IoResult<()>, IoResult<u64>, IoResult<Vec<u8>>)
 where
@@ -347,7 +346,7 @@ where
                     return; // pump finished — stand down
                 }
                 let stalled = progress.stalled_for() >= stall_timeout;
-                let over_ceiling = progress.total_elapsed() >= ceiling;
+                let over_ceiling = ceiling.is_some_and(|c| progress.total_elapsed() >= c);
                 if stalled || over_ceiling {
                     #[cfg(unix)]
                     unsafe {
@@ -357,7 +356,10 @@ where
                         "Watchdog killed streaming xdelta3 (pid {}): {}",
                         child_id,
                         if over_ceiling {
-                            format!("exceeded absolute ceiling {}s", ceiling.as_secs())
+                            format!(
+                                "exceeded absolute ceiling {}s",
+                                ceiling.map_or(0, |c| c.as_secs())
+                            )
                         } else {
                             format!("no progress for {}s", stall_timeout.as_secs())
                         }
@@ -895,7 +897,7 @@ impl DeltaCodec {
             |chunk: &[u8]| out.write_all(chunk),
             proc.id,
             Duration::from_secs(self.timeouts.stall_secs),
-            Duration::from_secs(self.timeouts.absolute_secs),
+            self.timeouts.absolute(),
             &progress,
         );
         write_result?;
@@ -903,10 +905,10 @@ impl DeltaCodec {
         let stderr_bytes = stderr_result.unwrap_or_default();
 
         // The streaming watchdog uses raw kill(); reap the child here (its
-        // wall-clock is bounded by the absolute ceiling the watchdog enforces).
+        // the pump has ended, so the child exits within one stall window).
         let status = wait_with_timeout(
             &mut proc.child.0,
-            Duration::from_secs(self.timeouts.absolute_secs),
+            Duration::from_secs(self.timeouts.stall_secs),
         )?;
         mode.check_exit(status, &stderr_bytes)?;
         out.flush()?;

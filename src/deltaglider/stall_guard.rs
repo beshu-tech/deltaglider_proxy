@@ -55,6 +55,29 @@ impl StallPolicy {
     }
 }
 
+/// Pure: the least a client must send in one window of a request body that
+/// is `bytes` long, so the body ends within `max_hold` plus one window
+/// whatever the client does: 64 KiB, or `bytes * window / max_hold`.
+pub fn min_bytes_for_body(bytes: u64, window_secs: u64, max_hold_secs: u64) -> u64 {
+    let share = u128::from(bytes) * u128::from(window_secs) / u128::from(max_hold_secs.max(1));
+    u64::try_from(share)
+        .unwrap_or(u64::MAX)
+        .max(STALL_MIN_BYTES)
+}
+
+impl StallPolicy {
+    /// THE rule of a request body that is read into the spool. It always
+    /// applies: a body above the spool threshold holds a reservation, so it
+    /// is never exempt (unlike [`Self::for_body`], which asks for a held file).
+    pub fn for_request_body(declared: u64, stall_secs: u64, max_hold_secs: u64) -> Self {
+        let window = stall_secs.max(1);
+        Self {
+            window: Duration::from_secs(window),
+            min_bytes: min_bytes_for_body(declared, window, max_hold_secs),
+        }
+    }
+}
+
 /// Pure: the least a client must take in one window: 64 KiB, or the smaller
 /// of the held bytes and the bytes this body sends, times `window / max_hold`
 /// when that is more, so the body ends within about `max_hold` whatever the
@@ -394,6 +417,40 @@ mod tests {
             for (t, n) in times { c.chunk(t, n); }
             prop_assert_eq!(c.check(window), Verdict::Cut);
         }
+    }
+
+    proptest! {
+        /// A request body holds its slot and spool for at most `max_hold`
+        /// plus one window, whatever its length: the windows it needs, at the
+        /// least rate that the rule asks, fit in `max_hold`.
+        #[test]
+        fn a_body_never_holds_longer_than_max_hold_plus_a_window(
+            declared in 0u64..(8 * GIB * 1024),
+            window in 1u64..600,
+            max_hold in 1u64..200_000,
+        ) {
+            let min = min_bytes_for_body(declared, window, max_hold);
+            prop_assert!(min >= STALL_MIN_BYTES);
+            let windows = declared.div_ceil(min);
+            prop_assert!(
+                u128::from(windows) * u128::from(window) <= u128::from(max_hold) + u128::from(window),
+                "{declared} bytes at {min} per {window} s need {windows} windows"
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_body_always_has_a_rule() {
+        let p = StallPolicy::for_request_body(1, 60, 21_600);
+        assert_eq!(p.min_bytes, STALL_MIN_BYTES);
+        assert_eq!(p.window, Duration::from_secs(60));
+        // 1 GiB over 6 h at 60 s windows: 2.9 MiB per window.
+        let p = StallPolicy::for_request_body(GIB, 60, 21_600);
+        assert_eq!(p.min_bytes, GIB * 60 / 21_600);
+        assert_eq!(
+            StallPolicy::for_request_body(5, 0, 0).window,
+            Duration::from_secs(1)
+        );
     }
 
     #[test]

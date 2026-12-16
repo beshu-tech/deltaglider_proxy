@@ -1133,7 +1133,7 @@ mod preserve_tests {
         let base = crate::config::Config::default();
 
         let mut bigger = base.clone();
-        bigger.max_passthrough_object_size = base.max_passthrough_object_size + 1;
+        bigger.max_passthrough_object_size = crate::config::limits::BytesOrAuto::Bytes(1);
         assert!(
             engine_affecting_fields_changed(&base, &bigger),
             "max_passthrough_object_size change must trigger an engine rebuild"

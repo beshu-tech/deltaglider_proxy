@@ -145,7 +145,7 @@ pub const ENV_FIELD_BINDINGS: &[EnvFieldBinding] = &[
     bind!(
         "DGP_MAX_PASSTHROUGH_OBJECT_SIZE",
         "advanced.max_passthrough_object_size",
-        Unsigned,
+        BytesOrAuto,
         max_passthrough_object_size
     ),
     bind!(

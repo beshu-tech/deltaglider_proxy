@@ -204,6 +204,10 @@ pub struct ExplicitLimits {
     /// `DGP_REFERENCE_CACHE_MAX_BYTES`; `Some(0)` = no reference file is kept.
     pub reference_cache: Option<u64>,
     pub max_object_size: BytesOrAuto,
+    /// `DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES`; `None` = auto ([`mpu_reconstruct_max`]).
+    pub mpu_reconstruct: Option<u64>,
+    /// `max_passthrough_object_size` of the YAML file.
+    pub max_passthrough: BytesOrAuto,
     /// A configured backend is an S3 backend. An object above one PUT
     /// request (5 GiB, [`S3_SINGLE_PUT_MAX_BYTES`]) is stored as a backend
     /// multipart upload, so the object maximum of S3 (5 TiB,
@@ -252,6 +256,43 @@ pub fn delta_ceiling(spool_budget: u64) -> u64 {
 /// multipart upload: [`DELTA_FILES_WITH_BODY_COPY`] files.
 pub fn delta_ceiling_with_body_copy(spool_budget: u64) -> u64 {
     spool_budget / DELTA_FILES_WITH_BODY_COPY
+}
+
+/// The most that the auto multipart delta limit takes: a delta of a bigger
+/// upload costs more encode time than the saving is worth.
+pub const MPU_RECONSTRUCT_AUTO_CAP: u64 = 4 * GIB;
+
+/// The limit when no spool budget is measured (a unit test, `config lint`).
+pub const UNMEASURED_MPU_RECONSTRUCT_MAX: u64 = 64 * MIB;
+
+/// The lowest that `max_passthrough_object_size: auto` gives.
+pub const MIN_AUTO_MAX_PASSTHROUGH: u64 = 64 * GIB;
+
+/// Pure: the largest multipart upload for which Complete tries a delta.
+/// Explicit = as set (0 = never). Auto = the lower of the multipart delta
+/// ceiling ([`delta_ceiling_with_body_copy`]: what the join can hold in the
+/// spool) and [`MPU_RECONSTRUCT_AUTO_CAP`]. `None` = no spool budget is
+/// measured: 64 MiB. Auto is never 0.
+pub fn mpu_reconstruct_max(explicit: Option<u64>, spool_budget: Option<u64>) -> (u64, Source) {
+    match (explicit, spool_budget) {
+        (Some(n), _) => (n, Source::Explicit),
+        (None, Some(budget)) => (
+            delta_ceiling_with_body_copy(budget).clamp(1, MPU_RECONSTRUCT_AUTO_CAP),
+            Source::Auto,
+        ),
+        (None, None) => (UNMEASURED_MPU_RECONSTRUCT_MAX, Source::Auto),
+    }
+}
+
+/// Pure: the largest object that a streaming passthrough copy handles.
+/// Explicit = as set. Auto = the higher of 64 GiB (the value of earlier
+/// releases) and `max_object_size`, so it is never below what the proxy
+/// stores.
+pub fn max_passthrough(explicit: BytesOrAuto, max_object_size: u64) -> (u64, Source) {
+    match explicit {
+        BytesOrAuto::Bytes(n) => (n, Source::Explicit),
+        BytesOrAuto::Auto => (max_object_size.max(MIN_AUTO_MAX_PASSTHROUGH), Source::Auto),
+    }
 }
 
 /// Reference files of the largest size that the auto reference cache holds.
@@ -344,6 +385,12 @@ pub struct EffectiveLimits {
     /// ([`default_reference_cache`]); 0 = none is kept.
     pub reference_cache: u64,
     pub reference_cache_source: Source,
+    /// Largest multipart upload that tries a delta ([`mpu_reconstruct_max`]).
+    pub mpu_reconstruct_max: u64,
+    pub mpu_reconstruct_max_source: Source,
+    /// Largest object of a streaming passthrough copy ([`max_passthrough`]).
+    pub max_passthrough: u64,
+    pub max_passthrough_source: Source,
 }
 
 /// What bounds the largest object.
@@ -623,6 +670,10 @@ pub fn derive_limits(
             largest,
         });
     }
+    let (mpu_reconstruct_max, mpu_reconstruct_max_source) =
+        mpu_reconstruct_max(explicit.mpu_reconstruct, Some(spool_budget));
+    let (max_passthrough, max_passthrough_source) =
+        max_passthrough(explicit.max_passthrough, max_object_size);
     if explicit.shares_device_now
         && !facts.shares_device_with_data
         && spool_source == Source::Auto
@@ -646,6 +697,10 @@ pub fn derive_limits(
             delta_ceiling_with_body_copy: delta_ceiling_with_body_copy(spool_budget),
             reference_cache,
             reference_cache_source,
+            mpu_reconstruct_max,
+            mpu_reconstruct_max_source,
+            max_passthrough,
+            max_passthrough_source,
         },
         warnings,
     )
@@ -904,6 +959,8 @@ pub const LIMIT_ENV_VARS: &[&str] = &[
     "DGP_MAX_TOTAL_MULTIPART_BYTES",
     "DGP_MAX_OBJECT_SIZE",
     "DGP_REFERENCE_CACHE_MAX_BYTES",
+    "DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES",
+    "DGP_MAX_PASSTHROUGH_OBJECT_SIZE",
 ];
 
 impl ResolvedLimits {
@@ -1004,6 +1061,35 @@ impl ResolvedLimits {
                 label(e.reference_cache_source, "DGP_REFERENCE_CACHE_MAX_BYTES"),
                 e.reference_cache_note(),
             ),
+            mpu_reconstruct_max: value(
+                e.mpu_reconstruct_max,
+                label(
+                    e.mpu_reconstruct_max_source,
+                    "DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES",
+                ),
+                match e.mpu_reconstruct_max_source {
+                    Source::Explicit => {
+                        set_by("DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES", e.mpu_reconstruct_max)
+                    }
+                    _ => format!(
+                        "auto: the multipart delta ceiling, at most {}",
+                        human_bytes(MPU_RECONSTRUCT_AUTO_CAP)
+                    ),
+                },
+            ),
+            max_passthrough: value(
+                e.max_passthrough,
+                label(e.max_passthrough_source, "DGP_MAX_PASSTHROUGH_OBJECT_SIZE"),
+                match e.max_passthrough_source {
+                    Source::Explicit => {
+                        set_by("DGP_MAX_PASSTHROUGH_OBJECT_SIZE", e.max_passthrough)
+                    }
+                    _ => format!(
+                        "auto: the higher of {} and max_object_size",
+                        human_bytes(MIN_AUTO_MAX_PASSTHROUGH)
+                    ),
+                },
+            ),
             warnings: self.warning_messages(),
         }
     }
@@ -1042,6 +1128,10 @@ pub struct LimitsReport {
     pub delta_ceiling_multipart: LimitValue,
     /// Spool space of the reference files kept across requests and restarts.
     pub reference_cache: LimitValue,
+    /// The largest multipart upload for which Complete tries a delta.
+    pub mpu_reconstruct_max: LimitValue,
+    /// The largest object of a streaming passthrough copy.
+    pub max_passthrough: LimitValue,
     pub warnings: Vec<String>,
 }
 
@@ -1747,6 +1837,111 @@ mod tests {
         );
     }
 
+    /// The multipart delta limit: explicit wins (0 = never), auto is the
+    /// multipart delta ceiling capped at 4 GiB, never 0, and 64 MiB when no
+    /// budget is measured.
+    #[test]
+    fn the_multipart_delta_limit_follows_the_budget_and_the_cap() {
+        let cases = [
+            // (explicit, budget, value, source)
+            (Some(7), Some(80 * GIB), 7, Source::Explicit),
+            (Some(0), Some(80 * GIB), 0, Source::Explicit),
+            (Some(7), None, 7, Source::Explicit),
+            (None, Some(8 * GIB), 2 * GIB, Source::Auto),
+            (None, Some(16 * GIB), 4 * GIB, Source::Auto),
+            (None, Some(400 * GIB), 4 * GIB, Source::Auto),
+            (None, Some(0), 1, Source::Auto),
+            (None, None, 64 * MIB, Source::Auto),
+        ];
+        for (explicit, budget, value, source) in cases {
+            assert_eq!(
+                mpu_reconstruct_max(explicit, budget),
+                (value, source),
+                "{explicit:?} {budget:?}"
+            );
+        }
+        // The floor budget (1 GiB) gives a quarter of it.
+        let (l, _) = derive_limits(facts(0), auto());
+        assert_eq!(l.mpu_reconstruct_max, GIB / DELTA_FILES_WITH_BODY_COPY);
+    }
+
+    /// The passthrough limit: explicit wins, auto is the higher of 64 GiB
+    /// and `max_object_size`.
+    #[test]
+    fn the_passthrough_limit_is_never_below_what_the_proxy_stores() {
+        for (explicit, max_object, value, source) in [
+            (BytesOrAuto::Bytes(5), 100 * GIB, 5, Source::Explicit),
+            (BytesOrAuto::Auto, 10 * GIB, 64 * GIB, Source::Auto),
+            (BytesOrAuto::Auto, 64 * GIB, 64 * GIB, Source::Auto),
+            (
+                BytesOrAuto::Auto,
+                5 * 1024 * GIB,
+                5 * 1024 * GIB,
+                Source::Auto,
+            ),
+        ] {
+            assert_eq!(
+                max_passthrough(explicit, max_object),
+                (value, source),
+                "{explicit:?} {max_object}"
+            );
+        }
+    }
+
+    /// Both rows are in the report with their source and the variable's
+    /// name when it is set.
+    #[test]
+    fn the_report_shows_both_rows_with_their_source() {
+        let report = |ex: ExplicitLimits, env_set: Vec<&'static str>| {
+            let (effective, warnings) = derive_limits(facts(80 * GIB), ex);
+            ResolvedLimits {
+                effective,
+                warnings,
+                dir: "/spool".into(),
+                facts: facts(80 * GIB),
+                env_set,
+                spool_invalid: None,
+            }
+            .report()
+        };
+        let auto_report = report(auto(), vec![]);
+        // 40 GiB budget: a quarter is 10 GiB, capped at 4 GiB.
+        assert_eq!(auto_report.mpu_reconstruct_max.bytes, 4 * GIB);
+        assert_eq!(auto_report.mpu_reconstruct_max.source, "auto");
+        assert_eq!(auto_report.max_passthrough.bytes, 64 * GIB);
+        assert_eq!(auto_report.max_passthrough.source, "auto");
+        let set = report(
+            ExplicitLimits {
+                mpu_reconstruct: Some(GIB),
+                max_passthrough: BytesOrAuto::Bytes(2 * GIB),
+                ..auto()
+            },
+            vec![
+                "DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES",
+                "DGP_MAX_PASSTHROUGH_OBJECT_SIZE",
+            ],
+        );
+        assert_eq!(
+            (
+                set.mpu_reconstruct_max.bytes,
+                set.mpu_reconstruct_max.source
+            ),
+            (GIB, "env")
+        );
+        assert_eq!(
+            (set.max_passthrough.bytes, set.max_passthrough.source),
+            (2 * GIB, "env")
+        );
+        let file = report(
+            ExplicitLimits {
+                max_passthrough: BytesOrAuto::Bytes(2 * GIB),
+                ..auto()
+            },
+            vec![],
+        );
+        assert_eq!(file.max_passthrough.source, "explicit");
+    }
+
     #[test]
     fn the_delta_ceilings_come_from_the_file_counts() {
         let (l, _) = derive_limits(facts(60 * GIB), auto());
@@ -2077,6 +2272,8 @@ mod tests {
                         multipart_principal_share_percent: None,
                         reference_cache: None,
                         max_object_size,
+                        mpu_reconstruct: None,
+                        max_passthrough: BytesOrAuto::Auto,
                         s3_backend,
                         s3_proxy_encrypted: false,
                         shares_device_now: false,
@@ -2094,6 +2291,8 @@ mod tests {
             if let Some(n) = ex.per_upload { prop_assert_eq!(l.per_upload, n); }
             if let Some(n) = ex.total_multipart { prop_assert_eq!(l.total_multipart, n); }
             if let BytesOrAuto::Bytes(n) = ex.max_object_size { prop_assert_eq!(l.max_object_size, n); }
+            if ex.max_passthrough == BytesOrAuto::Auto { prop_assert!(l.max_passthrough >= l.max_object_size.max(MIN_AUTO_MAX_PASSTHROUGH)); }
+            prop_assert!(l.mpu_reconstruct_max >= 1);
         }
 
         /// With nothing set: the floor holds, the budget is whole MiB and
