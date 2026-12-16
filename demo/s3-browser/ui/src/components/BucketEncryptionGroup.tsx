@@ -90,6 +90,18 @@ interface Props {
   atomicNoticeShown?: boolean;
 }
 
+const CONFLICT_TEXT =
+  'The storage settings changed in another tab or by another admin. Nothing is applied. Review the change again.';
+
+interface ReviewedBucketChange {
+  response: SectionApplyResponse;
+  change: BucketEncryptionChange;
+  body: ReturnType<typeof bucketEncryptionBody>;
+  version: string | null;
+  confirm: ReturnType<typeof confirmFor>;
+  eff: EffectiveEncryption;
+}
+
 const CHOICE_TITLE: Record<BucketEncryptionChoice, string> = {
   inherit: 'Inherit',
   'bucket-key': 'Encrypt with a bucket key',
@@ -115,7 +127,7 @@ export default function BucketEncryptionGroup({
   const [keyValue, setKeyValue] = useState<BucketKeyValue | null>(null);
   const [kmsKeyId, setKmsKeyId] = useState('');
   const [bucketKeyEnabled, setBucketKeyEnabled] = useState(true);
-  const [dialog, setDialog] = useState<{ response: SectionApplyResponse; change: BucketEncryptionChange } | null>(null);
+  const [dialog, setDialog] = useState<ReviewedBucketChange | null>(null);
   // The dialog's purge box: unchecked each time the dialog opens.
   const [purge, setPurge] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -205,9 +217,12 @@ export default function BucketEncryptionGroup({
     }
     setBusy(true);
     try {
-      const response = await validateSection('storage', bucketEncryptionBody(bucket, eff, change), confirmFor(bucket, eff, change));
+      const { version } = await getSectionVersioned('storage');
+      const body = bucketEncryptionBody(bucket, eff, change);
+      const confirm = confirmFor(bucket, eff, change);
+      const response = await validateSection('storage', body, confirm);
       setPurge(false);
-      setDialog({ response, change });
+      setDialog({ response, change, body, version, confirm, eff });
     } catch (e) {
       setError(plainError(e, 'The proxy refused the change.'));
     } finally {
@@ -215,13 +230,17 @@ export default function BucketEncryptionGroup({
     }
   };
 
-  const apply = async (change: BucketEncryptionChange): Promise<boolean> => {
+  const sendEncryption = async (
+    body: ReturnType<typeof bucketEncryptionBody>,
+    version: string | null,
+    options: Parameters<typeof applySection>[4],
+    before: EffectiveEncryption,
+    conflictText: string,
+  ): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
-      const { version } = await getSectionVersioned('storage');
-      const options = { ...confirmFor(bucket, eff, change), purgePlaintextVersions: purge && offersPurge(dialog?.response.conversion_preview) };
-      const resp = await applySection(qc, 'storage', bucketEncryptionBody(bucket, eff, change), version, options);
+      const resp = await applySection(qc, 'storage', body, version, options);
       if (!resp.ok) {
         setError(plainError(resp.error || '', 'The proxy refused the change.'));
         return false;
@@ -232,19 +251,50 @@ export default function BucketEncryptionGroup({
         message.success(`Encryption of ${bucket} updated. A re-encrypt job encrypts its existing objects in the background.`);
       else message.success(`Encryption of ${bucket} updated`);
       cancel();
-      onApplied(eff, (resp.conversions ?? []).some((c) => c.bucket === bucket));
+      onApplied(before, (resp.conversions ?? []).some((c) => c.bucket === bucket));
       return true;
     } catch (e) {
       // A version conflict has its own sentence; any other failure is plain words.
       setError(
         e instanceof ConfigConflictError
-          ? { text: sectionApplyErrorText(e, '') }
+          ? { text: conflictText }
           : plainError(e, 'The proxy could not apply the encryption change. Try again.'),
       );
       return false;
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Apply the exact body, confirmations and version captured at review time. */
+  const applyReviewed = async (reviewed: ReviewedBucketChange): Promise<boolean> => {
+    const options = {
+      ...reviewed.confirm,
+      purgePlaintextVersions: purge && offersPurge(reviewed.response.conversion_preview),
+    };
+    return sendEncryption(reviewed.body, reviewed.version, options, reviewed.eff, CONFLICT_TEXT);
+  };
+
+  /** One-step write (no review dialog): read the current version, then clear the legacy key. */
+  const clearLegacy = async (): Promise<boolean> => {
+    let version: string | null;
+    setBusy(true);
+    setError(null);
+    try {
+      ({ version } = await getSectionVersioned('storage'));
+    } catch (e) {
+      setError(plainError(e, 'The proxy could not apply the encryption change. Try again.'));
+      setBusy(false);
+      return false;
+    }
+    const legacyChange: BucketEncryptionChange = { kind: 'clear-legacy' };
+    return sendEncryption(
+      bucketEncryptionBody(bucket, eff, legacyChange),
+      version,
+      confirmFor(bucket, eff, legacyChange),
+      eff,
+      sectionApplyErrorText(new ConfigConflictError('', null), ''),
+    );
   };
 
   const change = editing ? pendingChange() : null;
@@ -256,7 +306,12 @@ export default function BucketEncryptionGroup({
     ...dialog.response,
     warnings: withoutVersionedNotes(dialog.response.warnings, dialog.response.conversion_preview),
   };
-  const enabling = change ? !eff.encrypts && change.kind !== 'off' && change.kind !== 'clear-legacy' && (change.kind !== 'inherit' || eff.inherited.encrypts) : false;
+  const enabling = dialog
+    ? !dialog.eff.encrypts &&
+      dialog.change.kind !== 'off' &&
+      dialog.change.kind !== 'clear-legacy' &&
+      (dialog.change.kind !== 'inherit' || dialog.eff.inherited.encrypts)
+    : false;
   const summary = dialog && (
     <Space orientation="vertical" size={6} style={{ width: '100%', fontSize: 12 }}>
       {dialog.change.kind === 'bucket-key' && (
@@ -285,7 +340,7 @@ export default function BucketEncryptionGroup({
       {offersPurge(dialog.response.conversion_preview) && (
         <PurgeVersionsBox checked={purge} onChange={setPurge} />
       )}
-      {isDowngrade(eff, dialog.change) && (
+      {isDowngrade(dialog.eff, dialog.change) && (
         <Text type="danger" style={{ fontSize: 12 }}>
           New writes to <code>{bucket}</code> are stored as plaintext.
         </Text>
@@ -399,7 +454,7 @@ export default function BucketEncryptionGroup({
           legacyKeyId={eff.legacy_key_id}
           readOnly={readOnly || !!blockedReason}
           onClearLegacy={async () => {
-            await apply({ kind: 'clear-legacy' });
+            await clearLegacy();
           }}
         />
       )}
@@ -468,15 +523,15 @@ export default function BucketEncryptionGroup({
         loading={busy}
         onCancel={() => setDialog(null)}
         onApply={() => {
-          const c = dialog?.change;
-          if (!c) return;
+          const reviewed = dialog;
+          if (!reviewed) return;
           // Staged edits appeared while the dialog was open: do not apply.
           if (blockedReason) {
             setDialog(null);
             setError({ text: blockedReason });
             return;
           }
-          void apply(c).then(() => setDialog(null));
+          void applyReviewed(reviewed).then(() => setDialog(null));
         }}
       />
     </div>

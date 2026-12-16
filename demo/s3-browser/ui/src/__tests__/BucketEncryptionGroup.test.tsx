@@ -226,3 +226,51 @@ test('a key id edited after the confirmation clears it, and a stale key file mus
   await user.click(screen.getByRole('button', { name: /Download key file/ }));
   await waitFor(() => expect(review).toBeEnabled());
 });
+
+test('apply sends the reviewed version and body without re-fetching, and returns to review on 409', async () => {
+  let reads = 0;
+  http.on('GET', SECTION, () => {
+    reads += 1;
+    return new Response(JSON.stringify({ buckets: {} }), {
+      status: 200,
+      headers: { 'content-type': 'application/json', etag: `"v${reads}"` },
+    });
+  });
+  http.on('PUT', SECTION, json({ ok: false, error: 'config_conflict: storage changed', current_version: 'v2' }, 409));
+
+  const user = userEvent.setup();
+  const onApplied = vi.fn();
+  const initial = eff({ pinned: false, backend: 'hetzner-fsn1', bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3'] });
+  const { rerender } = renderWithQuery(
+    <BucketEncryptionGroup bucket="db-archive" eff={initial} onApplied={onApplied} />,
+  );
+
+  await user.click(screen.getByText('SSE-S3 on this bucket'));
+  await user.click(screen.getByRole('button', { name: 'Review & apply' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(reads).toBe(1);
+  const reviewedBody = http.callsTo('POST', VALIDATE)[0].body;
+  expect(reviewedBody).toEqual({ buckets: { 'db-archive': { backend: 'hetzner-fsn1', encryption: { mode: 'sse-s3' } } } });
+
+  // Concurrent change before Apply: the prop updates to a different backend.
+  rerender(
+    <BucketEncryptionGroup
+      bucket="db-archive"
+      eff={eff({ pinned: false, backend: 'aws-dr', bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3'] })}
+      onApplied={onApplied}
+    />,
+  );
+
+  await user.click(within(dialog).getByRole('button', { name: /Apply/ }));
+  await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
+  expect(reads).toBe(1);
+  const put = http.callsTo('PUT', SECTION)[0];
+  expect(put.headers['if-match']).toBe('"v1"');
+  expect(put.body).toEqual(reviewedBody);
+  expect(onApplied).not.toHaveBeenCalled();
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(
+    await screen.findByText(/The storage settings changed in another tab or by another admin\. Nothing is applied\. Review the change again\./),
+  ).toBeInTheDocument();
+});
