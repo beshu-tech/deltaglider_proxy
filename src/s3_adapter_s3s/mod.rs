@@ -776,6 +776,9 @@ mod delete_bucket_tests;
 
 #[cfg(test)]
 mod put_ingest_tests;
+
+#[cfg(test)]
+mod commit_clock_tests;
 /// What the read verbs send upstream, per backend and cache state.
 #[cfg(test)]
 mod read_cost_tests;

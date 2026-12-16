@@ -198,12 +198,16 @@ pub(crate) const DEFAULT_OBJECT_TIMEOUT: Option<std::time::Duration> = None;
 pub(crate) struct CommitTracker(tokio_util::task::TaskTracker);
 
 impl CommitTracker {
+    /// The task runs in the context of its caller (the request clock, the
+    /// spool scope, the payer): no caller can leave it out.
     fn spawn<F>(&self, task: F) -> tokio::task::JoinHandle<F::Output>
     where
         F: std::future::Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        self.0.spawn(task)
+        let context = crate::deltaglider::spool::capture_context();
+        self.0
+            .spawn(crate::deltaglider::spool::in_context(context, task))
     }
 
     /// The tasks that run now.
@@ -291,11 +295,9 @@ where
     let crate::maintenance::gate::Counted::By(count) = count else {
         return pinned.await;
     };
-    // The spawned task reads (the source of a copy) as the caller does.
-    let context = crate::deltaglider::spool::capture_context();
     let task = commit_tracker().spawn(async move {
         let _count = count;
-        crate::deltaglider::spool::in_context(context, pinned).await
+        pinned.await
     });
     match task.await {
         Ok(out) => out,
@@ -323,27 +325,23 @@ where
     T: Send + 'static,
 {
     let (cut, cut_rx) = tokio::sync::oneshot::channel::<()>();
-    let context = crate::deltaglider::spool::capture_context();
     let task = commit_tracker().spawn(async move {
         let _count = count;
-        crate::deltaglider::spool::in_context(context, async move {
-            let mut store = store;
-            let mut cut_rx = cut_rx;
-            let mut cut_seen = false;
-            loop {
-                tokio::select! {
-                    biased;
-                    out = &mut store => return Some(out),
-                    _ = &mut cut_rx, if !cut_seen => {
-                        cut_seen = true;
-                        if !committing.load(std::sync::atomic::Ordering::SeqCst) {
-                            return None;
-                        }
+        let mut store = store;
+        let mut cut_rx = cut_rx;
+        let mut cut_seen = false;
+        loop {
+            tokio::select! {
+                biased;
+                out = &mut store => return Some(out),
+                _ = &mut cut_rx, if !cut_seen => {
+                    cut_seen = true;
+                    if !committing.load(std::sync::atomic::Ordering::SeqCst) {
+                        return None;
                     }
                 }
             }
-        })
-        .await
+        }
     });
     CommitUnit {
         task,

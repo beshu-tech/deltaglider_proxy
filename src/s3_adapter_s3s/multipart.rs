@@ -1506,6 +1506,56 @@ mod multipart_cost_tests {
         assert_eq!(state.multipart.count_uploads(), 0, "the upload finished");
     }
 
+    /// The commit task of a Complete pauses the clock of its request: a
+    /// slow backend write never ends the request with `504`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_commit_task_of_a_complete_pauses_the_clock_of_its_request() {
+        let (state, fake) = state_with_events().await;
+        let svc = service(state.clone());
+        let (id, etag) = one_part(&state, &svc, "a/photo.jpg", vec![1u8; 1024]).await;
+        fake.set_delay_ms("PUT", 1_200);
+        let input = complete_input(&id, &etag, false);
+        let status = crate::request_deadline::status_under_budget(
+            std::time::Duration::from_millis(300),
+            async move {
+                let _ = complete_multipart_upload(&svc, request(input)).await;
+            },
+        )
+        .await;
+        assert_eq!(status, 200, "the write of a slow backend ended the request");
+        assert!(state.engine.load().head("b", "a/photo.jpg").await.is_ok());
+    }
+
+    /// A `504` before the first backend write cuts the store: the count and
+    /// the key lock go, nothing is written, and the upload stays Open.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_504_before_the_first_write_cuts_the_complete() {
+        let (state, fake) = state_with_events().await;
+        let svc = service(state.clone());
+        let (id, etag) = one_part(&state, &svc, "a/photo.jpg", vec![1u8; 1024]).await;
+        let hold = hold_before_store::arm(&id);
+        let input = complete_input(&id, &etag, false);
+        let status =
+            crate::request_deadline::status_under_budget(std::time::Duration::from_millis(300), {
+                let (svc, input) = (svc.clone(), input.clone());
+                async move {
+                    let _ = complete_multipart_upload(&svc, request(input)).await;
+                }
+            })
+            .await;
+        assert_eq!(status, 504);
+        eventually("the cut store released its count", || {
+            state.write_gate.inflight_writes("b") == 0
+        })
+        .await;
+        assert_eq!(puts_of(&fake, "a/photo.jpg"), 0, "a cut store wrote");
+        assert_eq!(state.multipart.count_uploads(), 1, "the upload is Open");
+        hold.go.add_permits(1);
+        complete_multipart_upload(&svc, request(input))
+            .await
+            .expect("the retry completes");
+    }
+
     /// D3, cut stage 3: the backend write is in flight. A request that is
     /// gone does not stop it: the task holds the count and the key lock to
     /// the write's end, the object lands whole, the upload finishes, the

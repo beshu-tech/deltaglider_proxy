@@ -219,6 +219,39 @@ pub async fn request_deadline(
     }
 }
 
+/// Run `work` as the handler of one request under the production
+/// middleware with `budget`: the status that the middleware answers.
+#[cfg(test)]
+pub(crate) async fn status_under_budget<F>(budget: std::time::Duration, work: F) -> StatusCode
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    use axum::routing::get;
+    use tower::ServiceExt;
+    let work = Arc::new(tokio::sync::Mutex::new(Some(work)));
+    let app = axum::Router::new()
+        .route(
+            "/",
+            get(move || {
+                let work = work.clone();
+                async move {
+                    let work = work.lock().await.take().expect("one request");
+                    work.await;
+                    "done"
+                }
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            RequestBudget(budget),
+            request_deadline,
+        ));
+    let req = axum::http::Request::builder()
+        .uri("/")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    app.oneshot(req).await.unwrap().status()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
