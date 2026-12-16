@@ -404,6 +404,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
         actionLabel={asking === 'remove' ? 'Remove From List' : stopVerb(record)}
         busyLabel={asking === 'remove' ? 'Removing…' : 'Stopping…'}
         destructive={asking === 'remove'}
+        target={{ kind: 'Run', name: record ? runHeading(record) : '' }}
         onCancel={() => setAsking(null)}
         onAction={asking === 'remove' ? remove : confirmStop}
       >

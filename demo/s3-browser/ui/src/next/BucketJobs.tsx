@@ -73,6 +73,7 @@ export function BucketJobGroup({ name, active, last, stale = false, onSessionExp
         actionLabel={stopVerb(active)}
         busyLabel="Stopping…"
         destructive
+        target={{ kind: 'Bucket', name }}
         onCancel={() => setStopping(false)}
         onAction={stop}
       >

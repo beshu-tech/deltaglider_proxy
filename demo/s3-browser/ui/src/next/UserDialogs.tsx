@@ -204,6 +204,7 @@ export function SecretDialog({ title, keys, onClose }: { title: string; keys: Cr
     return (
       <ActionDialog
         title="Close Without the Secret Key?"
+        target={{ kind: 'User', name: keys.user }}
         describedBy={warnId}
         onEscape={stay}
         cancel={{ label: 'Cancel', onPress: stay }}

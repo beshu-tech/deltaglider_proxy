@@ -118,7 +118,7 @@ describe('Dialog', () => {
     const onAction = vi.fn();
     const onCancel = vi.fn();
     render(
-      <Dialog isOpen title="Delete 2 Objects?" actionLabel="Delete 2 Objects" destructive onAction={onAction} onCancel={onCancel}>
+      <Dialog isOpen title="Delete 2 Objects?" actionLabel="Delete 2 Objects" destructive target={{ kind: 'Folder', name: 'releases/2026/' }} onAction={onAction} onCancel={onCancel}>
         <p>This cannot be undone</p>
       </Dialog>,
     );

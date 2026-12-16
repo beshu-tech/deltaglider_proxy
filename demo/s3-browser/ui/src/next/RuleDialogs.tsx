@@ -110,6 +110,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
   return (
     <ActionDialog
       title={held ? 'Edit Rule' : 'Add Rule'}
+      target={held ? { kind: 'Rule', name: held.name } : { kind: 'New', name: 'Rule' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
@@ -168,6 +169,7 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
   return (
     <ActionDialog
       title={held ? 'Edit Rule' : 'Add Rule'}
+      target={held ? { kind: 'Rule', name: held.name } : { kind: 'New', name: 'Rule' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
@@ -284,6 +286,7 @@ export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpi
       busyLabel={onRun ? 'Starting…' : undefined}
       isActionDisabled={onRun ? effect === null : false}
       destructive={onRun ? (effect?.destructive ?? true) : false}
+      target={{ kind: 'Rule', name }}
       onAction={onRun ? async () => { await onRun(); } : error ? retry : undefined}
     >
       {loading && <p role="status" className="next-dialog-note">{scanned ? `Counting the objects of the saved rule: ${scanned.toLocaleString('en-US')} read` : 'Counting the objects of the saved rule…'}</p>}

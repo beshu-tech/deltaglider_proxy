@@ -71,6 +71,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
   return (
     <ActionDialog
       title={held ? 'Edit Rule' : 'Add Rule'}
+      target={held ? { kind: 'Rule', name: held.name } : { kind: 'New', name: 'Rule' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid, isPending: busy, variant: risk ? 'destructive' : 'suggested' }}

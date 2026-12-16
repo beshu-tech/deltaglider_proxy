@@ -149,6 +149,7 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
   return (
     <ActionDialog
       title="Import Settings YAML"
+      target={{ kind: 'Settings', name: 'Whole configuration' }}
       onEscape={staged && !flow.busy ? flow.back : onClose}
       describedBy={note}
       cancel={staged ? { label: 'Back', onPress: flow.back } : { label: 'Cancel', onPress: onClose }}
@@ -191,6 +192,7 @@ export function ImportIamDialog({ onClose, onDone, onSessionExpired }: Base & { 
   return (
     <ActionDialog
       title="Import Full IAM"
+      target={{ kind: 'IAM', name: 'Users, groups, providers and rules' }}
       onEscape={preview && !flow.busy ? flow.back : onClose}
       describedBy={note}
       cancel={preview ? { label: 'Back', onPress: flow.back } : { label: 'Cancel', onPress: onClose }}
@@ -254,6 +256,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
   return (
     <ActionDialog
       title="Restore Backup"
+      target={{ kind: 'Backup', name: file.name }}
       onEscape={onClose}
       describedBy={note}
       cancel={{ label: 'Cancel', onPress: onClose }}

@@ -118,6 +118,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
   return (
     <ActionDialog
       title={held ? `Edit Destination ${held.name}` : 'Add Destination'}
+      target={held ? { kind: 'Destination', name: held.name } : { kind: 'New', name: 'Destination' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: held ? 'Save' : 'Add Destination', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}

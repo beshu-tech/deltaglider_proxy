@@ -211,6 +211,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
         actionLabel="Delete Failed Events"
         busyLabel="Deleting…"
         destructive
+        target={{ kind: 'Event Log', name: `${counts.failed.toLocaleString('en-US')} failed ${counts.failed === 1 ? 'event' : 'events'}` }}
         onCancel={() => setPurging(false)}
         onAction={purgeFailed}
       >

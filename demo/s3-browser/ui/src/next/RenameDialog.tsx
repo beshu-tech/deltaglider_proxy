@@ -76,6 +76,7 @@ export default function RenameDialog({ bucket, objectKey, onClose, onRenamed, on
   return (
     <ActionDialog
       title="Rename"
+      target={{ kind: 'Object', name: objectKey }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: replace ? 'Replace Object' : 'Rename', variant: replace ? 'destructive' : 'suggested', onPress: () => void rename(), isDisabled: Boolean(problem), isPending: busy }}

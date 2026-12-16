@@ -26,7 +26,7 @@ import { qk } from '../queries/keys';
 import { useGroupMappingRules } from '../queries/mappingRules';
 import { ActionRow, BoxedGroup, EmptyRow, EntryRow, PropertyRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
-import { Dialog } from '../kit/Dialog';
+import { Dialog, type DialogTarget } from '../kit/Dialog';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
@@ -217,6 +217,8 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     ask === null ? '' : ask.kind === 'deleteRule' ? deleteRuleText(ask.r, groupList, all) : ask.kind === 'disable' ? disableProviderText(ask.p, all) : deleteProviderText(ask.p, all, ruleList, people);
   const askTitle =
     ask === null ? '' : ask.kind === 'deleteRule' ? 'Delete Rule?' : ask.kind === 'disable' ? `Disable ${providerLabel(ask.p)}?` : `Delete Provider ${providerLabel(ask.p)}?`;
+  const askTarget: DialogTarget =
+    ask === null ? { kind: 'Provider', name: '' } : ask.kind === 'deleteRule' ? { kind: 'Rule', name: `${ask.r.match_field} ${ask.r.match_type} ${ask.r.match_value}` } : { kind: 'Provider', name: providerLabel(ask.p) };
   const askVerb = ask?.kind === 'disable' ? 'Disable Provider' : ask?.kind === 'delete' ? 'Delete Provider' : 'Delete Rule';
 
   return (
@@ -344,7 +346,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           }}
         />
       )}
-      <Dialog isOpen={ask !== null} title={askTitle} actionLabel={askVerb} busyLabel="Saving…" destructive onCancel={() => setAsk(null)} onAction={confirmWork}>
+      <Dialog isOpen={ask !== null} title={askTitle} actionLabel={askVerb} busyLabel="Saving…" destructive target={askTarget} onCancel={() => setAsk(null)} onAction={confirmWork}>
         <p>{askText}</p>
       </Dialog>
     </>

@@ -173,6 +173,7 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
         actionLabel="Remove Credentials"
         busyLabel="Removing…"
         destructive
+        target={{ kind: 'Access Key ID', name: running ?? '' }}
         onCancel={close}
         onAction={removeWork}
       >

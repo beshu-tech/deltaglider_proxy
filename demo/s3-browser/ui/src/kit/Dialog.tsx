@@ -3,7 +3,13 @@ import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-co
 import { Button } from './Button';
 import { ReturnFocus } from './focus';
 
-export interface DialogProps {
+/** What a dialog acts on ("Backend", "hetzner-fsn1"): its body starts with it, so the name is read where the title is cut or scrolled away. */
+export interface DialogTarget {
+  kind: string;
+  name: string;
+}
+
+interface DialogBase {
   isOpen: boolean;
   /** Called with false on Esc, Cancel and a backdrop press (when nothing is typed). */
   onCancel: () => void;
@@ -19,13 +25,12 @@ export interface DialogProps {
   /** The action's label while it runs ("Deleting…"). */
   busyLabel?: string;
   isActionDisabled?: boolean;
-  /** A destructive action: red, and Enter does not run it. */
-  destructive?: boolean;
-  /** What the action acts on ("Backend", "hetzner-fsn1"): the body starts with it, so the name is read where the title is cut or scrolled away. */
-  target?: { kind: string; name: string };
   /** A third button between Cancel and the action (an alternative answer). */
   extra?: { label: string; onAction: () => void };
 }
+
+/** A destructive action is red, Enter does not run it, and the dialog names what it acts on: there is no destructive dialog without a target. */
+export type DialogProps = DialogBase & ({ destructive: true; target: DialogTarget } | { destructive?: false; target?: DialogTarget });
 
 /**
  * A confirmation or a message (an alert): heading, Cancel first, then the

@@ -1,11 +1,14 @@
 import { useCallback } from 'react';
+import type { DialogTarget } from '../kit/Dialog';
 import { precheckUpload, type UploadLimits } from '../uploadPrecheck';
 import { objectExists } from './objectExists';
 import { uploadQuestion } from './uploadsView';
 import type { NextUploads } from './useNextUploads';
 
 type Answer = 'cancel' | 'extra' | 'action';
-type Question = (a: { title: string; body: string[]; actionLabel: string; destructive?: boolean; extraLabel?: string }) => Promise<Answer>;
+type Question = (
+  a: { title: string; body: string[]; actionLabel: string; extraLabel?: string } & ({ destructive: true; target: DialogTarget } | { destructive?: false; target?: DialogTarget }),
+) => Promise<Answer>;
 
 /** The path a file gets under the folder (a dropped folder keeps its tree). */
 function relativePath(file: File): string {
@@ -58,7 +61,7 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, question, faile
     let replace = new Set<string>();
     if (existing.length > 0) {
       const words = uploadQuestion(existing, bucket, prefix, accepted.length);
-      const choice = await question({ ...words, actionLabel: 'Replace Existing', destructive: true, extraLabel: 'Skip Existing' });
+      const choice = await question({ ...words, actionLabel: 'Replace Existing', destructive: true, target: { kind: 'Folder', name: `${bucket}/${prefix}` }, extraLabel: 'Skip Existing' });
       if (choice === 'cancel') return;
       if (choice === 'action') replace = new Set(existing);
       else send = accepted.filter((f) => !existing.includes(keyOf(f)));

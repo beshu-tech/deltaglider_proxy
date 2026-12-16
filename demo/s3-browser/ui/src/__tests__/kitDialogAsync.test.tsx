@@ -13,7 +13,7 @@ test('an action that returns a promise keeps the dialog open and busy, and runs 
   const work = deferred();
   const onAction = vi.fn(() => work.promise);
   const user = userEvent.setup();
-  render(<Dialog isOpen onCancel={vi.fn()} title="Delete User x?" actionLabel="Delete User" busyLabel="Deleting…" destructive onAction={onAction} />);
+  render(<Dialog isOpen onCancel={vi.fn()} title="Delete User x?" actionLabel="Delete User" busyLabel="Deleting…" destructive target={{ kind: 'User', name: 'x' }} onAction={onAction} />);
   await user.click(screen.getByRole('button', { name: 'Delete User' }));
   const busy = screen.getByRole('button', { name: 'Deleting…' });
   // A pending button keeps focus: a disabled one drops it to the page, and the dialog cannot hand it back.
@@ -35,7 +35,7 @@ test('an action that returns a promise keeps the dialog open and busy, and runs 
 });
 
 test('a confirmation is an alertdialog; a message or a reference with only Close is a dialog', () => {
-  const { rerender } = render(<Dialog isOpen onCancel={vi.fn()} title="Delete User x?" actionLabel="Delete User" destructive onAction={vi.fn()} />);
+  const { rerender } = render(<Dialog isOpen onCancel={vi.fn()} title="Delete User x?" actionLabel="Delete User" destructive target={{ kind: 'User', name: 'x' }} onAction={vi.fn()} />);
   expect(screen.getByRole('alertdialog', { name: 'Delete User x?' })).toBeInTheDocument();
   rerender(<Dialog isOpen onCancel={vi.fn()} title="Keyboard Shortcuts">keys</Dialog>);
   expect(screen.getByRole('dialog', { name: 'Keyboard Shortcuts' })).toBeInTheDocument();

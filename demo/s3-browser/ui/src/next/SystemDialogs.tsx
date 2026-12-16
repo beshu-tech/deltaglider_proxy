@@ -49,6 +49,7 @@ export function LargestFileDialog({ initial, autoBytes, ...base }: Base & { init
       {...base}
       section="advanced"
       title="Change Largest File"
+      target={{ kind: 'Setting', name: 'Largest file' }}
       verb="Save Limit"
       patch={error || text.trim() === initial.trim() ? null : limitPatch(text)}
       effect={limitEffect(text, autoBytes)}
@@ -86,6 +87,7 @@ export function ListenDialog({ initial, ...base }: Base & { initial: string }) {
       {...base}
       section="advanced"
       title="Change Listen Address"
+      target={{ kind: 'Setting', name: 'Listen address' }}
       verb="Save Address"
       patch={error || text.trim() === initial.trim() ? null : listenPatch(text)}
       effect={`${RESTART_NOTE}. The proxy binds ${text.trim() || LISTEN_DEFAULT} then`}
@@ -126,6 +128,7 @@ export function TlsDialog({ initial, ...base }: Base & { initial: TlsForm }) {
       {...base}
       section="advanced"
       title="Change TLS"
+      target={{ kind: 'Setting', name: 'TLS' }}
       verb="Save TLS"
       patch={error || unchanged ? null : tlsPatch(f)}
       effect={`${RESTART_NOTE}. ${tlsEffect(f)}`}
@@ -162,6 +165,7 @@ export function CachesDialog({ body, locked, ...base }: Base & { body: AdvancedB
       {...base}
       section="advanced"
       title="Change Caches"
+      target={{ kind: 'Setting', name: 'Caches' }}
       verb="Save Caches"
       patch={Object.keys(errors).length > 0 || Object.keys(patch).length === 0 ? null : patch}
       effect={restart ? `${RESTART_NOTE} for the thread count; the other values apply at once` : 'The new sizes apply at once'}
@@ -208,6 +212,7 @@ export function LogLevelDialog({ stored, ...base }: Base & { stored: string | un
       {...base}
       section="advanced"
       title="Change Log Level"
+      target={{ kind: 'Setting', name: 'Log level' }}
       verb="Save Level"
       patch={error || !changed ? null : patch}
       effect="The new level takes effect on the next request, with no restart"
@@ -250,6 +255,7 @@ export function SyncBucketDialog({ initial, ...base }: Base & { initial: string 
       {...base}
       section="advanced"
       title="Change Sync Bucket"
+      target={{ kind: 'Setting', name: 'Sync bucket' }}
       verb="Save Bucket"
       patch={error || text.trim() === initial.trim() ? null : syncPatch(text)}
       effect={`${RESTART_NOTE}. ${syncEffect(text)}`}

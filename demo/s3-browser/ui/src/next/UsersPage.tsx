@@ -369,7 +369,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         actionLabel="Delete User"
         busyLabel="Deleting…"
         destructive
-        target={deleting ? { kind: 'User', name: deleting.name } : undefined}
+        target={{ kind: 'User', name: deleting?.name ?? '' }}
         onCancel={() => setDeleting(null)}
         onAction={() => (deleting ? remove(deleting) : undefined)}
       >

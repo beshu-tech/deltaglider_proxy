@@ -33,7 +33,7 @@ import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE, paneMode, type MenuEntry, type TableSort } from '../kit/logic';
 import { objectRowKey, splitRowKeys, type RowKey } from '../rowKey';
-import { Dialog } from '../kit/Dialog';
+import { Dialog, type DialogTarget } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { focusOpener, isTextEntry, returnFocus, useFocusKeeper } from '../kit/focus';
 import { Icon } from '../kit/Icon';
@@ -110,17 +110,19 @@ export interface ObjectsPageProps {
   onSignIn: () => void;
 }
 
-type Ask = {
+interface AskBase {
   title: string;
   body: string[];
   actionLabel: string;
-  destructive?: boolean;
   extraLabel?: string;
   /** The action's work, run with the dialog open: null when done, else what went wrong. */
   work?: () => Promise<string | null>;
   busyLabel?: string;
-  resolve: (answer: 'cancel' | 'extra' | 'action') => void;
-};
+}
+/** A destructive question names what it acts on, as the kit's Dialog requires. */
+type AskKind = { destructive: true; target: DialogTarget } | { destructive?: false; target?: DialogTarget };
+type AskInput = AskBase & AskKind;
+type Ask = AskInput & { resolve: (answer: 'cancel' | 'extra' | 'action') => void };
 
 /** The Objects screen: buckets, the folder listing, selection mode and the details pane. NextFrame is around it. */
 export default function ObjectsPage({
@@ -223,7 +225,7 @@ export default function ObjectsPage({
 
   // ── Dialogs ──
   const [ask, setAsk] = useState<Ask | null>(null);
-  const question = (a: Omit<Ask, 'resolve'>) =>
+  const question = (a: AskInput) =>
     new Promise<'cancel' | 'extra' | 'action'>((resolve) => setAsk({ ...a, resolve }));
   const answer = (choice: 'cancel' | 'extra' | 'action') => {
     ask?.resolve(choice);
@@ -326,7 +328,7 @@ export default function ObjectsPage({
     try {
       const outcome = await s3.bulkDelete(async (plan) => {
         const d = bulkDeleteDialog(plan);
-        return (await question({ title: d.title, body: [d.body], actionLabel: d.actionLabel, destructive: true })) === 'action';
+        return (await question({ title: d.title, body: [d.body], actionLabel: d.actionLabel, destructive: true, target: { kind: 'Folder', name: `${bucket}/${prefix}` } })) === 'action';
       });
       const shown = deleteJobMessage(outcome);
       if (shown) toast({ title: shown.text });
@@ -336,7 +338,7 @@ export default function ObjectsPage({
   };
   const resolveConflicts: ConflictResolver = async (c) => {
     const words = conflictConfirm(c);
-    const choice = await question({ title: words.title, body: words.body, actionLabel: 'Replace Existing', destructive: true, extraLabel: 'Skip Existing' });
+    const choice = await question({ title: words.title, body: words.body, actionLabel: 'Replace Existing', destructive: true, target: { kind: 'Destination', name: c.destBucket }, extraLabel: 'Skip Existing' });
     return choice === 'action' ? 'overwrite' : choice === 'extra' ? 'skip' : 'cancel';
   };
   // Null when the dialog can close; else the reason, which the dialog shows with the form kept.
@@ -964,7 +966,7 @@ export default function ObjectsPage({
           isOpen
           title={ask.title}
           actionLabel={ask.actionLabel}
-          destructive={ask.destructive}
+          {...(ask.destructive ? { destructive: true as const, target: ask.target } : { target: ask.target })}
           extra={ask.extraLabel ? { label: ask.extraLabel, onAction: () => answer('extra') } : undefined}
           onCancel={() => answer('cancel')}
           busyLabel={ask.busyLabel}

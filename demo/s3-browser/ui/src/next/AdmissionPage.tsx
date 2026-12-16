@@ -5,7 +5,7 @@ import { ADMISSION_RULES_KEY, useAdminConfig, useAdmissionRules, useOpenAccess, 
 import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, EmptyRow, LinkRow, PropertyRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
-import { Dialog } from '../kit/Dialog';
+import { Dialog, type DialogTarget } from '../kit/Dialog';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
@@ -32,8 +32,9 @@ interface Op {
   after?: () => void;
 }
 /** A confirmation: the op, the words the user sees, and the effect they confirm, which the write checks again on the list it changes. */
-type Ask = { op: Op; title: string; verb: string; busy: string; text: string; key: string; destructive: boolean } | null;
-type AskWords = Pick<NonNullable<Ask>, 'title' | 'verb' | 'busy'>;
+type Ask = { op: Op; title: string; verb: string; busy: string; target: DialogTarget; text: string; key: string; destructive: boolean } | null;
+type AskWords = Pick<NonNullable<Ask>, 'title' | 'verb' | 'busy' | 'target'>;
+const ruleTarget = (name: string): DialogTarget => ({ kind: 'Rule', name });
 
 const CONFLICT = 'This change is not saved: the request rules changed in another tab or by another admin';
 const GONE = 'The rules changed in the meantime, so nothing was saved';
@@ -126,7 +127,7 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
         if (a === null || a === document.body) document.querySelector<HTMLElement>(`button[aria-label="${CSS.escape(`${b.name} Menu`)}"]`)?.focus();
       }),
   });
-  const moveAsk = (b: AdmissionBlock, dir: 'up' | 'down'): AskWords => ({ title: `Move ${b.name} ${dir === 'up' ? 'Up' : 'Down'}?`, verb: 'Move Rule', busy: 'Moving…' });
+  const moveAsk = (b: AdmissionBlock, dir: 'up' | 'down'): AskWords => ({ title: `Move ${b.name} ${dir === 'up' ? 'Up' : 'Down'}?`, verb: 'Move Rule', busy: 'Moving…', target: ruleTarget(b.name) });
   const askMove = (b: AdmissionBlock, dir: 'up' | 'down') => {
     const i = list.indexOf(b);
     const n = list[dir === 'up' ? i - 1 : i + 1];
@@ -144,12 +145,12 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
   });
   const askDelete = (b: AdmissionBlock) => {
     const e = deleteEffect(list, b, setting);
-    setAsk({ op: deleteOp(b), title: `Delete Rule ${b.name}?`, verb: 'Delete Rule', busy: 'Deleting…', text: e.text ?? '', key: e.key, destructive: true });
+    setAsk({ op: deleteOp(b), title: `Delete Rule ${b.name}?`, verb: 'Delete Rule', busy: 'Deleting…', target: ruleTarget(b.name), text: e.text ?? '', key: e.key, destructive: true });
   };
   /** The work of a confirmation: busy while it runs, then the dialog closes (or asks again) and the page says how it went. */
   const confirm = async (): Promise<null> => {
     if (!ask) return null;
-    await write(ask.op, ask.key, { title: ask.title, verb: ask.verb, busy: ask.busy });
+    await write(ask.op, ask.key, { title: ask.title, verb: ask.verb, busy: ask.busy, target: ask.target });
     // A write that asks again leaves the new question open.
     setAsk((a) => (a === ask ? null : a));
     return null;
@@ -214,7 +215,7 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
               failText: 'The proxy did not save the rule',
               saved: held ? `Rule ${block.name} saved` : `Rule ${block.name} added`,
             };
-            await write(op, key, held ? { title: `Save Rule ${block.name}?`, verb: 'Save Rule', busy: 'Saving…' } : { title: `Add Rule ${block.name}?`, verb: 'Add Rule', busy: 'Adding…' }, true);
+            await write(op, key, held ? { title: `Save Rule ${block.name}?`, verb: 'Save Rule', busy: 'Saving…', target: ruleTarget(block.name) } : { title: `Add Rule ${block.name}?`, verb: 'Add Rule', busy: 'Adding…', target: ruleTarget(block.name) }, true);
             setEdit(null);
           }}
         />
@@ -224,6 +225,7 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
         title={ask?.title ?? ''}
         actionLabel={ask?.verb ?? ''}
         destructive={ask?.destructive ?? false}
+        target={ask?.target ?? ruleTarget('')}
         busyLabel={ask?.busy ?? ''}
         onCancel={() => setAsk(null)}
         onAction={confirm}

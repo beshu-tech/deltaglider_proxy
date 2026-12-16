@@ -9,7 +9,7 @@ import { useJobs } from '../queries/jobs';
 import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
-import { Dialog } from '../kit/Dialog';
+import { Dialog, type DialogTarget } from '../kit/Dialog';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { Banner } from '../kit/Shell';
@@ -58,7 +58,7 @@ type Rule = ReplicationRuleConfig | LifecycleRuleConfig;
 type Section = { enabled?: boolean; tick_interval?: string; rules?: Rule[] };
 type Edit = { held: Rule | null; start?: Rule } | null;
 /** A confirmation: its words and its work; the work answers a sentence when it failed. */
-type Ask = { title: string; verb: string; busy: string; text: string; destructive: boolean; work: () => Promise<string | null> } | null;
+type Ask = { title: string; verb: string; busy: string; target: DialogTarget; text: string; destructive: boolean; work: () => Promise<string | null> } | null;
 
 /** The storage section with its version: rule lists, switches and ticks are parts of it (one If-Match for all). */
 const STORAGE_SECTION_KEY = [...qk.config(), 'section', 'storage'] as const;
@@ -291,7 +291,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
     const e = replicationRunAsk(rule as ReplicationRuleConfig, row, encrypts);
     const verb = runLabel(kind, row);
     if (!e) void startRun(rule);
-    else setAsk({ title: `${verb} ${rule.name}?`, verb, busy: 'Starting…', text: e.lines.join('. '), destructive: e.destructive, work: async () => { await startRun(rule); return null; } });
+    else setAsk({ title: `${verb} ${rule.name}?`, verb, busy: 'Starting…', target: { kind: 'Rule', name: rule.name }, text: e.lines.join('. '), destructive: e.destructive, work: async () => { await startRun(rule); return null; } });
   };
 
   const action = (name: string, a: 'pause' | 'resume', saved: string) =>
@@ -303,10 +303,10 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const pauseOrResume = (rule: Rule, row: JobRow) => {
     if (row.paused) {
       const e = kind === 'replication' ? resumeAsk(rule as ReplicationRuleConfig, { on, tick, last: row.status }) : null;
-      if (e) setAsk({ title: `Resume ${rule.name}?`, verb: 'Resume', busy: 'Resuming…', text: e.lines.join('. '), destructive: true, work: () => action(rule.name, 'resume', `Rule ${rule.name} resumed`) });
+      if (e) setAsk({ title: `Resume ${rule.name}?`, verb: 'Resume', busy: 'Resuming…', target: { kind: 'Rule', name: rule.name }, text: e.lines.join('. '), destructive: true, work: () => action(rule.name, 'resume', `Rule ${rule.name} resumed`) });
       else void action(rule.name, 'resume', `Rule ${rule.name} resumed`).then((err) => err && toast({ title: err }));
     } else if (row.status === 'running') {
-      setAsk({ title: `Pause ${rule.name}?`, verb: 'Pause', busy: 'Pausing…', text: pauseText(kind, true), destructive: false, work: () => action(rule.name, 'pause', `Rule ${rule.name} paused`) });
+      setAsk({ title: `Pause ${rule.name}?`, verb: 'Pause', busy: 'Pausing…', target: { kind: 'Rule', name: rule.name }, text: pauseText(kind, true), destructive: false, work: () => action(rule.name, 'pause', `Rule ${rule.name} paused`) });
     } else {
       void action(rule.name, 'pause', `Rule ${rule.name} paused`).then((err) => err && toast({ title: err }));
     }
@@ -317,6 +317,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       title: `Stop the Run of ${rule.name}${peer ? ` on ${peer.node}` : ''}?`,
       verb: 'Stop Run',
       busy: 'Stopping…',
+      target: { kind: 'Rule', name: rule.name },
       text: stopText(kind),
       destructive: false,
       work: () =>
@@ -331,6 +332,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       title: `Delete Rule ${rule.name}?`,
       verb: 'Delete Rule',
       busy: 'Deleting…',
+      target: { kind: 'Rule', name: rule.name },
       text: deleteRuleText(kind),
       destructive: true,
       work: () =>
@@ -351,7 +353,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       void switchSetting.set(value);
       return;
     }
-    setAsk({ title: `Turn ${t.title} On?`, verb: 'Turn On', busy: 'Turning on…', text: lines.join('. '), destructive: true, work: async () => { await switchSetting.set(true); return null; } });
+    setAsk({ title: `Turn ${t.title} On?`, verb: 'Turn On', busy: 'Turning on…', target: { kind: 'Setting', name: t.title }, text: lines.join('. '), destructive: true, work: async () => { await switchSetting.set(true); return null; } });
   };
   const confirm = async (): Promise<string | null> => {
     if (!ask) return null;
@@ -488,7 +490,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         />
       )}
       {history && <RuleHistoryDialog kind={kind} id={history.id} name={history.name} onClose={() => setHistory(null)} />}
-      <Dialog isOpen={ask !== null} title={ask?.title ?? ''} actionLabel={ask?.verb ?? ''} destructive={ask?.destructive ?? false} busyLabel={ask?.busy ?? ''} onCancel={() => setAsk(null)} onAction={confirm}>
+      <Dialog isOpen={ask !== null} title={ask?.title ?? ''} actionLabel={ask?.verb ?? ''} destructive={ask?.destructive ?? false} target={ask?.target ?? { kind: 'Rule', name: '' }} busyLabel={ask?.busy ?? ''} onCancel={() => setAsk(null)} onAction={confirm}>
         <p>{ask?.text ?? ''}</p>
       </Dialog>
     </>

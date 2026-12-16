@@ -232,7 +232,7 @@ export function DeleteBucketDialog({ bucket, hasSettings, onCancel, remove, onSe
       actionLabel="Delete Bucket"
       busyLabel="Deleting…"
       destructive
-      target={bucket ? { kind: 'Bucket', name: bucket } : undefined}
+      target={{ kind: 'Bucket', name: bucket ?? '' }}
       isActionDisabled={blocked}
       onCancel={onCancel}
       onAction={run}

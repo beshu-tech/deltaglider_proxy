@@ -79,7 +79,7 @@ function DeleteGroupDialog({ group, onCancel, onDelete }: { group: IamGroup | nu
       actionLabel="Delete Group"
       busyLabel="Deleting…"
       destructive
-      target={group ? { kind: 'Group', name: group.name } : undefined}
+      target={{ kind: 'Group', name: group?.name ?? '' }}
       onCancel={onCancel}
       onAction={() => (group ? onDelete(group) : undefined)}
     >

@@ -212,6 +212,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
     return (
       <ActionDialog
         title={rotating ? `Review the New Key of ${backend.name}` : `Review the Encryption of ${backend.name}`}
+        target={{ kind: 'Backend', name: backend.name }}
         onEscape={flow.back}
         cancel={{ label: 'Back', onPress: flow.back }}
         action={{
@@ -231,7 +232,6 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
           lead={
             <>
               <BoxedGroup title="What Changes">
-                <PropertyRow label="Backend" mono value={backend.name} />
                 <PropertyRow label="From" value={MODE_WORD[shown.current.mode]} />
                 <PropertyRow label="To" value={MODE_WORD[modeOf(shown.change)]} />
               </BoxedGroup>
@@ -426,6 +426,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
     return (
       <ActionDialog
         title={`Review the Encryption of ${bucket}`}
+        target={{ kind: 'Bucket', name: bucket }}
         onEscape={flow.back}
         cancel={{ label: 'Back', onPress: flow.back }}
         action={{ label: 'Apply Encryption', variant: downgrade ? 'destructive' : 'suggested', isDisabled: noChanges(plan), isPending: flow.busy, onPress: () => void flow.apply(done) }}
@@ -439,7 +440,6 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
           lead={
             <>
               <BoxedGroup title="What Changes">
-                <PropertyRow label="Bucket" mono value={bucket} />
                 <PropertyRow label="From" value={describeBucketEncryption(shown.eff).label} />
               </BoxedGroup>
               {text && <p className="next-dialog-note">{text}</p>}

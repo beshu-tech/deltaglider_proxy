@@ -60,6 +60,7 @@ export function IamModeDialog({ facts, onClose, onDone, onSessionExpired }: {
     <SectionChangeDialog
       section="access"
       title="Change IAM Mode"
+      target={{ kind: 'Setting', name: 'IAM mode' }}
       verb={declarative ? 'Switch to Declarative' : 'Switch to GUI-Managed'}
       destructive={declarative}
       patch={mode === facts.iamMode ? null : iamModePatch(mode)}
@@ -90,6 +91,7 @@ export function AuthModeDialog({ current, s3, onClose, onDone, onSessionExpired 
     <SectionChangeDialog
       section="access"
       title="Change Authentication Mode"
+      target={{ kind: 'Setting', name: 'Authentication mode' }}
       verb={open ? 'Turn On Open Access' : 'Use Auto-Detect'}
       destructive={open}
       patch={mode === current ? null : authModePatch(mode)}
@@ -129,6 +131,7 @@ export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpir
     <SectionChangeDialog
       section="access"
       title={running ? 'Change Bootstrap Credentials' : 'Set Bootstrap Credentials'}
+      target={{ kind: 'Setting', name: 'Bootstrap credentials' }}
       verb="Save Credentials"
       destructive={running !== null}
       patch={valid ? bootstrapPatch(form, running) : null}

@@ -151,7 +151,7 @@ export function useReviewedWrite<S>(section: SectionName, onSessionExpired: () =
 }
 
 /** A text document after its review: the text that the dry run read, and what it answered. */
-export interface ReviewedDocument<P, S> {
+interface ReviewedDocument<P, S> {
   text: string;
   plan: P;
   shown: S;
@@ -162,7 +162,7 @@ export interface ReviewedDocument<P, S> {
  * `text`, and the write sends that same text, however the form changes.
  * The document routes have no version to send, so there is no stale answer.
  */
-export function useReviewedDocument<P, S, A extends WriteAnswer>(onSessionExpired: () => void, words: Words, ops: {
+function useReviewedDocument<P, S, A extends WriteAnswer>(onSessionExpired: () => void, words: Words, ops: {
   dryRun: (text: string) => Promise<{ ok: true; plan: P } | { ok: false; error: string | undefined }>;
   write: (text: string) => Promise<A>;
 }) {

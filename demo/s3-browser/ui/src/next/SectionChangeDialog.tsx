@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import type { SectionName } from '../adminApi';
 import { ActionDialog } from '../kit/ActionDialog';
+import type { DialogTarget } from '../kit/Dialog';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
 import { useReviewedWrite } from './reviewedWrite';
@@ -25,9 +26,11 @@ interface Shown {
  * between is refused; the effect and the verb of the second step are the
  * ones of that moment.
  */
-export function SectionChangeDialog({ section, title, verb, destructive, patch, effect, onClose, onDone, onSessionExpired, children }: {
+export function SectionChangeDialog({ section, title, target, verb, destructive, patch, effect, onClose, onDone, onSessionExpired, children }: {
   section: SectionName;
   title: string;
+  /** What the change acts on: the review step is destructive for some changes. */
+  target: DialogTarget;
   verb: string;
   /** Red, and Enter does not run it. */
   destructive?: boolean;
@@ -53,6 +56,7 @@ export function SectionChangeDialog({ section, title, verb, destructive, patch, 
   return (
     <ActionDialog
       title={title}
+      target={target}
       onEscape={staged && !flow.busy ? flow.back : onClose}
       describedBy={staged ? effectId : undefined}
       cancel={staged ? { label: 'Back', onPress: flow.back } : { label: 'Cancel', onPress: onClose }}

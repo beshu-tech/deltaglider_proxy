@@ -29,3 +29,36 @@ test('a destructive dialog starts its body with the kind and the name of its tar
   expect(body.firstElementChild).toHaveTextContent(`Backend ${LONG}`);
   expect(body.firstElementChild).toHaveClass('kit-dialog__target');
 });
+
+test('an action dialog with a target starts its body with it', () => {
+  render(
+    <ActionDialog title="Review" onEscape={vi.fn()} target={{ kind: 'Bucket', name: LONG }} action={{ label: 'Apply', variant: 'destructive', onPress: vi.fn() }}>
+      <p>The bucket stops encrypting</p>
+    </ActionDialog>,
+  );
+  const first = screen.getByRole('dialog').querySelector('.kit-adialog__fields')!.firstElementChild!;
+  expect(first).toHaveClass('kit-dialog__target');
+  expect(first).toHaveTextContent(`Bucket ${LONG}`);
+});
+
+// The compiler refuses these (a line that compiles fails `tsc` through its expect-error): no destructive dialog without a target.
+test('a destructive Dialog or ActionDialog without a target does not compile', () => {
+  const noop = vi.fn();
+  const refused = [
+    // @ts-expect-error a destructive Dialog names its target
+    <Dialog isOpen onCancel={noop} title="Delete?" actionLabel="Delete" destructive onAction={noop} />,
+    // @ts-expect-error a Dialog that may be destructive names its target
+    <Dialog isOpen onCancel={noop} title="Delete?" actionLabel="Delete" destructive={Math.random() > 0.5} onAction={noop} />,
+    // @ts-expect-error an ActionDialog whose action is destructive names its target
+    <ActionDialog title="Apply" onEscape={noop} action={{ label: 'Apply', variant: 'destructive', onPress: noop }}>x</ActionDialog>,
+    // @ts-expect-error an ActionDialog whose action may be destructive names its target
+    <ActionDialog title="Apply" onEscape={noop} action={{ label: 'Apply', variant: Math.random() > 0.5 ? 'destructive' : 'suggested', onPress: noop }}>x</ActionDialog>,
+  ];
+  expect(refused).toHaveLength(4);
+  // A dialog that is not destructive needs none.
+  const fine = [
+    <Dialog key="a" isOpen onCancel={noop} title="Shortcuts" />,
+    <ActionDialog key="b" title="Apply" onEscape={noop} action={{ label: 'Apply', onPress: noop }}>x</ActionDialog>,
+  ];
+  expect(fine).toHaveLength(2);
+});

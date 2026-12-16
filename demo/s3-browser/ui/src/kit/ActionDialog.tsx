@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
+import type { DialogTarget } from './Dialog';
 import { ReturnFocus } from './focus';
 
 interface HeaderButton {
@@ -11,15 +12,13 @@ interface HeaderButton {
   isPending?: boolean;
 }
 
-export interface ActionDialogProps {
+interface ActionDialogBase {
   /** Header capitalization: the action the dialog does ("New User"). */
   title: string;
   /** Esc: one layer back (Cancel, or the dialog's own rule). */
   onEscape: () => void;
   /** The start button: Cancel, or a step back. */
   cancel?: HeaderButton;
-  /** The end button: a specific verb; Enter runs it unless it is destructive. */
-  action?: HeaderButton & { variant?: 'suggested' | 'normal' | 'destructive' };
   /** The id of a text that describes the dialog (a warning). */
   describedBy?: string;
   /** A request runs: the fields are read-only (inert), so nothing typed meanwhile is lost or half-used. */
@@ -30,11 +29,21 @@ export interface ActionDialogProps {
 }
 
 /**
+ * The end button is a specific verb; Enter runs it unless it is destructive. A dialog whose action
+ * is, or can be, destructive names what it acts on (`target`): there is no destructive dialog without one.
+ */
+export type ActionDialogProps = ActionDialogBase &
+  (
+    | { action?: HeaderButton & { variant?: 'suggested' | 'normal' }; target?: DialogTarget }
+    | { action: HeaderButton & { variant?: 'suggested' | 'normal' | 'destructive' }; target: DialogTarget }
+  );
+
+/**
  * An action dialog with a header bar: Cancel at the start, the title, the
  * affirmative verb at the end. A press outside never closes it (it holds
  * input); on a phone it is a bottom sheet. Focus returns to the trigger.
  */
-export function ActionDialog({ title, onEscape, cancel, action, describedBy, isBusy, status, children }: ActionDialogProps) {
+export function ActionDialog({ title, onEscape, cancel, action, target, describedBy, isBusy, status, children }: ActionDialogProps) {
   const variant = action?.variant ?? 'suggested';
   return (
     <ModalOverlay
@@ -82,6 +91,11 @@ export function ActionDialog({ title, onEscape, cancel, action, describedBy, isB
             </div>
             <div className="kit-adialog__content">
               <div className="kit-adialog__fields" aria-busy={isBusy || undefined} inert={isBusy || undefined}>
+                {target && (
+                  <p className="kit-dialog__target">
+                    {target.kind} <span className="kit-mono">{target.name}</span>
+                  </p>
+                )}
                 {children}
               </div>
               {status}

@@ -74,6 +74,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
   return (
     <ActionDialog
       title={`Migrate Bucket ${bucket.name}`}
+      target={{ kind: 'Bucket', name: bucket.name }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: 'Migrate Bucket', variant: destructive ? 'destructive' : 'suggested', onPress: () => void submit(), isDisabled: !args, isPending: busy }}

@@ -8,7 +8,7 @@ import { useEventOutboxSummary } from '../queries/eventOutbox';
 import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
-import { Dialog } from '../kit/Dialog';
+import { Dialog, type DialogTarget } from '../kit/Dialog';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
@@ -50,7 +50,8 @@ import { WriteBanner } from './WriteBanner';
 
 type AdvancedBody = { event_delivery?: EventDeliveryWire } | null;
 /** A confirmation: its words and its work; the work answers a sentence when it failed. */
-type Ask = { title: string; verb: string; busy: string; effect: Effect; work: () => Promise<string | null> } | null;
+const DELIVERY_TARGET: DialogTarget = { kind: 'Setting', name: 'Event delivery' };
+type Ask = { title: string; verb: string; busy: string; target: DialogTarget; effect: Effect; work: () => Promise<string | null> } | null;
 
 /** The sections with their versions; a write sends the version the page shows (If-Match). */
 const ADVANCED_KEY = [...qk.config(), 'section', 'advanced'] as const;
@@ -189,21 +190,22 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   const setEnabled = (value: boolean) =>
     setAsk(
       value
-        ? { title: 'Turn Delivery On?', verb: 'Turn On', busy: 'Turning on…', effect: onEffect(ctx), work: async () => { await enabledSetting.set(true); return null; } }
-        : { title: 'Turn Delivery Off?', verb: 'Turn Off', busy: 'Turning off…', effect: offEffect(ctx), work: async () => { await enabledSetting.set(false); return null; } },
+        ? { title: 'Turn Delivery On?', verb: 'Turn On', busy: 'Turning on…', target: DELIVERY_TARGET, effect: onEffect(ctx), work: async () => { await enabledSetting.set(true); return null; } }
+        : { title: 'Turn Delivery Off?', verb: 'Turn Off', busy: 'Turning off…', target: DELIVERY_TARGET, effect: offEffect(ctx), work: async () => { await enabledSetting.set(false); return null; } },
     );
   const setLocal = (value: boolean) => {
     if (!value) {
       void localSetting.set(false);
       return;
     }
-    setAsk({ title: 'Allow Local Receivers?', verb: 'Allow', busy: 'Saving…', effect: allowLocalOnEffect(), work: async () => { await localSetting.set(true); return null; } });
+    setAsk({ title: 'Allow Local Receivers?', verb: 'Allow', busy: 'Saving…', target: { kind: 'Setting', name: 'Local receivers' }, effect: allowLocalOnEffect(), work: async () => { await localSetting.set(true); return null; } });
   };
   const askDelete = (d: Destination) =>
     setAsk({
       title: `Delete Destination ${d.name}?`,
       verb: 'Delete',
       busy: 'Deleting…',
+      target: { kind: 'Destination', name: d.name },
       effect: deleteEffect(d, ctx),
       work: () => attempt(() => saveList((cur) => withoutDestination(cur, d), `Destination ${d.name} deleted`, () => whyNotApplied(destinations, d, d)), 'The proxy did not delete the destination'),
     });
@@ -213,6 +215,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
       title: `Turn ${d.name} ${on ? 'On' : 'Off'}?`,
       verb: on ? 'Turn On' : 'Turn Off',
       busy: on ? 'Turning on…' : 'Turning off…',
+      target: { kind: 'Destination', name: d.name },
       effect: toggleEffect(d, on, ctx),
       work: () => attempt(() => saveList((cur) => withToggled(cur, d, on), `Destination ${d.name} is ${on ? 'on' : 'off'}`, () => whyNotApplied(destinations, d, d)), `The proxy did not turn the destination ${on ? 'on' : 'off'}`),
     });
@@ -347,6 +350,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
         title={ask?.title ?? ''}
         actionLabel={ask?.verb ?? ''}
         destructive={ask?.effect.destructive ?? false}
+        target={ask?.target ?? DELIVERY_TARGET}
         busyLabel={ask?.busy ?? ''}
         onCancel={() => setAsk(null)}
         onAction={confirm}

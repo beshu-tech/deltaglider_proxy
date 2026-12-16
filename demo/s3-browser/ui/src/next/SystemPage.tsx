@@ -368,6 +368,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
         actionLabel="Publish Plaintext"
         busyLabel="Publishing…"
         destructive
+        target={{ kind: 'Storage', name: (downgrade ? publishPlan(downgrade, cfg).downgrades : []).join(', ') }}
         onCancel={() => setDowngrade(null)}
         onAction={async () => {
           const list = downgrade ?? [];
