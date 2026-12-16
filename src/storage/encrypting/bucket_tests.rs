@@ -52,8 +52,9 @@ async fn rig(cfg: EncryptionConfig) -> Rig {
         .unwrap();
     let cfg = Arc::new(ArcSwap::new(Arc::new(cfg)));
     let wrapper = EncryptingBackend::new(fs, cfg.clone());
+    // Raw: a test config may list a bucket that exists (the wrapper refuses to create one).
     for b in ["releases", "db-archive"] {
-        wrapper.create_bucket(b).await.unwrap();
+        wrapper.inner.create_bucket(b).await.unwrap();
     }
     Rig {
         _dir: dir,
