@@ -437,6 +437,9 @@ mod tests {
             "at level critical".into()
         )));
         assert!(!heal_error_is_deferred(&EngineError::NotFound("x".into())));
+        assert!(!heal_error_is_deferred(&EngineError::SpoolTooSmall(
+            "DGP_SPOOL_MAX_BYTES".into()
+        )));
     }
 
     fn fallback_meta(md5: &str) -> FileMetadata {

@@ -3844,6 +3844,30 @@ mod review2_tests {
         }
     }
 
+    /// A holder of a body spool (the re-encrypt rewrite, the reference heal)
+    /// whose ciphertext file can never fit beside the body gets a final
+    /// SpoolTooSmall at once, not a wait that no release ends.
+    #[tokio::test]
+    async fn a_held_body_whose_ciphertext_can_never_fit_beside_it_is_final() {
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = encrypted_engine(&tmp, 4 * 1024 * 1024).await;
+        // 3 MiB held + about 3 MiB of ciphertext in a 4 MiB spool.
+        let size = 3 * 1024 * 1024u64;
+        let body = engine.spool_acquire_ungated(size).await.unwrap();
+        let r = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            engine.reserve_storage_spool("b", size, false, HeldSpool::of(&body)),
+        )
+        .await
+        .expect("the reservation waited for a budget that never comes");
+        match r {
+            Err(EngineError::SpoolTooSmall(text)) => {
+                assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}")
+            }
+            other => panic!("not a final SpoolTooSmall: {:?}", other.map(|_| ())),
+        }
+    }
+
     /// Review-2 (144b303b): the deltaspace lock is keyed by the VIRTUAL
     /// bucket. Two bucket names aliased onto one real bucket share one
     /// `reference.bin`, but take different locks, so two first PUTs can both

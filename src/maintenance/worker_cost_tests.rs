@@ -1213,6 +1213,12 @@ fn a_rewrite_error_defers_only_for_the_spool_gate() {
         rewrite_error_visit(&other, why(), failed),
         Visit::Failed(_)
     ));
+    // An object that the spool can never hold is final, with the gate shut too.
+    let never = EngineError::SpoolTooSmall("DGP_SPOOL_MAX_BYTES".into());
+    assert!(matches!(
+        rewrite_error_visit(&never, why(), failed),
+        Visit::Failed(_)
+    ));
 }
 
 /// A wait for disk space opens the gate to deletes only where that is safe:

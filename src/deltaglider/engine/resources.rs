@@ -196,16 +196,17 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         if need == 0 {
             return Ok(None);
         }
-        // Relay parts stay held beside the write's files: past the budget, or past the
-        // share of the backend, the clamp would over-commit the disk, and no retry helps.
-        if parts {
+        // What the op holds (relay parts, a body or a delta spool) stays beside the write's
+        // files: past the budget, or past the share of the backend, the clamp would
+        // over-commit the disk, and no retry helps.
+        if parts || held.mib() > 0 {
             let max_bytes = self.spool.max_bytes();
             let held_mib = held.mib();
             if !crate::deltaglider::ingest::spool_admits(need, max_bytes, held_mib) {
                 return Err(EngineError::SpoolTooSmall(format!(
-                    "this upload holds {held_mib} MiB of spool in its relay parts, and its storage \
-                     write needs {need} more bytes (the encrypted copy of the object, which the \
-                     proxy builds beside the parts). That does not fit the spool budget \
+                    "this request holds {held_mib} MiB of spool (its body or its relay parts), and its \
+                     storage write needs {need} more bytes (the encrypted copy of the object, which \
+                     the proxy builds beside them). That does not fit the spool budget \
                      (DGP_SPOOL_MAX_BYTES = {max_bytes}, {})",
                     crate::deltaglider::spool::shared_budget_note()
                 )));
