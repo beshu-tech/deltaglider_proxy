@@ -799,10 +799,11 @@ const RULES: &str = "  replication:\n    enabled: true\n    tick_interval: 1h\n 
 /// `a2` under key A (one id), `b` under key B. CopyObject, replication and
 /// a lifecycle transition between them write the DESTINATION's form, and
 /// every copy reads back.
-async fn mixed_modes_on_one_backend(shape: Shape, names: [&str; 4]) {
+async fn mixed_modes_on_one_backend(shape: Shape, names: [&str; 4], opaque: bool) {
     let [p, a1, a2, b] = names;
-    let a = format!("{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: shared-a }}");
-    let bb = format!("{{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: only-b }}");
+    let tail = if opaque { ", opaque_etag: true" } else { "" };
+    let a = format!("{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: shared-a{tail} }}");
+    let bb = format!("{{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: only-b{tail} }}");
     let buckets = format!(
         "    {p}: {{ backend: local-disk }}\n    {a1}: {{ backend: local-disk, encryption: {a} }}\n    \
          {a2}: {{ backend: local-disk, encryption: {a} }}\n    {b}: {{ backend: local-disk, encryption: {bb} }}\n"
@@ -857,6 +858,7 @@ async fn mixed_modes_on_one_backend(shape: Shape, names: [&str; 4]) {
     assert_eq!(env.at_rest(p, "x.txt").await, None);
     assert_eq!(env.at_rest(p, "from-p.txt").await, None);
     assert_eq!(env.get(p, "from-p.txt").await, b"plain source");
+    verify_in_sync(&env, &endpoint, "a1-to-plain").await;
 
     // Lifecycle transition b (B) → a1 (A). The boot tick can hold the
     // rule's lease for a moment (409): wait for that run, then run now.
@@ -886,6 +888,87 @@ async fn mixed_modes_on_one_backend(shape: Shape, names: [&str; 4]) {
     assert_eq!(run["status"], "completed", "{run}");
     assert_eq!(env.at_rest(a1, "cold/y.txt").await.as_deref(), Some(KA));
     assert_eq!(env.get(a1, "cold/y.txt").await, b"b source");
+    if opaque {
+        // One value on HEAD, GET and LIST, and not the MD5 of the plaintext.
+        let client = env.server.s3_client().await;
+        for (bucket, key, body) in [
+            (a1, "x.txt", &b"a1 source"[..]),
+            (a1, "cold/y.txt", b"b source"),
+        ] {
+            let head = client
+                .head_object()
+                .bucket(bucket)
+                .key(key)
+                .send()
+                .await
+                .unwrap();
+            let listed = client
+                .list_objects_v2()
+                .bucket(bucket)
+                .send()
+                .await
+                .unwrap();
+            let entry = listed
+                .contents()
+                .iter()
+                .find(|o| o.key() == Some(key))
+                .unwrap_or_else(|| panic!("{bucket}/{key} is not listed"));
+            assert_eq!(head.e_tag(), entry.e_tag(), "{bucket}/{key}: HEAD vs LIST");
+            let md5 = {
+                use md5::Digest;
+                hex::encode(md5::Md5::digest(body))
+            };
+            assert_ne!(
+                head.e_tag().map(|e| e.trim_matches('"')),
+                Some(md5.as_str())
+            );
+        }
+    }
+}
+
+/// A Verify of the replication rule `rule` settles `completed` and finds every source object on the destination.
+async fn verify_in_sync(env: &Env, endpoint: &str, rule: &str) {
+    let resp = env
+        .admin
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&json!({ "kind": "verify", "params": { "rule": rule } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 202, "verify start");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let view: serde_json::Value = env
+            .admin
+            .get(format!(
+                "{endpoint}/_/api/admin/jobs/replication:{rule}/verify"
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        match view["status"].as_str() {
+            Some("completed") => {
+                // The destination holds one more object (a copy made earlier),
+                // so the verdict is not `in_sync`: every source object matches.
+                let out = &view["outcome"];
+                assert_eq!(out["matched"], out["source_objects"], "{view}");
+                for field in ["checksum_mismatch", "missing_on_dest", "unresolved"] {
+                    assert_eq!(out[field], 0, "{field}: {view}");
+                }
+                return;
+            }
+            Some("failed") => panic!("verify failed: {view}"),
+            _ => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "verify did not settle: {view}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
 }
 
 #[tokio::test]
@@ -893,6 +976,7 @@ async fn buckets_in_different_modes_on_one_backend() {
     mixed_modes_on_one_backend(
         Shape::NamedFs,
         ["releases", "db-archive", "downloads", "backups"],
+        false,
     )
     .await;
 }
@@ -904,6 +988,21 @@ async fn buckets_in_different_modes_on_one_backend_minio() {
     mixed_modes_on_one_backend(
         Shape::NamedMinio,
         [&names[0], &names[1], &names[2], &names[3]],
+        false,
+    )
+    .await;
+}
+
+/// Issue #130: copy, replication, Verify and a lifecycle transition work
+/// between buckets that show the stored ETag and a plaintext bucket.
+#[tokio::test]
+async fn opaque_etag_buckets_replicate_verify_and_transition_minio() {
+    skip_unless_minio!();
+    let names = ["oe-p", "oe-a1", "oe-a2", "oe-b"].map(common::unique_bucket);
+    mixed_modes_on_one_backend(
+        Shape::NamedMinio,
+        [&names[0], &names[1], &names[2], &names[3]],
+        true,
     )
     .await;
 }
