@@ -215,28 +215,71 @@ async fn write_to_old(engine: &DynEngine) -> Result<(), crate::storage::StorageE
         .await
 }
 
-/// A seal binds the bucket name, not the backend: a backend that holds the
-/// key of the listing bucket refuses writes to the listed name, whichever
-/// backend the listing bucket is on. A backend with another key does not.
+const KA: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+
+/// Backends `a` and `other` (the default) share the backend key `KA`; `new` on `a` lists
+/// `old-aaa` with `new_bucket_encryption` as its block.
+fn shared_backend_key_config(dir: &std::path::Path, new_bucket_encryption: &str) -> Config {
+    let d = dir.display();
+    Config::from_yaml_str(&format!(
+        "storage:\n  default_backend: other\n  backends:\n    \
+         - {{ name: a, type: filesystem, path: {d}/a, encryption: {{ mode: aes256-gcm-proxy, key: \"{KA}\" }} }}\n    \
+         - {{ name: other, type: filesystem, path: {d}/other, encryption: {{ mode: aes256-gcm-proxy, key: \"{KA}\" }} }}\n  \
+         buckets:\n    new:\n      backend: a\n      encryption: {new_bucket_encryption}\n"
+    ))
+    .unwrap()
+}
+
+fn reserved(r: &Result<(), crate::storage::StorageError>) -> bool {
+    matches!(r, Err(crate::storage::StorageError::BucketReserved(_)))
+}
+
+/// A seal opens under ANY key of its backend's keyring, so a listed name is reserved on
+/// every backend that has a proxy key, not only where the listing bucket's own key is.
 #[tokio::test]
-async fn a_listed_name_is_reserved_on_every_backend_that_holds_the_key() {
+async fn a_listed_name_is_reserved_on_every_backend_with_a_proxy_key() {
     let dir = tempfile::tempdir().unwrap();
-    // `other` holds the key of `new`: the name is reserved there.
-    let shared = DynEngine::new(&listing_config(dir.path(), KB), None)
+    // The backend key of `other` is not the key of `new`, and it still opens a seal there.
+    let shared = DynEngine::new(&listing_config(dir.path(), KC), None)
         .await
         .unwrap();
-    assert!(matches!(
-        write_to_old(&shared).await,
-        Err(crate::storage::StorageError::BucketReserved(_))
-    ));
+    assert!(reserved(&write_to_old(&shared).await));
     assert!(matches!(
         shared.storage().create_bucket("old-aaa").await,
         Err(crate::storage::StorageError::AlreadyExists(_))
     ));
-    // `other` holds a different key: the name is free there.
-    let apart = DynEngine::new(&listing_config(dir.path(), KC), None)
-        .await
-        .unwrap();
-    apart.storage().create_bucket("old-aaa").await.unwrap();
-    write_to_old(&apart).await.unwrap();
+}
+
+/// A listing bucket with no key of its own (it uses the backend key) still reserves the
+/// name, on its backend and on every other backend with a key.
+#[tokio::test]
+async fn a_listing_bucket_without_its_own_key_still_reserves_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = DynEngine::new(
+        &shared_backend_key_config(
+            dir.path(),
+            "{ mode: aes256-gcm-proxy, previous_locations: [old-aaa] }",
+        ),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(reserved(&write_to_old(&engine).await));
+}
+
+/// A name is free on a backend with no proxy key: nothing seals there.
+#[tokio::test]
+async fn a_listed_name_is_free_on_a_backend_without_a_proxy_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().display();
+    let cfg = Config::from_yaml_str(&format!(
+        "storage:\n  default_backend: plain\n  backends:\n    \
+         - {{ name: a, type: filesystem, path: {d}/a }}\n    \
+         - {{ name: plain, type: filesystem, path: {d}/plain }}\n  \
+         buckets:\n    new:\n      backend: a\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: new-b, previous_locations: [old-aaa] }}\n"
+    ))
+    .unwrap();
+    let engine = DynEngine::new(&cfg, None).await.unwrap();
+    engine.storage().create_bucket("old-aaa").await.unwrap();
+    write_to_old(&engine).await.unwrap();
 }

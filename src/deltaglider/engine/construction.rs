@@ -498,34 +498,23 @@ pub(super) fn resolve_encryption_config(
 }
 
 /// The real bucket names that a bucket on ANY backend lists in
-/// `previous_locations` and whose listing bucket's key (primary or legacy)
-/// is in this backend's keyring, each with the listing bucket. A seal binds
-/// the bucket name, not the backend, so one shared key makes the name
-/// unsafe on every backend that holds it. Pure: it reads only the config.
+/// `previous_locations`, each with the listing bucket, for a backend with at
+/// least one proxy key. A seal binds the bucket name, not the backend, and
+/// it opens under any key of the keyring of the backend that reads it (the
+/// backend key included), so every backend with a key must keep the name
+/// free. A name that is listed is never a bucket of the config, so the wide
+/// rule refuses nothing legitimate. Pure: it reads only the config.
 pub(super) fn reserved_names(
     cfg: &crate::storage::EncryptionConfig,
     all: &[crate::config::BucketOverride<'_>],
 ) -> std::collections::HashMap<String, String> {
-    let ring = cfg.ring();
+    if cfg.ring().is_empty() {
+        return std::collections::HashMap::new();
+    }
     let mut out = std::collections::HashMap::new();
-    for o in all
-        .iter()
-        .filter(|o| !o.config.previous_locations().is_empty())
-    {
-        let site =
-            crate::config::resolve_site_keys(crate::config::KeyScope::Bucket(o.bucket), o.config);
-        let held = [site.primary, site.legacy]
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .any(|k| {
-                ring.get(&crate::storage::encrypting::v2::SiteKey::new(&k.key).fingerprint())
-                    .is_some()
-            });
-        if held {
-            for name in o.config.previous_locations() {
-                out.insert(name.clone(), o.bucket.to_string());
-            }
+    for o in all {
+        for name in o.config.previous_locations() {
+            out.insert(name.clone(), o.bucket.to_string());
         }
     }
     out
