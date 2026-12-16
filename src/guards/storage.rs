@@ -189,6 +189,29 @@ fn no_v1_encryption_format_remains() {
     assert!(bad.is_empty(), "v1 encryption code: {bad:?}");
 }
 
+/// #130: the encrypting wrapper hands out PRESENTED metadata only (the
+/// opened seal, and with `opaque_etag` the stored ETag). A read that builds
+/// its answer from the stored metadata (`raw`, or the inner read's own
+/// `read.metadata`) shows the hashes that a bucket with `opaque_etag` hides.
+#[test]
+fn the_wrapper_answers_no_read_with_raw_metadata() {
+    fn raw_answers(text: &str) -> Vec<(usize, String)> {
+        crate::source_scan::prod_lines(text)
+            .into_iter()
+            .filter(|(_, line)| {
+                let code = line.split("//").next().unwrap_or("").replace(' ', "");
+                code.contains("metadata:raw") || code.contains("metadata:read.metadata")
+            })
+            .map(|(n, l)| (n, l.trim().to_string()))
+            .collect()
+    }
+    let text = crate::source_scan::read("src/storage/encrypting/mod.rs");
+    let bad = raw_answers(&text);
+    assert!(bad.is_empty(), "a read answers with raw metadata: {bad:?}");
+    let probe = "fn f() {\n  let r = RangeRead { metadata: raw.clone(), ..read };\n}\n";
+    assert_eq!(raw_answers(probe).len(), 1);
+}
+
 /// Every object HEAD the server sends is counted in
 /// `deltaglider_backend_head_requests_total`, so the counter can prove
 /// that a path (a client LIST, the folder-size scan) sends none.

@@ -2070,12 +2070,13 @@ impl<B: StorageBackend> EncryptingBackend<B> {
     /// from a second read at plaintext offsets pinned to `raw`. A range that
     /// starts after byte 0 does not hold the magic, so the first bytes of
     /// the object are read too (in parallel): a body whose metadata was
-    /// stripped is refused at any offset, not only at offset 0.
+    /// stripped is refused at any offset, not only at offset 0. `raw` pins
+    /// the version; `shown` is the PRESENTED metadata that the caller gets.
     async fn plaintext_range(
         &self,
         (bucket, prefix, filename): (&str, &str, &str),
         (start, end): (u64, u64),
-        raw: &FileMetadata,
+        (raw, shown): (&FileMetadata, FileMetadata),
     ) -> Result<RangeRead, StorageError> {
         if start == 0 {
             let read = self
@@ -2083,7 +2084,7 @@ impl<B: StorageBackend> EncryptingBackend<B> {
                 .await?;
             return Ok(RangeRead {
                 stream: sniff_dge_magic(read.stream),
-                metadata: raw.clone(),
+                metadata: shown,
                 ..read
             });
         }
@@ -2097,7 +2098,7 @@ impl<B: StorageBackend> EncryptingBackend<B> {
             return Err(stripped_marker_error());
         }
         Ok(RangeRead {
-            metadata: raw.clone(),
+            metadata: shown,
             ..read?
         })
     }
@@ -2144,7 +2145,11 @@ impl<B: StorageBackend> EncryptingBackend<B> {
                     )));
                 }
                 return self
-                    .plaintext_range((bucket, prefix, filename), (start, end), &raw)
+                    .plaintext_range(
+                        (bucket, prefix, filename),
+                        (start, end),
+                        (&raw, opened.meta),
+                    )
                     .await;
             }
             Err(e) => return Err(e),
@@ -2153,7 +2158,11 @@ impl<B: StorageBackend> EncryptingBackend<B> {
         let Some(body) = opened.sealed else {
             drop(read.stream);
             return self
-                .plaintext_range((bucket, prefix, filename), (start, end), &read.metadata)
+                .plaintext_range(
+                    (bucket, prefix, filename),
+                    (start, end),
+                    (&read.metadata, opened.meta),
+                )
                 .await;
         };
         v2::check_stored_len(read.stored_total, body.len)?;

@@ -3433,4 +3433,58 @@ mod opaque_etag_transition_tests {
         assert_eq!(listed2[0].1.file_size, body.len() as u64);
         assert_eq!(listed2[0].1.etag(), plain_etag);
     }
+
+    /// Issue #130: an unsealed object that a client reads in the conversion
+    /// window shows the stored ETag on every ranged read, as a HEAD does.
+    /// The two fallback reads of `keyed_range` (a range at offset 0 that
+    /// starts past the stored end of a frame, and one that does not) once
+    /// returned the raw metadata, with the plaintext multipart ETag.
+    #[tokio::test]
+    async fn a_range_of_an_unsealed_object_shows_the_stored_etag() {
+        let (ep, _fake) = fake_s3::start().await;
+        let plain = EncryptingBackend::new(
+            crate::storage::s3::test_support::for_test_endpoint(&ep),
+            shared(EncryptionConfig::default()),
+        );
+        plain.create_bucket("b").await.unwrap();
+        // Long enough that a range at the second frame starts past the end
+        // of the frame offset on the wire.
+        let len = v2::wire_offset_of_frame(1) as usize;
+        let body: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        let mut meta = FileMetadata::new_passthrough(
+            "old.bin".into(),
+            sha256_hex(&body),
+            md5_quoted(&body).trim_matches('"').into(),
+            body.len() as u64,
+            None,
+        );
+        meta.multipart_etag = Some("\"0123456789abcdef0123456789abcdef-2\"".into());
+        plain
+            .put_passthrough("b", "p", "old.bin", Bytes::from(body.clone()), &meta)
+            .await
+            .unwrap();
+
+        let w = EncryptingBackend::new(
+            crate::storage::s3::test_support::for_test_endpoint(&ep),
+            shared(cfg(true)),
+        );
+        w.open_conversion_secs("b", 86_400).await.unwrap();
+        let head = w
+            .get_passthrough_metadata("b", "p", "old.bin")
+            .await
+            .unwrap();
+        assert!(head.has_opaque_etag(), "a HEAD shows the stored ETag");
+        assert_ne!(head.etag(), meta.content_etag());
+
+        let past_frame = (v2::FRAME_PLAINTEXT as u64, body.len() as u64 - 1);
+        for (what, (start, end)) in [("first bytes", (0, 15)), ("past a frame", past_frame)] {
+            let read = w
+                .open_passthrough_range("b", "p", "old.bin", start, end)
+                .await
+                .unwrap();
+            assert!(read.metadata.has_opaque_etag(), "{what}");
+            assert_eq!(read.metadata.etag(), head.etag(), "{what}");
+            assert_eq!(read.metadata.opaque_etag, head.opaque_etag, "{what}");
+        }
+    }
 }
