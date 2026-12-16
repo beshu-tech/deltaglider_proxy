@@ -1078,6 +1078,59 @@ mod tests {
         assert_eq!(recon, target);
     }
 
+    /// A target that arrives in timed pieces: each read waits, then gives one.
+    struct Timed(std::collections::VecDeque<(Duration, Vec<u8>)>);
+
+    impl Read for Timed {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some((wait, piece)) = self.0.pop_front() else {
+                return Ok(0);
+            };
+            std::thread::sleep(wait);
+            buf[..piece.len()].copy_from_slice(&piece);
+            Ok(piece.len())
+        }
+    }
+
+    fn timed_target(pieces: usize, wait_ms: u64) -> Timed {
+        Timed(
+            (0..pieces)
+                .map(|n| (Duration::from_millis(wait_ms), vec![n as u8; 4096]))
+                .collect(),
+        )
+    }
+
+    fn encode_timed(timeouts: CodecTimeouts, target: Timed) -> Result<u64, CodecError> {
+        let src_file = source_tempfile(&[7u8; 8192]);
+        DeltaCodec::default()
+            .with_timeouts(timeouts)
+            .encode_from_reader(src_file.path(), target, std::io::sink())
+    }
+
+    #[test]
+    fn the_absolute_ceiling_ends_an_op_that_keeps_making_progress() {
+        // 15 pieces, 200 ms apart: every piece ticks the stall clock, the whole op takes 3 s.
+        let with = |absolute_secs| CodecTimeouts {
+            buffered_secs: 60,
+            stall_secs: 30,
+            absolute_secs,
+        };
+        assert!(encode_timed(with(0), timed_target(15, 200)).is_ok());
+        assert!(encode_timed(with(1), timed_target(15, 200)).is_err());
+    }
+
+    #[test]
+    fn the_stall_watchdog_alone_ends_a_stalled_op() {
+        // One read sleeps 3 s with no ceiling: only the watchdog can end the op.
+        let with = |stall_secs| CodecTimeouts {
+            buffered_secs: 60,
+            stall_secs,
+            absolute_secs: 0,
+        };
+        assert!(encode_timed(with(30), timed_target(1, 3000)).is_ok());
+        assert!(encode_timed(with(1), timed_target(1, 3000)).is_err());
+    }
+
     #[test]
     fn progress_clock_detects_stall() {
         // The stall watchdog rests on ProgressClock: after a tick, stalled_for
