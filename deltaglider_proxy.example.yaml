@@ -119,6 +119,9 @@ storage:
   # `previous_locations: [old-bucket-name]`: the old names of a bucket whose
   # files were restored under a new name. Remove the entry after the
   # re-encrypt job.
+  # On an S3 backend, `opaque_etag: true` in an `aes256-gcm-proxy` block
+  # returns the backend's stored ETag instead of the plaintext MD5 and skips
+  # listing tokens for passthrough uploads (refused on filesystem backends).
   #
   # Named backends (instead of `s3:` / `filesystem:`): each bucket routes
   # to one with `buckets.<name>.backend`; the rest go to default_backend.

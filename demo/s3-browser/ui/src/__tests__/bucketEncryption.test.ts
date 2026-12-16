@@ -109,7 +109,7 @@ describe('the wire body is one bucket merge-patch', () => {
   });
   test('a pinned bucket keeps its route untouched', () => {
     expect(bucketEncryptionBody('db-archive', bucketKey, { kind: 'off' })).toEqual({
-      buckets: { 'db-archive': { encryption: { mode: 'none', previous_locations: null } } },
+      buckets: { 'db-archive': { encryption: { mode: 'none', previous_locations: null, opaque_etag: null } } },
     });
   });
   test('inherit removes the block and never pins', () => {
@@ -239,7 +239,7 @@ describe('previous locations (a restore under another name)', () => {
     const body = bucketEncryptionBody('db-archive', bucketKey, { kind: 'bucket-key', key: KEY, keyId: 'db-archive-2027' });
     expect(body.buckets['db-archive'].encryption).not.toHaveProperty('previous_locations');
   });
-  test('a change to a mode that is not proxy AES drops the list', () => {
+  test('a change to a mode that is not proxy AES drops proxy-only fields', () => {
     for (const change of [
       { kind: 'off' as const },
       { kind: 'sse-s3' as const },
@@ -247,6 +247,7 @@ describe('previous locations (a restore under another name)', () => {
     ]) {
       const enc = bucketEncryptionBody('db-archive', bucketKey, change).buckets['db-archive'].encryption as Record<string, unknown>;
       expect(enc.previous_locations, change.kind).toBeNull();
+      expect(enc.opaque_etag, change.kind).toBeNull();
     }
   });
   test('the list is no downgrade', () => {
@@ -270,5 +271,18 @@ describe('previous locations (a restore under another name)', () => {
   test('the card text names them', () => {
     const d = describeBucketEncryption({ ...bucketKey, previous_locations: ['releases-2025'] });
     expect(d.tooltip).toContain('releases-2025');
+  });
+});
+
+describe('opaque ETag', () => {
+  test('toggling opaque ETag sends true or null and is not a downgrade', () => {
+    expect(bucketEncryptionBody('db-archive', bucketKey, { kind: 'opaque-etag', enabled: true })).toEqual({
+      buckets: { 'db-archive': { encryption: { opaque_etag: true } } },
+    });
+    expect(bucketEncryptionBody('db-archive', bucketKey, { kind: 'opaque-etag', enabled: false })).toEqual({
+      buckets: { 'db-archive': { encryption: { opaque_etag: null } } },
+    });
+    expect(isDowngrade(bucketKey, { kind: 'opaque-etag', enabled: false })).toBe(false);
+    expect(describeBucketEncryption({ ...bucketKey, opaque_etag: true }).tooltip).toContain('stored ETag');
   });
 });

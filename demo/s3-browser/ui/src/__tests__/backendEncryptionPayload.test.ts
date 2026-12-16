@@ -5,6 +5,7 @@ import {
   aesKeyPatch,
   buildClearLegacySectionBody,
   buildEncryptionSectionBody,
+  buildOpaqueEtagSectionBody,
   encryptionKeyEnvVar,
 } from '../backendEncryptionPayload';
 
@@ -160,6 +161,7 @@ type Build = (name: string, storage: { backends?: Array<Record<string, unknown>>
 const builders: Array<[string, Build]> = [
   ['encryption', (n, s) => buildEncryptionSectionBody(n, { mode: 'sse-s3' }, s)],
   ['clear legacy', (n, s) => buildClearLegacySectionBody(n, s)],
+  ['opaque etag', (n, s) => buildOpaqueEtagSectionBody(n, true, s)],
 ];
 
 test('every builder follows the same target rule', () => {
@@ -179,4 +181,86 @@ test('every builder follows the same target rule', () => {
     });
     assert.deepEqual(variants, before, `${label}: the input must not be mutated`);
   }
+});
+
+test('a_key_rotation_keeps_opaque_etag', () => {
+  const storage = {
+    backends: [
+      {
+        name: 'hetzner-fsn1',
+        type: 's3',
+        endpoint: 'http://127.0.0.1:9000',
+        region: 'eu-central-1',
+        encryption: {
+          mode: 'aes256-gcm-proxy',
+          key_id: 'k-2026',
+          opaque_etag: true,
+          previous_locations: ['old-bkt'],
+        },
+      },
+    ],
+  };
+  const patch = aesKeyPatch('NEWKEY', { mode: 'aes256-gcm-proxy', key_id: 'k-2026' });
+  const got = buildEncryptionSectionBody('hetzner-fsn1', patch, storage);
+  const enc = (got.backends as Array<Record<string, unknown>>)[0].encryption;
+  assert.deepEqual(enc, {
+    mode: 'aes256-gcm-proxy',
+    key: 'NEWKEY',
+    key_id: null,
+    legacy_key_id: 'k-2026',
+    opaque_etag: true,
+    previous_locations: ['old-bkt'],
+  });
+});
+
+test('a_mode_change_drops_proxy_only_fields', () => {
+  const storage = {
+    backends: [
+      {
+        name: 'hetzner-fsn1',
+        type: 's3',
+        endpoint: 'http://127.0.0.1:9000',
+        region: 'eu-central-1',
+        encryption: {
+          mode: 'aes256-gcm-proxy',
+          key_id: 'k-2026',
+          opaque_etag: true,
+          previous_locations: ['old-bkt'],
+        },
+      },
+    ],
+  };
+  for (const patch of [
+    { mode: 'none' },
+    { mode: 'sse-s3' },
+    { mode: 'sse-kms', kms_key_id: 'arn:aws:kms:eu-central-1:1:key/a', bucket_key_enabled: true },
+  ]) {
+    const got = buildEncryptionSectionBody('hetzner-fsn1', patch, storage);
+    const enc = (got.backends as Array<Record<string, unknown>>)[0].encryption as Record<string, unknown>;
+    assert.equal('opaque_etag' in enc, false, `${patch.mode} must drop opaque_etag`);
+    assert.equal('previous_locations' in enc, false, `${patch.mode} must drop previous_locations`);
+  }
+});
+
+test('toggling opaque_etag keeps other encryption fields and omits when false', () => {
+  const storage = {
+    backends: [
+      {
+        name: 'hetzner-fsn1',
+        type: 's3',
+        encryption: { mode: 'aes256-gcm-proxy', key_id: 'k-2026' },
+      },
+    ],
+  };
+  const on = buildOpaqueEtagSectionBody('hetzner-fsn1', true, storage);
+  assert.deepEqual((on.backends as Array<Record<string, unknown>>)[0].encryption, {
+    mode: 'aes256-gcm-proxy',
+    key_id: 'k-2026',
+    opaque_etag: true,
+  });
+  const off = buildOpaqueEtagSectionBody('hetzner-fsn1', false, on as { backends: Array<Record<string, unknown>> });
+  assert.deepEqual((off.backends as Array<Record<string, unknown>>)[0].encryption, {
+    mode: 'aes256-gcm-proxy',
+    key_id: 'k-2026',
+  });
 });

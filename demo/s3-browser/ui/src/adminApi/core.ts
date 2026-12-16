@@ -330,6 +330,7 @@ export interface BackendEncryptionSummary {
   shim_active: boolean;
   /** Id of the decrypt-only legacy key: the id that a removal confirms. */
   legacy_key_id?: string;
+  opaque_etag?: boolean;
 }
 
 /** A bucket whose conversion an apply would start (validate). */

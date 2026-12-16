@@ -24,6 +24,7 @@ export interface EncryptionPatch {
   bucket_key_enabled?: boolean;
   legacy_key?: string | null;
   legacy_key_id?: string | null;
+  opaque_etag?: boolean;
 }
 
 /** The part of the storage section GET body this builder reads. Each
@@ -32,18 +33,35 @@ export interface StorageSectionBackends {
   backends?: Array<Record<string, unknown>>;
 }
 
+const PROXY_ONLY_FIELDS = ['opaque_etag', 'previous_locations'] as const;
+
 /** Translate the per-mode patch into the wire `encryption` block.
  *
- *  null-clears pass through; absent fields rely on the server's
- *  three-state preservation to keep the previous value. */
-function encryptionBody(patch: EncryptionPatch): Record<string, unknown> {
-  const encBody: Record<string, unknown> = { mode: patch.mode };
+ *  Starts from the entry's own proxy-only fields when staying in proxy AES
+ *  (so a key rotation keeps `opaque_etag`/`previous_locations`), and drops
+ *  them when leaving proxy mode. null-clears pass through; absent fields rely
+ *  on the server's three-state preservation to keep the previous value. */
+function encryptionBody(
+  patch: EncryptionPatch,
+  current?: Record<string, unknown>,
+): Record<string, unknown> {
+  const encBody: Record<string, unknown> = {};
+  if (patch.mode === 'aes256-gcm-proxy' && current && current.mode === 'aes256-gcm-proxy') {
+    for (const k of PROXY_ONLY_FIELDS) {
+      if (current[k] !== undefined) encBody[k] = current[k];
+    }
+  }
+  encBody.mode = patch.mode;
   if (patch.key !== undefined) encBody.key = patch.key;
   if (patch.key_id !== undefined) encBody.key_id = patch.key_id;
   if (patch.kms_key_id !== undefined) encBody.kms_key_id = patch.kms_key_id;
   if (patch.bucket_key_enabled !== undefined) encBody.bucket_key_enabled = patch.bucket_key_enabled;
   if (patch.legacy_key !== undefined) encBody.legacy_key = patch.legacy_key;
   if (patch.legacy_key_id !== undefined) encBody.legacy_key_id = patch.legacy_key_id;
+  if (patch.mode === 'aes256-gcm-proxy' && patch.opaque_etag !== undefined) {
+    if (patch.opaque_etag) encBody.opaque_etag = true;
+    else delete encBody.opaque_etag;
+  }
   return encBody;
 }
 
@@ -57,8 +75,7 @@ export function buildEncryptionSectionBody(
   patch: EncryptionPatch,
   storage: StorageSectionBackends,
 ): Record<string, unknown> {
-  const encBody = encryptionBody(patch);
-  return withBackendEncryption(backendName, storage, () => encBody);
+  return withBackendEncryption(backendName, storage, (current) => encryptionBody(patch, current));
 }
 
 /** The server writes no `backends` list only for its built-in default:
@@ -76,14 +93,18 @@ const BUILT_IN_BACKENDS: ReadonlyArray<Record<string, unknown>> = [
 function withBackendEncryption(
   backendName: string,
   storage: StorageSectionBackends,
-  encryption: (entry: Record<string, unknown>) => Record<string, unknown>,
+  encryption: (current: Record<string, unknown> | undefined) => Record<string, unknown>,
 ): Record<string, unknown> {
   const list = storage.backends?.length ? storage.backends : BUILT_IN_BACKENDS;
   if (!list.some((b) => b.name === backendName)) {
     throw new Error(`Backend "${backendName}" is not in the storage configuration. Reload the page.`);
   }
   return {
-    backends: list.map((b) => (b.name === backendName ? { ...b, encryption: encryption(b) } : b)),
+    backends: list.map((b) =>
+      b.name === backendName
+        ? { ...b, encryption: encryption(b.encryption as Record<string, unknown> | undefined) }
+        : b,
+    ),
   };
 }
 
@@ -120,6 +141,21 @@ export function buildClearLegacySectionBody(
   return buildEncryptionFieldsSectionBody(backendName, { legacy_key: null, legacy_key_id: null }, storage);
 }
 
+/** Toggle `opaque_etag` on a backend's proxy-AES encryption block without
+ *  touching its keys or other fields. */
+export function buildOpaqueEtagSectionBody(
+  backendName: string,
+  opaqueEtag: boolean,
+  storage: StorageSectionBackends,
+): Record<string, unknown> {
+  return withBackendEncryption(backendName, storage, (current) => {
+    const next = { ...(current ?? {}) };
+    if (opaqueEtag) next.opaque_etag = true;
+    else delete next.opaque_etag;
+    return next;
+  });
+}
+
 /** Change only `fields` of a backend's encryption block: the entry's own
  *  block with `fields` set. */
 function buildEncryptionFieldsSectionBody(
@@ -127,8 +163,8 @@ function buildEncryptionFieldsSectionBody(
   fields: Record<string, unknown>,
   storage: StorageSectionBackends,
 ): Record<string, unknown> {
-  return withBackendEncryption(backendName, storage, (b) => ({
-    ...((b.encryption as Record<string, unknown> | undefined) ?? {}),
+  return withBackendEncryption(backendName, storage, (current) => ({
+    ...(current ?? {}),
     ...fields,
   }));
 }

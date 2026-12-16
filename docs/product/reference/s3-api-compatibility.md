@@ -50,6 +50,16 @@ A browser form upload (`POST /{bucket}` with a `multipart/form-data` body) is re
 - The fields after the file are read, with the same limits (64 KiB for each, 1 MiB and 1,000 fields together, 5 MiB of form bytes), and ignored, as S3 ignores them. For example, the `submit` field that comes after the file in the AWS sample form is ignored. A field that the upload needs, such as `key`, `policy` or `x-amz-meta-*`, must come before the file.
 - The proxy serves a `multipart/form-data` POST only in the shape above: the path `/{bucket}`, no query string, and no `Authorization` header. A `multipart/form-data` POST of any other shape (an `Authorization` header, a presigned query string, any other query string, or an object path) gets `400 InvalidRequest` before the proxy reads its body, whoever sends it. The proxy has no other use for such a request, and its S3 library would otherwise hold the whole file in memory before it refused the request. A form that signs with the old SigV2 fields (`AWSAccessKeyId` and `signature`) has the browser-form shape, so it goes to the form handler. The handler reads the fields before the file, finds none of the `x-amz-credential`, `x-amz-algorithm` and `x-amz-signature` fields that SigV4 needs, and answers `403 AccessDenied` without reading the file.
 
+### Opaque ETags on encrypted S3 buckets
+
+When a proxy-encrypted S3 backend or bucket has `opaque_etag: true` (see [Opaque ETags](encryption.md#opaque-etags)), every response returns the backend's stored ciphertext ETag instead of the MD5 of the plaintext, and no response header carries the plaintext MD5. This matches AWS SSE-KMS: the ETag is consistent across uploads, reads, listings and conditional headers, so `If-Match`, `If-None-Match` and `x-amz-copy-source-if-match` work with the returned ETag.
+
+Clients that do not compare the returned ETag against a local MD5 of the plaintext, such as AWS CLI and boto3, work without changes. Clients that verify uploads or sync state by comparing the ETag with a local MD5 need a flag (from their documented behaviour):
+
+- **rclone:** checks the ETag of a single-part upload against the local MD5 by default. Pass `--s3-no-check-md5` or `--ignore-checksum` (or set `no_check_md5 = true` in the remote configuration).
+- **s3cmd:** verifies uploads with MD5 by default. Pass `--no-check-md5`.
+- **MinIO `mc mirror`:** compares ETags to skip unchanged files, so it copies objects again on each run when ETags are opaque.
+
 ### Storage facts on write responses
 
 The proxy tells the writer how it stored each object. The responses to `PutObject`, `CompleteMultipartUpload`, `CopyObject` and a browser form upload carry these headers:

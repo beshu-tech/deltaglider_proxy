@@ -28,7 +28,7 @@
  * state afterwards on the "Now:" line (ConversionStatusInline).
  */
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Input, Radio, Space, Tag, Typography, message } from 'antd';
+import { Alert, Button, Checkbox, Input, Radio, Space, Switch, Tag, Typography, message } from 'antd';
 import RowListEditor from './RowListEditor';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
@@ -489,6 +489,25 @@ export default function BucketEncryptionGroup({
           >
             Previous bucket names
           </Button>
+        </div>
+      )}
+
+      {ownKey && !editing && !readOnly && eff.bucket_modes.includes('sse-s3') && (
+        <div style={{ marginTop: SPACE.xs, display: 'flex', alignItems: 'flex-start', gap: SPACE.xs }}>
+          <Switch
+            size="small"
+            data-testid="bucket-opaque-etag-switch"
+            aria-label="Opaque ETags (not the MD5)"
+            checked={!!eff.opaque_etag}
+            disabled={!!blockedReason || busy}
+            onChange={(checked) => void review({ kind: 'opaque-etag', enabled: checked })}
+          />
+          <div>
+            <Text style={{ fontSize: 12, display: 'block' }}>Opaque ETags (not the MD5)</Text>
+            <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
+              Show the backend&apos;s stored ETag instead of the plaintext MD5. Passthrough uploads skip listing tokens.
+            </Text>
+          </div>
         </div>
       )}
 

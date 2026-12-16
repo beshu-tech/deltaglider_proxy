@@ -93,8 +93,11 @@ export function describeBucketEncryption(eff: EffectiveEncryption | null | undef
   const previous = eff.previous_locations?.length
     ? ` It also opens objects that were sealed for the old bucket names ${eff.previous_locations.join(', ')}.`
     : '';
+  const opaque = eff.opaque_etag ? ' Objects show the backend stored ETag instead of the plaintext MD5.' : '';
   const legacy =
-    (eff.legacy_key_id ? ` Objects written under the legacy key id ${eff.legacy_key_id} stay readable.` : '') + previous;
+    (eff.legacy_key_id ? ` Objects written under the legacy key id ${eff.legacy_key_id} stay readable.` : '') +
+    previous +
+    opaque;
   if (eff.mode === 'aes256-gcm-proxy' && !eff.encrypts) {
     return {
       label: 'No key · writes refused',
@@ -224,7 +227,8 @@ export type BucketEncryptionChange =
   | { kind: 'sse-kms'; kmsKeyId: string; bucketKeyEnabled: boolean }
   | { kind: 'sse-s3' }
   | { kind: 'clear-legacy' }
-  | { kind: 'previous-locations'; locations: string[] };
+  | { kind: 'previous-locations'; locations: string[] }
+  | { kind: 'opaque-etag'; enabled: boolean };
 
 /** One bucket's merge-patch for a change. */
 export function bucketEncryptionBody(
@@ -238,9 +242,9 @@ export function bucketEncryptionBody(
       encryption = null;
       break;
     case 'off':
-      // A mode that is not proxy AES has no `previous_locations`: the merge
-      // patch would keep the old list and the server refuses the field.
-      encryption = { mode: 'none', previous_locations: null };
+      // A mode that is not proxy AES has no `previous_locations` or `opaque_etag`:
+      // the merge patch would keep the old fields and the server refuses them.
+      encryption = { mode: 'none', previous_locations: null, opaque_etag: null };
       break;
     case 'bucket-key':
       // A bucket that starts to encrypt with objects in it: the server
@@ -253,16 +257,20 @@ export function bucketEncryptionBody(
         kms_key_id: change.kmsKeyId,
         bucket_key_enabled: change.bucketKeyEnabled,
         previous_locations: null,
+        opaque_etag: null,
       };
       break;
     case 'sse-s3':
-      encryption = { mode: 'sse-s3', previous_locations: null };
+      encryption = { mode: 'sse-s3', previous_locations: null, opaque_etag: null };
       break;
     case 'clear-legacy':
       encryption = { legacy_key: null, legacy_key_id: null };
       break;
     case 'previous-locations':
       encryption = { previous_locations: change.locations.length ? change.locations : null };
+      break;
+    case 'opaque-etag':
+      encryption = { opaque_etag: change.enabled ? true : null };
       break;
   }
   const policy: Record<string, unknown> = { encryption };
@@ -281,6 +289,7 @@ function encryptsAfter(eff: EffectiveEncryption, change: BucketEncryptionChange)
       return false;
     case 'clear-legacy':
     case 'previous-locations':
+    case 'opaque-etag':
       return eff.encrypts;
     default:
       return true;

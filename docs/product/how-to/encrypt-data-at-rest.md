@@ -198,6 +198,35 @@ curl -b cookies.txt -X POST https://s3.acme.example/_/api/admin/jobs \
   -d '{"kind": "reencrypt", "params": {"buckets": ["releases"], "open_window": true}}'
 ```
 
+## 7. Optional: use opaque ETags on an S3 backend
+
+On an S3 backend with proxy-side AES, the proxy normally writes a listing token object on every upload so that listings can show the plaintext MD5 as the ETag. You can turn on `opaque_etag` so that every request returns the backend's stored ETag instead. Passthrough uploads then write no listing token, and listings of passthrough objects read no tokens.
+
+In the admin UI:
+
+1. Open **Storage → Backends** (`/_/admin/storage/backends`) and find `hetzner-fsn1`, or open **Storage → Buckets** and expand a bucket that uses its own key.
+2. Turn on **Opaque ETags (not the MD5)**.
+
+The same change in YAML:
+
+```yaml
+# validate
+storage:
+  default_backend: hetzner-fsn1
+  backends:
+    - name: hetzner-fsn1
+      type: s3
+      endpoint: https://fsn1.your-objectstorage.com
+      region: fsn1
+      force_path_style: true
+      encryption:
+        mode: aes256-gcm-proxy
+        key_id: hetzner-2026-06
+        opaque_etag: true
+```
+
+Before you turn this on, check your S3 clients: tools that compare the returned ETag with a local MD5 need a flag to disable that check. See [Opaque ETags on encrypted S3 buckets](../reference/s3-api-compatibility.md#opaque-etags-on-encrypted-s3-buckets) and [Opaque ETags](../reference/encryption.md#opaque-etags).
+
 ## Verify
 
 1. On **Storage → Buckets**, check that the buckets of the backend show **Encrypted · from hetzner-fsn1**. The same answer is in the `effective_encryption` field of `GET /_/api/admin/buckets` (see [the admin API reference](../reference/admin-api.md)).

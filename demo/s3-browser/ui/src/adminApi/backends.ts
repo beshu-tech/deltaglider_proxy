@@ -45,6 +45,8 @@ export interface EffectiveEncryption {
   legacy_key_id?: string;
   /** Real buckets whose sealed objects the bucket also opens (a restore under another name). */
   previous_locations?: string[];
+  /** Objects show the backend's stored ETag, not the MD5 (proxy mode on S3). */
+  opaque_etag?: boolean;
   kms_key_id?: string;
   /** The bucket's own key comes from this environment variable. */
   key_env?: string;

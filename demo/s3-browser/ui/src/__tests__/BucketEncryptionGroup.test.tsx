@@ -98,7 +98,9 @@ test('off on an encrypted bucket is confirmed and carries the downgrade header',
   await waitFor(() => expect(http.callsTo('POST', VALIDATE)).toHaveLength(1));
   const [validate] = http.callsTo('POST', VALIDATE);
   expect(validate.headers['x-dgp-confirm-encryption-downgrade']).toBe('db-archive');
-  expect(validate.body).toEqual({ buckets: { 'db-archive': { encryption: { mode: 'none', previous_locations: null } } } });
+  expect(validate.body).toEqual({
+    buckets: { 'db-archive': { encryption: { mode: 'none', previous_locations: null, opaque_etag: null } } },
+  });
   const apply = await screen.findByText('Review changes before applying');
   await user.click(within(apply.closest('.ant-modal') as HTMLElement).getByRole('button', { name: /Apply/ }));
   await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
@@ -316,6 +318,23 @@ test('previous bucket names: the editor shows the list, checks its shape and app
   const body = validate.body as { buckets: Record<string, { encryption: Record<string, unknown> }> };
   expect(body.buckets['db-archive'].encryption).toEqual({ previous_locations: ['releases-2024'] });
   expect(validate.headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
+  await user.click(within(dialog).getByRole('button', { name: /Apply/ }));
+  await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+});
+
+test('opaque ETag switch shows on S3 proxy-AES buckets and sends one merge-patch', async () => {
+  const user = userEvent.setup();
+  const onApplied = renderGroup({
+    ...bucketKeyEff(),
+    bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3', 'sse-kms'],
+    opaque_etag: false,
+  });
+  const toggle = screen.getByTestId('bucket-opaque-etag-switch');
+  await user.click(toggle);
+  const dialog = await screen.findByRole('dialog');
+  const [validate] = http.callsTo('POST', VALIDATE);
+  const body = validate.body as { buckets: Record<string, { encryption: Record<string, unknown> }> };
+  expect(body.buckets['db-archive'].encryption).toEqual({ opaque_etag: true });
   await user.click(within(dialog).getByRole('button', { name: /Apply/ }));
   await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
 });

@@ -23,6 +23,7 @@ A backend with no `encryption` block has `mode: none`. `Config::check` rejects `
 | `kms_key_id` | `sse-kms` | The KMS key: a key ARN or alias ARN (`arn:aws:kms:<region>:<account>:key/<id>`), an alias name (`alias/<name>`), a key id (a UUID) or a multi-Region key id (`mrk-<32 hex digits>`). On MinIO, write a key name as `arn:aws:kms:<key name>`. The proxy refuses to start with an empty or malformed value, on a backend and on a bucket, because every write would fail with an S3 error. |
 | `bucket_key_enabled` | `sse-kms` | S3 Bucket Keys; reduces per-request KMS cost. |
 | `previous_locations` | `aes256-gcm-proxy`, bucket block only | Up to 4 old bucket names whose seals this bucket also opens. See [Restoring a bucket under another name](#restoring-a-bucket-under-another-name). A backend block, another mode, and a name of a bucket of this config are refused. |
+| `opaque_etag` | `aes256-gcm-proxy`, S3 backends only | When `true`, every object in the bucket shows the backend's stored ETag instead of the MD5 of the plaintext. Default `false`. See [Opaque ETags](#opaque-etags). Refused on a filesystem backend and in other modes. |
 | `legacy_key`, `legacy_key_id` | any mode | Decrypt-only shim for objects written under a previous proxy-AES key. Valid under every mode, including `none`. |
 
 ### Environment variables
@@ -220,6 +221,21 @@ The seal of an encrypted object names the bucket, the folder and the object name
 - While an entry exists, a writer on the backend can put any object that the proxy ever sealed for the old bucket at the same place in this bucket. See [the threat model](../explanation/encryption-threat-model.md#dropbox-an-attacker-who-reads-and-writes-the-backend). Remove the entry when the job ends.
 
 For the steps, see [How to restore an encrypted bucket under another name](../how-to/restore-an-encrypted-bucket-under-another-name.md).
+
+### Opaque ETags
+
+By default, a proxy-encrypted bucket returns the MD5 of the plaintext as the ETag of each object. Because an S3 backend stores ciphertext, its own ETag is the ETag of the ciphertext, so the proxy writes an extra listing token object (`!!2`) on every upload so that `ListObjects` and `ListObjectsV2` can report the plaintext size and MD5.
+
+Setting `opaque_etag: true` in an `aes256-gcm-proxy` block (on an S3 backend or on a bucket stored on an S3 backend) changes this rule. A bucket with its own encryption block uses its own `opaque_etag` flag, and a bucket that inherits its backend's encryption takes the flag of the backend. A filesystem backend refuses `opaque_etag: true`, because its listing reads local extended attributes and writes no listing tokens.
+
+- **One ETag across every surface.** Every object in the bucket, whether encrypted or unencrypted, reports the backend's stored ETag of its stored form (the ciphertext passthrough object or the `.delta` file), quoted. `PutObject`, `CopyObject`, `CompleteMultipartUpload`, browser form uploads, `HeadObject`, `GetObject`, range reads, `ListObjects` and `ListObjectsV2` all return the same value, and conditional requests (`If-Match`, `If-None-Match`, `x-amz-copy-source-if-match`) compare against it. No response header carries the plaintext MD5.
+- **No content oracle.** Each encrypted object uses a random salt, so the stored ETag is the MD5 of distinct ciphertext and reveals nothing about the plaintext, even to a principal that can only list the bucket.
+- **Fewer backend requests for passthrough objects.** The plaintext size of a `DGE2` passthrough object follows directly from its stored ciphertext length. When `opaque_etag` is on, a passthrough upload writes no `!!2` listing token, and a listing of passthrough objects reads no listing tokens and sends no `HEAD` requests. A delta object still writes a listing token so that listings report its uncompressed size, while still showing its stored ETag.
+- **Multi-instance witness.** `opaque_etag` is part of the encryption witness intent. Two instances behind one load balancer must agree on it, or the disagreeing instance refuses writes to the bucket until both agree.
+- **Turning `opaque_etag` on.** Every object's ETag changes once from its plaintext MD5 to its stored ETag. Client caches re-read on the next request, and an in-flight `If-Match` carrying an old MD5 gets `412 PreconditionFailed` once. A metadata self-copy on S3 can change the stored ETag, so the object's ETag changes with it, as on AWS SSE-KMS.
+- **Turning `opaque_etag` off.** Passthrough objects uploaded while `opaque_etag` was on have no `!!2` listing token. `HeadObject` and `GetObject` return the plaintext MD5 at once. Until the background token healer writes the missing tokens, `ListObjects` and `ListObjectsV2` compute the exact plaintext size from the stored length, show the stored ETag, and count each entry in `deltaglider_listing_token_misses_total{kind="passthrough_inverted"}`. Once the healer finishes, listings return the plaintext MD5 again.
+
+Some S3 clients reject an upload when the returned ETag does not match their local MD5 of the plaintext. See [Opaque ETags on encrypted S3 buckets](s3-api-compatibility.md#opaque-etags-on-encrypted-s3-buckets) for the client flags that handle this.
 
 ### The keyring
 

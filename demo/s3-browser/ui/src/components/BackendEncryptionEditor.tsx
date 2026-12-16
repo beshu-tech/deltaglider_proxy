@@ -16,7 +16,7 @@
  * sibling config.
  */
 import { useState, useId } from 'react';
-import { Alert, Button, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Checkbox, Input, Select, Space, Switch, Typography } from 'antd';
 import {
   LockOutlined,
   SafetyOutlined,
@@ -54,6 +54,7 @@ export interface BackendEncryptionPatch {
   bucket_key_enabled?: boolean;
   legacy_key?: string | null;
   legacy_key_id?: string | null;
+  opaque_etag?: boolean;
 }
 
 interface Props {
@@ -89,6 +90,10 @@ interface Props {
    *  Proxy AES needs atomic writes: without them the mode and the key
    *  rotation are disabled, with the reason and "Check again". */
   capability?: BackendCapabilityVerdict;
+  /** Backend type (`s3` or `filesystem`). Opaque ETags apply to S3 only. */
+  backendType?: string | null;
+  /** Toggle `opaque_etag` on a proxy-AES S3 backend without touching its keys. */
+  onToggleOpaqueEtag?: (opaqueEtag: boolean) => Promise<void>;
   /** The server's sentence why proxy AES is not offered (GET /backends
    *  `proxy_unavailable`). */
   proxyUnavailable?: string | null;
@@ -96,8 +101,10 @@ interface Props {
 
 export default function BackendEncryptionEditor({
   backendName,
+  backendType,
   current,
   onApply,
+  onToggleOpaqueEtag,
   readOnly,
   onClearLegacy,
   conversions,
@@ -121,6 +128,7 @@ export default function BackendEncryptionEditor({
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [storedSafelyChecked, setStoredSafelyChecked] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [togglingOpaque, setTogglingOpaque] = useState(false);
 
   const tone = current.mode !== 'none' ? colors.ACCENT_GREEN : colors.TEXT_MUTED;
 
@@ -338,6 +346,27 @@ export default function BackendEncryptionEditor({
       {!readOnly && (noAtomic || pending?.mode === 'aes256-gcm-proxy') && (
         <div style={{ marginTop: 8 }}>
           <AtomicWritesNotice backend={backendName} capability={capability} proxyUnavailable={proxyUnavailable} />
+        </div>
+      )}
+      {current.mode === 'aes256-gcm-proxy' && !pending && !readOnly && backendType === 's3' && onToggleOpaqueEtag && (
+        <div style={{ marginTop: 8, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+          <Switch
+            size="small"
+            data-testid="backend-opaque-etag-switch"
+            aria-label="Opaque ETags (not the MD5)"
+            checked={!!current.opaque_etag}
+            loading={togglingOpaque}
+            onChange={(checked) => {
+              setTogglingOpaque(true);
+              void onToggleOpaqueEtag(checked).finally(() => setTogglingOpaque(false));
+            }}
+          />
+          <div>
+            <Text style={{ fontSize: 12, display: 'block' }}>Opaque ETags (not the MD5)</Text>
+            <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
+              Show the backend&apos;s stored ETag instead of the plaintext MD5. Passthrough uploads skip listing tokens.
+            </Text>
+          </div>
         </div>
       )}
       {current.shim_active && !pending && (

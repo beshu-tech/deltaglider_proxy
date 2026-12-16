@@ -38,6 +38,7 @@ import BackendEncryptionEditor, { type BackendEncryptionPatch } from './BackendE
 import {
   buildClearLegacySectionBody,
   buildEncryptionSectionBody,
+  buildOpaqueEtagSectionBody,
   type StorageSectionBackends,
 } from '../backendEncryptionPayload';
 import MaskedSecretInput from './MaskedSecretInput';
@@ -463,6 +464,35 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
     }
   };
 
+  /** Toggle `opaque_etag` on a proxy-AES S3 backend without touching its keys. */
+  const handleToggleOpaqueEtag = async (backendName: string, opaqueEtag: boolean): Promise<void> => {
+    try {
+      const { body: storage, version } = await getSectionVersioned<StorageSectionBackends>('storage');
+      const result = await applySection(
+        qc,
+        'storage',
+        buildOpaqueEtagSectionBody(backendName, opaqueEtag, storage),
+        version,
+      );
+      if (!result.ok) {
+        setSaveResult({ ok: false, message: result.error || 'Failed to update opaque ETag setting' });
+        return;
+      }
+      setSaveResult({
+        ok: true,
+        message: [
+          `Opaque ETags ${opaqueEtag ? 'enabled' : 'disabled'} on backend '${backendName}'`,
+          persistFailureText(result),
+        ]
+          .filter(Boolean)
+          .join('. '),
+      });
+      await refresh();
+    } catch (e) {
+      setSaveResult({ ok: false, message: sectionApplyErrorText(e, 'Failed to update opaque ETag setting') });
+    }
+  };
+
   /** Drop a backend's decrypt-only legacy key (the shim banner's action). */
   const handleClearLegacy = async (backendName: string, legacyKeyId: string): Promise<void> => {
     try {
@@ -719,8 +749,10 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
               )}
               <BackendEncryptionEditor
                 backendName={b.name}
+                backendType={b.backend_type}
                 current={b.encryption}
                 onApply={(patch) => handleEncryptionApply(b.name, b.encryption.mode, patch)}
+                onToggleOpaqueEtag={(v) => handleToggleOpaqueEtag(b.name, v)}
                 onClearLegacy={(id) => handleClearLegacy(b.name, id)}
                 conversions={backendConversions[b.name]}
                 readOnly={!!encryptionEnv(b)}
