@@ -478,3 +478,77 @@ async fn mapping_preview_works_in_declarative_mode_and_sync_does_not() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
+
+/// The full-IAM import deletes what its YAML leaves out. A user created
+/// after the check is not in the counts that the operator reviewed, so the
+/// apply that carries the version of the check is refused (409
+/// `stale_version`) and deletes nothing.
+#[tokio::test]
+async fn test_full_iam_import_refuses_a_set_that_changed_after_its_check() {
+    let server = TestServer::builder().auth("IAMMK10", "IAMMS10").build().await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let base = format!("{}/_/api/admin/config", server.endpoint());
+    let yaml = "access:\n  iam_users:\n    - name: dana\n      access_key_id: AKDANAIMPORT\n      \
+                secret_access_key: SECRETDANAIMPORT\n      permissions:\n        - actions: [read]\n          \
+                resources: [\"releases/*\"]\n";
+    let check = |yaml: &str| {
+        let admin = admin.clone();
+        let url = format!("{base}/declarative-iam-validate");
+        let yaml = yaml.to_string();
+        async move {
+            let body: serde_json::Value = admin
+                .post(url)
+                .json(&json!({ "yaml": yaml }))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            body["version"].as_str().expect("the dry run names the version").to_string()
+        }
+    };
+    let apply = |yaml: &str, version: Option<String>| {
+        let admin = admin.clone();
+        let url = format!("{base}/declarative-iam-apply");
+        let yaml = yaml.to_string();
+        async move {
+            let mut req = admin.post(url).json(&json!({ "yaml": yaml }));
+            if let Some(v) = version {
+                req = req.header("If-Match", format!("\"{v}\""));
+            }
+            req.send().await.unwrap()
+        }
+    };
+    let names = || {
+        let admin = admin.clone();
+        let url = format!("{}/_/api/admin/users", server.endpoint());
+        async move {
+            let users: Vec<serde_json::Value> = admin.get(url).send().await.unwrap().json().await.unwrap();
+            let mut names: Vec<String> = users.iter().map(|u| u["name"].as_str().unwrap().to_string()).collect();
+            names.sort();
+            names
+        }
+    };
+
+    let checked = check(yaml).await;
+    let resp = admin
+        .post(format!("{}/_/api/admin/users", server.endpoint()))
+        .json(&json!({ "name": "late-user", "permissions": [{ "actions": ["read"], "resources": ["releases/*"] }] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    let resp = apply(yaml, Some(checked)).await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("stale_version"), "{body}");
+    assert_eq!(names().await, vec!["late-user"], "the refused import changes nothing");
+
+    // The new check names the new version, and its apply goes through.
+    let again = check(yaml).await;
+    let resp = apply(yaml, Some(again)).await;
+    assert_eq!(resp.status(), StatusCode::OK, "{}", resp.text().await.unwrap());
+    assert_eq!(names().await, vec!["dana"]);
+}

@@ -90,6 +90,39 @@ fn row_version<T: VersionedRow>(row: &T) -> String {
     content_hash(T::KIND, &value)
 }
 
+/// The version of the whole IAM set (users, groups, providers, mapping rules):
+/// a hash of the sorted row versions, so a row that is added, removed or
+/// edited moves it. The full-IAM import sends it from its check to its write.
+pub(super) fn iam_set_version(db: &crate::config_db::ConfigDb) -> Result<String, AdminError> {
+    fn sorted<T: VersionedRow>(rows: &[T]) -> Vec<String> {
+        let mut v: Vec<String> = rows.iter().map(row_version).collect();
+        v.sort();
+        v
+    }
+    let value = serde_json::json!({
+        "users": sorted(&db.load_users()?),
+        "groups": sorted(&db.load_groups()?),
+        "providers": sorted(&db.load_auth_providers()?),
+        "mapping_rules": sorted(&db.load_group_mapping_rules()?),
+    });
+    Ok(content_hash("iam-set", &value))
+}
+
+/// Refuse a write whose `If-Match` is not `stored`, the version of the whole IAM set.
+/// Call it under the config DB lock that the write holds.
+pub(super) fn check_set_if_match(headers: &HeaderMap, stored: &str) -> Result<(), AdminError> {
+    if !if_match_conflicts(headers, stored, &None) {
+        return Ok(());
+    }
+    Err(AdminError::coded(
+        STALE_VERSION,
+        StatusCode::CONFLICT,
+        "the users, groups, providers or mapping rules changed after the check, so nothing was \
+         saved. Check the import again"
+            .to_string(),
+    ))
+}
+
 /// Refuse a write whose `If-Match` is not the version of the stored row.
 /// Call it under the config DB lock that the write holds.
 pub(super) fn check_if_match<T: VersionedRow>(

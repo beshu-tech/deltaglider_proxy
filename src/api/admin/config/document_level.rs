@@ -842,6 +842,10 @@ pub struct IamImportSummary {
     pub external_identities_applied: usize,
     /// True when applying this YAML would change nothing.
     pub no_changes: bool,
+    /// The version of the IAM set that the dry run read: the apply sends it
+    /// in `If-Match` and is refused (409 `stale_version`) when the set changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// Parse the incoming `access:`-shaped YAML into a `DeclarativeIam` snapshot.
@@ -875,7 +879,11 @@ pub async fn validate_declarative_iam(
     let diff = crate::iam::preview_declarative_iam(&db, &snapshot)
         .map_err(|e| AdminError::invalid(format!("validation failed: {e}")))?;
     import_lockout_check(&state, &db, &diff)?;
-    Ok(Json(summarise_diff(&diff)))
+    let version = super::super::row_version::iam_set_version(&db)?;
+    Ok(Json(IamImportSummary {
+        version: Some(version),
+        ..summarise_diff(&diff)
+    }))
 }
 
 /// Review A14: a full-IAM import may not leave no credential. The validate
@@ -909,6 +917,11 @@ pub async fn apply_declarative_iam(
     let snapshot = parse_iam_yaml(&body.yaml).map_err(AdminError::invalid)?;
 
     let db = db_arc.lock().await;
+    // The check and the write are one step under this lock: a set that changed since the check is refused.
+    super::super::row_version::check_set_if_match(
+        &headers,
+        &super::super::row_version::iam_set_version(&db)?,
+    )?;
     let diff = crate::iam::preview_declarative_iam(&db, &snapshot)
         .map_err(|e| AdminError::invalid(format!("IAM import failed (no state changed): {e}")))?;
     import_lockout_check(&state, &db, &diff)?;
@@ -980,6 +993,7 @@ fn summarise_diff(diff: &crate::iam::IamDiff) -> IamImportSummary {
         },
         external_identities_applied: diff.external_identities.len(),
         no_changes: false,
+        version: None,
     };
     let no_changes = s.users_created == 0
         && s.users_updated == 0
@@ -993,7 +1007,7 @@ fn summarise_diff(diff: &crate::iam::IamDiff) -> IamImportSummary {
         && s.mapping_rules_replaced == 0
         && s.external_identities_applied == 0
         && diff.mapping_rules.is_noop();
-    IamImportSummary { no_changes, ..s }
+    IamImportSummary { no_changes, version: None, ..s }
 }
 
 fn summarise_stats(stats: &crate::iam::ReconcileStats) -> IamImportSummary {
@@ -1010,6 +1024,7 @@ fn summarise_stats(stats: &crate::iam::ReconcileStats) -> IamImportSummary {
         mapping_rules_replaced: stats.mapping_rules_replaced,
         external_identities_applied: stats.external_identities_applied,
         no_changes: stats.is_noop(),
+        version: None,
     }
 }
 
