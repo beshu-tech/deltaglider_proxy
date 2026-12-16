@@ -11,6 +11,7 @@ import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../object
 import { rememberInterface } from '../nextUi';
 import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { docHref } from './docsView';
+import { useDemoData } from '../hooks/useDemoData';
 import { getCredentials } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
@@ -259,6 +260,7 @@ export default function ObjectsPage({
   });
   const picker = useRef<HTMLInputElement>(null);
   const pickFiles = () => picker.current?.click();
+  const demo = useDemoData(() => s3.mutate());
   // Files dragged over the window: the content area takes the drop; anywhere else the browser must not open the file.
   const [dragging, setDragging] = useState(false);
   const startUpload = uploadFlow.start;
@@ -658,9 +660,17 @@ export default function ObjectsPage({
         description={uploadHere ? 'Upload files to add them here' : undefined}
         action={
           uploadHere ? (
-            <Button variant="pill" onPress={pickFiles}>
-              Upload Files…
-            </Button>
+            <>
+              <Button variant="pill" onPress={pickFiles}>
+                Upload Files…
+              </Button>
+              {/* Fixture objects inside a real bucket: an administrator's extra, last. */}
+              {!prefix && caps.canAdmin && (
+                <Button variant="normal" isDisabled={demo.generating} onPress={() => void demo.generate()}>
+                  {demo.progress || `Add Demo Data to ${bucket}`}
+                </Button>
+              )}
+            </>
           ) : undefined
         }
       />

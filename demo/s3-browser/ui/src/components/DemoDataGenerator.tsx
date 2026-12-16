@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
 import { ExperimentOutlined, LoadingOutlined } from '@ant-design/icons';
-import { uploadObject } from '../s3client';
-import { makeReleaseZip } from '../makeZip';
+import { useDemoData } from '../hooks/useDemoData';
 import { useColors } from '../ThemeContext';
 
 const MENU_ICON_STYLE: React.CSSProperties = { fontSize: 14, width: 22, textAlign: 'center', display: 'inline-flex', justifyContent: 'center' };
@@ -14,40 +12,7 @@ interface Props {
 
 
 export default function DemoDataGenerator({ onDone, variant = 'inline', label = 'Demo Data' }: Props) {
-  const [generating, setGenerating] = useState(false);
-  const [progress, setProgress] = useState('');
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const generate = async () => {
-    setGenerating(true);
-    try {
-      for (let v = 1; v <= 5; v++) {
-        if (!mountedRef.current) return;
-        setProgress(`Uploading version ${v}/5...`);
-        const zip = makeReleaseZip(v);
-        await uploadObject(
-          `demo-releases/app-v${v}.zip`,
-          zip.buffer as ArrayBuffer
-        );
-      }
-      setProgress('Done!');
-      onDone();
-      window.setTimeout(() => {
-        if (mountedRef.current) setProgress('');
-      }, 2000);
-    } catch (e) {
-      if (mountedRef.current) setProgress('Error generating demo data');
-      console.error(e);
-    } finally {
-      if (mountedRef.current) setGenerating(false);
-    }
-  };
+  const { generating, progress, generate } = useDemoData(onDone);
 
   const { TEXT_SECONDARY, ACCENT_BLUE } = useColors();
   const isEmptyState = variant === 'empty-state';
