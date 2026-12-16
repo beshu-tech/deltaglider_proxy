@@ -972,13 +972,14 @@ fn objects(n: u64) -> String {
 /// delta-stored, so the lite size could be the delta size). A non-eligible
 /// passthrough object (a `.sha1` sidecar, an image) is stored verbatim — the
 /// lite size/etag ARE the truth, so no resolution is needed (the common case).
+/// A bucket with `opaque_etag` lists the stored ETag in `md5`: always resolve.
 fn needs_logical_resolution(
     engine: &DynEngine,
     bucket: &str,
     key: &str,
     meta: &FileMetadata,
 ) -> bool {
-    meta.is_delta() || engine.is_delta_eligible(bucket, key)
+    meta.is_delta() || engine.is_delta_eligible(bucket, key) || meta.has_opaque_etag()
 }
 
 /// True for a small VERBATIM sidecar (`.sha1`/`.sha256`/`.sha512`) that is
@@ -987,10 +988,17 @@ fn needs_logical_resolution(
 /// of the object count (each artifact ships a checksum sidecar), so skipping
 /// their HEADs roughly halves a HEAD-bound S3 parity sweep. Correctness: a
 /// sidecar can still be a mismatch (size/etag differ) or an orphan — but those
-/// are decided from the lite entry, which is exact for a verbatim object.
+/// are decided from the lite entry, which is exact for a verbatim object,
+/// except in a bucket with `opaque_etag` (its lite `md5` is the stored ETag).
 fn is_verbatim_sidecar(engine: &DynEngine, bucket: &str, key: &str, meta: &FileMetadata) -> bool {
+    sidecar_is_verbatim(key, engine.is_delta_eligible(bucket, key), meta)
+}
+
+/// Pure half of [`is_verbatim_sidecar`].
+fn sidecar_is_verbatim(key: &str, delta_eligible: bool, meta: &FileMetadata) -> bool {
     !meta.is_delta()
-        && !engine.is_delta_eligible(bucket, key)
+        && !delta_eligible
+        && !meta.has_opaque_etag()
         && (key.ends_with(".sha1") || key.ends_with(".sha256") || key.ends_with(".sha512"))
 }
 
@@ -2267,6 +2275,34 @@ pub fn merge_recheck(prev: &ParityOutcome, r: RecheckResult) -> ParityOutcome {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// Issue #130: a bucket with `opaque_etag` lists a sidecar with its stored
+    /// (ciphertext) ETag in `md5`, which says nothing about the content, so
+    /// the sidecar needs the HEAD that gives its real MD5.
+    #[test]
+    fn a_sidecar_in_an_opaque_bucket_is_not_verbatim() {
+        let sidecar = |opaque: Option<&str>| {
+            let mut m = FileMetadata::fallback(
+                "app.zip.sha256".into(),
+                65,
+                "stored-etag".into(),
+                chrono::Utc::now(),
+                None,
+                crate::types::StorageInfo::Passthrough,
+            );
+            m.opaque_etag = opaque.map(str::to_string);
+            m
+        };
+        assert!(sidecar_is_verbatim("app.zip.sha256", false, &sidecar(None)));
+        assert!(!sidecar_is_verbatim(
+            "app.zip.sha256",
+            false,
+            &sidecar(Some("\"stored-etag\""))
+        ));
+        // The other rows of the rule are unchanged.
+        assert!(!sidecar_is_verbatim("app.zip", false, &sidecar(None)));
+        assert!(!sidecar_is_verbatim("app.zip.sha1", true, &sidecar(None)));
+    }
 
     #[test]
     fn classify_regime_truth_table() {
