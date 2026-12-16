@@ -452,22 +452,12 @@ impl Config {
             let backend = old.bucket_storage(name).map(|(b, _)| b).unwrap_or_default();
             let usage = format!("/_/api/admin/backends/{backend}/legacy-key-usage?bucket={name}");
             for lost in lost_keys(&keys, &readable) {
-                // A bucket's active key is never confirmable: it moves to `legacy_key` first.
-                if lost.primary && !lost.key_changed {
-                    errors.push(format!(
-                        "bucket '{name}': this change removes key id '{}', which the bucket \
-                         writes with, from the keys the bucket can read. Objects written under \
-                         it would become unreadable. Keep it as the bucket's `legacy_key` / \
-                         `legacy_key_id` (set `mode: none` or a new key first, and leave \
-                         `legacy_key` out: the old key moves there), run the re-encrypt job for \
-                         the bucket, and remove the legacy key later",
-                        lost.id
-                    ));
-                } else if let Some(e) =
-                    lost_key_error(&format!("bucket '{name}'"), &lost, &usage, confirmed)
-                {
-                    errors.push(e);
-                }
+                errors.extend(lost_key_error(
+                    &format!("bucket '{name}'"),
+                    &lost,
+                    &usage,
+                    confirmed,
+                ));
             }
         }
         errors
@@ -583,7 +573,8 @@ fn lost_keys(before: &SiteKeys, readable: &[(String, String)]) -> Vec<LostKey> {
 }
 
 /// The refusal for one lost id, or `None` when the request confirmed it.
-/// A key that changed under its id is never confirmable.
+/// An active key and a key that changed under its id are never confirmable: the
+/// usage scan counts only the legacy id, so an active key leaves in two steps.
 fn lost_key_error(
     owner: &str,
     lost: &LostKey,
@@ -597,27 +588,23 @@ fn lost_key_error(
              key would be decrypted with the new one and fail. Give the new key its own id"
         ));
     }
+    if lost.primary {
+        return Some(format!(
+            "{owner}: this change removes key id '{id}', which it writes with. Objects written \
+             under it would become unreadable. Set the new key (or `mode: none`) and leave \
+             `legacy_key` out: the old key then moves to `legacy_key`. Then run the re-encrypt \
+             job, check GET {usage}, and remove the legacy key when it answers safe_to_clear"
+        ));
+    }
     if confirmed.iter().any(|c| c == id) {
         return None;
     }
-    let confirm = format!(
-        "send the change again with the header `X-DGP-Confirm-Key-Removal: {id}` \
-         (`config apply --confirm-key-removal {id}`)"
-    );
-    Some(if lost.primary {
-        format!(
-            "{owner}: this change removes key id '{id}', which it writes with. Objects written \
-             under it would become unreadable. To keep it for reading, leave `legacy_key` out: \
-             the old key then moves there. To remove it on purpose, run the re-encrypt job first \
-             ({usage} counts what still carries the legacy id), then {confirm}"
-        )
-    } else {
-        format!(
-            "{owner}: this change removes the legacy (decrypt-only) key id '{id}'. Objects that \
-             still carry it would become unreadable. Check GET {usage} (it scans every bucket on \
-             the backend); when it answers safe_to_clear, {confirm}"
-        )
-    })
+    Some(format!(
+        "{owner}: this change removes the legacy (decrypt-only) key id '{id}'. Objects that \
+         still carry it would become unreadable. Check GET {usage} (it scans every bucket on \
+         the backend); when it answers safe_to_clear, send the change again with the header \
+         `X-DGP-Confirm-Key-Removal: {id}` (`config apply --confirm-key-removal {id}`)"
+    ))
 }
 
 /// Does a proxy-AES config name its primary key id?

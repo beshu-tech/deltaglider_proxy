@@ -832,14 +832,26 @@ async fn test_read_after_rotation_without_shim_hard_fails() {
     let discard = serde_json::json!({
         "mode": "aes256-gcm-proxy", "key": KEY_B, "key_id": KEY_B_ID, "legacy_key": null,
     });
-    // Without the confirmation of A's id the change is refused.
-    let (status, text) = send_storage_encryption(&admin, &endpoint, discard.clone(), None).await;
+    // The active key never leaves in one step, confirmed or not.
+    let (status, text) =
+        send_storage_encryption(&admin, &endpoint, discard.clone(), Some(KEY_ID)).await;
+    assert_eq!(status, reqwest::StatusCode::UNPROCESSABLE_ENTITY, "{text}");
+    assert!(text.contains("leave `legacy_key` out"), "{text}");
+    // Two steps: rotate (A moves to the legacy slot), then clear A with its id.
+    put_storage_encryption(
+        &admin,
+        &endpoint,
+        serde_json::json!({ "mode": "aes256-gcm-proxy", "key": KEY_B, "key_id": KEY_B_ID }),
+    )
+    .await;
+    let clear = serde_json::json!({ "legacy_key": null, "legacy_key_id": null });
+    let (status, text) = send_storage_encryption(&admin, &endpoint, clear.clone(), None).await;
     assert_eq!(status, reqwest::StatusCode::UNPROCESSABLE_ENTITY, "{text}");
     assert!(
         text.contains(&format!("X-DGP-Confirm-Key-Removal: {KEY_ID}")),
         "{text}"
     );
-    let (status, text) = send_storage_encryption(&admin, &endpoint, discard, Some(KEY_ID)).await;
+    let (status, text) = send_storage_encryption(&admin, &endpoint, clear, Some(KEY_ID)).await;
     assert!(status.is_success(), "{status} {text}");
 
     // GET must fail (wrong/absent key), never return ciphertext.

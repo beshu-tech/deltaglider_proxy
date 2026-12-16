@@ -719,10 +719,11 @@ fn backend_changed(old: &Config, enc: &str) -> Config {
     new
 }
 
+/// The legacy key leaves with the confirmation of its id; the active key never
+/// leaves in one step (the usage scan counts only the legacy id).
 #[test]
-fn a_backend_key_that_leaves_needs_the_confirmation_of_its_id() {
+fn a_backend_active_key_never_leaves_in_one_step() {
     let old = backend_with_legacy();
-    // A rotation that sets `legacy_key` to null drops the old primary and the old legacy key.
     let rotated = backend_changed(
         &old,
         &format!(
@@ -730,32 +731,26 @@ fn a_backend_key_that_leaves_needs_the_confirmation_of_its_id() {
         ),
     );
     let errs = rotated.dropped_backend_keys(&old, &[]);
-    for id in ["local-2026", "local-2025"] {
-        assert!(
-            errs.iter()
-                .any(|e| e.contains(&format!("X-DGP-Confirm-Key-Removal: {id}"))),
-            "{id}: {errs:?}"
-        );
-    }
-    // The text for the primary says how to keep it.
     assert!(
         errs.iter()
-            .any(|e| e.contains("local-2026") && e.contains("leave `legacy_key` out")),
+            .any(|e| e.contains("X-DGP-Confirm-Key-Removal: local-2025")),
+        "{errs:?}"
+    );
+    let primary: Vec<_> = errs.iter().filter(|e| e.contains("'local-2026'")).collect();
+    assert_eq!(primary.len(), 1, "{errs:?}");
+    assert!(primary[0].contains("leave `legacy_key` out"), "{errs:?}");
+    assert!(
+        !primary[0].contains("X-DGP-Confirm-Key-Removal"),
         "{errs:?}"
     );
     // Mode none with no legacy key drops both too.
     let off = backend_changed(&old, "{ mode: none }");
     assert_eq!(off.dropped_backend_keys(&old, &[]).len(), 2);
-    // Each id needs its own confirmation.
-    assert_eq!(
-        rotated
-            .dropped_backend_keys(&old, &["local-2026".to_string()])
-            .len(),
-        1
-    );
-    assert!(rotated
-        .dropped_backend_keys(&old, &["local-2026".to_string(), "local-2025".to_string()])
-        .is_empty());
+    // Even with both ids confirmed, the active key stays refused.
+    let both = ["local-2026".to_string(), "local-2025".to_string()];
+    let left = rotated.dropped_backend_keys(&old, &both);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].contains("'local-2026'"), "{left:?}");
 }
 
 #[test]

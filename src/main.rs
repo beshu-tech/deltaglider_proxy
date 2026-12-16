@@ -124,8 +124,8 @@ enum ConfigCommand {
         #[arg(long, value_name = "SECS")]
         timeout: Option<u64>,
         /// Confirm that the apply may remove this legacy (decrypt-only)
-        /// key id of a bucket, after the legacy-key usage scan found no
-        /// object under it. Repeat for several ids.
+        /// key id of a bucket or a backend, after the legacy-key usage scan
+        /// found no object under it. Repeat for several ids.
         #[arg(long = "confirm-key-removal", value_name = "KEY_ID")]
         confirm_key_removal: Vec<String>,
         /// Confirm that the apply may make this subject store new objects
