@@ -989,7 +989,7 @@ fn a_size_limit_refuses_through_one_function() {
                     .filter(|l| !l.trim_start().starts_with("//"))
                     .collect::<Vec<_>>()
                     .join("\n");
-                regex_lite::Regex::new(r"\b(EntityTooLarge|SlowDown|Overloaded|TooLarge|never_fits|SpoolTooSmall|BackendShareTooSmall)\b")
+                regex_lite::Regex::new(r"\b(EntityTooLarge|SlowDown|Overloaded|TooLarge|never_fits|SpoolTooSmall|BackendShareTooSmall|over_budget)\b")
                     .unwrap()
                     .find_iter(&code)
                     .map(|m| m.as_str().to_string())
@@ -1037,6 +1037,7 @@ fn a_size_limit_refuses_through_one_function() {
                 "\"EntityTooLarge\"",
                 &[("src/api/errors.rs", 1), ("src/storage/s3/errors.rs", 1)][..],
             ),
+            ("from_u16(413)", &[][..]),
             (
                 "PAYLOAD_TOO_LARGE",
                 &[
@@ -1052,6 +1053,13 @@ fn a_size_limit_refuses_through_one_function() {
                     text.matches(literal).count()
                 ));
             }
+        }
+        // A code spelled in pieces (`concat!("Entity", "TooLarge")`) is no way round the counts.
+        if regex_lite::Regex::new(r#"concat!\([^)]*"[^"]*(Entity|TooLarge)"#)
+            .unwrap()
+            .is_match(text)
+        {
+            offenders.push(format!("{rel}: an EntityTooLarge spelled with concat!"));
         }
         // The final answer of a size limit is `never_fits` or `over_budget`; a raw reason lacks its suffix.
         if rel != "src/api/errors.rs"
