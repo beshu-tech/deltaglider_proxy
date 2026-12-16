@@ -369,6 +369,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         actionLabel="Delete User"
         busyLabel="Deleting…"
         destructive
+        target={deleting ? { kind: 'User', name: deleting.name } : undefined}
         onCancel={() => setDeleting(null)}
         onAction={() => (deleting ? remove(deleting) : undefined)}
       >
@@ -773,6 +774,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         actionLabel="Rotate Secret Key"
         busyLabel="Rotating…"
         destructive
+        target={{ kind: 'User', name: user.name }}
         onCancel={() => setRotating(null)}
         onAction={rotate}
       >
@@ -787,6 +789,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         actionLabel="Delete User"
         busyLabel="Deleting…"
         destructive
+        target={{ kind: 'User', name: user.name }}
         onCancel={() => setDeleting(false)}
         onAction={remove}
       >
