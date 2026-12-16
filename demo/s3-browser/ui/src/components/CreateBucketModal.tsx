@@ -188,7 +188,7 @@ export default function CreateBucketModal({
     }
     const enc: NewBucketEncryption =
       choice === 'bucket-key' && keyValue ? { kind: 'bucket-key', key: keyValue.key, keyId: keyValue.keyId } : { kind: choice === 'off' ? 'off' : 'same' };
-    const encryption = newBucketEncryptionBlock(enc, (preview?.opaque_etag ?? targetInfo?.encryption?.opaque_etag) === true);
+    const encryption = newBucketEncryptionBlock(enc, preview?.opaque_etag === true);
     // Plaintext where the backend encrypts: the operator confirms it here,
     // and only then does the request carry the downgrade header.
     if (enc.kind === 'off') {
