@@ -29,6 +29,7 @@ import { BucketDetail, BucketsList } from './BucketsPage';
 import { CredentialsView } from './CredentialsPage';
 import { SystemView } from './SystemPage';
 import { CompressionView } from './CompressionPage';
+import { SetupView } from './SetupPage';
 import { AdminBanners } from './AdminBanners';
 import { ExternalAuthView } from './ExternalAuthPage';
 import { AdmissionView } from './AdmissionPage';
@@ -180,6 +181,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
               {route.page === 'logs' && <LogsView onSessionExpired={onSessionExpired} />}
               {route.page === 'compression' && <CompressionView search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'system' && <SystemView onSessionExpired={onSessionExpired} />}
+              {route.page === 'setup' && <SetupView search={search} navigate={navigate} />}
               {route.page === 'jobs' && <JobsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {board && <DashboardView version={version} onSessionExpired={onSessionExpired} />}
             </div>

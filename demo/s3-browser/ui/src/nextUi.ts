@@ -74,6 +74,7 @@ const LIST_PATHS = {
   dashboard: 'dashboard',
   system: 'system',
   compression: 'diagnostics/delta-efficiency',
+  setup: 'setup',
 } as const;
 /** The item pages and their list page. */
 const ITEM_LISTS = { backend: 'backends', bucket: 'buckets', user: 'users', group: 'groups' } as const;

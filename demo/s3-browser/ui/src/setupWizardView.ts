@@ -1,0 +1,185 @@
+/**
+ * The setup wizard's state, texts and rules, shared by the classic and the new
+ * interface (components/SetupWizard.tsx, next/SetupPage.tsx). Pure: no React, no I/O.
+ */
+import type { TestS3Response } from './adminApi';
+import { parseAdminQuery } from './urlState';
+import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from './utils';
+import type { SetupEnvControl } from './setupYaml';
+
+export type BackendKind = 'filesystem' | 's3';
+
+export interface WizardState {
+  backendKind: BackendKind;
+  fsPath: string;
+  s3Endpoint: string;
+  s3Region: string;
+  s3ForcePathStyle: boolean;
+  s3AccessKey: string;
+  s3SecretKey: string;
+  adminAccessKeyId: string;
+  adminSecretKey: string;
+  adminSecretKeyConfirm: string;
+  publicBucketName: string;
+  enablePublicBucket: boolean;
+}
+
+export const INITIAL_WIZARD: WizardState = {
+  backendKind: 'filesystem',
+  // No prefill: a relative path such as ./data depends on the directory the
+  // proxy starts in (systemd, Docker and a shell differ). Must be absolute.
+  fsPath: '',
+  s3Endpoint: '',
+  s3Region: 'us-east-1',
+  s3ForcePathStyle: true,
+  s3AccessKey: '',
+  s3SecretKey: '',
+  adminAccessKeyId: '',
+  adminSecretKey: '',
+  adminSecretKeyConfirm: '',
+  publicBucketName: '',
+  enablePublicBucket: false,
+};
+
+/** Last valid wizard step index (0-based across the 5 screens). */
+export const MAX_STEP = 4;
+
+export const STEP_TITLES = ['Backend', 'Configure', 'Admin', 'Public?', 'Review'] as const;
+
+/** A connection test result; a thrown test keeps the raw text for Details. */
+export type TestOutcome = TestS3Response & { details?: string };
+
+/** The fields of an S3 connection: an edit to one of them voids a passed test. */
+const S3_TEST_FIELDS: ReadonlyArray<keyof WizardState> = ['s3Endpoint', 's3Region', 's3AccessKey', 's3SecretKey'];
+
+/** True when a patch changes an S3 connection field. */
+export function voidsConnectionTest(patch: Partial<WizardState>): boolean {
+  return S3_TEST_FIELDS.some((f) => f in patch);
+}
+
+/** "a, b and c". */
+export function joinList(items: string[]): string {
+  return items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] ?? '';
+}
+
+/** The step of `?step=N`, clamped to the steps; 0 when it is absent or not a number. */
+export function stepFromSearch(search: string): number {
+  const n = parseInt(parseAdminQuery(search).step ?? '', 10);
+  return Number.isNaN(n) ? 0 : Math.max(0, Math.min(n, MAX_STEP));
+}
+
+export const SETUP_TEXT = {
+  eyebrow: 'First-run setup',
+  title: 'Get DeltaGlider Proxy running in under 3 minutes.',
+  intro: 'Five quick questions. Every answer is editable later via the admin GUI or by hand-editing your YAML.',
+  checking: 'Checking the current configuration…',
+  pickTitle: 'Where should data live?',
+  pickCaption: 'This proxy needs a backing store. Pick the one that matches your infrastructure. You can always change this later.',
+  filesystemTitle: 'Filesystem',
+  filesystemHint: 'good for homelab + local development',
+  filesystemText: "Store objects as files on a local directory. Zero external dependencies — start and you're running.",
+  s3Title: 'S3-compatible',
+  s3Hint: 'recommended for production',
+  s3Text: 'Target AWS S3, MinIO, Hetzner Object Storage, Backblaze, Cloudflare R2, or any SigV4-compatible endpoint. This proxy becomes a delta-compression + access-control layer on top.',
+  pathTitle: 'Pick a data directory',
+  pathCaption: 'Objects live under this path. Use an absolute path: a relative one would depend on the directory the proxy starts in. Make sure it is on a disk with enough room.',
+  pathEnvCaption: 'The environment sets this directory. Its value is shown below.',
+  pathHelp: 'Must be writable by the proxy user.',
+  s3ConnectTitle: 'Connect to your S3-compatible store',
+  s3ConnectCaption: "Enter the endpoint and credentials. Test the connection before you continue: you can't go on until the test passes, because a typo is easier to catch now than later.",
+  s3ConnectEnvCaption: 'Environment variables connect this proxy to its S3 store. Their values are shown below.',
+  endpointHelp: 'Leave empty for AWS default. Include http(s):// scheme.',
+  regionHelp: 'Region of the S3 endpoint. Required by AWS SigV4; many S3-compatible stores accept any value.',
+  accessKeyHelp: 'Access key the proxy uses to reach the upstream S3 backend.',
+  secretKeyHelp: 'Secret paired with the access key ID. Stored in the backend config; never exposed to S3 clients.',
+  s3EnvNote: 'Environment variables give these settings, so there is nothing to enter or test here.',
+  noBuckets: 'The backend has no buckets. The proxy creates them when you need them.',
+  adminTitle: 'Create your admin credentials',
+  adminCaption: 'Bootstrap SigV4 credentials that S3 clients (including this browser) use to sign requests. These are the "first admin" — additional IAM users get created from the Users panel later.',
+  adminKeyHelp: '4+ characters. Convention: uppercase, starts with AKIA.',
+  adminSecretHelp: "At least 12 characters. Use a password manager; you won't see this again after Save.",
+  confirmHelp: 'Paste it again to catch typos.',
+  publicTitle: 'A public bucket?',
+  publicCaption: 'Do you want to let anyone read one of your buckets anonymously? Typical cases: a docs site, a public release feed, a CDN origin. You can skip this and add public buckets later from Storage → Buckets.',
+  publicNoTitle: 'No, skip this step',
+  publicNoText: 'All buckets stay authenticated-only.',
+  publicYesTitle: 'Yes, set up one public bucket now',
+  publicYesText: 'Anyone can download objects from this bucket without credentials.',
+  bucketNameHelp: 'Lowercase letters, digits, dots, and hyphens only. The wizard makes this bucket publicly readable.',
+  reviewTitle: 'Review + apply',
+  reviewCaption: 'This is the YAML that the wizard will apply. Save it somewhere safe for GitOps — the admin GUI can regenerate it any time via Export YAML.',
+  nextHeading: 'What happens next',
+  nextItems: [
+    'The YAML is applied in-memory and persisted to disk.',
+    'S3 clients can immediately sign with the bootstrap key you set.',
+    'You land on the admin Dashboard.',
+  ],
+  configuredTitle: 'This proxy is already configured',
+  checkFailedTitle: 'Could not check the current configuration',
+  applyFailed: 'The proxy did not apply the setup and gave no reason.',
+} as const;
+
+/** The note of a backend that the environment sets. */
+export function envBackendText(kind: BackendKind): string {
+  return `Environment variables set this proxy's backend (${kind === 's3' ? 'S3-compatible' : 'filesystem'}). To choose another one, change them and restart the proxy.`;
+}
+
+/** The warning of an already configured proxy: what the wizard would replace (or why that is not known). */
+export function overwriteText(atRisk: string[] | null, checkError: string): string {
+  const lost = atRisk
+    ? `These settings would be lost or replaced: ${joinList(atRisk)}. `
+    : `${checkError} The wizard cannot tell what would be lost. `;
+  return `This wizard writes a complete new configuration, which replaces the current one. ${lost}Settings from environment variables and the objects in your buckets are not touched. To change one thing, use its settings page instead.`;
+}
+
+/** The title of the notice after an apply that came with warnings. */
+export function appliedWarningsTitle(n: number): string {
+  return `The configuration is applied, with ${n} warning${n === 1 ? '' : 's'}`;
+}
+
+/** The data directory error: none until `show`, then empty or relative. */
+export function fsPathError(path: string, show: boolean): string | undefined {
+  if (!path.trim()) return show ? 'Enter the data directory.' : undefined;
+  return isAbsolutePath(path) ? undefined : ABSOLUTE_PATH_ERROR;
+}
+
+/** The S3 step's error after a Next that could not go on, or undefined. */
+export function s3StepError(s: Pick<WizardState, 's3AccessKey' | 's3SecretKey'>, env: SetupEnvControl, tested: boolean, show: boolean): string | undefined {
+  if (!show || env.backendKind !== null || tested) return undefined;
+  return !s.s3AccessKey || !s.s3SecretKey
+    ? 'Fill in the access key ID and the secret access key, then test the connection.'
+    : 'Test the connection. Next needs a test that passes.';
+}
+
+export interface AdminStepErrors {
+  keyId?: string;
+  secret?: string;
+  confirm?: string;
+}
+
+/**
+ * The admin step's error of each field: the same rule as `setupStepComplete` (step 2), one sentence
+ * per field. A mismatch shows as soon as the second field has text; an empty one only after Next.
+ */
+export function adminStepErrors(s: Pick<WizardState, 'adminAccessKeyId' | 'adminSecretKey' | 'adminSecretKeyConfirm'>, env: SetupEnvControl, show: boolean): AdminStepErrors {
+  const keyId = s.adminAccessKeyId.trim();
+  const out: AdminStepErrors = {};
+  if (!env.adminAccessKeyId && show) out.keyId = !keyId ? 'Enter an access key ID.' : keyId.length < 4 ? 'Use 4 or more characters.' : undefined;
+  if (!env.adminSecretKey && show) out.secret = !s.adminSecretKey ? 'Enter a secret access key.' : s.adminSecretKey.length < 12 ? 'Use at least 12 characters.' : undefined;
+  if (!env.adminSecretKey && s.adminSecretKey) {
+    out.confirm = s.adminSecretKeyConfirm
+      ? s.adminSecretKeyConfirm !== s.adminSecretKey ? 'The two secret access keys are not the same.' : undefined
+      : show ? 'Enter the secret access key again.' : undefined;
+  }
+  return out;
+}
+
+/** The title of a finished connection test. */
+export function testTitle(t: TestOutcome): string {
+  return t.success ? `Connected — ${t.buckets?.length ?? 0} bucket(s) visible` : 'Connection failed';
+}
+
+/** The body of a finished connection test: the buckets it saw, or the failure text. */
+export function testBody(t: TestOutcome): string {
+  return t.success ? t.buckets?.slice(0, 10).join(', ') || SETUP_TEXT.noBuckets : t.error ?? '';
+}

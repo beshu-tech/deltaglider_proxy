@@ -31,7 +31,6 @@
  *   * Skip where legitimate.
  *   * Total time under 3 minutes.
  */
-import { useState, useEffect, useRef } from 'react';
 import {
   Alert,
   Button,
@@ -52,77 +51,34 @@ import {
   ArrowRightOutlined,
   ApiOutlined,
 } from '@ant-design/icons';
-import {
-  applyConfigYaml,
-  testS3Connection,
-  type TestS3Response,
-} from '../adminApi';
 import { useColors } from '../ThemeContext';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import { useCardStyles, contentColumn, CONTENT_FORM } from './shared-styles';
 import FormField from './FormField';
 import MaskedSecretInput from './MaskedSecretInput';
-import { plainError } from '../plainError';
 import { useNavigation } from '../NavigationContext';
-import { parseAdminQuery, buildViewUrl } from '../urlState';
+import { buildViewUrl } from '../urlState';
+import { type SetupEnvControl } from '../setupYaml';
+import { useSetupWizard } from '../hooks/useSetupWizard';
 import {
-  generateSetupYaml,
-  setupEnvControl,
-  setupStepComplete,
-  type SetupEnvControl,
-} from '../setupYaml';
-import { useAdminConfig, useConfigSections } from '../queries/config';
-import { describeExistingSetup, settingsAtRisk } from '../setupDetect';
-import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
+  adminStepErrors,
+  appliedWarningsTitle,
+  envBackendText,
+  fsPathError,
+  MAX_STEP,
+  overwriteText,
+  s3StepError,
+  SETUP_TEXT,
+  STEP_TITLES,
+  testBody,
+  testTitle,
+  type BackendKind,
+  type TestOutcome,
+  type WizardState,
+} from '../setupWizardView';
 import { Z } from '../theme';
 
 const { Text, Paragraph } = Typography;
-
-/** "a, b and c". */
-function joinList(items: string[]): string {
-  return items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] ?? '';
-}
-
-type BackendKind = 'filesystem' | 's3';
-
-interface WizardState {
-  backendKind: BackendKind;
-  // Filesystem
-  fsPath: string;
-  // S3
-  s3Endpoint: string;
-  s3Region: string;
-  s3ForcePathStyle: boolean;
-  s3AccessKey: string;
-  s3SecretKey: string;
-  // Admin credentials
-  adminAccessKeyId: string;
-  adminSecretKey: string;
-  adminSecretKeyConfirm: string;
-  // Optional public bucket
-  publicBucketName: string;
-  enablePublicBucket: boolean;
-}
-
-const INITIAL: WizardState = {
-  backendKind: 'filesystem',
-  // No prefill: a relative path such as ./data depends on the directory the
-  // proxy starts in (systemd, Docker and a shell differ). Must be absolute.
-  fsPath: '',
-  s3Endpoint: '',
-  s3Region: 'us-east-1',
-  s3ForcePathStyle: true,
-  s3AccessKey: '',
-  s3SecretKey: '',
-  adminAccessKeyId: '',
-  adminSecretKey: '',
-  adminSecretKeyConfirm: '',
-  publicBucketName: '',
-  enablePublicBucket: false,
-};
-
-/** Last valid wizard step index (0-based across the 5 screens). */
-const MAX_STEP = 4;
 
 interface Props {
   onComplete: () => void;
@@ -131,230 +87,50 @@ interface Props {
   search?: string;
 }
 
+const STEP_ICONS = [<DatabaseOutlined key="b" />, <CloudServerOutlined key="c" />, <KeyOutlined key="a" />, <CloudOutlined key="p" />, <CheckCircleOutlined key="r" />];
 
-/** A connection test result; a thrown test keeps the raw text for Details. */
-type TestOutcome = TestS3Response & { details?: string };
 export default function SetupWizard({ onComplete, onCancel, search }: Props) {
   const colors = useColors();
   const { cardStyle, inputRadius } = useCardStyles();
   const { navigate } = useNavigation();
-
-  const [state, setState] = useState<WizardState>(INITIAL);
-
-  // The wizard applies a WHOLE configuration document. On a proxy that is
-  // already configured, say so first, and start from the running backend's
-  // type instead of a Filesystem default that contradicts it.
-  // Fail safe: every setting the running file holds is at risk, because
-  // Apply replaces the whole document (settingsAtRisk). Until the check
-  // settles the steps stay hidden; if it fails, the warning shows.
-  const configQuery = useAdminConfig();
-  const sectionsQuery = useConfigSections();
-  const existing =
-    configQuery.data && sectionsQuery.data
-      ? describeExistingSetup(
-          configQuery.data.backends,
-          settingsAtRisk(
-            sectionsQuery.data,
-            (configQuery.data.env_overrides ?? []).flatMap((o) => (o.yaml_path ? [o.yaml_path] : [])),
-          ),
-          configQuery.data.default_backend,
-        )
-      : null;
-  const checkFailed = !existing && (configQuery.isError || sectionsQuery.isError);
-  const checkError = configQuery.error ?? sectionsQuery.error;
-  const [overwriteConfirmed, setOverwriteConfirmed] = useState(false);
-  // Answers the environment already gives (DGP_* variables): shown
-  // read-only, counted as answered, and left out of the generated YAML.
-  const envControl = setupEnvControl(configQuery.data?.env_overrides);
-  const envBackendKind = envControl.backendKind;
-  useEffect(() => {
-    if (envBackendKind) setState((s) => ({ ...s, backendKind: envBackendKind }));
-  }, [envBackendKind]);
-  const seeded = useRef(false);
-  useEffect(() => {
-    if (!existing || seeded.current) return;
-    seeded.current = true;
-    if (!existing.kind) return;
-    setState((s) => ({
-      ...s,
-      backendKind: existing.kind ?? s.backendKind,
-      fsPath: existing.fsPath && isAbsolutePath(existing.fsPath) ? existing.fsPath : s.fsPath,
-      s3Endpoint: existing.s3Endpoint,
-      s3Region: existing.s3Region,
-      s3ForcePathStyle: existing.s3ForcePathStyle,
-    }));
-  }, [existing]);
-  // The wizard step is deep-linked via ?step=N so browser Back traverses
-  // steps in-session. But we DON'T restore from URL on initial load — a
-  // refresh resets form state to INITIAL while the URL still says ?step=4,
-  // which would land the operator on the Review step over empty config.
-  // The URL sync effect below handles in-session Back/Forward only.
-  const [step, setStep] = useState(0);
-  const stepSyncMounted = useRef(false);
-  // Keep local state in sync with the URL so browser Back/Forward
-  // (which changes `search` without touching the wizard buttons) still
-  // moves the displayed step. Skip the first run so a direct-loaded
-  // ?step=N doesn't override the safe initial step 0.
-  useEffect(() => {
-    if (!stepSyncMounted.current) {
-      stepSyncMounted.current = true;
-      return;
-    }
-    const q = parseAdminQuery(search || '');
-    const n = parseInt(q.step ?? '', 10);
-    setStep(Number.isNaN(n) ? 0 : Math.max(0, Math.min(n, MAX_STEP)));
-  }, [search]);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<TestOutcome | null>(null);
-  const [applying, setApplying] = useState(false);
-  // Warnings from a successful apply stay on screen until the admin continues.
-  const [appliedWarnings, setAppliedWarnings] = useState<string[] | null>(null);
-
-  // Any edit to an S3 connection field invalidates a prior "Connected ✓" —
-  // otherwise canAdvance (step 1) would let the operator proceed past an
-  // untested config change on the strength of a now-stale successful test.
-  const S3_TEST_FIELDS: (keyof WizardState)[] = [
-    's3Endpoint',
-    's3Region',
-    's3AccessKey',
-    's3SecretKey',
-  ];
-  const update = (patch: Partial<WizardState>) => {
-    setState((s) => ({ ...s, ...patch }));
-    if (S3_TEST_FIELDS.some((f) => f in patch)) {
-      setTestResult(null);
-    }
-  };
-
-  const generatedYaml = generateSetupYaml(state, envControl);
-
-  // Validation per step (pure, see setupYaml.ts). An S3 backend needs a
-  // passed connection test unless the environment sets the backend.
-  const canAdvance = setupStepComplete(
-    step,
-    state,
-    envControl,
-    testResult?.success === true,
-    isAbsolutePath,
-  );
-
-  // Next is always enabled: a click on an incomplete step marks what is
-  // missing on the step's fields instead of a silent grey button.
-  const [showStepErrors, setShowStepErrors] = useState(false);
-  useEffect(() => setShowStepErrors(false), [step]);
-
-  const next = () => {
-    if (!canAdvance) {
-      setShowStepErrors(true);
-      return;
-    }
-    const ns = Math.min(step + 1, MAX_STEP);
-    setStep(ns);
-    // Push (not replace) so browser Back walks through wizard steps
-    // rather than exiting the flow on the first press.
-    navigate(buildViewUrl('admin', 'setup', { step: String(ns) }));
-  };
-  const prev = () => {
-    const ns = Math.max(step - 1, 0);
-    setStep(ns);
-    navigate(buildViewUrl('admin', 'setup', { step: String(ns) }));
-  };
-
-  const runTest = async () => {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const result = await testS3Connection({
-        endpoint: state.s3Endpoint || undefined,
-        region: state.s3Region,
-        force_path_style: state.s3ForcePathStyle,
-        access_key_id: state.s3AccessKey || undefined,
-        secret_access_key: state.s3SecretKey || undefined,
-      });
-      setTestResult(result);
-    } catch (e) {
-      // A thrown test (network error, 5xx) is a failed test: show it, and
-      // keep Next blocked.
-      const plain = plainError(e, 'The connection test failed. Try again.');
-      setTestResult({ success: false, error: plain.text, details: plain.details });
-    } finally {
-      setTesting(false);
-    }
-  };
+  const w = useSetupWizard({ search, goToStep: (n) => navigate(buildViewUrl('admin', 'setup', { step: String(n) })) });
+  const { state, update, step, envControl, existing } = w;
 
   const apply = async () => {
-    setApplying(true);
-    try {
-      const resp = await applyConfigYaml(generatedYaml);
-      if (!resp.applied) {
-        message.error(resp.error || 'The proxy did not apply the setup and gave no reason.');
-        return;
-      }
-      if (resp.warnings && resp.warnings.length > 0) {
-        setAppliedWarnings(resp.warnings);
-        return;
-      }
+    const out = await w.apply();
+    if (out.kind === 'failed') message.error(out.text);
+    else if (out.kind === 'done') {
       message.success('Setup complete!');
       onComplete();
-    } catch (e) {
-      message.error(plainError(e, 'The proxy could not apply the setup. Try again.').text);
-    } finally {
-      setApplying(false);
     }
   };
 
   const screen = (() => {
     switch (step) {
       case 0:
-        return (
-          <PickBackendStep
-            envKind={envControl.backendKind}
-            value={state.backendKind}
-            onChange={(kind) => {
-              update({ backendKind: kind });
-              // Reset test result when switching backend kind so the
-              // operator doesn't carry a stale "Connected ✓" into a
-              // different backend config.
-              setTestResult(null);
-            }}
-          />
-        );
+        return <PickBackendStep envKind={envControl.backendKind} value={state.backendKind} onChange={w.chooseBackend} />;
       case 1:
         return (
           <ConfigureBackendStep
             env={envControl}
             state={state}
             update={update}
-            testing={testing}
-            testResult={testResult}
-            onTest={runTest}
-            showErrors={showStepErrors}
+            testing={w.testing}
+            testResult={w.testResult}
+            onTest={() => void w.runTest()}
+            showErrors={w.showStepErrors}
             cardStyle={cardStyle}
             inputRadius={inputRadius}
           />
         );
       case 2:
         return (
-          <CreateAdminStep
-            env={envControl}
-            state={state}
-            update={update}
-            showErrors={showStepErrors}
-            cardStyle={cardStyle}
-            inputRadius={inputRadius}
-          />
+          <CreateAdminStep env={envControl} state={state} update={update} showErrors={w.showStepErrors} cardStyle={cardStyle} inputRadius={inputRadius} />
         );
       case 3:
-        return (
-          <OptionalPublicBucketStep
-            state={state}
-            update={update}
-            cardStyle={cardStyle}
-            inputRadius={inputRadius}
-          />
-        );
+        return <OptionalPublicBucketStep state={state} update={update} cardStyle={cardStyle} inputRadius={inputRadius} />;
       case 4:
-        return <ReviewStep yaml={generatedYaml} cardStyle={cardStyle} />;
+        return <ReviewStep yaml={w.generatedYaml} cardStyle={cardStyle} />;
       default:
         return null;
     }
@@ -382,7 +158,7 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
             marginBottom: 8,
           }}
         >
-          First-run setup
+          {SETUP_TEXT.eyebrow}
         </Text>
         <h2
           style={{
@@ -394,53 +170,30 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
             letterSpacing: '-0.01em',
           }}
         >
-          Get DeltaGlider Proxy running in under 3 minutes.
+          {SETUP_TEXT.title}
         </h2>
-        <Paragraph
-          type="secondary"
-          style={{
-            fontSize: 14,
-            marginTop: 8,
-            marginBottom: 0,
-            lineHeight: 1.5,
-          }}
-        >
-          Five quick questions. Every answer is editable later via the
-          admin GUI or by hand-editing your YAML.
+        <Paragraph type="secondary" style={{ fontSize: 14, marginTop: 8, marginBottom: 0, lineHeight: 1.5 }}>
+          {SETUP_TEXT.intro}
         </Paragraph>
       </header>
 
-      {!existing && !checkFailed ? (
+      {w.checking ? (
         <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>
-          <Spin description="Checking the current configuration…"><div style={{ padding: 24 }} /></Spin>
+          <Spin description={SETUP_TEXT.checking}><div style={{ padding: 24 }} /></Spin>
         </div>
-      ) : (existing?.configured || checkFailed) && !overwriteConfirmed ? (
+      ) : w.mustConfirm ? (
         <Alert
           type="warning"
           showIcon
-          title={checkFailed ? 'Could not check the current configuration' : 'This proxy is already configured'}
+          title={w.checkFailed ? SETUP_TEXT.checkFailedTitle : SETUP_TEXT.configuredTitle}
           description={
             <div>
-              <Paragraph style={{ marginBottom: 12 }}>
-                This wizard writes a complete new configuration, which replaces the current one.{' '}
-                {existing ? (
-                  <>
-                    These settings would be lost or replaced: {joinList(existing.atRisk)}.{' '}
-                  </>
-                ) : (
-                  <>
-                    {plainError(checkError, 'The current configuration did not load.').text} The wizard
-                    cannot tell what would be lost.{' '}
-                  </>
-                )}
-                Settings from environment variables and the objects in your buckets are not touched.
-                To change one thing, use its settings page instead.
-              </Paragraph>
+              <Paragraph style={{ marginBottom: 12 }}>{overwriteText(existing ? existing.atRisk : null, w.checkError)}</Paragraph>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button type="primary" onClick={onCancel}>
                   Back to the dashboard
                 </Button>
-                <Button onClick={() => setOverwriteConfirmed(true)}>
+                <Button onClick={w.confirmOverwrite}>
                   Start over anyway
                 </Button>
               </div>
@@ -449,29 +202,19 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
         />
       ) : (
       <>
-      <Steps
-        current={step}
-        size="small"
-        items={[
-          { title: 'Backend', icon: <DatabaseOutlined /> },
-          { title: 'Configure', icon: <CloudServerOutlined /> },
-          { title: 'Admin', icon: <KeyOutlined /> },
-          { title: 'Public?', icon: <CloudOutlined /> },
-          { title: 'Review', icon: <CheckCircleOutlined /> },
-        ]}
-      />
+      <Steps current={step} size="small" items={STEP_TITLES.map((title, i) => ({ title, icon: STEP_ICONS[i] }))} />
 
       <div style={{ minHeight: 320 }}>{screen}</div>
 
-      {appliedWarnings && (
+      {w.appliedWarnings && (
         <Alert
           type="warning"
           showIcon
-          title={`The configuration is applied, with ${appliedWarnings.length} warning${appliedWarnings.length === 1 ? '' : 's'}`}
+          title={appliedWarningsTitle(w.appliedWarnings.length)}
           description={
             <>
               <ul style={{ margin: '4px 0 12px', paddingLeft: 16 }}>
-                {appliedWarnings.map((w) => <li key={w}>{w}</li>)}
+                {w.appliedWarnings.map((warning) => <li key={warning}>{warning}</li>)}
               </ul>
               <Button type="primary" onClick={onComplete}>Continue</Button>
             </>
@@ -489,32 +232,18 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
           borderTop: `1px solid ${colors.BORDER}`,
         }}
       >
-        <Button
-          icon={<ArrowLeftOutlined />}
-          onClick={step === 0 ? onCancel : prev}
-          disabled={applying}
-        >
+        <Button icon={<ArrowLeftOutlined />} onClick={step === 0 ? onCancel : w.prev} disabled={w.applying}>
           {step === 0 ? 'Cancel' : 'Back'}
         </Button>
         <Text type="secondary" style={{ fontSize: 12 }}>
-          Step {step + 1} of 5
+          Step {step + 1} of {MAX_STEP + 1}
         </Text>
-        {step < 4 ? (
-          <Button
-            type="primary"
-            icon={<ArrowRightOutlined />}
-            onClick={next}
-          >
+        {step < MAX_STEP ? (
+          <Button type="primary" icon={<ArrowRightOutlined />} onClick={w.next}>
             Next
           </Button>
         ) : (
-          <Button
-            type="primary"
-            icon={<CheckCircleOutlined />}
-            onClick={apply}
-            loading={applying}
-            disabled={appliedWarnings !== null}
-          >
+          <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => void apply()} loading={w.applying} disabled={w.appliedWarnings !== null}>
             Save and start
           </Button>
         )}
@@ -543,21 +272,20 @@ function PickBackendStep({
   return (
     <div style={cardStyle}>
       <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
-        Where should data live?
+        {SETUP_TEXT.pickTitle}
       </h3>
       <Text
         type="secondary"
         style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}
       >
-        This proxy needs a backing store. Pick the one that matches your
-        infrastructure. You can always change this later.
+        {SETUP_TEXT.pickCaption}
       </Text>
       {envKind && (
         <Alert
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          title={`Environment variables set this proxy's backend (${envKind === 's3' ? 'S3-compatible' : 'filesystem'}). To choose another one, change them and restart the proxy.`}
+          title={envBackendText(envKind)}
         />
       )}
       <Radio.Group
@@ -569,29 +297,26 @@ function PickBackendStep({
         <Radio value="filesystem" style={{ alignItems: 'flex-start' }}>
           <div>
             <div style={{ fontWeight: 600, fontSize: 16 }}>
-              Filesystem{' '}
+              {SETUP_TEXT.filesystemTitle}{' '}
               <span style={{ fontSize: 11, color: colors.TEXT_MUTED, fontWeight: 500 }}>
-                (good for homelab + local development)
+                ({SETUP_TEXT.filesystemHint})
               </span>
             </div>
             <Text type="secondary" style={{ fontSize: 12, marginTop: 2, display: 'block' }}>
-              Store objects as files on a local directory. Zero external
-              dependencies — start and you're running.
+              {SETUP_TEXT.filesystemText}
             </Text>
           </div>
         </Radio>
         <Radio value="s3" style={{ alignItems: 'flex-start' }}>
           <div>
             <div style={{ fontWeight: 600, fontSize: 16 }}>
-              S3-compatible{' '}
+              {SETUP_TEXT.s3Title}{' '}
               <span style={{ fontSize: 11, color: colors.TEXT_MUTED, fontWeight: 500 }}>
-                (recommended for production)
+                ({SETUP_TEXT.s3Hint})
               </span>
             </div>
             <Text type="secondary" style={{ fontSize: 12, marginTop: 2, display: 'block' }}>
-              Target AWS S3, MinIO, Hetzner Object Storage, Backblaze,
-              Cloudflare R2, or any SigV4-compatible endpoint. This proxy
-              becomes a delta-compression + access-control layer on top.
+              {SETUP_TEXT.s3Text}
             </Text>
           </div>
         </Radio>
@@ -623,23 +348,19 @@ function ConfigureBackendStep({
   inputRadius: { borderRadius: number };
 }) {
   if (state.backendKind === 'filesystem') {
-    const pathError = !state.fsPath.trim()
-      ? (showErrors ? 'Enter the data directory.' : undefined)
-      : !isAbsolutePath(state.fsPath) ? ABSOLUTE_PATH_ERROR : undefined;
+    const pathError = fsPathError(state.fsPath, showErrors);
     return (
       <div style={cardStyle}>
         <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
-          Pick a data directory
+          {SETUP_TEXT.pathTitle}
         </h3>
         <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
-          {env.backendKind !== null
-            ? 'The environment sets this directory. Its value is shown below.'
-            : 'Objects live under this path. Use an absolute path: a relative one would depend on the directory the proxy starts in. Make sure it is on a disk with enough room.'}
+          {env.backendKind !== null ? SETUP_TEXT.pathEnvCaption : SETUP_TEXT.pathCaption}
         </Text>
         <FormField
           label="Data directory"
           yamlPath="storage.backends[default].path"
-          helpText="Must be writable by the proxy user."
+          helpText={SETUP_TEXT.pathHelp}
           examples={['/var/lib/deltaglider', '/mnt/fast-nvme/dgp']}
           onExampleClick={(v) => update({ fsPath: String(v) })}
           error={pathError}
@@ -656,20 +377,19 @@ function ConfigureBackendStep({
   }
 
   // S3
+  const s3Error = s3StepError(state, env, testResult?.success === true, showErrors);
   return (
     <div style={cardStyle}>
       <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
-        Connect to your S3-compatible store
+        {SETUP_TEXT.s3ConnectTitle}
       </h3>
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
-        {env.backendKind !== null
-          ? 'Environment variables connect this proxy to its S3 store. Their values are shown below.'
-          : "Enter the endpoint and credentials. Test the connection before you continue: you can't go on until the test passes, because a typo is easier to catch now than later."}
+        {env.backendKind !== null ? SETUP_TEXT.s3ConnectEnvCaption : SETUP_TEXT.s3ConnectCaption}
       </Text>
       <FormField
         label="Endpoint URL"
         yamlPath="storage.backends[default].endpoint"
-        helpText={env.backendKind !== null ? undefined : 'Leave empty for AWS default. Include http(s):// scheme.'}
+        helpText={env.backendKind !== null ? undefined : SETUP_TEXT.endpointHelp}
         examples={[
           'https://s3.us-east-1.amazonaws.com',
           'http://localhost:9000',
@@ -687,7 +407,7 @@ function ConfigureBackendStep({
       <FormField
         label="Region"
         yamlPath="storage.backends[default].region"
-        helpText="Region of the S3 endpoint. Required by AWS SigV4; many S3-compatible stores accept any value."
+        helpText={SETUP_TEXT.regionHelp}
         examples={['us-east-1', 'eu-central-1', 'hel1']}
         onExampleClick={(v) => update({ s3Region: String(v) })}
       >
@@ -702,7 +422,7 @@ function ConfigureBackendStep({
           style={{ flex: '1 1 220px', minWidth: 0 }}
           label="Access key ID"
           yamlPath="storage.backends[default].access_key_id"
-          helpText="Access key the proxy uses to reach the upstream S3 backend."
+          helpText={SETUP_TEXT.accessKeyHelp}
         >
           <Input
             value={state.s3AccessKey}
@@ -715,7 +435,7 @@ function ConfigureBackendStep({
           style={{ flex: '1 1 220px', minWidth: 0 }}
           label="Secret access key"
           yamlPath="storage.backends[default].secret_access_key"
-          helpText="Secret paired with the access key ID. Stored in the backend config; never exposed to S3 clients."
+          helpText={SETUP_TEXT.secretKeyHelp}
         >
           <MaskedSecretInput
             mode="new"
@@ -729,8 +449,7 @@ function ConfigureBackendStep({
       </div>
       {env.backendKind !== null ? (
         <Text type="secondary" style={{ fontSize: 13, display: 'block' }}>
-          Environment variables give these settings, so there is nothing to
-          enter or test here.
+          {SETUP_TEXT.s3EnvNote}
         </Text>
       ) : (
       <Button
@@ -744,11 +463,9 @@ function ConfigureBackendStep({
         Test connection
       </Button>
       )}
-      {showErrors && env.backendKind === null && !testResult?.success && (
+      {s3Error && (
         <Text type="danger" role="alert" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
-          {!state.s3AccessKey || !state.s3SecretKey
-            ? 'Fill in the access key ID and the secret access key, then test the connection.'
-            : 'Test the connection. Next needs a test that passes.'}
+          {s3Error}
         </Text>
       )}
       {testResult && env.backendKind === null && (
@@ -756,14 +473,10 @@ function ConfigureBackendStep({
           type={testResult.success ? 'success' : 'error'}
           showIcon
           style={{ marginTop: 12 }}
-          title={
-            testResult.success
-              ? `Connected — ${testResult.buckets?.length ?? 0} bucket(s) visible`
-              : 'Connection failed'
-          }
+          title={testTitle(testResult)}
           description={
             testResult.success
-              ? testResult.buckets?.slice(0, 10).join(', ') || 'The backend has no buckets. The proxy creates them when you need them.'
+              ? testBody(testResult)
               : (
                   <>
                     {testResult.error}
@@ -800,40 +513,23 @@ function CreateAdminStep({
   cardStyle: React.CSSProperties;
   inputRadius: { borderRadius: number };
 }) {
-  // The same rule as setupStepComplete (step 2), one sentence per field.
-  const keyId = state.adminAccessKeyId.trim();
-  const keyIdError = env.adminAccessKeyId || !showErrors
-    ? undefined
-    : !keyId ? 'Enter an access key ID.' : keyId.length < 4 ? 'Use 4 or more characters.' : undefined;
-  const secretError = env.adminSecretKey || !showErrors
-    ? undefined
-    : !state.adminSecretKey ? 'Enter a secret access key.'
-    : state.adminSecretKey.length < 12 ? 'Use at least 12 characters.' : undefined;
-  // A mismatch shows as soon as the second field has text; an empty second
-  // field only after Next.
-  const confirmError = env.adminSecretKey || !state.adminSecretKey
-    ? undefined
-    : state.adminSecretKeyConfirm
-      ? (state.adminSecretKeyConfirm !== state.adminSecretKey ? 'The two secret access keys are not the same.' : undefined)
-      : (showErrors ? 'Enter the secret access key again.' : undefined);
+  const errors = adminStepErrors(state, env, showErrors);
   return (
     <div style={cardStyle}>
       <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
-        Create your admin credentials
+        {SETUP_TEXT.adminTitle}
       </h3>
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
-        Bootstrap SigV4 credentials that S3 clients (including this browser)
-        use to sign requests. These are the "first admin" — additional IAM
-        users get created from the Users panel later.
+        {SETUP_TEXT.adminCaption}
       </Text>
       <FormField
         label="Access key ID"
         yamlPath="access.access_key_id"
         // Input rules describe the input; an env-controlled field has none.
-        helpText={env.adminAccessKeyId ? undefined : '4+ characters. Convention: uppercase, starts with AKIA.'}
+        helpText={env.adminAccessKeyId ? undefined : SETUP_TEXT.adminKeyHelp}
         examples={['AKIAADMINDEVELOPER01', 'AKIAMYDGPSITEADMIN']}
         onExampleClick={(v) => update({ adminAccessKeyId: String(v) })}
-        error={keyIdError}
+        error={errors.keyId}
       >
         <Input
           value={state.adminAccessKeyId}
@@ -848,9 +544,9 @@ function CreateAdminStep({
         helpText={
           env.adminSecretKey
             ? undefined
-            : "At least 12 characters. Use a password manager; you won't see this again after Save."
+            : SETUP_TEXT.adminSecretHelp
         }
-        error={secretError}
+        error={errors.secret}
       >
         <MaskedSecretInput
           mode="new"
@@ -862,7 +558,7 @@ function CreateAdminStep({
         />
       </FormField>
       {!env.adminSecretKey && (
-      <FormField label="Confirm secret access key" helpText="Paste it again to catch typos." error={confirmError}>
+      <FormField label="Confirm secret access key" helpText={SETUP_TEXT.confirmHelp} error={errors.confirm}>
         <MaskedSecretInput
           mode="new"
           placeholder=""
@@ -891,12 +587,10 @@ function OptionalPublicBucketStep({
   return (
     <div style={cardStyle}>
       <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
-        A public bucket? <Text type="secondary" style={{ fontSize: 16, fontWeight: 400 }}>(optional)</Text>
+        {SETUP_TEXT.publicTitle} <Text type="secondary" style={{ fontSize: 16, fontWeight: 400 }}>(optional)</Text>
       </h3>
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
-        Do you want to let anyone read one of your buckets anonymously?
-        Typical cases: a docs site, a public release feed, a CDN origin.
-        You can skip this and add public buckets later from Storage → Buckets.
+        {SETUP_TEXT.publicCaption}
       </Text>
       <Radio.Group
         value={state.enablePublicBucket ? 'yes' : 'no'}
@@ -904,15 +598,15 @@ function OptionalPublicBucketStep({
         style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}
       >
         <Radio value="no">
-          <span style={{ fontWeight: 600 }}>No, skip this step</span>
+          <span style={{ fontWeight: 600 }}>{SETUP_TEXT.publicNoTitle}</span>
           <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
-            All buckets stay authenticated-only.
+            {SETUP_TEXT.publicNoText}
           </Text>
         </Radio>
         <Radio value="yes">
-          <span style={{ fontWeight: 600 }}>Yes, set up one public bucket now</span>
+          <span style={{ fontWeight: 600 }}>{SETUP_TEXT.publicYesTitle}</span>
           <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
-            Anyone can download objects from this bucket without credentials.
+            {SETUP_TEXT.publicYesText}
           </Text>
         </Radio>
       </Radio.Group>
@@ -920,7 +614,7 @@ function OptionalPublicBucketStep({
         <FormField
           label="Bucket name"
           yamlPath="storage.buckets.<name>"
-          helpText="Lowercase letters, digits, dots, and hyphens only. The wizard makes this bucket publicly readable."
+          helpText={SETUP_TEXT.bucketNameHelp}
           examples={['docs', 'releases', 'public-assets']}
           onExampleClick={(v) => update({ publicBucketName: String(v) })}
         >
@@ -945,11 +639,10 @@ function ReviewStep({ yaml, cardStyle }: { yaml: string; cardStyle: React.CSSPro
   return (
     <div style={cardStyle}>
       <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
-        Review + apply
+        {SETUP_TEXT.reviewTitle}
       </h3>
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
-        This is the YAML that the wizard will apply. Save it somewhere safe
-        for GitOps — the admin GUI can regenerate it any time via Export YAML.
+        {SETUP_TEXT.reviewCaption}
       </Text>
       <div style={{ position: 'relative' }}>
         <Button
@@ -988,12 +681,10 @@ function ReviewStep({ yaml, cardStyle }: { yaml: string; cardStyle: React.CSSPro
         type="info"
         showIcon
         style={{ marginTop: 12 }}
-        title="What happens next"
+        title={SETUP_TEXT.nextHeading}
         description={
           <ul style={{ margin: 0, paddingLeft: 16, fontSize: 13, lineHeight: 1.6 }}>
-            <li>The YAML is applied in-memory and persisted to disk.</li>
-            <li>S3 clients can immediately sign with the bootstrap key you set.</li>
-            <li>You land on the admin Dashboard.</li>
+            {SETUP_TEXT.nextItems.map((t) => <li key={t}>{t}</li>)}
           </ul>
         }
       />

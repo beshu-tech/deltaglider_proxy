@@ -30,10 +30,10 @@ describe('Go To items', () => {
     expect(dashboard?.leaves).toBeUndefined();
   });
 
-  test('the setup wizard opens its marked classic page, for admins only', () => {
+  test('the setup wizard opens its page of the new interface, for admins only', () => {
     const wizard = goToItems(src()).find((i) => i.id === 'settings:setup');
-    expect(wizard).toMatchObject({ label: 'Setup Wizard', href: '/_/admin/setup' });
-    expect(wizard?.leaves).toMatch(/\S/);
+    expect(wizard).toMatchObject({ label: 'Setup Wizard', href: '/_/admin/setup?ui=next' });
+    expect(wizard?.leaves).toBeUndefined();
     expect(goToItems(src({ canAdmin: false })).some((i) => i.id === 'settings:setup')).toBe(false);
   });
 

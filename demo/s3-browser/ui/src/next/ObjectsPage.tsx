@@ -606,9 +606,17 @@ export default function ObjectsPage({
         description={caps.canCreateBucket ? 'Create a bucket in Settings to store objects' : 'This account cannot see any bucket'}
         action={
           caps.canCreateBucket ? (
-            <Link className="kit-btn kit-btn--pill" href={settingsHref({ page: 'buckets' })}>
-              Open Bucket Settings
-            </Link>
+            <>
+              <Link className="kit-btn kit-btn--pill" href={settingsHref({ page: 'buckets' })}>
+                Open Bucket Settings
+              </Link>
+              {/* A fresh proxy: the wizard sets the backend, the admin and a bucket in one go. */}
+              {caps.canAdmin && (
+                <Link className="kit-btn kit-btn--normal" href={settingsHref({ page: 'setup' })}>
+                  Run the Setup Wizard
+                </Link>
+              )}
+            </>
           ) : undefined
         }
       />
