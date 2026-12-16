@@ -33,6 +33,8 @@ impl KeyScope<'_> {
 pub(crate) struct SiteKey {
     pub key_id: String,
     pub key: EncryptionKey,
+    /// `fingerprint_label` of the key: tells a key apart from another one under the same id.
+    pub fingerprint: String,
 }
 
 /// The two key slots of one encryption config. `None`: the slot is
@@ -63,11 +65,7 @@ impl SiteKeys {
         [(&self.primary, true), (&self.legacy, false)]
             .into_iter()
             .filter_map(|(slot, primary)| match slot {
-                Some(Ok(k)) => Some((
-                    k.key_id.clone(),
-                    crate::storage::encrypting::fingerprint_label(&k.key),
-                    primary,
-                )),
+                Some(Ok(k)) => Some((k.key_id.clone(), k.fingerprint.clone(), primary)),
                 _ => None,
             })
             .collect()
@@ -80,9 +78,10 @@ pub(crate) fn resolve_site_keys(scope: KeyScope<'_>, enc: &BackendEncryptionConf
         let field = if legacy { "legacy_key" } else { "key" };
         let key = EncryptionKey::from_hex(hex)
             .map_err(|e| format!("{} encryption.{field}: {e}", scope.label()))?;
+        let fingerprint = crate::storage::encrypting::fingerprint_label(&key);
         let key_id = match (explicit, scope) {
             (Some(id), _) => id.to_string(),
-            (None, KeyScope::Backend(_)) => crate::storage::encrypting::fingerprint_label(&key),
+            (None, KeyScope::Backend(_)) => fingerprint.clone(),
             (None, KeyScope::Bucket(_)) => {
                 return Err(format!(
                     "{}: encryption.{field}_id is required on a bucket",
@@ -90,7 +89,11 @@ pub(crate) fn resolve_site_keys(scope: KeyScope<'_>, enc: &BackendEncryptionConf
                 ))
             }
         };
-        Ok(SiteKey { key_id, key })
+        Ok(SiteKey {
+            key_id,
+            key,
+            fingerprint,
+        })
     };
     let primary = match enc {
         BackendEncryptionConfig::Aes256GcmProxy {

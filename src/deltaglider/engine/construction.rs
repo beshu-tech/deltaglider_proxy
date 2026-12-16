@@ -400,6 +400,7 @@ pub(super) fn resolve_encryption_config(
             let crate::config::SiteKey {
                 key: parsed,
                 key_id: kid,
+                ..
             } = site
                 .primary
                 .expect("a proxy key resolves to a primary slot")
@@ -551,7 +552,9 @@ pub(super) fn resolve_bucket_keys(
         let mut keys = crate::storage::BucketKeys::default();
         match o.config {
             E::Aes256GcmProxy { key: Some(_), .. } => {
-                let crate::config::SiteKey { key, key_id: kid } = site
+                let crate::config::SiteKey {
+                    key, key_id: kid, ..
+                } = site
                     .primary
                     .expect("a proxy key resolves to a primary slot")
                     .map_err(StorageError::Encryption)?;
@@ -590,8 +593,9 @@ pub(super) fn resolve_bucket_keys(
         // whose own mode is native.
         keys.native = native_encryption_for(o.config);
         if let Some(slot) = site.legacy {
-            let crate::config::SiteKey { key, key_id: kid } =
-                slot.map_err(StorageError::Encryption)?;
+            let crate::config::SiteKey {
+                key, key_id: kid, ..
+            } = slot.map_err(StorageError::Encryption)?;
             collisions.record(&label, &kid, &key.0)?;
             keyring.insert(kid.clone(), key);
             keys.legacy_key_id = Some(kid);

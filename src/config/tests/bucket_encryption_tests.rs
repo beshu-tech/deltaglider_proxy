@@ -725,7 +725,9 @@ fn a_backend_key_that_leaves_needs_the_confirmation_of_its_id() {
     // A rotation that sets `legacy_key` to null drops the old primary and the old legacy key.
     let rotated = backend_changed(
         &old,
-        &format!("{{ mode: aes256-gcm-proxy, key: \"{KC}\", key_id: local-2027, legacy_key: null }}"),
+        &format!(
+            "{{ mode: aes256-gcm-proxy, key: \"{KC}\", key_id: local-2027, legacy_key: null }}"
+        ),
     );
     let errs = rotated.dropped_backend_keys(&old, &[]);
     for id in ["local-2026", "local-2025"] {
@@ -786,7 +788,8 @@ fn a_default_backend_rotation_passes_and_a_replaced_legacy_key_does_not() {
     );
     let errs = overwritten.dropped_backend_keys(&held, &[]);
     assert!(
-        errs.iter().any(|e| e.contains("X-DGP-Confirm-Key-Removal: local-2025")),
+        errs.iter()
+            .any(|e| e.contains("X-DGP-Confirm-Key-Removal: local-2025")),
         "{errs:?}"
     );
 }

@@ -1007,7 +1007,11 @@ fn summarise_diff(diff: &crate::iam::IamDiff) -> IamImportSummary {
         && s.mapping_rules_replaced == 0
         && s.external_identities_applied == 0
         && diff.mapping_rules.is_noop();
-    IamImportSummary { no_changes, version: None, ..s }
+    IamImportSummary {
+        no_changes,
+        version: None,
+        ..s
+    }
 }
 
 fn summarise_stats(stats: &crate::iam::ReconcileStats) -> IamImportSummary {

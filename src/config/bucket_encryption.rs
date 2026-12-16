@@ -463,7 +463,9 @@ impl Config {
                          the bucket, and remove the legacy key later",
                         lost.id
                     ));
-                } else if let Some(e) = lost_key_error(&format!("bucket '{name}'"), &lost, &usage, confirmed) {
+                } else if let Some(e) =
+                    lost_key_error(&format!("bucket '{name}'"), &lost, &usage, confirmed)
+                {
                     errors.push(e);
                 }
             }
@@ -487,8 +489,11 @@ impl Config {
             };
             let before = resolve_site_keys(KeyScope::Backend(&backend.name), &backend.encryption);
             let after = resolve_site_keys(KeyScope::Backend(&backend.name), site);
-            let readable: Vec<(String, String)> =
-                after.held().into_iter().map(|(id, print, _)| (id, print)).collect();
+            let readable: Vec<(String, String)> = after
+                .held()
+                .into_iter()
+                .map(|(id, print, _)| (id, print))
+                .collect();
             let usage = format!("/_/api/admin/backends/{}/legacy-key-usage", backend.name);
             for lost in lost_keys(&before, &readable) {
                 errors.extend(lost_key_error(
@@ -574,7 +579,12 @@ fn lost_keys(before: &SiteKeys, readable: &[(String, String)]) -> Vec<LostKey> {
 
 /// The refusal for one lost id, or `None` when the request confirmed it.
 /// A key that changed under its id is never confirmable.
-fn lost_key_error(owner: &str, lost: &LostKey, usage: &str, confirmed: &[String]) -> Option<String> {
+fn lost_key_error(
+    owner: &str,
+    lost: &LostKey,
+    usage: &str,
+    confirmed: &[String],
+) -> Option<String> {
     let id = &lost.id;
     if lost.key_changed {
         return Some(format!(
