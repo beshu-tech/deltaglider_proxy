@@ -227,7 +227,7 @@ async fn a_listed_name_is_reserved_on_every_backend_that_holds_the_key() {
         .unwrap();
     assert!(matches!(
         write_to_old(&shared).await,
-        Err(crate::storage::StorageError::WritesRefused(_))
+        Err(crate::storage::StorageError::BucketReserved(_))
     ));
     assert!(matches!(
         shared.storage().create_bucket("old-aaa").await,
