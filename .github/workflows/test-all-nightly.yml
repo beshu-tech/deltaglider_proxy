@@ -430,8 +430,15 @@ jobs:
           context: .
           platforms: linux/amd64
           push: false
+          load: true
+          tags: dgp-scan:nightly
+          pull: true
+          build-args: APT_REFRESH=${{ github.run_id }}
           cache-from: type=gha,scope=nightly-image
           cache-to: type=gha,mode=max,scope=nightly-image
+      # A Debian fix that lands between releases shows here, not at the release.
+      - name: Scan the image (fixable HIGH and CRITICAL)
+        run: scripts/scan-image.sh dgp-scan:nightly
 
   # ── Mutation testing of the diff (issue #195 P2): `cargo mutants` on the lines
   #    that changed since the last green nightly (at most 3 days back; else the

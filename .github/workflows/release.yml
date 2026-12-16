@@ -341,6 +341,29 @@ jobs:
         with:
           images: ${{ env.DOCKERHUB_REPO }}
 
+      # Build the image into the local daemon and scan it BEFORE any push. A new
+      # APT_REFRESH per run and `pull: true` keep a cached apt layer or an old base
+      # from shipping Debian fixes that are already published. The push builds below
+      # read the layers of this build from the registry cache.
+      - name: Build image for the vulnerability scan
+        uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: dgp-scan:${{ matrix.arch }}
+          pull: true
+          build-args: APT_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          cache-from: type=registry,ref=${{ env.BUILDCACHE_REF }}
+          cache-to: type=registry,ref=${{ env.BUILDCACHE_REF }},mode=max,image-manifest=true,oci-mediatypes=true
+          provenance: false
+          sbom: false
+
+      - name: Scan the image (fixable HIGH and CRITICAL fail the release)
+        run: scripts/scan-image.sh dgp-scan:${{ matrix.arch }}
+
       - name: Build and push by digest (attempt 1)
         id: build_a
         continue-on-error: true
@@ -352,6 +375,8 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.DOCKERHUB_REPO }},push-by-digest=true,name-canonical=true,push=true
+          pull: true
+          build-args: APT_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=registry,ref=${{ env.BUILDCACHE_REF }}
           cache-to: type=registry,ref=${{ env.BUILDCACHE_REF }},mode=max,image-manifest=true,oci-mediatypes=true
           # Disable provenance / SBOM attestations. With them enabled,
@@ -385,6 +410,8 @@ jobs:
           cache-to: type=registry,ref=${{ env.BUILDCACHE_REF }},mode=max,image-manifest=true,oci-mediatypes=true
           provenance: false
           sbom: false
+          pull: true
+          build-args: APT_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Verify at least one docker push attempt succeeded
         run: |

@@ -232,6 +232,7 @@ You do NOT need to do any of this manually:
 | Supply-chain check (`cargo audit`, `cargo deny check`, operator advisories) | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — the `verify-ci` job, after the CI wait, in the builder image; a RustSec advisory stops the release |
 | Binary compilation (4 targets) | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — Linux x86/ARM, macOS Intel/ARM |
 | Binary stripping | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — `strip` on each binary |
+| Image vulnerability scan (before the push) | [`scripts/scan-image.sh`](../../scripts/scan-image.sh), called by the `docker-build` job in [`release.yml`](../../.github/workflows/release.yml) and by the `image-and-chart` job of the nightly. A fixable HIGH or CRITICAL finding stops the release. |
 | Docker multi-arch build + push | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — native `amd64`/`arm64` builds plus manifest merge |
 | Docker tags (semver cascade) | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — `X.Y.Z`, `X.Y`, `X`, `latest`; for `-rc.N` only `X.Y.Z-rc.N` |
 | SHA256 checksums | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — `sha256sum` on all archives |
@@ -299,6 +300,14 @@ git push origin :refs/tags/vX.Y.Z
 git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
+
+### Image scan fails
+
+`scripts/scan-image.sh` found a HIGH or CRITICAL vulnerability that Debian has
+fixed. Re-run the job: the build takes the new package with a fresh `APT_REFRESH`.
+If the fix is not in the Debian security repository yet, the scan passes, because
+it ignores findings without a fix. To waive a finding that the proxy cannot reach,
+add a line with the id and the reason to `.trivyignore`.
 
 ### Docker build times out
 

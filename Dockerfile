@@ -93,7 +93,9 @@ LABEL org.opencontainers.image.title="DeltaGlider Proxy" \
 # Retries handle an unreliable deb.debian.org. A failure fails the build: an
 # image without curl is always unhealthy, and one without ca-certificates
 # cannot reach an HTTPS backend.
-RUN apt-get -o Acquire::Retries=5 update && apt-get upgrade -y --no-install-recommends \
+# CI sets APT_REFRESH to a new value per run, so a cached layer cannot hold old packages.
+ARG APT_REFRESH=0
+RUN echo "apt refresh ${APT_REFRESH}" && apt-get -o Acquire::Retries=5 update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
     ca-certificates curl ntpstat chrony \
     && rm -rf /var/lib/apt/lists/*
