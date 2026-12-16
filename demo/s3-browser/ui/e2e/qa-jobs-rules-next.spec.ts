@@ -141,7 +141,8 @@ test('replication: Run Now copies, the row shows the stored count, and Delete Ru
   await page.getByRole('button', { name: `${rule} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Delete Rule…' }).click();
   await page.getByRole('alertdialog', { name: `Delete Rule ${rule}?` }).getByRole('button', { name: 'Delete Rule' }).click();
-  await expect(page.getByText(rule, { exact: true })).toBeHidden({ timeout: 15_000 });
+  // The delete dialog names the rule too while it closes: look at the list only.
+  await expect(page.locator('#settings-main').getByText(rule, { exact: true })).toBeHidden({ timeout: 15_000 });
   expect(await count(dst, 'a/')).toBe(3);
 });
 
