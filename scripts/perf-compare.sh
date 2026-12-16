@@ -7,7 +7,8 @@
 #
 # A and B are each one of: a path to a binary, a release tag (vX.Y.Z: the
 # release's linux binary is downloaded and checked against SHA256SUMS.txt), or
-# for B only `tree` (cargo build --release of this tree). Each side runs its
+# for B only `tree` (`cargo build --profile dist` of this tree, the shipped
+# profile). Each side runs its
 # own proxy (filesystem backend, open access) at the same time, idle when it is
 # not measured. Round r runs A then B, round r+1 runs B then A, and so on, so a
 # drift of the host hits both sides alike. Per workload the table shows the
@@ -70,9 +71,9 @@ resolve() {
   local spec="$1" name="$2"
   if [[ "$spec" == tree ]]; then
     [[ "$name" == B ]] || { echo "error: 'tree' is allowed for --b only" >&2; exit 2; }
-    echo "building the release binary of this tree..." >&2
-    (cd "$ROOT" && cargo build --locked --release --bin deltaglider_proxy) >&2
-    echo "${CARGO_TARGET_DIR:-$ROOT/target}/release/deltaglider_proxy"
+    echo "building the dist binary of this tree..." >&2
+    (cd "$ROOT" && cargo build --locked --profile dist --bin deltaglider_proxy) >&2
+    echo "${CARGO_TARGET_DIR:-$ROOT/target}/dist/deltaglider_proxy"
   elif [[ "$spec" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
     local repo="${GITHUB_REPOSITORY:-beshu-tech/deltaglider_proxy}" dir="$OUT/bin-$name"
     local asset="deltaglider_proxy-${spec}-x86_64-unknown-linux-gnu.tar.gz"

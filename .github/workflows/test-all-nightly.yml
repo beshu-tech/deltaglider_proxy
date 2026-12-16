@@ -197,7 +197,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: cargo audit
-        run: cargo audit
+        run: cargo audit --db /tmp/advisory-db
       - name: cargo deny check
         run: cargo deny check
       # The operator is its own workspace with its own Cargo.lock, so the
@@ -502,7 +502,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-  # ── Release-build performance (issue #195 P3): the last release (A) and this
+  # ── Shipped-profile performance (issue #195 P3): the last release (A) and this
   #    commit (B), one proxy each, interleaved rounds on the SAME runner
   #    (scripts/perf-compare.sh). Wall-clock only warns (job summary,
   #    `::warning::`, results.json artifact). The job fails on a broken run and
@@ -511,7 +511,7 @@ jobs:
   perf-compare:
     name: Performance, last release vs this commit
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     container:
       image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
       credentials:
@@ -526,8 +526,8 @@ jobs:
           cache-bin: "false"
       - name: Build demo UI (rust-embed)
         run: cd demo/s3-browser/ui && npm ci && npm run build
-      - name: cargo build --release
-        run: scripts/ci-memwatch.sh cargo build --locked --release --bin deltaglider_proxy
+      - name: cargo build --profile dist
+        run: scripts/ci-memwatch.sh cargo build --locked --profile dist --bin deltaglider_proxy
       - name: Find the last release
         id: last
         shell: bash
@@ -544,7 +544,7 @@ jobs:
         run: |
           # The workload is the one that docs/benchmark/perf-baseline.json records.
           scripts/perf-compare.sh --a "${{ steps.last.outputs.tag }}" \
-            --b "$GITHUB_WORKSPACE/target/release/deltaglider_proxy" \
+            --b "$GITHUB_WORKSPACE/target/dist/deltaglider_proxy" \
             --rounds 3 --objects 100 --delta-mib 8 --delta-variants 8 \
             --check --summary "$GITHUB_STEP_SUMMARY" --out perf-out
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

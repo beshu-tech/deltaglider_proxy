@@ -24,7 +24,7 @@ scripts/perf-compare.sh --a v2.1.0 --b tree --rounds 7 --out ~/.cache/claude-wor
 
 `--a` takes a release tag (the script downloads the Linux binary and checks it
 against `SHA256SUMS.txt`) or the path of a binary. `--b tree` builds this tree
-with `cargo build --release`. `v2.1.0` is the only `v2.1.x` tag. Use `--a v2.3.3`
+with `cargo build --profile dist`. `v2.1.0` is the only `v2.1.x` tag. Use `--a v2.3.3`
 to compare with the latest release.
 
 ### What can fail the job

@@ -2,7 +2,7 @@
 # Mutation testing of the code that changed (issue #195 P2). Nightly CI runs it;
 # it is not in the PR gate.
 #
-#   scripts/mutants-changed.sh --base <rev> [--shard K/N] [--budget SECS] [--out DIR]
+#   scripts/mutants-changed.sh --base <rev> [--shard K/N] [--budget SECS] [--out DIR] [--only FILE]
 #
 # For each Rust file under src/ that changed between <rev> and HEAD, it runs
 # `cargo mutants` on the changed lines only (`--in-diff`), with the lib tests of
@@ -26,13 +26,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BASE=""; SHARD="0/1"; BUDGET=0; OUT=""
+BASE=""; SHARD="0/1"; BUDGET=0; OUT=""; ONLY=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base) BASE="$2"; shift 2 ;;
     --shard) SHARD="$2"; shift 2 ;;
     --budget) BUDGET="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
+    --only) ONLY="$2"; shift 2 ;;
     -h | --help) sed -n 2,30p "$0"; exit 0 ;;
     *) echo "error: unknown option '$1'" >&2; exit 2 ;;
   esac
@@ -68,6 +69,7 @@ module_filter() {
 mapfile -t changed < <(git diff --name-only --diff-filter=AM "$BASE" HEAD -- 'src/*.rs' | sort)
 files=()
 for f in "${changed[@]}"; do
+  [[ -z "$ONLY" || "$f" == "$ONLY" ]] || continue
   skip_file "$f" || files+=("$f")
 done
 
