@@ -566,11 +566,15 @@ impl S3Backend {
 }
 
 impl StorageBackend for S3Backend {
-    /// A test backend has its own unique scope, so no two tests share the
-    /// process-wide object and deltaspace locks of one (bucket, key).
+    /// A test backend names its endpoint (each fake has its own port), so no
+    /// two tests share the process-wide locks of one (bucket, key); two
+    /// engines on one endpoint are one storage.
     #[cfg(test)]
     fn storage_identity(&self, bucket: &str) -> String {
-        format!("{}\0{bucket}", self.list_cache_scope)
+        // The scope is `<endpoint>/<node>#<n>` (`tests::test_support::test_scope`).
+        let scope = &self.list_cache_scope;
+        let endpoint = scope.rsplit_once('/').map_or(scope.as_str(), |(e, _)| e);
+        format!("{endpoint}\0{bucket}")
     }
 
     // === Bucket operations ===
