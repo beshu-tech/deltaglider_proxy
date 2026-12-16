@@ -392,12 +392,10 @@ impl Config {
     /// depend on another bucket's block to read its own objects (review A:
     /// two buckets that shared a key id could drop it one after the other,
     /// each step looking safe because the other still held it).
-    pub(crate) fn key_ids_readable_by(&self, bucket: &str) -> std::collections::HashSet<String> {
-        let mut ids = std::collections::HashSet::new();
+    pub(crate) fn key_ids_readable_by(&self, bucket: &str) -> Vec<(String, String)> {
+        let mut held = Vec::new();
         if let Some(enc) = self.buckets.get(bucket).and_then(|p| p.encryption.as_ref()) {
-            let own = resolve_site_keys(KeyScope::Bucket(bucket), enc);
-            ids.extend(own.primary_id().map(str::to_string));
-            ids.extend(own.legacy_id().map(str::to_string));
+            held.extend(resolve_site_keys(KeyScope::Bucket(bucket), enc).held());
         }
         let backend = self
             .bucket_storage(bucket)
@@ -405,12 +403,10 @@ impl Config {
             .or_else(|| self.effective_backend_for_bucket(bucket).map(|(b, _)| b));
         if let Some(backend) = backend {
             if let Some(enc) = self.encryption_at(&EncryptionSite::Backend(backend.clone())) {
-                let keys = resolve_site_keys(KeyScope::Backend(&backend), enc);
-                ids.extend(keys.primary_id().map(str::to_string));
-                ids.extend(keys.legacy_id().map(str::to_string));
+                held.extend(resolve_site_keys(KeyScope::Backend(&backend), enc).held());
             }
         }
-        ids
+        held.into_iter().map(|(id, print, _)| (id, print)).collect()
     }
 
     /// The apply gate of every key a bucket override held in `old`
@@ -454,36 +450,30 @@ impl Config {
             let keys = resolve_site_keys(KeyScope::Bucket(name), enc);
             let readable = self.key_ids_readable_by(name);
             let backend = old.bucket_storage(name).map(|(b, _)| b).unwrap_or_default();
-            if let Some(id) = keys.primary_id().filter(|id| !readable.contains(*id)) {
-                errors.push(format!(
-                    "bucket '{name}': this change removes key id '{id}', which the bucket \
-                     writes with, from the keys the bucket can read. Objects written under \
-                     it would become unreadable. Keep it as the bucket's `legacy_key` / \
-                     `legacy_key_id` (set `mode: none` or a new key first, and leave \
-                     `legacy_key` out: the old key moves there), run the re-encrypt job for \
-                     the bucket, and remove the legacy key later"
-                ));
-            }
-            if let Some(id) = keys
-                .legacy_id()
-                .filter(|id| !readable.contains(*id) && !confirmed.iter().any(|c| c == id))
-            {
-                errors.push(format!(
-                    "bucket '{name}': this change removes the legacy (decrypt-only) key id \
-                     '{id}' from the keys the bucket can read. Objects that still carry it \
-                     would become unreadable. Check GET \
-                     /_/api/admin/backends/{backend}/legacy-key-usage?bucket={name} (it scans \
-                     every bucket on the backend); when it answers safe_to_clear, send the \
-                     change again with the header `X-DGP-Confirm-Key-Removal: {id}` \
-                     (`config apply --confirm-key-removal {id}`)"
-                ));
+            let usage = format!("/_/api/admin/backends/{backend}/legacy-key-usage?bucket={name}");
+            for lost in lost_keys(&keys, &readable) {
+                // A bucket's active key is never confirmable: it moves to `legacy_key` first.
+                if lost.primary && !lost.key_changed {
+                    errors.push(format!(
+                        "bucket '{name}': this change removes key id '{}', which the bucket \
+                         writes with, from the keys the bucket can read. Objects written under \
+                         it would become unreadable. Keep it as the bucket's `legacy_key` / \
+                         `legacy_key_id` (set `mode: none` or a new key first, and leave \
+                         `legacy_key` out: the old key moves there), run the re-encrypt job for \
+                         the bucket, and remove the legacy key later",
+                        lost.id
+                    ));
+                } else if let Some(e) = lost_key_error(&format!("bucket '{name}'"), &lost, &usage, confirmed) {
+                    errors.push(e);
+                }
             }
         }
         errors
     }
 
-    /// The apply gate of a backend's LEGACY (decrypt-only) key, like the
-    /// bucket one: it leaves only when the request confirms its id
+    /// The apply gate of a backend's keys, like the bucket one: each id the
+    /// backend held (primary and legacy) that the new config neither keeps as
+    /// its primary nor as its legacy key leaves only when the request confirms its id
     /// (`X-DGP-Confirm-Key-Removal`, `config apply --confirm-key-removal`),
     /// after the operator checked `GET /backends/<backend>/legacy-key-usage`.
     /// A backend that leaves the config takes its keys with it and is not
@@ -497,21 +487,17 @@ impl Config {
             };
             let before = resolve_site_keys(KeyScope::Backend(&backend.name), &backend.encryption);
             let after = resolve_site_keys(KeyScope::Backend(&backend.name), site);
-            let Some(id) = before.legacy_id().filter(|id| {
-                after.primary_id() != Some(*id)
-                    && after.legacy_id() != Some(*id)
-                    && !confirmed.iter().any(|c| c == id)
-            }) else {
-                continue;
-            };
-            errors.push(format!(
-                "backend '{}': this change removes the legacy (decrypt-only) key id '{id}'. \
-                 Objects that still carry it would become unreadable. Check GET \
-                 /_/api/admin/backends/{}/legacy-key-usage; when it answers safe_to_clear, \
-                 send the change again with the header `X-DGP-Confirm-Key-Removal: {id}` \
-                 (`config apply --confirm-key-removal {id}`)",
-                backend.name, backend.name
-            ));
+            let readable: Vec<(String, String)> =
+                after.held().into_iter().map(|(id, print, _)| (id, print)).collect();
+            let usage = format!("/_/api/admin/backends/{}/legacy-key-usage", backend.name);
+            for lost in lost_keys(&before, &readable) {
+                errors.extend(lost_key_error(
+                    &format!("backend '{}'", backend.name),
+                    &lost,
+                    &usage,
+                    confirmed,
+                ));
+            }
         }
         errors
     }
@@ -561,6 +547,62 @@ impl Config {
         }
         notes
     }
+}
+
+/// A key id of the old config that the new one does not keep readable.
+struct LostKey {
+    id: String,
+    primary: bool,
+    /// The id stays, but it names another key: old objects would decrypt wrongly.
+    key_changed: bool,
+}
+
+/// THE judge of both key gates: every id that `before` holds (primary and
+/// legacy) must be held again in `readable` (id, fingerprint) with the same key.
+fn lost_keys(before: &SiteKeys, readable: &[(String, String)]) -> Vec<LostKey> {
+    before
+        .held()
+        .into_iter()
+        .filter(|(id, print, _)| !readable.iter().any(|(i, p)| i == id && p == print))
+        .map(|(id, _, primary)| LostKey {
+            key_changed: readable.iter().any(|(i, _)| *i == id),
+            id,
+            primary,
+        })
+        .collect()
+}
+
+/// The refusal for one lost id, or `None` when the request confirmed it.
+/// A key that changed under its id is never confirmable.
+fn lost_key_error(owner: &str, lost: &LostKey, usage: &str, confirmed: &[String]) -> Option<String> {
+    let id = &lost.id;
+    if lost.key_changed {
+        return Some(format!(
+            "{owner}: key id '{id}' now names a different key. Objects written under the old \
+             key would be decrypted with the new one and fail. Give the new key its own id"
+        ));
+    }
+    if confirmed.iter().any(|c| c == id) {
+        return None;
+    }
+    let confirm = format!(
+        "send the change again with the header `X-DGP-Confirm-Key-Removal: {id}` \
+         (`config apply --confirm-key-removal {id}`)"
+    );
+    Some(if lost.primary {
+        format!(
+            "{owner}: this change removes key id '{id}', which it writes with. Objects written \
+             under it would become unreadable. To keep it for reading, leave `legacy_key` out: \
+             the old key then moves there. To remove it on purpose, run the re-encrypt job first \
+             ({usage} counts what still carries the legacy id), then {confirm}"
+        )
+    } else {
+        format!(
+            "{owner}: this change removes the legacy (decrypt-only) key id '{id}'. Objects that \
+             still carry it would become unreadable. Check GET {usage} (it scans every bucket on \
+             the backend); when it answers safe_to_clear, {confirm}"
+        )
+    })
 }
 
 /// Does a proxy-AES config name its primary key id?

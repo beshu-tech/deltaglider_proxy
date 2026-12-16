@@ -57,6 +57,21 @@ impl SiteKeys {
             _ => None,
         }
     }
+
+    /// Every slot that resolves: (id, fingerprint of its key, is the primary).
+    pub(crate) fn held(&self) -> Vec<(String, String, bool)> {
+        [(&self.primary, true), (&self.legacy, false)]
+            .into_iter()
+            .filter_map(|(slot, primary)| match slot {
+                Some(Ok(k)) => Some((
+                    k.key_id.clone(),
+                    crate::storage::encrypting::fingerprint_label(&k.key),
+                    primary,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// THE resolver. See the module doc.

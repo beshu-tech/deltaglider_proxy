@@ -691,3 +691,150 @@ fn a_backend_legacy_key_leaves_only_with_the_confirmation_of_its_id() {
     gone.backends.clear();
     assert!(gone.dropped_backend_keys(&old, &[]).is_empty());
 }
+
+const KC: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+
+/// A backend with one primary key and no legacy key.
+fn backend_with_primary() -> Config {
+    Config::from_yaml_str(&format!(
+        r#"
+storage:
+  backends:
+    - name: local-disk
+      type: filesystem
+      path: /tmp/dgp-backend-legacy
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "{KA}"
+        key_id: local-2026
+"#
+    ))
+    .unwrap()
+}
+
+/// `old` with the backend's encryption replaced by `enc` (a YAML flow map).
+fn backend_changed(old: &Config, enc: &str) -> Config {
+    let mut new = old.clone();
+    new.backends[0].encryption = serde_yaml::from_str(enc).unwrap();
+    new
+}
+
+#[test]
+fn a_backend_key_that_leaves_needs_the_confirmation_of_its_id() {
+    let old = backend_with_legacy();
+    // A rotation that sets `legacy_key` to null drops the old primary and the old legacy key.
+    let rotated = backend_changed(
+        &old,
+        &format!("{{ mode: aes256-gcm-proxy, key: \"{KC}\", key_id: local-2027, legacy_key: null }}"),
+    );
+    let errs = rotated.dropped_backend_keys(&old, &[]);
+    for id in ["local-2026", "local-2025"] {
+        assert!(
+            errs.iter()
+                .any(|e| e.contains(&format!("X-DGP-Confirm-Key-Removal: {id}"))),
+            "{id}: {errs:?}"
+        );
+    }
+    // The text for the primary says how to keep it.
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("local-2026") && e.contains("leave `legacy_key` out")),
+        "{errs:?}"
+    );
+    // Mode none with no legacy key drops both too.
+    let off = backend_changed(&old, "{ mode: none }");
+    assert_eq!(off.dropped_backend_keys(&old, &[]).len(), 2);
+    // Each id needs its own confirmation.
+    assert_eq!(
+        rotated
+            .dropped_backend_keys(&old, &["local-2026".to_string()])
+            .len(),
+        1
+    );
+    assert!(rotated
+        .dropped_backend_keys(&old, &["local-2026".to_string(), "local-2025".to_string()])
+        .is_empty());
+}
+
+#[test]
+fn a_default_backend_rotation_passes_and_a_replaced_legacy_key_does_not() {
+    let old = backend_with_primary();
+    // The old primary moves to `legacy_key`: nothing leaves.
+    let rotated = backend_changed(
+        &old,
+        &format!(
+            "{{ mode: aes256-gcm-proxy, key: \"{KC}\", key_id: local-2027, legacy_key: \"{KA}\", legacy_key_id: local-2026 }}"
+        ),
+    );
+    assert!(rotated.dropped_backend_keys(&old, &[]).is_empty());
+    // A rotation whose new legacy key is another one drops the old primary.
+    let replaced = backend_changed(
+        &old,
+        &format!(
+            "{{ mode: aes256-gcm-proxy, key: \"{KC}\", key_id: local-2027, legacy_key: \"{KB}\", legacy_key_id: local-2025 }}"
+        ),
+    );
+    let errs = replaced.dropped_backend_keys(&old, &[]);
+    assert!(errs.iter().any(|e| e.contains("local-2026")), "{errs:?}");
+    // The legacy slot of the old config is overwritten: its id leaves.
+    let held = backend_with_legacy();
+    let overwritten = backend_changed(
+        &held,
+        &format!(
+            "{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: local-2026, legacy_key: \"{KC}\", legacy_key_id: local-2024 }}"
+        ),
+    );
+    let errs = overwritten.dropped_backend_keys(&held, &[]);
+    assert!(
+        errs.iter().any(|e| e.contains("X-DGP-Confirm-Key-Removal: local-2025")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn another_key_under_the_same_id_is_never_confirmable() {
+    let old = backend_with_primary();
+    let swapped = backend_changed(
+        &old,
+        &format!("{{ mode: aes256-gcm-proxy, key: \"{KC}\", key_id: local-2026 }}"),
+    );
+    let errs = swapped.dropped_backend_keys(&old, &["local-2026".to_string()]);
+    assert!(
+        errs.iter().any(|e| e.contains("now names a different key")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn a_bucket_key_swapped_under_its_id_or_left_with_no_legacy_key_is_refused() {
+    let old = with_override(&format!(
+        "{{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: db-archive-2026, legacy_key: \"{KC}\", legacy_key_id: db-archive-2025 }}"
+    ));
+    // The primary moves nowhere and the legacy key is null: both ids leave.
+    let rotated = with_override(&format!(
+        "{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: db-archive-2027, legacy_key: null }}"
+    ));
+    let errs = rotated.dropped_bucket_keys(&old, &[], &[]);
+    assert!(
+        errs.iter().any(|e| e.contains("key id 'db-archive-2026'")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("X-DGP-Confirm-Key-Removal: db-archive-2025")),
+        "{errs:?}"
+    );
+    // Another key under the same id: refused whatever the confirmation says.
+    let swapped = with_override(&format!(
+        "{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: db-archive-2026, legacy_key: \"{KC}\", legacy_key_id: db-archive-2025 }}"
+    ));
+    let errs = swapped.dropped_bucket_keys(
+        &old,
+        &["db-archive-2026".to_string(), "db-archive-2025".to_string()],
+        &[],
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("now names a different key")),
+        "{errs:?}"
+    );
+}
