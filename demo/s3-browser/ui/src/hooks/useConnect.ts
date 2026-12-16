@@ -65,13 +65,13 @@ export function useConnect({ onConnect, usersUrl }: { onConnect: (outcome: Conne
   // flag is stored: the key is never written to sessionStorage.
   const [keyFound, setKeyFound] = useState<boolean>(() => readStorage('dg-recovered-key', 'session') === '1');
 
-  const finish = useCallback(
-    (outcome: ConnectOutcome) => {
-      clearSignedOutFlag();
-      onConnect(outcome);
-    },
-    [onConnect],
-  );
+  // The latest `onConnect`: a caller may pass a new function on each render, and that must not restart the detection.
+  const onConnectRef = useRef(onConnect);
+  onConnectRef.current = onConnect;
+  const finish = useCallback((outcome: ConnectOutcome) => {
+    clearSignedOutFlag();
+    onConnectRef.current(outcome);
+  }, []);
 
   const runOpenModeConnect = useCallback(async (): Promise<{ ok: true } | { ok: false; error: string }> => {
     const endpoint = detectDefaultEndpoint().replace(/\/+$/, '');

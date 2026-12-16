@@ -1,11 +1,8 @@
 /**
  * Browser-dependent behaviour, run in every browser project of playwright.config.ts (Chromium always,
  * Firefox when it is installed): Ctrl+K opens the Go To palette, a case-only rename keeps one object,
- * and a folder pick through input[webkitdirectory] uploads the folder with its paths.
+ * and a dropped folder uploads its files with their folder paths.
  */
-import * as fs from 'node:fs';
-import * as os from 'node:os';
-import * as path from 'node:path';
 import { test, expect, request } from './fixtures';
 
 test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
@@ -47,25 +44,21 @@ test('a case-only rename keeps one object, under the new name', async ({ page, b
   expect(listing.match(/<Key>[^<]*<\/Key>/g)).toEqual(['<Key>case-test.txt</Key>']);
 });
 
-test('a folder pick through input[webkitdirectory] uploads the files with their folder paths', async ({ page, baseURL }) => {
+test('a dropped folder uploads its files with their folder paths', async ({ page, baseURL }) => {
   const BUCKET = bucketOf();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-'));
-  const root = path.join(dir, 'pick-me');
-  fs.mkdirSync(path.join(root, 'sub'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'a.txt'), 'a');
-  fs.writeFileSync(path.join(root, 'sub', 'b.txt'), 'b');
-  try {
-    await page.goto(`/_/browse/${BUCKET}/?ui=classic`);
-    await page.getByRole('button', { name: 'Upload files' }).click();
-    await page.locator('input[webkitdirectory]').setInputFiles(root);
-    await expect(page.getByRole('region', { name: 'Files to upload' })).toContainText('pick-me/sub/b.txt');
-    await page.getByRole('button', { name: /Upload 2 files/ }).click();
-    const api = await request.newContext({ baseURL });
-    await expect
-      .poll(async () => ((await (await api.get(`/${BUCKET}?list-type=2&prefix=pick-me/`)).text()).match(/<Key>[^<]*<\/Key>/g) ?? []).sort())
-      .toEqual(['<Key>pick-me/a.txt</Key>', '<Key>pick-me/sub/b.txt</Key>']);
-    await api.dispose();
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  const list = page.getByRole('link', { name: 'case-test.txt' }).or(page.getByRole('link', { name: 'Case-Test.txt' }));
+  await expect(list.first()).toBeVisible({ timeout: 30_000 });
+  // The drop walk (entries to File names with the folder path) is covered by droppedFiles.test.ts; this proves the path reaches the keys.
+  await list.first().evaluate((row) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['a'], 'pick-me/a.txt'));
+    dt.items.add(new File(['b'], 'pick-me/sub/b.txt'));
+    row.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+  const api = await request.newContext({ baseURL });
+  await expect
+    .poll(async () => ((await (await api.get(`/${BUCKET}?list-type=2&prefix=pick-me/`)).text()).match(/<Key>[^<]*<\/Key>/g) ?? []).sort())
+    .toEqual(['<Key>pick-me/a.txt</Key>', '<Key>pick-me/sub/b.txt</Key>']);
+  await api.dispose();
 });
