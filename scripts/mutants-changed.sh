@@ -103,7 +103,8 @@ for f in "${files[@]}"; do
   fi
   ran=$((ran + 1))
   res="$OUT/$slug/mutants.out"
-  [[ -d "$res" ]] || res="$(find "$OUT/$slug" -maxdepth 2 -name outcomes.json -printf '%h\n' 2>/dev/null | head -1)"
+  # A file without a mutant in its diff has no output folder: find then fails.
+  [[ -d "$res" ]] || res="$(find "$OUT/$slug" -maxdepth 2 -name outcomes.json -printf '%h\n' 2>/dev/null | head -1 || true)"
   n=0; caught=0; missed=0; timedout=0; unviable=0
   if [[ -n "$res" && -f "$res/outcomes.json" ]]; then
     n="$(jq '[.outcomes[] | select(.scenario != "Baseline")] | length' "$res/outcomes.json")"
