@@ -145,12 +145,13 @@ pub async fn as_payer<F: std::future::Future>(payer: Option<Payer>, fut: F) -> F
     }
 }
 
-/// What a spawned task needs to read like its parent: the payer and the
-/// backend scope ([`scoped`]).
+/// What a spawned task needs to read like its parent: the payer, the
+/// backend scope ([`scoped`]) and the clock of its request.
 #[derive(Debug, Clone, Default)]
 pub struct SpoolContext {
     payer: Option<Payer>,
     backend: Option<Arc<str>>,
+    deadline: Option<crate::request_deadline::DeadlineHandle>,
 }
 
 /// The context of the caller, for a task that it spawns.
@@ -158,12 +159,17 @@ pub fn capture_context() -> SpoolContext {
     SpoolContext {
         payer: current_payer(),
         backend: current_scope(),
+        deadline: crate::request_deadline::capture(),
     }
 }
 
 /// Run `fut` in a captured context.
 pub async fn in_context<F: std::future::Future>(ctx: SpoolContext, fut: F) -> F::Output {
-    scoped_in(ctx.backend, as_payer(ctx.payer, fut)).await
+    crate::request_deadline::within(
+        ctx.deadline,
+        scoped_in(ctx.backend, as_payer(ctx.payer, fut)),
+    )
+    .await
 }
 
 /// The error of a read that no scope covers (release builds; debug builds

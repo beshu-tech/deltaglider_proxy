@@ -1294,6 +1294,10 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
         // protection): the request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
+        let stall = crate::config::test_seams::test_seams().store_stall_ms;
+        if stall > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(stall)).await;
+        }
         // ONE timed, combined reservation for both spools (ref + delta) — two raw
         // sequential acquire()s self-deadlock when 2×size > budget, the exact
         // class the GET path uses acquire_pair to prevent (mega-review finding).

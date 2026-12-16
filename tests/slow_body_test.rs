@@ -254,3 +254,32 @@ async fn a_slow_upload_part_is_cut_by_the_rate_of_its_size() {
     assert!(answer.contains("RequestTimeout"), "{answer}");
     assert!(took < Duration::from_secs(5), "{took:?}");
 }
+
+/// The store of a PutObject runs in a spawned task. Its streamed encode
+/// phase has its own bound, so it outlasts the 2 s total and the answer is
+/// 200. Before the spawned task took the clock of its request, the pause was
+/// lost and the request ended `504`.
+#[tokio::test]
+async fn a_store_phase_longer_than_the_total_answers_200() {
+    let server = TestServer::builder()
+        .open_access()
+        .env("DGP_REQUEST_TIMEOUT_SECS", "2")
+        .env("DGP_SPOOL_THRESHOLD_BYTES", "65536")
+        .env("DGP_TEST_STORE_STALL_MS", "3500")
+        .build()
+        .await;
+    let url = format!("{}/{}/builds/app.zip", server.endpoint(), server.bucket());
+    let started = Instant::now();
+    let response = reqwest::Client::new()
+        .put(url)
+        .body(vec![9u8; 100 * KIB])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200, "{:?}", response.text().await);
+    assert!(
+        started.elapsed() > Duration::from_secs(3),
+        "the store ran past the total: {:?}",
+        started.elapsed()
+    );
+}

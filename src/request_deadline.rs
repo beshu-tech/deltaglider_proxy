@@ -105,6 +105,17 @@ struct Handle {
 }
 
 impl Handle {
+    fn new(budget: std::time::Duration) -> Self {
+        Self {
+            clock: Mutex::new(DeadlineClock::new(
+                0,
+                u64::try_from(budget.as_millis()).unwrap_or(u64::MAX / 2),
+            )),
+            base: Instant::now(),
+            changed: tokio::sync::Notify::new(),
+        }
+    }
+
     fn now_ms(&self) -> u64 {
         u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX / 2)
     }
@@ -141,6 +152,31 @@ impl Drop for Pause {
     }
 }
 
+/// The clock of a request, for a task that the request spawns: its
+/// [`pause`] stops the clock of that request. A handle of a finished request
+/// does nothing.
+#[derive(Clone)]
+pub struct DeadlineHandle(Arc<Handle>);
+
+impl std::fmt::Debug for DeadlineHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeadlineHandle")
+    }
+}
+
+/// The clock of the current request (`None` outside a request).
+pub fn capture() -> Option<DeadlineHandle> {
+    CURRENT.try_with(|h| DeadlineHandle(h.clone())).ok()
+}
+
+/// Run `fut` on the clock of a captured request, so its pauses count there.
+pub async fn within<F: std::future::Future>(handle: Option<DeadlineHandle>, fut: F) -> F::Output {
+    match handle {
+        Some(h) => CURRENT.scope(h.0, fut).await,
+        None => fut.await,
+    }
+}
+
 /// The budget of the total clock.
 #[derive(Debug, Clone, Copy)]
 pub struct RequestBudget(pub std::time::Duration);
@@ -152,14 +188,7 @@ pub async fn request_deadline(
     request: Request,
     next: Next,
 ) -> Response {
-    let handle = Arc::new(Handle {
-        clock: Mutex::new(DeadlineClock::new(
-            0,
-            u64::try_from(budget.0.as_millis()).unwrap_or(u64::MAX / 2),
-        )),
-        base: Instant::now(),
-        changed: tokio::sync::Notify::new(),
-    });
+    let handle = Arc::new(Handle::new(budget.0));
     let work = CURRENT.scope(handle.clone(), next.run(request));
     tokio::pin!(work);
     loop {
@@ -194,6 +223,38 @@ pub async fn request_deadline(
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[tokio::test]
+    async fn a_spawned_task_pauses_the_clock_of_its_request() {
+        let handle = Arc::new(Handle::new(std::time::Duration::from_secs(60)));
+        let captured = CURRENT.scope(handle.clone(), async { capture() }).await;
+        assert!(captured.is_some());
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+        let (end_tx, end_rx) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(within(captured, async move {
+            let _pause = pause();
+            held_tx.send(()).unwrap();
+            let _ = end_rx.await;
+        }));
+        held_rx.await.unwrap();
+        let verdict = |h: &Handle| h.clock.lock().unwrap().check(h.now_ms());
+        assert_eq!(verdict(&handle), Verdict::Paused);
+        end_tx.send(()).unwrap();
+        task.await.unwrap();
+        assert!(
+            matches!(verdict(&handle), Verdict::Wait(_)),
+            "the pause ends with the task"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_task_outside_every_request_pauses_nothing() {
+        assert!(capture().is_none());
+        within(None, async {
+            drop(pause());
+        })
+        .await;
+    }
 
     #[test]
     fn the_budget_runs_out_without_a_pause() {

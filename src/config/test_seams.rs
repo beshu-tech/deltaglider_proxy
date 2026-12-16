@@ -17,6 +17,9 @@ pub struct TestSeams {
     /// `DGP_TEST_COMPLETE_STALL_MS`: sleep before a CompleteMultipartUpload
     /// stores, so a test can race the store window.
     pub complete_stall_ms: u64,
+    /// `DGP_TEST_STORE_STALL_MS`: sleep inside the paused encode phase of a
+    /// streamed store, so a test can make that phase outlast the total clock.
+    pub store_stall_ms: u64,
     /// `DGP_TEST_COMPLETE_KEEPALIVE_AFTER_MS`: the time after which a
     /// CompleteMultipartUpload answers 200 and keeps the connection alive
     /// with whitespace (production: 5 s), so a test sees it with a short
@@ -201,6 +204,7 @@ impl TestSeams {
         };
         Self {
             complete_stall_ms: lookup_parse(env, "DGP_TEST_COMPLETE_STALL_MS").unwrap_or(0),
+            store_stall_ms: lookup_parse(env, "DGP_TEST_STORE_STALL_MS").unwrap_or(0),
             complete_keepalive_after_ms: lookup_parse(env, "DGP_TEST_COMPLETE_KEEPALIVE_AFTER_MS"),
             fail_part_once: lookup_parse::<i32>(env, "DGP_TEST_FAIL_PART_ONCE").filter(|n| *n >= 0),
             part_delay_ms: delay("DGP_TEST_PART_BARRIER", "DGP_TEST_PART_DELAY_MS"),
@@ -269,6 +273,7 @@ impl TestSeams {
 /// and the parser in step.
 pub const SEAM_ENV_VARS: &[&str] = &[
     "DGP_TEST_COMPLETE_STALL_MS",
+    "DGP_TEST_STORE_STALL_MS",
     "DGP_TEST_COMPLETE_KEEPALIVE_AFTER_MS",
     "DGP_TEST_FAIL_PART_ONCE",
     "DGP_TEST_PART_BARRIER",
@@ -372,6 +377,7 @@ mod tests {
     fn every_seam_is_read() {
         let t = from(&[
             ("DGP_TEST_COMPLETE_STALL_MS", "1500"),
+            ("DGP_TEST_STORE_STALL_MS", "900"),
             ("DGP_TEST_COMPLETE_KEEPALIVE_AFTER_MS", "250"),
             ("DGP_TEST_FAIL_PART_ONCE", "2"),
             ("DGP_TEST_PART_BARRIER", "1"),
@@ -433,6 +439,7 @@ mod tests {
         assert_eq!(t.conversion_window_secs, Some(30));
         assert_eq!(t.unfinished_idle_secs, Some(2));
         assert_eq!(t.complete_stall_ms, 1500);
+        assert_eq!(t.store_stall_ms, 900);
         assert_eq!(t.complete_keepalive_after_ms, Some(250));
         assert_eq!(t.fail_part_once, Some(2));
         assert_eq!(t.part_delay_ms, Some(150), "the default delay");

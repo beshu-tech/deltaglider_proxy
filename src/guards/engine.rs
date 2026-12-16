@@ -599,3 +599,96 @@ fn the_engine_write_guard_sees_an_unadmitted_write() {
         ["y.rs:1 lock_admitted"]
     );
 }
+
+/// A task that a request spawns takes the request's clock with it
+/// (`spool::capture_context`), or its function says why it has no use for
+/// it: a pause inside a spawned task stops nothing without the handle.
+#[test]
+fn spawned_request_tasks_carry_the_request_clock() {
+    // `(file, fn, reason)`: spawns that start no phase of a request.
+    const JOB: &str = "an admin job or a background update that runs after the request ends";
+    const UPKEEP: &str = "cleanup or upkeep that outlives its request by design";
+    const THREADS: &str = "an OS thread of a blocking pump, not a task of the request";
+    const NO_CLOCK: &[(&str, &str, &str)] = &[
+        ("src/api/admin/bucket_scan.rs", "request_quota_scan", JOB),
+        ("src/api/admin/config/write.rs", "reconcile_job_rules", JOB),
+        ("src/api/admin/lifecycle.rs", "run_now", JOB),
+        ("src/api/admin/mod.rs", "trigger_config_sync", JOB),
+        ("src/api/admin/replication.rs", "run_now", JOB),
+        ("src/deltaglider/codec.rs", "*", THREADS),
+        ("src/storage/filesystem/write.rs", "fsync_paths", THREADS),
+        (
+            "src/deltaglider/engine/locking.rs",
+            "push_key",
+            "the lock heartbeat",
+        ),
+        ("src/deltaglider/engine/locking.rs", "drop", UPKEEP),
+        ("src/deltaglider/range_spool.rs", "drop_when_free", UPKEEP),
+        ("src/deltaglider/range_spool.rs", "schedule_expiry", UPKEEP),
+        (
+            "src/deltaglider/stall_guard.rs",
+            "new",
+            "the stall watchdog of a body",
+        ),
+        (
+            "src/storage/encrypting/encrypts_record.rs",
+            "note_at",
+            UPKEEP,
+        ),
+        (
+            "src/storage/encrypting/encrypts_record.rs",
+            "forget",
+            UPKEEP,
+        ),
+        ("src/storage/encrypting/token_heal.rs", "queue", UPKEEP),
+        (
+            "src/storage/facts_cleanup.rs",
+            "start_with_capacity",
+            UPKEEP,
+        ),
+        ("src/storage/mpu_guard.rs", "drop", UPKEEP),
+        ("src/storage/routing.rs", "refresh_in_background", UPKEEP),
+        ("src/storage/s3/heal.rs", "queue", UPKEEP),
+    ];
+    let in_scope = |rel: &str| {
+        rel == "src/transfer.rs"
+            || [
+                "src/deltaglider/",
+                "src/storage/",
+                "src/api/",
+                "src/s3_adapter_s3s/",
+            ]
+            .iter()
+            .any(|p| rel.starts_with(p))
+    };
+    let spawn =
+        |name: &str| name == "spawn" || name.ends_with("::spawn") || name.ends_with(".spawn");
+    let mut offenders = Vec::new();
+    let mut seen = 0;
+    for src in crate::source_scan::ast::src()
+        .iter()
+        .filter(|s| in_scope(&s.rel))
+    {
+        for c in src.prod.calls.iter().filter(|c| spawn(&c.name)) {
+            seen += 1;
+            let func = src.fn_name(c.func);
+            let carries = src
+                .prod
+                .calls
+                .iter()
+                .any(|d| d.func == c.func && d.name.ends_with("capture_context"));
+            let listed = NO_CLOCK
+                .iter()
+                .any(|(f, n, _)| *f == src.rel && (*n == func || *n == "*"));
+            if !carries && !listed {
+                offenders.push(format!("{}:{} {} in {func}", src.rel, c.line, c.name));
+            }
+        }
+    }
+    assert!(seen >= 1, "the guard sees no spawn: it is blind");
+    assert!(
+        offenders.is_empty(),
+        "spawns that lose the request clock:\n{}",
+        offenders.join("\n")
+    );
+}
