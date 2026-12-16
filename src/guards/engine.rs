@@ -734,8 +734,8 @@ fn commit_points_without_begin_commit(
 
 #[test]
 fn every_commit_point_of_the_store_begins_its_commit() {
-    // The restamp (a heal job) writes the bytes that the reference holds, for no object.
-    const EXEMPT: [&str; 1] = ["restamp_reference"];
+    // The heal job awaits its write to the end: no client waits, no store is cut.
+    const EXEMPT: [&str; 1] = ["heal_reference_metadata"];
     let src = crate::source_scan::ast::src()
         .iter()
         .find(|s| s.rel == "src/deltaglider/engine/store.rs")
@@ -748,11 +748,88 @@ fn every_commit_point_of_the_store_begins_its_commit() {
          async fn late(l: &L, s: &S) { s.put_delta(1).await; l.begin_commit(); } \
          async fn closure(l: &L, s: &S) { let f = || l.begin_commit(); s.put_reference(1).await; } \
          async fn absent(s: &S) { s.put_passthrough_parts(1).await; } \
+         async fn branch(l: &L, s: &S, f: &str) { if f.is_empty() { l.begin_commit(); } s.put_delta(1).await; } \
+         async fn unawaited(l: &L, s: &S) { let _g = async { l.begin_commit(); }; s.put_delta(1).await; } \
+         async fn arm(l: &L, s: &S, o: Option<u8>) { match o { Some(_) => l.begin_commit(), None => {} } s.put_delta(1).await; } \
+         async fn short_circuit(l: &L, s: &S, f: bool) { let _ = f && l.begin_commit(); s.put_delta(1).await; } \
+         async fn inside(l: &L, s: &S, f: bool) { l.begin_commit(); if f { s.put_delta(1).await; } } \
+         async fn together(l: &L, s: &S, f: bool) { if f { l.begin_commit(); s.put_delta(1).await; } } \
          async fn reads(s: &S) { s.get(1).await; }",
     );
     let caught = commit_points_without_begin_commit(&fixture, &[]);
-    assert_eq!(caught.len(), 3, "{caught:#?}");
+    assert_eq!(caught.len(), 7, "{caught:#?}");
+    for bad in ["branch", "unawaited", "arm", "short_circuit"] {
+        assert!(
+            caught
+                .iter()
+                .any(|c| c.contains(&format!(": {bad} acts")) || c.contains(&format!("::{bad} "))),
+            "{bad}: {caught:#?}"
+        );
+    }
+    for good in ["inside", "together"] {
+        assert!(
+            !caught.iter().any(|c| c.contains(&format!(": {good} acts"))),
+            "{good}: {caught:#?}"
+        );
+    }
     assert!(caught.iter().any(|c| c.contains("late")), "{caught:#?}");
     assert!(caught.iter().any(|c| c.contains("closure")), "{caught:#?}");
     assert!(caught.iter().any(|c| c.contains("absent")), "{caught:#?}");
+}
+
+/// A commit count of a client request keeps a share of the request's slots:
+/// the one place that builds one outside `request_counted` also calls `holding`.
+#[test]
+fn a_client_commit_count_holds_the_slots_of_its_request() {
+    let mut seen = 0;
+    let mut offenders = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        for c in src.prod.calls.iter().filter(|c| c.named("of_body_write")) {
+            seen += 1;
+            let holds = src
+                .prod
+                .calls
+                .iter()
+                .any(|h| h.func == c.func && h.named("holding"));
+            if !holds {
+                offenders.push(format!("{}:{}", src.rel, c.line));
+            }
+        }
+    }
+    assert!(
+        seen >= 1,
+        "the scan saw no client commit count: it is blind"
+    );
+    assert!(
+        offenders.is_empty(),
+        "no `.holding(extensions)`: {offenders:?}"
+    );
+}
+
+/// A shutdown waits for every commit task whose client left: the two helpers
+/// that spawn one do it through the commit tracker, never `tokio::spawn`.
+#[test]
+fn commit_tasks_are_spawned_through_the_commit_tracker() {
+    let src = crate::source_scan::ast::src()
+        .iter()
+        .find(|s| s.rel == "src/transfer.rs")
+        .expect("transfer.rs is scanned");
+    for helper in ["detached_commit", "cancellable_until_commit"] {
+        let calls: Vec<_> = src
+            .prod
+            .calls
+            .iter()
+            .filter(|c| src.fn_name(c.func) == helper)
+            .collect();
+        assert!(
+            calls.iter().any(|c| c.named("commit_tracker")),
+            "{helper} does not use the commit tracker"
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|c| !c.method && c.segs.len() > 1 && c.name == "tokio::spawn"),
+            "{helper} spawns a task the shutdown cannot wait for"
+        );
+    }
 }

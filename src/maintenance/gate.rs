@@ -605,19 +605,64 @@ impl Clone for Admitted {
 #[derive(Debug)]
 pub struct CommitCount {
     _guards: Vec<WriteGuard>,
+    /// A share of the request's slots (global cap, backend share): a client
+    /// commit that outlives its request keeps them to its end.
+    _slots: Option<HeldSlots>,
 }
+
+/// The request slots of one request (the global cap and the backend share),
+/// as a shared handle: the permits go back when the last handle drops.
+#[derive(Clone)]
+pub struct HeldSlots(Arc<dyn std::any::Any + Send + Sync>);
+
+impl std::fmt::Debug for HeldSlots {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HeldSlots")
+    }
+}
+
+impl HeldSlots {
+    pub fn new<T: Send + Sync + 'static>(permits: T) -> Self {
+        Self(Arc::new(permits))
+    }
+
+    /// What the request's extensions carry: it cannot keep the slots by
+    /// itself, so a response body that holds the request does not hold them.
+    pub fn offer(&self) -> SlotsOffer {
+        SlotsOffer(Arc::downgrade(&self.0))
+    }
+}
+
+/// A request extension: the slots of the request while it holds them. A
+/// commit task that takes a share ([`CommitCount::holding`]) keeps them.
+#[derive(Clone)]
+pub struct SlotsOffer(std::sync::Weak<dyn std::any::Any + Send + Sync>);
 
 impl CommitCount {
     /// A count of no bucket: a request that no gate counts (a read, or a
     /// bucket without a gate) still passes a [`Counted`].
     pub fn none() -> Self {
-        Self { _guards: vec![] }
+        Self {
+            _guards: vec![],
+            _slots: None,
+        }
+    }
+
+    /// Hold a share of the request's slots to this count's end, when the
+    /// request still holds them.
+    pub fn holding(mut self, extensions: &axum::http::Extensions) -> Self {
+        self._slots = extensions
+            .get::<SlotsOffer>()
+            .and_then(|offer| offer.0.upgrade())
+            .map(HeldSlots);
+        self
     }
 
     /// The count of one body write ([`WriteGate::begin_body_write`]).
     pub fn of_body_write(guard: WriteGuard) -> Self {
         Self {
             _guards: vec![guard],
+            _slots: None,
         }
     }
 
@@ -699,6 +744,7 @@ impl Admitted {
                 .flatten()
                 .map(WriteGuard::another)
                 .collect(),
+            _slots: None,
         }
     }
 
@@ -1236,6 +1282,7 @@ impl WriteGuard {
     pub fn commit_count(&self) -> CommitCount {
         CommitCount {
             _guards: vec![self.another()],
+            _slots: None,
         }
     }
 
@@ -1322,7 +1369,8 @@ pub fn request_counted(extensions: &axum::http::Extensions) -> Counted {
         extensions
             .get::<RequestWriteCount>()
             .and_then(RequestWriteCount::commit_count)
-            .unwrap_or_else(CommitCount::none),
+            .unwrap_or_else(CommitCount::none)
+            .holding(extensions),
     ))
 }
 

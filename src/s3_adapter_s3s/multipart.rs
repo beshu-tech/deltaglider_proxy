@@ -247,6 +247,7 @@ pub(super) async fn complete_multipart_upload(
                     &input,
                     &requested_parts,
                     &mut publisher,
+                    &req.extensions,
                 )
                 .await
                 {
@@ -314,9 +315,12 @@ pub(super) async fn complete_multipart_upload(
             // a dropped connection stops it until its first backend write,
             // and from then on it ends whole, holding the write count and
             // the key lock to its end, also after the 200 went out.
-            let count = std::sync::Arc::new(crate::maintenance::gate::CommitCount::of_body_write(
-                svc.state.write_gate.begin_body_write(&input.bucket),
-            ));
+            let count = std::sync::Arc::new(
+                crate::maintenance::gate::CommitCount::of_body_write(
+                    svc.state.write_gate.begin_body_write(&input.bucket),
+                )
+                .holding(&req.extensions),
+            );
             let committing = write_lock.committing_flag();
             let unit = crate::transfer::cancellable_until_commit(
                 count,
@@ -454,13 +458,16 @@ where
 /// id in its metadata. Under the key's write lock it is confirmed as a normal
 /// commit ends: the tombstone first, then the finished upload, the usage
 /// recount and the `ObjectCreated` event (lost when a cut hits the queue wait:
-/// delivery is at most once). Takes `publisher`; returns the ETag.
+/// delivery is at most once). Takes `publisher`; returns the ETag. Until the
+/// object is confirmed a dropped request stops it; then its bookkeeping ends
+/// whole in its own task.
 async fn adopt_landed_completion(
     state: &Arc<AppState>,
     permit: &crate::maintenance::gate::Admitted,
     input: &s3s::dto::CompleteMultipartUploadInput,
     requested_parts: &[(u32, String)],
     publisher: &mut Option<crate::multipart::CompletionPublisher>,
+    extensions: &axum::http::Extensions,
 ) -> Option<String> {
     let expected = state.multipart.expected_etag(
         &input.upload_id,
@@ -469,7 +476,7 @@ async fn adopt_landed_completion(
         requested_parts,
     )?;
     let engine = state.engine.load_full();
-    let _lock = engine
+    let lock = engine
         .lock_object_write(
             permit,
             &input.bucket,
@@ -486,20 +493,42 @@ async fn adopt_landed_completion(
     if !own {
         return None;
     }
-    if let Some(publisher) = publisher.take() {
-        publisher.publish(Ok(expected.clone()));
-    }
-    state.multipart.finish_upload(&input.upload_id);
-    engine.note_unrecorded_write(&input.bucket);
-    let result = crate::types::StoreResult::new(meta.clone(), meta.stored_size());
-    crate::api::handlers::object_helpers::store_client_multipart_commit(
-        state,
-        &input.bucket,
-        &input.key,
-        &result,
+    // The object is confirmed: its bookkeeping ends whole in its own task,
+    // holding the write count and the key lock, whatever became of the request.
+    let count = Arc::new(
+        crate::maintenance::gate::CommitCount::of_body_write(
+            state.write_gate.begin_body_write(&input.bucket),
+        )
+        .holding(extensions),
+    );
+    let publisher = publisher.take();
+    let (state, bucket, key, upload_id) = (
+        state.clone(),
+        input.bucket.clone(),
+        input.key.clone(),
+        input.upload_id.clone(),
+    );
+    crate::transfer::cancellable_until_commit(
+        count,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        Box::pin(async move {
+            #[cfg(test)]
+            hold_before_store::wait(&format!("adopt:{upload_id}")).await;
+            let _lock = lock;
+            if let Some(publisher) = publisher {
+                publisher.publish(Ok(expected.clone()));
+            }
+            state.multipart.finish_upload(&upload_id);
+            engine.note_unrecorded_write(&bucket);
+            let result = crate::types::StoreResult::new(meta.clone(), meta.stored_size());
+            crate::api::handlers::object_helpers::store_client_multipart_commit(
+                &state, &bucket, &key, &result,
+            )
+            .await;
+            expected
+        }),
     )
-    .await;
-    Some(expected)
+    .await
 }
 
 /// A request that joins a completion, or hits its tombstone, is the same
@@ -1436,6 +1465,47 @@ mod multipart_cost_tests {
             .expect("the retry of a cut Complete completes");
     }
 
+    /// A Complete that heals a stripped reference: the heal's write is a
+    /// backend write of the store. A request that leaves while it runs does
+    /// not stop the store: the object lands, the upload finishes.
+    #[tokio::test]
+    async fn a_cut_during_the_reference_heal_lets_the_store_end_whole() {
+        let (state, fake) = state_with_events().await;
+        let svc = service(state.clone());
+        let body: Vec<u8> = (0..64 * 1024u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+            .collect();
+        let (id1, etag1) = one_part(&state, &svc, "a/app.zip", body.clone()).await;
+        complete_multipart_upload(&svc, request(complete_of("a/app.zip", &id1, &etag1, false)))
+            .await
+            .expect("the first version stores");
+        // The bytes of the baseline are the first body; its metadata is gone.
+        fake.insert_object("b/a/reference.bin", &body, &[]);
+        let (id2, etag2) = one_part(&state, &svc, "a/app2.zip", body).await;
+        fake.stall("PUT", "reference.bin");
+        let cut = tokio::select! {
+            biased;
+            _ = complete_multipart_upload(&svc, request(complete_of("a/app2.zip", &id2, &etag2, false))) => false,
+            () = fake.until_stalled(&["PUT"], "reference.bin") => true,
+        };
+        assert!(
+            cut,
+            "the store did not heal the reference: {:?}",
+            fake.requests()
+        );
+        assert!(
+            state.write_gate.inflight_writes("b") > 0,
+            "the cut store stopped in the middle of the heal write"
+        );
+        fake.release_stalls();
+        eventually("the commit ended", || {
+            state.write_gate.inflight_writes("b") == 0
+        })
+        .await;
+        assert!(state.engine.load().head("b", "a/app2.zip").await.is_ok());
+        assert_eq!(state.multipart.count_uploads(), 0, "the upload finished");
+    }
+
     /// D3, cut stage 3: the backend write is in flight. A request that is
     /// gone does not stop it: the task holds the count and the key lock to
     /// the write's end, the object lands whole, the upload finishes, the
@@ -1543,6 +1613,48 @@ mod multipart_cost_tests {
         complete_multipart_upload(&svc, request(complete_input(&id, &etag, false)))
             .await
             .expect("the tombstone answers");
+    }
+
+    /// A retry that confirms the object of its first try, and whose request
+    /// is cut once it has: the bookkeeping (upload finished, event) still
+    /// ends, and a later retry gets the success.
+    #[tokio::test]
+    async fn a_cut_confirmation_still_finishes_the_bookkeeping() {
+        let (state, fake) = state_with_events().await;
+        let svc = service(state.clone());
+        let (id, etag) = one_part(&state, &svc, "a/photo.jpg", vec![1u8; 1024]).await;
+        let first = complete_input(&id, &etag, true);
+        fake.set_put_answer_fails(true);
+        complete_multipart_upload(&svc, request(first.clone()))
+            .await
+            .expect_err("the answer of the backend was a failure");
+        fake.set_put_answer_fails(false);
+        let hold = hold_before_store::arm(&format!("adopt:{id}"));
+        tokio::select! {
+            biased;
+            _ = complete_multipart_upload(&svc, request(first.clone())) => panic!("answered"),
+            () = eventually("the confirmation waits in its bookkeeping", || {
+                hold.reached.load(std::sync::atomic::Ordering::SeqCst)
+            }) => {}
+        }
+        // The task sees the cut before it is released.
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            state.write_gate.inflight_writes("b") > 0,
+            "the cut stopped the bookkeeping"
+        );
+        hold.go.add_permits(1);
+        eventually("the bookkeeping ended", || {
+            state.write_gate.inflight_writes("b") == 0
+        })
+        .await;
+        assert_eq!(state.multipart.count_uploads(), 0, "the upload finished");
+        assert_eq!(events_of(&state).await, 1, "the commit's event");
+        complete_multipart_upload(&svc, request(first))
+            .await
+            .expect("the retry gets the success");
     }
 
     /// An upload U2 of the same parts as the object at the key (a completed

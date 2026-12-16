@@ -191,6 +191,60 @@ impl ObjectTransferOutcome {
 /// auto`; the stall rule of the copy stream bounds the copy.
 pub(crate) const DEFAULT_OBJECT_TIMEOUT: Option<std::time::Duration> = None;
 
+/// The commit tasks that run now (every [`detached_commit`] and
+/// [`cancellable_until_commit`] task), so a shutdown can wait for the
+/// writes whose client has left.
+#[derive(Clone, Default)]
+pub(crate) struct CommitTracker(tokio_util::task::TaskTracker);
+
+impl CommitTracker {
+    fn spawn<F>(&self, task: F) -> tokio::task::JoinHandle<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        self.0.spawn(task)
+    }
+
+    /// The tasks that run now.
+    pub(crate) fn running(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Wait for every task, up to `bound`; the number that still runs.
+    pub(crate) async fn drain(&self, bound: std::time::Duration) -> usize {
+        self.0.close();
+        let _ = tokio::time::timeout(bound, self.0.wait()).await;
+        self.0.reopen();
+        self.running()
+    }
+}
+
+static COMMITS: std::sync::LazyLock<CommitTracker> =
+    std::sync::LazyLock::new(CommitTracker::default);
+
+#[cfg(test)]
+tokio::task_local! {
+    /// A test's own tracker: the shared one counts every parallel test.
+    pub(crate) static TEST_COMMITS: CommitTracker;
+}
+
+/// The tracker of this process's commit tasks.
+pub(crate) fn commit_tracker() -> CommitTracker {
+    #[cfg(test)]
+    if let Ok(own) = TEST_COMMITS.try_with(|t| t.clone()) {
+        return own;
+    }
+    COMMITS.clone()
+}
+
+/// Wait for the commit tasks that run now, up to `bound`: a shutdown that
+/// ends the runtime first cuts a backend write in the middle. Returns the
+/// number of tasks that still run.
+pub(crate) async fn drain_commits(bound: std::time::Duration) -> usize {
+    commit_tracker().drain(bound).await
+}
+
 /// The lock a copy holds on its destination object. Shared, so a commit
 /// that runs in its own task ([`detached_commit`]) keeps it to its end.
 pub(crate) type CopyLock = Arc<crate::deltaglider::ObjectWriteGuard>;
@@ -239,7 +293,7 @@ where
     };
     // The spawned task reads (the source of a copy) as the caller does.
     let context = crate::deltaglider::spool::capture_context();
-    let task = tokio::spawn(async move {
+    let task = commit_tracker().spawn(async move {
         let _count = count;
         crate::deltaglider::spool::in_context(context, pinned).await
     });
@@ -270,7 +324,7 @@ where
 {
     let (cut, cut_rx) = tokio::sync::oneshot::channel::<()>();
     let context = crate::deltaglider::spool::capture_context();
-    let task = tokio::spawn(async move {
+    let task = commit_tracker().spawn(async move {
         let _count = count;
         crate::deltaglider::spool::in_context(context, async move {
             let mut store = store;
@@ -2547,6 +2601,53 @@ mod tests {
         assert_eq!(err.class, CopyClass::Cut, "{err:?}");
         assert!(err.class.retryable());
         assert!(!err.class.copy_retry_helps(), "no retry at once");
+    }
+
+    /// A shutdown waits for the commit tasks whose caller is gone: both
+    /// helpers register their task in the tracker until it ends.
+    #[tokio::test]
+    async fn a_commit_task_is_tracked_until_it_ends_whatever_became_of_its_caller() {
+        let tracker = CommitTracker::default();
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let none = || {
+            crate::maintenance::gate::Counted::By(Arc::new(
+                crate::maintenance::gate::CommitCount::none(),
+            ))
+        };
+        let (r, d) = (release.clone(), done.clone());
+        let detached = tokio::spawn(TEST_COMMITS.scope(tracker.clone(), async move {
+            detached_commit(none(), None, move |_| {
+                Box::pin(async move {
+                    r.acquire().await.unwrap().forget();
+                    d.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                })
+            })
+            .await
+        }));
+        let (r, d) = (release.clone(), done.clone());
+        let unit = TEST_COMMITS.sync_scope(tracker.clone(), || {
+            cancellable_until_commit(
+                Arc::new(crate::maintenance::gate::CommitCount::none()),
+                Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                Box::pin(async move {
+                    r.acquire().await.unwrap().forget();
+                    d.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }),
+            )
+        });
+        crate::test_wait::until("both tasks run", || tracker.running() == 2).await;
+        // The callers go: the writes do not.
+        detached.abort();
+        drop(unit);
+        assert_eq!(
+            tracker.drain(std::time::Duration::from_millis(100)).await,
+            2,
+            "a bounded wait ends with the tasks still running"
+        );
+        release.add_permits(2);
+        assert_eq!(tracker.drain(std::time::Duration::from_secs(10)).await, 0);
+        assert_eq!(done.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     use crate::config::Config;

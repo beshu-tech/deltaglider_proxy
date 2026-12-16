@@ -242,7 +242,7 @@ pub(crate) struct LateBody;
 /// A response body that holds the request's slots until it ends or drops.
 struct SlotsHeldBody {
     inner: axum::body::Body,
-    permits: Vec<tokio::sync::OwnedSemaphorePermit>,
+    permits: Option<crate::maintenance::gate::HeldSlots>,
 }
 
 impl http_body::Body for SlotsHeldBody {
@@ -255,7 +255,7 @@ impl http_body::Body for SlotsHeldBody {
     ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
         let polled = std::pin::Pin::new(&mut self.inner).poll_frame(cx);
         if matches!(polled, std::task::Poll::Ready(None | Some(Err(_)))) {
-            self.permits.clear();
+            self.permits = None;
         }
         polled
     }
@@ -284,7 +284,7 @@ struct RequestSlots {
 
 async fn request_slots(
     axum::extract::State(slots): axum::extract::State<RequestSlots>,
-    request: axum::http::Request<axum::body::Body>,
+    mut request: axum::http::Request<axum::body::Body>,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
@@ -310,6 +310,9 @@ async fn request_slots(
         permits.push(permit);
         backend_name = Some(backend);
     }
+    // A commit task that outlives the request takes a share (`SlotsOffer`).
+    let permits = crate::maintenance::gate::HeldSlots::new(permits);
+    request.extensions_mut().insert(permits.offer());
     let mut response = match backend_name {
         Some(backend) => crate::deltaglider::spool::scoped(&backend, next.run(request)).await,
         None => next.run(request).await,
@@ -329,7 +332,7 @@ async fn request_slots(
     response.map(|body| {
         axum::body::Body::new(SlotsHeldBody {
             inner: body,
-            permits,
+            permits: Some(permits),
         })
     })
 }
@@ -933,7 +936,10 @@ mod backend_share_tests {
     /// A router of the production `request_slots` middleware around a
     /// handler whose body the test holds: `/<bucket>/late` answers with a
     /// [`LateBody`] response, `/<bucket>/plain` with the same body and no
-    /// marker, anything else with a short `200`. The senders end the held bodies.
+    /// marker, `/<bucket>/commit` with a short `200` after it handed the
+    /// request's commit count to the returned list (a commit task that
+    /// outlives its request), anything else with a short `200`. The senders
+    /// end the held bodies.
     async fn slots_app(
         config: &Config,
     ) -> (
@@ -943,16 +949,26 @@ mod backend_share_tests {
                 Vec<tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>>,
             >,
         >,
+        Arc<parking_lot::Mutex<Vec<crate::maintenance::gate::Counted>>>,
     ) {
         use axum::response::IntoResponse;
         let (_, state) = router_and_state(config).await;
         let shared = config.clone().into_shared();
         let senders = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let held = senders.clone();
+        let commits = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let kept = commits.clone();
         let handler =
-            move |axum::extract::Path((_bucket, key)): axum::extract::Path<(String, String)>| {
+            move |axum::extract::Path((_bucket, key)): axum::extract::Path<(String, String)>,
+                  request: axum::extract::Request| {
                 let held = held.clone();
+                let kept = kept.clone();
                 async move {
+                    if key == "commit" {
+                        kept.lock().push(crate::maintenance::gate::request_counted(
+                            request.extensions(),
+                        ));
+                    }
                     if key != "late" && key != "plain" {
                         return "ok".into_response();
                     }
@@ -980,7 +996,7 @@ mod backend_share_tests {
                 },
                 request_slots,
             ));
-        (app, senders)
+        (app, senders, commits)
     }
 
     fn two_disk_backends(disk: &std::path::Path) -> Config {
@@ -1005,7 +1021,7 @@ mod backend_share_tests {
         let mut config = two_disk_backends(disk.path());
         // 75% of 2 slots is a share of 1 per backend.
         config.tuning.max_concurrent_requests = 2;
-        let (app, senders) = slots_app(&config).await;
+        let (app, senders, _) = slots_app(&config).await;
         let status = |path: &'static str| {
             let app = app.clone();
             async move { app.oneshot(request("GET", path)).await.unwrap().status() }
@@ -1057,7 +1073,7 @@ mod backend_share_tests {
         let disk = tempfile::tempdir().unwrap();
         let mut config = two_disk_backends(disk.path());
         config.tuning.max_concurrent_requests = 1;
-        let (app, senders) = slots_app(&config).await;
+        let (app, senders, _) = slots_app(&config).await;
         let late = app
             .clone()
             .oneshot(request("GET", "/releases/late"))
@@ -1083,6 +1099,44 @@ mod backend_share_tests {
         axum::body::to_bytes(late.into_body(), usize::MAX)
             .await
             .unwrap();
+        assert_eq!(waiting.await.unwrap(), 200);
+    }
+
+    /// A commit that outlives its request (a client write whose connection
+    /// went) holds the request's slots of the global cap and the backend
+    /// share to its end: the slots must not go back at the headers, or the
+    /// stores that run on are beyond the caps.
+    #[tokio::test]
+    async fn a_commit_task_holds_the_slots_of_its_request() {
+        let disk = tempfile::tempdir().unwrap();
+        let mut config = two_disk_backends(disk.path());
+        config.tuning.max_concurrent_requests = 1;
+        let (app, _senders, commits) = slots_app(&config).await;
+        let answered = app
+            .clone()
+            .oneshot(request("GET", "/releases/commit"))
+            .await
+            .unwrap();
+        assert_eq!(answered.status(), 200);
+        drop(answered);
+        assert_eq!(commits.lock().len(), 1, "the handler took its count");
+        let waiting = tokio::spawn({
+            let app = app.clone();
+            async move {
+                app.oneshot(request("GET", "/downloads/x"))
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        });
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !waiting.is_finished(),
+            "the next request ran past the slot that a commit holds"
+        );
+        commits.lock().clear();
         assert_eq!(waiting.await.unwrap(), 200);
     }
 

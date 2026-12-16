@@ -88,8 +88,13 @@ pub(crate) struct Call {
     pub root_ident: Option<String>,
     /// Inside the arguments of an `assert!`-family macro.
     pub in_assert: bool,
-    /// Inside a closure body: it runs only when the closure is called.
+    /// Inside a closure body or an `async` block: it runs only when that is
+    /// called or awaited.
     pub in_closure: bool,
+    /// Ids of the blocks, match arms, closures and `&&`/`||` operands that
+    /// enclose the call, outermost first. A call that is in the same or an
+    /// enclosing scope of another, and before it, runs before it on every path.
+    pub scope: Vec<u32>,
 }
 
 /// A field read `base.name` (not a method call).
@@ -278,8 +283,10 @@ impl Source {
 
     /// Why the gate of fn `func` does not guard its `acts` (empty when it
     /// does): a call of `gate` must run on the fn's own path (not inside a
-    /// closure, which may never be called) and before the first act, in
-    /// source order. A text count sees neither.
+    /// closure or an `async` block, which may never run) and, for each act,
+    /// come before it in the same or an enclosing scope (a call in an `if`
+    /// block, a match arm or after `&&` does not run on every path). A text
+    /// count sees none of this.
     pub(crate) fn gate_problems(
         &self,
         func: &str,
@@ -294,21 +301,33 @@ impl Source {
             .collect();
         let rel = &self.rel;
         let gates: Vec<&&Call> = calls.iter().filter(|c| c.named(gate)).collect();
-        let Some(first) = gates.iter().filter(|c| !c.in_closure).map(|c| c.pos).min() else {
+        let own: Vec<&&&Call> = gates.iter().filter(|c| !c.in_closure).collect();
+        if own.is_empty() {
             return vec![if gates.is_empty() {
                 format!("{rel}::{func} never calls {gate}")
             } else {
                 format!("{rel}::{func} calls {gate} only inside a closure that may never run")
             }];
-        };
+        }
         calls
             .iter()
-            .filter(|c| is_act(c) && c.pos < first)
+            .filter(|c| is_act(c))
+            .filter(|c| {
+                !own.iter()
+                    .any(|g| g.pos < c.pos && c.scope.starts_with(&g.scope))
+            })
             .map(|c| {
-                format!(
-                    "{rel}:{}: {func} acts ({}) before it calls {gate}",
-                    c.line, c.name
-                )
+                if own.iter().any(|g| g.pos < c.pos) {
+                    format!(
+                        "{rel}:{}: {func} acts ({}) but its {gate} call is in a branch that may not run before it",
+                        c.line, c.name
+                    )
+                } else {
+                    format!(
+                        "{rel}:{}: {func} acts ({}) before it calls {gate}",
+                        c.line, c.name
+                    )
+                }
             })
             .collect()
     }
@@ -339,6 +358,8 @@ fn parse_as(rel: &str, text: &str, test_file: bool) -> Source {
         func: vec![0],
         assert_depth: 0,
         closure_depth: 0,
+        scope: Vec::new(),
+        scope_last: 0,
         in_expr_path: 0,
         in_pat_path: false,
         prod: Facts::default(),
@@ -728,8 +749,12 @@ struct Collector {
     /// Stack of fn ids; the last one is the enclosing fn (0 = none).
     func: Vec<usize>,
     assert_depth: usize,
-    /// > 0 inside a closure body.
+    /// > 0 inside a closure body or an `async` block.
     closure_depth: usize,
+    /// The ids of the scopes that enclose the node being visited.
+    scope: Vec<u32>,
+    /// The last scope id made.
+    scope_last: u32,
     /// > 0 while visiting the path of an `ExprPath` (recorded whole there).
     in_expr_path: usize,
     in_pat_path: bool,
@@ -969,7 +994,16 @@ impl Collector {
             root_ident: s.root_ident,
             in_assert: self.assert_depth > 0,
             in_closure: self.closure_depth > 0,
+            scope: self.scope.clone(),
         }
+    }
+
+    /// Visit `f` inside a new scope.
+    fn in_scope(&mut self, f: impl FnOnce(&mut Self)) {
+        self.scope_last += 1;
+        self.scope.push(self.scope_last);
+        f(self);
+        self.scope.pop();
     }
 
     /// Visit a macro body: its expressions as code, the rest by token scan.
@@ -1264,8 +1298,22 @@ impl<'ast> Visit<'ast> for Collector {
 
     fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
         self.closure_depth += 1;
-        visit::visit_expr_closure(self, c);
+        self.in_scope(|v| visit::visit_expr_closure(v, c));
         self.closure_depth -= 1;
+    }
+
+    fn visit_expr_async(&mut self, a: &'ast syn::ExprAsync) {
+        self.closure_depth += 1;
+        self.in_scope(|v| visit::visit_expr_async(v, a));
+        self.closure_depth -= 1;
+    }
+
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        self.in_scope(|v| visit::visit_block(v, b));
+    }
+
+    fn visit_arm(&mut self, a: &'ast syn::Arm) {
+        self.in_scope(|v| visit::visit_arm(v, a));
     }
 
     fn visit_expr_return(&mut self, r: &'ast syn::ExprReturn) {
@@ -1400,7 +1448,13 @@ impl<'ast> Visit<'ast> for Collector {
             };
             self.cur().cmps.push(cmp);
         }
-        visit::visit_expr_binary(self, b);
+        if matches!(b.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) {
+            // The right operand runs only when the left one lets it.
+            self.visit_expr(&b.left);
+            self.in_scope(|v| v.visit_expr(&b.right));
+        } else {
+            visit::visit_expr_binary(self, b);
+        }
     }
 
     fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {

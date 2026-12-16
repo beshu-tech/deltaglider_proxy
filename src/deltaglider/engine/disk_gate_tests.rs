@@ -181,7 +181,7 @@ const SPOOL_SITES: &[(&str, &str, Spool)] = &[
     ),
     (
         "src/deltaglider/engine/store.rs",
-        "restamp_reference",
+        "restamp_prepare",
         Spool::Gated,
     ),
     (
