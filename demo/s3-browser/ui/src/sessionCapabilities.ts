@@ -47,3 +47,8 @@ export function deriveSessionCapabilities(s: SessionCheck): SessionCapabilities 
 export function hasSessionToEnd(mode: string | undefined, adminGui: boolean): boolean {
   return mode !== 'open' || adminGui;
 }
+
+/** The "Signed in for files only" tip: for a sign-in with an access key. Open access has no sign-in. */
+export function showsFilesOnlyTip(mode: string | undefined, caps: Pick<SessionCapabilities, 'signedInForFilesOnly'>): boolean {
+  return mode !== 'open' && caps.signedInForFilesOnly;
+}

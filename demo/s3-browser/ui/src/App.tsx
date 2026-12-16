@@ -27,7 +27,7 @@ import { getBucket, hasCredentials, disconnect, initFromSession, getCredentials 
 import { clearSessionCredentials } from './sessionApi';
 import { adminLogout, whoami, checkSession, resolveIamIdentity } from './adminApi';
 import type { WhoamiResponse } from './adminApi';
-import { deriveSessionCapabilities, hasSessionToEnd } from './sessionCapabilities';
+import { deriveSessionCapabilities, hasSessionToEnd, showsFilesOnlyTip } from './sessionCapabilities';
 import { deriveBrowserCapabilities } from './browserCapabilities';
 import { useColors } from './ThemeContext';
 import useComputeSize from './useComputeSize';
@@ -526,7 +526,7 @@ export default function App() {
               identity={identity}
               includeBucketOrigins={sessionCaps.canLoadBucketOrigins}
               adminSession={hasAdminSession}
-              filesOnlyKey={sessionCaps.signedInForFilesOnly ? (currentAccessKey ?? who.name) : undefined}
+              filesOnlyKey={showsFilesOnlyTip(identity?.mode, sessionCaps) ? (currentAccessKey ?? who.name) : undefined}
               writesBlocked={bucketBusy}
               runningJobs={runningBulk.length}
               bulkJobs={runningBulk}
@@ -704,7 +704,7 @@ export default function App() {
             {view !== 'upload' && <h1 className="sr-only">{pageTitle(view, activeBucket, view === 'admin' ? headerForPath(subPath)?.title : undefined)}</h1>}
             {/* A plain div: AntD's Layout.Content is a second <main>. */}
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
-              <FileBrowserSessionTip visible={view === 'browser' && sessionCaps.signedInForFilesOnly} userKey={currentAccessKey ?? who.name} />
+              <FileBrowserSessionTip visible={view === 'browser' && showsFilesOnlyTip(identity?.mode, sessionCaps)} userKey={currentAccessKey ?? who.name} />
               {content}
             </div>
           </main>
