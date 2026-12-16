@@ -334,14 +334,24 @@ where
 }
 
 /// A number that may be absent: `None` when the variable is unset or does not
-/// parse.
+/// parse. With [`Self::or_auto`], the word `auto` is the same as unset.
 struct Maybe<T> {
     floor: Option<T>,
+    auto_word: bool,
 }
 
 impl<T> Maybe<T> {
     fn new() -> Self {
-        Self { floor: None }
+        Self {
+            floor: None,
+            auto_word: false,
+        }
+    }
+
+    /// The variable is automatic when unset, so `auto` says that on purpose.
+    fn or_auto(mut self) -> Self {
+        self.auto_word = true;
+        self
     }
 
     fn at_least(mut self, floor: T) -> Self {
@@ -356,6 +366,9 @@ where
     T::Err: Display,
 {
     fn read(&self, env: EnvLookup, name: &str) -> Option<T> {
+        if self.auto_word && env(name).is_some_and(|raw| raw.trim().eq_ignore_ascii_case("auto")) {
+            return None;
+        }
         let value = lookup_parse::<T>(env, name)?;
         Some(self.floor.map_or(value, |floor| value.max(floor)))
     }
@@ -568,11 +581,11 @@ tunables! {
             env "DGP_SPOOL_ACQUIRE_TIMEOUT_SECS", "Delta Engine", "120", "Max wait in seconds for spool budget before a request that needs spool space (a large PUT or POST, a copy, a delta GET) fails with 503 SlowDown (default: 120)";
         text spool_max: super::limits::SpoolSetting = custom(|env, name| super::limits::parse_spool_setting(env(name).as_deref()).0);
             env "DGP_SPOOL_MAX_BYTES", "Delta Engine", "auto", "Byte budget for all spool files; a request that holds none waits, a holder gets 503 SlowDown. `auto` (default) = 50% of the free space of DGP_SPOOL_DIR at boot (25% when it shares a device with backend data; at least 1 GiB; on a tmpfs or under Kubernetes set it yourself). A percent such as `40%` = that share of the free space at boot. A number = bytes, as given. Measured once at boot, never while the proxy runs";
-        num multipart_relay_upload_max: Option<u64> = Maybe::new();
+        num multipart_relay_upload_max: Option<u64> = Maybe::new().or_auto();
             env "DGP_SPOOL_RELAY_UPLOAD_MAX_BYTES", "Delta Engine", "8589934592", "Max spool bytes one multipart upload may hold, which is also the largest multipart object; a part past it gets 400 EntityTooLarge (default: half of the effective spool budget; 0 = no per-upload cap)";
-        num multipart_total_max: Option<u64> = Maybe::new();
+        num multipart_total_max: Option<u64> = Maybe::new().or_auto();
             env "DGP_MAX_TOTAL_MULTIPART_BYTES", "Server", "1073741824", "Cap on the spool space that the parts of all open multipart uploads hold together (whole MiB per part, at least 1 MiB); a part past it gets 503 SlowDown (default: half of the effective spool budget)";
-        num reference_cache_max: Option<u64> = Maybe::new();
+        num reference_cache_max: Option<u64> = Maybe::new().or_auto();
             env "DGP_REFERENCE_CACHE_MAX_BYTES", "Server", "8589934592", "Spool space of the verified reference files that the proxy keeps across requests and restarts, so a delta GET does not read its reference from the backend again; 0 keeps none (default: 16 files of the largest reference size, at most a third of the effective spool budget)";
         num multipart_principal_share_percent: u8 = Num::new(DEFAULT_MULTIPART_PRINCIPAL_SHARE_PERCENT).between(1, 100);
             env "DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT", "Server", "25", "A principal's share of the open multipart uploads (DGP_MAX_MULTIPART_UPLOADS) and of the multipart part bytes (DGP_MAX_TOTAL_MULTIPART_BYTES), 1-100, default: 25. A principal alone may use the larger of its share and the rest (75 % by default); with others active it is always admitted up to its share. A request past that gets 503 SlowDown that names the caller's own limit; 100 turns the shares off";
@@ -580,7 +593,7 @@ tunables! {
             env "DGP_SHUTDOWN_TIMEOUT_SECS", "Server", "10", "Seconds that the exit waits for running blocking tasks (an xdelta3 run) after the drain steps; then the process exits (default: 10, minimum 1)";
         num state_lock_wait_secs: u64 = Num::new(DEFAULT_STATE_LOCK_WAIT_SECS);
             env "DGP_STATE_LOCK_WAIT_SECS", "Server", "60", "Seconds that a starting process waits for another process to release the state directory lock before it exits (default: 60; 0 = do not wait)";
-        num mpu_delta_reconstruct_max_bytes: Option<u64> = Maybe::new();
+        num mpu_delta_reconstruct_max_bytes: Option<u64> = Maybe::new().or_auto();
             env "DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES", "Delta Engine", "auto", "Largest multipart upload for which CompleteMultipartUpload tries a delta. It decides only whether a delta is tried, not how much memory an upload uses: every part goes to a relay file in the spool, and a delta candidate is joined into one spool file and delta-encoded as a stream. A larger upload, or one that tries no delta, is stored from its parts without a delta. Unset (default) = auto: a quarter of the spool budget, at most 4 GiB; 0 = never try a delta for a multipart upload";
         num stream_copy_threshold: u64 = Num::new(tp::STREAM_COPY_THRESHOLD).at_least(1);
             env "DGP_STREAM_COPY_THRESHOLD", "Replication", "67108864", "Object size (bytes) at/above which passthrough copies stream via multipart";
@@ -1099,6 +1112,37 @@ mod tests {
         );
         assert_eq!(from(&[("DGP_LOG_RING_SIZE", "0")]).log_ring_size, 2000);
         assert_eq!(from(&[("DGP_LOG_RING_SIZE", "300")]).log_ring_size, 300);
+    }
+
+    /// `auto` is the same as unset on every limit that is automatic when unset
+    /// (the registry shows `auto` as the example of one of them), and a number
+    /// is still read as given.
+    #[test]
+    fn auto_reads_as_unset_on_the_automatic_limits() {
+        let get = |t: &RuntimeTuning| {
+            [
+                t.multipart_relay_upload_max,
+                t.multipart_total_max,
+                t.reference_cache_max,
+                t.mpu_delta_reconstruct_max_bytes,
+            ]
+        };
+        let vars = [
+            "DGP_SPOOL_RELAY_UPLOAD_MAX_BYTES",
+            "DGP_MAX_TOTAL_MULTIPART_BYTES",
+            "DGP_REFERENCE_CACHE_MAX_BYTES",
+            "DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES",
+        ];
+        for (i, var) in vars.iter().enumerate() {
+            for word in ["auto", " AUTO "] {
+                assert_eq!(get(&from(&[(var, word)]))[i], None, "{var}={word}");
+            }
+            let mut want = [None; 4];
+            want[i] = Some(0);
+            assert_eq!(get(&from(&[(var, "0")])), want, "{var}=0 is a value");
+            want[i] = Some(5);
+            assert_eq!(get(&from(&[(var, "5")])), want, "{var}=5");
+        }
     }
 
     /// The audit ring has a ceiling; 0 still reads as the default.
