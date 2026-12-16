@@ -950,7 +950,8 @@ mod one_retry_layer_tests {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
         let s3 = S3Backend::new(&s3_config(&endpoint), NativeEncryptionConfig::None)
             .await
-            .unwrap();
+            .unwrap()
+            .in_test_storage(&endpoint);
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(s3);
         let engine = crate::deltaglider::DeltaGliderEngine::new_with_backend(
             std::sync::Arc::new(backend),
@@ -1068,13 +1069,15 @@ mod one_retry_layer_tests {
             NativeEncryptionConfig::None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .in_test_storage("http://127.0.0.1:1");
         let b = S3Backend::new(
             &s3_config("http://127.0.0.2:1"),
             NativeEncryptionConfig::None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .in_test_storage("http://127.0.0.2:1");
         let name = |c: &Client| c.config().retry_partition().map(|p| p.to_string());
         let pa = name(&a.client);
         assert!(
@@ -1097,7 +1100,8 @@ mod one_retry_layer_tests {
         let config = s3_config(&endpoint);
         let mut s3 = S3Backend::new(&config, NativeEncryptionConfig::None)
             .await
-            .unwrap();
+            .unwrap()
+            .in_test_storage(&endpoint);
         // The request deadline (`DGP_BACKEND_REQUEST_TIMEOUT_SECS`) at 1 s.
         s3.client = S3Backend::build_client_with(&config, Some(std::time::Duration::from_secs(1)))
             .await

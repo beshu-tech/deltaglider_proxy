@@ -5046,7 +5046,7 @@ mod request_count_tests {
     async fn a_throttled_copy_sends_its_put_at_most_three_times() {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
         let config = crate::config::BackendConfig::S3 {
-            endpoint: Some(endpoint),
+            endpoint: Some(endpoint.clone()),
             region: "us-east-1".into(),
             force_path_style: true,
             access_key_id: Some("k".into()),
@@ -5057,7 +5057,8 @@ mod request_count_tests {
         let s3 =
             crate::storage::S3Backend::new(&config, crate::storage::NativeEncryptionConfig::None)
                 .await
-                .unwrap();
+                .unwrap()
+                .in_test_storage(&endpoint);
         let engine = engine_on(s3, None, &["src", "dst"]).await;
         engine
             .store(

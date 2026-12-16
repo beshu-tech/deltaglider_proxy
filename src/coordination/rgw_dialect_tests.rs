@@ -114,6 +114,7 @@ async fn a_probed_backend_rewrites_at_its_version_and_refuses_a_change() {
     )
     .await
     .unwrap()
+    .in_test_storage(&endpoint)
     .with_health_name("hetzner-fsn1", &def(&endpoint));
     let meta = |body: &[u8]| {
         crate::types::FileMetadata::new_passthrough(

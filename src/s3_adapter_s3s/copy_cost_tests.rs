@@ -435,7 +435,8 @@ async fn a_fast_copy_above_the_delta_limit_is_stored_whole() {
                 crate::storage::NativeEncryptionConfig::None,
             )
             .await
-            .unwrap();
+            .unwrap()
+            .in_test_storage(&endpoint);
             let b: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(s3);
             b
         };

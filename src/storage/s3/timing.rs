@@ -591,6 +591,7 @@ mod tests {
         let s3 = S3Backend::new(&config, NativeEncryptionConfig::None)
             .await
             .unwrap()
+            .in_test_storage(&endpoint)
             .with_health_name(name, &config);
         (s3, fake)
     }

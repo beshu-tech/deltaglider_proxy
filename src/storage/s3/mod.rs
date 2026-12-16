@@ -305,6 +305,8 @@ pub struct S3Backend {
     /// Scope of this backend's entries in the listing-size cache: the
     /// endpoint that holds the buckets (see `list_size_cache`).
     list_cache_scope: String,
+    /// `None` in production. A test backend names its server here.
+    identity_scope: Option<String>,
     /// Batched removal of deleted objects' listing facts.
     facts_cleanup: super::facts_cleanup::FactsCleanupQueue,
     /// Background HEADs that heal the listing facts a LIST did not find.
@@ -391,8 +393,17 @@ impl S3Backend {
             request_label,
             native_encryption,
             list_cache_scope,
+            identity_scope: None,
             facts_cleanup,
         })
+    }
+
+    /// A test backend of `endpoint`: its storage identity names the server,
+    /// so tests on two servers share no lock. Engines on one server are one storage.
+    #[cfg(test)]
+    pub(crate) fn in_test_storage(mut self, endpoint: &str) -> Self {
+        self.identity_scope = Some(endpoint.to_string());
+        self
     }
 
     /// Name this backend for the passive health signal: a request that
@@ -566,15 +577,14 @@ impl S3Backend {
 }
 
 impl StorageBackend for S3Backend {
-    /// A test backend names its endpoint (each fake has its own port), so no
-    /// two tests share the process-wide locks of one (bucket, key); two
-    /// engines on one endpoint are one storage.
-    #[cfg(test)]
+    /// The storage identity: the bucket name, or `<scope>\0<bucket>` for a
+    /// test backend (`in_test_storage`), so two test servers never share the
+    /// process-wide object and deltaspace locks of one (bucket, key).
     fn storage_identity(&self, bucket: &str) -> String {
-        // The scope is `<endpoint>/<node>#<n>` (`tests::test_support::test_scope`).
-        let scope = &self.list_cache_scope;
-        let endpoint = scope.rsplit_once('/').map_or(scope.as_str(), |(e, _)| e);
-        format!("{endpoint}\0{bucket}")
+        match &self.identity_scope {
+            Some(scope) => format!("{scope}\0{bucket}"),
+            None => bucket.to_string(),
+        }
     }
 
     // === Bucket operations ===

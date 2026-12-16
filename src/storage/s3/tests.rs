@@ -1738,6 +1738,7 @@ pub(crate) mod test_support {
         S3Backend::new(&production_config(endpoint), NativeEncryptionConfig::None)
             .await
             .unwrap()
+            .in_test_storage(endpoint)
     }
 
     fn production_config(endpoint: &str) -> BackendConfig {
@@ -1840,6 +1841,42 @@ pub(crate) mod test_support {
         assert_ne!(a.storage_identity("b"), b.storage_identity("b"));
     }
 
+    /// Backends built as production builds them, on bare endpoints, have
+    /// different identities too (a split of the scope once made them equal).
+    #[tokio::test]
+    async fn two_production_backends_on_two_endpoints_have_two_identities() {
+        let a = production_backend("http://127.0.0.1:1111").await;
+        let b = production_backend("http://127.0.0.1:2222").await;
+        assert_ne!(a.storage_identity("b"), b.storage_identity("b"));
+        let again = production_backend("http://127.0.0.1:1111").await;
+        assert_eq!(a.storage_identity("b"), again.storage_identity("b"));
+    }
+
+    /// Every `S3Backend::new` in the sources, but the engine's own, names its
+    /// server for the locks: `.in_test_storage(..)` follows it.
+    #[test]
+    fn every_test_backend_made_by_new_names_its_storage() {
+        let call = ["S3Backend", "::new("].concat();
+        let mut bad = Vec::new();
+        for path in crate::source_scan::rust_files("src") {
+            let rel = crate::source_scan::rel(&path);
+            if rel.ends_with("engine/construction.rs") || rel.ends_with("storage/s3/mod.rs") {
+                continue;
+            }
+            let text = crate::source_scan::read(&rel);
+            for (at, _) in text.match_indices(&call) {
+                let tail: String = text[at..].chars().take(500).collect();
+                if !tail.contains("in_test_storage(") {
+                    bad.push(format!("{rel}:{}", text[..at].lines().count() + 1));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "S3Backend built without `.in_test_storage(endpoint)` (two tests would share locks): {bad:?}"
+        );
+    }
+
     /// No test backend takes a scope built from its endpoint alone (one
     /// scope of the endpoint leaks cache entries between tests): scopes
     /// come from [`test_scope`].
@@ -1912,6 +1949,7 @@ pub(crate) mod test_support {
             client,
             native_encryption: NativeEncryptionConfig::None.into(),
             list_cache_scope: crate::storage::s3::tests::test_support::test_scope(endpoint, ""),
+            identity_scope: Some(endpoint.to_string()),
         }
     }
 }
@@ -2184,6 +2222,7 @@ mod lost_response_tests {
             client,
             native_encryption: NativeEncryptionConfig::None.into(),
             list_cache_scope: crate::storage::s3::tests::test_support::test_scope(endpoint, ""),
+            identity_scope: Some(endpoint.to_string()),
         }
     }
 
@@ -2447,6 +2486,7 @@ mod conditional_delete_tests {
             client,
             native_encryption: NativeEncryptionConfig::None.into(),
             list_cache_scope: crate::storage::s3::tests::test_support::test_scope(endpoint, ""),
+            identity_scope: Some(endpoint.to_string()),
         }
     }
 
@@ -2581,7 +2621,7 @@ mod declared_bucket_tests {
         let (ep, buckets, creates) = fake().await;
         let cfg = BackendConfig::S3 {
             session_token: None,
-            endpoint: Some(ep),
+            endpoint: Some(ep.clone()),
             region: "us-east-1".into(),
             force_path_style: true,
             access_key_id: Some("a".into()),
@@ -2590,7 +2630,8 @@ mod declared_bucket_tests {
         };
         let s3 = S3Backend::new(&cfg, NativeEncryptionConfig::None)
             .await
-            .unwrap();
+            .unwrap()
+            .in_test_storage(&ep);
         s3.ensure_declared_bucket("releases").await.unwrap();
         assert_eq!(*buckets.lock(), ["releases"]);
         // Present now: no second CreateBucket.
