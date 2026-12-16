@@ -229,8 +229,8 @@ where
 /// checks `x-amz-content-sha256` AS THE BODY STREAMS and fails the read with
 /// `UploadStreamError::Sha256Mismatch` (Display `"UploadStreamError:
 /// Sha256Mismatch"`): that is the payload-hash check, answered `BadDigest`
-/// (400), not a 500. The match is on Display because the type is private to
-/// s3s; `test_sigv4_payload_hash_mismatch_rejected` catches a rename.
+/// (400), not a 500. The errors are matched by type, so a rename in s3s is a
+/// compile error here.
 pub(crate) fn body_read_error(e: s3s::StdError) -> S3Error {
     use s3s::stream::aws_chunked_stream::AwsChunkedStreamError as Chunked;
     use s3s::stream::upload_stream::UploadStreamError as Upload;

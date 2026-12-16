@@ -171,11 +171,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(two_auth.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(two_auth.status(), StatusCode::NOT_IMPLEMENTED);
         let body = axum::body::to_bytes(two_auth.into_body(), 1 << 20)
             .await
             .unwrap();
-        assert!(String::from_utf8_lossy(&body).contains("<Code>InvalidArgument</Code>"));
+        assert!(String::from_utf8_lossy(&body).contains("<Code>NotImplemented</Code>"));
         let ok = "a".repeat(1024);
         assert_eq!(status(format!("/b/{ok}")).await.status(), StatusCode::OK);
         assert_eq!(

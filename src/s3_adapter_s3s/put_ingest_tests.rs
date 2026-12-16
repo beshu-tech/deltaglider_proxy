@@ -68,7 +68,7 @@ impl Rig {
     }
 }
 
-type Item = Result<Bytes, std::io::Error>;
+type Item = Result<Bytes, s3s::stream::upload_stream::UploadStreamError>;
 
 /// `data` in 64 KiB chunks, the way a client body arrives.
 fn chunks(data: &[u8]) -> Vec<Item> {
@@ -120,6 +120,17 @@ fn put_req(
     let mut req = super::multipart::adapter_test_support::request(input);
     for (name, value) in headers {
         req.headers.append(*name, value.parse().unwrap());
+    }
+    // s3s decodes an anonymous unsigned-trailer body itself. A credential with no
+    // `Authorization` header is the shape whose framing reaches the adapter.
+    if headers
+        .iter()
+        .any(|(n, _)| *n == "x-amz-decoded-content-length")
+    {
+        req.credentials = Some(s3s::auth::Credentials {
+            access_key: "k".into(),
+            secret_key: "s".into(),
+        });
     }
     req
 }
@@ -236,10 +247,12 @@ async fn every_put_failure_stores_nothing_and_restores_the_budgets() {
         let wrong_trailer = format!("x-amz-checksum-crc32:{}\r\n", crc32_b64(&other));
         let mut last_chunk_fails = chunks(&data);
         *last_chunk_fails.last_mut().unwrap() =
-            Err(std::io::Error::other("UploadStreamError: Sha256Mismatch"));
+            Err(s3s::stream::upload_stream::UploadStreamError::Sha256Mismatch);
         let mut mid_stream_error = chunks(&data);
         mid_stream_error.truncate(2);
-        mid_stream_error.push(Err(std::io::Error::other("connection reset")));
+        mid_stream_error.push(Err(
+            s3s::stream::upload_stream::UploadStreamError::Underlying("connection reset".into()),
+        ));
         let wire = framed(&data, &wrong_trailer);
         let mut truncated = framed(&data, "");
         truncated.truncate(truncated.len() - 5);
@@ -564,7 +577,7 @@ async fn every_part_failure_keeps_nothing_and_restores_the_budgets() {
     let other = body(size + 1)[1..].to_vec();
     let mut last_chunk_fails = chunks(&data);
     *last_chunk_fails.last_mut().unwrap() =
-        Err(std::io::Error::other("UploadStreamError: Sha256Mismatch"));
+        Err(s3s::stream::upload_stream::UploadStreamError::Sha256Mismatch);
     let cases: Vec<(&str, s3s::S3Request<_>, &str)> = vec![
         (
             "payload hash mismatch on the last chunk",

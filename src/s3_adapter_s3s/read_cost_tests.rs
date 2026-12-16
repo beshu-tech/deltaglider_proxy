@@ -803,13 +803,31 @@ fn ranged(key: &str, first: u64, last: Option<u64>) -> s3s::dto::GetObjectInput 
     g
 }
 
+/// The request as the wire carries it: the adapter reads `Range` from the
+/// header, so a test that sets `input.range` gets the same header here.
+fn wire_request(input: s3s::dto::GetObjectInput) -> s3s::S3Request<s3s::dto::GetObjectInput> {
+    let line = input.range.as_ref().map(|range| match range {
+        s3s::dto::Range::Int {
+            first,
+            last: Some(last),
+        } => format!("bytes={first}-{last}"),
+        s3s::dto::Range::Int { first, last: None } => format!("bytes={first}-"),
+        s3s::dto::Range::Suffix { length } => format!("bytes=-{length}"),
+    });
+    let mut req = request(input);
+    if let Some(line) = line {
+        req.headers.insert("range", line.parse().unwrap());
+    }
+    req
+}
+
 /// A GET's body, ETag and Content-Range; the error code on failure.
 async fn run_range(
     svc: &super::DeltaGliderS3Service,
     input: s3s::dto::GetObjectInput,
 ) -> Result<(Vec<u8>, String, String), String> {
     use futures::StreamExt;
-    let resp = get_object(svc, request(input))
+    let resp = get_object(svc, wire_request(input))
         .await
         .map_err(|e| e.code().as_str().to_string())?;
     let etag = resp

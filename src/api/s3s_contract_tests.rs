@@ -1902,10 +1902,10 @@ async fn a_denied_resource_is_shown_only_after_the_signature_verifies() {
     }
 }
 
-/// Two `Authorization` headers (s3s verifies neither) get 400 before
+/// Two `Authorization` headers (s3s verifies neither) get 501 before
 /// admission, also on a public prefix and with no valid signature.
 #[tokio::test]
-async fn two_authorization_headers_get_400_before_admission() {
+async fn two_authorization_headers_get_501_before_admission() {
     let h = harness().await;
     let public = format!("/{PUBLIC_BUCKET}/{PUBLIC_PREFIX}k");
     for raw in [
@@ -1922,11 +1922,11 @@ async fn two_authorization_headers_get_400_before_admission() {
         let (status, _, body) = answer(&h.prod, &raw, None).await;
         assert_eq!(
             status,
-            StatusCode::BAD_REQUEST,
+            StatusCode::NOT_IMPLEMENTED,
             "{}: {body}",
             raw.path_and_query
         );
-        assert!(body.contains("<Code>InvalidArgument</Code>"), "{body}");
+        assert!(body.contains("<Code>NotImplemented</Code>"), "{body}");
     }
 }
 
@@ -2084,6 +2084,9 @@ async fn s3s_verifies_the_payload_hash_we_trust() {
     let put = |auth: Auth, body: &[u8], headers: &[(&str, &str)]| {
         let mut r = req(Method::PUT, "/alpha-bucket/k.bin", headers, auth);
         r.body = body.to_vec();
+        // A streaming PUT declares its length (s3s answers 411 otherwise).
+        r.headers
+            .push(("content-length".into(), body.len().to_string()));
         r
     };
     // A body of many chunks, the size that goes to a spool file: s3s checks
@@ -2150,8 +2153,8 @@ async fn s3s_verifies_the_payload_hash_we_trust() {
             Refused,
         ),
         (
-            // A presigned v4 URL: our middleware carries no payload hash, so
-            // the engine hashes; s3s does check the header if one is sent.
+            // A presigned v4 URL with an unsigned payload-hash header: s3s
+            // refuses it (403) before the handler, so no body is read.
             "presigned v4, wrong body under a hex header",
             put(
                 Auth::V4Presigned(ALICE),
@@ -2159,7 +2162,7 @@ async fn s3s_verifies_the_payload_hash_we_trust() {
                 &[("x-amz-content-sha256", HELLO_SHA256)],
             ),
             false,
-            Refused,
+            NotReached,
         ),
         (
             // s3s would check the SigV2 query and verify no body while the
