@@ -368,7 +368,9 @@ pub(crate) async fn apply_config_transition(
     let converting: Vec<&str> = conversions.iter().map(|c| c.bucket.as_str()).collect();
     warnings.extend(new_cfg.bucket_encryption_notes(old_cfg, &converting));
     // A listed old name that exists is read as before; the wrapper refuses every write to it.
-    let listed = listed_buckets(ctx.app(), &new_cfg).await;
+    // The new engine lists too, so a backend that this apply adds is checked.
+    let running = ctx.app().engine.load_full();
+    let listed = listed_buckets(new_engine.as_ref().unwrap_or(&running), &new_cfg).await;
     warnings.extend(new_cfg.previous_locations_in_use(&listed));
     // One audit entry per subject whose write encryption changes (issue
     // #116 P3): here, so every write path (document, section, field,
@@ -598,13 +600,13 @@ pub(super) fn static_transition_gates(
 /// a `previous_locations` entry to judge; none otherwise. A failed listing
 /// gives none: it only drops a warning.
 async fn listed_buckets(
-    app: &AppState,
+    engine: &crate::deltaglider::DynEngine,
     cfg: &crate::config::Config,
 ) -> Vec<(Option<String>, String)> {
     if cfg.previous_location_entries().is_empty() {
         return Vec::new();
     }
-    let Ok(listed) = app.engine.load().list_bucket_origins().await else {
+    let Ok(listed) = engine.list_bucket_origins().await else {
         return Vec::new();
     };
     listed
@@ -1366,6 +1368,31 @@ mod keyless_proxy_gate_tests {
         // The holder's own backend still warns, and a backend with no proxy key does not.
         assert!(at("local-disk")[0].contains("exists on backend 'local-disk'"));
         assert!(at("plain-disk").is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_engine_that_an_apply_builds_is_the_one_that_lists_the_old_name() {
+        let key = "ab".repeat(32);
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(a.join("db-archive")).unwrap();
+        std::fs::create_dir_all(b.join("old-aaa")).unwrap();
+        let cfg = Config::from_yaml_str(&format!(
+            "storage:\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: {}\n    - name: keyed-disk\n      type: filesystem\n      path: {}\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{key}\" }}\n  buckets:\n    db-archive:\n      backend: local-disk\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{key}\", key_id: db-2026, previous_locations: [old-aaa] }}\n",
+            a.display(),
+            b.display()
+        ))
+        .unwrap();
+        let engine = crate::deltaglider::DynEngine::new(&cfg, None)
+            .await
+            .unwrap();
+        let listed = super::listed_buckets(&engine, &cfg).await;
+        let warned = cfg.previous_locations_in_use(&listed);
+        assert_eq!(warned.len(), 1, "{listed:?} {warned:?}");
+        assert!(
+            warned[0].contains("exists on backend 'keyed-disk'"),
+            "{warned:?}"
+        );
     }
 
     fn proxy(key: Option<&str>) -> BackendEncryptionConfig {
