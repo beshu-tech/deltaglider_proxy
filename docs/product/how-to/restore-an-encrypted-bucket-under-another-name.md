@@ -54,7 +54,7 @@ The proxy refuses the entry in these cases, and the apply answers with the reaso
 - A name is the bucket itself, a name twice, an invalid bucket name, or more than 4 names.
 - Another bucket lists the same name.
 
-The old bucket can still exist on the backend while the entry exists. The apply only warns about it, and the proxy reads its objects as before. The proxy refuses every write to a bucket whose name an entry lists: `PutObject`, `CopyObject`, each step of a multipart upload, a browser form upload and `CreateBucket`. It refuses them with `409 InvalidBucketState`, which clients do not retry, and a multipart upload is refused at its start. It refuses them on every backend whose keyring holds the key of the bucket that lists the name, and the refusal also holds after a restart. Reads and deletes still work, so keep the old bucket until you have verified the copy.
+The old bucket can still exist on the backend while the entry exists. The apply only warns about it, and the proxy reads its objects as before. The proxy refuses every write to a bucket whose name an entry lists: `PutObject`, `CopyObject`, each step of a multipart upload, a browser form upload and `CreateBucket`. It refuses them with `409 InvalidBucketState`, which clients do not retry, and a multipart upload is refused at its start. `CreateBucket` answers `409 BucketAlreadyExists`. The refusal holds on every backend that has a proxy key, and it also holds after a restart. A replication rule or a job that writes into the name fails with the same text instead of waiting. Reads and deletes still work, so keep the old bucket until you have verified the copy.
 
 ## 3. Seal the objects for the new name
 
