@@ -1063,7 +1063,7 @@ admission:
 
 /// Admission runs before SigV4, so `authenticated: true` means "carries an
 /// Authorization header", never "verified". An `allow-anonymous` block with it
-/// is refused, and two `Authorization` headers (s3s verifies neither) get 400
+/// is refused, and two `Authorization` headers (s3s verifies neither) get 501
 /// before admission grants anything.
 #[tokio::test]
 async fn junk_credentials_never_get_an_anonymous_read() {
