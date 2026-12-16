@@ -221,6 +221,10 @@ pub struct ExplicitLimits {
     /// ciphertext is larger than the plaintext, so the 5 TiB of one S3
     /// object holds less plaintext ([`largest_plaintext_in_one_object`]).
     pub s3_proxy_encrypted: bool,
+    /// Any bucket on any backend is encrypted by the proxy: a body that is
+    /// stored there needs its ciphertext file in the spool beside the body
+    /// ([`largest_plaintext_beside_ciphertext`]).
+    pub proxy_encrypted: bool,
 }
 
 /// The most that an S3 backend stores with one PUT request. A larger file
@@ -334,6 +338,24 @@ pub fn largest_plaintext_in_one_object() -> u64 {
     lo
 }
 
+/// Pure: the largest plaintext whose body file AND ciphertext file
+/// (`storage::encrypting::v2::stored_len`) fit in a spool of `budget` bytes
+/// together. A body that is stored in a bucket that the proxy encrypts holds
+/// both until the write ends (`file_put_spool_bytes`).
+pub fn largest_plaintext_beside_ciphertext(budget: u64) -> u64 {
+    use crate::storage::encrypting::v2::stored_len;
+    let (mut lo, mut hi) = (0u64, budget);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if stored_len(mid).is_some_and(|s| s.saturating_add(mid) <= budget) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo
+}
+
 /// Where a value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -371,6 +393,10 @@ pub struct EffectiveLimits {
     pub per_upload_source: Source,
     pub total_multipart: u64,
     pub total_multipart_source: Source,
+    /// What ONE principal alone can hold of `total_multipart` (the larger of
+    /// its share and the rest): a multipart object above it is refused, so
+    /// `max_object_size: auto` never goes above it.
+    pub multipart_reach: u64,
     pub max_object_size: u64,
     pub max_object_size_source: Source,
     /// What set `max_object_size` (the lowest of the bounds, for `auto`).
@@ -410,6 +436,9 @@ pub enum ObjectSizeBound {
     S3ObjectMaxEncrypted,
     /// The spool budget itself: nothing larger can be held.
     SpoolBudget,
+    /// A proxy-encrypted bucket: the body and its ciphertext file are in the
+    /// spool together, so the largest body is a little under half of it.
+    SpoolBudgetEncrypted,
 }
 
 impl ObjectSizeBound {
@@ -425,6 +454,9 @@ impl ObjectSizeBound {
                 "auto: the largest object whose encrypted form fits the 5 TiB of one S3 object"
             }
             Self::SpoolBudget => "auto: the spool budget",
+            Self::SpoolBudgetEncrypted => {
+                "auto: what the spool holds of a body and its ciphertext together (a bucket that the proxy encrypts)"
+            }
         }
     }
 }
@@ -456,6 +488,10 @@ pub enum LimitWarning {
         limit: u64,
         bound: ObjectSizeBound,
     },
+    /// An explicit `max_object_size` is above the largest body that fits the
+    /// spool beside its ciphertext file (a bucket that the proxy encrypts): an
+    /// object above `limit` is refused there with EntityTooLarge.
+    ObjectSizeAboveEncryptedBody { value: u64, limit: u64, budget: u64 },
     /// An explicit per-upload limit or multipart total is above the whole
     /// spool budget: an upload of that size can never fit.
     MultipartLimitAboveBudget {
@@ -586,18 +622,19 @@ pub fn derive_limits(
     // What a multipart upload can hold: the lower of the per-upload limit
     // (0 = no cap) and the total (0 = no part is admitted, which does not
     // limit a PutObject). `None`: no multipart bound.
+    // One upload belongs to one principal: it reaches what one principal
+    // alone can hold of the total, not the whole total.
+    let multipart_reach = crate::multipart::byte_shares(
+        total_multipart,
+        explicit
+            .multipart_principal_share_percent
+            .unwrap_or(crate::config::tuning::DEFAULT_MULTIPART_PRINCIPAL_SHARE_PERCENT),
+    )
+    .lone_reach();
     let multipart_bound = {
         let per = (per_upload != 0).then_some((per_upload, ObjectSizeBound::PerUpload));
-        // One upload belongs to one principal: it reaches what one principal
-        // alone can hold of the total, not the whole total.
-        let reach = crate::multipart::byte_shares(
-            total_multipart,
-            explicit
-                .multipart_principal_share_percent
-                .unwrap_or(crate::config::tuning::DEFAULT_MULTIPART_PRINCIPAL_SHARE_PERCENT),
-        )
-        .lone_reach();
-        let total = (total_multipart != 0).then_some((reach, ObjectSizeBound::TotalMultipart));
+        let total =
+            (total_multipart != 0).then_some((multipart_reach, ObjectSizeBound::TotalMultipart));
         match (per, total) {
             (Some(p), Some(t)) => Some(if t.0 < p.0 { t } else { p }),
             (p, t) => p.or(t),
@@ -609,10 +646,19 @@ pub fn derive_limits(
             BytesOrAuto::Auto => {
                 let (mut v, mut bound) = multipart_bound
                     .unwrap_or((default_per_upload(spool_budget), ObjectSizeBound::PerUpload));
-                // Nothing larger than the budget can ever be held.
+                // Nothing larger than the budget can ever be held; with a
+                // bucket that the proxy encrypts, the body and its ciphertext
+                // file are held together.
                 if v > spool_budget {
                     v = spool_budget;
                     bound = ObjectSizeBound::SpoolBudget;
+                }
+                if explicit.proxy_encrypted {
+                    let beside = largest_plaintext_beside_ciphertext(spool_budget);
+                    if beside < v {
+                        v = beside;
+                        bound = ObjectSizeBound::SpoolBudgetEncrypted;
+                    }
                 }
                 if explicit.s3_backend {
                     let (cap, cap_bound) = if explicit.s3_proxy_encrypted {
@@ -656,6 +702,16 @@ pub fn derive_limits(
             });
         }
     }
+    if let (Source::Explicit, true) = (max_object_size_source, explicit.proxy_encrypted) {
+        let limit = largest_plaintext_beside_ciphertext(spool_budget);
+        if max_object_size > limit {
+            warnings.push(LimitWarning::ObjectSizeAboveEncryptedBody {
+                value: max_object_size,
+                limit,
+                budget: spool_budget,
+            });
+        }
+    }
     let (reference_cache, reference_cache_source) = match explicit.reference_cache {
         Some(n) => (n.min(spool_budget), Source::Explicit),
         None => (
@@ -690,6 +746,7 @@ pub fn derive_limits(
             per_upload_source,
             total_multipart,
             total_multipart_source,
+            multipart_reach,
             max_object_size,
             max_object_size_source,
             max_object_size_bound,
@@ -793,12 +850,27 @@ impl LimitWarning {
                 format!(
                     "max_object_size is {} ({value} bytes), above the {} ({setting}) that a \
                      multipart upload can hold in the spool directory {dir}. A multipart object \
-                     larger than that is refused with EntityTooLarge after its parts arrived. \
+                     larger than that is refused with EntityTooLarge (final, not a 503) as soon \
+                     as its parts add up to the limit. \
                      {fix}, lower max_object_size, or set it to auto.",
                     human_bytes(value),
                     human_bytes(limit),
                 )
             }
+            Self::ObjectSizeAboveEncryptedBody {
+                value,
+                limit,
+                budget,
+            } => format!(
+                "max_object_size is {} ({value} bytes), above the {} that fits the spool \
+                 budget of {} ({budget} bytes) in {dir} with its ciphertext file, in a bucket \
+                 that the proxy encrypts. An object above that size is refused there with \
+                 EntityTooLarge. Raise DGP_SPOOL_MAX_BYTES, lower max_object_size, or set it \
+                 to auto.",
+                human_bytes(value),
+                human_bytes(limit),
+                human_bytes(budget),
+            ),
             Self::MultipartLimitAboveBudget {
                 which,
                 value,
@@ -1021,10 +1093,15 @@ impl ResolvedLimits {
             total_multipart: value(
                 e.total_multipart,
                 label(e.total_multipart_source, "DGP_MAX_TOTAL_MULTIPART_BYTES"),
-                match e.total_multipart_source {
-                    Source::Auto => "auto: half of the spool budget".to_string(),
-                    Source::Explicit => set_by("DGP_MAX_TOTAL_MULTIPART_BYTES", e.total_multipart),
-                },
+                format!(
+                    "{}; one principal alone can hold {} of it (DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT)",
+                    match e.total_multipart_source {
+                        Source::Auto => "auto: half of the spool budget".to_string(),
+                        Source::Explicit =>
+                            set_by("DGP_MAX_TOTAL_MULTIPART_BYTES", e.total_multipart),
+                    },
+                    human_bytes(e.multipart_reach)
+                ),
             ),
             max_object_size: value(
                 e.max_object_size,
@@ -1784,6 +1861,103 @@ mod tests {
         assert!(derive_limits(facts(60 * GIB), auto()).1.is_empty());
     }
 
+    /// A proxy-encrypted bucket holds the body AND its ciphertext file in the
+    /// spool: an auto `max_object_size` leaves room for both, and an explicit
+    /// one above that warns.
+    #[test]
+    fn auto_object_size_leaves_room_for_the_ciphertext_in_the_spool() {
+        use crate::storage::encrypting::v2::stored_len;
+        let budget = 30 * GIB;
+        let n = largest_plaintext_beside_ciphertext(budget);
+        assert!(n + stored_len(n).unwrap() <= budget);
+        assert!(n + 1 + stored_len(n + 1).unwrap() > budget);
+        // No per-upload cap and a total at the budget: the multipart reach
+        // (75 %) is above half of the spool.
+        let ex = ExplicitLimits {
+            spool: SpoolSetting::Bytes(budget),
+            per_upload: Some(0),
+            total_multipart: Some(budget),
+            ..auto()
+        };
+        let (l, _) = derive_limits(facts(500 * GIB), ex);
+        assert_eq!(l.max_object_size, reach(budget));
+        let encrypted = ExplicitLimits {
+            proxy_encrypted: true,
+            ..ex
+        };
+        let (l, w) = derive_limits(facts(500 * GIB), encrypted);
+        assert_eq!(l.max_object_size, n);
+        assert_eq!(
+            l.max_object_size_bound,
+            ObjectSizeBound::SpoolBudgetEncrypted
+        );
+        assert!(w.is_empty(), "{w:?}");
+        // An explicit value above it warns and names the variable to raise.
+        let explicit = ExplicitLimits {
+            max_object_size: BytesOrAuto::Bytes(20 * GIB),
+            ..encrypted
+        };
+        let (l, w) = derive_limits(facts(500 * GIB), explicit);
+        assert_eq!(l.max_object_size, 20 * GIB);
+        assert!(
+            w.contains(&LimitWarning::ObjectSizeAboveEncryptedBody {
+                value: 20 * GIB,
+                limit: n,
+                budget
+            }),
+            "{w:?}"
+        );
+        assert!(w
+            .iter()
+            .any(|w| w.message(Path::new("/s")).contains("DGP_SPOOL_MAX_BYTES")));
+        // Without an encrypted bucket there is no such warning.
+        let plain = ExplicitLimits {
+            max_object_size: BytesOrAuto::Bytes(20 * GIB),
+            ..ex
+        };
+        let (_, w) = derive_limits(facts(500 * GIB), plain);
+        assert!(!w
+            .iter()
+            .any(|w| matches!(w, LimitWarning::ObjectSizeAboveEncryptedBody { .. })));
+    }
+
+    proptest::proptest! {
+        /// An auto `max_object_size` never promises more than one principal
+        /// can hold: not above the per-upload limit, what one principal
+        /// reaches of the multipart total, the budget, or (with a bucket that
+        /// the proxy encrypts) the body that fits the spool beside its
+        /// ciphertext.
+        #[test]
+        fn auto_object_size_never_exceeds_what_one_principal_can_hold(
+            budget_mib in 1u64..(1u64 << 24),
+            per_upload in proptest::option::of(0u64..(1u64 << 46)),
+            total in proptest::option::of(0u64..(1u64 << 46)),
+            percent in 1u8..=100,
+            encrypted in proptest::bool::ANY,
+        ) {
+            let ex = ExplicitLimits {
+                spool: SpoolSetting::Bytes(budget_mib * MIB),
+                per_upload,
+                total_multipart: total,
+                multipart_principal_share_percent: Some(percent),
+                proxy_encrypted: encrypted,
+                ..auto()
+            };
+            let (l, _) = derive_limits(facts(1u64 << 50), ex);
+            let m = l.max_object_size;
+            proptest::prop_assert!(m <= l.spool_budget);
+            if l.per_upload != 0 {
+                proptest::prop_assert!(m <= l.per_upload);
+            }
+            if l.total_multipart != 0 {
+                proptest::prop_assert!(m <= l.multipart_reach);
+            }
+            if encrypted {
+                proptest::prop_assert!(m <= largest_plaintext_beside_ciphertext(l.spool_budget));
+            }
+        }
+    }
+
     /// With a proxy-encrypted bucket on an S3 backend, the ciphertext of an
     /// object (header + 16 bytes per 64 KiB frame) must fit in 5 TiB.
     #[test]
@@ -2276,6 +2450,7 @@ mod tests {
                         max_passthrough: BytesOrAuto::Auto,
                         s3_backend,
                         s3_proxy_encrypted: false,
+                        proxy_encrypted: false,
                         shares_device_now: false,
                     }
                 },

@@ -1337,11 +1337,11 @@ mod readiness_tests {
             "a shared reconstruction was throttled",
         ),
         (
-            "src/multipart.rs",
-            "S3Error::SlowDown(",
-            3,
+            "src/api/errors.rs",
+            "S3Error::SlowDown(retry_text)",
+            1,
             Reach::PerRequest,
-            "a multipart request met a cap, its principal's share or a full spool budget",
+            "`over_budget`: a size budget that others hold now refuses a request that fits an idle budget",
         ),
         (
             "src/maintenance/gate.rs",

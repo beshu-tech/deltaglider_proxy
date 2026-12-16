@@ -813,3 +813,61 @@ fn the_audit_class_is_never_decided_by_a_user_name() {
     );
     assert_eq!(names(&probe).len(), 1);
 }
+
+/// CLASS GUARD: a size limit answers final or retryable through ONE
+/// function, `S3Error::over_budget` (the request's least need against what
+/// the idle budget admits), never with a hand-made `SlowDown`. The multipart
+/// store, where the budgets meet, builds no refusal of its own, and a new
+/// file that makes an `EntityTooLarge` must be named here. A bare
+/// `EntityTooLarge` (no text that names the limit) is refused everywhere.
+#[test]
+fn a_size_limit_refuses_through_one_function() {
+    let sources: Vec<(String, String)> = crate::source_scan::prod_sources("src")
+        .into_iter()
+        .map(|(rel, text)| (rel, crate::source_scan::prod_text(&text)))
+        .collect();
+    let multipart = &sources
+        .iter()
+        .find(|(rel, _)| rel == "src/multipart.rs")
+        .expect("src/multipart.rs")
+        .1;
+    for built in ["S3Error::SlowDown(", "EntityTooLargeReason("] {
+        assert!(
+            !multipart.contains(built),
+            "src/multipart.rs builds {built} itself: a size limit refuses through S3Error::over_budget"
+        );
+    }
+    assert_eq!(
+        multipart.matches("S3Error::over_budget(").count(),
+        5,
+        "the multipart limits that decide final or retryable: the open-upload share and count, \
+         the principal share, the total and the per-upload part bytes (a new one goes through \
+         S3Error::over_budget and is counted here)"
+    );
+    let allowed = [
+        "src/api/errors.rs",
+        "src/api/body_ingest.rs",
+        "src/api/handlers/form_post.rs",
+        "src/deltaglider/engine/mod.rs",
+        "src/multipart.rs",
+        "src/s3_adapter_s3s/copy.rs",
+    ];
+    let mut offenders = Vec::new();
+    for (rel, text) in &sources {
+        let makes =
+            text.contains("S3Error::EntityTooLarge") || text.contains("S3Error::over_budget(");
+        if makes && !allowed.contains(&rel.as_str()) {
+            offenders.push(rel.clone());
+        }
+        assert!(
+            !text.contains("s3_error!(EntityTooLarge)"),
+            "{rel}: an EntityTooLarge must name its limit (S3Error::EntityTooLarge or over_budget)"
+        );
+    }
+    assert!(
+        offenders.is_empty(),
+        "a size limit outside the known files; decide final or retryable with \
+         S3Error::over_budget and add the file here:\n{}",
+        offenders.join("\n")
+    );
+}

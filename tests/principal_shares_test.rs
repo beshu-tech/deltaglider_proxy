@@ -602,9 +602,15 @@ async fn parts_sent_into_anothers_upload_count_for_their_sender() {
         let (code, text) = upload_part(&server, &m, "d/first.bin", &dana_upload, n).await;
         assert_eq!(code, 200, "part {n}: {text}");
     }
+    // The seventh part makes 7 MiB of M in this one upload: more than one
+    // principal ever reaches, so no retry can admit it (400, not 503).
     let (code, text) = upload_part(&server, &m, "d/first.bin", &dana_upload, 7).await;
-    assert_eq!(code, 503, "{text}");
-    assert!(text.contains("your own limit"), "{text}");
+    assert_eq!(code, 400, "{text}");
+    assert!(text.contains("EntityTooLarge"), "{text}");
+    assert!(
+        text.contains("DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT"),
+        "{text}"
+    );
 
     // D can still create an upload and send parts: its share is whole.
     let (code, xml) = create_upload(&server, &d, "d/second.bin").await;
@@ -613,6 +619,49 @@ async fn parts_sent_into_anothers_upload_count_for_their_sender() {
     assert_eq!(code, 200, "D's part: {text}");
     let (code, text) = upload_part(&server, &d, "d/first.bin", &dana_upload, 8).await;
     assert_eq!(code, 200, "D's second part: {text}");
+}
+
+/// A multipart upload that no idle budget admits gets a final 400
+/// `EntityTooLarge` that names the limit, at the part that crosses it: S3
+/// clients retry a 503 `SlowDown` and would never stop. A limit of 0 uploads
+/// is final too. The suite fails on any 5xx, so a 503 here fails the test.
+#[tokio::test]
+async fn an_upload_that_can_never_fit_is_a_final_400_not_a_503() {
+    let spool = tempfile::tempdir().unwrap();
+    let server = server(
+        &spool,
+        256,
+        &[("DGP_MAX_TOTAL_MULTIPART_BYTES", &(8 * MIB).to_string())],
+    )
+    .await;
+    let ci = user(&server, "ci-uploader").await;
+    let (code, xml) = create_upload(&server, &ci, "ci/big.bin").await;
+    assert_eq!(code, 200, "{xml}");
+    let id = upload_id(&xml);
+    // 8 MiB total, 75 % reach: six parts of one MiB of spool budget fit.
+    for n in 1..=6 {
+        let (code, text) = upload_part(&server, &ci, "ci/big.bin", &id, n).await;
+        assert_eq!(code, 200, "part {n}: {text}");
+    }
+    let (code, text) = upload_part(&server, &ci, "ci/big.bin", &id, 7).await;
+    assert_eq!(code, 400, "{text}");
+    assert!(text.contains("<Code>EntityTooLarge</Code>"), "{text}");
+    assert!(text.contains("DGP_MAX_TOTAL_MULTIPART_BYTES"), "{text}");
+    assert!(
+        text.contains("DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn no_multipart_upload_is_a_final_400_when_the_count_is_zero() {
+    let spool = tempfile::tempdir().unwrap();
+    let server = server(&spool, 256, &[("DGP_MAX_MULTIPART_UPLOADS", "0")]).await;
+    let ci = user(&server, "ci-uploader").await;
+    let (code, text) = create_upload(&server, &ci, "ci/big.bin").await;
+    assert_eq!(code, 400, "{text}");
+    assert!(text.contains("<Code>EntityTooLarge</Code>"), "{text}");
+    assert!(text.contains("DGP_MAX_MULTIPART_UPLOADS"), "{text}");
 }
 
 /// The single CI uploader: with the default shares ONE principal uploads a

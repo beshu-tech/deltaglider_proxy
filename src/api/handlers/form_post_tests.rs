@@ -956,6 +956,12 @@ async fn the_form_length_is_judged_before_a_byte_is_read() {
         .await
         .unwrap_err();
         assert_eq!(err.code(), code, "{what}: {err:?}");
+        if code == "EntityTooLarge" {
+            assert!(
+                err.to_string().contains("DGP_MAX_OBJECT_SIZE"),
+                "{what}: {err}"
+            );
+        }
         assert!(!read.load(Ordering::SeqCst), "{what}: the form was read");
     }
 }

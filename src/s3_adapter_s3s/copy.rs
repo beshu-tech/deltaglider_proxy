@@ -92,7 +92,11 @@ pub(super) async fn copy_object(
         source_meta.user_metadata.clone()
     };
     if source_meta.file_size > copy_size_limit(&engine) {
-        return Err(s3s::s3_error!(EntityTooLarge));
+        return Err(crate::api::S3Error::EntityTooLarge {
+            size: source_meta.file_size,
+            max: copy_size_limit(&engine),
+        }
+        .into());
     }
     // The stored object moves as it is when the destination stores it in
     // the same form: a delta into a key that stores deltas (the `.delta`
@@ -422,8 +426,13 @@ pub(super) async fn upload_part_copy(
         None => len.checked_sub(1).map(|last| (0, last)),
     };
     let part_len = range.map_or(0, |(start, end)| (end - start) as u64 + 1);
-    if part_len > super::multipart::part_size_limit(engine.max_object_size()) {
-        return Err(s3s::s3_error!(EntityTooLarge));
+    let part_limit = super::multipart::part_size_limit(engine.max_object_size());
+    if part_len > part_limit {
+        return Err(crate::api::S3Error::EntityTooLarge {
+            size: part_len,
+            max: part_limit,
+        }
+        .into());
     }
     // The upload admits the part before a byte of the source is read.
     let payer = crate::iam::principal_id(auth_user.as_deref());
@@ -757,6 +766,47 @@ mod large_copy_tests {
         copy_object(&svc, request(copy("b/app.zip"))).await.unwrap();
         let meta = state.engine.load().head("dst", "b/app.zip").await.unwrap();
         assert!(!meta.is_delta());
+    }
+
+    /// A source above the copy limit is a final EntityTooLarge that names
+    /// the limit and its setting: a bare one left the client no way to know.
+    #[tokio::test]
+    async fn a_source_above_the_copy_limit_says_which_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::Config {
+            max_passthrough_object_size: (64 * 1024).into(),
+            ..Default::default()
+        };
+        let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
+            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+                .await
+                .unwrap(),
+        );
+        let engine: DynEngine =
+            DeltaGliderEngine::new_with_backend(Arc::new(backend), &config, None);
+        for b in ["src", "dst"] {
+            engine.create_bucket(b).await.unwrap();
+        }
+        let body: Vec<u8> = (0..300 * 1024u32).map(|i| (i * 7 % 253) as u8).collect();
+        engine
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "a/photo.jpg",
+                &body,
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        let svc = service(AppState::for_tests(engine));
+        let err = copy_object(&svc, request(copy("b/photo.jpg")))
+            .await
+            .unwrap_err();
+        assert_eq!(*err.code(), s3s::S3ErrorCode::EntityTooLarge, "{err:?}");
+        let text = err.message().unwrap_or_default();
+        assert!(text.contains("DGP_MAX_OBJECT_SIZE"), "{text}");
+        assert!(text.contains("never fit"), "{text}");
     }
 }
 

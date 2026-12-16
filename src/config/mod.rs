@@ -1435,6 +1435,7 @@ impl Config {
             .collect();
         let s3_backend = self.has_s3_backend();
         let s3_proxy_encrypted = self.s3_proxy_encrypted();
+        let proxy_encrypted = self.proxy_encrypted_anywhere();
         // The roots of the boot: the filesystem backends and the state
         // directory.
         let mut roots = self.filesystem_roots();
@@ -1466,6 +1467,7 @@ impl Config {
                     max_passthrough: self.max_passthrough_object_size,
                     s3_backend,
                     s3_proxy_encrypted,
+                    proxy_encrypted,
                     shares_device_now,
                 },
             );
@@ -2245,6 +2247,21 @@ impl Config {
             .iter()
             .map(|b| (b.name.as_str(), &b.backend))
             .collect()
+    }
+
+    /// Does any running backend host a bucket that the proxy encrypts? Its
+    /// body and its ciphertext file are in the spool together.
+    pub fn proxy_encrypted_anywhere(&self) -> bool {
+        let pes = self.proxy_encrypted_storage();
+        let hosts: std::collections::BTreeSet<&str> = pes
+            .sites
+            .iter()
+            .map(String::as_str)
+            .chain(pes.buckets.values().map(String::as_str))
+            .collect();
+        self.effective_backends()
+            .iter()
+            .any(|(name, _)| hosts.contains(name))
     }
 
     /// Does an S3 backend host a bucket that the proxy encrypts

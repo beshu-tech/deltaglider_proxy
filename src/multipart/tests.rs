@@ -2134,8 +2134,9 @@ fn a_lone_principal_can_hold_three_quarters_of_the_part_bytes() {
     for n in 1..=6 {
         put_by("dana", &store, &id, "b", "k", n, b"x").unwrap();
     }
+    // One upload of 7 MiB can never fit what one principal reaches: final.
     let err = put_by("dana", &store, &id, "b", "k", 7, b"x").unwrap_err();
-    assert!(is_own_limit(&err), "got {err:?}");
+    assert!(err.is_never(), "got {err:?}");
     // The last quarter is one other principal's share.
     let id = create_as(&store, "ci-uploader").unwrap();
     put_by("ci-uploader", &store, &id, "b", "k", 1, b"x").unwrap();
@@ -2159,7 +2160,7 @@ fn a_part_is_paid_by_the_principal_that_sends_it() {
         put_by("mallory", &store, &victim_upload, "b", "k", n, b"x").unwrap();
     }
     let err = put_by("mallory", &store, &victim_upload, "b", "k", 7, b"x").unwrap_err();
-    assert!(is_own_limit(&err), "got {err:?}");
+    assert!(err.is_never(), "got {err:?}");
     // Dana still has its own share, in the same upload and in a new one.
     put_by("dana", &store, &victim_upload, "b", "k", 7, b"x").unwrap();
     let second = create_as(&store, "dana").unwrap();
@@ -2381,4 +2382,98 @@ fn a_part_admitted_during_the_removal_never_loses_its_upload() {
     }
     assert_eq!(won + lost, 300);
     assert!(won > 0 && lost > 0, "one side always won: {won} / {lost}");
+}
+
+// ---- final or retryable: a size that no idle budget admits is never a 503 ----
+
+fn mib_part() -> Vec<u8> {
+    vec![0u8; MIB as usize]
+}
+
+/// The text of a final refusal.
+fn final_text(err: &S3Error) -> &str {
+    match err {
+        S3Error::EntityTooLargeReason(m) => m,
+        other => panic!("not a final EntityTooLarge: {other:?}"),
+    }
+}
+
+#[test]
+fn one_upload_above_the_reach_of_one_principal_is_final_not_a_503() {
+    let dir = tempfile::tempdir().unwrap();
+    // 8 MiB total at 25 %: one principal alone reaches 6 MiB.
+    let store = shared_store(&dir);
+    let id = create_as(&store, "a").unwrap();
+    for n in 1..=6 {
+        put_by("a", &store, &id, "b", "k", n, mib_part()).unwrap();
+    }
+    let err = put_by("a", &store, &id, "b", "k", 7, mib_part()).unwrap_err();
+    let text = final_text(&err);
+    assert!(text.contains(PRINCIPAL_SHARE_ENV), "{text}");
+    assert!(text.contains(MAX_TOTAL_MULTIPART_ENV), "{text}");
+}
+
+#[test]
+fn a_principal_that_holds_its_reach_in_other_uploads_is_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = shared_store(&dir);
+    let first = create_as(&store, "a").unwrap();
+    for n in 1..=6 {
+        put_by("a", &store, &first, "b", "k", n, mib_part()).unwrap();
+    }
+    // A second upload of one MiB fits an idle budget: only the first
+    // upload of this principal stands in the way, and it can complete.
+    let second = create_as(&store, "a").unwrap();
+    let err = put_by("a", &store, &second, "b", "k", 1, mib_part()).unwrap_err();
+    assert!(is_own_limit(&err), "{err:?}");
+}
+
+#[test]
+fn one_upload_above_the_total_cap_is_final_not_a_503() {
+    // 2 MiB cap; three principals send one part each to ONE upload, so no
+    // principal is above its share and only the total cap can refuse.
+    let store = MultipartStore::new_for_test(10 * MIB, 2 * MIB, Duration::hours(24))
+        .with_principal_share(100);
+    let id = store.create("b", "k", None, HashMap::new()).unwrap();
+    put_by("a", &store, &id, "b", "k", 1, mib_part()).unwrap();
+    put_by("b", &store, &id, "b", "k", 2, mib_part()).unwrap();
+    let err = put_by("c", &store, &id, "b", "k", 3, [0u8; 1]).unwrap_err();
+    let text = final_text(&err);
+    assert!(text.contains(MAX_TOTAL_MULTIPART_ENV), "{text}");
+}
+
+#[test]
+fn a_total_cap_that_other_uploads_fill_is_still_retried() {
+    let store = MultipartStore::new_for_test(10 * MIB, 2 * MIB, Duration::hours(24))
+        .with_principal_share(100);
+    let a = store.create("b", "a", None, HashMap::new()).unwrap();
+    let b = store.create("b", "b", None, HashMap::new()).unwrap();
+    put_by("a", &store, &a, "b", "a", 1, mib_part()).unwrap();
+    put_by("a", &store, &b, "b", "b", 1, mib_part()).unwrap();
+    let c = store.create("b", "c", None, HashMap::new()).unwrap();
+    let err = put_by("c", &store, &c, "b", "c", 1, [0u8; 1]).unwrap_err();
+    assert!(
+        matches!(&err, S3Error::SlowDown(m) if m.contains("over the cap")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn no_multipart_upload_when_the_count_is_zero_is_final() {
+    let mut store = unshared(1 << 30);
+    store.max_uploads = 0;
+    let err = store.create("b", "k", None, HashMap::new()).unwrap_err();
+    assert!(
+        final_text(&err).contains("DGP_MAX_MULTIPART_UPLOADS"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn a_full_upload_count_is_retried() {
+    let mut store = unshared(1 << 30);
+    store.max_uploads = 1;
+    store.create("b", "k", None, HashMap::new()).unwrap();
+    let err = store.create("b", "j", None, HashMap::new()).unwrap_err();
+    assert!(matches!(err, S3Error::SlowDown(_)), "{err:?}");
 }

@@ -425,6 +425,10 @@ async fn the_headers_are_judged_before_a_byte_is_read() {
         }
         let err = rig.put(req).await.unwrap_err();
         assert_eq!(err.code().as_str(), code, "{what}: {err:?}");
+        if what == "above max_object_size" {
+            let text = err.message().unwrap_or("");
+            assert!(text.contains("DGP_MAX_OBJECT_SIZE"), "{what}: {err:?}");
+        }
         if what == "above the spool budget" {
             assert!(
                 err.message().unwrap_or("").contains("DGP_SPOOL_MAX_BYTES"),
@@ -623,6 +627,10 @@ async fn every_part_failure_keeps_nothing_and_restores_the_budgets() {
     for (what, req, code) in cases {
         let err = rig.part(req).await.unwrap_err();
         assert_eq!(err.code().as_str(), code, "{what}: {err:?}");
+        if code == "EntityTooLarge" {
+            let text = err.message().unwrap_or_default();
+            assert!(text.contains("DGP_MAX_OBJECT_SIZE"), "{what}: {text}");
+        }
         assert!(
             rig.svc
                 .state

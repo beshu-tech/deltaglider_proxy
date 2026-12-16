@@ -126,7 +126,7 @@ pub enum S3Error {
     #[error("BucketAlreadyExists: The requested bucket name is not available.")]
     BucketAlreadyExists(String),
 
-    #[error("EntityTooLarge: Your proposed upload exceeds the maximum allowed size.")]
+    #[error("EntityTooLarge: {}", too_large_text(.size, .max))]
     EntityTooLarge { size: u64, max: u64 },
 
     /// `EntityTooLarge` whose message names the limit (and how to raise it).
@@ -415,7 +415,9 @@ impl From<S3Error> for s3s::S3Error {
             S3Error::NoSuchBucket(_) => s3s::s3_error!(NoSuchBucket),
             S3Error::BucketAlreadyExists(_) => s3s::s3_error!(BucketAlreadyExists),
             S3Error::BucketNotEmpty(_) => s3s::s3_error!(BucketNotEmpty),
-            S3Error::EntityTooLarge { .. } => s3s::s3_error!(EntityTooLarge),
+            S3Error::EntityTooLarge { size, max } => {
+                s3s::s3_error!(EntityTooLarge, "{}", too_large_text(&size, &max))
+            }
             S3Error::EntityTooLargeReason(msg) => s3s::s3_error!(EntityTooLarge, "{}", msg),
             S3Error::InvalidArgument(msg) => s3s::s3_error!(InvalidArgument, "{}", msg),
             S3Error::KeyTooLong(msg) => s3s::s3_error!(KeyTooLongError, "{}", msg),
@@ -716,7 +718,45 @@ pub fn sanitise_for_client(err: &dyn std::fmt::Display) -> String {
 /// The client text of a sanitised 500.
 const SANITISED_500: &str = "Internal server error. See server logs for details.";
 
+/// The text of a request above a size limit: the limit that it passed, the
+/// setting that changes it, and that a retry does not help.
+fn too_large_text(size: &u64, max: &u64) -> String {
+    format!(
+        "a request of {size} bytes is above the limit of {max} bytes: max_object_size \
+         (advanced.max_object_size, DGP_MAX_OBJECT_SIZE) for an object, 5 GiB for one part or \
+         one copy source. This request can never fit, so a retry does not help"
+    )
+}
+
 impl S3Error {
+    /// THE decision of a refusal that a size budget makes: final or
+    /// retryable. `needed`: the least that the request must hold of the
+    /// budget when every other request holds nothing. `reach`: the most
+    /// that the budget admits to this request in that case. Above it, no
+    /// retry can succeed, so the answer is `EntityTooLarge` with `final_text`
+    /// (it names the limit and how to change it). At or below it, the
+    /// refusal depends on what the others hold now: `503 SlowDown` with
+    /// `retry_text`. Every size limit of a request answers through here
+    /// (guard `a_size_limit_refuses_through_one_function`).
+    pub fn over_budget(needed: u64, reach: u64, final_text: String, retry_text: String) -> Self {
+        if needed > reach {
+            S3Error::EntityTooLargeReason(format!(
+                "{final_text}. This request can never fit, so a retry does not help"
+            ))
+        } else {
+            S3Error::SlowDown(retry_text)
+        }
+    }
+
+    /// Is this the final answer of [`Self::over_budget`] (or any other
+    /// `EntityTooLarge`)? A client must not retry it.
+    pub fn is_never(&self) -> bool {
+        matches!(
+            self,
+            S3Error::EntityTooLarge { .. } | S3Error::EntityTooLargeReason(_)
+        )
+    }
+
     /// THE answer to a copy whose source changed while it was copied: 503
     /// SlowDown, so the client retries, and the retry judges the new
     /// object.
@@ -733,6 +773,33 @@ impl S3Error {
 
 #[cfg(test)]
 mod tests {
+    /// THE decision of a size budget: a need above what the idle budget
+    /// admits is final (400, names the limit), at or below it is a retry.
+    #[test]
+    fn over_budget_is_final_only_above_the_idle_reach() {
+        let at = S3Error::over_budget(10, 10, "final".into(), "retry".into());
+        assert!(
+            matches!(&at, S3Error::SlowDown(m) if m == "retry"),
+            "{at:?}"
+        );
+        assert!(!at.is_never());
+        let above = S3Error::over_budget(11, 10, "limit X".into(), "retry".into());
+        assert!(above.is_never());
+        assert_eq!(above.status_code(), StatusCode::BAD_REQUEST);
+        assert_eq!(above.code(), "EntityTooLarge");
+        let text = above.to_string();
+        assert!(
+            text.contains("limit X") && text.contains("never fit"),
+            "{text}"
+        );
+        // A request of a size above a limit names its setting on the wire.
+        let too_large = S3Error::EntityTooLarge { size: 9, max: 5 };
+        assert!(too_large.is_never());
+        assert!(too_large.to_string().contains("DGP_MAX_OBJECT_SIZE"));
+        let wire: s3s::S3Error = too_large.into();
+        assert!(wire.message().unwrap_or("").contains("DGP_MAX_OBJECT_SIZE"));
+    }
+
     use super::*;
 
     /// An admission `reject` answers an S3 XML error that an SDK parses:

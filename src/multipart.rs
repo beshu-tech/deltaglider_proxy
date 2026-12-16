@@ -369,12 +369,6 @@ struct ValidatedParts {
 /// (percent, 1-100): see [`crate::budget_share`].
 pub const PRINCIPAL_SHARE_ENV: &str = "DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT";
 
-/// The 503 of a principal that reached its own limit: the message says that
-/// the limit is the caller's, so an operator does not look for a full proxy.
-fn own_limit_error(detail: String) -> S3Error {
-    S3Error::SlowDown(format!("This is your own limit, not the proxy's: {detail}"))
-}
-
 /// The limits of the open-upload count for `max_uploads` and a share of
 /// `percent`: at least one upload.
 pub fn upload_shares(max_uploads: usize, percent: u8) -> crate::budget_share::Shares {
@@ -815,24 +809,39 @@ impl MultipartStore {
         let shares = upload_shares(self.max_uploads, self.principal_share_percent);
         let own = uploads.values().filter(|u| u.owner == owner).count() as u64;
         if !shares.admits(own, uploads.len() as u64, 1, false) {
-            return Err(own_limit_error(format!(
-                "you have {own} open multipart uploads and the others have {}; one principal \
-                 may hold {} on its own, or up to {} while all uploads together stay within \
-                 that ({PRINCIPAL_SHARE_ENV} is {} percent of {}); complete or abort some of \
-                 your uploads",
-                uploads.len() as u64 - own,
-                shares.own_cap(),
-                shares.shared_cap(),
-                self.principal_share_percent,
-                self.max_uploads
-            )));
+            // One upload needs one slot of the count: it always fits when idle.
+            return Err(S3Error::over_budget(
+                1,
+                shares.lone_reach(),
+                String::new(),
+                format!(
+                    "This is your own limit, not the proxy's: you have {own} open multipart \
+                     uploads and the others have {}; one principal may hold {} on its own, or \
+                     up to {} while all uploads together stay within that \
+                     ({PRINCIPAL_SHARE_ENV} is {} percent of {}); complete or abort some of \
+                     your uploads",
+                    uploads.len() as u64 - own,
+                    shares.own_cap(),
+                    shares.shared_cap(),
+                    self.principal_share_percent,
+                    self.max_uploads
+                ),
+            ));
         }
         // Enforce maximum concurrent uploads to prevent resource exhaustion
         if uploads.len() >= self.max_uploads {
-            return Err(S3Error::SlowDown(format!(
-                "Too many concurrent multipart uploads (max {})",
-                self.max_uploads
-            )));
+            // A limit of 0 admits no upload at all: no retry changes that.
+            return Err(S3Error::over_budget(
+                1,
+                self.max_uploads as u64,
+                "multipart uploads are off: DGP_MAX_MULTIPART_UPLOADS is 0. Raise it to allow \
+                 multipart uploads"
+                    .to_string(),
+                format!(
+                    "Too many concurrent multipart uploads (max {})",
+                    self.max_uploads
+                ),
+            ));
         }
 
         let upload = MultipartUpload {
@@ -1062,8 +1071,31 @@ impl MultipartStore {
         let charge = part_charge(size);
         let old_charge = old_part_size.map_or(0, part_charge);
         let delta: i64 = charge as i64 - old_charge as i64;
-        // A part that only shrinks the payer's own holding is never refused for it.
+        // What the parts of this upload hold of the spool budget after this
+        // part: the upload needs this much whoever else is idle, so a cap
+        // that it passes is a final answer, not a retry. Parts that still
+        // stream are left out: a client may send a part again while the
+        // first try streams, and only one of the two stays.
+        let landed_after = upload
+            .parts
+            .values()
+            .map(|p| part_charge(p.size))
+            .sum::<u64>()
+            .saturating_sub(old_charge)
+            .saturating_add(charge);
+        // The same for the payer alone: the parts that it sent to this upload.
         let same_payer = old_part.is_some_and(|p| p.payer == payer);
+        let payer_in_upload_after = upload
+            .parts
+            .values()
+            .filter(|p| p.payer == payer)
+            .map(|p| part_charge(p.size))
+            .sum::<u64>()
+            .saturating_sub(if same_payer { old_charge } else { 0 })
+            .saturating_add(charge);
+        // A refusal that no retry changes beats one that a retry may change.
+        let mut retry = None;
+        // A part that only shrinks the payer's own holding is never refused for it.
         if delta > 0 || (old_part.is_some() && !same_payer) {
             let cap = self.max_total_multipart_bytes();
             let shares = byte_shares(cap, self.principal_share_percent);
@@ -1082,18 +1114,34 @@ impl MultipartStore {
                 .saturating_add(admitted.total)
                 .saturating_sub(old_charge);
             if !shares.admits(own_held, total_held, charge, false) {
-                return Err(own_limit_error(format!(
-                    "your multipart parts would hold {} bytes of spool budget and all uploads \
-                     hold {total_held} bytes; one principal may hold {} bytes on its own, or \
-                     up to {} bytes while all parts together stay within that \
-                     ({PRINCIPAL_SHARE_ENV} is {} percent of {MAX_TOTAL_MULTIPART_ENV}; each \
-                     part holds whole MiB, at least one); complete or abort some of your \
-                     uploads",
-                    own_held.saturating_add(charge),
-                    shares.own_cap(),
-                    shares.shared_cap(),
-                    self.principal_share_percent,
-                )));
+                let err = S3Error::over_budget(
+                    payer_in_upload_after,
+                    shares.lone_reach(),
+                    format!(
+                        "this multipart upload would hold {payer_in_upload_after} bytes of the \
+                         spool budget for one principal, and one principal can hold at most \
+                         {} bytes of it: the larger of its share and the rest \
+                         ({PRINCIPAL_SHARE_ENV} is {} percent of {MAX_TOTAL_MULTIPART_ENV}, \
+                         which is {cap} bytes; each part holds whole MiB, at least one). Raise \
+                         {MAX_TOTAL_MULTIPART_ENV} or {PRINCIPAL_SHARE_ENV}, or send a smaller \
+                         object",
+                        shares.lone_reach(),
+                        self.principal_share_percent,
+                    ),
+                    format!(
+                        "This is your own limit, not the proxy's: your multipart parts would \
+                         hold {} bytes of spool budget and all uploads hold {total_held} bytes; \
+                         one principal may hold {} bytes on its own, or up to {} bytes while \
+                         all parts together stay within that ({PRINCIPAL_SHARE_ENV} is {} \
+                         percent of {MAX_TOTAL_MULTIPART_ENV}; each part holds whole MiB, at \
+                         least one); complete or abort some of your uploads",
+                        own_held.saturating_add(charge),
+                        shares.own_cap(),
+                        shares.shared_cap(),
+                        self.principal_share_percent,
+                    ),
+                );
+                retry = Some(err);
             }
             let new_total = total_held.saturating_add(charge);
             if new_total > cap {
@@ -1105,24 +1153,30 @@ impl MultipartStore {
                         self.spool.budget_note()
                     )
                 };
-                return Err(S3Error::SlowDown(format!(
-                    "Multipart uploads would hold {new_total} bytes of spool budget, over the cap \
-                     of {cap} bytes ({MAX_TOTAL_MULTIPART_ENV}, {origin}; each part holds whole \
-                     MiB, at least one)"
-                )));
+                let err = S3Error::over_budget(
+                    landed_after,
+                    cap,
+                    format!(
+                        "this multipart upload would hold {landed_after} bytes of spool budget, \
+                         and all open uploads together may hold at most {cap} bytes \
+                         ({MAX_TOTAL_MULTIPART_ENV}, {origin}; each part holds whole MiB, at \
+                         least one). Raise {MAX_TOTAL_MULTIPART_ENV} or DGP_SPOOL_MAX_BYTES"
+                    ),
+                    format!(
+                        "Multipart uploads would hold {new_total} bytes of spool budget, over \
+                         the cap of {cap} bytes ({MAX_TOTAL_MULTIPART_ENV}, {origin}; each part \
+                         holds whole MiB, at least one)"
+                    ),
+                );
+                if err.is_never() || retry.is_none() {
+                    retry = Some(err);
+                }
             }
         }
-
         if let Some(cap) = relay_upload_cap(self.spool.max_bytes(), self.relay_upload_max) {
-            let held_after = upload
-                .parts
-                .values()
-                .map(|p| part_charge(p.size))
-                .sum::<u64>()
-                .saturating_sub(old_charge)
-                .saturating_add(admitted.of(&upload.upload_id))
-                .saturating_add(charge);
-            if held_after > cap {
+            // The upload's own bytes only: no other upload changes this answer.
+            let upload_after = landed_after.saturating_add(admitted.of(&upload.upload_id));
+            if upload_after > cap {
                 let origin = if self.relay_upload_max.is_some() {
                     "set explicitly".to_string()
                 } else {
@@ -1131,15 +1185,24 @@ impl MultipartStore {
                         self.spool.budget_note()
                     )
                 };
-                return Err(S3Error::EntityTooLargeReason(format!(
-                    "this multipart upload would hold {held_after} bytes of spool budget for its \
-                     relay parts (each part holds whole MiB, at least one); one upload may hold \
-                     at most {cap} bytes ({RELAY_UPLOAD_MAX_ENV}, {origin}; 0 = no per-upload \
-                     cap). Set {RELAY_UPLOAD_MAX_ENV} or DGP_SPOOL_MAX_BYTES to change it"
-                )));
+                return Err(S3Error::over_budget(
+                    upload_after,
+                    cap,
+                    format!(
+                        "this multipart upload would hold {upload_after} bytes of spool budget \
+                         for its relay parts (each part holds whole MiB, at least one); one \
+                         upload may hold at most {cap} bytes ({RELAY_UPLOAD_MAX_ENV}, {origin}; \
+                         0 = no per-upload cap). Set {RELAY_UPLOAD_MAX_ENV} or \
+                         DGP_SPOOL_MAX_BYTES to change it"
+                    ),
+                    String::new(),
+                ));
             }
         }
-        Ok(delta)
+        match retry {
+            Some(err) => Err(err),
+            None => Ok(delta),
+        }
     }
 
     /// Whether the upload exists (Open or Completing).
