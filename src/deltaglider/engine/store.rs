@@ -1291,6 +1291,9 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         fresh_baseline: bool,
         max_ratio: f32,
     ) -> Result<(EncodeOutcome, EncodedDelta), EngineError> {
+        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
+        // protection): the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         // ONE timed, combined reservation for both spools (ref + delta) — two raw
         // sequential acquire()s self-deadlock when 2×size > budget, the exact
         // class the GET path uses acquire_pair to prevent (mega-review finding).
@@ -1373,8 +1376,6 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let delta_path = delta_spool.path().to_path_buf();
         let encode_start = Instant::now();
 
-        // The codec's stall watchdog bounds this phase: the request's total clock waits.
-        let _total_clock = crate::request_deadline::pause();
         // Encode body→delta spool, aborting if the delta exceeds the cap (ratio
         // loses — Spike C). A capped-write error signals "passthrough wins".
         let encoded = tokio::task::spawn_blocking(move || -> Result<Option<u64>, EngineError> {
@@ -1732,6 +1733,9 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         xnode: &super::ReferenceLockGuard,
         verify: bool,
     ) -> Result<ReferenceHeal, EngineError> {
+        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
+        // protection): the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         // The size from the read itself: a broken reference may record none.
         let source = self
             .storage

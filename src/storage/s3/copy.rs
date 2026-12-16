@@ -211,6 +211,8 @@ impl S3Backend {
         headers: &HashMap<String, String>,
         size: u64,
     ) -> Result<String, (CopyFailure, StorageError)> {
+        // Its own timeouts bound this transfer: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let mut request = self
             .bulk_client
             .copy_object()
@@ -295,6 +297,8 @@ impl S3Backend {
         plan: &PartsCopy<'_>,
         upload_id: &str,
     ) -> Result<String, (CopyFailure, StorageError)> {
+        // Its own timeouts bound this transfer: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let PartsCopy {
             bucket,
             key,

@@ -675,6 +675,9 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         metadata: &FileMetadata,
         spool: crate::deltaglider::spool::Spool,
     ) -> Result<crate::deltaglider::spool::Spool, EngineError> {
+        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
+        // protection): the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let source = self
             .storage
             .open_reference_source(bucket, deltaspace_id)
@@ -701,6 +704,9 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         metadata: &FileMetadata,
         filled: &parking_lot::Mutex<Option<StreamCharge>>,
     ) -> Result<crate::deltaglider::spool::Spool, EngineError> {
+        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
+        // protection): the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         use std::io::Write;
 
         // Asked BEFORE anything is reserved, downloaded or decoded: the fill
@@ -762,8 +768,6 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         // max_stdout guard was missing on the streaming path).
         let output_cap = metadata.file_size;
 
-        // The codec's stall watchdog bounds this phase: the request's total clock waits.
-        let _total_clock = crate::request_deadline::pause();
         // A Write sink that tees to the spool file AND a running SHA-256, capped.
         let actual_sha = tokio::task::spawn_blocking(move || -> Result<String, EngineError> {
             struct HashingWriter<W: Write> {
@@ -876,6 +880,9 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         metadata: &FileMetadata,
         fill: Option<&crate::deltaglider::spool::FillCharge>,
     ) -> Result<DecodeSpools, EngineError> {
+        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
+        // protection): the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let ref_sha256 = match &metadata.storage_info {
             StorageInfo::Delta { ref_sha256, .. } => ref_sha256.as_str(),
             _ => "",
@@ -974,6 +981,9 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         held: &crate::deltaglider::spool::Spool,
         charge: Charge<'_>,
     ) -> Result<crate::deltaglider::spool::Spool, SharedReferenceError> {
+        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
+        // protection): the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let source = self
             .storage
             .open_reference_source(bucket, deltaspace_id)

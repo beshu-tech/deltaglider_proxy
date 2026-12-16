@@ -629,6 +629,7 @@ fn size_dependent_requests_carry_their_own_timeouts() {
         ),
     ];
     let mut offenders = Vec::new();
+    let mut unpaused = std::collections::BTreeSet::new();
     let mut checked = 0;
     let mut exempted = std::collections::BTreeSet::new();
     for src in crate::source_scan::ast::src() {
@@ -649,6 +650,13 @@ fn size_dependent_requests_carry_their_own_timeouts() {
                 continue;
             }
             checked += 1;
+            // Its own timeouts bound the request, so the request's total
+            // clock waits (`request_deadline::pause`).
+            if !calls.iter().any(|c| {
+                c.func == op.func && !c.method && c.name.ends_with("request_deadline::pause")
+            }) {
+                unpaused.insert(format!("{}: fn {func}", src.rel));
+            }
             // The next request of the function: the override of this
             // one comes before it.
             let next_op = calls
@@ -692,5 +700,67 @@ fn size_dependent_requests_carry_their_own_timeouts() {
         "a size-dependent request without `.customize().config_override(<upload_config | \
          part_config | complete_config>)`:\n{}",
         offenders.join("\n")
+    );
+    assert!(
+        unpaused.is_empty(),
+        "a size-dependent request whose function does not pause the total clock \
+         (`crate::request_deadline::pause()`): a transfer that its own timeouts bound ends \
+         in 504 at the request total only because it is large:\n{}",
+        unpaused.into_iter().collect::<Vec<_>>().join("\n")
+    );
+}
+
+/// The engine functions that download a whole object (the reference of a
+/// delta, the delta of a large GET) pause the request's total clock: the
+/// backend bounds the download by its own stall rules (S3: read timeout and
+/// stalled-stream protection), so it never ends in 504 only because the
+/// object is large.
+#[test]
+fn whole_object_downloads_pause_the_total_clock() {
+    const DOWNLOADS: [&str; 2] = ["get_reference_to_file", "open_reference_source"];
+    // Functions that read the delta itself, by name.
+    const NAMED: [(&str, &str); 1] = [(
+        "src/deltaglider/engine/retrieve.rs",
+        "reconstruct_delta_to_spool",
+    )];
+    let mut offenders = std::collections::BTreeSet::new();
+    let mut seen = 0;
+    for src in crate::source_scan::ast::src() {
+        if !src.rel.starts_with("src/deltaglider/engine/") {
+            continue;
+        }
+        let calls = &src.prod.calls;
+        let pauses = |func: usize| {
+            calls
+                .iter()
+                .any(|c| c.func == func && !c.method && c.name.ends_with("request_deadline::pause"))
+        };
+        for c in calls
+            .iter()
+            .filter(|c| c.method && DOWNLOADS.contains(&c.name.as_str()))
+        {
+            seen += 1;
+            if !pauses(c.func) {
+                offenders.insert(format!("{}: fn {}", src.rel, src.fn_name(c.func)));
+            }
+        }
+        for c in calls {
+            if NAMED
+                .iter()
+                .any(|(file, f)| *file == src.rel && *f == src.fn_name(c.func))
+            {
+                seen += 1;
+                if !pauses(c.func) {
+                    offenders.insert(format!("{}: fn {}", src.rel, src.fn_name(c.func)));
+                }
+            }
+        }
+    }
+    assert!(seen >= 6, "the scan saw only {seen} downloads: it is blind");
+    assert!(
+        offenders.is_empty(),
+        "a function that downloads a whole object does not pause the total clock \
+         (`crate::request_deadline::pause()`):\n{}",
+        offenders.into_iter().collect::<Vec<_>>().join("\n")
     );
 }

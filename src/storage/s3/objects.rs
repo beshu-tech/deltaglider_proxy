@@ -158,6 +158,8 @@ impl S3Backend {
         known_head: Option<&aws_sdk_s3::operation::head_object::HeadObjectOutput>,
         keep_stored_dg: bool,
     ) -> Result<Option<String>, StorageError> {
+        // Its own timeouts bound this transfer: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let copy_source = format!("{}/{}", bucket, encode_copy_source_key(key));
         // HEAD first: REPLACE drops everything the request does not restate
         // (a foreign object's own metadata and headers, D17).
@@ -393,6 +395,8 @@ impl S3Backend {
         fence: &RefFence,
         on_unsupported: OnUnsupported,
     ) -> Result<FencedPut, StorageError> {
+        // Its own timeouts bound this transfer: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let mut fence = fence.clone();
         let mut headers = self.metadata_to_headers(metadata);
         // Stamp the native-encryption marker so reads know this object

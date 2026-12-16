@@ -1360,6 +1360,8 @@ impl StorageBackend for S3Backend {
         part_number: i32,
         data: Bytes,
     ) -> Result<UploadedPart, StorageError> {
+        // Its own timeouts bound this transfer: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let key = self.passthrough_key(prefix, filename);
         // The SDK retries throttles, 5xx and timeouts; this loop only the
         // Hetzner 400 (see `is_unidentified_400`).
@@ -1408,6 +1410,8 @@ impl StorageBackend for S3Backend {
         _assembled: &[Bytes],
         _metadata: &FileMetadata,
     ) -> Result<String, StorageError> {
+        // Its own timeouts bound this transfer: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
         let key = self.passthrough_key(prefix, filename);
         let completed_parts: Vec<CompletedPart> = parts

@@ -364,6 +364,8 @@ impl S3Backend {
         offset: u64,
         len: u64,
     ) -> Result<aws_sdk_s3::types::CompletedPart, StorageError> {
+        // Its own timeouts bound this transfer: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         let (bucket, key) = (put.bucket, put.key);
         if crate::config::test_seams::test_seams().put_fail_part == Some(number) {
             // The earlier parts are on the backend by now: the abort has
@@ -406,6 +408,8 @@ impl S3Backend {
         upload_id: &str,
         ranges: &[(u64, u64)],
     ) -> Result<FencedPut, StorageError> {
+        // Its own timeouts bound this transfer: the request's total clock waits.
+        let _total_clock = crate::request_deadline::pause();
         use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
         let MultipartPut {
             bucket,
