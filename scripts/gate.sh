@@ -24,7 +24,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UI="$ROOT/demo/s3-browser/ui"
 cd "$ROOT"
 
-MODE=fast DRY=0 WITH_UI=0 WITH_QA=0 SKIP_MINIO=0 FILTER="" INTEGRATION="" UI_FILTER=""
+MODE="" DRY=0 WITH_UI=0 WITH_QA=0 SKIP_MINIO=0 FILTER="" INTEGRATION="" UI_FILTER=""
 BASE="${GATE_BASE:-origin/main}"
 need_value() { [[ $# -ge 2 && -n "$2" ]] || { echo "error: $1 needs a value" >&2; exit 2; }; }
 while (($# > 0)); do
@@ -44,6 +44,9 @@ while (($# > 0)); do
   esac
   shift
 done
+if [[ -z "$MODE" ]]; then
+  if [[ -n "${GATE_SCOPE:-}" ]]; then MODE=full; else MODE=fast; fi
+fi
 if [[ "$MODE" == fast ]] && ((WITH_UI || WITH_QA || SKIP_MINIO)); then
   echo "error: --with-ui, --with-qa and --skip-minio belong to --full" >&2; exit 2
 fi
@@ -189,7 +192,6 @@ cargo_test_ui_scope_lib() {
   cargo test --locked --lib -- $(grep -vE '^\s*(#|$)' scripts/ui-scope-rust-tests.txt)
 }
 ensure_node_modules() { [[ -d "$UI/node_modules" ]] || run npm-ci ui npm ci; }
-IT_ENV=(env DGP_REPLAY_WINDOW_SECS=0 DGP_BACKEND_ALLOW_LOCAL=true)
 
 # ── --fast ────────────────────────────────────────────────────────────────
 if [[ "$MODE" == fast ]]; then
@@ -201,7 +203,7 @@ if [[ "$MODE" == fast ]]; then
     elif [[ -z "$INTEGRATION" ]]; then
       run rust-lib cargo test --lib --locked
     fi
-    [[ -n "$INTEGRATION" ]] && run rust-integration "${IT_ENV[@]}" cargo test --locked --test all -- "$INTEGRATION"
+    [[ -n "$INTEGRATION" ]] && run rust-integration cargo test --locked --test all -- "$INTEGRATION"
     skip rust-slow "left to --full"
   else
     skip rust "no Rust file changed"
@@ -250,7 +252,7 @@ else
   run clippy cargo clippy --locked --all-targets --all-features -- -D warnings
   run rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
   run rust-lib-bins cargo test --locked --lib --bins
-  run rust-integration "${IT_ENV[@]}" cargo test --locked --test all
+  run rust-integration cargo test --locked --test all
 fi
 
 # 5. The binary: docs examples, config schema, e2e smoke (ci.yml `docs`, `config-schema`, `e2e-smoke`).

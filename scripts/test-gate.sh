@@ -37,7 +37,7 @@ plan rustdefault "Cargo.lock"
 has rustdefault 'cargo test --lib --locked$'; lacks rustdefault 'clippy'; done_ rust-fast-default-mode
 
 plan rustit "tests/iam_test.rs" --integration iam_test::
-has rustit 'DGP_REPLAY_WINDOW_SECS=0 DGP_BACKEND_ALLOW_LOCAL=true cargo test --locked --test all -- iam_test::$'
+has rustit 'cargo test --locked --test all -- iam_test::$'
 lacks rustit 'clippy'; lacks rustit 'cargo test --lib'; done_ rust-fast-integration
 
 plan ui "demo/s3-browser/ui/src/App.tsx" --fast
@@ -53,7 +53,7 @@ has mixed 'cargo fmt'; has mixed 'npm run typecheck'; done_ mixed-fast
 plan full "src/a.rs demo/s3-browser/ui/src/a.ts" --full
 for s in 'scripts/ci-checks.sh' 'cargo fmt --all -- --check' 'cargo clippy --locked --all-targets --all-features -- -D warnings' \
     'RUSTDOCFLAGS=-D warnings cargo doc --locked --no-deps' 'cargo test --locked --lib --bins' \
-    'DGP_REPLAY_WINDOW_SECS=0 DGP_BACKEND_ALLOW_LOCAL=true cargo test --locked --test all' \
+    'cargo test --locked --test all$' \
     'npm run lint:strict' 'npm run knip' 'npm run test:all' 'scripts/e2e-smoke.sh'; do has full "$s"; done
 lacks full 'qa-e2e'; says full 'WARNING: MINIO_ENDPOINT is not set'; done_ full
 
@@ -61,6 +61,9 @@ plan fulldocs "docs/a.md" --full
 has fulldocs 'rust-ui-scope-lib'; lacks fulldocs 'clippy'; lacks fulldocs '--test all'; done_ full-docs-scope-ui
 GATE_SCOPE=all plan fullall "docs/a.md" --full
 has fullall 'clippy'; done_ full-scope-override
+
+GATE_SCOPE=all plan legacys "docs/a.md"
+has legacys 'clippy'; done_ legacy-gate-scope-implies-full
 
 plan fullrust "src/a.rs" --full --with-ui --with-qa --skip-minio
 has fullrust 'npm run lint:strict'; has fullrust 'scripts/qa-e2e.sh'
