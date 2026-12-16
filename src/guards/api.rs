@@ -1133,3 +1133,31 @@ fn client_etag_call_sites() {
     let probe = ast::parse("src/lifecycle/x.rs", "fn f(m: M) { let _ = m.etag(); }");
     assert_eq!(calls(&probe).len(), 1);
 }
+
+/// A lifecycle delete compares a listed entry with a fresh HEAD. In a bucket
+/// with `opaque_etag` they name one object by two different content ETags, so
+/// the check goes through `identity_etags()`, never `content_etag()`.
+#[test]
+fn lifecycle_compares_etags_by_identity() {
+    let calls = |s: &ast::Source| -> Vec<usize> {
+        if s.rel != "src/lifecycle/worker.rs" {
+            return Vec::new();
+        }
+        s.prod
+            .calls
+            .iter()
+            .filter(|c| c.method && c.name == "content_etag" && c.argc == 0)
+            .map(|c| c.line)
+            .collect()
+    };
+    let bad: Vec<String> = ast::src()
+        .iter()
+        .flat_map(|s| calls(s).into_iter().map(|l| format!("{}:{l}", s.rel)))
+        .collect();
+    assert!(bad.is_empty(), "lifecycle calls `content_etag()`: {bad:?}");
+    let probe = ast::parse(
+        "src/lifecycle/worker.rs",
+        "fn f(m: M) { let _ = m.content_etag(); }",
+    );
+    assert_eq!(calls(&probe).len(), 1);
+}

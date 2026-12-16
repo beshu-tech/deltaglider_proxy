@@ -1403,7 +1403,7 @@ async fn run_or_preview_retain_newest(
                 Some(meta) => Snapshot::of(meta),
                 None => Snapshot {
                     created_at: c.created_at,
-                    etag: String::new(),
+                    etags: Vec::new(),
                     size: c.size,
                 },
             },
@@ -1632,7 +1632,8 @@ enum DeleteCheck {
 #[derive(Debug, Clone)]
 struct Snapshot {
     created_at: chrono::DateTime<Utc>,
-    etag: String,
+    /// Every ETag that named the object (`FileMetadata::identity_etags`).
+    etags: Vec<String>,
     size: u64,
 }
 
@@ -1640,7 +1641,7 @@ impl Snapshot {
     fn of(meta: &crate::types::FileMetadata) -> Self {
         Self {
             created_at: meta.created_at,
-            etag: meta.content_etag(),
+            etags: meta.identity_etags(),
             size: meta.file_size,
         }
     }
@@ -1674,7 +1675,10 @@ fn classify_delete_check(
 
 fn same_object(snapshot: &Snapshot, current: &crate::types::FileMetadata) -> bool {
     same_generation(snapshot.created_at, current.created_at)
-        || (current.content_etag() == snapshot.etag
+        || (current
+            .identity_etags()
+            .iter()
+            .any(|e| snapshot.etags.contains(e))
             && current.file_size == snapshot.size
             && (current.created_at - snapshot.created_at)
                 .num_seconds()
@@ -2481,7 +2485,7 @@ mod tests {
         // Another ETag: only the stamp decides here.
         let snap = |t| super::Snapshot {
             created_at: t,
-            etag: "\"other\"".into(),
+            etags: vec!["\"other\"".into()],
             size: 1,
         };
         let listed = chrono::Utc.timestamp_millis_opt(1_700_000_000_123).unwrap();
@@ -2517,6 +2521,61 @@ mod tests {
         );
     }
 
+    /// Issue #130: a bucket with `opaque_etag` has no listing token for a
+    /// passthrough, so a cold LIST names its stored (ciphertext) ETag in `md5`
+    /// while the re-HEAD names the plaintext MD5. One object, two ETags: the
+    /// stored one must still tie them, also from a persisted scan row (which
+    /// keeps no `opaque_etag`).
+    #[test]
+    fn delete_check_ties_a_listed_and_a_headed_object_by_the_stored_etag() {
+        use super::{classify_delete_check, DeleteCheck, Snapshot};
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().to_utc();
+        let meta = |created: &str, md5: &str, opaque: Option<&str>| {
+            let mut m = crate::types::FileMetadata::fallback(
+                "app.log".into(),
+                10,
+                md5.into(),
+                at(created),
+                None,
+                crate::types::StorageInfo::Passthrough,
+            );
+            m.opaque_etag = opaque.map(str::to_string);
+            m
+        };
+        // The LIST stamp is the backend's; the HEAD stamp is the proxy's.
+        let listed = meta(
+            "2026-09-25T20:45:26.889+00:00",
+            "c1p4e7e8",
+            Some("\"c1p4e7e8\""),
+        );
+        let persisted = meta("2026-09-25T20:45:26.889+00:00", "c1p4e7e8", None);
+        let head = meta(
+            "2026-09-25T20:45:22.100+00:00",
+            "9dd4e461268c8034f5c8564e155c67a6",
+            Some("\"c1p4e7e8\""),
+        );
+        for (what, snapshot) in [
+            ("listed", Snapshot::of(&listed)),
+            ("persisted", Snapshot::of(&persisted)),
+        ] {
+            assert_eq!(
+                classify_delete_check(&snapshot, Ok(&head)),
+                DeleteCheck::Proceed,
+                "{what}"
+            );
+        }
+        // An overwrite stores other bytes: another stored ETag.
+        let overwritten = meta(
+            "2026-09-25T20:45:22.100+00:00",
+            "0123456789abcdef0123456789abcdef",
+            Some("\"f00d\""),
+        );
+        assert_eq!(
+            classify_delete_check(&Snapshot::of(&listed), Ok(&overwritten)),
+            DeleteCheck::Changed
+        );
+    }
+
     /// CI on MinIO: an object PUT through the proxy, cold metadata cache.
     /// The lite LIST entry carries the BACKEND's LastModified (end of the
     /// upload, 20:45:26.889); the re-HEAD returns `dg-created-at`, which the
@@ -2539,11 +2598,11 @@ mod tests {
         };
         let listed = Snapshot {
             created_at: at("2026-09-25T20:45:26.889+00:00"),
-            etag: head(
+            etags: head(
                 "2026-09-25T20:45:26.889+00:00",
                 "9dd4e461268c8034f5c8564e155c67a6",
             )
-            .etag(),
+            .identity_etags(),
             size: 1,
         };
         for stamp in [

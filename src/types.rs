@@ -1025,6 +1025,18 @@ impl FileMetadata {
         self.stored_receipt.etag()
     }
 
+    /// Every ETag that names this stored object: the content ETag and, where
+    /// a bucket shows the stored ETag, that one. A cold listing holds only
+    /// the stored ETag (in `md5`), a HEAD holds both, so two entries of one
+    /// object share at least one. Internal identity checks compare these.
+    pub fn identity_etags(&self) -> Vec<String> {
+        let mut out = vec![self.content_etag()];
+        if let Some(stored) = &self.opaque_etag {
+            out.push(quote_etag(stored));
+        }
+        out
+    }
+
     /// The ETag of the content: the quoted MD5, or the multipart ETag that
     /// the Complete answered. Internal identity checks use this one.
     pub fn content_etag(&self) -> String {
