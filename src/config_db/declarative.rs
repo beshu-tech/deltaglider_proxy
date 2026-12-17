@@ -237,6 +237,8 @@ fn upsert_users(
     //      row verbatim (default 'local' when the YAML was silent) so
     //      a full-IAM round-trip restores OAuth rows as external (#71).
     for u in &diff.users_to_create {
+        // The diff refused it already; a create never stores a secret that may not sign.
+        crate::iam::UsableSecret::new(u.secret_access_key.as_str())?;
         tx.execute(
             "INSERT INTO users (name, access_key_id, secret_access_key, enabled, auth_source) \
              VALUES (?1, ?2, ?3, ?4, ?5)",

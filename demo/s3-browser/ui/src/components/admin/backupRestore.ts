@@ -45,7 +45,8 @@ export const RESTORE_IAM_MODES: { iam: ImportIamMode; label: string; help: strin
 
 /**
  * Pure: the paragraphs of the "Backup restored" dialog. Users that the
- * restore renamed (their name was taken), policy rules it kept
+ * restore renamed (their name was taken), users it imported disabled (no
+ * usable secret), policy rules it kept
  * contained (a condition the proxy cannot evaluate) and a kept bootstrap
  * password are named, because the operator must check them.
  */
@@ -58,6 +59,12 @@ export function restoreSummaryLines(result: ImportBackupResult): string[] {
   if (renamed.length > 0) {
     lines.push(
       `${renamed.length} user${renamed.length === 1 ? ' was' : 's were'} imported under a new name, because another user already had the name: ${renamed.join(', ')}.`,
+    );
+  }
+  const needSecret = result.users_need_secret ?? [];
+  if (needSecret.length > 0) {
+    lines.push(
+      `${needSecret.length} user${needSecret.length === 1 ? ' was' : 's were'} imported disabled, because the backup holds no usable secret access key for ${needSecret.length === 1 ? 'it' : 'them'}: ${needSecret.join(', ')}. Set a new secret for each user, then enable the user.`,
     );
   }
   const contained = result.contained_rules ?? [];

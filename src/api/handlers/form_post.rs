@@ -1073,13 +1073,10 @@ fn authenticate_form_post(
                 (crate::security::unmatchable_secret().to_string(), None)
             }
         }
-        IamState::Iam(index) => match index.get(access_key).filter(|u| u.enabled) {
-            Some(user) => (
-                user.secret_access_key.clone(),
-                index.principal(access_key).cloned(),
-            ),
-            None => (crate::security::unmatchable_secret().to_string(), None),
-        },
+        IamState::Iam(index) => (
+            index.signing_secret(access_key).to_string(),
+            index.principal(access_key).cloned(),
+        ),
     };
 
     // Validate the supplied signature's SHAPE before any timing-sensitive work.

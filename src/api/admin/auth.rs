@@ -92,7 +92,7 @@ pub(crate) fn iam_user_secret_valid(
     user: &IamUser,
     secret_access_key: &str,
 ) -> bool {
-    if !user.enabled {
+    if !user.enabled || !crate::iam::secret::is_usable(&user.secret_access_key) {
         return false;
     }
     crate::security::secret_eq(

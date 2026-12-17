@@ -877,3 +877,162 @@ async fn job_failures_of(admin: &reqwest::Client, ep: &str, id: &str) -> serde_j
         .await
         .unwrap()
 }
+
+// ── A credential with an unusable secret never authenticates ──
+
+/// An IAM backup (legacy JSON shape) whose `admin` user has `secret`, plus
+/// one user with a real secret, so the restore leaves a credential.
+fn backup_with_admin_secret(secret: &str) -> serde_json::Value {
+    let perms = json!([{ "id": 0, "effect": "Allow", "actions": ["*"], "resources": ["*"] }]);
+    json!({
+        "version": 2,
+        "users": [
+            { "id": 1, "name": "admin", "access_key_id": "AKNOSECRET01",
+              "secret_access_key": secret, "enabled": true, "permissions": perms, "group_ids": [] },
+            { "id": 2, "name": "ci-uploader", "access_key_id": "AKCIUPLOADER1",
+              "secret_access_key": "ci-uploader-secret-0001", "enabled": true,
+              "permissions": perms, "group_ids": [] }
+        ],
+        "groups": []
+    })
+}
+
+/// Every entry path refuses the key pair (`AKNOSECRET01`, `secret`).
+async fn assert_pair_refused(server: &TestServer, secret: &str, label: &str) {
+    let ep = server.endpoint();
+    let s3 = server.s3_client_with_creds("AKNOSECRET01", secret).await;
+    assert!(
+        s3.list_buckets().send().await.is_err(),
+        "{label}: a SigV4 request signed with the secret must be refused"
+    );
+    let presigned = s3
+        .get_object()
+        .bucket(server.bucket())
+        .key("any.txt")
+        .presigned(
+            aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(
+                300,
+            ))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let r = reqwest::Client::new()
+        .get(presigned.uri())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN, "{label}: presigned GET");
+    for path in [
+        "admin/login-as",
+        "admin/session/browser-connect",
+        "iam/identity",
+    ] {
+        let r = reqwest::Client::new()
+            .post(format!("{ep}/_/api/{path}"))
+            .json(&json!({ "access_key_id": "AKNOSECRET01", "secret_access_key": secret }))
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            r.status().is_client_error(),
+            "{label}: {path} answered {}",
+            r.status()
+        );
+    }
+}
+
+/// A restore of users whose secret is empty or an unresolved `${env:…}` ref
+/// imports them disabled, names them, and no entry path accepts the pair.
+#[tokio::test]
+async fn a_restored_user_without_a_usable_secret_never_authenticates() {
+    for secret in ["", "${env:ADMIN_SK}"] {
+        let server = TestServer::builder()
+            .auth("BOOTNS01", "BOOTNS01SECRET")
+            .build()
+            .await;
+        let ep = server.endpoint();
+        let admin = admin_http_client(&ep).await;
+        let resp = admin
+            .post(format!("{ep}/_/api/admin/backup?mode=iam-only"))
+            .header("content-type", "application/json")
+            .body(backup_with_admin_secret(secret).to_string())
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status();
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{secret:?}: {body}");
+        assert_pair_refused(&server, secret, secret).await;
+        assert_eq!(
+            body["users_need_secret"],
+            json!(["admin"]),
+            "{secret:?}: the result names the user: {body}"
+        );
+
+        let users: serde_json::Value = admin
+            .get(format!("{ep}/_/api/admin/users"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let row = users
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["name"] == "admin")
+            .unwrap_or_else(|| panic!("{users}"))
+            .clone();
+        assert_eq!(row["enabled"], json!(false), "{row}");
+        assert_eq!(row["needs_new_secret"], json!(true), "{row}");
+
+        // Enabling it without a new secret is refused.
+        let id = row["id"].as_i64().unwrap();
+        let r = admin
+            .put(format!("{ep}/_/api/admin/users/{id}"))
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{secret:?}: enable");
+
+        // A new secret in the same edit makes it usable.
+        let r = admin
+            .put(format!("{ep}/_/api/admin/users/{id}"))
+            .json(&json!({ "enabled": true, "secret_access_key": "admin-new-secret-0001" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{secret:?}: enable + rotate");
+        let s3 = server
+            .s3_client_with_creds("AKNOSECRET01", "admin-new-secret-0001")
+            .await;
+        assert!(s3.list_buckets().send().await.is_ok(), "{secret:?}");
+    }
+}
+
+/// The admin API refuses to store an empty or blank secret.
+#[tokio::test]
+async fn a_user_with_a_blank_secret_is_refused() {
+    let server = TestServer::builder()
+        .auth("BOOTNS02", "BOOTNS02SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    for secret in ["", "   ", "${env:X}"] {
+        let r = admin
+            .post(format!("{ep}/_/api/admin/users"))
+            .json(&json!({
+                "name": "admin", "access_key_id": "AKNOSECRET01",
+                "secret_access_key": secret, "permissions": admin_perms()
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{secret:?}");
+    }
+    assert_pair_refused(&server, "", "after refused creates").await;
+}

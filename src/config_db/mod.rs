@@ -1026,6 +1026,9 @@ pub enum ConfigDbError {
     /// The write would leave the DB in a state the caller refuses (HTTP
     /// 409): nothing was committed.
     Refused(String),
+    /// A credential write with a secret that may not sign (HTTP 400):
+    /// nothing was written.
+    InvalidSecret(crate::iam::UnusableSecret),
     /// A synced copy with a lower sync generation than the last one this node
     /// merged: not merged.
     RollbackRefused {
@@ -1051,6 +1054,7 @@ impl std::fmt::Display for ConfigDbError {
             Self::NotFound(what) => write!(f, "Not found: {}", what),
             Self::Io(e) => write!(f, "I/O error: {}", e),
             Self::Other(msg) | Self::Refused(msg) => write!(f, "{}", msg),
+            Self::InvalidSecret(why) => write!(f, "{why}"),
             Self::RollbackRefused { detail } => {
                 write!(f, "{detail}: refusing it as a rollback")
             }
@@ -1059,6 +1063,12 @@ impl std::fmt::Display for ConfigDbError {
 }
 
 impl std::error::Error for ConfigDbError {}
+
+impl From<crate::iam::UnusableSecret> for ConfigDbError {
+    fn from(why: crate::iam::UnusableSecret) -> Self {
+        Self::InvalidSecret(why)
+    }
+}
 
 /// Coarse classification of a `rusqlite::Error` at a query site.
 ///

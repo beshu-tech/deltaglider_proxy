@@ -507,3 +507,13 @@ test('Rotate Secret Key and Delete User send the version of the page; the new se
   expect(kept).toContain('"u2"');
   expect(kept).not.toContain('fresh-secret');
 });
+
+test('the list: a user whose secret cannot sign shows "Needs a new secret" as its status', async () => {
+  http.on('GET', '/_/api/admin/users', json([CI, { ...DANA, needs_new_secret: true }]));
+  screenOf(<UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />);
+  const row = (await screen.findByRole('link', { name: 'dana' })).closest('tr') as HTMLElement;
+  expect(row).toHaveTextContent('Needs a new secret');
+  expect(row).not.toHaveTextContent('Disabled');
+  const ci = screen.getByRole('link', { name: 'ci-uploader' }).closest('tr') as HTMLElement;
+  expect(ci).not.toHaveTextContent('Needs a new secret');
+});

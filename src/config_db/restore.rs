@@ -88,6 +88,10 @@ pub struct ImportResult {
     /// Users imported under a new name because another user had theirs
     /// (user names are unique): `"old -> new"`.
     pub users_renamed: Vec<String>,
+    /// Users imported DISABLED because the backup holds no usable secret
+    /// for them (empty, or an `${env:…}` ref): an admin sets a new secret
+    /// before enabling them.
+    pub users_need_secret: Vec<String>,
     /// Users (and groups) removed because the backup does not hold them
     /// (replace mode only).
     pub users_deleted: u32,
@@ -184,8 +188,15 @@ impl ConfigDb {
         let tx = self.conn.unchecked_transaction()?;
         let result = restore_on(&tx, backup, mode, bootstrap_key)?;
         if !allow_empty {
-            let users: i64 = tx.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
-            if users == 0 {
+            // A user with no usable secret is no credential.
+            let mut stmt = tx.prepare("SELECT secret_access_key FROM users")?;
+            let secrets = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            let mut usable = 0usize;
+            for s in secrets {
+                usable += usize::from(crate::iam::secret::is_usable(&s?));
+            }
+            drop(stmt);
+            if usable == 0 {
                 return Err(ConfigDbError::Refused(format!(
                     "the IAM restore leaves no IAM user: {}",
                     crate::iam::Lockout
@@ -311,6 +322,19 @@ fn restore_on(
         // gets the same `-N` suffix as the v25 upgrade, not a silent skip.
         let name = first_free_user_name(&bu.name, |c| taken_names.contains(c));
         let id = keep_id(replace, Some(bu.id), &user_ids_taken);
+        // A secret that may not sign (an export of env-sourced keys holds
+        // none) is stored empty with the user DISABLED: kept, never usable.
+        let (secret, enabled) = match crate::iam::UsableSecret::new(bu.secret_access_key.as_str()) {
+            Ok(s) => (s.as_str().to_string(), bu.enabled),
+            Err(why) => {
+                tracing::warn!(
+                    "Importing user '{}' disabled: {why}. Set a new secret, then enable the user",
+                    bu.name
+                );
+                result.users_need_secret.push(name.clone());
+                (String::new(), false)
+            }
+        };
         conn.execute(
             "INSERT INTO users (id, name, access_key_id, secret_access_key, enabled, auth_source) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -318,8 +342,8 @@ fn restore_on(
                 id,
                 name,
                 bu.access_key_id,
-                bu.secret_access_key,
-                bu.enabled as i32,
+                secret,
+                enabled as i32,
                 bu.auth_source
             ],
         )?;
@@ -678,6 +702,59 @@ mod tests {
             .unwrap();
         assert!(db.load_group_mapping_rules().unwrap().is_empty());
         assert_eq!((r.rules_created, r.rules_skipped), (0, 1));
+    }
+
+    /// A backup user whose secret is empty or an unresolved `${env:…}` ref
+    /// (an export of env-sourced keys) is imported DISABLED with no secret,
+    /// and named; the other users import as they are.
+    #[test]
+    fn a_backup_user_without_a_usable_secret_is_imported_disabled() {
+        for mode in [IamRestoreMode::Replace, IamRestoreMode::Merge] {
+            let (_d, db) = open();
+            let mut blank = backup_user(1, "admin", "AKBLANK", vec![]);
+            blank.secret_access_key = String::new();
+            let mut env_ref = backup_user(2, "backup-bot", "AKENVREF", vec![]);
+            env_ref.secret_access_key = "${env:BACKUP_BOT_SK}".into();
+            let backup = IamBackup {
+                version: 2,
+                users: vec![blank, env_ref, backup_user(3, "dana", "AKDANA", vec![])],
+                groups: vec![],
+                auth_providers: vec![],
+                mapping_rules: vec![],
+                external_identities: vec![],
+            };
+            let r = db.restore_iam(&backup, mode, None, true).unwrap();
+            let users = db.load_users().unwrap();
+            let by = |n: &str| users.iter().find(|u| u.name == n).unwrap().clone();
+            for name in ["admin", "backup-bot"] {
+                assert!(!by(name).enabled, "{mode:?}: {name} must be disabled");
+                assert_eq!(by(name).secret_access_key, "", "{mode:?}: {name}");
+            }
+            assert!(by("dana").enabled);
+            assert_eq!(r.users_created, 3);
+            assert_eq!(r.users_need_secret, ["admin", "backup-bot"], "{mode:?}");
+        }
+    }
+
+    /// A restore whose only users have no usable secret leaves no
+    /// credential: refused like an empty restore (A14).
+    #[test]
+    fn a_restore_of_only_unusable_secrets_counts_as_empty() {
+        let (_d, db) = open();
+        let mut blank = backup_user(1, "admin", "AKBLANK", vec![]);
+        blank.secret_access_key = " ".into();
+        let backup = IamBackup {
+            version: 2,
+            users: vec![blank],
+            groups: vec![],
+            auth_providers: vec![],
+            mapping_rules: vec![],
+            external_identities: vec![],
+        };
+        let err = db
+            .restore_iam(&backup, IamRestoreMode::Replace, None, false)
+            .unwrap_err();
+        assert!(matches!(err, ConfigDbError::Refused(_)), "{err}");
     }
 
     /// Review A13: a backup user whose condition the save would refuse is

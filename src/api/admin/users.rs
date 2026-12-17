@@ -18,7 +18,7 @@ use crate::iam::{
 };
 use crate::session::AuthMethod;
 
-use super::row_version::{check_if_match, versioned, Versioned};
+use super::row_version::{check_if_match, versioned_user, Versioned};
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
 #[derive(Deserialize)]
@@ -317,7 +317,10 @@ pub async fn list_users(
         tracing::error!("Failed to load users: {}", e);
     })?;
     Ok(Json(
-        users.into_iter().map(|u| versioned(u, mask_user)).collect(),
+        users
+            .into_iter()
+            .map(|u| versioned_user(u, mask_user))
+            .collect(),
     ))
 }
 
@@ -373,7 +376,7 @@ pub async fn create_user(
         || audit_log("create_user", "admin", &user.name, &headers),
     )?;
     // Return full user including secret (shown only once)
-    Ok((StatusCode::CREATED, Json(versioned(user, |u| u))))
+    Ok((StatusCode::CREATED, Json(versioned_user(user, |u| u))))
 }
 
 /// POST /api/admin/users/:id/clone — duplicate a user with fresh credentials.
@@ -446,7 +449,7 @@ pub async fn clone_user(
             )
         },
     )?;
-    Ok((StatusCode::CREATED, Json(versioned(user, |u| u))))
+    Ok((StatusCode::CREATED, Json(versioned_user(user, |u| u))))
 }
 
 /// PUT /api/admin/users/:id — update a user.
@@ -498,11 +501,15 @@ pub async fn update_user(
     }
 
     // The keys part of the edit, decided BEFORE the first write.
+    let current = db.get_user_by_id(user_id)?;
     let rotation = plan_key_rotation(
-        &db.get_user_by_id(user_id)?.access_key_id,
+        &current.access_key_id,
         body.access_key_id.as_deref(),
         body.secret_access_key.as_deref(),
     )?;
+    if body.enabled == Some(true) && !current.enabled && rotation.is_none() {
+        check_may_enable(&current)?;
+    }
 
     let user = db
         .update_user_with_keys(
@@ -529,7 +536,7 @@ pub async fn update_user(
             || trigger_config_sync(&state),
             || audit_log("update_user", "admin", &user.name, &headers),
         )?;
-        return Ok(Json(versioned(user, mask_user)));
+        return Ok(Json(versioned_user(user, mask_user)));
     };
     let audit = || {
         audit_log("update_user", "admin", &user.name, &headers);
@@ -537,7 +544,7 @@ pub async fn update_user(
     };
     finish_key_rotation(&state, rebuild_result, &rotation.old_access_key_id, audit).await?;
     // The full user with the new secret: shown once.
-    Ok(Json(versioned(user, |u| u)))
+    Ok(Json(versioned_user(user, |u| u)))
 }
 
 /// THE tail of an IAM write that is already committed: the sync push and
@@ -646,6 +653,7 @@ enum BulkEnableRefusal {
     Unknown(i64),
     OwnIdentity(String),
     LastAdmin,
+    NeedsSecret(String),
 }
 
 impl From<BulkEnableRefusal> for AdminError {
@@ -658,12 +666,35 @@ impl From<BulkEnableRefusal> for AdminError {
                 StatusCode::CONFLICT,
                 format!("You cannot disable {name}: you are signed in as this user"),
             ),
+            BulkEnableRefusal::NeedsSecret(name) => AdminError::coded(
+                "needs_new_secret",
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "{name} has no usable secret access key. Set a new secret, then enable the user"
+                ),
+            ),
             BulkEnableRefusal::LastAdmin => AdminError::coded(
                 "last_admin",
                 StatusCode::CONFLICT,
                 "You cannot disable the last enabled admin: nobody could then administer the proxy",
             ),
         }
+    }
+}
+
+/// Pure: a user with no usable secret (an import of env-sourced keys)
+/// is enabled only with a new secret.
+fn check_may_enable(user: &IamUser) -> Result<(), AdminError> {
+    match iam::secret::check(&user.secret_access_key) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(AdminError::coded(
+            "needs_new_secret",
+            StatusCode::BAD_REQUEST,
+            format!(
+                "{} has no usable secret access key. Set a new secret, then enable the user",
+                user.name
+            ),
+        )),
     }
 }
 
@@ -690,6 +721,13 @@ fn plan_bulk_enable(
     }
     changed.sort_unstable();
     if enabled {
+        if let Some(user) = changed
+            .iter()
+            .filter_map(|&id| find(id))
+            .find(|u| !iam::secret::is_usable(&u.secret_access_key))
+        {
+            return Err(BulkEnableRefusal::NeedsSecret(user.name.clone()));
+        }
         return Ok(changed);
     }
     if let Some(me) = caller.filter(|me| changed.contains(me)).and_then(find) {
@@ -741,12 +779,7 @@ fn plan_key_rotation(
 /// an empty key). 400 before anything is written.
 fn check_rotation_keys(access_key_id: &str, secret_access_key: &str) -> Result<(), AdminError> {
     check_access_key_id(access_key_id)?;
-    if secret_access_key.trim().is_empty() {
-        return Err(AdminError::invalid(
-            "the secret access key must not be empty",
-        ));
-    }
-    Ok(())
+    iam::secret::check(secret_access_key).map_err(|why| AdminError::invalid(why.to_string()))
 }
 
 /// Rotating a key does NOT invalidate already-minted session cookies:
@@ -947,7 +980,7 @@ pub async fn rotate_user_keys(
         user.access_key_id
     );
     // Return full user including new secret (shown only once)
-    Ok(Json(versioned(user, |u| u)))
+    Ok(Json(versioned_user(user, |u| u)))
 }
 
 #[cfg(test)]
@@ -1001,7 +1034,7 @@ mod tests {
             id,
             name: format!("u{id}"),
             access_key_id: format!("AK{id}"),
-            secret_access_key: String::new(),
+            secret_access_key: format!("u{id}-secret"),
             enabled,
             created_at: String::new(),
             permissions,
@@ -1153,6 +1186,20 @@ mod tests {
         // With no admin at all (bootstrap password only), nothing is the last admin.
         let none = vec![user(2, true, reader(), vec![])];
         assert_eq!(plan_bulk_enable(&none, &[], &[2], false, None), Ok(vec![2]));
+    }
+
+    /// A batch enable of a user with no usable secret is refused, naming it;
+    /// disabling it is not.
+    #[test]
+    fn a_user_without_a_usable_secret_is_not_enabled_by_a_batch() {
+        let mut blank = user(3, false, vec![], vec![]);
+        blank.secret_access_key = String::new();
+        let users = vec![user(2, false, vec![], vec![]), blank];
+        assert_eq!(
+            plan_bulk_enable(&users, &[], &[2, 3], true, None),
+            Err(BulkEnableRefusal::NeedsSecret("u3".into()))
+        );
+        assert_eq!(plan_bulk_enable(&users, &[], &[2], true, None), Ok(vec![2]));
     }
 
     #[test]

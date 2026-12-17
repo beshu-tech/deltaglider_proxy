@@ -59,3 +59,14 @@ test('"New user" is the primary action in the page header', async () => {
   expect(button).toHaveTextContent('New user');
   expect(button.className).toMatch(/ant-btn-primary/);
 });
+
+test('a user whose secret cannot sign says that it needs a new secret', async () => {
+  http.on('GET', '/_/api/admin/users', json([
+    { id: 1, name: 'backup-bot', access_key_id: 'AKBOT', enabled: false, created_at: '', permissions: [], group_ids: [], version: 'v1', needs_new_secret: true },
+    { id: 2, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'v2' },
+  ]));
+  renderWithQuery(<UsersPanel />);
+  const badge = await screen.findByText('Needs a new secret');
+  expect(badge).toHaveAttribute('title', expect.stringContaining('Set a new secret'));
+  expect(screen.getAllByText('Needs a new secret')).toHaveLength(1);
+});

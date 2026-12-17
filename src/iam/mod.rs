@@ -22,6 +22,7 @@ pub mod keygen;
 pub(crate) mod listing;
 pub mod middleware;
 pub mod permissions;
+pub mod secret;
 pub mod types;
 
 use arc_swap::ArcSwap;
@@ -45,6 +46,7 @@ pub use permissions::{
     deny_may_hide_keys_under, normalize_permissions, user_can_see_common_prefix,
     user_can_see_listed_key, validate_permissions,
 };
+pub use secret::{UnusableSecret, UsableSecret};
 pub use types::*;
 
 /// Monotonic IAM-index version counter.
@@ -250,9 +252,14 @@ impl IamState {
                         auth.secret_access_key.as_bytes(),
                     )
             }
-            IamState::Iam(index) => index.get(access_key_id).is_some_and(|u| {
-                u.enabled && secret_eq(secret_access_key.as_bytes(), u.secret_access_key.as_bytes())
-            }),
+            IamState::Iam(index) => {
+                index.get(access_key_id).is_some()
+                    && secret::is_usable(secret_access_key)
+                    && secret_eq(
+                        secret_access_key.as_bytes(),
+                        index.signing_secret(access_key_id).as_bytes(),
+                    )
+            }
         }
     }
 }
@@ -371,6 +378,18 @@ impl IamIndex {
                     user.name, user.access_key_id
                 );
             }
+            // THE read rule of a stored secret: one that may not sign makes
+            // the user disabled here, with a secret nobody has.
+            if let Err(why) = secret::check(&user.secret_access_key) {
+                if user.enabled {
+                    warn!(
+                        "IAM user '{}' ({}) cannot authenticate: {why}. Set a new secret, then enable the user",
+                        user.name, user.access_key_id
+                    );
+                }
+                user.enabled = false;
+                user.secret_access_key = crate::security::unmatchable_secret().to_string();
+            }
             let principal = Arc::new(AuthenticatedUser::from(&user));
             map.insert(
                 user.access_key_id.clone(),
@@ -391,6 +410,18 @@ impl IamIndex {
     /// Look up a user by access_key_id. O(1).
     pub fn get(&self, access_key_id: &str) -> Option<&IamUser> {
         self.users.get(access_key_id).map(|e| &e.user)
+    }
+
+    /// THE secret a signature of `access_key_id` is checked against: the
+    /// user's own only when the user is enabled and the secret may sign,
+    /// else a secret nobody has (the request fails as a wrong secret).
+    pub fn signing_secret(&self, access_key_id: &str) -> &str {
+        match self.users.get(access_key_id).map(|e| &e.user) {
+            Some(u) if u.enabled && secret::is_usable(&u.secret_access_key) => {
+                u.secret_access_key.as_str()
+            }
+            _ => crate::security::unmatchable_secret(),
+        }
     }
 
     /// The request principal of an ENABLED user, shared: the caller takes an
@@ -623,6 +654,46 @@ mod tests {
                 "{}: delete matches the name",
                 p.name
             );
+        }
+    }
+
+    /// THE read rule: a user whose stored secret is not usable (a restore
+    /// of env-sourced keys, a DB from before the rule) is loaded disabled.
+    /// No lookup gives a principal, and no pair is accepted.
+    #[test]
+    fn an_index_user_without_a_usable_secret_cannot_authenticate() {
+        for stored in ["", " \t", "${env:ADMIN_SK}"] {
+            let user = IamUser {
+                id: 1,
+                name: "admin".into(),
+                access_key_id: "AKNOSECRET".into(),
+                secret_access_key: stored.into(),
+                enabled: true,
+                created_at: String::new(),
+                permissions: vec![Permission {
+                    id: 0,
+                    effect: "Allow".into(),
+                    actions: vec!["*".into()],
+                    resources: vec!["*".into()],
+                    conditions: None,
+                }],
+                group_ids: vec![],
+                auth_source: "local".into(),
+                iam_policies: vec![],
+            };
+            let index = IamIndex::from_users(vec![user]);
+            assert!(index.principal("AKNOSECRET").is_none(), "{stored:?}");
+            assert!(
+                matches!(index.resolve("AKNOSECRET"), PrincipalLookup::Disabled(_)),
+                "{stored:?}"
+            );
+            assert!(index.get("AKNOSECRET").is_some_and(|u| !u.enabled));
+            let state = IamState::Iam(index);
+            assert!(
+                !state.accepts_credentials("AKNOSECRET", stored),
+                "{stored:?}"
+            );
+            assert!(!state.accepts_credentials("AKNOSECRET", ""), "{stored:?}");
         }
     }
 

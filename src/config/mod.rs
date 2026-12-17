@@ -2213,7 +2213,10 @@ impl Config {
         let non_blank = |v: &Option<String>| v.clone().filter(|s| !s.trim().is_empty());
         Some(crate::iam::AuthConfig {
             access_key_id: non_blank(&self.access_key_id)?,
-            secret_access_key: non_blank(&self.secret_access_key)?,
+            secret_access_key: self
+                .secret_access_key
+                .clone()
+                .filter(|s| crate::iam::secret::is_usable(s))?,
         })
     }
 

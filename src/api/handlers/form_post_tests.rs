@@ -1081,3 +1081,37 @@ fn the_file_is_ingested_only_after_the_signature_and_the_policy() {
         "ingest_form_file: its definition and the handler's one call"
     );
 }
+
+/// A form signed with an empty, blank or `${env:…}` secret never verifies
+/// for a user whose stored secret is that value, even with full rights.
+#[tokio::test]
+async fn a_form_signed_with_an_unusable_secret_is_refused() {
+    use crate::iam::{IamIndex, IamUser, Permission};
+    let rig = Rig::new().await;
+    for stored in ["", " ", "${env:ADMIN_SK}"] {
+        let admin = IamUser {
+            id: 1,
+            name: "admin".into(),
+            access_key_id: AK.into(),
+            secret_access_key: stored.into(),
+            enabled: true,
+            created_at: String::new(),
+            permissions: vec![Permission {
+                id: 1,
+                effect: "Allow".into(),
+                actions: vec!["*".into()],
+                resources: vec!["*".into()],
+                conditions: None,
+            }],
+            group_ids: vec![],
+            auth_source: "local".into(),
+            iam_policies: vec![],
+        };
+        rig.iam
+            .store(Arc::new(IamState::Iam(IamIndex::from_users(vec![admin]))));
+        let form = Form::signed("f/x.jpg", body(KIB), &[], stored, "2099-01-01T00:00:00Z");
+        let err = rig.post_form(&form).await.unwrap_err();
+        assert_eq!(err.code(), "SignatureDoesNotMatch", "{stored:?}: {err:?}");
+        assert!(rig.stored("f/x.jpg").await.is_none(), "{stored:?}");
+    }
+}

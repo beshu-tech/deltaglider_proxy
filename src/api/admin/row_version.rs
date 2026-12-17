@@ -64,6 +64,10 @@ pub struct Versioned<T> {
     #[serde(flatten)]
     row: T,
     version: String,
+    /// A user whose stored secret may not sign: shown, so an admin sets a
+    /// new one. Absent for every other row.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    needs_new_secret: bool,
 }
 
 /// `row` as `mask` shows it, with the version of the UNMASKED row.
@@ -71,6 +75,19 @@ pub(super) fn versioned<T: VersionedRow>(row: T, mask: impl FnOnce(T) -> T) -> V
     Versioned {
         version: row_version(&row),
         row: mask(row),
+        needs_new_secret: false,
+    }
+}
+
+/// [`versioned`] for a user: also says when its secret may not sign.
+pub(super) fn versioned_user(
+    user: IamUser,
+    mask: impl FnOnce(IamUser) -> IamUser,
+) -> Versioned<IamUser> {
+    let needs_new_secret = !crate::iam::secret::is_usable(&user.secret_access_key);
+    Versioned {
+        needs_new_secret,
+        ..versioned(user, mask)
     }
 }
 

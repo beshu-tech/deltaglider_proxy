@@ -38,6 +38,8 @@ export interface ImportBackupResult {
   rules_skipped?: number;
   /** Users imported under a new name because another user had theirs: `"old -> new"`. */
   users_renamed?: string[];
+  /** Users imported disabled because the backup holds no usable secret for them. */
+  users_need_secret?: string[];
   /** Policy rules kept with a condition the proxy cannot evaluate (contained: an
    *  Allow grants nothing, a Deny applies without its condition). Absent when none. */
   contained_rules?: string[];

@@ -100,6 +100,18 @@ test('the restore summary names renamed users and contained rules', () => {
   expect(lines.join('\n')).toContain('user dana: rule 1');
 });
 
+test('the restore summary names the users imported disabled for want of a secret', () => {
+  const base = { users_created: 2, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+  expect(restoreSummaryLines(base).join('\n')).not.toContain('no usable secret');
+  const one = restoreSummaryLines({ ...base, users_need_secret: ['backup-bot'] }).join('\n');
+  expect(one).toContain('1 user was imported disabled');
+  expect(one).toContain('backup-bot');
+  expect(one).toContain('Set a new secret');
+  const two = restoreSummaryLines({ ...base, users_need_secret: ['admin', 'backup-bot'] }).join('\n');
+  expect(two).toContain('2 users were imported disabled');
+  expect(two).toContain('admin, backup-bot');
+});
+
 test('the restore summary says when the bootstrap password was kept', () => {
   const base = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
   const note = 'The bootstrap password was kept: only a session that logged in with the bootstrap password may replace it.';

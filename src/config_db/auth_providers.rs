@@ -739,6 +739,7 @@ impl ConfigDb {
         access_key_id: &str,
         secret_access_key: &str,
     ) -> Result<i64, ConfigDbError> {
+        crate::iam::UsableSecret::new(secret_access_key)?;
         // The IdP controls `name` (many let the user edit it), and user names
         // are unique: a name in use gets a suffix instead of another user's
         // `${iam:username}` prefix. The suffix comes from the new access key,

@@ -46,19 +46,19 @@ impl S3Auth for DeltaGliderS3sAuth {
                     auth.access_key_id.as_bytes(),
                 ) =>
             {
-                Ok(SecretKey::from(auth.secret_access_key.clone()))
+                // The pair comes from `Config::bootstrap_pair` (same rule);
+                // checked again here, where the signature is verified.
+                Ok(SecretKey::from(
+                    if crate::iam::secret::is_usable(&auth.secret_access_key) {
+                        auth.secret_access_key.as_str()
+                    } else {
+                        crate::security::unmatchable_secret()
+                    },
+                ))
             }
             // An unknown or disabled key id: a secret nobody has, so s3s
             // answers SignatureDoesNotMatch as for a wrong secret.
-            IamState::Iam(index) => Ok(SecretKey::from(
-                index
-                    .get(access_key)
-                    .filter(|user| user.enabled)
-                    .map_or_else(
-                        || crate::security::unmatchable_secret().to_string(),
-                        |user| user.secret_access_key.clone(),
-                    ),
-            )),
+            IamState::Iam(index) => Ok(SecretKey::from(index.signing_secret(access_key))),
             _ => Ok(SecretKey::from(
                 crate::security::unmatchable_secret().to_string(),
             )),
@@ -304,6 +304,40 @@ pub fn s3s_config(clock_skew_secs: u32) -> std::sync::Arc<s3s::config::StaticCon
 mod tests {
     use super::*;
     use s3s::config::S3ConfigProvider as _;
+
+    /// An enabled user whose stored secret is empty, blank or an `${env:…}`
+    /// ref gets no usable secret from the lookup: a signature made with that
+    /// value never verifies.
+    #[tokio::test]
+    async fn a_user_without_a_usable_secret_gets_the_unmatchable_secret() {
+        use s3s::auth::S3Auth as _;
+        for stored in ["", "  ", "${env:ADMIN_SK}"] {
+            let user = crate::iam::IamUser {
+                id: 1,
+                name: "admin".into(),
+                access_key_id: "AKNOSECRET".into(),
+                secret_access_key: stored.into(),
+                enabled: true,
+                created_at: String::new(),
+                permissions: vec![],
+                group_ids: vec![],
+                auth_source: "local".into(),
+                iam_policies: vec![],
+            };
+            let auth = DeltaGliderS3sAuth {
+                iam_state: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Iam(
+                    crate::iam::IamIndex::from_users(vec![user]),
+                ))),
+                coordination: Default::default(),
+            };
+            let secret = auth.get_secret_key("AKNOSECRET").await.unwrap();
+            assert_eq!(
+                secret.expose(),
+                crate::security::unmatchable_secret(),
+                "{stored:?}"
+            );
+        }
+    }
 
     #[test]
     fn the_anonymous_principal_runs_only_reads_and_lists() {

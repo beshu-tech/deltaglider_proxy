@@ -879,6 +879,13 @@ fn validate_against_db(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<(), Str
     // Reject at validation time so the operator supplies the real secret.
     let db_user_names: HashSet<&str> = db.users.iter().map(|u| u.name.as_str()).collect();
     for u in &yaml.users {
+        // Empty = "keep the DB's" for an existing user; any other value must
+        // be one that may sign (not blank, no unresolved `${env:…}`).
+        if !u.secret_access_key.is_empty() {
+            if let Err(why) = crate::iam::secret::check(&u.secret_access_key) {
+                return Err(format!("user '{}': {why}", u.name));
+            }
+        }
         if !db_user_names.contains(u.name.as_str()) && u.secret_access_key.is_empty() {
             return Err(format!(
                 "user '{}' is new but has an empty secret_access_key — a redacted export cannot \
@@ -1761,6 +1768,28 @@ mod tests {
         assert_eq!(diff.groups_to_create[0].name, "admins");
         assert_eq!(diff.users_to_create.len(), 1);
         assert_eq!(diff.users_to_create[0].name, "alice");
+    }
+
+    /// A YAML secret that is set but may not sign (blank, `${env:…}` text
+    /// that no load resolved) is refused for a new AND an existing user.
+    #[test]
+    fn diff_rejects_a_secret_that_may_not_sign() {
+        for bad in ["   ", "${env:ALICE_SK}"] {
+            let mut u = yu("alice", "AKIA1");
+            u.secret_access_key = bad.into();
+            let yaml = DeclarativeIam {
+                users: vec![u],
+                ..Default::default()
+            };
+            let existing = CurrentIam {
+                users: vec![db_user(1, "alice", "AKIA1")],
+                ..empty_db()
+            };
+            for db in [empty_db(), existing] {
+                let err = diff_iam(&yaml, &db).unwrap_err();
+                assert!(err.contains("user 'alice'"), "{bad:?}: {err}");
+            }
+        }
     }
 
     #[test]

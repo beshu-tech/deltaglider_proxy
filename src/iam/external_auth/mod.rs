@@ -149,7 +149,11 @@ impl ExternalAuthManager {
                 "oidc" => {
                     if let (Some(client_id), Some(client_secret), Some(issuer_url)) = (
                         config.client_id.as_ref(),
-                        config.client_secret.as_ref(),
+                        // A blank secret (a restore of an env-sourced one) is none.
+                        config
+                            .client_secret
+                            .as_ref()
+                            .filter(|s| !s.trim().is_empty()),
                         config.issuer_url.as_ref(),
                     ) {
                         let provider = OidcProvider::new(
@@ -406,6 +410,21 @@ mod tests {
             client_ip: None,
             redirect_to: None,
         }
+    }
+
+    /// A provider whose client secret is blank (a restore of an env-sourced
+    /// one) is not built, as when it has none.
+    #[test]
+    fn a_provider_with_a_blank_client_secret_is_skipped() {
+        let mgr = ExternalAuthManager::new();
+        for secret in [None, Some(""), Some("  ")] {
+            let mut p = make_provider_config("corp", true);
+            p.client_secret = secret.map(str::to_string);
+            mgr.rebuild(&[p]);
+            assert!(mgr.get_provider("corp").is_none(), "{secret:?}");
+        }
+        mgr.rebuild(&[make_provider_config("corp", true)]);
+        assert!(mgr.get_provider("corp").is_some());
     }
 
     /// The login-start answer for a provider that is not discovered.

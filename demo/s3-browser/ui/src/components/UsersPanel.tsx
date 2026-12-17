@@ -269,6 +269,14 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
               <div style={{ flex: 1, minWidth: 0 }}>
                 <TruncatedName text={user.name} style={{ fontSize: 14, fontWeight: 600, fontFamily: 'var(--font-ui)', color: colors.TEXT_PRIMARY }} />
               </div>
+              {user.needs_new_secret && (
+                <span title="This user has no usable secret access key. Set a new secret, then enable the user." style={{
+                  fontSize: 11, fontWeight: 600,
+                  color: colors.ACCENT_RED, background: tint(colors.ACCENT_RED, 9),
+                  padding: '0 4px', borderRadius: 4, fontFamily: 'var(--font-ui)',
+                  flexShrink: 0,
+                }}>Needs a new secret</span>
+              )}
               {isExternal && (
                 <span title="Signs in with an external provider" style={{
                   fontSize: 11, fontWeight: 600,

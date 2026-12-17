@@ -26,6 +26,9 @@ export interface IamUser {
   auth_source?: string; // "local" or "external"
   /** Moves with every change of the row; a write sends it back (see RowRef). */
   version: string;
+  /** The stored secret cannot sign (for example a restore of an env-sourced
+   *  key): the user stays disabled until an admin sets a new secret. */
+  needs_new_secret?: boolean;
 }
 
 export interface CreateUserRequest {

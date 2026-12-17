@@ -257,7 +257,14 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       id: 'status',
       label: 'Status',
       sortable: true,
-      render: (u) => (u.enabled ? <StatusText tone="ok">Enabled</StatusText> : <StatusText tone="neutral">Disabled</StatusText>),
+      render: (u) =>
+        u.needs_new_secret ? (
+          <StatusText tone="bad">Needs a new secret</StatusText>
+        ) : u.enabled ? (
+          <StatusText tone="ok">Enabled</StatusText>
+        ) : (
+          <StatusText tone="neutral">Disabled</StatusText>
+        ),
     },
     ...(selecting
       ? []

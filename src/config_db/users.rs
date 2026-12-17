@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use rusqlite::params;
 use rusqlite::OptionalExtension;
 
-use crate::iam::{IamUser, Permission};
+use crate::iam::{IamUser, Permission, UsableSecret};
 
 use super::{ConfigDb, ConfigDbError};
 
@@ -109,10 +109,11 @@ impl ConfigDb {
         enabled: bool,
         permissions: &[Permission],
     ) -> Result<IamUser, ConfigDbError> {
+        let secret = UsableSecret::new(secret_access_key)?;
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "INSERT INTO users (name, access_key_id, secret_access_key, enabled) VALUES (?1, ?2, ?3, ?4)",
-            params![name, access_key_id, secret_access_key, enabled as i32],
+            params![name, access_key_id, secret.as_str(), enabled as i32],
         )?;
         let user_id = tx.last_insert_rowid();
         Self::insert_permissions(&tx, user_id, permissions)?;
@@ -133,6 +134,7 @@ impl ConfigDb {
         new_secret_access_key: &str,
         copy_group_memberships: bool,
     ) -> Result<IamUser, ConfigDbError> {
+        let secret = UsableSecret::new(new_secret_access_key)?;
         let source = self.get_user_by_id(source_user_id)?;
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
@@ -141,7 +143,7 @@ impl ConfigDb {
             params![
                 new_name,
                 new_access_key_id,
-                new_secret_access_key,
+                secret.as_str(),
                 source.enabled as i32
             ],
         )?;
@@ -185,11 +187,14 @@ impl ConfigDb {
         permissions: Option<&[Permission]>,
         keys: Option<(&str, &str)>,
     ) -> Result<IamUser, ConfigDbError> {
+        let keys = keys
+            .map(|(key, secret)| UsableSecret::new(secret).map(|s| (key, s)))
+            .transpose()?;
         let tx = self.conn.unchecked_transaction()?;
-        if let Some((access_key_id, secret_access_key)) = keys {
+        if let Some((access_key_id, secret)) = &keys {
             tx.execute(
                 "UPDATE users SET access_key_id = ?1, secret_access_key = ?2 WHERE id = ?3",
-                params![access_key_id, secret_access_key, user_id],
+                params![access_key_id, secret.as_str(), user_id],
             )?;
         }
         if let Some(n) = name {

@@ -342,6 +342,7 @@ fn db_error_status(e: &ConfigDbError) -> StatusCode {
     match e {
         ConfigDbError::NotFound(_) => StatusCode::NOT_FOUND,
         ConfigDbError::Refused(_) => StatusCode::CONFLICT,
+        ConfigDbError::InvalidSecret(_) => StatusCode::BAD_REQUEST,
         ConfigDbError::Sqlite(rusqlite::Error::SqliteFailure(f, _))
             if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
         {
