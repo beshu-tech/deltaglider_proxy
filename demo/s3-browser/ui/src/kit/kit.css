@@ -326,9 +326,9 @@
 .kit-tree__row[data-hovered] {
   background: var(--kit-hover);
 }
+/* The current row is marked by its fill, not by weight: bold is the mark of a heading. */
 .kit-tree__row[aria-current='page'] {
   background: var(--kit-active);
-  font-weight: 700;
 }
 .kit-tree__name {
   flex: 1;
@@ -1079,13 +1079,14 @@
   }
 }
 
-/* ── Sidebar categories (Settings): a caption heading, rows not indented ── */
+/* ── Sidebar categories (Settings): a dimmed caption heading, more space above than below ── */
 .kit-tree__category {
-  margin: 0 0 4px;
-  padding: 4px 12px;
-  color: var(--kit-text-secondary);
+  margin: 0;
+  padding: 8px 12px 4px;
+  color: var(--kit-text-muted);
   font-size: 12px;
   font-weight: 700;
+  letter-spacing: 0.03em;
 }
 
 /* ── More boxed-list rows ── */
