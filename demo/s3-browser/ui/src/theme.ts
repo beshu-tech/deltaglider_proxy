@@ -29,7 +29,11 @@ export const Z = {
   overlay: 99999,
 } as const;
 export const Z_DIRTY_BAR = Z.dirtyBar;
-const COMPONENTS = { Modal: { zIndexPopupBase: Z.modal } };
+// A switch track is 24 px high in both sizes: the target minimum of WCAG 2.5.8 (R1-52).
+const COMPONENTS = {
+  Modal: { zIndexPopupBase: Z.modal },
+  Switch: { trackHeight: 24, handleSize: 20, trackHeightSM: 24, handleSizeSM: 20, trackMinWidth: 44, trackMinWidthSM: 44 },
+};
 
 /**
  * AntD's tokens. Every value that ALSO exists in the palette (ThemeContext.tsx)

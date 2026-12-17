@@ -132,7 +132,7 @@ export default function MaskedSecretInput(props: MaskedSecretInputProps) {
   const toggle = reveal ? undefined : (
     <button
       type="button"
-      className="btn-reset dg-secret-toggle"
+      className="btn-reset dg-secret-toggle dg-icon-target"
       aria-label={shown ? 'Hide secret' : 'Show secret'}
       aria-pressed={shown}
       title={shown ? 'Hide secret' : 'Show secret'}

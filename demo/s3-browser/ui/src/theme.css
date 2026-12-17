@@ -1789,6 +1789,17 @@ code, kbd, pre, samp, .ant-typography code,
   }
 }
 
+/* The box of a control is at least 24 px (WCAG 2.5.8, R1-52) on a touch screen: a name button of a table row, the field inside a select. */
+@media (pointer: coarse) {
+  .btn-reset {
+    min-height: 24px;
+  }
+  .ant-select .ant-select-content,
+  .ant-select-input {
+    min-height: 24px;
+  }
+}
+
 /* ───── Windows XP style (data-theme-style="xp") ─────
    Luna by day (beige window face, Luna blue title bars, glossy beveled
    buttons, the green Start button) and Royale Noir by night. Every colour is
