@@ -82,6 +82,10 @@ function knownErrorSentence(text: string): string | null {
     const where = /rule '([^']+)'/.exec(text);
     return `${duration[2] ? `"${duration[2]}"` : 'An empty value'} is not a valid duration for ${field}${where ? ` of rule ${where[1]}` : ''}. Use a duration such as 30d, 12h or 90m.`;
   }
+  const own = /^replication rule '([^']+)': the destination \S+ contains the source (\S+) \(both are the storage [^)]*\)/.exec(text);
+  if (own) return `The destination of rule ${own[1]} contains its own source (${own[2]}). Use a destination prefix outside the source, or another bucket.`;
+  const rule = /^replication rule '([^']+)': ([\s\S]+)$/.exec(text);
+  if (rule) return `Rule ${rule[1]} is not valid: ${rule[2].replace(/\.$/, '')}.`;
   return null;
 }
 

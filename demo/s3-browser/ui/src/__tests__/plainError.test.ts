@@ -131,3 +131,18 @@ test('a bare "HTTP 500" shows the fallback', () => {
     details: 'HTTP 500',
   });
 });
+
+describe('plainError: a bad replication rule (R2-11)', () => {
+  const wire = (msg: string) => new ApiError(`API /_/api/admin/config/section/storage failed (400): ${msg}`, 400, undefined, msg);
+  test('a self-copy rule names its rule and bucket once', () => {
+    const msg =
+      "replication rule 'rule-2': the destination also-none/backup/ contains the source also-none/ (both are the storage default). The rule would find its own source objects in the destination, and a mirror run would delete them. Use a destination prefix outside the source, or another bucket.";
+    const { text } = plainError(wire(msg), 'The change was not saved.');
+    expect(text).toBe('The destination of rule rule-2 contains its own source (also-none/). Use a destination prefix outside the source, or another bucket.');
+    expect(text.match(/also-none/g)).toHaveLength(1);
+  });
+  test('another rule error starts with a capital and names the rule', () => {
+    const { text } = plainError(wire("replication rule 'r1': bad glob '[a'"), 'The change was not saved.');
+    expect(text).toBe("Rule r1 is not valid: bad glob '[a'.");
+  });
+});
