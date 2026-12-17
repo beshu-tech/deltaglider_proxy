@@ -351,8 +351,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
                 <summary style={{ cursor: 'pointer', width: 'fit-content' }}>Why is it not available?</summary>
                 <div style={{ marginTop: SPACE.xxs }}>
                   The YAML config has no users, and a switch would empty the user database. Apply a YAML
-                  document that lists the users in <code>access.iam_users</code> and sets{' '}
-                  <code>iam_mode: declarative</code>. See{' '}
+                  document that lists the users and sets the IAM mode to declarative. See{' '}
                   <a href={docsUrlToInAppHref('https://deltaglider.com/docs/how-to/manage-iam-as-code') ?? undefined}>
                     How to manage IAM as code
                   </a>

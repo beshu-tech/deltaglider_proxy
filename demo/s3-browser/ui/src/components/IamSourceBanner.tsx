@@ -2,7 +2,7 @@
  * IamSourceBanner — one quiet line telling the operator where this
  * data lives (encrypted DB vs YAML), so "I added a user, why does
  * Copy YAML show access: {}?" never surprises anyone. The mode key
- * (access.iam_mode) rides as a hover chip, not baked into the prose.
+ * (access.iam_mode) rides in the hover title, never as visible text.
  */
 import { useColors } from '../ThemeContext';
 import { DatabaseOutlined, FileTextOutlined } from '@ant-design/icons';
@@ -31,6 +31,7 @@ export default function IamSourceBanner({ iamMode, loadError, resource }: Props)
   return (
     <div
       role="note"
+      title={note.kind === 'load-error' ? undefined : `YAML key: ${note.chip}`}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -69,14 +70,6 @@ export default function IamSourceBanner({ iamMode, loadError, resource }: Props)
             .
           </>
         )}{' '}
-        {note.kind !== 'load-error' && (
-          <code
-            title="YAML key controlling where IAM state lives"
-            style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: colors.TEXT_MUTED }}
-          >
-            {note.chip}
-          </code>
-        )}
       </span>
     </div>
   );

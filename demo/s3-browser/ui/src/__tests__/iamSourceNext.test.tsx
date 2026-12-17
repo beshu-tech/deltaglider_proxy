@@ -51,6 +51,13 @@ test.each(pages)('%s: in declarative mode the read-only strip shows and the data
   expect(screen.queryByTestId('iam-source-note')).toBeNull();
 });
 
+test('the classic strip shows no YAML path as text; the key rides in the hover title', () => {
+  render(<IamSourceBanner iamMode="gui" resource="users" />);
+  const note = screen.getByRole('note');
+  expect(note).not.toHaveTextContent('iam_mode');
+  expect(note).toHaveAttribute('title', 'YAML key: access.iam_mode: gui');
+});
+
 test('both interfaces say the same words', async () => {
   render(<IamSourceBanner iamMode="gui" resource="users" />);
   expect(screen.getByRole('note')).toHaveTextContent('Users live in the encrypted database, not YAML. To export them, download a backup on the System page.');

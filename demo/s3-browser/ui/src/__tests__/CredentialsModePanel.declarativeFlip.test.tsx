@@ -24,7 +24,8 @@ test('with no IAM in the YAML, Declarative is disabled and says why', async () =
   renderWithQuery(<CredentialsModePanel />);
   const radio = await screen.findByRole('radio', { name: /Declarative/ });
   expect(radio).toBeDisabled();
-  expect(screen.getByText(/access\.iam_users/)).toBeInTheDocument();
+  expect(screen.getByText(/lists the users and sets the IAM mode to declarative/)).toBeInTheDocument();
+  expect(screen.queryByText(/access\.iam_users/)).toBeNull();
   expect(screen.getByRole('link', { name: 'How to manage IAM as code' })).toHaveAttribute(
     'href',
     '/_/docs/how-to-manage-iam-as-code',
