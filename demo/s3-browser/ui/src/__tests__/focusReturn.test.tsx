@@ -212,3 +212,31 @@ test('useFocusRegion: an editor that replaces its button takes focus, and gives 
   await waitFor(() => expect(screen.getByRole('button', { name: 'New Thing' })).toHaveFocus());
 });
 
+
+// R3-25: the discard question of a classic dialog gives focus back to the button that opened the dialog.
+test('Cancel, then Discard, on a classic dialog returns focus to its opener', async () => {
+  const restore = installModalFocusReturn();
+  const { GuardedCancel, GuardedModal } = await import('../components/GuardedModal');
+  function Host() {
+    const [open, setOpen] = useState(false);
+    return page(
+      <>
+        <button type="button" onClick={() => setOpen(true)}>Duplicate</button>
+        {open && (
+          <GuardedModal open title="Duplicate user" onCancel={() => setOpen(false)} footer={<GuardedCancel />}>
+            <input aria-label="Name" />
+          </GuardedModal>
+        )}
+      </>,
+    );
+  }
+  render(<Host />);
+  const opener = screen.getByRole('button', { name: 'Duplicate' });
+  await userEvent.click(opener);
+  await userEvent.type(await screen.findByLabelText('Name'), 'abc');
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull());
+  await waitFor(() => expect(opener).toHaveFocus());
+  restore();
+});

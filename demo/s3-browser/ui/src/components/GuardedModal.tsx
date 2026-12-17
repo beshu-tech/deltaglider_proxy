@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Button, Modal, type ModalProps } from 'antd';
 import { confirmDialog } from '../confirmDialog';
 import { useFormChanged } from '../formChanged';
+import { focusOpener } from '../kit/focus';
 import { useLeaveGuard } from '../leaveGuard';
 
 const GuardedCancelContext = createContext<(() => void) | null>(null);
@@ -17,6 +18,11 @@ export function GuardedModal({ onCancel, busy, modalRender, ...rest }: ModalProp
   const open = Boolean(rest.open);
   // Once the user said Discard, the close that follows (it may be a route change) is not asked again.
   const discarded = useRef(false);
+  // The control that opened the dialog: the question gives focus back to it, never to its own Cancel button (R3-25).
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) opener.current = focusOpener();
+  }, [open]);
   useEffect(() => {
     if (!open) {
       reset();
@@ -32,6 +38,7 @@ export function GuardedModal({ onCancel, busy, modalRender, ...rest }: ModalProp
       okText: 'Discard',
       cancelText: 'Keep editing',
       danger: true,
+      returnFocusTo: opener.current,
     });
   const cancel = () => {
     if (!dirty) onCancel();

@@ -13,9 +13,13 @@ export function confirmDialog(opts: {
   okText?: string;
   cancelText?: string;
   danger?: boolean;
+  /** Focus goes here when the question closes: the opener of the dialog that asks, not its own (vanishing) button. */
+  returnFocusTo?: HTMLElement | null;
 }): Promise<boolean> {
   return new Promise((resolve) => {
+    // `returnFocusTo` is read by the focus wrapper of modalFocus.ts, not by AntD.
     Modal.confirm({
+      returnFocusTo: opts.returnFocusTo,
       title: opts.title,
       content: opts.content,
       okText: opts.okText ?? 'OK',
@@ -24,6 +28,6 @@ export function confirmDialog(opts: {
       autoFocusButton: opts.danger ? 'cancel' : undefined,
       onOk: () => resolve(true),
       onCancel: () => resolve(false),
-    });
+    } as Parameters<typeof Modal.confirm>[0]);
   });
 }

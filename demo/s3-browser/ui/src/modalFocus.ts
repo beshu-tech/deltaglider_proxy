@@ -3,6 +3,8 @@ import { focusAfterRemoval, focusOpener, installLayerFocusReturn } from './kit/f
 
 interface Config {
   afterClose?: () => void;
+  /** The control that stands behind the question (its dialog's opener), when the focused one is inside a layer that closes with it. */
+  returnFocusTo?: HTMLElement | null;
 }
 type Open = (config: Config) => unknown;
 
@@ -18,8 +20,8 @@ export function installModalFocusReturn(): () => void {
   for (const kind of KINDS) {
     const open = statics[kind];
     if (open.returnsFocus) continue;
-    const wrapped: Open & { returnsFocus?: true } = (config) => {
-      const opener = focusOpener();
+    const wrapped: Open & { returnsFocus?: true } = ({ returnFocusTo, ...config }) => {
+      const opener = returnFocusTo === undefined ? focusOpener() : returnFocusTo;
       return open({
         ...config,
         afterClose: () => {
