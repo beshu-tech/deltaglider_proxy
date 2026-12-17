@@ -36,6 +36,9 @@ interface Props {
   jobs: BucketJobs;
   /** null until the sidebar has listed the buckets. */
   bucketCount: number | null;
+  /** The bucket list failed because the keys do not sign in. */
+  signInNeeded?: boolean;
+  onSignIn?: () => void;
   isMobile: boolean;
   folderSizes: ObjectTableFolderSizes;
   cursor: ObjectTableCursor;
@@ -53,6 +56,8 @@ export default function BrowserScreen({
   identity,
   jobs,
   bucketCount,
+  signInNeeded,
+  onSignIn,
   isMobile,
   folderSizes,
   cursor,
@@ -134,6 +139,8 @@ export default function BrowserScreen({
             onlyHiddenEntries={!s3.searchQuery && !s3.showHidden && s3.allFolders.length > 0}
             emptied={emptied}
             bucketCount={bucketCount}
+            signInNeeded={signInNeeded}
+            onSignIn={onSignIn}
             canUpload={caps.canWriteFolder}
             canList={caps.canListFolder}
             canCreateBucket={caps.canCreateBucket}

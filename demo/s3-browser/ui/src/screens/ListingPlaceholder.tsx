@@ -5,7 +5,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/StatePlaceho
 import { useNavigation } from '../NavigationContext';
 import { buildViewUrl } from '../urlState';
 import { parentPrefix } from '../utils';
-import { plainError } from '../plainError';
+import { needsSignIn, plainError } from '../plainError';
 import { SPACE } from '../components/shared-styles';
 import { useColors } from '../ThemeContext';
 import { CANNOT_LIST_TITLE, NO_BUCKET_VISIBLE_HINT, MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
@@ -23,6 +23,10 @@ interface Props {
   emptied?: boolean;
   /** null until the sidebar has listed the buckets. */
   bucketCount: number | null;
+  /** The bucket list failed because the keys do not sign in. */
+  signInNeeded?: boolean;
+  /** Sign in again. */
+  onSignIn?: () => void;
   /** The account may write into this folder (not: some other folder). */
   canUpload: boolean;
   /** The account may list this folder. */
@@ -52,6 +56,8 @@ export default function ListingPlaceholder({
   onlyHiddenEntries,
   emptied = false,
   bucketCount,
+  signInNeeded = false,
+  onSignIn,
   canUpload,
   canList,
   canCreateBucket,
@@ -65,6 +71,18 @@ export default function ListingPlaceholder({
   const { TEXT_MUTED } = useColors();
   const hasNoBuckets = bucketCount === 0;
   const isRootBucketEmpty = (bucketCount ?? 0) > 0 && prefix === '' && !searchQuery && !loading;
+
+  // Keys that do not sign in outrank every other state: no list, error text or empty state is true then.
+  if (signInNeeded || needsSignIn(error)) {
+    return (
+      <EmptyState
+        icon={<FolderOpenOutlined />}
+        title="Sign in to see objects"
+        hint="The access key or the secret key does not sign in. Sign in again with valid credentials."
+        action={onSignIn ? <Button type="primary" onClick={onSignIn}>Sign in</Button> : undefined}
+      />
+    );
+  }
 
   if (loading) return <LoadingState variant="list" rows={8} label="Loading objects" />;
 

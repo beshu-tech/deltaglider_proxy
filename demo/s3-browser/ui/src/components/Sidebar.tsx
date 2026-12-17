@@ -59,6 +59,7 @@ import { useNavigation } from '../NavigationContext';
 import { bucketSettingsUrl, parseViewLocation } from '../urlState';
 import { SPACE } from './shared-styles';
 import { formatDateTime } from '../dateTime';
+import { needsSignIn } from '../plainError';
 
 const { Sider } = Layout;
 const { Text } = Typography;
@@ -100,6 +101,10 @@ interface Props {
   proxyBuildTime?: string;
   /** The product wordmark in the footer opens the file browser. */
   onHomeClick?: () => void;
+  /** A failed listing says the keys do not sign in: the caller shows the sign-in prompt too. */
+  onSignInNeeded?: (needed: boolean) => void;
+  /** Sign in again (the prompt's button). */
+  onSignIn?: () => void;
 }
 
 export default function Sidebar({
@@ -119,6 +124,8 @@ export default function Sidebar({
   proxyVersion,
   proxyBuildTime,
   onHomeClick,
+  onSignInNeeded,
+  onSignIn,
 }: Props) {
   const {
     BG_SIDEBAR, BORDER, TEXT_PRIMARY, TEXT_SECONDARY,
@@ -131,6 +138,8 @@ export default function Sidebar({
   // hiding an outage (the prod RCA: an upstream 503 emptied the sidebar with a
   // clean console). On error we keep whatever we last had and show a retry row.
   const [loadError, setLoadError] = useState<string | null>(null);
+  // The failure is a key that does not sign in: only a new sign-in cures it.
+  const [loadSignIn, setLoadSignIn] = useState(false);
   const [reloadSignal, setReloadSignal] = useState(0);
   // Create-bucket dialog lives in <CreateBucketModal>; the Sidebar only owns
   // its open/close + post-create refresh of its local bucket list.
@@ -164,6 +173,8 @@ export default function Sidebar({
       .then((list) => {
         if (cancelled) return;
         setLoadError(null);
+        setLoadSignIn(false);
+        onSignInNeeded?.(false);
         setBuckets(list);
         onBucketsChanged?.(list.length);
         onBucketNamesChanged?.(list.map((b) => b.name), list.filter((b) => b.unavailable).map((b) => b.name));
@@ -197,6 +208,8 @@ export default function Sidebar({
         // Do NOT clear the list to [] — that would render the empty state and
         // mask the failure. Surface an error the operator can retry.
         setLoadError(formatError(e));
+        setLoadSignIn(needsSignIn(e));
+        onSignInNeeded?.(needsSignIn(e));
       });
     return () => {
       cancelled = true;
@@ -621,18 +634,27 @@ export default function Sidebar({
             }}
           >
             <div style={{ color: token.colorError, fontWeight: 600, marginBottom: 4 }}>
-              Couldn’t load buckets
+              {loadSignIn ? 'Sign in to see buckets' : 'Couldn’t load buckets'}
             </div>
             <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word' }}>
-              A storage backend may be unavailable or rate-limiting requests.
-              This is not the same as having no buckets — nothing has been created or deleted.
+              {loadSignIn
+                ? 'The access key or the secret key does not sign in. Sign in again with valid credentials.'
+                : 'A storage backend may be unavailable or rate-limiting requests. This is not the same as having no buckets — nothing has been created or deleted.'}
             </div>
-            <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word', opacity: 0.8 }}>
-              {loadError}
-            </div>
-            <Button size="small" onClick={() => { setLoadError(null); setReloadSignal((n) => n + 1); }}>
-              Retry
-            </Button>
+            {!loadSignIn && (
+              <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word', opacity: 0.8 }}>
+                {loadError}
+              </div>
+            )}
+            {loadSignIn && onSignIn ? (
+              <Button size="small" type="primary" onClick={onSignIn}>
+                Sign in
+              </Button>
+            ) : (
+              <Button size="small" onClick={() => { setLoadError(null); setReloadSignal((n) => n + 1); }}>
+                Retry
+              </Button>
+            )}
           </div>
         )}
 

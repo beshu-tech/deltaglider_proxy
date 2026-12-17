@@ -82,6 +82,8 @@ export default function App() {
   const [firstLoadDone, setFirstLoadDone] = useState(false);
   const [identity, setIdentity] = useState<WhoamiResponse | null>(null);
   const [bucketCount, setBucketCount] = useState<number | null>(null);
+  // The bucket list failed because the keys do not sign in.
+  const [bucketsNeedSignIn, setBucketsNeedSignIn] = useState(false);
   // The sidebar's bucket names (null until listed): a linked bucket that is
   // not among them shows "No bucket named …" at its own URL.
   const [bucketNames, setBucketNames] = useState<string[] | null>(null);
@@ -671,6 +673,8 @@ export default function App() {
           refetch: () => void bucketStatusQuery.refetch(),
         }}
         bucketCount={bucketCount}
+        signInNeeded={bucketsNeedSignIn}
+        onSignIn={signInAgain}
         isMobile={isMobile}
         folderSizes={{
           sizes: folderSize.sizes,
@@ -719,6 +723,8 @@ export default function App() {
             proxyVersion={identity?.version}
             proxyBuildTime={identity?.build_time}
             onHomeClick={navigateToBrowse}
+            onSignInNeeded={setBucketsNeedSignIn}
+            onSignIn={signInAgain}
           />
         )}
 
