@@ -1626,13 +1626,309 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.kit-meter__fill[data-tone='warn'] {
+  fill: var(--kit-warning);
+}
+.kit-meter__fill[data-tone='bad'] {
+  fill: var(--kit-destructive);
+}
+.kit-chart__series[data-tone='warning'] .kit-chart__line {
+  stroke: var(--kit-warning);
+}
+.kit-chart__series[data-tone='warning'] .kit-chart__area {
+  fill: var(--kit-warning);
+}
+.kit-chart__key[data-tone='warning']::before {
+  background: var(--kit-warning);
+}
+/* A stacked layer is opaque, so the layer under it does not show through. */
+.kit-chart__series[data-stacked] .kit-chart__area {
+  fill: color-mix(in srgb, var(--kit-accent) 32%, var(--kit-surface));
+  fill-opacity: 1;
+}
+.kit-chart__series[data-stacked][data-tone='warning'] .kit-chart__area {
+  fill: color-mix(in srgb, var(--kit-warning) 40%, var(--kit-surface));
+}
+.kit-chart__series[data-stacked][data-tone='destructive'] .kit-chart__area {
+  fill: color-mix(in srgb, var(--kit-destructive) 40%, var(--kit-surface));
+}
+
+/* ── Cards: the dashboard grid (libadwaita .card: surface, hairline, large radius) ── */
+/* Dense: a narrow card fills the hole a wide one leaves. */
+.kit-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
+  grid-auto-flow: dense;
+  gap: 16px;
+}
+.kit-card,
+.kit-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--kit-border);
+  border-radius: var(--kit-radius-lg);
+  background: var(--kit-surface);
+}
+@media (min-width: 900px) {
+  .kit-card[data-wide] {
+    grid-column: span 2;
+  }
+}
+.kit-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.kit-card__title,
+.kit-tile__title {
+  margin: 0;
+  color: var(--kit-text);
+  font-size: 14px;
+  font-weight: 700;
+}
+.kit-card__caption,
+.kit-tile__detail {
+  margin: 0;
+  color: var(--kit-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+/* The card's own chart sits on the card's padding, not in another box. */
+.kit-card > .kit-chart {
+  padding: 0;
+  border-bottom: 0;
+}
+/* A list card: its rows run edge to edge under a hairline, on the head's inset. */
+.kit-card[data-list] {
+  padding: 16px 0 0;
+  overflow: hidden;
+}
+.kit-card[data-list] > .kit-card__head,
+.kit-card[data-list] > .kit-card__caption {
+  padding-inline: 16px;
+}
+.kit-card[data-list] > .kit-card__caption {
+  padding-bottom: 16px;
+}
+.kit-card__list {
+  border-top: 1px solid var(--kit-border);
+}
+.kit-card__list > .kit-row {
+  padding-inline: 16px;
+}
+.kit-card__list > :last-child {
+  border-bottom: 0;
+}
+/* In a card the bar shrinks before the value wraps under it. */
+.kit-card__list > .kit-meter {
+  flex-wrap: nowrap;
+}
+.kit-card__list .kit-meter__bar {
+  flex: 1 1 48px;
+  min-width: 48px;
+}
+.kit-tile {
+  gap: 4px;
+  overflow: hidden;
+}
+.kit-tile__title {
+  color: var(--kit-text-secondary);
+  font-weight: 400;
+}
+.kit-tile__value {
+  margin: 0;
+  color: var(--kit-text);
+  font-family: var(--kit-font-display);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+/* A sparkline runs to the tile's edges, under its text (GNOME Resources). */
+.kit-spark {
+  margin: 8px -16px -16px;
+}
+.kit-spark__svg {
+  display: block;
+  width: 100%;
+  height: 48px;
+}
+.kit-tile .kit-chart__area {
+  fill-opacity: 0.24;
+}
+
+/* ── Ring: one share of a whole (Disk Usage Analyzer) ── */
+.kit-ring {
+  position: relative;
+  flex: none;
+  width: 168px;
+  height: 168px;
+}
+.kit-ring[data-size='sm'] {
+  width: 96px;
+  height: 96px;
+}
+.kit-ring__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.kit-ring__track,
+.kit-ring__arc {
+  fill: none;
+  stroke-width: 12;
+}
+.kit-ring__track {
+  stroke: var(--kit-track);
+}
+.kit-ring__arc {
+  stroke: var(--kit-accent);
+  stroke-linecap: round;
+}
+.kit-ring__centre {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+/* ── Split bars: a whole in two parts per row, to scale of the largest ── */
+.kit-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--kit-text-secondary);
+  font-size: 12px;
+}
+.kit-legend__item::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 8px;
+  margin-inline-end: 4px;
+  border-radius: var(--kit-radius-pill);
+  background: var(--kit-accent);
+}
+.kit-legend__item[data-tone='soft']::before {
+  background: color-mix(in srgb, var(--kit-accent) 28%, var(--kit-surface));
+  border: 1px solid var(--kit-accent);
+}
+.kit-splits {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kit-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.kit-split__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--kit-text);
+  font-family: var(--kit-font-mono);
+  font-size: 13px;
+}
+.kit-split__text {
+  color: var(--kit-text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.kit-split__bar {
+  grid-column: 1 / -1;
+  display: block;
+  width: 100%;
+  height: 12px;
+  border-radius: var(--kit-radius-pill);
+  background: var(--kit-track);
+}
+.kit-split__part[data-tone='accent'] {
+  fill: var(--kit-accent);
+}
+.kit-split__part[data-tone='soft'] {
+  fill: color-mix(in srgb, var(--kit-accent) 28%, var(--kit-surface));
+}
+.kit-split__detail {
+  grid-column: 1 / -1;
+  color: var(--kit-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Columns: a histogram ── */
+.kit-columns {
+  margin: 0;
+}
+.kit-columns__svg {
+  display: block;
+  width: 100%;
+  height: 112px;
+  border-bottom: 1px solid var(--kit-border);
+}
+.kit-columns__bar {
+  fill: var(--kit-accent);
+}
+
+/* ── Status chips: a name and its state in words ── */
+.kit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.kit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--kit-border);
+  border-radius: var(--kit-radius-pill);
+  color: var(--kit-text);
+  text-decoration: none;
+}
+a.kit-chip:hover {
+  background: var(--kit-hover);
+}
+a.kit-chip:focus-visible {
+  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
+  outline-offset: 2px;
+}
+.kit-chip__name {
+  font-family: var(--kit-font-mono);
+  font-size: 13px;
+}
 @media (forced-colors: active) {
   .kit-meter__bar {
     border: 1px solid CanvasText;
   }
   .kit-meter__fill,
-  .kit-chart__area {
+  .kit-chart__area,
+  .kit-split__part[data-tone='accent'],
+  .kit-columns__bar {
     fill: CanvasText;
+  }
+  .kit-split__bar {
+    border: 1px solid CanvasText;
+  }
+  .kit-ring__arc {
+    stroke: CanvasText;
   }
   .kit-chart__line {
     stroke: CanvasText;
@@ -1647,6 +1943,7 @@
   .kit-sort,
   .kit-tree__row,
   .kit-switcher__link,
+  .kit-chip,
   .kit-select,
   .kit-checkbox {
     min-height: 44px;

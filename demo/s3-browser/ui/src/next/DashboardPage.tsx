@@ -2,37 +2,32 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { fmtNum } from '../components/dashboard/chartDefaults';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
+import { useBackends } from '../queries/backends';
 import { useAllUsage } from '../queries/bucketScans';
+import { useRunList } from '../queries/jobs';
 import { usePrometheusMetrics } from '../queries/metrics';
-import { BoxedGroup, EmptyRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
-import { AreaChart, MeterRows, type Meter } from '../kit/Chart';
-import { LoadingState } from '../kit/StatePage';
+import { BoxedGroup, EmptyRow, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
+import { AreaChart, Card, CardGrid, ChartLegend, Columns, MeterRows, Ring, Sparkline, SplitBarRows, StatTile, StatusChips, type Meter } from '../kit/Chart';
 import { StatusText, type StatusTone } from '../kit/Status';
-import { dashboardFigures, nextSnapshot, usageFigures, type HistoryPoint, type Totals } from './dashboardView';
+import { withParams } from '../nextUi';
+import { noun } from '../utils';
+import { reachability } from './backendsView';
+import { dashboardFigures, nextSnapshot, tileFigures, usageFigures, type HistoryPoint, type Totals } from './dashboardView';
 import { failureText } from './errorText';
+import { runHeading, runStatusWord, runTimeText } from './jobRunsView';
 import { ListHead, LoadFailed } from './ListParts';
+import { settingsHref } from './settingsNav';
 import { formatClockShort } from '../dateTime';
 
 /** The classic dashboard's cadence; React Query does not poll a hidden tab. */
 const POLL_MS = 5000;
 /** The newest points the charts keep: five minutes at the cadence. */
 const MAX_HISTORY = 60;
+/** The newest runs the Recent Jobs card lists. */
+const RECENT_RUNS = 5;
 
 function toned(tone: StatusTone, text: string) {
   return tone === 'neutral' ? text : <StatusText tone={tone}>{text}</StatusText>;
-}
-
-function clock(at: number): string {
-  return formatClockShort(at);
-}
-
-/** A group of meter rows, or one quiet row that says why there are none. */
-function MeterGroup({ title, rows, empty, caption, max, mono = true }: { title: string; rows: Meter[]; empty: string; caption?: string; max?: number; mono?: boolean }) {
-  return (
-    <BoxedGroup level={2} title={title} caption={caption}>
-      {rows.length > 0 ? <MeterRows rows={rows} max={max} mono={mono} /> : <EmptyRow>{empty}</EmptyRow>}
-    </BoxedGroup>
-  );
 }
 
 /** One history point per new scrape; the first one only sets the totals. */
@@ -51,43 +46,154 @@ function useHistory(scrape: string | undefined, at: number): HistoryPoint[] {
   return history;
 }
 
-/** Storage savings from the running counters of `GET /usage`. */
-function SavingsGroups() {
-  const usage = useAllUsage();
-  const figures = useMemo(() => usageFigures(usage.data ?? []), [usage.data]);
-  if (usage.isPending) return <LoadingState label="Loading the storage savings" />;
-  if (usage.isError)
-    return (
-      <BoxedGroup level={2} title="Storage Savings">
-        <EmptyRow>{failureText(usage.error, 'The usage figures did not load')}</EmptyRow>
-      </BoxedGroup>
-    );
-  if (usage.data === null || figures.buckets.length === 0)
-    return (
-      <BoxedGroup level={2} title="Storage Savings">
-        <EmptyRow>{usage.data === null ? 'Usage figures need the jobs database' : 'No buckets'}</EmptyRow>
-      </BoxedGroup>
-    );
+/** A card of meter rows, or one quiet row that says why there are none. */
+function MeterCard({ title, rows, empty, caption, max, mono = true, wide }: { title: string; rows: Meter[]; empty: string; caption?: string; max?: number; mono?: boolean; wide?: boolean }) {
   return (
-    <>
-      <BoxedGroup level={2} title="Storage Savings" caption={['From the running counters; a usage scan corrects them', figures.note].filter(Boolean).join('. ')}>
-        <PropertyRow label="Saved" value={`${figures.total.saved} (${figures.total.share})`} />
-        <PropertyRow label="Stored" value={figures.total.stored} />
-        <PropertyRow label="Original Size" value={figures.total.original} />
-      </BoxedGroup>
-      <MeterGroup title="Savings by Bucket" rows={figures.buckets} max={100} empty="No buckets" mono={false} />
-    </>
+    <Card title={title} caption={caption} list wide={wide}>
+      {rows.length > 0 ? <MeterRows rows={rows} max={max} mono={mono} /> : <EmptyRow>{empty}</EmptyRow>}
+    </Card>
   );
 }
 
-/** The Dashboard: the proxy's health and traffic from `/_/metrics`, and the storage savings. */
+/** The quiet line of a card with no data, in the card's place of a chart. */
+function Quiet({ children }: { children: string }) {
+  return <p className="next-board__quiet">{children}</p>;
+}
+
+/** Storage savings from the running counters of `GET /usage`: the ring, its figures, and the bars by bucket. */
+function useSavings() {
+  const usage = useAllUsage();
+  const figures = useMemo(() => usageFigures(usage.data ?? []), [usage.data]);
+  const problem = usage.isError
+    ? failureText(usage.error, 'The usage figures did not load')
+    : usage.data === null
+      ? 'Usage figures need the jobs database'
+      : !usage.isPending && figures.bars.length === 0
+        ? 'No buckets'
+        : null;
+  return { pending: usage.isPending, problem, figures };
+}
+
+function SavingsHero({ savings }: { savings: ReturnType<typeof useSavings> }) {
+  const { pending, problem, figures } = savings;
+  const caption = ['From the running counters; a usage scan corrects them', figures.note].filter(Boolean).join('. ');
+  return (
+    <section className="kit-card next-hero" aria-labelledby="next-hero-title">
+      <h2 id="next-hero-title" className="kit-card__title">Storage Savings</h2>
+      {pending ? (
+        <Quiet>Loading the storage savings</Quiet>
+      ) : problem ? (
+        <Quiet>{problem}</Quiet>
+      ) : (
+        <>
+          <div className="next-hero__body">
+            <Ring value={figures.share}>
+              <span className="next-hero__share">{figures.total.share}</span>
+              <span className="next-hero__unit">saved</span>
+            </Ring>
+            <dl className="next-hero__figures">
+              <div className="next-figure">
+                <dt>Saved</dt>
+                <dd>{figures.total.saved}</dd>
+              </div>
+              <div className="next-figure">
+                <dt>Stored</dt>
+                <dd>{figures.total.stored}</dd>
+              </div>
+              <div className="next-figure">
+                <dt>Original Size</dt>
+                <dd>{figures.total.original}</dd>
+              </div>
+              <div className="next-figure">
+                <dt>Contents</dt>
+                <dd className="next-figure__small">{figures.total.contents}</dd>
+              </div>
+            </dl>
+          </div>
+          <p className="kit-card__caption">{caption}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** The bars by bucket; with no figures the hero card says why, so this card is left out. */
+function BucketBars({ savings }: { savings: ReturnType<typeof useSavings> }) {
+  const { pending, problem, figures } = savings;
+  if (pending || problem) return null;
+  return (
+    <Card title="Savings by Bucket" wide caption={figures.more > 0 ? `And ${figures.more} more ${noun(figures.more, 'bucket')}` : undefined}>
+      <ChartLegend items={[{ name: 'Stored', tone: 'accent' }, { name: 'Saved', tone: 'soft' }]} />
+      <SplitBarRows rows={figures.bars} />
+    </Card>
+  );
+}
+
+function BackendsCard() {
+  const backends = useBackends();
+  const chips = (backends.data?.backends ?? []).map((b) => ({ name: b.name, ...reachability(b.health), href: settingsHref({ page: 'backend', name: b.name }) }));
+  return (
+    <Card title="Backends" caption="From the proxy's last check of each backend">
+      {backends.isPending ? (
+        <Quiet>Loading the backends</Quiet>
+      ) : backends.isError ? (
+        <Quiet>{failureText(backends.error, 'The backends did not load')}</Quiet>
+      ) : chips.length === 0 ? (
+        <Quiet>No backends</Quiet>
+      ) : (
+        <StatusChips chips={chips.map((c) => ({ name: c.name, tone: c.tone, text: c.label, href: c.href }))} />
+      )}
+    </Card>
+  );
+}
+
+const JOBS_HREF = settingsHref({ page: 'jobs' });
+
+function RecentJobsCard() {
+  const runs = useRunList({});
+  const rows = (runs.data?.pages ?? []).flatMap((p) => p.runs).slice(0, RECENT_RUNS);
+  const now = runs.dataUpdatedAt || Date.now();
+  return (
+    <Card title="Recent Jobs" list wide>
+      {runs.isPending ? (
+        <EmptyRow>Loading the jobs</EmptyRow>
+      ) : runs.isError ? (
+        <EmptyRow>{failureText(runs.error, 'The jobs did not load')}</EmptyRow>
+      ) : rows.length === 0 ? (
+        <EmptyRow>No jobs have run</EmptyRow>
+      ) : (
+        rows.map((r) => {
+          const status = runStatusWord(r);
+          return (
+            <LinkRow
+              key={r.id}
+              href={withParams(JOBS_HREF, { job: String(r.id) })}
+              title={runHeading(r)}
+              subtitle={
+                <>
+                  <StatusText tone={status.tone}>{status.text}</StatusText>
+                  {` · ${runTimeText(r, now)}`}
+                </>
+              }
+            />
+          );
+        })
+      )}
+      <LinkRow href={JOBS_HREF} title="Show All Jobs" />
+    </Card>
+  );
+}
+
+/** The Dashboard: storage savings, live traffic, disks and backends at a glance; the exact figures below. */
 export function DashboardView({ version, onSessionExpired }: { version?: string; onSessionExpired: () => void }) {
   const [auto, setAuto] = useState(true);
   const metrics = usePrometheusMetrics(auto ? POLL_MS : false);
   useSessionExpiredOn(metrics.error, onSessionExpired);
   const history = useHistory(metrics.data, metrics.dataUpdatedAt);
+  const savings = useSavings();
   // The uptime follows the last scrape, not a ticking clock.
   const f = useMemo(() => dashboardFigures(parsePrometheus(metrics.data ?? ''), { now: metrics.dataUpdatedAt, version }), [metrics.data, metrics.dataUpdatedAt, version]);
+  const t = useMemo(() => tileFigures(history), [history]);
   const refetch = () => void metrics.refetch();
 
   const head = (
@@ -99,7 +205,7 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
     return (
       <>
         {head}
-        <LoadingState label="Loading the metrics" />
+        <Quiet>Loading the metrics</Quiet>
       </>
     );
   // A failed refetch keeps the last figures on screen.
@@ -111,81 +217,128 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
       </>
     );
 
-  const labels = history.map((p) => clock(p.at));
+  const labels = history.map((p) => formatClockShort(p.at));
   const waiting = history.length < 2;
-  const recent = waiting ? (
-    <EmptyRow>Waiting for data: the charts start after two more samples</EmptyRow>
-  ) : (
-    <>
-      {history.some((p) => p.requests > 0) ? (
-        <>
-          <AreaChart title="Requests" labels={labels} series={[{ name: 'Requests', values: history.map((p) => p.requests) }]} format={fmtNum} />
-          <AreaChart title="Average Latency" labels={labels} series={[{ name: 'Average latency', values: history.map((p) => p.latencyMs) }]} format={(n) => `${n.toFixed(1)} ms`} />
-        </>
-      ) : (
-        <EmptyRow>No requests in this window</EmptyRow>
-      )}
-      {history.some((p) => p.hits + p.misses > 0) ? (
-        <AreaChart
-          title="Cache Lookups"
-          labels={labels}
-          series={[
-            { name: 'Hits', values: history.map((p) => p.hits) },
-            { name: 'Misses', values: history.map((p) => p.misses), tone: 'destructive' },
-          ]}
-          format={fmtNum}
-        />
-      ) : (
-        <EmptyRow>No cache lookups in this window</EmptyRow>
-      )}
-    </>
-  );
+  const spark = (values: number[], summary: string, tone?: 'destructive') =>
+    waiting ? <Quiet>Waiting for samples</Quiet> : <Sparkline values={values} tone={tone} summary={summary} />;
+  const range = (values: number[], fmt: (n: number) => string) => `from ${fmt(Math.min(...values))} to ${fmt(Math.max(...values))}`;
 
   return (
     <>
       {head}
-      <div className="next-stack">
-        <BoxedGroup caption={auto ? 'Every 5 seconds, while this tab is in view' : undefined}>
-          <SwitchRow title="Refresh Automatically" isSelected={auto} onChange={setAuto} />
-        </BoxedGroup>
-        <BoxedGroup level={2} title="Requests" caption="Since the proxy started. Client errors (4xx) are a normal step for many S3 clients">
-          <PropertyRow label="Total" value={f.requests.total} />
-          <PropertyRow label="Average Latency" value={f.requests.latency} />
-          <PropertyRow label="Server Errors" below={f.requests.errors ?? undefined} value={toned(f.requests.errorTone, f.requests.errorRate)} />
-          <PropertyRow label="Client Errors" value={f.requests.clientErrors} />
-          <PropertyRow label="Peak Memory" value={f.memory} />
-        </BoxedGroup>
-        <BoxedGroup level={2} title="Recent Activity" caption="Each point is the change between two samples, kept in this tab only">
-          {recent}
-        </BoxedGroup>
-        <MeterGroup title="Responses by Status" rows={f.statuses} empty="No requests since the proxy started" />
-        <BoxedGroup level={2} title="Reference Cache">
-          <MeterRows rows={[{ name: 'Use', detail: f.cache.used, value: f.cache.utilizationRatio, text: f.cache.utilization, tone: f.cache.utilizationTone }]} max={1} />
-          <PropertyRow label="Hit Rate" below={`${f.cache.lookups}. ${f.cache.hitHint}`} value={toned(f.cache.hitTone, f.cache.hitRate)} />
-          <PropertyRow label="Entries" below={f.cache.perEntry} value={f.cache.entries} />
-        </BoxedGroup>
-        <SavingsGroups />
-        <BoxedGroup level={2} title="Delta Codec">
-          <PropertyRow label="Average Encode" below={f.codec.encodes} value={f.codec.encode} />
-          <PropertyRow label="Average Decode" below={f.codec.decodes} value={f.codec.decode} />
-          <PropertyRow label="Average Compression" below="The delta size as a share of the original; lower saves more" value={f.codec.compression} />
-          <PropertyRow label="Free Codec Slots" below={f.codec.slotsTone === 'bad' ? 'None free: new requests can fail with 503' : undefined} value={toned(f.codec.slotsTone, f.codec.slots)} />
-        </BoxedGroup>
-        <MeterGroup title="Storage Decisions" rows={f.decisions} empty="No uploads since the proxy started" />
-        <MeterGroup title="Compression Ratios" rows={f.compression} empty="No deltas since the proxy started" caption="Deltas by their size as a share of the original" />
-        <MeterGroup title="Requests by Operation" rows={f.operations} empty="No requests since the proxy started" />
-        <MeterGroup title="Latency" rows={f.latency} empty="No requests since the proxy started" caption="Requests by how long they took" />
-        <BoxedGroup level={2} title="Transfer Sizes" caption="Only requests and responses with a Content-Length">
-          <PropertyRow label="Average Upload" below={f.sizes.uploads} value={f.sizes.upload} />
-          <PropertyRow label="Average Download" below={f.sizes.downloads} value={f.sizes.download} />
-        </BoxedGroup>
-        {f.auth && (
-          <BoxedGroup level={2} title="Authentication" caption="SigV4 checks since the proxy started">
-            <PropertyRow label="Accepted" value={f.auth.accepted} />
-            <PropertyRow label="Rejected" value={toned(f.auth.rejectedTone, f.auth.rejected)} />
-            <MeterRows rows={f.auth.reasons} mono />
+      <div className="next-board">
+        <SavingsHero savings={savings} />
+
+        <section className="next-board__section" aria-labelledby="next-live-title">
+          <div className="next-board__head">
+            <h2 id="next-live-title" className="kit-card__title">Recent Activity</h2>
+            <p className="kit-card__caption">
+              {waiting ? 'Waiting for data: the charts start after two more samples' : `The last ${t.window}, a sample every 5 seconds while this tab is in view`}
+            </p>
+          </div>
+          <CardGrid>
+            <StatTile title="Requests" value={t.rate} detail={`${f.requests.total} since the proxy started`}>
+              {spark(t.rates, `Requests per second ${range(t.rates, (n) => n.toFixed(1))}`)}
+            </StatTile>
+            <StatTile title="Average Latency" value={waiting ? f.requests.latency : t.latency} detail={`${f.requests.latency} since the proxy started`}>
+              {spark(t.latencies, `Average latency ${range(t.latencies, (n) => `${n.toFixed(1)} ms`)}`)}
+            </StatTile>
+            <StatTile title="Server Errors" value={f.requests.errorRate} tone={f.requests.errorTone} detail={`${fmtNum(t.windowErrors)} of ${fmtNum(t.windowRequests)} ${noun(t.windowRequests, 'request')} in this window`}>
+              {spark(t.serverErrors, `Server errors per sample ${range(t.serverErrors, fmtNum)}`, 'destructive')}
+            </StatTile>
+            <StatTile title="Cache Hit Rate" value={f.cache.hitRate} tone={f.cache.hitTone} detail={f.cache.lookups}>
+              {spark(history.map((p) => p.hits), `Cache hits per sample ${range(history.map((p) => p.hits), fmtNum)}`)}
+            </StatTile>
+          </CardGrid>
+        </section>
+
+        <CardGrid>
+          <BucketBars savings={savings} />
+          <MeterCard title="Disks" wide rows={f.disks} max={1} mono={false} empty="Not measured yet: the disk monitor measures every 30 seconds" caption="Used space; Low, High and Critical are the proxy's disk levels" />
+          <Card title="Traffic" wide caption="Requests in each sample by answer: client errors (4xx) are a normal step for many S3 clients">
+            {waiting ? (
+              <Quiet>Waiting for samples</Quiet>
+            ) : (
+              <AreaChart
+                title="Requests"
+                titleHidden
+                labels={labels}
+                stacked
+                series={[
+                  { name: 'Success', values: history.map((p) => p.requests - p.client - p.server) },
+                  { name: 'Client errors', values: history.map((p) => p.client), tone: 'warning' },
+                  { name: 'Server errors', values: history.map((p) => p.server), tone: 'destructive' },
+                ]}
+                format={fmtNum}
+              />
+            )}
+          </Card>
+          <MeterCard title="Responses by Status" rows={f.statuses} empty="No requests since the proxy started" />
+          <Card title="Latency" caption="Requests by how long they took, since the proxy started">
+            {f.latency.length > 0 ? <Columns title="Latency" columns={f.latency} format={fmtNum} /> : <Quiet>No requests since the proxy started</Quiet>}
+          </Card>
+          <Card title="Average Latency" caption="The average of the requests in each sample">
+            {waiting ? <Quiet>Waiting for samples</Quiet> : <AreaChart title="Average Latency" titleHidden labels={labels} series={[{ name: 'Average latency', values: t.latencies }]} format={(n) => `${n.toFixed(1)} ms`} />}
+          </Card>
+          <Card title="Cache Lookups" caption="Hits and misses of the reference cache in each sample">
+            {waiting ? (
+              <Quiet>Waiting for samples</Quiet>
+            ) : (
+              <AreaChart
+                title="Cache Lookups"
+                titleHidden
+                labels={labels}
+                series={[
+                  { name: 'Hits', values: history.map((p) => p.hits) },
+                  { name: 'Misses', values: history.map((p) => p.misses), tone: 'destructive' },
+                ]}
+                format={fmtNum}
+              />
+            )}
+          </Card>
+          <Card title="Compression Ratios" caption="Deltas by their size as a share of the original; lower saves more">
+            {f.compression.length > 0 ? <Columns title="Compression Ratios" columns={f.compression} format={fmtNum} /> : <Quiet>No deltas since the proxy started</Quiet>}
+          </Card>
+          <MeterCard title="Requests by Operation" rows={f.operations} mono={false} empty="No requests since the proxy started" />
+          <MeterCard title="Storage Decisions" rows={f.decisions} empty="No uploads since the proxy started" />
+          <BackendsCard />
+          <RecentJobsCard />
+        </CardGrid>
+
+        <div className="next-board__details">
+          <BoxedGroup level={2} title="Requests" caption="Since the proxy started">
+            <PropertyRow label="Total" value={f.requests.total} />
+            <PropertyRow label="Average Latency" value={f.requests.latency} />
+            <PropertyRow label="Server Errors" below={f.requests.errors ?? undefined} value={toned(f.requests.errorTone, f.requests.errorRate)} />
+            <PropertyRow label="Client Errors" value={f.requests.clientErrors} />
+            <PropertyRow label="Peak Memory" value={f.memory} />
           </BoxedGroup>
-        )}
+          <BoxedGroup level={2} title="Reference Cache">
+            <MeterRows rows={[{ name: 'Use', detail: f.cache.used, value: f.cache.utilizationRatio, text: f.cache.utilization, tone: f.cache.utilizationTone }]} max={1} />
+            <PropertyRow label="Hit Rate" below={`${f.cache.lookups}. ${f.cache.hitHint}`} value={toned(f.cache.hitTone, f.cache.hitRate)} />
+            <PropertyRow label="Entries" below={f.cache.perEntry} value={f.cache.entries} />
+          </BoxedGroup>
+          <BoxedGroup level={2} title="Delta Codec">
+            <PropertyRow label="Average Encode" below={f.codec.encodes} value={f.codec.encode} />
+            <PropertyRow label="Average Decode" below={f.codec.decodes} value={f.codec.decode} />
+            <PropertyRow label="Average Compression" below="The delta size as a share of the original; lower saves more" value={f.codec.compression} />
+            <PropertyRow label="Free Codec Slots" below={f.codec.slotsTone === 'bad' ? 'None free: new requests can fail with 503' : undefined} value={toned(f.codec.slotsTone, f.codec.slots)} />
+          </BoxedGroup>
+          <BoxedGroup level={2} title="Transfer Sizes" caption="Only requests and responses with a Content-Length">
+            <PropertyRow label="Average Upload" below={f.sizes.uploads} value={f.sizes.upload} />
+            <PropertyRow label="Average Download" below={f.sizes.downloads} value={f.sizes.download} />
+          </BoxedGroup>
+          {f.auth && (
+            <BoxedGroup level={2} title="Authentication" caption="SigV4 checks since the proxy started">
+              <PropertyRow label="Accepted" value={f.auth.accepted} />
+              <PropertyRow label="Rejected" value={toned(f.auth.rejectedTone, f.auth.rejected)} />
+              <MeterRows rows={f.auth.reasons} mono />
+            </BoxedGroup>
+          )}
+          <BoxedGroup level={2} title="Updates" caption={auto ? 'Every 5 seconds, while this tab is in view' : undefined}>
+            <SwitchRow title="Refresh Automatically" isSelected={auto} onChange={setAuto} />
+          </BoxedGroup>
+        </div>
       </div>
     </>
   );

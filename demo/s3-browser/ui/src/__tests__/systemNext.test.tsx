@@ -215,6 +215,8 @@ test('the Dashboard shows the paused-disk alert like every Settings page (R1-24)
   http.on('GET', '/_/api/admin/storage/status', json({ state: 'backend_paused', largest_file: 1, disk: { path: '/d', free_bytes: 0, total_bytes: 1 }, measured_secs_ago: 1 }));
   http.on('GET', '/_/metrics', () => new Response('', { status: 200 }));
   http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: null }));
+  http.on('GET', '/_/api/admin/jobs/runs', json({ runs: [] }));
   renderWithQuery(
     <GatedSettingsScreen target={{ kind: 'page', route: { page: 'dashboard' }, canonical: null }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
   );

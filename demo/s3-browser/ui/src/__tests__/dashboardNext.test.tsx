@@ -6,6 +6,7 @@ import { usageScan } from '../test/usage';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { FIXTURE_TEXTS, METRICS_FIXTURE } from '../test/metrics';
+import type { RunEntry } from '../adminApi';
 
 vi.mock('../s3client', () => ({ listBuckets: async () => [] }));
 
@@ -19,10 +20,21 @@ const BUCKETS = [
   { bucket: 'photos', object_count: 3, logical_bytes: 4096, stored_bytes: 1024, savings_percentage: 75, last_scan_at: null, never_scanned: false, scan: usageScan(), running: null },
 ];
 
+const RUN: RunEntry = {
+  id: 'maintenance:7', job_id: 'maintenance:7', origin: 'admin', kind: 'reencrypt', name: 'db-archive', scope: { bucket: 'db-archive' },
+  trigger: 'oneoff', status: 'completed', progress: { processed: 40, bytes: 1024, failed: 0, skipped: 0 }, detail: {},
+};
+const DOWN = { status: 'unreachable', checked_at: 0, detail: 'connection refused' };
+
 beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
   http.on('GET', '/_/api/admin/usage', json({ buckets: BUCKETS }));
+  http.on('GET', '/_/api/admin/backends', json({ default_backend: 'local', backends: [
+    { name: 'local', backend_type: 'filesystem', path: '/data', health: { status: 'healthy', checked_at: 0 }, encryption: { mode: 'none', has_key: false, shim_active: false } },
+    { name: 'offsite', backend_type: 's3', path: null, health: DOWN, encryption: { mode: 'none', has_key: false, shim_active: false } },
+  ] }));
+  http.on('GET', '/_/api/admin/jobs/runs', json({ runs: [RUN] }));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -59,9 +71,14 @@ describe('Dashboard', () => {
     expect(within(requests).getByText('2.0%').closest('.kit-status')).toHaveAttribute('data-tone', 'warn');
     expect(requests).toHaveTextContent('10 of 500 requests');
     const statuses = screen.getByRole('heading', { level: 2, name: 'Responses by Status' }).closest('section')!;
+    // The meters keep their order and values; the bars are to scale and say nothing a screen reader needs.
     expect([...statuses.querySelectorAll('.kit-meter')].map((r) => r.textContent)).toEqual(['2xx450', '4xx40', '5xx10']);
     const savings = await screen.findByRole('heading', { level: 2, name: 'Savings by Bucket' });
-    expect(savings.closest('section')).toHaveTextContent('photos1.0 KiB stored of 4.0 KiB75.0%');
+    expect(savings.closest('section')).toHaveTextContent('photos75.0% saved1.0 KiB stored of 4.0 KiB');
+    const hero = screen.getByRole('heading', { level: 2, name: 'Storage Savings' }).closest('section')!;
+    expect(hero).toHaveTextContent('75.0%saved');
+    expect(hero).toHaveTextContent('Saved3.0 KiB');
+    expect(hero).toHaveTextContent('3 objects in 1 bucket');
     expect(screen.getByRole('heading', { level: 2, name: 'Authentication' }).closest('section')).toHaveTextContent('bad_signature2');
     // No chart before two changes: one sentence says why.
     expect(screen.getByText('Waiting for data: the charts start after two more samples')).toBeInTheDocument();
@@ -78,7 +95,13 @@ describe('Dashboard', () => {
     await act(() => vi.advanceTimersByTimeAsync(5_100));
     const table = await screen.findByRole('table', { name: 'Requests' });
     expect(within(table).getAllByRole('row')).toHaveLength(3);
-    expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual(['10', '10']);
+    expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Time', 'Success', 'Client errors', 'Server errors']);
+    // The table holds each series' own counts, not the stacked sums the drawing uses.
+    expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual(['10', '0', '0', '10', '0', '0']);
+    // The tiles: the rate per second of the newest sample, and a line with a text for a screen reader.
+    const tile = screen.getByRole('heading', { level: 3, name: 'Requests' }).closest('section')!;
+    expect(tile).toHaveTextContent('2.0/s');
+    expect(tile).toHaveTextContent('Requests per second from 2.0 to 2.0');
     const lookups = screen.getByRole('table', { name: 'Cache Lookups' });
     expect(within(lookups).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Time', 'Hits', 'Misses']);
     expect(screen.getByRole('table', { name: 'Average Latency' })).toBeInTheDocument();
@@ -116,6 +139,29 @@ describe('Dashboard', () => {
     expect(requests).toHaveTextContent('Average Latency—');
     expect(screen.getByRole('heading', { level: 2, name: 'Latency' }).closest('section')).toHaveTextContent('No requests since the proxy started');
     expect(screen.queryByRole('heading', { name: 'Authentication' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'Disks' }).closest('section')).toHaveTextContent('Not measured yet');
+  });
+
+  test('backends as chips with the state in words, each a link to its page; the newest jobs as links', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    board();
+    const backends = (await screen.findByRole('heading', { level: 2, name: 'Backends' })).closest('section')!;
+    const local = await within(backends).findByRole('link', { name: /local/ });
+    expect(local).toHaveTextContent('localReachable');
+    expect(local.getAttribute('href')).toContain('backends/local');
+    expect(within(backends).getByRole('link', { name: /offsite/ }).querySelector('.kit-status')).toHaveAttribute('data-tone', 'bad');
+    const jobs = screen.getByRole('heading', { level: 2, name: 'Recent Jobs' }).closest('section')!;
+    const run = await within(jobs).findByRole('link', { name: /db-archive/ });
+    expect(run.getAttribute('href')).toContain('job=maintenance%3A7');
+    expect(within(jobs).getByRole('link', { name: 'Show All Jobs' })).toBeInTheDocument();
+  });
+
+  test('disk gauges from the monitor: the level in words and the tone on the bar', async () => {
+    http.on('GET', '/_/metrics', text(`${METRICS_FIXTURE}deltaglider_disk_total_bytes{path_role="data"} 1000\ndeltaglider_disk_free_bytes{path_role="data"} 50\ndeltaglider_disk_level{path_role="data"} 3\n`));
+    board();
+    const disks = (await screen.findByRole('heading', { level: 2, name: 'Disks' })).closest('section')!;
+    expect(disks).toHaveTextContent('Data directory950 B of 1000 B95.0% · Critical');
+    expect(disks.querySelector('.kit-meter__fill')).toHaveAttribute('data-tone', 'bad');
   });
 
   test('usage without the jobs database says so in the group', async () => {
@@ -123,6 +169,8 @@ describe('Dashboard', () => {
     http.on('GET', '/_/api/admin/usage', json({ disabled: true }));
     board();
     expect(await screen.findByText('Usage figures need the jobs database')).toBeInTheDocument();
+    // The hero says it once; the bars by bucket are left out.
+    expect(screen.queryByRole('heading', { name: 'Savings by Bucket' })).toBeNull();
   });
 
   test('a failed usage read says what to do in the group; the metrics stay', async () => {

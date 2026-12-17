@@ -146,7 +146,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
           {!narrow && !board && <div className="next-side">{sidebar}</div>}
           {narrow && !board && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="settings-main" ref={mainRef} tabIndex={-1} className="next-main">
-            <div className={route.page === 'users' || route.page === 'groups' ? 'next-clamp next-clamp--table' : 'next-clamp'}>
+            <div className={board ? 'next-clamp next-clamp--board' : route.page === 'users' || route.page === 'groups' ? 'next-clamp next-clamp--table' : 'next-clamp'}>
               {route.page === 'backends' && <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'backend' && <BackendDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'buckets' && (

@@ -98,6 +98,8 @@ const SMALL_HEIGHT_EXEMPT: Record<string, string> = {
   '.kit-radio__dot': 'the dot inside its row',
   '.kit-meter__bar': 'a gauge, not a control',
   '.kit-chart__key::before': 'a legend swatch',
+  '.kit-legend__item::before': 'a legend swatch',
+  '.kit-split__bar': 'a gauge, not a control',
 };
 
 /** The style rules of a sheet: selector, body and the at-rule heads around them. */

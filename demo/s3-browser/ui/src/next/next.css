@@ -255,6 +255,10 @@
 .next-clamp--table {
   max-width: 960px;
 }
+/* The Dashboard is a grid of cards: the wide content width. */
+.next-clamp--board {
+  max-width: 1140px;
+}
 /* The head starts on the row text's edge (the box padding), like the group titles. */
 .next-pagehead {
   display: flex;
@@ -633,4 +637,80 @@
   align-items: center;
   gap: 8px 16px;
   padding: 12px 0;
+}
+/* ── Dashboard (DashboardPage): a hero card, then a grid of cards, then the exact figures ── */
+.next-board {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.next-board__section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.next-board__head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline: 4px;
+}
+.next-board__quiet {
+  margin: 0;
+  color: var(--kit-text-secondary);
+  font-size: 13px;
+}
+.next-board__details {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  align-items: start;
+  gap: 24px 16px;
+}
+.next-hero__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px 32px;
+}
+.next-hero__share {
+  color: var(--kit-text);
+  font-family: var(--kit-font-display);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.next-hero__unit {
+  color: var(--kit-text-secondary);
+  font-size: 13px;
+}
+.next-hero__figures {
+  display: grid;
+  flex: 1 1 280px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+.next-figure {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 4px;
+}
+.next-figure dt {
+  color: var(--kit-text-secondary);
+  font-size: 13px;
+}
+.next-figure dd {
+  margin: 0;
+  color: var(--kit-text);
+  font-family: var(--kit-font-display);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.next-figure dd.next-figure__small {
+  font-family: var(--kit-font);
+  font-size: 14px;
+  font-weight: 400;
 }

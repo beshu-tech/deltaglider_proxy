@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { NO_VALUE } from '../kit/logic';
-import { dashboardFigures, nextSnapshot, uptimeText, usageFigures } from '../next/dashboardView';
+import { dashboardFigures, diskMeters, MAX_BUCKET_BARS, nextSnapshot, tileFigures, uptimeText, usageFigures, type HistoryPoint } from '../next/dashboardView';
+import { ringShare, stackSeries } from '../kit/chartLogic';
 import { METRICS_FIXTURE } from '../test/metrics';
 import { usageScan } from '../test/usage';
 import type { BucketUsage } from '../adminApi';
@@ -14,7 +15,7 @@ describe('dashboard figures', () => {
     expect(f.requests).toMatchObject({ total: '500', latency: '12.5 ms', errorRate: '2.0%', errorTone: 'warn', errors: '10 of 500 requests', clientErrors: '40' });
     expect(f.statuses.map((s) => [s.name, s.text])).toEqual([['2xx', '450'], ['4xx', '40'], ['5xx', '10']]);
     expect(f.operations.map((s) => [s.name, s.value])).toEqual([['GetObject', 310], ['PutObject', 150], ['HeadObject', 40]]);
-    expect(f.latency.map((s) => s.name)).toEqual(['<5 ms', '5–10 ms', '10–25 ms', '≥25 ms']);
+    expect(f.latency.map((s) => s.label)).toEqual(['<5 ms', '5–10 ms', '10–25 ms', '≥25 ms']);
   });
 
   test('cache, codec, sizes and authentication', () => {
@@ -22,7 +23,7 @@ describe('dashboard figures', () => {
     expect(f.cache).toMatchObject({ utilization: '50.0%', utilizationTone: 'neutral', used: '50.0 MiB of 100.0 MiB', hitRate: '75.0%', hitTone: 'warn', lookups: '75 hits · 25 misses', entries: '12', perEntry: '4.2 MiB average per entry' });
     expect(f.codec).toMatchObject({ encode: '25.0 ms', encodes: '20 encodes', decode: '2.0 ms', decodes: '30 decodes', compression: '20.0%', slots: '4', slotsTone: 'neutral' });
     expect(f.decisions.map((d) => d.name)).toEqual(['delta', 'passthrough', 'reference']);
-    expect(f.compression.map((d) => [d.name, d.value])).toEqual([['<10%', 5], ['10–50%', 15]]);
+    expect(f.compression.map((d) => [d.label, d.value])).toEqual([['<10%', 5], ['10–50%', 15]]);
     expect(f.sizes).toEqual({ upload: '100.0 KiB', uploads: '20 uploads', download: '256.0 KiB', downloads: '4 downloads' });
     expect(f.auth).toEqual({ accepted: '48', rejected: '2', rejectedTone: 'bad', reasons: [{ name: 'bad_signature', value: 2, text: '2' }] });
     expect(f.memory).toBe('256.0 MiB');
@@ -35,7 +36,7 @@ describe('dashboard figures', () => {
     expect(f.cache).toMatchObject({ hitRate: NO_VALUE, hitTone: 'neutral', hitHint: 'No lookups since the proxy started', perEntry: 'Cache disabled' });
     expect(f.codec).toMatchObject({ encode: NO_VALUE, decode: NO_VALUE, compression: NO_VALUE, slotsTone: 'bad' });
     expect(f.sizes.upload).toBe(NO_VALUE);
-    expect([f.statuses, f.operations, f.latency, f.decisions, f.compression]).toEqual([[], [], [], [], []]);
+    expect([f.statuses, f.operations, f.latency, f.decisions, f.compression, f.disks]).toEqual([[], [], [], [], [], []]);
     expect(f.auth).toBeNull();
     expect(f.caption).toBe('');
   });
@@ -58,16 +59,20 @@ describe('dashboard figures', () => {
 describe('the in-memory history', () => {
   test('a point holds the change since the scrape before; the first has no change', () => {
     const first = nextSnapshot(null, m, 1000);
-    expect(first.point).toMatchObject({ requests: 0, latencyMs: 0, hits: 0, misses: 0 });
+    expect(first.point).toMatchObject({ seconds: 0, requests: 0, client: 0, server: 0, latencyMs: 0, hits: 0, misses: 0 });
     const later = parsePrometheus(
       METRICS_FIXTURE.replace('status="200"} 300', 'status="200"} 320')
         .replace('_sum{operation="GetObject"} 6.25', '_sum{operation="GetObject"} 6.45')
         .replace('_count{operation="GetObject"} 500', '_count{operation="GetObject"} 520')
-        .replace('cache_hits_total 75', 'cache_hits_total 80'),
+        .replace('cache_hits_total 75', 'cache_hits_total 80')
+        .replace('status="404"} 40', 'status="404"} 43')
+        .replace('status="503"} 10', 'status="503"} 11'),
     );
     const second = nextSnapshot(first.totals, later, 6000);
-    expect(second.point.requests).toBe(20);
+    // 20 more 200s, 3 more 404s, 1 more 503.
+    expect(second.point).toMatchObject({ seconds: 5, requests: 24, client: 3, server: 1 });
     expect(second.point.latencyMs).toBeCloseTo(10);
+
     expect(second.point).toMatchObject({ at: 6000, hits: 5, misses: 0 });
     // A restart resets the counters: no negative change.
     expect(nextSnapshot(second.totals, parsePrometheus(''), 7000).point).toMatchObject({ requests: 0, hits: 0 });
@@ -79,14 +84,28 @@ describe('storage savings from the usage counters', () => {
     bucket: name, object_count: 1, logical_bytes: logical, stored_bytes: stored, savings_percentage: null, last_scan_at: null, never_scanned: true, scan: usageScan(), running: null,
   });
 
-  test('the total and one meter per bucket, most saved first; an empty bucket shows no share', () => {
+  test('the ring share, the totals and one split bar per bucket, largest original first', () => {
     const f = usageFigures([bucket('small', 1024, 512), bucket('big', 4096, 1024), bucket('empty', 0, 0)]);
-    expect(f.total).toEqual({ stored: '1.5 KiB', original: '5.0 KiB', saved: '3.5 KiB', share: '70.0%' });
-    expect(f.buckets.map((b) => [b.name, b.value, b.text, b.detail])).toEqual([
-      ['big', 75, '75.0%', '1.0 KiB stored of 4.0 KiB'],
-      ['small', 50, '50.0%', '512 B stored of 1.0 KiB'],
-      ['empty', 0, NO_VALUE, 'Empty'],
+    expect(f.share).toBeCloseTo(0.7);
+    expect(f.total).toEqual({ stored: '1.5 KiB', original: '5.0 KiB', saved: '3.5 KiB', share: '70.0%', contents: '3 objects in 3 buckets' });
+    expect(f.bars.map((b) => [b.name, b.parts, b.text, b.detail])).toEqual([
+      ['big', [1024, 3072], '75.0% saved', '1.0 KiB stored of 4.0 KiB'],
+      ['small', [512, 512], '50.0% saved', '512 B stored of 1.0 KiB'],
+      ['empty', [0, 0], 'Empty', undefined],
     ]);
+    expect(f.more).toBe(0);
+  });
+
+  test('stored above original: the saved part is zero, never negative', () => {
+    expect(usageFigures([bucket('refs', 1000, 1300)]).bars[0].parts).toEqual([1300, 0]);
+  });
+
+  test('the bars stop at MAX_BUCKET_BARS and count the rest', () => {
+    const many = Array.from({ length: MAX_BUCKET_BARS + 3 }, (_, i) => bucket(`b${String(i).padStart(2, '0')}`, 100 * (i + 1), 10));
+    const f = usageFigures(many);
+    expect(f.bars).toHaveLength(MAX_BUCKET_BARS);
+    expect(f.bars[0].name).toBe(`b${MAX_BUCKET_BARS + 2}`);
+    expect(f.more).toBe(3);
   });
 
   test('Stored above Original says why: the reference files count in Stored (R2-32)', () => {
@@ -96,7 +115,8 @@ describe('storage savings from the usage counters', () => {
   });
 
   test('no buckets: no share', () => {
-    expect(usageFigures([]).total.share).toBe(NO_VALUE);
+    const f = usageFigures([]);
+    expect([f.total.share, f.share, f.bars]).toEqual([NO_VALUE, 0, []]);
   });
 });
 
@@ -105,4 +125,58 @@ test('the backend type never claims one backend: it names the storage', async ()
   expect(backendTypeWords('s3')).toBe('S3 storage');
   expect(backendTypeWords('filesystem')).toBe('filesystem storage');
   expect(backendTypeWords('mixed')).toBe('mixed backends');
+});
+
+describe('disks and live tiles', () => {
+  test('one level bar per disk: used share, the level in words, the tone by level', () => {
+    const text = [
+      'deltaglider_spool_dir_total_bytes 1000',
+      'deltaglider_spool_dir_free_bytes 250',
+      'deltaglider_spool_budget_bytes 400',
+      'deltaglider_spool_used_bytes 100',
+      'deltaglider_disk_total_bytes{path_role="data"} 2000',
+      'deltaglider_disk_free_bytes{path_role="data"} 100',
+      'deltaglider_disk_total_bytes{path_role="backend:local-disk"} 4000',
+      'deltaglider_disk_free_bytes{path_role="backend:local-disk"} 3000',
+      'deltaglider_disk_level{path_role="spool"} 1',
+      'deltaglider_disk_level{path_role="data"} 3',
+      '',
+    ].join('\n');
+    expect(diskMeters(parsePrometheus(text)).map((d) => [d.name, d.value, d.text, d.detail, d.tone])).toEqual([
+      ['Spool', 0.75, '75.0% · Low', '750 B of 1000 B', 'warn'],
+      ['Data directory', 0.95, '95.0% · Critical', '1.9 KiB of 2.0 KiB', 'bad'],
+      ['Backend local-disk', 0.25, '25.0%', '1000 B of 3.9 KiB', 'neutral'],
+      ['Spool budget', 0.25, '25.0%', '100 B of 400 B', 'neutral'],
+    ]);
+  });
+
+  test('roles on one disk share one bar, at the highest level of them', () => {
+    const text = [
+      'deltaglider_spool_dir_total_bytes 1000',
+      'deltaglider_spool_dir_free_bytes 100',
+      'deltaglider_disk_total_bytes{path_role="data"} 1000',
+      'deltaglider_disk_free_bytes{path_role="data"} 100',
+      'deltaglider_disk_level{path_role="data"} 2',
+      '',
+    ].join('\n');
+    expect(diskMeters(parsePrometheus(text)).map((d) => [d.name, d.text])).toEqual([['Spool, Data directory', '90.0% · High']]);
+  });
+
+  const point = (at: number, requests: number, hits = 0, misses = 0, server = 0): HistoryPoint => ({ at, seconds: 5, requests, client: 0, server, latencyMs: requests ? 4 : 0, hits, misses });
+
+  test('tiles: the newest rate per second, the window, and the hit rate of the window', () => {
+    const t = tileFigures([point(0, 10, 3, 1), point(5000, 50, 1, 0, 2), point(65_000, 25, 0, 0)]);
+    expect(t).toMatchObject({ window: '1 min', rate: '5.0/s', latency: '4.0 ms', windowErrors: 2, windowRequests: 85, hitsInWindow: '4 hits of 5 lookups' });
+    expect(t.rates).toEqual([2, 10, 5]);
+    expect(t.hitRate).toBeCloseTo(0.8);
+  });
+
+  test('tiles with no history show no value', () => {
+    expect(tileFigures([])).toMatchObject({ rate: NO_VALUE, latency: NO_VALUE, hitRate: null, window: '0 s' });
+  });
+
+  test('a stacked series is the running sum; a ring share is clamped to 0–100', () => {
+    expect(stackSeries([{ name: 'a', values: [1, 2] }, { name: 'b', values: [3, -1] }]).map((s) => s.values)).toEqual([[1, 2], [4, 2]]);
+    expect([ringShare(0.624), ringShare(-1), ringShare(2), ringShare(NaN)]).toEqual([62.4, 0, 100, 0]);
+  });
 });
