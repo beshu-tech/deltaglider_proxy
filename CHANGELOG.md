@@ -389,6 +389,14 @@ Each item names the replacement. The sections below have the details.
 - **Job states and backend names keep their case.** The last job of a bucket reads **Completed** or **Failed**, and a backend name shows as it is written.
 - **A sign-in or a page load makes no console error for an expected refusal.** The UI no longer sends a request that it knows the proxy will refuse with 401 or 403: it asks the public `whoami` before it probes a session, and it checks that a user is an admin before it sends `login-as`.
 - **The classic IAM strip and the sidebar of the next interface use plain words.** The classic strip shows the YAML key only as a hover title, and the sidebar rows of the next interface read as their page titles (**Audit Log**, **Event Log**).
+- **The classic Users and Groups lists no longer show "Full admin" for a user who is denied.** One rule, `accessState`, now serves both interfaces: a Deny of every action on every resource wins and the row reads "Everything denied"; "Full admin" needs an unconditional Allow of everything and no Deny.
+- **A user who is not an administrator sees no Settings entry in the shortcut lists**, and the Settings shortcut does nothing for them.
+- **An account with no visible bucket gets one clear message** in both interfaces on the file browser and upload pages, and a listing fault no longer replaces it.
+- **Focus is never lost to the page body** after sign-in (it goes to the page title) and while a backend connection test runs. The classic drawers of a new rule and of the settings navigation start on their first field or control.
+- **Scroll areas of the docs have unique names** that include their section, and the text of a loading button keeps 4.5:1 contrast.
+- **The classic interface follows the new one in small things.** The button rows of the YAML dialogs wrap on a phone, the disk banner can be dismissed, Esc clears the object filter, field labels show the YAML path only as a hover title, and the clear icons, row boxes and the collapsed breadcrumb are at least 24 px on a touch screen.
+- **Cut names show one ellipsis, the Users list puts the status under the name on a phone, and the tab titles of the new interface use the title case of the page titles.**
+- **The Settings gate of a proxy with open access no longer says that someone is signed in.**
 
 ## v2.3.3 — 2026-11-30
 

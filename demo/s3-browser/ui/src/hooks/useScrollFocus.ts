@@ -17,7 +17,7 @@ function headingAbove(el: HTMLElement): string {
 }
 
 /** A region name that is unique on the page: the label and its section, numbered from the second box of one section (axe landmark-unique). */
-export function scrollRegionName(el: HTMLElement, label: string): string {
+function scrollRegionName(el: HTMLElement, label: string): string {
   const heading = headingAbove(el);
   const base = heading ? `${label}: ${heading}` : label;
   el.dataset.scrollBase = base;

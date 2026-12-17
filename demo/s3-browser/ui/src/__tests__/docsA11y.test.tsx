@@ -20,8 +20,9 @@ test('R2-24: a code block and a table that scroll sideways are tab stops with a 
   const { container } = article('# T\n\n```yaml\nkey: value\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n');
   const pre = container.querySelector('pre') as HTMLElement;
   expect(pre).toHaveAttribute('tabindex', '0');
-  expect(pre).toHaveAccessibleName('Code');
-  expect(screen.getByRole('region', { name: 'Table' })).toHaveAttribute('tabindex', '0');
+  // R3-26: the name says its section, so several boxes on a page are told apart.
+  expect(pre).toHaveAccessibleName('Code: T');
+  expect(screen.getByRole('region', { name: 'Table: T' })).toHaveAttribute('tabindex', '0');
 });
 
 test('R2-24: a block that fits is no extra tab stop', () => {
