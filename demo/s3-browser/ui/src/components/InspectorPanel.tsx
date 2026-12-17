@@ -72,6 +72,8 @@ interface Props {
   canRead?: boolean;
   /** When false, skip loading full bucket policy from Settings; public-prefix hint stays hidden. */
   hasAdminSession?: boolean;
+  /** The bucket of the page URL: every request names it, never the module's active bucket. */
+  bucket?: string;
 }
 
 function getDgMetadata(headers: Record<string, string>): [string, string][] {
@@ -192,6 +194,7 @@ export default function InspectorPanel({
   canDelete = true,
   canRead = true,
   hasAdminSession = true,
+  bucket: bucketProp,
 }: Props) {
   const colors = useColors();
   // THE savings colour (wave 2, §8): the same green as the header pill and the Delta chip.
@@ -259,7 +262,7 @@ export default function InspectorPanel({
   const { data: adminConfig, isLoading: adminConfigLoading } = useAdminConfig({
     enabled: hasAdminSession,
   });
-  const currentBucket = getBucket();
+  const currentBucket = bucketProp || getBucket();
   const bucketPolicy: BucketPolicyInfo | null = (() => {
     if (!hasAdminSession || !currentBucket || !adminConfig) return null;
     const bp = bucketPolicyFor(adminConfig, currentBucket);
@@ -289,7 +292,7 @@ export default function InspectorPanel({
     const seed = listedFacts.current;
     setHeadData(seed.storageType ? { headers: {}, ...seed } : null);
     setHeadLoading(true);
-    headObject(objectKey)
+    headObject(objectKey, currentBucket)
       .then((data) => {
         if (!cancelled) {
           setHeadData(data);
@@ -304,7 +307,7 @@ export default function InspectorPanel({
       })
       .finally(() => { if (!cancelled) setHeadLoading(false); });
     return () => { cancelled = true; };
-  }, [objectKey, overwriteRev]);
+  }, [objectKey, overwriteRev, currentBucket]);
 
   const closeModal = useCallback(() => {
     setModalState(null);
@@ -399,7 +402,7 @@ export default function InspectorPanel({
   const handleDelete = async () => {
     const reqKey = object.key;
     try {
-      await deleteObject(reqKey);
+      await deleteObject(reqKey, currentBucket);
       // If the user switched to a different object mid-delete, still drop A's
       // row (A really was deleted) but do NOT deselect the now-current object B.
       if (latestKeyRef.current !== reqKey) { onDeleted(reqKey); return; }
@@ -418,7 +421,7 @@ export default function InspectorPanel({
   const handleDownload = async () => {
     const reqKey = object.key;
     try {
-      const url = await getDownloadUrl(reqKey, fileName);
+      const url = await getDownloadUrl(reqKey, fileName, undefined, currentBucket);
       if (latestKeyRef.current !== reqKey) return;
       downloadFromUrl(url, fileName);
     } catch (e) {
@@ -437,7 +440,7 @@ export default function InspectorPanel({
       // No fallback to the bare object URL (F60): it is not signed and never
       // expires, so it would sit under "Signed link ready" and a duration it
       // does not have. A failed signing is an error.
-      const url = await getPresignedUrl(reqKey, expiresInSeconds);
+      const url = await getPresignedUrl(reqKey, expiresInSeconds, currentBucket);
       // Stale-commit guard: don't surface A's URL after the user moved to B.
       if (latestKeyRef.current !== reqKey) return;
       setModalState({ mode: 'share', phase: 'ready', url, expiresAt });

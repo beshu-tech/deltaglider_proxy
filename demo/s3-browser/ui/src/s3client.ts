@@ -682,9 +682,9 @@ export async function uploadObject(
   }
 }
 
-export async function deleteObject(key: string): Promise<void> {
+export async function deleteObject(key: string, bucket = activeBucket): Promise<void> {
   await sendCommand(
-    new DeleteObjectCommand({ Bucket: activeBucket, Key: key }),
+    new DeleteObjectCommand({ Bucket: bucket, Key: key }),
     `Delete object ${key}`,
   );
 }
@@ -723,10 +723,10 @@ export async function downloadObject(key: string, signal?: AbortSignal): Promise
   return readStreamToBlob(resp.Body as ReadableStream<Uint8Array>);
 }
 
-export async function getPresignedUrl(key: string, expiresInSeconds = 7 * 24 * 3600 - 1): Promise<string> {
+export async function getPresignedUrl(key: string, expiresInSeconds = 7 * 24 * 3600 - 1, bucket = activeBucket): Promise<string> {
   try {
     const client = getClient();
-    const command = new GetObjectCommand({ Bucket: activeBucket, Key: key });
+    const command = new GetObjectCommand({ Bucket: bucket, Key: key });
     return await getSignedUrl(client, command, { expiresIn: expiresInSeconds });
   } catch (err) {
     throw normalizeS3Error(err, `Create presigned URL for ${key}`);
@@ -738,11 +738,11 @@ export async function getPresignedUrl(key: string, expiresInSeconds = 7 * 24 * 3
  * `filename` (response-content-disposition). The browser's own downloader
  * streams it to disk: no Blob in page memory, whatever the object size.
  */
-export async function getDownloadUrl(key: string, filename: string, expiresInSeconds = 300): Promise<string> {
+export async function getDownloadUrl(key: string, filename: string, expiresInSeconds = 300, bucket = activeBucket): Promise<string> {
   const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
   const disposition = `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
   try {
-    const command = new GetObjectCommand({ Bucket: activeBucket, Key: key, ResponseContentDisposition: disposition });
+    const command = new GetObjectCommand({ Bucket: bucket, Key: key, ResponseContentDisposition: disposition });
     return await getSignedUrl(getClient(), command, { expiresIn: expiresInSeconds });
   } catch (err) {
     throw normalizeS3Error(err, `Create download URL for ${key}`);

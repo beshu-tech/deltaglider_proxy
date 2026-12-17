@@ -39,6 +39,6 @@ test('Download streams through a presigned URL, not a Blob', async () => {
   await user.click(await screen.findByRole('button', { name: /^(download )?Download$/ }));
   await waitFor(() => expect(clicked).toHaveLength(1));
   expect(clicked[0]).toEqual({ href: 'http://proxy/releases/builds/app.zip?X-Amz-Signature=abc', download: 'app.zip' });
-  expect(s3.getDownloadUrl).toHaveBeenCalledWith('builds/app.zip', 'app.zip');
+  expect(s3.getDownloadUrl).toHaveBeenCalledWith('builds/app.zip', 'app.zip', undefined, 'releases');
   expect(s3.downloadObject).not.toHaveBeenCalled();
 });

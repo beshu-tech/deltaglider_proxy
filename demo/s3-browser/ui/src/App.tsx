@@ -768,6 +768,7 @@ export default function App() {
         canDelete={caps.canDeleteInspected}
         canRead={caps.canReadInspected}
         hasAdminSession={sessionCaps.canFetchFullAdminConfig}
+        bucket={browser.bucket}
       />
 
       {/* Outside Settings (which mounts its own), an admin session that
