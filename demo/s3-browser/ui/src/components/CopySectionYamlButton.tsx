@@ -88,7 +88,7 @@ export function SectionYamlModal({ section, open, onClose }: SectionYamlModalPro
       width={820}
       destroyOnHidden
       footer={
-        <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+        <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
           <Button onClick={handleClose}>Close</Button>
           <Button
             type="primary"

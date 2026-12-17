@@ -232,7 +232,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
             style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12, background: colors.BG_ELEVATED }}
             placeholder={loading ? 'Loading…' : ''}
           />
-          <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+          <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
             <Button onClick={onClose}>Close</Button>
             <Button icon={<DownloadOutlined />} onClick={handleDownload} disabled={!yaml || loading}>
               Download .yaml
@@ -300,7 +300,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
             />
           )}
 
-          <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+          <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
             <Button onClick={onClose}>Close</Button>
             <Button onClick={handleValidate} loading={loading} disabled={!yaml.trim()}>
               Validate (dry run)

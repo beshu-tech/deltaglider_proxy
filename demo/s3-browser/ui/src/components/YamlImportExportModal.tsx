@@ -203,7 +203,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             }}
             placeholder={loading ? 'Loading…' : ''}
           />
-          <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+          <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
             <Button onClick={onClose}>Close</Button>
             <Button
               type="primary"
@@ -323,7 +323,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             />
           )}
 
-          <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+          <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
             <Button onClick={onClose}>Close</Button>
             <Button onClick={handleValidate} loading={loading} disabled={!yaml.trim()}>
               Validate
