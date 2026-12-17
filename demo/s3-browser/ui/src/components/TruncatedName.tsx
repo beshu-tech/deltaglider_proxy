@@ -22,6 +22,9 @@ import { splitForMiddleEllipsis } from '../nameTruncation';
  * split into a cut head and a fixed tail happens only while the name
  * overflows, measured on layout and on every resize.
  */
+// The split halves are hidden from assistive tech: a screen reader reads the name once, whole.
+const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+
 export default function TruncatedName({
   text,
   style,
@@ -80,13 +83,15 @@ export default function TruncatedName({
     <span
       ref={rootRef}
       className={className}
+      data-truncate=""
       title={title === false ? undefined : (title ?? text)}
       style={{ display: 'flex', minWidth: 0, maxWidth: '100%', whiteSpace: 'nowrap', ...style }}
     >
       {split && tail ? (
         <>
-          <span style={cut}>{head}</span>
-          <span style={{ flexShrink: 0, maxWidth: '75%', overflow: 'hidden' }}>{tail}</span>
+          <span style={cut} aria-hidden="true">{head}</span>
+          <span style={{ flexShrink: 0, maxWidth: '75%', overflow: 'hidden' }} aria-hidden="true">{tail}</span>
+          <span style={HIDDEN}>{text}</span>
         </>
       ) : (
         <span style={cut}>{text}</span>

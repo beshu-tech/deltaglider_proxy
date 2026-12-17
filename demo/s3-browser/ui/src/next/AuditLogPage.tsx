@@ -15,6 +15,8 @@ import { StatusText } from '../kit/Status';
 import { FilterField, ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import { AUDIT_KINDS, auditExtra, auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn, type AuditKind } from './auditView';
+import { formatDateTime } from '../dateTime';
+import { identifierWords } from '../words';
 
 interface PageProps {
   search: string;
@@ -45,9 +47,9 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
     navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: auditSortValue(next.sort ?? sort) || null, class: k === 'all' ? null : k }), { replace: true });
   };
 
-  const action = (e: AuditEntry) => (isRefusal(e.action) ? <StatusText tone="bad">{e.action}</StatusText> : e.action || NO_VALUE);
+  const action = (e: AuditEntry) => (isRefusal(e.action) ? <StatusText tone="bad">{identifierWords(e.action)}</StatusText> : e.action ? identifierWords(e.action) : NO_VALUE);
   const when = (e: AuditEntry) => (
-    <span className="next-quiet" title={new Date(e.timestamp).toLocaleString()}>{relativeTime(e.timestamp, { now })}</span>
+    <span className="next-quiet" title={formatDateTime(e.timestamp)}>{relativeTime(e.timestamp, { now })}</span>
   );
   // A block in the grow column, so a long job or path is cut to the cell instead of widening the table.
   const what = (e: AuditEntry) => (
@@ -66,7 +68,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
           grow: true,
           render: (e) => (
             <span className="next-lines">
-              <span className="kit-mono kit-truncate" data-truncate="" title={e.action}>{action(e)}</span>
+              <span className="kit-truncate" data-truncate="" title={e.action}>{action(e)}</span>
               <span className="next-quiet kit-truncate" data-truncate="" title={[e.user, auditWhatTitle(e)].filter(Boolean).join(' · ') || NO_VALUE}>
                 {[e.user, auditWhat(e)].filter(Boolean).join(' · ') || NO_VALUE}
               </span>

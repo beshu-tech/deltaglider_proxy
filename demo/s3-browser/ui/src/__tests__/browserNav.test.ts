@@ -71,7 +71,12 @@ test('sortRows: ONE ordering shared by Table, enrichment, cursor, keyboard', () 
     keysOf(rows),
     rowKeysFor(['p/b10/', 'p/b2/'], [obj({ key: 'p/a.txt' }), obj({ key: 'p/c.txt' }), obj({ key: 'p/b3' })]),
   );
-  assert.equal(rows[0].name, 'b10/', 'names are relative to the prefix');
+  assert.equal(rows[0].name, 'b2/', 'names are relative to the prefix, in natural order');
+  assert.deepEqual(
+    buildRows(['p/1.610.0/', 'p/1.62.0/'], [], 'p/').map((r) => r.name),
+    ['1.62.0/', '1.610.0/'],
+    'the default order is natural, not S3 byte order',
+  );
   assert.equal(sortRows(rows, null, noSize), rows, 'no sort → the unsorted rows, untouched');
 
   // AntD's reference behaviour, computed independently.
@@ -95,11 +100,11 @@ test('sortRows: ONE ordering shared by Table, enrichment, cursor, keyboard', () 
   // in BOTH directions (AntD negates, it does not reverse).
   assert.deepEqual(
     keysOf(sortRows(rows, { column: 'size', order: 'ascend' }, noSize)),
-    [F('p/b10/'), F('p/b2/'), O('p/b3'), O('p/c.txt'), O('p/a.txt')],
+    [F('p/b2/'), F('p/b10/'), O('p/b3'), O('p/c.txt'), O('p/a.txt')],
   );
   assert.deepEqual(
     keysOf(sortRows(rows, { column: 'size', order: 'descend' }, noSize)),
-    [O('p/a.txt'), O('p/c.txt'), F('p/b10/'), F('p/b2/'), O('p/b3')],
+    [O('p/a.txt'), O('p/c.txt'), F('p/b2/'), F('p/b10/'), O('p/b3')],
   );
   // size: a scanned folder size is used.
   assert.deepEqual(
@@ -109,11 +114,11 @@ test('sortRows: ONE ordering shared by Table, enrichment, cursor, keyboard', () 
   // modified: folders have no timestamp → first ascending, last descending.
   assert.deepEqual(
     keysOf(sortRows(rows, { column: 'modified', order: 'ascend' }, noSize)),
-    [F('p/b10/'), F('p/b2/'), O('p/c.txt'), O('p/a.txt'), O('p/b3')],
+    [F('p/b2/'), F('p/b10/'), O('p/c.txt'), O('p/a.txt'), O('p/b3')],
   );
   assert.deepEqual(
     keysOf(sortRows(rows, { column: 'modified', order: 'descend' }, noSize)),
-    [O('p/b3'), O('p/a.txt'), O('p/c.txt'), F('p/b10/'), F('p/b2/')],
+    [O('p/b3'), O('p/a.txt'), O('p/c.txt'), F('p/b2/'), F('p/b10/')],
   );
   // Keyboard ↓ walks the SORTED order.
   const sortedKeys = keysOf(sortRows(rows, { column: 'size', order: 'descend' } satisfies SortState, noSize));

@@ -26,7 +26,8 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { formatDuration } from '../utils';
 import { useColors } from '../ThemeContext';
 import { EmptyState, QueryState } from './StatePlaceholders';
-import { groupSessions, shortSessionId, type SessionGroup } from './sessionGroups';
+import { groupSessions, shortSessionId, userNamesOf, type SessionGroup } from './sessionGroups';
+import { useUsers } from '../queries/users';
 
 const { Text } = Typography;
 
@@ -35,6 +36,8 @@ const COLLAPSED_ROWS = 3;
 
 export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?: () => void }) {
   const sessions = useSessions();
+  const users = useUsers();
+  const names = useMemo(() => userNamesOf(users.data), [users.data]);
   const config = useAdminConfig();
   const revokeSessionMutation = useRevokeSession();
   const revokeUserMutation = useRevokeUserSessions();
@@ -42,7 +45,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
   const [busy, setBusy] = useState<string | null>(null);
   const [revokeKey, setRevokeKey] = useState('');
   const { cardStyle } = useCardStyles();
-  const groups = useMemo(() => groupSessions(sessions.data ?? []), [sessions.data]);
+  const groups = useMemo(() => groupSessions(sessions.data ?? [], names), [sessions.data, names]);
 
   useSessionExpiredOn(sessions.error, onSessionExpired);
 
@@ -149,7 +152,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
         {sessions.data && (
           <Text type="secondary">
             {rows.length} live session{rows.length === 1 ? '' : 's'}
-            {groups.length > 0 && ` · ${groups.length} signed-in principal${groups.length === 1 ? '' : 's'}`}
+            {groups.length > 0 && ` · ${groups.length} signed-in user${groups.length === 1 ? '' : 's'}`}
           </Text>
         )}
       </div>
@@ -161,7 +164,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
       >
         {(data) => (
           <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.md }}>
-            {groupSessions(data).map((g) => (
+            {groupSessions(data, names).map((g) => (
               <SessionGroupCard
                 key={g.key}
                 group={g}

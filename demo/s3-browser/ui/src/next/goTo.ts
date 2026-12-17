@@ -135,7 +135,9 @@ export function goToSections(query: string, items: GoToItem[], recentIds: readon
           .filter((x) => x.score > 0)
           .sort((a, b) => b.score - a.score)
           .slice(0, PER_SECTION);
-    if (scored.length > 0) matched.push({ section: { id: s.id, title: s.title, items: scored.map((x) => x.i) }, best: scored[0].score });
+    // With no query only the first few show: the title counts the rest so a short list never hides places.
+    const title = !q && scored.length < mine.length ? `${s.title} (${scored.length} of ${mine.length})` : s.title;
+    if (scored.length > 0) matched.push({ section: { id: s.id, title, items: scored.map((x) => x.i) }, best: scored[0].score });
   }
   // With a query the section of the best match comes first, so Enter opens it.
   out.push(...matched.sort((a, b) => b.best - a.best).map((m) => m.section));
@@ -151,5 +153,6 @@ export function goToSections(query: string, items: GoToItem[], recentIds: readon
 export function goToCount(sections: readonly GoToSection[]): string {
   // Search Bucket… is an action on every query, not a result.
   const n = sections.reduce((sum, s) => sum + (s.id === 'search' ? 0 : s.items.length), 0);
+  if (n === 0 && sections.some((s) => s.id === 'search')) return 'No places match. You can search the bucket';
   return n === 0 ? 'No results' : n === 1 ? '1 result' : `${n} results`;
 }

@@ -35,7 +35,7 @@ const text = (body: string, status = 200) => new Response(body, { status, header
 test('renders the scraped build info', async () => {
   http.on('GET', '/_/metrics', text(SCRAPE));
   renderWithQuery(<MetricsPage />);
-  expect(await screen.findByText(/v9\.9\.9 · filesystem backend/)).toBeInTheDocument();
+  expect(await screen.findByText(/v9\.9\.9 · filesystem storage/)).toBeInTheDocument();
 });
 
 test('a failed scrape is ONE error state with Retry, and no tiles that state zeros (UX harvest D17)', async () => {

@@ -39,6 +39,8 @@ import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useIsNarrow } from '../useIsNarrow';
 import TruncatedName from './TruncatedName';
+import { formatDateTime } from '../dateTime';
+import { identifierWords } from '../words';
 
 const { Text } = Typography;
 
@@ -138,11 +140,11 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
 
   const actionTag = (e: Entry) => (
     <Tag color={actionColour(e.action)} style={{ margin: 0, fontFamily: 'var(--font-mono)', fontSize: 11 }}>
-      {e.action || '—'}
+      {e.action ? identifierWords(e.action) : '—'}
     </Tag>
   );
   const time = (e: Entry) => (
-    <span title={new Date(e.timestamp).toLocaleString()} style={{ color: colors.TEXT_SECONDARY, fontSize: 11 }}>
+    <span title={formatDateTime(e.timestamp)} style={{ color: colors.TEXT_SECONDARY, fontSize: 11 }}>
       {relativeTime(e.timestamp, { now })}
     </span>
   );

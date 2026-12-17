@@ -36,7 +36,7 @@ describe('Dashboard', () => {
     http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
     const user = userEvent.setup();
     const classic = renderWithQuery(<MetricsPage />);
-    await screen.findByText(/v9\.9\.9 · filesystem backend/);
+    await screen.findByText(/v9\.9\.9 · filesystem storage/);
     await user.click(screen.getByText('Detailed telemetry'));
     await screen.findByText('Avg encode');
     const classicText = document.body.textContent ?? '';
@@ -54,7 +54,7 @@ describe('Dashboard', () => {
   test('the figures: caption, tones in words, meters and the savings by bucket', async () => {
     http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
     board();
-    expect(await screen.findByText('Version 9.9.9 · filesystem backend')).toBeInTheDocument();
+    expect(await screen.findByText('Version 9.9.9 · filesystem storage')).toBeInTheDocument();
     const requests = screen.getByRole('heading', { level: 2, name: 'Requests' }).closest('section')!;
     expect(within(requests).getByText('2.0%').closest('.kit-status')).toHaveAttribute('data-tone', 'warn');
     expect(requests).toHaveTextContent('10 of 500 requests');

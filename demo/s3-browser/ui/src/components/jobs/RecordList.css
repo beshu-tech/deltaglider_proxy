@@ -114,20 +114,21 @@
   overflow-wrap: anywhere;
 }
 
-/* ── NARROW: collapse to stacked cards (the list's OWN width, not viewport).
-   A 640px drawer minus padding stays wide; a 320–390px phone drawer goes
-   narrow. Same DOM — only the grid re-tracks. ───────────────────────────── */
-@container recordlist (max-width: 560px) {
-  .dg-record-list {
+/* ── STACKED: cards instead of a table. RecordList sets data-stacked when the list
+   is narrower than 560px or its columns do not fit (a 1024px page keeps a 312px sidebar). ── */
+
+.dg-record-list[data-stacked] {
     grid-template-columns: 1fr;
     row-gap: 12px;
     column-gap: 0;
   }
-  .dg-record-head { display: none; }
+
+.dg-record-list[data-stacked] .dg-record-head { display: none; }
+
 
   /* Each card is a single column; every cell stacks its own caption above its
      value (so a 1-cell row and a 6-cell row look consistent). */
-  .dg-record-row {
+.dg-record-list[data-stacked] .dg-record-row {
     display: grid;
     /* Two tracks: a cell spans both, unless it is marked half-width. */
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -142,34 +143,41 @@
     border-radius: 10px;
     background: var(--dg-bg-card);
   }
-  .dg-record-row + .dg-record-row { border-top: 1px solid var(--dg-border); }
-  .dg-record-row[data-clickable]:hover { background: var(--dg-bg-elevated); }
 
-  .dg-record-cell {
+.dg-record-list[data-stacked] .dg-record-row + .dg-record-row { border-top: 1px solid var(--dg-border); }
+
+.dg-record-list[data-stacked] .dg-record-row[data-clickable]:hover { background: var(--dg-bg-elevated); }
+
+.dg-record-list[data-stacked] .dg-record-cell {
     grid-column: 1 / -1;
     padding: 0;
     min-width: 0;
     display: block;
   }
-  .dg-record-cell[data-half] { grid-column: auto; }
+
+.dg-record-list[data-stacked] .dg-record-cell[data-half] { grid-column: auto; }
+
   /* An actions cell with no button (a finished one-off) takes no room. */
-  .dg-record-cell[data-col='actions']:not(:has(button)) { display: none; }
+.dg-record-list[data-stacked] .dg-record-cell[data-col='actions']:not(:has(button)) { display: none; }
+
   /* Caption from data-label, muted, above each value. */
-  .dg-record-cell[data-label]::before {
+.dg-record-list[data-stacked] .dg-record-cell[data-label]::before {
     content: attr(data-label);
     display: block;
     font-size: 11px;
     color: var(--dg-text-muted);
     margin-bottom: 2px;
   }
+
   /* Actions sit as a full-width button row at the bottom of the card, and the
      buttons regain their text labels (screen space is no longer the constraint). */
-  .dg-record-cell[data-col='actions'] {
+.dg-record-list[data-stacked] .dg-record-cell[data-col='actions'] {
     margin-top: 2px;
     padding-top: 8px;
     border-top: 1px solid var(--dg-border);
   }
-  .dg-action-label {
+
+.dg-record-list[data-stacked] .dg-action-label {
     position: static;
     width: auto;
     height: auto;
@@ -178,11 +186,17 @@
     overflow: visible;
   }
 
+
   /* Long failure keys/messages / scope wrap inside the card instead of truncating. */
-  .dg-cell-truncate,
-  .dg-fail-text {
+.dg-record-list[data-stacked] .dg-cell-truncate,
+.dg-record-list[data-stacked] .dg-fail-text {
     white-space: normal;
     overflow: visible;
     word-break: break-word;
   }
+
+/* The labelled buttons of a card wrap inside it instead of running past its edge. */
+.dg-record-list[data-stacked] .dg-record-cell[data-col='actions'] .ant-space {
+  flex-wrap: wrap;
+  max-width: 100%;
 }

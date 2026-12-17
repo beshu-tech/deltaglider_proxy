@@ -7,6 +7,7 @@
  * tests read the exact words.
  */
 import type { ConversionPreview, ConversionView } from './adminApi';
+import { formatDateTime } from './dateTime';
 
 /** "The 1 object" / "The 1,204 objects" / "More than 10,000 objects". */
 function objectsText(n: number, more: boolean): string {
@@ -92,7 +93,7 @@ export function conversionRowState(view: ConversionView | null | undefined): Con
 /** A deadline (unix seconds) as the UI writes it ("Nov 7, 2026, 10:00 AM"
  *  in the browser's locale). */
 export function deadlineText(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return formatDateTime(seconds * 1000);
 }
 
 /** The objects the job encrypted although they were stored after

@@ -3,6 +3,7 @@ import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule, ProviderTes
 import { savingClearsTheSecret, withNetworkPolicy } from '../providerSecret';
 import { v } from '../validation';
 import { fieldSentence } from './usersView';
+import { formatDate } from '../dateTime';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -231,6 +232,6 @@ export function syncText(r: { users_updated: number; memberships_changed: number
 /** A sign-in as a row: who, then the provider and the last sign-in day. */
 export function identityRow(i: ExternalIdentity, providers: AuthProvider[]): { title: string; subtitle: string } {
   const p = providers.find((x) => x.id === i.provider_id);
-  const when = i.last_login ? ` · Last sign-in ${new Date(`${i.last_login}Z`).toLocaleDateString()}` : '';
+  const when = i.last_login ? ` · Last sign-in ${formatDate(`${i.last_login}Z`)}` : '';
   return { title: i.email || i.external_sub, subtitle: `With ${p ? providerLabel(p) : 'a deleted provider'}${when}` };
 }

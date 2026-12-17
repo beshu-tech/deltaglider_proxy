@@ -112,6 +112,10 @@
   min-height: 40px;
   padding: 0 24px;
   border-radius: var(--kit-radius-pill);
+}
+.kit-btn--pill,
+.kit-btn--pill[data-hovered],
+.kit-btn--pill[data-pressed] {
   background: var(--kit-accent);
   color: var(--kit-on-accent);
 }
@@ -245,19 +249,36 @@
 .kit-banner--urgent > .kit-icon {
   color: var(--kit-destructive);
 }
+.kit-banner--info {
+  background: var(--kit-surface);
+}
 .kit-banner__text {
   min-width: 0;
 }
-/* A phone puts the banner's button under its text, never cut. */
+.kit-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+/* A phone: smaller type, and the banner's buttons sit under its text, never cut. */
 @media (max-width: 599px) {
   .kit-banner {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     justify-content: start;
+    gap: 4px 8px;
+    padding: 4px 12px;
+    font-size: 13px;
+    font-weight: 600;
   }
-  .kit-banner > .kit-btn {
+  .kit-banner > .kit-banner__actions {
     grid-column: 2;
     justify-self: start;
     margin-inline-start: -12px;
+  }
+  .kit-banner > .kit-btn--icon {
+    grid-column: 3;
+    grid-row: 1;
   }
 }
 
@@ -952,6 +973,43 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+/* A row with a value and a menu: below the phone width the value goes under the name, so none of them overlaps. */
+.kit-row__action {
+  display: inline-flex;
+  flex: none;
+}
+@media (max-width: 599px) {
+  /* A value that does not fit beside its name goes under it. */
+  .kit-row:has(> .kit-row__value):not(.kit-row--acted) {
+    flex-wrap: wrap;
+  }
+  .kit-row:has(> .kit-row__value):not(.kit-row--acted) > .kit-row__text {
+    flex: 1 1 8em;
+  }
+  .kit-row:has(> .kit-row__value):not(.kit-row--acted) > .kit-row__value {
+    max-width: 100%;
+  }
+  .kit-row--acted {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+  }
+  .kit-row--acted .kit-row__text {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .kit-row--acted .kit-row__action {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .kit-row--acted .kit-row__value {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    text-align: start;
+    padding-bottom: 8px;
+  }
+}
 .kit-expander__heading {
   margin: 0;
   font: inherit;
@@ -1326,8 +1384,12 @@
 }
 /* A dropdown row is drawn as an entry row: no box of its own, the ring on the row. */
 .kit-select {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   min-height: 32px;
   padding: 4px 0;
   border: 0;
@@ -1574,6 +1636,10 @@
   }
   .kit-table__cell--control {
     padding-inline: 0;
+  }
+  /* A text button in a control cell keeps the cell's edge padding. */
+  .kit-table__cell--control:has(> .kit-btn) {
+    padding-inline: 8px;
   }
   .kit-table__cell--control > .kit-checkbox {
     width: 100%;

@@ -16,6 +16,7 @@ import { LifecycleRulesPanel } from '../components/jobs/RulesPanel';
 import { applySection } from '../applySection';
 import { qk } from '../queries/keys';
 import { json, mockFetch } from '../test/fetchMock';
+import { formatClock } from '../dateTime';
 import { renderWithQuery } from '../test/render';
 
 const JOBS = '/_/api/admin/jobs';
@@ -118,7 +119,7 @@ test('Refresh preview is disabled while a walk runs, and the time shown is when 
   expect(refresh).toBeDisabled();
   await act(async () => release());
   await waitFor(() => expect(screen.getByRole('button', { name: /Refresh preview/ })).toBeEnabled());
-  const shown = new Date('2026-10-13T10:00:00Z').toLocaleTimeString();
+  const shown = formatClock(Date.parse('2026-10-13T10:00:00Z'));
   expect(screen.getByText((t) => t.startsWith(`Scanned 40 objects at ${shown} (`))).toBeInTheDocument();
 });
 

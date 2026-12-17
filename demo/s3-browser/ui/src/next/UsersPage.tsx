@@ -33,7 +33,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { Badge, StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { FilterField } from './ListParts';
-import { IamReadOnlyBanner } from './IamReadOnlyBanner';
+import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
 import { selectedTitle } from './objectsView';
 import { leafCaption, settingsHref } from './settingsNav';
 import { EffectiveAccess } from './EffectiveAccess';
@@ -65,6 +65,8 @@ import {
   withRule,
   type UserColumn,
 } from './usersView';
+import { formatDateTime } from '../dateTime';
+import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
   navigate: (url: string, opts?: { replace?: boolean }) => void;
@@ -229,7 +231,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       sortable: true,
       grow: true,
       render: (u) => {
-        const text = <span className="kit-mono kit-truncate" data-truncate="" title={u.name}>{u.name}</span>;
+        const text = <TruncatedName className="kit-mono" text={u.name} />;
         // While selecting, a press on the row selects it: the name is not a link.
         const name = selecting ? (
           <span className="next-name">{text}</span>
@@ -352,6 +354,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
           <h1 className="next-title" tabIndex={-1}>Users</h1>
         </div>
         <p className="next-caption">{leafCaption('access/users')}</p>
+        <IamSourceNote iamMode={iamMode} loadError={loadError} resource="users" />
       </header>
       <div className="next-stack">{content}</div>
       {creating && !readOnly && users.data && (
@@ -671,7 +674,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           <h1 className="next-title kit-mono" tabIndex={-1}>{user.name}</h1>
         </div>
         <p className="next-caption">
-          <span title={new Date(created).toLocaleString()}>{`Created ${relativeTime(created)}`}</span>
+          <span title={formatDateTime(created)}>{`Created ${relativeTime(created)}`}</span>
           {user.auth_source === 'external' ? ' · Signs in with an external provider' : ''}
         </p>
       </header>

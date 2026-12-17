@@ -29,6 +29,7 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { IAM_DIRTY_KEYS, confirmDiscardEdits, useDirtyFlag, useFormBaseline } from '../useDirtyFlag';
 import { useApplyHandler } from '../useDirtySection';
 import { confirmDialog } from '../confirmDialog';
+import { numericCompare } from '../utils';
 
 const { Text, Title } = Typography;
 
@@ -110,7 +111,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
   const cloneMutation = useCloneGroup();
 
   const selectedGroup = groups.find(g => g.id === selectedId) ?? null;
-  const filtered = filterItems(groups, filterText, g => [g.name]);
+  const filtered = [...filterItems(groups, filterText, g => [g.name])].sort((a, b) => numericCompare(a.name, b.name));
 
   // Write ?group=<id> (or strip it) into the URL bar on every selection
   // change. `replace: true` swaps the current entry instead of pushing, so

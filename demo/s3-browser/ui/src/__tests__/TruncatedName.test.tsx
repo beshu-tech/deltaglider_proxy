@@ -51,9 +51,11 @@ test('an overflowing name is split: the end stays in its own element', () => {
   try {
     const { container } = render(<TruncatedName text={name} />);
     const root = container.firstElementChild as HTMLElement;
-    expect(root.children).toHaveLength(2);
+    // The cut head, the tail and one hidden copy of the whole name, so a screen reader reads it once.
+    expect(root.children).toHaveLength(3);
     expect(root.children[1].textContent).toBe(splitForMiddleEllipsis(name).tail);
-    expect(root.textContent).toBe(name);
+    expect(root.children[0]).toHaveAttribute('aria-hidden', 'true');
+    expect(root.children[2].textContent).toBe(name);
   } finally {
     // jsdom defines both on Element.prototype: drop the overrides.
     if (sw) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', sw);
@@ -72,14 +74,13 @@ test('layouts that disagree (joined overflows, split fits) settle on the split n
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
     configurable: true,
     get(this: HTMLElement) {
-      return this.children.length === 2 ? 1200 : 100;
+      return this.children.length === 3 ? 1200 : 100;
     },
   });
   try {
     const { container } = render(<TruncatedName text={name} />);
     const root = container.firstElementChild as HTMLElement;
-    expect(root.children).toHaveLength(2);
-    expect(root.textContent).toBe(name);
+    expect(root.children).toHaveLength(3);
   } finally {
     if (sw) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', sw);
     else delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;

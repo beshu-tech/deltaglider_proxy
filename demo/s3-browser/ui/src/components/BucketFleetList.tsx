@@ -25,6 +25,7 @@ import { BREAKPOINT } from './shared-styles';
 import TruncatedName from './TruncatedName';
 import { savingsColors } from '../savings';
 import { tint } from '../themeVars';
+import { formatDateTime } from '../dateTime';
 
 interface Props {
   bucketRows: BucketRow[];
@@ -236,7 +237,7 @@ function FleetRow({
               {b.completedAt && (
                 <>
                   {' '}·{' '}
-                  <span title={new Date(b.completedAt).toLocaleString()}>
+                  <span title={formatDateTime(b.completedAt)}>
                     scanned {relativeTime(b.completedAt)}
                   </span>
                 </>

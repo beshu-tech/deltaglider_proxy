@@ -50,7 +50,7 @@ import {
   testResultText,
   updateProviderPatch,
 } from './externalAuthView';
-import { IamReadOnlyBanner } from './IamReadOnlyBanner';
+import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
 import { leafCaption, settingsHref } from './settingsNav';
 import { usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
@@ -101,10 +101,11 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
         <h1 className="next-title" tabIndex={-1}>External Authentication</h1>
       </div>
       <p className="next-caption">{leafCaption('access/external-auth')}</p>
+      <IamSourceNote iamMode={iamMode} loadError={loadError} resource="OAuth providers + mapping rules" />
     </header>
   );
   const banner = (
-    <IamReadOnlyBanner subject="the providers and mapping rules" resource="OAuth providers + mapping rules" iamMode={iamMode} loadError={loadError} />
+    <IamReadOnlyBanner subject="the providers and mapping rules" iamMode={iamMode} loadError={loadError} />
   );
 
   if (providers.isLoading || rules.isLoading || identities.isLoading || groups.isLoading) {

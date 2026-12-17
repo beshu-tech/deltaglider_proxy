@@ -17,6 +17,7 @@ beforeEach(() => {
   http = mockFetch();
   navigate.mockReset();
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [], config_sync_bucket: null }));
+  http.on('GET', '/_/api/admin/users', json([{ id: 2, name: 'bob', access_key_id: 'AKBOB' }]));
 });
 
 const screenOf = (ui: ReactElement) =>
@@ -31,13 +32,21 @@ describe('Sessions', () => {
   const BOB = { id: 'bob0000000', ip: '10.0.0.7', age_secs: 3600, admin_gui: false, auth: 'iam', identity: 'AKBOB', current: false };
   const page = (search = '') => <SessionsList search={search} navigate={navigate} onSessionExpired={vi.fn()} />;
 
+  test('a session shows the user name, not the access key id', async () => {
+    http.on('GET', '/_/api/admin/sessions', json({ sessions: [BOB, MINE] }));
+    screenOf(page());
+    expect(await screen.findByText('bob')).toBeInTheDocument();
+    expect(screen.queryByText('AKBOB')).toBeNull();
+    expect(screen.getByText('AKADMIN')).toBeInTheDocument();
+  });
+
   test('one row per session, newest first; this browser has no Sign Out; the filter and the sort go to the URL', async () => {
     http.on('GET', '/_/api/admin/sessions', json({ sessions: [BOB, MINE] }));
     const user = userEvent.setup();
     screenOf(page());
     const table = await screen.findByRole('table', { name: 'Sessions' });
     const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['AKADMINIAM user', 'AKBOBIAM user']);
+    expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['AKADMINIAM user', 'bobIAM user']);
     expect(rows[0]).toHaveTextContent('This browser');
     expect(within(rows[0]).queryByRole('button')).toBeNull();
     expect(within(rows[1]).getByRole('button', { name: 'Sign Out… Session bob000' })).toBeInTheDocument();
@@ -55,13 +64,13 @@ describe('Sessions', () => {
     screenOf(page());
     await user.click(await screen.findByRole('button', { name: 'Sign Out… Session bob000' }));
     const ask = screen.getByRole('alertdialog', { name: 'Sign Out This Session?' });
-    expect(ask).toHaveTextContent('AKBOB, signed in 1h ago from 10.0.0.7. Its browser goes back to the sign-in screen at its next request');
+    expect(ask).toHaveTextContent('bob, signed in 1h ago from 10.0.0.7. Its browser goes back to the sign-in screen at its next request');
     await user.click(within(ask).getByRole('button', { name: 'Sign Out' }));
     expect(await within(ask).findByText(/nope|permission/i)).toBeInTheDocument();
     http.on('DELETE', '/_/api/admin/sessions/bob0000000', () => new Response(null, { status: 204 }));
     http.on('GET', '/_/api/admin/sessions', json({ sessions: [MINE] }));
     await user.click(within(ask).getByRole('button', { name: 'Sign Out' }));
-    expect(await screen.findByText('Session of AKBOB signed out')).toBeInTheDocument();
+    expect(await screen.findByText('Session of bob signed out')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Sign Out… Session bob000' })).toBeNull());
   });
 
@@ -108,7 +117,7 @@ describe('Audit log', () => {
     screenOf(page('?q=root'));
     const table = await screen.findByRole('table', { name: 'Audit entries' });
     expect(within(table).getAllByRole('row')).toHaveLength(2);
-    expect(table).toHaveTextContent('delete_user');
+    expect(table).toHaveTextContent('Delete user');
     expect(screen.getByText('1 of 2 entries')).toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: 'Filter entries' })).toHaveValue('root');
     await user.clear(screen.getByRole('searchbox', { name: 'Filter entries' }));
@@ -124,8 +133,8 @@ describe('Audit log', () => {
     screenOf(page('?class=traffic'));
     const table = await screen.findByRole('table', { name: 'Audit entries' });
     expect(within(table).getAllByRole('row')).toHaveLength(2);
-    expect(table).toHaveTextContent('login_failed');
-    expect(table).not.toHaveTextContent('delete_user');
+    expect(table).toHaveTextContent('Login failed');
+    expect(table).not.toHaveTextContent('Delete user');
     expect(screen.getByText('1 of 2 entries')).toBeInTheDocument();
     expect(http.callsTo('GET', '/_/api/admin/audit')[0].path).toContain('limit=200000');
   });

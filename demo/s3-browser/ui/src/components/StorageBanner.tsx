@@ -36,7 +36,7 @@ export default function StorageBanner({ enabled, onFix }: { enabled: boolean; on
         {copy.text}
       </span>
       <Button type="link" size="small" onClick={onFix} style={{ padding: 0, fontWeight: 600 }}>
-        Fix it →<span className="sr-only">: open Storage on the System page</span>
+        Open Storage<span className="sr-only"> on the System page</span>
       </Button>
     </div>
   );

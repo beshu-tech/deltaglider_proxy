@@ -45,9 +45,16 @@ function bucketCountWords(n: number): string {
  * The quiet line under a backend's name: default · type · buckets ·
  * encryption. `buckets` is null while the count is not known: it is left out.
  */
-export function backendSubtitle(b: Pick<BackendInfo, 'backend_type' | 'endpoint' | 'encryption'>, buckets: number | null, isDefault: boolean): string {
+export function backendSubtitle(
+  b: Pick<BackendInfo, 'backend_type' | 'endpoint' | 'encryption'>,
+  buckets: number | null,
+  isDefault: boolean,
+  ownEncryption = 0,
+): string {
   const enc = encryptionWords(b.encryption);
-  return [isDefault ? 'Default' : null, backendKind(b), buckets === null ? null : bucketCountWords(buckets), `${enc.charAt(0).toLowerCase()}${enc.slice(1)}`]
+  // A bucket with its own setting can be encrypted on a backend that is not: say so.
+  const own = ownEncryption > 0 ? `${ownEncryption} ${ownEncryption === 1 ? 'bucket has' : 'buckets have'} own encryption` : null;
+  return [isDefault ? 'Default' : null, backendKind(b), buckets === null ? null : bucketCountWords(buckets), `${enc.charAt(0).toLowerCase()}${enc.slice(1)}`, own]
     .filter((p) => p !== null)
     .join(' · ');
 }

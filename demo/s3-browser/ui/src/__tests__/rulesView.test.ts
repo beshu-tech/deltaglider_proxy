@@ -186,7 +186,7 @@ describe('rulesView: a rename', () => {
 
 describe('rulesView: a paused rule', () => {
   const ctx = { on: true, row: { status: 'completed', paused: true, next_due_at: 1 }, tick: '30s', now: NOW, encrypts: () => false } as unknown as RuleContext;
-  const PAUSED = /the rule is paused, so no scheduled run starts until you resume it/;
+  const PAUSED = /the rule is paused, so no scheduled run starts until you resume it/i;
   test('no text promises a scheduled run', () => {
     const renamed = replicationEffect(repl({ enabled: false }), repl({ name: 'r2' }), ctx).lines;
     expect(renamed[renamed.length - 1]).toMatch(PAUSED);
@@ -199,11 +199,20 @@ describe('rulesView: a paused rule', () => {
   });
 });
 
+describe('rulesView: the switch-on dialog', () => {
+  test('each sentence of a rule starts with a capital letter', () => {
+    const c = { on: true, tick: '1h', now: NOW, encrypts: () => false, row: { status: 'idle', paused: true, next_due_at: 1 } } as unknown as RuleContext;
+    const lines = switchOnEffect('lifecycle', [lc({ enabled: true })], new Map([[lc().name, c.row]]), c);
+    expect(lines).toHaveLength(1);
+    for (const sentence of lines[0].split('. ').slice(1)) expect(sentence).toMatch(/^[A-Z]/);
+  });
+});
+
 describe('rulesView: forms', () => {
   test(`[${uses('defaults')}] a new replication rule has the server defaults`, () => {
     const r = replicationRuleOf({ ...replicationFormOf(null, [{ name: 'rule-1' }]), srcBucket: 'a', dstBucket: 'b' });
     expect(r).toMatchObject({ name: 'rule-2', enabled: true, interval: '24h', batch_size: 100, conflict: 'newer-wins', replicate_deletes: false });
-    // A new lifecycle rule is off, as on the server: it does nothing until turned on.
+    // A new lifecycle rule is off, as on the server.
     expect(lifecycleRuleOf({ ...lifecycleFormOf(null, []), bucket: 'b' }).enabled).toBe(false);
   });
   test('a form round-trips a stored rule; prefixes end in /', () => {

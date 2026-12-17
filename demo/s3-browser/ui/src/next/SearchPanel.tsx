@@ -22,6 +22,8 @@ import {
   wantsSearchStart,
   type SearchStatus,
 } from './searchView';
+import { formatDateTime } from '../dateTime';
+import TruncatedName from '../components/TruncatedName';
 
 export interface SearchPanelProps {
   bucket: string;
@@ -154,7 +156,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
       render: (m) => (
         <Link className="next-name" href={objectHref(m.key)}>
           <Icon name="file" />
-          <span className="kit-truncate" data-truncate="" title={m.key}>{m.key}</span>
+          <TruncatedName text={m.key} />
         </Link>
       ),
     },
@@ -162,7 +164,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
     {
       id: 'modified',
       label: 'Modified',
-      render: (m) => <span title={new Date(m.last_modified).toLocaleString()}>{relativeTime(m.last_modified)}</span>,
+      render: (m) => <span title={formatDateTime(m.last_modified)}>{relativeTime(m.last_modified)}</span>,
     },
   ];
 

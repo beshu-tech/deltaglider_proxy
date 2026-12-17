@@ -3,7 +3,7 @@ import { Modal, Input, Alert, Typography, Select } from 'antd';
 import { listBuckets, getBucket } from '../s3client';
 import { useColors } from '../ThemeContext';
 import { pluralize } from '../utils';
-import type { RowKey } from '../rowKey';
+import { selectionNoun, type RowKey } from '../rowKey';
 import { SPACE } from './shared-styles';
 import { normalizeDestPrefix, destinationIsSource, destinationInsideSelectedFolder, keyPathError, initialDestPrefix } from './destPrefix';
 
@@ -22,9 +22,9 @@ interface Props {
   selectionKeys?: Iterable<RowKey>;
 }
 
-/** "Move 3 objects" / "Copy 1 object" — shared by the modal title and OK button. */
-function getModalTitle(mode: 'copy' | 'move', itemCount: number): string {
-  return `${mode === 'move' ? 'Move' : 'Copy'} ${pluralize(itemCount, 'object')}`;
+/** "Move 3 objects" / "Copy 1 folder" — shared by the modal title and OK button. */
+function getModalTitle(mode: 'copy' | 'move', itemCount: number, keys: readonly RowKey[]): string {
+  return `${mode === 'move' ? 'Move' : 'Copy'} ${keys.length > 0 ? selectionNoun(keys) : pluralize(itemCount, 'object')}`;
 }
 
 /** Field label shared by the bucket/path inputs (sentence case, D67). */
@@ -77,10 +77,10 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
   return (
     <Modal
       open={open}
-      title={getModalTitle(mode, itemCount)}
+      title={getModalTitle(mode, itemCount, [...selectionKeys])}
       onCancel={onCancel}
       onOk={() => onConfirm(destBucket, clean ? clean + '/' : '')}
-      okText={getModalTitle(mode, itemCount)}
+      okText={getModalTitle(mode, itemCount, [...selectionKeys])}
       okButtonProps={{ loading, disabled: !destBucket || sameLocation || insideFolder !== null || pathError !== null }}
       cancelButtonProps={{ disabled: loading }}
       destroyOnHidden

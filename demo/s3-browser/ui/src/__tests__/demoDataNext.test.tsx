@@ -35,6 +35,6 @@ test('an administrator adds five demo versions to an empty bucket, and the listi
 
 test('a user who is not an administrator, and a folder that is not the bucket root, get no demo data', async () => {
   showObjects(DELETER, { s3: { objects: [], folders: [] }, uploads: true });
-  expect(await screen.findByText('Empty Folder')).toBeInTheDocument();
+  expect(await screen.findByText('Empty Bucket')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Demo Data/ })).toBeNull();
 });

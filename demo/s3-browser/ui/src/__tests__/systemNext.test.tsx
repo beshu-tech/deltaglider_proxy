@@ -157,6 +157,26 @@ test('the paused disk is an alert with a link that says where it goes; the filli
   expect(within(alert).getByRole('link')).toHaveTextContent('Open Storage on the System page');
 });
 
+test('R1-55: the filling-disk strip can be dismissed for the session; the paused one cannot', async () => {
+  sessionStorage.clear();
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'filling_up', largest_file: 1, disk: { path: '/d', free_bytes: 1, total_bytes: 100 }, measured_secs_ago: 1 }));
+  const first = renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+  expect(document.querySelector('.kit-banner')).toBeNull();
+  first.unmount();
+  renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/storage/status').length).toBeGreaterThan(1));
+  expect(document.querySelector('.kit-banner')).toBeNull();
+});
+
+test('R1-55: the paused disk strip has no Dismiss', async () => {
+  sessionStorage.clear();
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'backend_paused', largest_file: 1, disk: { path: '/d', free_bytes: 0, total_bytes: 1 }, measured_secs_ago: 1 }));
+  renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+});
+
 test('a read-only config file shows a banner with its path', async () => {
   http.on('GET', '/_/api/admin/config', config({ config_file_writable: false, config_file_path: '/etc/dgp.yaml' }));
   renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);

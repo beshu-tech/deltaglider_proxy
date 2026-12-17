@@ -68,6 +68,7 @@ import { leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites, type PageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
+import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
   navigate: (url: string, opts?: { replace?: boolean }) => void;
@@ -202,7 +203,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
       render: (r) => {
         const name = (
           <Link href={bucketHref(r.name)} className="next-name">
-            <span className="kit-mono kit-truncate" data-truncate="" title={r.name}>{r.name}</span>
+            <TruncatedName className="kit-mono" text={r.name} />
           </Link>
         );
         if (!phone) return name;

@@ -131,7 +131,7 @@ export default function DeltaEfficiencyPanel({ onSessionExpired }: Props) {
           <FormLabel text="Bucket" htmlFor="delta-efficiency-bucket" />
           <Select
             id="delta-efficiency-bucket"
-            style={{ minWidth: 280 }}
+            style={{ width: 280, maxWidth: '100%' }}
             placeholder="Select a bucket"
             value={bucket}
             onChange={setBucket}
@@ -228,7 +228,7 @@ export default function DeltaEfficiencyPanel({ onSessionExpired }: Props) {
 
 /** Label above its control at every width: inline, the hover-hint label
  *  sat on the input's line on a phone. */
-const FIELD_STACK: CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'flex-start' };
+const FIELD_STACK: CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: 0, maxWidth: '100%' };
 
 /* ────────────────────────────────────────────────────────────────
    EfficiencyDashboard — reimagined display.
@@ -387,14 +387,14 @@ function VerifyExplainer() {
         <b style={{ color: colors.TEXT_PRIMARY }}>What you're seeing is a fast proxy metric</b> —
         the ratio of each prefix's typical delta to its reference baseline.
         It flags wrong-baseline cases reliably but
-        {' '}<b>can't tell you whether DG is actually saving bytes versus storing
+        {' '}<b>can't tell you whether DeltaGlider is actually saving bytes versus storing
         originals as-is</b>, because that needs per-file HEAD requests the bulk
         scan deliberately skips.
         <br />
         Click <b>▶ Verify</b> on any row to send those HEAD requests just for
         that prefix (~1 second for a few hundred files). You'll get the true
-        savings number — positive (DG is helping) or negative (you'd be
-        better off without DG on this prefix).
+        savings number — positive (DeltaGlider is helping) or negative (you'd be
+        better off without DeltaGlider on this prefix).
       </div>
     </div>
   );
@@ -908,12 +908,12 @@ function VerifiedStoredVsOriginal({ verified }: { verified: VerifyDeltaEfficienc
             Originals total: <b>{formatBytes(verified.total_original_bytes)}</b>
           </div>
           <div>
-            DG storage: <b>{formatBytes(verified.total_stored_bytes)}</b>
+            DeltaGlider storage: <b>{formatBytes(verified.total_stored_bytes)}</b>
           </div>
           <div style={{ marginTop: 4, color: savedColor }}>
             {positive
-              ? `DG is saving ${formatBytes(verified.true_savings_bytes)} in this folder.`
-              : `DG is costing ${formatBytes(-verified.true_savings_bytes)} extra in this folder: it would be smaller without delta compression.`}
+              ? `DeltaGlider is saving ${formatBytes(verified.true_savings_bytes)} in this folder.`
+              : `DeltaGlider is costing ${formatBytes(-verified.true_savings_bytes)} extra in this folder: it would be smaller without delta compression.`}
           </div>
         </>
       }

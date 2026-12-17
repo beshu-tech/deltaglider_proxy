@@ -1,6 +1,6 @@
 // Pure logic of Settings › Sessions on the new interface: no React, no I/O.
 import type { RevokeUserResult, SessionSummary } from '../adminApi';
-import { sessionMethod, sessionPrincipal, shortSessionId } from '../components/sessionGroups';
+import { sessionMethod, sessionPrincipal, shortSessionId, type UserNames } from '../components/sessionGroups';
 import type { TableSort } from '../kit/logic';
 import { filterItems } from '../masterDetailFilter';
 import { formatDuration } from '../utils';
@@ -31,10 +31,10 @@ export interface SessionRow {
   shortId: string;
 }
 
-function sessionRow(s: SessionSummary): SessionRow {
+function sessionRow(s: SessionSummary, names?: UserNames): SessionRow {
   return {
     session: s,
-    who: sessionPrincipal(s).label,
+    who: sessionPrincipal(s, names).label,
     method: sessionMethod(s.auth),
     since: `${formatDuration(s.age_secs)} ago`,
     from: s.ip,
@@ -44,8 +44,8 @@ function sessionRow(s: SessionSummary): SessionRow {
 }
 
 /** The rows to show: filtered by who, how, address or ID; then sorted (by who: then newest first). */
-export function visibleSessions(sessions: SessionSummary[], q: string, sort: TableSort<SessionColumn>): SessionRow[] {
-  const rows = filterItems(sessions.map(sessionRow), q.trim(), (r) => [r.who, r.method, r.from ?? '', r.session.id, r.where]);
+export function visibleSessions(sessions: SessionSummary[], q: string, sort: TableSort<SessionColumn>, names?: UserNames): SessionRow[] {
+  const rows = filterItems(sessions.map((s) => sessionRow(s, names)), q.trim(), (r) => [r.who, r.method, r.from ?? '', r.session.id, r.where]);
   const byAge = (a: SessionRow, b: SessionRow) => a.session.age_secs - b.session.age_secs;
   const cmp = sort.column === 'who' ? (a: SessionRow, b: SessionRow) => a.who.localeCompare(b.who) || byAge(a, b) : byAge;
   const sorted = [...rows].sort(cmp);

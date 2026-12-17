@@ -5,6 +5,7 @@
  * open conversion (running %, Resume, deadline passed, objects stored
  * after the cutoff).
  */
+import { formatDateTime } from '../dateTime';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -334,7 +335,7 @@ test('a running conversion goes away from the card when the list says it ended',
 
 /** The date as the UI writes it ("readable until <date>"). */
 function untilDate(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return formatDateTime(seconds * 1000);
 }
 
 /** Finding 1: an env var sets the key, so the encryption is read-only; a

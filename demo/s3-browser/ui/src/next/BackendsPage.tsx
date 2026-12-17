@@ -52,6 +52,7 @@ import { leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 import { useCopy } from './useObjectActions';
+import { formatDateTime } from '../dateTime';
 
 interface PageProps {
   navigate: (url: string, opts?: { replace?: boolean }) => void;
@@ -85,8 +86,9 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
 /** Settings › Backends: one row for each backend, and Add Backend…. */
 export function BackendsList({ navigate, onSessionExpired }: PageProps) {
   const toast = useToast();
-  const { backends, buckets } = useBackendData(onSessionExpired);
+  const { backends, origins, buckets } = useBackendData(onSessionExpired);
   const [adding, setAdding] = useState(false);
+  const ownEncryption = origins.data ? backendBucketCounts(origins.data.buckets) : {};
   const list = backends.data?.backends ?? [];
   const defaultName = backends.data?.default_backend ?? null;
 
@@ -103,7 +105,7 @@ export function BackendsList({ navigate, onSessionExpired }: PageProps) {
               key={b.name}
               href={settingsHref({ page: 'backend', name: b.name })}
               title={<span className="kit-mono">{b.name}</span>}
-              subtitle={backendSubtitle(b, buckets ? (buckets[b.name]?.length ?? 0) : null, b.name === defaultName)}
+              subtitle={backendSubtitle(b, buckets ? (buckets[b.name]?.length ?? 0) : null, b.name === defaultName, ownEncryption[b.name]?.override ?? 0)}
               value={<StatusText tone={state.tone}>{state.label}</StatusText>}
             />
           );
@@ -331,7 +333,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           value={<StatusText tone={state.tone}>{state.label}</StatusText>}
         />
         {health && (
-          <PropertyRow label="Last Checked" value={<span title={new Date(health.probed_at * 1000).toLocaleString()}>{relativeTime(health.probed_at * 1000)}</span>} />
+          <PropertyRow label="Last Checked" value={<span title={formatDateTime(health.probed_at * 1000)}>{relativeTime(health.probed_at * 1000)}</span>} />
         )}
         {atomic && (
           <PropertyRow

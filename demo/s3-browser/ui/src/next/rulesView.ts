@@ -326,6 +326,8 @@ export function renameBlock(held: Named | null, next: Named, row: RuleContext['r
 
 const PAUSED = 'the rule is paused, so no scheduled run starts until you resume it';
 
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 function dueIn(ctx: RuleContext, check: string): string {
   // Both schedulers skip a paused rule.
   if (ctx.row?.paused) return PAUSED;
@@ -421,11 +423,11 @@ export function switchOnEffect(kind: RuleKind, rules: readonly (ReplicationRuleC
     if (kind === 'replication') {
       const rr = r as ReplicationRuleConfig;
       if (!rr.replicate_deletes && rr.conflict !== 'content-diff') continue;
-      out.push(`${rr.name}: ${replicationDoes(rr).slice(1).join('. ')}. ${c.row ? dueIn(c, ctx.tick) : `it runs within ${ctx.tick}`}`);
+      out.push(`${rr.name}: ${replicationDoes(rr).slice(1).join('. ')}. ${capital(c.row ? dueIn(c, ctx.tick) : `it runs within ${ctx.tick}`)}`);
     } else {
       const lr = r as LifecycleRuleConfig;
       const fresh = c.row === null || (c.row.next_due_at == null && !c.row.paused);
-      out.push(`${lr.name}: ${lifecycleDoes(lr)}. ${fresh ? `Its first run is about ${ctx.tick} after this` : dueIn(c, '30 seconds')}`);
+      out.push(`${lr.name}: ${lifecycleDoes(lr)}. ${fresh ? `Its first run is about ${ctx.tick} after this` : capital(dueIn(c, '30 seconds'))}`);
     }
   }
   return out;

@@ -60,6 +60,8 @@ import {
   type StatusChoice,
 } from './jobRunsView';
 import { removeFailure, STOP_ANSWER_MS, stepStop, stopLine, stopRefusal, stopRetryable, type StopEvent, type StopState } from './jobStop';
+import { formatClock } from '../dateTime';
+import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
   search: string;
@@ -68,7 +70,7 @@ interface PageProps {
 }
 
 const LIST_HREF = settingsHref({ page: 'jobs' });
-const clock = (ms: number) => new Date(ms).toLocaleTimeString();
+const clock = (ms: number) => formatClock(ms);
 const focusLost = () => document.activeElement === null || document.activeElement === document.body || !document.activeElement.isConnected;
 
 /** The status words of a run, its counts or progress, and its time, in the quiet line under its title. */
@@ -388,7 +390,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
                 label={relativeTime(f.occurred_at * 1000, { now })}
                 below={
                   <span className="next-lines">
-                    <code className="kit-mono kit-truncate" data-truncate="" title={failureObject(f)}>{failureObject(f)}</code>
+                    <code className="kit-mono"><TruncatedName text={failureObject(f)} /></code>
                     <span>{f.error}</span>
                   </span>
                 }

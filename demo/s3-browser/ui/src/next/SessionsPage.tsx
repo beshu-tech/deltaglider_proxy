@@ -5,6 +5,8 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useAdminConfig } from '../queries/config';
 import { useRevokeSession, useRevokeUserSessions, useSessions } from '../queries/sessions';
+import { useUsers } from '../queries/users';
+import { userNamesOf } from '../components/sessionGroups';
 import { useIsNarrow } from '../useIsNarrow';
 import { ActionRow, BoxedGroup, EntryRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
@@ -27,6 +29,7 @@ import {
   type SessionColumn,
   type SessionRow,
 } from './sessionsView';
+import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
   search: string;
@@ -40,6 +43,8 @@ const LIST_HREF = settingsHref({ page: 'sessions' });
 export function SessionsList({ search, navigate, onSessionExpired }: PageProps) {
   const toast = useToast();
   const sessions = useSessions();
+  const users = useUsers();
+  const names = useMemo(() => userNamesOf(users.data), [users.data]);
   const config = useAdminConfig();
   const revokeOne = useRevokeSession();
   const revokeIdentity = useRevokeUserSessions();
@@ -47,7 +52,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
   const phone = useIsNarrow(BREAKPOINT.phone);
   const { q, sort } = parseSessionsQuery(search);
   const all = useMemo(() => sessions.data ?? [], [sessions.data]);
-  const rows = useMemo(() => visibleSessions(all, q, sort), [all, q, sort]);
+  const rows = useMemo(() => visibleSessions(all, q, sort, names), [all, q, sort, names]);
   const [ending, setEnding] = useState<SessionRow | null>(null);
   const [identity, setIdentity] = useState('');
   const [asking, setAsking] = useState<ReturnType<typeof identitySignOut> | null>(null);
@@ -95,7 +100,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
       grow: true,
       render: (r) => (
         <span className="next-lines">
-          <span className="kit-truncate" data-truncate="" title={r.who}>{r.who}</span>
+          <TruncatedName text={r.who} />
           <span className="next-quiet kit-truncate" data-truncate="" title={`Session ID ${r.session.id}`}>{phone ? `${r.method} · ${r.since}` : r.method}</span>
         </span>
       ),

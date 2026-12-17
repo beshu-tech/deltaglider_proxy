@@ -49,6 +49,7 @@ import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
 import RowActionsMenu, { type RowActionConfirm } from './RowActionsMenu';
 import { backendEncryptionEnvPath, envOverrideHelp, findEnvOverride } from '../envOverrides';
 import { DeltaDefaultEditor } from './advancedPanels';
+import { formatDateTime } from '../dateTime';
 
 const { Text } = Typography;
 
@@ -113,7 +114,7 @@ function backendPills(b: BackendInfo, isDefault: boolean, colors: ReturnType<typ
       label: ok ? 'Connected' : h.status === 'auth-rejected' ? 'Credentials rejected' : h.status === 'unreachable' ? 'Unreachable' : 'Erroring',
       color: ok ? colors.ACCENT_GREEN : h.status === 'auth-rejected' ? colors.ACCENT_RED : colors.ACCENT_AMBER,
       dot: true,
-      title: `${healthLabel(h)} · probed ${new Date(h.probed_at * 1000).toLocaleString()}`,
+      title: `${healthLabel(h)} · probed ${formatDateTime(h.probed_at * 1000)}`,
     });
   }
   return pills;

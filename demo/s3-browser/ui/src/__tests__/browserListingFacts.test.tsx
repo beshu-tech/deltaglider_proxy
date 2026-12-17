@@ -153,7 +153,7 @@ test('a row without facts shows the neutral tag, not a spinner', async () => {
   expect(cache['m/odd.zip']).toEqual({ storageType: undefined, storedSize: undefined });
   expect(cache['m/a.txt']).toEqual({ storageType: 'passthrough', storedSize: undefined });
   renderWithQuery(<StorageTypeTag storageType={undefined} />);
-  expect(screen.getByText('—')).toBeTruthy();
+  expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   await settle();
   expect(heads()).toHaveLength(0);
 });

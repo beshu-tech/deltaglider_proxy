@@ -280,7 +280,7 @@ test('wired to the action bar: the copy closes the picker, shows its progress, a
   const path = within(dialog).getByPlaceholderText('/ (bucket root)');
   await user.clear(path);
   await user.type(path, 'old');
-  await user.click(within(dialog).getByRole('button', { name: 'Copy 1 object' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Copy 1 folder' }));
 
   const toolbar = screen.getByRole('toolbar', { name: 'Selection actions' });
   await waitFor(() => expect(jobs.reads).toHaveLength(1));

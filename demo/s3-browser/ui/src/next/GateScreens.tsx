@@ -91,6 +91,9 @@ export function AdminLogin({ externalProviders, s3BrowserSessionOnly, initialErr
 
 /** An admin URL that names no page: say so, and offer the nearest real one. */
 export function AdminMissing({ path, nearest }: { path: string; nearest: { label: string; href: string } | null }) {
+  const dashboard = settingsHref({ page: 'dashboard' });
+  // The nearest page can be the dashboard itself: one link then, not two with the same target.
+  const near = nearest && nearest.href !== dashboard ? nearest : null;
   return (
     <Gate>
       <Placeholder
@@ -100,8 +103,8 @@ export function AdminMissing({ path, nearest }: { path: string; nearest: { label
         description={`There is no page at /_/admin/${path}. The link may be old or mistyped.`}
         action={
           <>
-            {nearest && <a className="kit-btn kit-btn--pill" href={nearest.href}>{`Go to ${nearest.label}`}</a>}
-            <a className={nearest ? 'kit-btn kit-btn--normal' : 'kit-btn kit-btn--pill'} href={settingsHref({ page: 'dashboard' })}>Back to the Dashboard</a>
+            {near && <a className="kit-btn kit-btn--pill" href={near.href}>{`Go to ${near.label}`}</a>}
+            <a className={near ? 'kit-btn kit-btn--normal' : 'kit-btn kit-btn--pill'} href={dashboard}>Back to the Dashboard</a>
           </>
         }
       />

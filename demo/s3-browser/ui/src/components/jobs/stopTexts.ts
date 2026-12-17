@@ -4,9 +4,10 @@ import type { JobRow } from '../../jobsView';
 import { cancelTitle } from '../../jobsView';
 import { removeAsk, stopAsk } from '../../next/jobRunsView';
 import { stepStop, stopLine } from '../../next/jobStop';
+import { formatClock } from '../../dateTime';
 
 const sentence = (t: string) => (/[.!?]$/.test(t) ? t : `${t}.`);
-const time = (ms: number) => new Date(ms).toLocaleTimeString();
+const time = (ms: number) => formatClock(ms);
 
 /** A one-off row as the run record that stopAsk reads. */
 function asRun(row: JobRow): RunEntry {

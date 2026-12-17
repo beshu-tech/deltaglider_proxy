@@ -19,6 +19,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Progress } from 'antd';
 import { useColors } from '../ThemeContext';
+import { backendTypeWords } from '../backendTypeWords';
 import { cacheEntrySubtitle, formatBytes, noun } from '../utils';
 import { usePrometheusMetrics } from '../queries/metrics';
 import { ErrorState, LoadingState } from './StatePlaceholders';
@@ -40,6 +41,7 @@ import './dashboard/dashboard.css';
 import { useNavigation } from '../NavigationContext';
 import { parseAdminQuery, buildViewUrl } from '../urlState';
 import { tint } from '../themeVars';
+import { formatClockShort } from '../dateTime';
 
 
 function multiLabelValues(m: Map<string, ParsedMetric>, name: string): { labels: Record<string, string>; value: number }[] {
@@ -127,7 +129,7 @@ export default function MetricsPage({ search, proxyVersion }: Props) {
     const latencyHist = histStats(parsed, 'deltaglider_http_request_duration_seconds');
 
     const snap: Snapshot = {
-      t: new Date(metrics.dataUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      t: formatClockShort(metrics.dataUpdatedAt),
       cacheHits: prevRef.current ? Math.max(0, hits - prevRef.current.hits) : 0,
       cacheMisses: prevRef.current ? Math.max(0, misses - prevRef.current.misses) : 0,
       cacheUtil: val(parsed, 'deltaglider_cache_utilization_ratio') * 100,
@@ -220,7 +222,7 @@ export default function MetricsPage({ search, proxyVersion }: Props) {
   return (
     <div className="animate-fade-in" style={contentColumn(CONTENT_WIDE)}>
       <DashboardToolbar
-        meta={<>v{buildVersion} · {backendType === 'mixed' ? 'mixed backends' : `${backendType} backend`} · up {uptimeStr}</>}
+        meta={<>v{buildVersion} · {backendTypeWords(backendType)} · up {uptimeStr}</>}
         view={activeView}
         onView={(v) => {
           setActiveView(v);

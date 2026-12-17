@@ -14,8 +14,9 @@ import { failureText } from './errorText';
 import { stopAsk, stopVerb } from './jobRunsView';
 import type { useBucketJob } from './useBucketJob';
 import { fieldSentence } from './usersView';
+import { formatClock } from '../dateTime';
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString();
+const clock = (ms: number) => formatClock(ms);
 
 /** The job group of the bucket page: progress and Stop of the active job, else how the last one ended. */
 export function BucketJobGroup({ name, active, last, stale = false, onSessionExpired }: {

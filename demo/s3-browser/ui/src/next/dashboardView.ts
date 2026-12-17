@@ -6,6 +6,8 @@
 import type { BucketUsage } from '../adminApi';
 import { fmtDuration, fmtNum, fmtPct } from '../components/dashboard/chartDefaults';
 import { fmtLatencyBound, fmtRatioBound, histogramBars, histStats, nonZeroByLabel, val, type ParsedMetric } from '../components/dashboard/prometheus';
+import { backendTypeWords } from '../backendTypeWords';
+import { operationWords } from '../words';
 import { summarizeScopeSavings } from '../savings';
 import { cacheMissSeverity, serverErrorSeverity } from '../statusTone';
 import { cacheEntrySubtitle, formatBytes, noun } from '../utils';
@@ -52,7 +54,7 @@ export function dashboardFigures(m: Metrics, { now, version }: { now: number; ve
     const status = `${s.labels.status?.[0]}xx`;
     byStatus[status] = (byStatus[status] ?? 0) + s.value;
   }
-  const operations = Object.entries(byOp).filter(([, v]) => v > 0).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+  const operations = Object.entries(byOp).filter(([, v]) => v > 0).map(([name, value]) => ({ name: operationWords(name), value })).sort((a, b) => b.value - a.value);
   const total = operations.reduce((a, d) => a + d.value, 0);
   const serverErrors = byStatus['5xx'] ?? 0;
   const latency = histStats(m, 'deltaglider_http_request_duration_seconds');
@@ -63,7 +65,7 @@ export function dashboardFigures(m: Metrics, { now, version }: { now: number; ve
   const uptime = uptimeText(val(m, 'process_start_time_seconds'), now);
   const caption = [
     shownVersion && `Version ${shownVersion}`,
-    backend && (backend === 'mixed' ? 'mixed backends' : `${backend} backend`),
+    backend && backendTypeWords(backend),
     uptime && `up ${uptime}`,
   ].filter(Boolean).join(' · ');
 

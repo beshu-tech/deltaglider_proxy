@@ -291,7 +291,11 @@ export default function FormField({
               lineHeight: '16px',
               borderRadius: 4,
               background: BG_CARD,
-              flexShrink: 0,
+              minWidth: 0,
+              maxWidth: '100%',
+              height: 'auto',
+              whiteSpace: 'normal',
+              overflowWrap: 'anywhere',
             }}
           >
             {envBadge ?? ownerBadge}
@@ -340,7 +344,7 @@ export default function FormField({
             alignItems: 'center',
           }}
         >
-          {helpText && <span id={helpId}>{helpText}</span>}
+          {helpText && <span id={helpId} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{helpText}</span>}
           {!envOverride && defaultPlaceholder && (
             <span
               style={{

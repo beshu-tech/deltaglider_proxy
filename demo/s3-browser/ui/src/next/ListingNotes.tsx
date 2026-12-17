@@ -14,6 +14,7 @@ export function CompressedNote({ objects, location }: { objects: readonly Listed
   if (!note || compressedNoticeDismissed(location)) return null;
   return (
     <Banner
+      info
       action={
         <>
           <Link className="kit-btn kit-btn--flat" href={withNextFlag(note.href)}>
@@ -43,6 +44,7 @@ export function FilesOnlyTip({ userKey }: { userKey: string }) {
   if (closed) return null;
   return (
     <Banner
+      info
       action={
         <>
           <Link className="kit-btn kit-btn--flat" href={SETTINGS_HOME}>

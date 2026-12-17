@@ -20,6 +20,7 @@ let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config', json({ config_sync_bucket: 'dgp-sync' }));
+  http.on('GET', '/_/api/admin/users', json([{ id: 3, name: 'Dana-Rossi', access_key_id: 'AKDANA' }]));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -31,12 +32,18 @@ const lastDialog = async () => {
 test('lists the live sessions grouped by principal and labels the caller’s own', async () => {
   http.on('GET', LIST, json({ sessions: [session('s-mine', 'dana', true), session('s-ci', 'ci-uploader')] }));
   renderWithQuery(<SessionsPanel />);
-  expect(await screen.findByText('2 live sessions · 2 signed-in principals')).toBeInTheDocument();
+  expect(await screen.findByText('2 live sessions · 2 signed-in users')).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Sessions of dana' })).toHaveTextContent('This browser');
   // D55: a direct "Sign out" button, not a one-item menu.
   expect(screen.getByRole('button', { name: 'Sign out session s-ci' })).toHaveTextContent('Sign out');
   // The caller's own session has no sign-out button here (the server refuses it).
   expect(screen.queryByRole('button', { name: 'Sign out session s-mine' })).toBeNull();
+});
+
+test('a session of a known access key shows the user name', async () => {
+  http.on('GET', LIST, json({ sessions: [session('s-a', 'AKDANA')] }));
+  renderWithQuery(<SessionsPanel />);
+  expect(await screen.findByRole('region', { name: 'Sessions of Dana-Rossi' })).toBeInTheDocument();
 });
 
 // D55: 22 sign-ins of one principal are one group, not 22 rows.
@@ -63,7 +70,7 @@ test('sessions of one principal form one group with one sign-out for the others'
   await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
   await waitFor(() => expect(http.calls.filter((c) => c.method === 'DELETE')).toHaveLength(5));
   expect(http.calls.some((c) => c.method === 'DELETE' && c.path.endsWith('s-mine'))).toBe(false);
-  expect(await screen.findByText('1 live session · 1 signed-in principal')).toBeInTheDocument();
+  expect(await screen.findByText('1 live session · 1 signed-in user')).toBeInTheDocument();
 });
 
 // D71: sign-out is neutral, as in the account menu.
@@ -109,7 +116,7 @@ test('force-logout of one session deletes it and refetches the list', async () =
   await user.click(await screen.findByRole('button', { name: 'Sign out session s-ci' }));
   await user.click(within(await lastDialog()).getByRole('button', { name: 'Sign out' }));
   await waitFor(() => expect(http.callsTo('DELETE', '/_/api/admin/sessions/s-ci')).toHaveLength(1));
-  expect(await screen.findByText('1 live session · 1 signed-in principal')).toBeInTheDocument();
+  expect(await screen.findByText('1 live session · 1 signed-in user')).toBeInTheDocument();
   expect(http.callsTo('GET', LIST)).toHaveLength(2);
 });
 

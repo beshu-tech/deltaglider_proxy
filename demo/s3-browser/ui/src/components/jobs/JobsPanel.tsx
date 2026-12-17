@@ -279,7 +279,7 @@ export default function JobsPanel({ search }: Props) {
             <Tag color={jobStatusTone(r)}>{jobStatusLabel(r)}</Tag>
             {/* A bar only while the run moves: a finished run's bar was a
                 full green track for one object (UX harvest D66). */}
-            <OutcomeMeter {...rowMeterInput(r)} bar={isActiveJobStatus(r.status)} />
+            <OutcomeMeter {...rowMeterInput(r)} bar={isActiveJobStatus(r.status)} statusShown />
           </div>
           {r.progress.failed > 0 && (
             <Button
@@ -299,7 +299,7 @@ export default function JobsPanel({ search }: Props) {
             </Button>
           )}
           {r.last_error && (
-            <Text type="danger" style={{ display: 'block', fontSize: 11, marginTop: 2 }} ellipsis title={r.last_error}>
+            <Text type={r.status === 'failed' || r.progress.failed > 0 ? 'danger' : 'secondary'} style={{ display: 'block', fontSize: 11, marginTop: 2 }} ellipsis title={r.last_error}>
               {r.last_error}
             </Text>
           )}

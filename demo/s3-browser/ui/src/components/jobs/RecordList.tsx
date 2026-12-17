@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import './RecordList.css';
 import { activateOnKey } from '../../keyboard';
 
@@ -17,11 +17,48 @@ export interface RecordColumn<T> {
   narrowHalf?: boolean;
 }
 
-/** A responsive record list: ONE DOM, ONE stylesheet. On a wide container it
- *  reads as a table (cells align across rows via CSS subgrid); the SAME markup
- *  collapses to stacked cards on a narrow container via a container query — no
- *  JS breakpoint, no conditional rendering. Adapts to its own width wherever
- *  placed (a 640px drawer, a full page). */
+/** Below this width of its own box the list is always stacked cards. */
+const STACKED_BELOW = 560;
+
+/**
+ * True while the list must show stacked cards: its box is narrow, or its
+ * columns do not fit it (a 1024 px page minus the sidebar). The width at
+ * which the table overflowed is kept, so the list goes back to the table
+ * only when that much room exists again.
+ */
+function useStacked(listRef: React.RefObject<HTMLDivElement | null>, deps: unknown[]): boolean {
+  const [stacked, setStacked] = useState(false);
+  const needed = useRef(0);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const box = list?.parentElement;
+    if (!list || !box) return;
+    const decide = () => {
+      const width = box.clientWidth;
+      if (width <= STACKED_BELOW) return setStacked(true);
+      if (!list.hasAttribute('data-stacked')) {
+        if (list.scrollWidth > list.clientWidth + 1) {
+          needed.current = list.scrollWidth;
+          setStacked(true);
+        }
+      } else if (width >= needed.current) {
+        needed.current = 0;
+        setStacked(false);
+      }
+    };
+    decide();
+    const ro = new ResizeObserver(decide);
+    ro.observe(box);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stacked, ...deps]);
+  return stacked;
+}
+
+/** A responsive record list: ONE DOM, ONE stylesheet. On a wide box it reads
+ *  as a table (cells align across rows via CSS subgrid); the SAME markup
+ *  becomes stacked cards when the box is narrow or the columns do not fit it.
+ *  Adapts to its own width wherever placed (a 640px drawer, a full page). */
 export default function RecordList<T>({
   rows,
   columns,
@@ -49,6 +86,7 @@ export default function RecordList<T>({
     const el = listRef.current?.querySelector('[data-highlight]');
     el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }, [highlightKey, rows.length]);
+  const stacked = useStacked(listRef, [rows.length, columns.length]);
   if (rows.length === 0) {
     return <div className="dg-record-empty">{empty}</div>;
   }
@@ -57,6 +95,7 @@ export default function RecordList<T>({
     <div
       ref={listRef}
       className="dg-record-list"
+      data-stacked={stacked || undefined}
       role="table"
       style={
         {

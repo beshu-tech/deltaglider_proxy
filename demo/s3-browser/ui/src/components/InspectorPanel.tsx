@@ -26,6 +26,7 @@ import { bucketSettingsUrl } from '../urlState';
 import { objectStorageHeadline } from '../deltaSummary';
 import { tint } from '../themeVars';
 import { Z } from '../theme';
+import { formatDateTime } from '../dateTime';
 
 const SHARE_DURATIONS = [
   { label: '1 hour', seconds: 3600 },
@@ -687,7 +688,7 @@ export default function InspectorPanel({
               <InfoRow
                 label="Last modified"
                 value={object.lastModified
-                  ? `${relativeTime(object.lastModified)} · ${new Date(object.lastModified).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })}`
+                  ? `${relativeTime(object.lastModified)} · ${formatDateTime(object.lastModified)}`
                   : '—'}
                 title={object.lastModified ? new Date(object.lastModified).toISOString() : undefined}
               />
@@ -797,7 +798,7 @@ export default function InspectorPanel({
                   <div style={{ fontSize: 12, color: TEXT_MUTED, marginBottom: 12, fontFamily: "var(--font-ui)" }}>
                     Expires in {SHARE_DURATIONS.find(d => d.seconds === shareDuration)?.label ?? 'unknown'}
                     {modalState.expiresAt != null && (
-                      <>, on {new Date(modalState.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</>
+                      <>, on {formatDateTime(modalState.expiresAt)}</>
                     )}
                   </div>
                   {/* The whole link wraps at any character and the box

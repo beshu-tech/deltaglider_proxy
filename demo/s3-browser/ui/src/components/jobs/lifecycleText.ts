@@ -2,6 +2,7 @@
  * Pure text for the lifecycle preview, the run-now confirmation and the
  * rule editor. No React: unit-tested in `__tests__/lifecycleText.test.ts`.
  */
+import { formatClock } from '../../dateTime';
 
 /** What a preview candidate will do, in the words the operator decides on. */
 export function lifecycleActionLabel(c: {
@@ -169,10 +170,7 @@ export function firstRunText(tickInterval: string, nowMs: number): string | null
   const tickMs = parseTickMs(tickInterval);
   if (tickMs == null) return null;
   const at = new Date(nowMs + tickMs);
-  return `first scheduled run about ${tickInterval} after you apply (at about ${at.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  })})`;
+  return `first scheduled run about ${tickInterval} after you apply (at about ${formatClock(at)})`;
 }
 
 const UNIT_MS: Record<string, number> = {

@@ -51,7 +51,7 @@ test('a long name keeps its end as a part that is never cut, and the full name a
     mount();
     const cell = screen.getByTestId(`object-row-${LONG}`);
     expect(cell).toHaveAttribute('title', LONG);
-    expect(screen.getByText('-linux-amd64.tar.gz', { exact: false })).toHaveStyle({ flexShrink: '0' });
+    expect(screen.getByText('-linux-amd64.tar.gz', { exact: false, ignore: '[aria-hidden="false"], span:not([aria-hidden])' })).toHaveStyle({ flexShrink: '0' });
   } finally {
     delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
     delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;

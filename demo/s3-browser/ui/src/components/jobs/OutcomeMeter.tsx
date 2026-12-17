@@ -5,7 +5,9 @@ import './OutcomeMeter.css';
  *  No status dot: the status tag beside it already carries the colour. All the decision logic is the pure `deriveMeter` (in jobsView, with
  *  the other job-display helpers + its regression test); this component only
  *  maps that view to DOM (colours: the palette vars in OutcomeMeter.css). */
-export default function OutcomeMeter({ bar = true, ...props }: OutcomeMeterInput & {
+export default function OutcomeMeter({ bar = true, statusShown = false, ...props }: OutcomeMeterInput & {
+  /** A status tag beside the meter names the status: the meter does not say it again. */
+  statusShown?: boolean;
   /** The proportional track. Off: only the words (a settled
    *  run in a list, where a full bar for one object says nothing). */
   bar?: boolean;
@@ -34,7 +36,7 @@ export default function OutcomeMeter({ bar = true, ...props }: OutcomeMeterInput
           {indeterminate && <span className="dg-meter-indeterminate" />}
         </span>
       )}
-      <span className="dg-meter-label">{m.label}</span>
+      {!(statusShown && m.statusOnly) && <span className="dg-meter-label">{m.label}</span>}
     </div>
   );
 }

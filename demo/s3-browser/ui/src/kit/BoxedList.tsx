@@ -133,13 +133,13 @@ export function PropertyRow({ label, value, below, mono, action }: {
   action?: ReactNode;
 }) {
   return (
-    <div className="kit-row">
+    <div className={action !== undefined && value !== undefined ? 'kit-row kit-row--acted' : 'kit-row'}>
       <div className="kit-row__text">
         <span className="kit-row__label">{label}</span>
         {below !== undefined && <span className={mono ? 'kit-row__below kit-mono' : 'kit-row__below'}>{below}</span>}
       </div>
       {value !== undefined && <span className={mono ? 'kit-row__value kit-mono' : 'kit-row__value'}>{value}</span>}
-      {action}
+      {action !== undefined && <span className="kit-row__action">{action}</span>}
     </div>
   );
 }

@@ -54,7 +54,7 @@ const ROWS: RowSpec[] = [
   { id: 'delta_ceiling', label: 'Delta ceiling' },
   { id: 'delta_ceiling_encrypted', label: 'Delta ceiling (encrypted bucket)' },
   { id: 'delta_ceiling_multipart', label: 'Delta ceiling (multipart upload)' },
-  { id: 'reference_cache', label: 'Reference cache', envVar: 'DGP_REFERENCE_CACHE_MAX_BYTES', zero: 'off' },
+  { id: 'reference_cache', label: 'Kept reference files', envVar: 'DGP_REFERENCE_CACHE_MAX_BYTES', zero: 'off' },
 ];
 
 /** The rows of the "Space limits" card, in the order of their derivation.

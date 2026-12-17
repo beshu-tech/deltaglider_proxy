@@ -9,6 +9,7 @@ import {
   UNDO_DELAY_SECS, deletedNothing, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
   undoFailedTitle, undoOutcome, undoTitle, type UndoResult,
 } from './delayedDelete';
+import { formatClock } from '../dateTime';
 
 /** One object to delete, with the version the listing showed. */
 export interface DeleteTarget {
@@ -37,7 +38,7 @@ type Press = { id: string; at: number };
 type Hidden = { state: 'wait'; etag?: string; modified?: number } | { state: 'done' };
 
 const idOf = (bucket: string, key: string) => `${bucket}\u0000${key}`;
-const time = (ms: number) => new Date(ms).toLocaleTimeString();
+const time = (ms: number) => formatClock(ms);
 const pause = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 const modifiedMs = (iso?: string) => {
   const ms = iso ? Date.parse(iso) : NaN;

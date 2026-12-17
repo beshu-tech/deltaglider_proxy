@@ -30,6 +30,7 @@ import { failureText } from './errorText';
 import { withParams } from '../nextUi';
 import { leafCaption, settingsHref } from './settingsNav';
 import { fieldSentence } from './usersView';
+import { formatDateTime } from '../dateTime';
 
 const HREF = settingsHref({ page: 'compression' });
 const PATH = 'diagnostics/delta-efficiency';
@@ -201,7 +202,7 @@ function Results({ response, onSessionExpired }: { response: DeltaEfficiencyResp
           below={
             <span className="next-lines">
               <span>{headline.sub}</span>
-              {response.cached && <span className="next-quiet">{`Scan finished ${new Date(response.computed_at).toLocaleString()}. The result is kept for 1 hour. Press Re-Scan for fresh data`}</span>}
+              {response.cached && <span className="next-quiet">{`Scan finished ${formatDateTime(response.computed_at)}. The result is kept for 1 hour. Press Re-Scan for fresh data`}</span>}
             </span>
           }
         />

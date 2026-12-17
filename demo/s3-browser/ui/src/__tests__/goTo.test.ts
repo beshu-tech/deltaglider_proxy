@@ -150,7 +150,15 @@ describe('Search Bucket… in Go To', () => {
     const none = searchItem({ bucket: 'releases', prefix: '' }, 'zzz', searchHref);
     const sections = goToSections('zzz', goToItems(src()), [], [], none);
     expect(titles(sections)).toEqual(['Search']);
-    expect(goToCount(sections)).toBe('No results');
+    expect(goToCount(sections)).toBe('No places match. You can search the bucket');
     expect(goToCount(goToSections('pho', goToItems(src()), [], [], search))).toBe('1 result');
+  });
+});
+
+describe('the first screen of Go To', () => {
+  test('a bucket list cut at eight says how many there are', () => {
+    const many = { ...src(), buckets: Array.from({ length: 10 }, (_, i) => ({ name: `b${i}` })) };
+    expect(titles(goToSections('', goToItems(many), [])).filter((t) => t.startsWith('Buckets'))).toEqual(['Buckets (8 of 10)']);
+    expect(titles(goToSections('b', goToItems(many), [])).filter((t) => t.startsWith('Buckets'))).toEqual(['Buckets']);
   });
 });

@@ -41,6 +41,8 @@ describe('backendsView', () => {
     expect(backendSubtitle({ ...S3, encryption: { mode: 'aes256-gcm-proxy', has_key: true, shim_active: false } }, null, false)).toBe(
       'S3-compatible · encrypted with a proxy key',
     );
+    expect(backendSubtitle(S3, 1, false, 1)).toBe('S3-compatible · 1 bucket · not encrypted · 1 bucket has own encryption');
+    expect(backendSubtitle(S3, 3, false, 2)).toBe('S3-compatible · 3 buckets · not encrypted · 2 buckets have own encryption');
     expect(encryptionWords({ mode: 'aes256-gcm-proxy', has_key: false, shim_active: false })).toBe('Proxy key missing');
   });
 

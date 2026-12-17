@@ -13,6 +13,7 @@
 import type { ConflictPolicy, FixAction, JobRunEntry, RerunVerdict } from './adminApi';
 import { formatBytes, formatDuration } from './utils';
 import { ruleUid } from './ruleUid';
+import { formatDateTime } from './dateTime';
 
 export type JobKind = 'replication' | 'lifecycle' | 'reencrypt' | 'migrate' | string;
 export type JobAction = 'pause' | 'resume' | 'run-now' | 'preview' | 'cancel' | 'delete' | 'kill';
@@ -1102,6 +1103,8 @@ export interface MeterView {
   redPct: number;
   label: string;
   aria: string;
+  /** The label is only the status word, which a status tag beside the meter already shows. */
+  statusOnly?: boolean;
 }
 
 const n = (x: number) => x.toLocaleString();
@@ -1144,7 +1147,7 @@ export function deriveMeter(p: OutcomeMeterInput): MeterView {
     `; status ${jobStatusLabel({ status })}`;
 
   if (status === 'queued') {
-    return { state: 'waiting', greenPct: 0, redPct: 0, label: 'waiting to start', aria };
+    return { state: 'waiting', greenPct: 0, redPct: 0, label: 'waiting to start', aria, statusOnly: true };
   }
   if (status === 'cancelling') {
     const so = parts(false);
@@ -1154,6 +1157,7 @@ export function deriveMeter(p: OutcomeMeterInput): MeterView {
       redPct: 0,
       label: so.length > 0 ? `cancelling · ${so.join(' · ')}` : 'cancelling',
       aria,
+      statusOnly: so.length === 0,
     };
   }
   if (status === 'running') {
@@ -1178,10 +1182,11 @@ export function deriveMeter(p: OutcomeMeterInput): MeterView {
       redPct: 0,
       label: so.length > 0 ? `${word} · ${so.join(' · ')}` : word,
       aria,
+      statusOnly: so.length === 0,
     };
   }
   if (status === 'failed' && acted === 0) {
-    return { state: 'errors', greenPct: 0, redPct: 100, label: 'failed', aria };
+    return { state: 'errors', greenPct: 0, redPct: 100, label: 'failed', aria, statusOnly: true };
   }
   // A completed verify: total = compared, copied = match, skipped = could not read (verify.rs result_counters).
   if (kind === 'verify' && status === 'completed' && p.total != null) {
@@ -1458,7 +1463,7 @@ export function oneOffDefinition(row: JobRow, nowSec: number): Array<[string, st
 }
 
 function fmtTs(ts?: number | null): string {
-  return ts ? new Date(ts * 1000).toLocaleString() : '—';
+  return ts ? formatDateTime(ts * 1000) : '—';
 }
 
 /** What Kill Run does to a running rule run. Server: replication/worker/driver.rs (kill poll), lifecycle/worker.rs settle_stopped. */

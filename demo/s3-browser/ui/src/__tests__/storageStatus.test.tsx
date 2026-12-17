@@ -194,7 +194,7 @@ describe('the admin banner', () => {
     const onFix = vi.fn();
     renderWithQuery(<StorageBanner enabled onFix={onFix} />);
     expect(await screen.findByText(text)).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: /^Fix it →/ }));
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Open Storage/ }));
     expect(onFix).toHaveBeenCalled();
   });
 

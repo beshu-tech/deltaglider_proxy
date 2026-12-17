@@ -1,3 +1,4 @@
+import { formatDateTime } from '../dateTime';
 import { memo, useMemo, useState } from 'react';
 import type { LogEntry } from '../adminApi';
 import { useDebounced } from '../hooks/useDebounced';
@@ -76,7 +77,7 @@ export function LogsView({ onSessionExpired }: { onSessionExpired: () => void })
 /** The lines as text, newest first; a line opens to show its full message and fields. */
 function LogList({ lines, wrap }: { lines: LogEntry[]; wrap: boolean }) {
   return (
-    <ol className={wrap ? 'next-log next-log--wrap' : 'next-log'} aria-label="Log lines">
+    <ol data-scroll-x="" className={wrap ? 'next-log next-log--wrap' : 'next-log'} aria-label="Log lines">
       {lines.map((e) => (
         <LogLine key={e.seq} e={e} open={wrap} />
       ))}
@@ -88,13 +89,13 @@ function LogList({ lines, wrap }: { lines: LogEntry[]; wrap: boolean }) {
 const LogLine = memo(function LogLine({ e, open }: { e: LogEntry; open: boolean }) {
   const fields = Object.entries(e.fields ?? {});
   const when = new Date(e.ts);
-  const time = Number.isNaN(when.getTime()) ? e.ts : when.toLocaleTimeString(undefined, { hour12: false });
+  const time = Number.isNaN(when.getTime()) ? e.ts : formatDateTime(when);
   const summary = (
     <>
       <span className="next-log__level">
         <StatusText tone={levelTone(e.level)}>{e.level}</StatusText>
       </span>
-      <span className="next-quiet kit-mono next-log__time" title={Number.isNaN(when.getTime()) ? e.ts : when.toLocaleString()}>{time}</span>
+      <span className="next-quiet kit-mono next-log__time" title={Number.isNaN(when.getTime()) ? e.ts : formatDateTime(when)}>{time}</span>
       <span className="next-quiet kit-mono next-log__module">{moduleOf(e.target)}</span>
       {/* <bdi>: a direction mark in the message or a field cannot reorder the rest of the line. */}
       <span className="kit-mono next-log__message">

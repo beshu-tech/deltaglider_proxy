@@ -1,3 +1,4 @@
+import { formatDateTime } from '../dateTime';
 /**
  * Share links (presigned GET URLs): the lifetimes the row menu and the
  * details pane offer, the custom-lifetime rule and the words of the expiry.
@@ -45,6 +46,6 @@ export function shareSeconds(lifetime: ShareLifetime, amount: string, unit: Shar
 }
 
 /** The exact time a link made at `now` stops working, in the user's locale, to the second. Pure. */
-export function shareExpiry(now: Date, seconds: number, locale?: string): string {
-  return new Date(now.getTime() + seconds * 1000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'medium' });
+export function shareExpiry(now: Date, seconds: number): string {
+  return formatDateTime(now.getTime() + seconds * 1000);
 }

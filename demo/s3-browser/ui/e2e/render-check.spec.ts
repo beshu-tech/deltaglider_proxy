@@ -1068,7 +1068,7 @@ test.describe('Objects states', () => {
 
         // An empty bucket, and a bucket that does not exist.
         await page.goto(`/_/browse/${EMPTY}/?ui=next`);
-        await expect(main.getByText('Empty Folder')).toBeVisible({ timeout: 30_000 });
+        await expect(main.getByText('Empty Bucket')).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `objects-empty-${tag}`);
         await page.goto(`/_/browse/${BUCKET}-missing/?ui=next`);
         await expect(main.getByText(`No Bucket Named “${BUCKET}-missing”`)).toBeVisible({ timeout: 30_000 });
@@ -4235,7 +4235,7 @@ test.describe('Go To', () => {
         await field.fill('zzzz-nothing');
         // The field never names an active row that left the list, not even during react-aria's 500 ms delay.
         expect(await field.evaluate((el) => { const id = el.getAttribute('aria-activedescendant'); return id === null || document.getElementById(id) !== null ? null : id; }), `${tag}: aria-activedescendant names a removed row`).toBeNull();
-        await expect(dialog.getByRole('status')).toHaveText('No results');
+        await expect(dialog.getByRole('status')).toHaveText(/^No (results|places match\. You can search the bucket)$/);
         await check(page, testInfo, `goto-none-${tag}`);
         // A path completes its child folders; Enter opens the active one.
         await field.fill(`${BUCKET}/`);
@@ -4357,7 +4357,10 @@ test.describe('Search Bucket', () => {
         await page.keyboard.type('LINUX');
         await page.keyboard.press('Enter');
         const results = page.getByRole('table', { name: `Keys in ${BUCKET}/app/, including subfolders that hold “LINUX”` });
-        await expect(results.getByRole('link')).toHaveText(['app/v1.0.0/app-linux-x86_64.tar.gz', 'app/v1.0.1/app-linux-x86_64.tar.gz'], { timeout: 30_000 });
+        // A cut name keeps a hidden whole copy: a link is named by its full path, once.
+        await expect(results.getByRole('link')).toHaveCount(2, { timeout: 30_000 });
+        await expect(results.getByRole('link').nth(0)).toHaveAccessibleName('app/v1.0.0/app-linux-x86_64.tar.gz');
+        await expect(results.getByRole('link').nth(1)).toHaveAccessibleName('app/v1.0.1/app-linux-x86_64.tar.gz');
         await expect(page.getByRole('status').filter({ hasText: 'Search complete' })).toHaveText('Search complete: 2 matches in 2 keys');
         await expect(page).toHaveURL(/view=search&find=LINUX$/);
         await expect(field).toBeFocused();

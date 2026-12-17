@@ -35,6 +35,7 @@ import { useApplyHandler } from '../useDirtySection';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import { confirmDialog } from '../confirmDialog';
 import { tint } from '../themeVars';
+import { formatDate } from '../dateTime';
 
 const { Text } = Typography;
 
@@ -530,7 +531,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                   <div style={{ fontSize: 13, fontWeight: 500, color: colors.TEXT_PRIMARY }}>{id.email || id.external_sub}</div>
                   <div style={{ fontSize: 11, color: colors.TEXT_MUTED }}>
                     via {provider?.display_name || provider?.name || 'unknown'}
-                    {id.last_login && ` · Last login: ${new Date(id.last_login + 'Z').toLocaleDateString()}`}
+                    {id.last_login && ` · Last login: ${formatDate(id.last_login + 'Z')}`}
                   </div>
                 </div>
               </div>

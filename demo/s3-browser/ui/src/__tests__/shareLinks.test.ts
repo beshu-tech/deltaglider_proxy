@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { customShareSeconds, MAX_SHARE_SECONDS, SHARE_LIFETIMES, shareExpiry, shareSeconds } from '../next/shareLinks';
+import { formatDateTime } from '../dateTime';
 
 test('the lifetimes are 1 hour, 24 hours, 7 days and Custom; 7 days is the server cap', () => {
   expect(SHARE_LIFETIMES.map((l) => l.label)).toEqual(['1 hour', '24 hours', '7 days', 'Custom']);
@@ -24,5 +25,5 @@ test.each([
 
 test('the expiry is the exact time, to the second', () => {
   const now = new Date('2026-12-13T10:00:00Z');
-  expect(shareExpiry(now, 90, 'en-GB')).toBe(new Date('2026-12-13T10:01:30Z').toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'medium' }));
+  expect(shareExpiry(now, 90)).toBe(formatDateTime(Date.parse('2026-12-13T10:01:30Z')));
 });

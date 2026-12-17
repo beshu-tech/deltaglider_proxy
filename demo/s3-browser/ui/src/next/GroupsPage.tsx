@@ -37,13 +37,15 @@ import {
   type GroupColumn,
 } from './groupsView';
 import { FilterField } from './ListParts';
-import { IamReadOnlyBanner } from './IamReadOnlyBanner';
+import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
 import type { ListTarget } from './settingWrite';
 import { leafCaption, settingsHref } from './settingsNav';
 import { PermissionRuleDialog } from './UserDialogs';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { fieldSentence, ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
 import { WriteBanner } from './WriteBanner';
+import { formatDateTime } from '../dateTime';
+import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
   navigate: (url: string, opts?: { replace?: boolean }) => void;
@@ -138,7 +140,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
       render: (g) => {
         const name = (
           <Link href={groupHref(g.name)} className="next-name">
-            <span className="kit-mono kit-truncate" data-truncate="" title={g.name}>{g.name}</span>
+            <TruncatedName className="kit-mono" text={g.name} />
           </Link>
         );
         // On a phone the rules go under the name: as columns they left the name no room.
@@ -222,6 +224,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
           <h1 className="next-title" tabIndex={-1}>Groups</h1>
         </div>
         <p className="next-caption">{leafCaption('access/groups')}</p>
+        <IamSourceNote iamMode={iamMode} loadError={loadError} resource="groups" />
       </header>
       <div className="next-stack">{content}</div>
       {creating && !readOnly && groups.data && (
@@ -444,7 +447,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         <div className="next-viewhead">
           <h1 className="next-title kit-mono" tabIndex={-1}>{group.name}</h1>
         </div>
-        {created && <p className="next-caption"><span title={new Date(created).toLocaleString()}>{`Created ${relativeTime(created)}`}</span></p>}
+        {created && <p className="next-caption"><span title={formatDateTime(created)}>{`Created ${relativeTime(created)}`}</span></p>}
       </header>
 
       <BoxedGroup level={2} title="Group">

@@ -32,6 +32,7 @@ import { useLogTail } from '../next/useLogTail';
 import { isSessionExpired } from '../errorHandling';
 import { CARD_RADIUS, contentColumn, CONTENT_WIDE, SPACE } from './shared-styles';
 import { activateOnKey } from '../keyboard';
+import { formatDateTime } from '../dateTime';
 
 const { Text } = Typography;
 const NO_OP = () => {};
@@ -177,6 +178,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
 
       <div
         ref={parentRef}
+        data-scroll-x
         style={{
           flex: 1,
           overflow: 'auto',
@@ -239,7 +241,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
                   {e.level}
                 </Tag>
                 <span
-                  title={new Date(e.ts).toLocaleString()}
+                  title={formatDateTime(e.ts)}
                   // Width in `ch` (monospace): the longest relativeTime output,
                   // "23h 59m ago", is 11 characters.
                   style={{ color: c.TEXT_MUTED, width: '11ch', flexShrink: 0, whiteSpace: 'nowrap' }}

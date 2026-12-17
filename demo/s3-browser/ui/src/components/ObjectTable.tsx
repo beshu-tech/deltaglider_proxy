@@ -18,14 +18,15 @@ import StorageTypeTag from './StorageTypeTag';
 import { SPACE } from './shared-styles';
 import TruncatedName from './TruncatedName';
 import { buildRows, sortRows, type BrowserRow, type SortColumn, type SortState } from '../browserNav';
+import { storageChip } from '../deltaSummary';
 import { useIsNarrow } from '../useIsNarrow';
 import type { RowKey } from '../rowKey';
+import { formatClock, formatDateTime } from '../dateTime';
 
-/** Below this width the Size column folds into a line under the name: the
- *  name column alone did not fit next to it on a phone. */
-const SIZE_SUBLINE_BELOW = 720;
-/** The minimum table width (fixed columns ~370 + a Name minimum) on wider screens. */
+/** The minimum table width (fixed columns ~370 + a Name minimum). */
 const TABLE_MIN_WIDTH = 700;
+/** Below this viewport width, before the table is measured, the columns fold into the name cell. */
+const SIZE_SUBLINE_BELOW = 720;
 
 const { Text } = Typography;
 
@@ -280,7 +281,7 @@ export default function ObjectTable({
     PAGE_SIZE_OPTIONS,
   );
   const [currentPage, setCurrentPage] = useState(1);
-  const sizeSubline = useIsNarrow(SIZE_SUBLINE_BELOW);
+  const narrowViewport = useIsNarrow(SIZE_SUBLINE_BELOW);
   // Controlled sort: AntD only draws the header state (`sorter: true` never
   // sorts); `sortedRows` below is the one displayed order.
   const [sortState, setSortState] = useState<SortState | null>(null);
@@ -371,6 +372,8 @@ export default function ObjectTable({
   // Narrow screens: the table is exactly as wide as its container, so no
   // horizontal scrollbar strip shows under the rows.
   const [containerWidth, setContainerWidth] = useState(0);
+  // The table's own width decides, not the viewport: the sidebar takes 312 px of a 768 px screen.
+  const sizeSubline = containerWidth > 0 ? containerWidth < TABLE_MIN_WIDTH : narrowViewport;
   // The pager row renders only when there is more than one page.
   const multiPage = folders.length + objects.length > pageSize;
   useEffect(() => {
@@ -534,6 +537,7 @@ export default function ObjectTable({
                 <span data-testid="object-size-subline" style={{ fontSize: 11, color: TEXT_MUTED, fontFamily: 'var(--font-ui)', lineHeight: 1.3 }}>
                   {formatBytes(record.size)}
                   {record.lastModified ? ` · ${relativeTime(new Date(record.lastModified))}` : ''}
+                  {headCache[record.key]?.storageType ? ` · ${storageChip(headCache[record.key].storageType, Boolean(headCache[record.key].isBaseline)).label}` : ''}
                 </span>
               )}
             </span>
@@ -567,12 +571,11 @@ export default function ObjectTable({
         return <span style={{ ...MONO_CELL_STYLE, color: TEXT_SECONDARY, fontVariantNumeric: 'tabular-nums' }}>{formatBytes(record.size)}</span>;
       },
     }]),
-    {
+    ...(sizeSubline ? [] : [{
       title: () => <span style={{ ...COL_HEADER_STYLE, color: TEXT_MUTED }}>Modified</span>,
       key: 'modified',
       // "12 min ago" fits; the freed width goes to the name.
       width: 130,
-      responsive: ['lg'] as const,
       sorter: true,
       sortOrder: sortOrderFor('modified'),
       render: (_: unknown, record: RowData) => {
@@ -580,18 +583,17 @@ export default function ObjectTable({
         if (!record.lastModified) return <span style={{ fontSize: 12, color: TEXT_MUTED }}>--</span>;
         const date = new Date(record.lastModified);
         return (
-          <span title={date.toLocaleString()} style={{ fontSize: 12, color: TEXT_SECONDARY, cursor: 'default' }}>
+          <span title={formatDateTime(date)} style={{ fontSize: 12, color: TEXT_SECONDARY, cursor: 'default' }}>
             {relativeTime(date)}
           </span>
         );
       },
-    },
-    {
+    }]),
+    ...(sizeSubline ? [] : [{
       title: () => <span style={{ ...COL_HEADER_STYLE, color: TEXT_MUTED }}>Compression</span>,
       key: 'compression',
       width: 130,
       align: 'center' as const,
-      responsive: ['sm'] as const,
       render: (_: unknown, record: RowData) => {
         if (record._isFolder) return null;
         // From the listing; a row without facts shows the neutral tag. The
@@ -603,7 +605,7 @@ export default function ObjectTable({
           <StorageTypeTag storageType={facts?.storageType} isBaseline={Boolean(facts?.isBaseline)} />
         );
       },
-    },
+    }]),
   ];
 
   return (
@@ -721,7 +723,7 @@ export default function ObjectTable({
             {describeVisibleRange(totalItems, currentPage, pageSize, folderCount)}
             {restListedAt !== null && (
               <span title="The automatic refresh updates the first 1,000 entries only. Refresh updates all of them.">
-                {` · entries after the first 1,000 as of ${new Date(restListedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+                {` · entries after the first 1,000 as of ${formatClock(restListedAt)}`}
               </span>
             )}
           </Text>

@@ -4,6 +4,7 @@ import { formatBytes } from '../../utils';
 import { approxTimeUntil } from '../../jobsView';
 import { ErrorState, LoadingState } from '../StatePlaceholders';
 import { lifecycleActionCounts, lifecycleActionLabel, lifecycleSkipText, previewAgeText } from './lifecycleText';
+import { formatDateTime, formatClock, formatDate } from '../../dateTime';
 
 const { Text } = Typography;
 
@@ -24,7 +25,7 @@ interface Props {
 function dueText(nextDueAt: string): string {
   const at = Date.parse(nextDueAt);
   const until = approxTimeUntil(at, Date.now());
-  return `on ${new Date(at).toLocaleString()} (${until === 'now' ? 'now' : `in ${until}`})`;
+  return `on ${formatDateTime(at)} (${until === 'now' ? 'now' : `in ${until}`})`;
 }
 
 /**
@@ -40,7 +41,7 @@ export default function LifecyclePreviewList({ preview, loading, error, onRetry,
   const scannedAt = preview.computed_at ? Date.parse(preview.computed_at) : receivedAt;
   const secondary = { display: 'block', marginBottom: 8, fontSize: 12 } as const;
   const scanned = scannedAt
-    ? ` at ${new Date(scannedAt).toLocaleTimeString()}${nowMs ? ` (${previewAgeText(scannedAt, nowMs)})` : ''}`
+    ? ` at ${formatClock(scannedAt)}${nowMs ? ` (${previewAgeText(scannedAt, nowMs)})` : ''}`
     : '';
   const skip = lifecycleSkipText(preview);
   if (preview.objects_affected === 0) {
@@ -111,7 +112,7 @@ export default function LifecyclePreviewList({ preview, loading, error, onRetry,
             key: 'created',
             title: 'Created',
             render: (_, c) => (
-              <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{new Date(c.created_at).toLocaleDateString()}</span>
+              <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{formatDate(c.created_at)}</span>
             ),
           },
           {

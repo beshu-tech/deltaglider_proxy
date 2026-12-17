@@ -28,14 +28,18 @@ export interface SortState {
 
 /** The unsorted rowKeys ObjectTable renders: folders first, then objects. */
 export function rowKeysFor(folders: string[], objects: S3Object[]): RowKey[] {
-  return [...folders.map(folderRowKey), ...objects.map((o) => objectRowKey(o.key))];
+  return [...naturalFolders(folders).map(folderRowKey), ...naturalObjects(objects).map((o) => objectRowKey(o.key))];
 }
 
-/** Unsorted rows: folders first, then objects (same order as `rowKeysFor`). */
+/** The default order of a listing: natural by name (1.62.0 before 1.610.0), not S3 byte order. */
+const naturalFolders = (folders: string[]) => folders.slice().sort(numericCompare);
+const naturalObjects = (objects: S3Object[]) => objects.slice().sort((a, b) => numericCompare(a.key, b.key));
+
+/** Rows before any column sort: folders first, then objects, each in natural name order (same as `rowKeysFor`). */
 export function buildRows(folders: string[], objects: S3Object[], prefix: string): BrowserRow[] {
   return [
-    ...folders.map((f) => ({ _isFolder: true as const, rowKey: folderRowKey(f), prefix: f, name: displayName(f, prefix) })),
-    ...objects.map((o) => ({ ...o, _isFolder: false as const, rowKey: objectRowKey(o.key), name: displayName(o.key, prefix) })),
+    ...naturalFolders(folders).map((f) => ({ _isFolder: true as const, rowKey: folderRowKey(f), prefix: f, name: displayName(f, prefix) })),
+    ...naturalObjects(objects).map((o) => ({ ...o, _isFolder: false as const, rowKey: objectRowKey(o.key), name: displayName(o.key, prefix) })),
   ];
 }
 

@@ -27,9 +27,15 @@ const METHOD: Readonly<Record<string, string>> = {
   open: 'Open access',
 };
 
+/** Access key id → user name, from the users list: a session names the key, an admin reads the user. */
+export type UserNames = ReadonlyMap<string, string>;
+
+export const userNamesOf = (users: ReadonlyArray<{ name: string; access_key_id: string }> | undefined): UserNames =>
+  new Map((users ?? []).map((u) => [u.access_key_id, u.name]));
+
 /** Who a session belongs to: a stable key and the name the admin reads. */
-export function sessionPrincipal(s: SessionSummary): { key: string; label: string } {
-  if (s.identity) return { key: `id:${s.identity}`, label: s.identity };
+export function sessionPrincipal(s: SessionSummary, names?: UserNames): { key: string; label: string } {
+  if (s.identity) return { key: `id:${s.identity}`, label: names?.get(s.identity) ?? s.identity };
   if (s.auth === 'bootstrap') return { key: 'bootstrap', label: 'Bootstrap admin' };
   if (s.auth === 'open') return { key: 'open', label: 'Anonymous (open access)' };
   return { key: `auth:${s.auth}`, label: s.auth };
@@ -40,10 +46,10 @@ export function sessionMethod(auth: string): string {
   return METHOD[auth] ?? auth;
 }
 
-export function groupSessions(rows: readonly SessionSummary[]): SessionGroup[] {
+export function groupSessions(rows: readonly SessionSummary[], names?: UserNames): SessionGroup[] {
   const groups = new Map<string, SessionGroup>();
   for (const s of rows) {
-    const { key, label } = sessionPrincipal(s);
+    const { key, label } = sessionPrincipal(s, names);
     let g = groups.get(key);
     if (!g) {
       g = { key, label, method: sessionMethod(s.auth), sessions: [], others: [], hasCurrent: false };

@@ -183,9 +183,9 @@ describe('copy / move destination', () => {
     bar(op === 'Copy' ? { onCopy: handler } : { onMove: handler });
     await user.click(screen.getByRole('button', { name: `${op} 2 selected objects` }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getAllByText(`${op} 2 objects`).length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText(`${op} 2 items`).length).toBeGreaterThan(0);
     const path = within(dialog).getByPlaceholderText('/ (bucket root)');
-    const ok = within(dialog).getByRole('button', { name: `${op} 2 objects` });
+    const ok = within(dialog).getByRole('button', { name: `${op} 2 items` });
     return { user, dialog, path, ok };
   }
 
@@ -260,7 +260,7 @@ describe('copy / move destination', () => {
     const path = within(dialog).getByPlaceholderText('/ (bucket root)');
     await user.clear(path);
     await user.type(path, 'elsewhere');
-    await user.click(within(dialog).getByRole('button', { name: 'Copy 2 objects' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Copy 2 items' }));
     await waitFor(() => expect(onSessionExpired).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(/unauthorized/)).toBeNull();
   });

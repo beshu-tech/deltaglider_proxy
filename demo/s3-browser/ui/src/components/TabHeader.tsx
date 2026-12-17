@@ -58,8 +58,9 @@ export default function TabHeader({ icon, title, description, actionsRef }: Prop
       </div>
       <div
         style={{
+          // A basis, not 0: on a phone the actions wrap under the title instead of squeezing it to one word a line.
+          flex: '1 1 200px',
           minWidth: 0,
-          flex: 1,
         }}
       >
         <div
@@ -89,7 +90,7 @@ export default function TabHeader({ icon, title, description, actionsRef }: Prop
         </div>
       </div>
       {/* The page's ONE primary action (see PageActions). */}
-      {actionsRef && <div ref={actionsRef} data-testid="page-actions" style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }} />}
+      {actionsRef && <div ref={actionsRef} data-testid="page-actions" className="dg-page-actions" />}
     </div>
   );
 }

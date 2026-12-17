@@ -40,7 +40,7 @@ test.each(pages)('%s: in GUI mode a note says the data lives in the database and
   shell(page());
   const note = await screen.findByTestId('iam-source-note');
   expect(note).toHaveTextContent(text);
-  expect(note).toHaveTextContent('access.iam_mode: gui');
+  expect(note).not.toHaveTextContent('iam_mode');
   expect(screen.getByRole('link', { name: 'System page' })).toHaveAttribute('href', '/_/admin/system?ui=next');
 });
 

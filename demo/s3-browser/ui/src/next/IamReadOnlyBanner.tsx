@@ -9,23 +9,26 @@ const SYSTEM = settingsHref({ page: 'system' });
 /** Read-only strip while the YAML owns the data or the IAM mode did not load; a quiet note on where the data lives otherwise. */
 export function IamReadOnlyBanner({
   subject,
-  resource = subject,
   iamMode,
   loadError,
 }: {
   subject: string;
-  /** The words of the shared note, as the classic banner writes them. */
-  resource?: string;
   iamMode: 'gui' | 'declarative' | undefined;
   loadError: string;
 }) {
   if (iamMode === 'declarative') return <Banner>{`Read-only: the YAML configuration owns ${subject}`}</Banner>;
   if (loadError) return <Banner>{`Read-only: the IAM mode did not load. ${fieldSentence(loadError)}`}</Banner>;
+  return null;
+}
+
+/** A quiet note under the page title on where the data lives (GUI mode only). */
+export function IamSourceNote({ iamMode, loadError, resource }: { iamMode: 'gui' | 'declarative' | undefined; loadError: string; resource: string }) {
+  if (loadError) return null;
   const note = iamSourceNote(iamMode, undefined, resource);
   if (note?.kind !== 'gui') return null;
   return (
     <p className="next-caption next-iamsource" data-testid="iam-source-note">
-      {note.text} <Link href={SYSTEM}>{note.linkLabel}</Link>. <code>{note.chip}</code>
+      {note.text} <Link href={SYSTEM} className="next-iamsource__link">{note.linkLabel}</Link>.
     </p>
   );
 }

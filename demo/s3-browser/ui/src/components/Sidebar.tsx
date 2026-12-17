@@ -58,6 +58,7 @@ import CreateBucketModal from './CreateBucketModal';
 import { useNavigation } from '../NavigationContext';
 import { bucketSettingsUrl, parseViewLocation } from '../urlState';
 import { SPACE } from './shared-styles';
+import { formatDateTime } from '../dateTime';
 
 const { Sider } = Layout;
 const { Text } = Typography;
@@ -67,8 +68,7 @@ function formatBuildTime(iso: string): string {
   try {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-      + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    return formatDateTime(d);
   } catch {
     return iso;
   }

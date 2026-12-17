@@ -96,7 +96,7 @@ test('one apply shows one toast, and the drawer closes', async () => {
   await user.click(await screen.findByRole('button', { name: 'Apply and persist changes' }));
   expect(await screen.findByText('Applied + persisted to dg.yaml')).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  // The scheduler is off: the page banner says so, not a second toast.
+  // A new rule is off, so the scheduler note stays away and no second toast shows.
   expect(screen.queryByText(/do not run until/)).toBeNull();
-  expect(screen.getByTestId('rules-scheduler-off')).toBeInTheDocument();
+  expect(screen.queryByTestId('rules-scheduler-off')).toBeNull();
 });

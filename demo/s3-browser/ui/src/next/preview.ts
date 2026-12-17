@@ -9,9 +9,17 @@ const MAX_IMAGE_PREVIEW = 10 * 1024 * 1024;
 /** A preview link lives as long as a download link. */
 export const PREVIEW_LINK_SECONDS = 300;
 
-export type PreviewPlan = { kind: 'none' } | { kind: 'too-large'; text: string } | { kind: 'text'; json: boolean } | { kind: 'image' };
+/** `none` has a reason for the kinds a user expects to preview; other types show nothing. */
+export type PreviewPlan = { kind: 'none'; text?: string } | { kind: 'too-large'; text: string } | { kind: 'text'; json: boolean } | { kind: 'image' };
 
-/** How the pane previews `key` of `size` bytes. HTML, video and audio have none here. */
+const NO_PREVIEW = {
+  html: 'This interface does not show HTML pages. Download the file to open it in a browser',
+  video: 'This interface does not play video. Download the file to play it',
+  audio: 'This interface does not play audio. Download the file to play it',
+  pdf: 'This interface does not show PDF files. Download the file to open it in a PDF viewer',
+} as const;
+
+/** How the pane previews `key` of `size` bytes. HTML, PDF, video and audio have none here, and say why. */
 export function previewPlan(key: string, size: number): PreviewPlan {
   const mode = getPreviewMode(key);
   if (mode === 'text') {
@@ -22,7 +30,8 @@ export function previewPlan(key: string, size: number): PreviewPlan {
     if (size > MAX_IMAGE_PREVIEW) return { kind: 'too-large', text: 'Previews show images up to 10 MiB. Download the file to see it' };
     return { kind: 'image' };
   }
-  return { kind: 'none' };
+  if (mode === 'html' || mode === 'video' || mode === 'audio') return { kind: 'none', text: NO_PREVIEW[mode] };
+  return /\.pdf$/i.test(key) ? { kind: 'none', text: NO_PREVIEW.pdf } : { kind: 'none' };
 }
 
 /** JSON indented by two spaces; any other text as it is. */

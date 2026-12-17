@@ -50,3 +50,16 @@ export function splitRowKeys(rowKeys: Iterable<RowKey>): { prefixes: string[]; k
   }
   return { prefixes: [...prefixes], keys };
 }
+
+/** What a selection holds, in words: "1 folder", "3 objects" or "4 items" (both kinds). */
+export function selectionNoun(keys: Iterable<RowKey>): string {
+  let folders = 0;
+  let objects = 0;
+  for (const k of keys) {
+    if (parseRowKey(k).kind === 'folder') folders += 1;
+    else objects += 1;
+  }
+  const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+  if (folders === 0) return count(objects, 'object');
+  return objects === 0 ? count(folders, 'folder') : count(folders + objects, 'item');
+}

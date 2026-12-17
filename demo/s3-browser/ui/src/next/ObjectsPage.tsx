@@ -65,11 +65,13 @@ import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
 import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
-import { bucketSavingsText, bulkDeleteDialog, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
+import { ROWS_PER_PAGE, bucketSavingsText, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 import { pageHeading } from '../pageTitle';
+import { formatDateTime } from '../dateTime';
+import TruncatedName from '../components/TruncatedName';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -399,6 +401,11 @@ export default function ObjectsPage({
     enabled: !selectionMode && !dialogOpen && !drawerOpen && !find.open,
   });
   const { setRowOrder, cursorKey } = nav;
+  // A long folder draws a page of rows at a time; selection and keyboard still walk every row.
+  const [pages, setPages] = useState(1);
+  useEffect(() => setPages(1), [bucket, prefix, q, sort.column, sort.order]);
+  const drawn = drawnRows(rows.length, pages, cursorKey ? rows.findIndex((r) => r.rowKey === cursorKey) : -1);
+  const paging = pagingNote(drawn, rows.length);
   useEffect(() => setRowOrder(rows.map((r) => r.rowKey)), [rows, setRowOrder]);
   useEffect(() => {
     if (!cursorKey) return;
@@ -539,7 +546,7 @@ export default function ObjectsPage({
         selectionMode ? (
           <span className="next-name">
             <Icon name={r._isFolder ? 'folder' : 'file'} />
-            <span className="kit-truncate" data-truncate="" title={nameOf(r)}>{nameOf(r)}</span>
+            <TruncatedName text={nameOf(r)} />
           </span>
         ) : (
           <Link
@@ -549,7 +556,7 @@ export default function ObjectsPage({
             aria-current={!r._isFolder && r.key === openKey ? 'true' : undefined}
           >
             <Icon name={r._isFolder ? 'folder' : 'file'} />
-            <span className="kit-truncate" data-truncate="" title={nameOf(r)}>{nameOf(r)}</span>
+            <TruncatedName text={nameOf(r)} />
           </Link>
         ),
     },
@@ -568,7 +575,7 @@ export default function ObjectsPage({
             label: 'Modified',
             sortable: true,
             render: (r: BrowserRow) =>
-              r._isFolder || !r.lastModified ? NO_VALUE : <span title={new Date(r.lastModified).toLocaleString()}>{relativeTime(r.lastModified)}</span>,
+              r._isFolder || !r.lastModified ? NO_VALUE : <span title={formatDateTime(r.lastModified)}>{relativeTime(r.lastModified)}</span>,
           },
           {
             id: 'stored' as const,
@@ -607,7 +614,7 @@ export default function ObjectsPage({
       ? { title: 'Only System Files', description: onlyHiddenHint('folder') }
       : prefix && !s3.objects.some((o) => o.key === prefix)
         ? { title: 'Nothing Is Stored Here', description: nothingStoredHint(bucket, prefix, uploadHere) }
-        : { title: 'Empty Folder', description: uploadHere ? 'Upload files to add them here' : undefined };
+        : { title: prefix ? 'Empty Folder' : 'Empty Bucket', description: uploadHere ? 'Upload files to add them here' : undefined };
 
   // ── Content of the main view ──
   let content;
@@ -705,7 +712,7 @@ export default function ObjectsPage({
         <DataTable
           label={prefix ? `Objects in ${prefix}` : `Objects in ${bucket}`}
           columns={columns}
-          rows={rows}
+          rows={drawn < rows.length ? rows.slice(0, drawn) : rows}
           rowKey={(r) => r.rowKey}
           sort={sort}
           onSort={onSort}
@@ -721,6 +728,12 @@ export default function ObjectsPage({
               : undefined,
           }) as React.HTMLAttributes<HTMLTableRowElement>}
         />
+        {paging && (
+          <div className="next-paging">
+            <p className="next-caption">{paging}</p>
+            <Button variant="normal" onPress={() => setPages((n) => n + 1)}>{`Show ${Math.min(ROWS_PER_PAGE, rows.length - drawn)} More`}</Button>
+          </div>
+        )}
         {note && <p className="next-caption">{note.text}</p>}
       </div>
     );
@@ -831,7 +844,7 @@ export default function ObjectsPage({
                 {uploadHere && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={pickFiles} />}
               </>
             }
-            center={titleIsBucket ? <span className="kit-topbar__title kit-truncate" data-truncate="" title={bucket || 'Objects'}>{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
+            center={titleIsBucket ? <TruncatedName className="kit-topbar__title" text={bucket || 'Objects'} /> : <ViewSwitcher views={views} current="objects" />}
             end={
               <>
                 {folderActions && (
@@ -855,7 +868,7 @@ export default function ObjectsPage({
               banner.action === 'backends' ? (
                 <Link className="kit-btn kit-btn--flat" href={BACKENDS}>Open Backends</Link>
               ) : banner.action === 'storage' ? (
-                <Link className="kit-btn kit-btn--flat" href={STORAGE_SETTINGS}>Open Storage Settings</Link>
+                <Link className="kit-btn kit-btn--flat" href={STORAGE_SETTINGS}>Open Storage</Link>
               ) : undefined
             }
           >

@@ -204,3 +204,16 @@ export function filterNote({ q, truncated, shown }: { q: string; truncated: bool
   if (!q && truncated) return { kind: 'cut', text: `The listing shows ${first}` };
   return null;
 }
+
+/** Rows drawn at once: a folder of thousands of entries stays quick to draw, scroll and read. */
+export const ROWS_PER_PAGE = 200;
+
+/** How many rows to draw: the pages asked for, and always the row of the keyboard cursor. */
+export function drawnRows(total: number, pages: number, cursorIndex: number): number {
+  return Math.min(total, Math.max(pages * ROWS_PER_PAGE, cursorIndex + 1));
+}
+
+/** The line under a table that draws only part of its rows; null when it draws all. */
+export function pagingNote(drawn: number, total: number): string | null {
+  return drawn < total ? `Showing ${count(drawn)} of ${count(total)} entries` : null;
+}

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, Toolbar } from 'react-aria-components';
+import { IconButton } from './Button';
 import { Icon, type IconName } from './Icon';
 
 /** The app top bar: start = the view's main actions, center = title or switcher, end = search and menus. */
@@ -35,12 +36,14 @@ export function ViewSwitcher({ views, current, placement = 'top' }: { views: Swi
 }
 
 /** A strip at the top of the view for a state that lasts (not for events). An urgent one (work is stopped) is an alert in red. */
-export function Banner({ children, action, urgent = false }: { children: ReactNode; action?: ReactNode; urgent?: boolean }) {
+export function Banner({ children, action, urgent = false, info = false, onDismiss }: { children: ReactNode; action?: ReactNode; urgent?: boolean; info?: boolean; onDismiss?: () => void }) {
+  const tone = urgent ? ' kit-banner--urgent' : info ? ' kit-banner--info' : '';
   return (
-    <div className={urgent ? 'kit-banner kit-banner--urgent' : 'kit-banner'} role={urgent ? 'alert' : 'status'}>
-      <Icon name="warning" />
+    <div className={`kit-banner${tone}`} role={urgent ? 'alert' : 'status'}>
+      <Icon name={info ? 'info' : 'warning'} />
       <span className="kit-banner__text">{children}</span>
-      {action}
+      {action && <span className="kit-banner__actions">{action}</span>}
+      {onDismiss && <IconButton label="Dismiss" icon="close" onPress={onDismiss} />}
     </div>
   );
 }

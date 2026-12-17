@@ -5,6 +5,7 @@ import { cancelConfirm, removeConfirm, stopDoneText } from '../components/jobs/s
 import { killRunText, runEndedMessage, type JobRow } from '../jobsView';
 import { removeAsk, stopAsk } from '../next/jobRunsView';
 import { citeProblems, fact } from '../test/serverFacts';
+import { formatClock } from '../dateTime';
 
 /** The server facts of the stop texts of the classic Jobs and Rules pages. */
 const FACTS = {
@@ -42,7 +43,7 @@ test('Cancel asks with stopAsk of the new page, under the classic title', () => 
   for (const r of [row(), row({ kind: 'migrate', phase: 'copy' }), row({ kind: 'migrate', phase: 'cleanup' }), row({ kind: 'reencrypt' }), row({ kind: 'move', status: 'queued', not_before: 2_000_000_000 })]) {
     const ask = cancelConfirm(r, 1_700_000_000_000);
     const run: RunEntry = { job_id: r.id, origin: '', ...r };
-    expect(ask.content).toBe(`${stopAsk(run, { notBefore: r.not_before ?? null, nowMs: 1_700_000_000_000, time: (ms) => new Date(ms).toLocaleTimeString() }).text}.`);
+    expect(ask.content).toBe(`${stopAsk(run, { notBefore: r.not_before ?? null, nowMs: 1_700_000_000_000, time: (ms) => formatClock(ms) }).text}.`);
     expect(ask.content).not.toContain('safe point');
   }
   expect(cancelConfirm(row({ kind: 'migrate', phase: 'copy' })).content).toContain('If the stop arrives before the switch-over');

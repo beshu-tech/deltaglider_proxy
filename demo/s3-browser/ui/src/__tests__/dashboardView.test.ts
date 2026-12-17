@@ -44,7 +44,7 @@ describe('dashboard figures', () => {
     const start = 1_000_000;
     const text = `deltaglider_build_info{version="1.0.0",backend_type="mixed"} 1\nprocess_start_time_seconds ${start}\n`;
     expect(dashboardFigures(parsePrometheus(text), { now: (start + 3 * 3600 + 120) * 1000, version: '2.3.3' }).caption).toBe('Version 2.3.3 · mixed backends · up 3h 2m');
-    expect(dashboardFigures(m, { now: 0, version: undefined }).caption).toBe('Version 9.9.9 · filesystem backend');
+    expect(dashboardFigures(m, { now: 0, version: undefined }).caption).toBe('Version 9.9.9 · filesystem storage');
   });
 
   test('uptime in the largest units', () => {
@@ -92,4 +92,11 @@ describe('storage savings from the usage counters', () => {
   test('no buckets: no share', () => {
     expect(usageFigures([]).total.share).toBe(NO_VALUE);
   });
+});
+
+test('the backend type never claims one backend: it names the storage', async () => {
+  const { backendTypeWords } = await import('../backendTypeWords');
+  expect(backendTypeWords('s3')).toBe('S3 storage');
+  expect(backendTypeWords('filesystem')).toBe('filesystem storage');
+  expect(backendTypeWords('mixed')).toBe('mixed backends');
 });

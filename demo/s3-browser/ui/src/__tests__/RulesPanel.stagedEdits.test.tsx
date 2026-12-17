@@ -85,7 +85,7 @@ test('a bad Expire after shows an error under the field and blocks the apply', a
   expect(within(drawer).getByRole('button', { name: 'Review & apply' })).toBeDisabled();
 });
 
-test('a new rule is enabled; with the scheduler off, the page says it will not run', async () => {
+test('a new rule is off; once it is turned on with the scheduler off, the page says it will not run', async () => {
   http.on('GET', SECTION, json({ lifecycle: { enabled: false, tick_interval: '1h', max_failures_retained: 100, rules: [] } }));
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
   const user = userEvent.setup();
@@ -94,7 +94,10 @@ test('a new rule is enabled; with the scheduler off, the page says it will not r
   expect(screen.queryByTestId('rules-scheduler-off')).toBeNull();
   await user.click(await screen.findByRole('button', { name: /New lifecycle rule/ }));
   const drawer = await screen.findByRole('dialog');
-  expect(within(drawer).getByRole('switch', { name: 'Enabled' })).toBeChecked();
+  const enabled = within(drawer).getByRole('switch', { name: 'Enabled' });
+  expect(enabled).not.toBeChecked();
+  expect(screen.queryByTestId('rules-scheduler-off')).toBeNull();
+  await user.click(enabled);
   expect(screen.getByTestId('rules-scheduler-off')).toHaveTextContent(
     'No lifecycle rule runs while “Run lifecycle rules on schedule” is off.',
   );

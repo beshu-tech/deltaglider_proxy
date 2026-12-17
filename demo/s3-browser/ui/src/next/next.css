@@ -404,6 +404,7 @@
   border-radius: var(--kit-radius);
   background: var(--kit-surface);
   font-size: 12px;
+  overflow-x: auto;
 }
 .next-log__line + .next-log__line {
   border-top: 1px solid var(--kit-border);
@@ -588,12 +589,21 @@
   color: var(--kit-text-secondary);
   font-size: 12px;
 }
-.next-iamsource code {
-  font-family: var(--kit-font-mono);
-  font-size: 11px;
+.next-iamsource__link {
+  color: inherit;
+  text-decoration: underline;
 }
 
 /* The result of an earlier audit while a new one runs: it is not live. */
 .next-dimmed {
   opacity: 0.55;
+}
+
+/* The line and button under a table that draws only a page of its rows. */
+.next-paging {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 0;
 }

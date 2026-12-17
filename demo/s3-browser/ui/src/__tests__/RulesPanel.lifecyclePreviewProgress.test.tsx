@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { JobRow } from '../jobsView';
 import { LifecycleRulesPanel } from '../components/jobs/RulesPanel';
 import { json, mockFetch } from '../test/fetchMock';
+import { formatClock, formatDateTime } from '../dateTime';
 import { renderWithQuery } from '../test/render';
 
 const JOBS = '/_/api/admin/jobs';
@@ -64,10 +65,10 @@ test('when nothing matches, the preview says when the first object becomes due',
   await openPreviewTab(userEvent.setup());
   expect(
     await screen.findByText(
-      `Nothing to do now. The first object becomes due on ${new Date(due).toLocaleString()} (in ~13 h).`,
+      `Nothing to do now. The first object becomes due on ${formatDateTime(Date.parse(due))} (in ~13 h).`,
     ),
   ).toBeInTheDocument();
-  const at = new Date('2026-10-13T20:19:26Z').toLocaleTimeString();
+  const at = formatClock(Date.parse('2026-10-13T20:19:26Z'));
   expect(screen.getByText((t) => t.startsWith(`Scanned 12,148 objects at ${at} (`))).toBeInTheDocument();
 });
 

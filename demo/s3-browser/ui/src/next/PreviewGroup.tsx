@@ -50,7 +50,12 @@ export function PreviewGroup({ object }: { object: S3Object }) {
     return () => ctl.abort();
   }, [attempt, object.key, image, json]);
 
-  if (plan.kind === 'none') return null;
+  if (plan.kind === 'none')
+    return plan.text ? (
+      <BoxedGroup title="Preview">
+        <PropertyRow label="No Preview for This File" below={plan.text} />
+      </BoxedGroup>
+    ) : null;
   if (plan.kind === 'too-large')
     return (
       <BoxedGroup title="Preview">

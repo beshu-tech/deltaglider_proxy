@@ -1,3 +1,4 @@
+import { formatDateTime } from '../dateTime';
 import { useMemo, useState } from 'react';
 import { FAILED_STEP, FAILED_WHY, RECORDS_HINT } from './eventDeliveryTexts';
 import { withKeyboardSort } from '../tableSort';
@@ -51,14 +52,7 @@ type SortOrder = 'asc' | 'desc';
 
 function fmtUnix(ts: number | null | undefined): string {
   if (!ts) return '—';
-  return new Date(ts * 1000).toLocaleString(undefined, {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  return formatDateTime(ts * 1000);
 }
 
 /** Unix SECONDS → relative label. `future: true` because a row's

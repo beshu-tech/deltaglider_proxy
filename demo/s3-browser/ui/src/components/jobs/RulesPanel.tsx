@@ -194,9 +194,8 @@ const LIFECYCLE_SPEC: RuleKindSpec<LifecycleConfig, LifecycleRuleConfig> = {
   initial: DEFAULT_LIFECYCLE,
   normalize: (body) => normalizeLifecycle(body.lifecycle),
   build: buildLifecyclePayload,
-  // A new rule is on: a user who writes a rule expects it to run. Whether
-  // the scheduler runs it is the page switch, and the page says so.
-  emptyRule: (existing) => ({ ...emptyLifecycleRule(existing), enabled: true }),
+  // A new rule is off, as on the server and in the next interface: it is inert until turned on.
+  emptyRule: (existing) => ({ ...emptyLifecycleRule(existing), enabled: false }),
   fieldErrors: lifecycleRuleErrors,
   pending: (body) => body?.lifecycle,
   applySummary: (value) => <LifecycleApplySummary lifecycle={value} />,
@@ -1007,11 +1006,10 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
   }
 
   const st = spec.settings;
-  // A lifecycle rule runs only while the page switch is on (off by
-  // default): say so where the switch is, while enabled rules wait on it.
+  // A rule runs only while the page switch is on: say so where the switch is, while enabled rules wait on it.
   const schedulerOffNote =
-    kind === 'lifecycle' && !ed.loading && !ed.value.enabled && ed.value.rules.some((r) => r.enabled)
-      ? `No lifecycle rule runs while “${st.switchLabel}” is off. Turn it on, then review and apply.`
+    !ed.loading && !ed.value.enabled && ed.value.rules.some((r) => r.enabled)
+      ? `No ${kind} rule runs ${kind === 'replication' ? 'on schedule or on events ' : ''}while “${st.switchLabel}” is off. Turn it on, then review and apply.`
       : null;
   return (
     <div style={contentColumn(CONTENT_WIDE)}>

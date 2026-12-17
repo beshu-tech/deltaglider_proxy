@@ -1731,6 +1731,22 @@ code, kbd, pre, samp, .ant-typography code,
   }
 }
 
+/* The page's actions wrap below the title on a narrow screen, and a label wraps inside its button. */
+.dg-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.dg-page-actions .ant-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+}
+
 /* iOS Safari zooms the page in when a text field with text under 16 px gets
    focus, and it stays zoomed after the field loses focus: the page then runs
    past the right edge of the phone (the bucket picker of Compression health
@@ -1740,6 +1756,36 @@ code, kbd, pre, samp, .ant-typography code,
   textarea,
   select {
     font-size: 16px !important;
+  }
+}
+
+/* A touch target is at least 44 px (R1-52): icon buttons grow, a switch and the secret toggle get a larger hit area. */
+@media (pointer: coarse) {
+  .ant-btn,
+  .dg-page-actions .ant-btn,
+  .account-menu-trigger,
+  .ant-input {
+    min-height: 44px;
+  }
+  .ant-btn:has(> .ant-btn-icon:only-child),
+  .account-menu-trigger {
+    min-width: 44px;
+  }
+  .dg-example-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .ant-switch {
+    position: relative;
+  }
+  .ant-switch::before {
+    content: '';
+    position: absolute;
+    inset: -11px 0;
+  }
+  .ant-input-password-icon {
+    padding: 13px;
+    margin: -13px;
   }
 }
 

@@ -36,6 +36,8 @@ import {
   type EventLogQuery,
   type StatusFilter,
 } from './eventLogView';
+import { formatDateTime } from '../dateTime';
+import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
   search: string;
@@ -120,7 +122,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
   };
   const object = (r: EventOutboxRecord) => (
     <span className="next-lines">
-      <span className="kit-mono kit-truncate" data-truncate="" title={`${r.bucket}/${r.key}`}>{`${r.bucket}/${r.key}`}</span>
+      <TruncatedName className="kit-mono" text={`${r.bucket}/${r.key}`} />
       <span className="next-quiet kit-truncate" data-truncate="" title={`${r.kind} · ${r.source}`}>{phone ? `${r.kind} · ${occurred(r, now)}` : r.kind}</span>
     </span>
   );
@@ -136,7 +138,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
             label: 'Occurred',
             sortable: true,
             render: (r: EventOutboxRecord) => (
-              <span className="next-lines" title={new Date(r.occurred_at * 1000).toLocaleString()}>
+              <span className="next-lines" title={formatDateTime(r.occurred_at * 1000)}>
                 <span>{occurred(r, now)}</span>
                 <span className="next-quiet">{nextStep(r, now)}</span>
               </span>

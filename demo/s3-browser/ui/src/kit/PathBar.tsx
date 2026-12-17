@@ -3,6 +3,7 @@ import { Link } from 'react-aria-components';
 import { Icon } from './Icon';
 import { MenuButton } from './Menu';
 import { collapseCrumbs } from './logic';
+import TruncatedName from '../components/TruncatedName';
 
 export interface Crumb {
   label: string;
@@ -18,7 +19,7 @@ export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: n
   const item = (c: Crumb) => (
     <li className="kit-path__item">
       <Link href={c.href} className="kit-path__link" aria-current={c === last ? 'page' : undefined}>
-        <span className="kit-truncate" data-truncate="" title={c.label}>{c.label}</span>
+        <TruncatedName text={c.label} />
       </Link>
     </li>
   );

@@ -11,6 +11,7 @@ import { StatusText, type StatusTone } from '../kit/Status';
 import { dashboardFigures, nextSnapshot, usageFigures, type HistoryPoint, type Totals } from './dashboardView';
 import { failureText } from './errorText';
 import { ListHead, LoadFailed } from './ListParts';
+import { formatClockShort } from '../dateTime';
 
 /** The classic dashboard's cadence; React Query does not poll a hidden tab. */
 const POLL_MS = 5000;
@@ -22,7 +23,7 @@ function toned(tone: StatusTone, text: string) {
 }
 
 function clock(at: number): string {
-  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return formatClockShort(at);
 }
 
 /** A group of meter rows, or one quiet row that says why there are none. */

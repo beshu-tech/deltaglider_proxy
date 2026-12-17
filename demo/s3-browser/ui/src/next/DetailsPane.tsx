@@ -13,6 +13,7 @@ import { bytesOnDisk } from './objectsView';
 import { useCopy, useDownload } from './useObjectActions';
 import { LoadingState } from '../kit/StatePage';
 import { PreviewGroup } from './PreviewGroup';
+import { formatDateTime } from '../dateTime';
 
 type Head = Awaited<ReturnType<typeof headObject>>;
 
@@ -98,7 +99,7 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
           mono
           action={<IconButton label="Copy Key" icon="copy" onPress={() => void copy(key, 'Key copied')} />}
         />
-        <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? new Date(modified).toLocaleString() : NO_VALUE} />
+        <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? formatDateTime(modified) : NO_VALUE} />
         <PropertyRow label="Content Type" below={headers['content-type'] ?? (head ? NO_VALUE : '…')} mono />
       </BoxedGroup>
 

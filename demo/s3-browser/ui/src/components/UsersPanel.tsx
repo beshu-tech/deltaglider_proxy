@@ -13,6 +13,7 @@ import { userPermissionSummary, filterItems } from '../masterDetailFilter';
 import MasterDetailPanel from './MasterDetailPanel';
 import UserForm from './UserForm';
 import { useFormReload } from '../hooks/useFormReload';
+import { numericCompare } from '../utils';
 import CredentialsModal from './CredentialsModal';
 import IamSourceBanner from './IamSourceBanner';
 import { EmptyState } from './StatePlaceholders';
@@ -99,7 +100,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
   const cloneMutation = useCloneUser();
 
   const selectedUser = users.find(u => u.id === selectedId) ?? null;
-  const filtered = filterItems(users, filterText, u => [u.name, u.access_key_id]);
+  const filtered = [...filterItems(users, filterText, u => [u.name, u.access_key_id])].sort((a, b) => numericCompare(a.name, b.name));
 
   // Write ?user=<id> (or strip it) into the URL bar on every selection change.
   // `replace: true` swaps the current entry instead of pushing, so row clicks
