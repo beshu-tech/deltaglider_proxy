@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from './fixtures';
-import { escapeDiscarding } from './dialogs';
+import { cancelDiscarding, escapeDiscarding } from './dialogs';
 import { kitThemeCss } from '../src/kit/theme';
 import { METRICS_FIXTURE } from '../src/test/metrics';
 
@@ -3451,7 +3451,7 @@ test.describe('Users', () => {
         }));
         expect.soft(contrast(ink.placeholder, ink.bg), `${tag}: placeholder ${ink.placeholder} on ${ink.bg}`).toBeGreaterThanOrEqual(4.5);
         expect.soft(contrast(ink.placeholder, ink.text), `${tag}: placeholder ${ink.placeholder} against text ${ink.text}`).toBeGreaterThanOrEqual(2);
-        await rule.getByRole('button', { name: 'Cancel' }).click();
+        await cancelDiscarding(page, rule);
         await expect(rule).toBeHidden();
       });
     }
