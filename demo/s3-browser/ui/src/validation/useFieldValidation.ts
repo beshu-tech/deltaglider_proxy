@@ -31,7 +31,7 @@
  */
 import { useCallback, useRef, useState } from 'react';
 import type { Validator } from './validators';
-import { focusFirstInvalid } from '../kit/focus';
+import { blurShowsError, focusFirstInvalid } from '../kit/focus';
 
 interface FieldBinding {
   /** The sentence to show (only once touched or submitted), else undefined. */
@@ -77,8 +77,10 @@ export function useFieldValidation(): FieldValidation {
   const rendered = new Map<string, string>();
   let issueCount = 0;
 
-  const touch = (name: string) =>
+  const touch = (name: string) => {
+    if (!blurShowsError()) return;
     setTouched((prev) => (prev.has(name) ? prev : new Set(prev).add(name)));
+  };
 
   const bind = (name: string, text: string, setText: (t: string) => void, validator: Validator, numeric: boolean): FieldBinding => {
     const error = validator(text);

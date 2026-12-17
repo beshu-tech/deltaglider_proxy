@@ -11,13 +11,14 @@ import { expect, test } from 'vitest';
 import RowListEditor from '../components/RowListEditor';
 import { useFieldValidation } from '../validation';
 import { ActionRow, BoxedGroup } from '../kit/BoxedList';
-import { useFocusKeeper } from '../kit/focus';
+import { focusFirstInvalid, useFocusKeeper } from '../kit/focus';
+import FormField from '../components/FormField';
 import { Dialog } from '../kit/Dialog';
 import { Banner } from '../kit/Shell';
 import { ToastProvider } from '../kit/Toast';
 import { useToast } from '../kit/toastContext';
 import { installModalFocusReturn } from '../modalFocus';
-import { TEST_ANTD } from '../test/render';
+import { renderWithQuery, TEST_ANTD } from '../test/render';
 
 const page = (children: React.ReactNode) => (
   <>
@@ -220,4 +221,69 @@ test('R2-20: dismissing a banner puts focus on the page title', async () => {
 
 test('the settle helper lets a test wait for a frame', async () => {
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+});
+
+// R2-21 (R3): the press on Create that blurs the empty name must not show the error first: the error line pushes the button away and the press is lost.
+test('R2-21: a press on a button blurs an empty field with no error shown; the press itself shows it and focuses the field', async () => {
+  function Harness() {
+    const form = useFieldValidation();
+    const name = form.text('name', '', () => {}, (t) => (t ? null : 'Enter a name.'));
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); form.submit(); }}>
+        <Input aria-label="Name" {...name.inputProps} aria-invalid={name.error ? true : undefined} />
+        {name.error && <p>{name.error}</p>}
+        <button type="submit">Create user</button>
+      </form>
+    );
+  }
+  render(page(<Harness />));
+  const field = screen.getByRole('textbox', { name: 'Name' });
+  const button = screen.getByRole('button', { name: 'Create user' });
+  field.focus();
+  fireEvent.pointerDown(button);
+  field.blur();
+  expect(screen.queryByText('Enter a name.')).toBeNull();
+  fireEvent.click(button);
+  expect(await screen.findByText('Enter a name.')).toBeInTheDocument();
+  await waitFor(() => expect(field).toHaveFocus());
+});
+
+test('R2-21: leaving an empty field for another field still shows its error', async () => {
+  function Harness() {
+    const form = useFieldValidation();
+    const name = form.text('name', '', () => {}, (t) => (t ? null : 'Enter a name.'));
+    return (
+      <>
+        <Input aria-label="Name" {...name.inputProps} />
+        {name.error && <p>{name.error}</p>}
+        <Input aria-label="Other" />
+      </>
+    );
+  }
+  render(<Harness />);
+  await userEvent.click(screen.getByRole('textbox', { name: 'Name' }));
+  await userEvent.click(screen.getByRole('textbox', { name: 'Other' }));
+  expect(await screen.findByText('Enter a name.')).toBeInTheDocument();
+});
+
+// R2-21: a composite field (a wrapper div around inputs) marks the wrapper invalid; focus goes to the first control inside it, not to a div that cannot take it.
+test('R2-21: a submit that finds an error on a composite field focuses its first control', async () => {
+  function Harness() {
+    const [tried, setTried] = useState(false);
+    return (
+      <>
+        <FormField label="Source" error={tried ? 'Choose the bucket to copy from.' : undefined}>
+          <div>
+            <input aria-label="Bucket" />
+            <input aria-label="Prefix" />
+          </div>
+        </FormField>
+        <button type="button" onClick={() => { setTried(true); focusFirstInvalid(); }}>Review</button>
+      </>
+    );
+  }
+  const user = userEvent.setup();
+  renderWithQuery(page(<Harness />));
+  await user.click(screen.getByRole('button', { name: 'Review' }));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Bucket' })).toHaveFocus());
 });

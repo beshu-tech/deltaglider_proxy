@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { focusFirstInvalid } from '../../kit/focus';
+import { blurShowsError, focusFirstInvalid } from '../../kit/focus';
 
 /**
  * When a field of a rules page shows its validation error — the rule of the
@@ -19,7 +19,9 @@ export function useErrorGate() {
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [submitted, setSubmitted] = useState(false);
   const touch = useCallback(
-    (key: string) => setLeft((cur) => (cur.has(key) ? cur : new Set(cur).add(key))),
+    (key: string) => {
+      if (blurShowsError()) setLeft((cur) => (cur.has(key) ? cur : new Set(cur).add(key)));
+    },
     [],
   );
   const props = useCallback((key: string) => ({ onBlur: () => touch(key) }), [touch]);

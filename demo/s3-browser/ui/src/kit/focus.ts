@@ -221,10 +221,20 @@ export function focusPageTitle(): void {
   }, 240);
 }
 
+/** The first invalid control under `root`: one marked `aria-invalid`, or the first control of a field that shows an error (a composite field marks none). */
+function invalidControl(root: ParentNode): HTMLElement | null {
+  // A composite field marks its wrapper (a div): the control to focus is the first one inside it.
+  const inside = (el: HTMLElement | null) => (el && !el.matches(FOCUSABLE) ? (el.querySelector<HTMLElement>(FOCUSABLE) ?? el) : el);
+  const marked = inside(root.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)'));
+  const shown = [...root.querySelectorAll('[data-testid="field-error"]')].map((e) => e.closest('.dg-field')?.querySelector<HTMLElement>(FOCUSABLE) ?? null).find((c) => c !== null) ?? null;
+  if (!marked || !shown) return marked ?? shown;
+  return marked.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_PRECEDING ? shown : marked;
+}
+
 /** The first field marked invalid in the top layer (the open drawer or dialog), else the page. */
 function firstInvalid(): HTMLElement | null {
-  const layers = [...document.querySelectorAll('.ant-modal-wrap, .ant-drawer-open, [role=dialog]')].filter((l) => l.querySelector('[aria-invalid="true"]'));
-  return (layers.pop() ?? document).querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)');
+  const layers = [...document.querySelectorAll('.ant-modal-wrap, .ant-drawer-open, [role=dialog]')].filter((l) => invalidControl(l) !== null);
+  return invalidControl(layers.pop() ?? document);
 }
 
 /** A submit that found errors: once they show, focus goes to the first invalid field, so the reader hears what to fix. */
@@ -241,6 +251,30 @@ export function focusFirstInvalid(): void {
     window.removeEventListener('keydown', stop, true);
     if (!tookOver) firstInvalid()?.focus();
   });
+}
+
+// The button under the pointer while its press runs (cleared when that task ends): the blur that the press causes reads it.
+let pressedButton = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      pressedButton = e.target instanceof Element && e.target.closest('button:not(:disabled), [role="button"]:not([aria-disabled="true"]), a[href]') !== null;
+      setTimeout(() => {
+        pressedButton = false;
+      });
+    },
+    true,
+  );
+}
+
+/**
+ * THE rule for "a field lost focus, show its error": not when a press on a button caused the blur. The error line
+ * would push the button away from under the pointer and the press would be lost; the press itself (submit) shows it.
+ * A disabled button never counts: a press on it is how the user learns why it is off.
+ */
+export function blurShowsError(): boolean {
+  return !pressedButton;
 }
 
 /** The focused control is about to leave the page (a dismissed tip): once it left, focus goes to the opener or the stable target. */
@@ -279,7 +313,7 @@ export function returnFocus(opener: HTMLElement | null, fallback: HTMLElement | 
 
 /** A row of a list or a table: the unit that a delete removes. */
 const ROW = 'tr, .kit-row';
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function controlsOf(row: Element): HTMLElement[] {
   if (row.matches(FOCUSABLE)) return [row as HTMLElement];

@@ -12,6 +12,7 @@ import type { BackendEncryptionMode, BackendHealthEntry, BackendInfo, ConfirmHea
 import { conversionCountText, offersPurge, versionedWarnings } from '../conversionView';
 import PurgeVersionsBox from './PurgeVersionsBox';
 import { confirmDialog } from '../confirmDialog';
+import { focusFirstInvalid } from '../kit/focus';
 import { confirmDiscardEdits, NEW_BACKEND_DIRTY_KEY, useDirtyFlag } from '../useDirtyFlag';
 import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, getSectionVersioned, validateSection } from '../adminApi';
 import type { PlainError } from '../adminApi';
@@ -240,7 +241,10 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
 
   const handleCreate = async () => {
     setCreateTried(true);
-    if (nameMissing || pathInvalid) return;
+    if (nameMissing || pathInvalid) {
+      focusFirstInvalid();
+      return;
+    }
     setSaving(true);
     setSaveResult(null);
     setFormError(null);
