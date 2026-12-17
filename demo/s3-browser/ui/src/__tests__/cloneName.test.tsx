@@ -48,3 +48,15 @@ test('Duplicate group asks for a name first; Cancel creates nothing', async () =
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(http.callsTo('POST', '/_/api/admin/groups/7/clone')).toHaveLength(0);
 });
+
+// R2-07: the suggested name is valid when the source has spaces or is long.
+test('the suggested copy name is valid for a source with spaces and for a 64 character one', async () => {
+  const { iamNameError, suggestCopyName } = await import('../userName');
+  expect(suggestCopyName('ROR Staff', [])).toBe('ROR-Staff-copy');
+  expect(suggestCopyName('alice', ['alice-copy'])).toBe('alice-copy2');
+  const long = 'x'.repeat(64);
+  const suggested = suggestCopyName(long, []);
+  expect([...suggested]).toHaveLength(64);
+  expect(suggested.endsWith('-copy')).toBe(true);
+  for (const s of [suggested, suggestCopyName('a b c', [])]) expect(iamNameError(s)).toBeNull();
+});

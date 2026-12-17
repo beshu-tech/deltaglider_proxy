@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Checkbox, Input, Typography } from 'antd';
 import { GuardedModal } from './GuardedModal';
-import { IAM_NAME_HELP, iamNameError } from '../userName';
+import { IAM_NAME_HELP, iamNameError, suggestCopyName } from '../userName';
 import FormLabel from './FormLabel';
 
 const { Text } = Typography;
@@ -17,14 +17,6 @@ interface Props {
   busy?: boolean;
   onConfirm: (name: string, copyMembers: boolean) => void;
   onCancel: () => void;
-}
-
-/** The first free `<name>-copy`, `<name>-copy2`, … */
-function suggestCopyName(source: string, existing: readonly string[]): string {
-  const taken = new Set(existing);
-  let n = `${source}-copy`;
-  for (let i = 2; taken.has(n); i += 1) n = `${source}-copy${i}`;
-  return n;
 }
 
 /** Duplicate asks for the name first: nothing is created (a user gets live credentials) until it is confirmed. */

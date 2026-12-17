@@ -26,6 +26,19 @@ export function iamNameError(name: string): string | null {
 }
 
 /**
+ * The first free valid `<name>-copy`, `<name>-copy2`, …: characters outside the name set become `-`,
+ * and the source part is cut so the whole name fits 64 characters.
+ */
+export function suggestCopyName(source: string, existing: readonly string[]): string {
+  const taken = new Set(existing);
+  const base = [...source].map((c) => (IAM_NAME_CHARS.test(c) ? c : '-')).join('').replace(/^\$/, '-');
+  const name = (suffix: string) => `${[...base].slice(0, IAM_NAME_MAX_LEN - suffix.length).join('')}${suffix}`;
+  let n = name('-copy');
+  for (let i = 2; taken.has(n); i += 1) n = name(`-copy${i}`);
+  return n;
+}
+
+/**
  * The server's 400 name refusal ("user name …" / "group name …") as a field
  * sentence, or null when `detail` is another error.
  */
