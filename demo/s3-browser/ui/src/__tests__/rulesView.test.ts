@@ -137,6 +137,16 @@ describe('rulesView: replication effects (server facts in each row)', () => {
   });
 });
 
+test('a rule on a bucket that does not exist says so, and a known one does not (R1-08)', () => {
+  const none = { exists: (b: string) => b === 'src' };
+  const e = replicationEffect(null, repl({ source: { bucket: 'no-such-bucket', prefix: '' }, destination: { bucket: 'also-none', prefix: '' }, conflict: 'skip-if-dest-exists' }), ctx(none));
+  expect(text(e.lines)).toContain('The buckets no-such-bucket and also-none do not exist');
+  expect(e.destructive).toBe(false);
+  expect(text(replicationEffect(null, repl({ source: { bucket: 'src', prefix: '' }, destination: { bucket: 'gone', prefix: '' } }), ctx(none)).lines)).toContain('The bucket gone does not exist');
+  expect(replicationEffect(null, repl({ source: { bucket: 'src', prefix: '' }, destination: { bucket: 'src', prefix: '' }, conflict: 'skip-if-dest-exists' }), ctx(none)).lines.join()).not.toContain('not exist');
+  expect(replicationEffect(null, repl({ conflict: 'skip-if-dest-exists' }), ctx({ exists: () => null })).lines.join()).not.toContain('not exist');
+});
+
 describe('rulesView: lifecycle effects', () => {
   const table: Array<[string, string, LifecycleRuleConfig | null, LifecycleRuleConfig, RuleContext, boolean, string[], string[]]> = [
     [uses('lcDelete', 'lcPreview'), 'a new delete rule: what, unknown count, no restore', null, lc(), ctx({ tick: '1h' }), true, ['It deletes the objects in bucket logs created more than 30d ago', 'Preview counts them on the saved rule', 'cannot be restored'], []],

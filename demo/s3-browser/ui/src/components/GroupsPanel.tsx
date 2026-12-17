@@ -3,6 +3,7 @@ import { Button, Typography, Alert, Input, Divider, Checkbox, message } from 'an
 import { TeamOutlined, CopyOutlined } from '@ant-design/icons';
 import { isStaleVersion, memberDelta, type IamGroup, type IamUser } from '../adminApi';
 import { useIamMode } from '../queries/config';
+import CloneNameModal from './CloneNameModal';
 import { useGroups, useCreateGroup, useUpdateGroup, useDeleteGroup, useCloneGroup, useAddGroupMember } from '../queries/groups';
 import { useUsers } from '../queries/users';
 import { useCardStyles } from './shared-styles';
@@ -164,19 +165,16 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
     writeSelectionUrl(null);
   };
 
-  const handleClone = async (group: IamGroup) => {
+  const [cloning, setCloning] = useState<IamGroup | null>(null);
+  const askClone = async (group: IamGroup) => {
+    if (await confirmDiscardEdits(IAM_DIRTY_KEYS.groups)) setCloning(group);
+  };
+  const handleClone = async (group: IamGroup, name: string, copyMembers: boolean) => {
     // The clone becomes the selection, which unmounts the open form.
-    if (!(await confirmDiscardEdits(IAM_DIRTY_KEYS.groups))) return;
-    const copyMembers = group.member_ids.length > 0
-      ? await confirmDialog({
-          title: `Copy ${group.member_ids.length} member${group.member_ids.length !== 1 ? 's' : ''} into the duplicated group?`,
-          okText: 'Copy members',
-          cancelText: 'No members',
-        })
-      : false;
+    setCloning(null);
     onSavingChange?.(true);
     try {
-      const cloned = await cloneMutation.mutateAsync({ id: group.id, copyMembers });
+      const cloned = await cloneMutation.mutateAsync({ id: group.id, name, copyMembers });
       setCreating(false);
       setSelectedId(cloned.id);
       writeSelectionUrl(cloned.id);
@@ -226,6 +224,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
   );
 
   return (
+    <>
     <MasterDetailPanel<IamGroup>
       // IAM source-of-truth banner — same explainer as UsersPanel.
       banner={<IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="groups" />}
@@ -272,13 +271,24 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
           icon={<CopyOutlined />}
           title="Duplicate group"
           aria-label={`Duplicate group ${group.name}`}
-          onClick={() => void handleClone(group)}
+          onClick={() => void askClone(group)}
           className="dg-hover-reveal"
           style={{ padding: '2px 4px', minWidth: 0 }}
         />
       )}
       detail={detail}
     />
+    {cloning && (
+      <CloneNameModal
+        noun="group"
+        source={cloning.name}
+        existing={groups.map((g) => g.name)}
+        members={cloning.member_ids.length}
+        onConfirm={(name, copyMembers) => void handleClone(cloning, name, copyMembers)}
+        onCancel={() => setCloning(null)}
+      />
+    )}
+    </>
   );
 }
 

@@ -168,6 +168,10 @@
   padding-inline: 12px;
   color: var(--kit-text-secondary);
 }
+/* An error line is a note and an error: the error colour wins over the quiet note colour. */
+.next-dialog-note.kit-dialog__error {
+  color: var(--kit-destructive);
+}
 /* A test button and its result on one line; the result wraps below on a narrow dialog. */
 .next-test-line {
   display: flex;

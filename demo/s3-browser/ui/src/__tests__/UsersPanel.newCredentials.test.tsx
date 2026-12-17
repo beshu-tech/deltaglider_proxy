@@ -87,5 +87,6 @@ test('duplicating a user shows the fresh secret until the admin dismisses it', a
   const user = userEvent.setup();
   renderWithQuery(<Host />);
   await user.click(await screen.findByTitle('Duplicate user with fresh credentials'));
+  await user.click(await screen.findByRole('button', { name: 'Duplicate user' }));
   await expectSecretModal(user, 'AKCLONE');
 });

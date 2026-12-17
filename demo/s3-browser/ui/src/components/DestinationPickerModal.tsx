@@ -5,7 +5,7 @@ import { useColors } from '../ThemeContext';
 import { pluralize } from '../utils';
 import type { RowKey } from '../rowKey';
 import { SPACE } from './shared-styles';
-import { normalizeDestPrefix, destinationIsSource, keyPathError, initialDestPrefix } from './destPrefix';
+import { normalizeDestPrefix, destinationIsSource, destinationInsideSelectedFolder, keyPathError, initialDestPrefix } from './destPrefix';
 
 const { Text } = Typography;
 
@@ -72,6 +72,7 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
   // a move there does nothing and a copy rewrites every object in place.
   const sameLocation = destinationIsSource(sourceBucket, selectionKeys, destBucket, destPrefix);
   const pathError = keyPathError(clean);
+  const insideFolder = destinationInsideSelectedFolder(sourceBucket, selectionKeys, destBucket, destPrefix);
 
   return (
     <Modal
@@ -80,7 +81,7 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
       onCancel={onCancel}
       onOk={() => onConfirm(destBucket, clean ? clean + '/' : '')}
       okText={getModalTitle(mode, itemCount)}
-      okButtonProps={{ loading, disabled: !destBucket || sameLocation || pathError !== null }}
+      okButtonProps={{ loading, disabled: !destBucket || sameLocation || insideFolder !== null || pathError !== null }}
       cancelButtonProps={{ disabled: loading }}
       destroyOnHidden
       mask={{ closable: !loading }}
@@ -126,6 +127,10 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
         <Text style={{ fontSize: 12, color: colors.TEXT_MUTED }}>Preview: </Text>
         <Text style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: colors.ACCENT_BLUE }}>{preview}</Text>
       </div>
+
+      {insideFolder !== null && (
+        <Alert type="error" showIcon title={`The destination is inside ${insideFolder}, which you selected. A folder cannot go into itself. Choose another folder.`} style={{ marginBottom: SPACE.sm }} />
+      )}
 
       {sameLocation && (
         <Alert

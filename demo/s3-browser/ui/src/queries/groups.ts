@@ -76,13 +76,14 @@ export function useDeleteGroup() {
 
 interface CloneGroupVars {
   id: number;
+  name?: string;
   copyMembers?: boolean;
 }
 
 export function useCloneGroup() {
   const invalidate = useInvalidateIamLists();
   return useMutation<IamGroup, Error, CloneGroupVars>({
-    mutationFn: ({ id, copyMembers }) => cloneGroup(id, { copy_members: copyMembers }),
+    mutationFn: ({ id, name, copyMembers }) => cloneGroup(id, { name, copy_members: copyMembers }),
     onSuccess: invalidate,
   });
 }

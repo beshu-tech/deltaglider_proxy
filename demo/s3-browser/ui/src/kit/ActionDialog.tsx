@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
 import { Dialog, type DialogTarget } from './Dialog';
@@ -45,10 +45,31 @@ export type ActionDialogProps = ActionDialogBase &
  * affirmative verb at the end. A press outside never closes it (it holds
  * input); on a phone it is a bottom sheet. Focus returns to the trigger.
  */
+/** The required fields that are still empty, by the name the user reads (a repeated label gets its group title). */
+function emptyRequired(form: HTMLFormElement): string[] {
+  const fields = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[aria-required="true"], textarea[aria-required="true"]')];
+  const named = fields.map((f) => ({
+    empty: f.value.trim() === '',
+    label: f.labels?.[0]?.textContent?.trim() ?? '',
+    group: f.closest('section')?.querySelector('h2, h3')?.textContent?.trim() ?? '',
+  }));
+  return named.filter((f) => f.empty && f.label).map((f) => (named.filter((o) => o.label === f.label).length > 1 && f.group ? `${f.group} ${f.label}` : f.label));
+}
+
+const joinWords = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+
 export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action, target, describedBy, isBusy, status, children }: ActionDialogProps) {
   const variant = action?.variant ?? 'suggested';
   // Any edit of a field inside the form counts; Esc then asks before it throws the input away.
   const [typed, setTyped] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const [missing, setMissing] = useState<string[]>([]);
+  const off = Boolean(action?.isDisabled);
+  // A disabled action says why: the empty required fields (a field with a wrong value shows its own reason).
+  useLayoutEffect(() => {
+    const next = off && form.current ? emptyRequired(form.current) : [];
+    setMissing((cur) => (cur.join('|') === next.join('|') ? cur : next));
+  });
   const [asking, setAsking] = useState(false);
   const noteEdit = (e: FormEvent) => {
     if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select')) setTyped(true);
@@ -69,6 +90,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
         <RacDialog role="dialog" aria-describedby={describedBy} className="kit-dialog__body kit-adialog__body">
           <ReturnFocus />
           <form
+            ref={form}
             className="kit-adialog__form"
             onInput={noteEdit}
             onChange={noteEdit}
@@ -102,6 +124,11 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
                 )}
               </span>
             </div>
+            {missing.length > 0 && !isBusy && (
+              <p role="status" className="kit-adialog__why">
+                {`Fill in ${joinWords(missing)} to continue`}
+              </p>
+            )}
             <div className="kit-adialog__content">
               <div className="kit-adialog__fields" aria-busy={isBusy || undefined} inert={isBusy || undefined}>
                 {target && (

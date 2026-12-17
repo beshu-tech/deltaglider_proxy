@@ -1226,6 +1226,13 @@
   text-align: center;
   overflow-wrap: anywhere;
 }
+/* Why the action is off: under the header, so a long form does not hide it. */
+.kit-adialog__why {
+  margin: 0;
+  padding: 8px 24px 0;
+  color: var(--kit-text-secondary);
+  font-size: 13px;
+}
 .kit-adialog__content {
   display: flex;
   flex-direction: column;

@@ -986,6 +986,7 @@ export default function ObjectsPage({
         <TransferDialog
           action={transfer.action}
           selection={selectionCount(transfer.row === undefined ? s3.selectedKeys : [transfer.row])}
+          selectionKeys={transfer.row === undefined ? s3.selectedKeys : [transfer.row]}
           buckets={(buckets ?? []).map((b) => b.name)}
           bucket={bucket}
           prefix={prefix}

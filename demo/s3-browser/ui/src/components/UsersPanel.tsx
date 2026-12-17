@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getUsers } from '../adminApi';
 import type { IamUser } from '../adminApi';
 import { useColors } from '../ThemeContext';
+import CloneNameModal from './CloneNameModal';
 import { useUsers, useCloneUser } from '../queries/users';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { qk } from '../queries/keys';
@@ -145,14 +146,18 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
     setNewCreds({ ak, sk, firstSwitch });
   };
 
-  const handleClone = async (user: IamUser) => {
+  const [cloning, setCloning] = useState<IamUser | null>(null);
+  const askClone = async (user: IamUser) => {
+    if (await confirmDiscardEdits(IAM_DIRTY_KEYS.users)) setCloning(user);
+  };
+  const handleClone = async (user: IamUser, name: string) => {
     // The clone becomes the selection, which unmounts the open form.
-    if (!(await confirmDiscardEdits(IAM_DIRTY_KEYS.users))) return;
+    setCloning(null);
     onSavingChange?.(true);
     setNewCreds(null);
     try {
       // Clone via the mutation hook — it invalidates qk.users.list() on success.
-      const cloned = await cloneMutation.mutateAsync({ id: user.id, copyGroupMemberships: true });
+      const cloned = await cloneMutation.mutateAsync({ id: user.id, name, copyGroupMemberships: true });
       setCreating(false);
       setSelectedId(cloned.id);
       writeSelectionUrl(cloned.id);
@@ -228,6 +233,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
   );
 
   return (
+    <>
     <MasterDetailPanel<IamUser>
       // "Where does this data live?" banner — IAM state is DB-backed in GUI
       // mode, YAML-authoritative in Declarative mode. Shows on every IAM panel
@@ -307,12 +313,16 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
           icon={<CopyOutlined />}
           title="Duplicate user with fresh credentials"
           aria-label={`Duplicate ${user.name} with fresh credentials`}
-          onClick={() => void handleClone(user)}
+          onClick={() => void askClone(user)}
           className="dg-hover-reveal"
           style={{ padding: '2px 4px', minWidth: 0, flexShrink: 0 }}
         />
       )}
       detail={detail}
     />
+    {cloning && (
+      <CloneNameModal noun="user" source={cloning.name} existing={users.map((u) => u.name)} onConfirm={(name) => void handleClone(cloning, name)} onCancel={() => setCloning(null)} />
+    )}
+    </>
   );
 }

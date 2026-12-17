@@ -139,13 +139,28 @@ pub(crate) fn plan_refusal(
     }
     let sources: std::collections::HashSet<&str> =
         params.items.iter().map(|i| i.source_key.as_str()).collect();
-    params.items.iter().find_map(|it| {
+    let overwritten = params.items.iter().find_map(|it| {
         let dk = params.dest_key(it);
         (dk != it.source_key && sources.contains(dk.as_str())).then(|| {
             format!(
                 "destination {dk:?} is also a selected source: the operation would overwrite \
                  it before it is copied (is the destination inside the selection?)"
             )
+        })
+    });
+    overwritten.or_else(|| folder_into_itself(params))
+}
+
+/// Pure: the destination folder is a selected folder or below it. An item of
+/// a selected folder has a `relative` path of two or more segments; its
+/// first segment, under the selection's parent, is the folder.
+fn folder_into_itself(params: &TransferParams) -> Option<String> {
+    params.items.iter().find_map(|it| {
+        let (top, _) = it.relative.split_once('/')?;
+        let parent = it.source_key.strip_suffix(it.relative.as_str())?;
+        let folder = format!("{parent}{top}/");
+        params.dest_prefix.starts_with(&folder).then(|| {
+            format!("the destination {:?} is inside the folder {folder:?}: a folder cannot go into itself", params.dest_prefix)
         })
     })
 }
@@ -834,6 +849,29 @@ mod tests {
         );
         assert!(is_same_location(&one, &one, "a", "a"));
         assert!(!is_same_location(&one, &other, "a", "a"));
+    }
+
+    /// R1-05: a folder never lands in itself or below itself, in one storage.
+    #[test]
+    fn a_folder_is_not_moved_or_copied_into_itself() {
+        let one = StorageId("fs\0releases".into());
+        let other = StorageId("fs\0downloads".into());
+        // The selected folder `builds/`: its objects are `builds/<name>`, relative to the parent.
+        let items = || vec![item("builds/a", "builds/a"), item("builds/sub/b", "builds/sub/b")];
+        for dest in ["builds/", "builds/sub/", "builds/x/y/"] {
+            let why = plan_refusal(&params(dest, items()), &one, &one).unwrap_or_default();
+            assert!(why.contains("into itself"), "{dest}: {why:?}");
+        }
+        for dest in ["", "other/", "builds2/", "buildsx/builds/"] {
+            assert_eq!(plan_refusal(&params(dest, items()), &one, &one), None, "{dest}");
+        }
+        assert_eq!(plan_refusal(&params("builds/", items()), &one, &other), None, "another storage");
+        // A folder one level down: `a/builds/` into `a/builds/` is refused, into `a/` is not.
+        let nested = || vec![item("a/builds/x", "builds/x")];
+        assert!(plan_refusal(&params("a/builds/", nested()), &one, &one).is_some());
+        assert_eq!(plan_refusal(&params("a/", nested()), &one, &one), None);
+        // A plain object has no folder: it may go anywhere.
+        assert_eq!(plan_refusal(&params("a/", vec![item("a/x", "x")]), &one, &one), None);
     }
 
     #[test]

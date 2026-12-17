@@ -56,6 +56,26 @@ export function destinationIsSource(
 }
 
 /**
+ * The selected folder that the destination is, or lies inside (a folder
+ * cannot go into itself), or null. Same bucket only; `destPrefix` is raw input.
+ */
+export function destinationInsideSelectedFolder(
+  sourceBucket: string,
+  selectionKeys: Iterable<RowKey>,
+  destBucket: string,
+  destPrefix: string,
+): string | null {
+  if (sourceBucket !== destBucket) return null;
+  const clean = normalizeDestPrefix(destPrefix);
+  const dest = clean ? `${clean}/` : '';
+  for (const k of selectionKeys) {
+    const id = parseRowKey(k);
+    if (id.kind === 'folder' && dest.startsWith(id.prefix)) return id.prefix;
+  }
+  return null;
+}
+
+/**
  * Why `path` (an object key or folder prefix) cannot be used, or null when it
  * can. Mirrors `check_object_path` in src/api/admin/path_guard.rs: the proxy
  * refuses a `.` or `..` segment and a NUL. Check before any request: the

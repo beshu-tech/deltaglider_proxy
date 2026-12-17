@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Button as RacButton,
   Checkbox as RacCheckbox,
@@ -19,6 +19,9 @@ import { Icon, LeaveMark, type IconName } from './Icon';
  * With no title the group is a box alone (a list, or a lone action row);
  * `captionId` lets a row point at the caption (a disabled row's reason).
  */
+/** The id of the caption of the group a row is in: an invalid row points at it, because the caption holds the reason. */
+const CaptionIdContext = createContext<string | undefined>(undefined);
+
 export function BoxedGroup({ title, caption, captionId, level = 3, children }: {
   title?: string;
   caption?: ReactNode;
@@ -28,11 +31,15 @@ export function BoxedGroup({ title, caption, captionId, level = 3, children }: {
   children: ReactNode;
 }) {
   const Title = level === 2 ? 'h2' : 'h3';
+  const ownId = useId();
+  const id = captionId ?? ownId;
   return (
     <section className="kit-group">
       {title !== undefined && <Title className="kit-group__title">{title}</Title>}
-      <div className="kit-box">{children}</div>
-      {caption !== undefined && <p id={captionId} className="kit-group__caption">{caption}</p>}
+      <CaptionIdContext.Provider value={caption !== undefined ? id : undefined}>
+        <div className="kit-box">{children}</div>
+      </CaptionIdContext.Provider>
+      {caption !== undefined && <p id={id} className="kit-group__caption">{caption}</p>}
     </section>
   );
 }
@@ -197,6 +204,7 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
   end?: ReactNode;
 }) {
   const id = useId();
+  const caption = useContext(CaptionIdContext);
   const [shown, setShown] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const [start, end_] = initialSelection ?? [];
@@ -217,7 +225,7 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
           onChange={(e) => onChange(e.target.value)}
           onBlur={onBlur}
           onKeyDown={onKeyDown}
-          aria-describedby={describedBy}
+          aria-describedby={describedBy ?? (isInvalid ? caption : undefined)}
           aria-invalid={isInvalid || undefined}
           aria-required={isRequired || undefined}
           autoComplete={password ? (password.current ? 'current-password' : 'new-password') : 'off'}
@@ -253,6 +261,7 @@ export function TextAreaRow({ label, value, onChange, onBlur, mono, describedBy,
   rows?: number;
 }) {
   const id = useId();
+  const caption = useContext(CaptionIdContext);
   return (
     <div className="kit-row kit-erow">
       <span className="kit-erow__field">
@@ -265,7 +274,7 @@ export function TextAreaRow({ label, value, onChange, onBlur, mono, describedBy,
           rows={rows}
           onChange={(e) => onChange(e.target.value)}
           onBlur={onBlur}
-          aria-describedby={describedBy}
+          aria-describedby={describedBy ?? (isInvalid ? caption : undefined)}
           aria-invalid={isInvalid || undefined}
           autoComplete="off"
           spellCheck={false}

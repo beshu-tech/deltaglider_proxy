@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { normalizeDestPrefix, destinationIsSource, keyPathError, initialDestPrefix } from '../components/destPrefix';
+import { normalizeDestPrefix, destinationIsSource, destinationInsideSelectedFolder, keyPathError, initialDestPrefix } from '../components/destPrefix';
 import { folderRowKey, objectRowKey } from '../rowKey';
 
 test('normalizeDestPrefix: truth table (from the bug report)', () => {
@@ -98,4 +98,15 @@ test('initialDestPrefix: the browsed folder, else its parent, never the source',
   // A selection that is not in the browsed folder keeps it.
   assert.equal(initialDestPrefix('releases', [folderRowKey('qa-many/')], 'qa-many/'), 'qa-many');
   assert.equal(destinationIsSource('releases', [objectRowKey('a/b/x.zip')], 'releases', initialDestPrefix('releases', [objectRowKey('a/b/x.zip')], 'a/b/')), false);
+});
+
+test('destinationInsideSelectedFolder: a folder never goes into itself or below itself (R1-05)', () => {
+  const sel = [folderRowKey('debug/builds/'), objectRowKey('debug/a.txt')];
+  assert.equal(destinationInsideSelectedFolder('b', sel, 'b', 'debug/builds'), 'debug/builds/');
+  assert.equal(destinationInsideSelectedFolder('b', sel, 'b', 'debug/builds/sub/x'), 'debug/builds/');
+  assert.equal(destinationInsideSelectedFolder('b', sel, 'b', 'debug'), null);
+  assert.equal(destinationInsideSelectedFolder('b', sel, 'b', 'debug/builds2'), null);
+  assert.equal(destinationInsideSelectedFolder('b', sel, 'other', 'debug/builds'), null);
+  assert.equal(destinationInsideSelectedFolder('b', [objectRowKey('x/y')], 'b', 'x'), null);
+  assert.equal(destinationInsideSelectedFolder('b', [folderRowKey('a/')], 'b', ''), null);
 });

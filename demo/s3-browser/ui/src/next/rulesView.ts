@@ -280,6 +280,15 @@ export interface RuleContext {
   now: number;
   /** True: new writes to the bucket are encrypted; null: not known. */
   encrypts: (bucket: string) => boolean | null;
+  /** True: the proxy has this bucket; false: it has not; null (or absent): not known. */
+  exists?: (bucket: string) => boolean | null;
+}
+
+/** One sentence for the named buckets that the proxy does not have; none when all exist or none is known. */
+function missingBucketsLine(ctx: RuleContext, buckets: readonly (string | null)[]): string | null {
+  const gone = [...new Set(buckets.filter((b): b is string => Boolean(b) && ctx.exists?.(b as string) === false))];
+  if (gone.length === 0) return null;
+  return `${gone.length === 1 ? 'The bucket' : 'The buckets'} ${gone.join(' and ')} ${gone.length === 1 ? 'does' : 'do'} not exist. The rule is saved, but it does nothing until ${gone.length === 1 ? 'the bucket exists' : 'they exist'}`;
 }
 
 export interface Effect {
@@ -349,6 +358,8 @@ export function replicationEffect(held: ReplicationRuleConfig | null, next: Repl
   const newDest = held === null || spot(held.destination) !== spot(next.destination);
   const newSrc = held !== null && spot(held.source) !== spot(next.source);
   const lines: string[] = [];
+  const gone = missingBucketsLine(ctx, [next.source.bucket, next.destination.bucket]);
+  if (gone) lines.push(gone);
   let destructive = false;
   if (reaches && next.replicate_deletes) {
     destructive = true;
@@ -382,6 +393,8 @@ function lifecycleWhen(held: LifecycleRuleConfig | null, next: LifecycleRuleConf
 
 export function lifecycleEffect(held: LifecycleRuleConfig | null, next: LifecycleRuleConfig, ctx: RuleContext): Effect {
   const lines: string[] = [];
+  const gone = missingBucketsLine(ctx, [next.bucket, lcDest(next)]);
+  if (gone) lines.push(gone);
   const renamed = held !== null && held.name !== next.name;
   if (renamed) lines.push(renameLine(held, next));
   // A rule that is off never runs, not even by Run Now (api/admin/lifecycle.rs:159-172).

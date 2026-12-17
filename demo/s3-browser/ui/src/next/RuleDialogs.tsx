@@ -10,7 +10,7 @@ import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { relativeTime } from '../utils';
-import { Callout, DialogStatus } from './DialogParts';
+import { Callout, DialogError, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
 import { endedText, endedTone } from './ruleRun';
 import {
@@ -290,7 +290,7 @@ export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpi
       onAction={onRun ? async () => { await onRun(); } : error ? retry : undefined}
     >
       {loading && <p role="status" className="next-dialog-note">{scanned ? `Counting the objects of the saved rule: ${scanned.toLocaleString('en-US')} read` : 'Counting the objects of the saved rule…'}</p>}
-      {error && <p role="alert" className="next-dialog-note kit-dialog__error">{error}</p>}
+      {error && <DialogError>{error}</DialogError>}
       {effect && (effect.destructive ? <Callout>{effect.lines.join('. ')}</Callout> : <p>{effect.lines.join('. ')}</p>)}
       {preview && preview.candidates.length > 0 && (
         <>

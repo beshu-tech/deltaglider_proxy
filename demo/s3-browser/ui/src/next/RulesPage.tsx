@@ -210,9 +210,10 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const rows = new Map<string, JobRow>(jobs.data.jobs.filter((j) => j.kind === kind).map((j) => [j.name, j]));
   const now = Date.now();
   const encrypts = (bucket: string) => origins.data?.buckets.find((b) => b.name === bucket)?.effective_encryption?.encrypts ?? null;
+  const exists = (bucket: string) => (origins.data ? origins.data.buckets.some((b) => b.name === bucket) : null);
   const ctxOf = (name: string | null): RuleContext => {
     const row = name ? rows.get(name) : undefined;
-    return { on, tick, now, encrypts, row: row ? { next_due_at: row.next_due_at, status: row.status, paused: row.paused } : null };
+    return { on, tick, now, encrypts, exists, row: row ? { next_due_at: row.next_due_at, status: row.status, paused: row.paused } : null };
   };
 
   const target = sectionListTarget<Rule[], StorageSectionBody | null>(qc, 'storage', (body) => stored((body?.[kind] as Section | undefined)?.rules), (list) => ({ [kind]: { rules: list } }) as StorageSectionBody);
