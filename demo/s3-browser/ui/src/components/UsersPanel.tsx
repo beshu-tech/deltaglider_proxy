@@ -319,6 +319,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
           style={{ padding: '2px 4px', minWidth: 0, flexShrink: 0 }}
         />
       )}
+      detailOpen={creating || selectedUser !== null}
       detail={detail}
     />
     {cloning && (

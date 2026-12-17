@@ -18,12 +18,17 @@ import { splitForMiddleEllipsis } from '../nameTruncation';
  * grid child) or a `maxWidth`, so it can shrink. `tailChars` sets the most
  * characters kept at the end (20 by default).
  *
+ * The tail always holds the file extension. If the tail alone is wider than
+ * the space, it is cut at its START (`direction: rtl`), so the end stays.
+ *
  * A name that fits stays ONE text node (so `getByText(name)` finds it); the
  * split into a cut head and a fixed tail happens only while the name
  * overflows, measured on layout and on every resize.
  */
 // The split halves are hidden from assistive tech: a screen reader reads the name once, whole.
-const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'pre' };
+// `pre` keeps the spaces at the cut: `nowrap` drops a space at the end of the head and at the start of the tail.
+const KEEP_SPACES: CSSProperties = { whiteSpace: 'pre' };
 
 export default function TruncatedName({
   text,
@@ -78,7 +83,10 @@ export default function TruncatedName({
     return () => observer.disconnect();
   }, [split, text, tail]);
 
-  const cut: CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flexShrink: 1 };
+  const cut: CSSProperties = { ...KEEP_SPACES, overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flexShrink: 1 };
+  // The head gives way first; a tail wider than 65% of the space loses its START, so the end stays.
+  const headCut: CSSProperties = { ...cut, flexShrink: 1000 };
+  const tailCut: CSSProperties = { ...KEEP_SPACES, flexShrink: 1, minWidth: '3ch', maxWidth: '65%', overflow: 'hidden', textOverflow: 'ellipsis', direction: 'rtl', textAlign: 'left' };
   return (
     <span
       ref={rootRef}
@@ -89,8 +97,8 @@ export default function TruncatedName({
     >
       {split && tail ? (
         <>
-          <span style={cut} aria-hidden="true">{head}</span>
-          <span style={{ flexShrink: 0, maxWidth: '75%', overflow: 'hidden' }} aria-hidden="true">{tail}</span>
+          <span style={headCut} aria-hidden="true">{head}</span>
+          <span style={tailCut} aria-hidden="true"><bdi style={{ direction: 'ltr' }}>{tail}</bdi></span>
           <span style={HIDDEN}>{text}</span>
         </>
       ) : (

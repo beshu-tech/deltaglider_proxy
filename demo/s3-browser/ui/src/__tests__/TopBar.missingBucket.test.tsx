@@ -49,3 +49,10 @@ test('a phone header has an upload button', () => {
   screen.getByRole('button', { name: 'Upload files' }).click();
   expect(onUpload).toHaveBeenCalled();
 });
+
+test('a phone header has no shortcuts button: it left no room for the menu button at 320 px (R2-16)', () => {
+  bar({ isMobile: true, onShowShortcuts: () => {} });
+  expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull();
+  bar({ isMobile: false, onShowShortcuts: () => {} });
+  expect(screen.getByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+});

@@ -14,9 +14,15 @@
     /* Full width; cap height so the detail below stays reachable. */
     width: auto !important;
     min-width: 0 !important;
-    max-height: 45vh;
     border-right: none !important;
     border-bottom: 1px solid var(--dg-border);
+  }
+  .dg-master-detail[data-detail-open] .dg-md-list {
+    max-height: 45vh;
+  }
+  /* No row is open: the list takes the whole height, and the empty detail pane would only be white space. */
+  .dg-master-detail:not([data-detail-open]) .dg-md-detail {
+    display: none;
   }
   .dg-md-detail {
     /* Let the detail grow with its content. */

@@ -277,6 +277,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
           style={{ padding: '2px 4px', minWidth: 0 }}
         />
       )}
+      detailOpen={creating || selectedGroup !== null}
       detail={detail}
     />
     {cloning && (

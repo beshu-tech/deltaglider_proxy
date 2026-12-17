@@ -24,8 +24,10 @@ export interface TreeGroup {
  * rows are indented to its text, so the two levels differ in icon, indent,
  * size and colour.
  */
-export function SidebarTree({ label, groups, current, before, after }: {
+export function SidebarTree({ label, groups, current, before, after, wrap = false }: {
   label: string;
+  /** Titles of documents wrap onto more lines; names (backends, buckets) are cut in the middle. */
+  wrap?: boolean;
   groups: TreeGroup[];
   current: string | null;
   /** Controls that change the list (a filter): above the list. */
@@ -60,7 +62,7 @@ export function SidebarTree({ label, groups, current, before, after }: {
                     className={g.parent !== null ? 'kit-tree__row kit-tree__row--child' : 'kit-tree__row'}
                     aria-current={r.id === current ? 'page' : undefined}
                   >
-                    <TruncatedName className="kit-tree__name" text={r.label} />
+                    {wrap ? <span className="kit-tree__name kit-tree__name--wrap">{r.label}</span> : <TruncatedName className="kit-tree__name" text={r.label} />}
                     {r.meta !== undefined && <span className="kit-tree__meta">{r.meta}</span>}
                   </Link>
                 </li>

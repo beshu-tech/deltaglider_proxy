@@ -146,8 +146,8 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
         // The stats never run into the icon group.
         gap: isMobile ? SPACE.xs : SPACE.lg,
         padding: isMobile ? `0 ${SPACE.sm}px` : `0 ${SPACE.md}px`,
-        height: 52,
-        lineHeight: '52px',
+        // A phone puts the breadcrumb on its own row: beside 5 icons it got 20 px.
+        ...(isMobile ? { flexWrap: 'wrap' as const, minHeight: 52, height: 'auto', lineHeight: '44px', paddingBlock: 4, rowGap: 0 } : { height: 52, lineHeight: '52px' }),
         background: 'var(--toolbar-bg)',
         borderBottom: `1px solid ${BORDER}`,
       }}
@@ -159,7 +159,6 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
         {isMobile && (
           <>
             <Button type="text" icon={<MenuOutlined />} onClick={onMenuClick} size="small" aria-label="Open navigation menu" />
-            {bucket && <Breadcrumb bucket={bucket} prefix={prefix} onNavigate={onNavigate} compact />}
           </>
         )}
         {!isMobile && (
@@ -189,6 +188,12 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
           </>
         )}
       </div>
+
+      {isMobile && bucket && (
+        <div style={{ order: 3, flex: '1 0 100%', minWidth: 0, display: 'flex', alignItems: 'center', lineHeight: '32px', paddingBlockEnd: 4 }}>
+          <Breadcrumb bucket={bucket} prefix={prefix} onNavigate={onNavigate} compact />
+        </div>
+      )}
 
       {/* Right: action icons */}
       <Space size={4} style={{ flexShrink: 0 }}>
@@ -235,7 +240,8 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
             style={{ color: TEXT_MUTED, transition: 'color 0.15s' }}
           />
         )}
-        {onShowShortcuts && (
+        {/* A phone has no keyboard, and at 320 px this button left no room for the menu button. */}
+        {onShowShortcuts && !isMobile && (
           <Button
             type="text"
             icon={<QuestionCircleOutlined />}

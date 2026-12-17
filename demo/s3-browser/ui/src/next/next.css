@@ -230,6 +230,10 @@
   max-width: 720px;
   margin-inline: auto;
 }
+/* A table of several columns (users, groups) gets room, so a name is not cut while the page has free space. */
+.next-clamp--table {
+  max-width: 960px;
+}
 /* The head starts on the row text's edge (the box padding), like the group titles. */
 .next-pagehead {
   display: flex;
@@ -246,8 +250,9 @@
   align-items: center;
   gap: 12px;
 }
+/* Basis auto: the title wraps its button to the next row before it breaks a word. */
 .next-title {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   margin: 0;
   font-size: 20px;

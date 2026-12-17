@@ -121,7 +121,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
   const groups = useMemo(() => docsTreeGroups(v.grouped), [v.grouped]);
   const current = v.showLanding || v.unknownDocId ? null : v.selectedId;
   const objects = toObjectsUrl(buildBrowserUrl({}));
-  const sidebar = <SidebarTree label="Documentation pages" groups={groups} current={current} />;
+  const sidebar = <SidebarTree label="Documentation pages" groups={groups} current={current} wrap />;
   const mainMenu: MenuEntry[][] = [
     [
       { id: 'objects', label: 'Objects', href: objects },

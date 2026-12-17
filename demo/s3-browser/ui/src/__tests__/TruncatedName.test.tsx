@@ -23,12 +23,47 @@ describe('splitForMiddleEllipsis', () => {
   });
 });
 
+describe('the tail keeps the file extension (R1-45)', () => {
+  test('a short stem still keeps the whole extension and some characters before it', () => {
+    const { head, tail } = splitForMiddleEllipsis('report-final.tar.gz');
+    expect(tail.endsWith('.tar.gz')).toBe(true);
+    expect(tail.length).toBeGreaterThanOrEqual('.tar.gz'.length + 3);
+    expect(head + tail).toBe('report-final.tar.gz');
+  });
+  test('a name of 12 characters with an extension never loses its dot', () => {
+    expect(splitForMiddleEllipsis('my file.json').tail).toBe('ile.json');
+  });
+  test('a name without an extension keeps the old tail rule', () => {
+    expect(splitForMiddleEllipsis('db-archive-prod-eu').tail).toBe('rod-eu');
+  });
+});
+
 test('TruncatedName renders the full name as text and as the hover title', () => {
   const name = 'qa-this-is-a-very-long-bucket-name-to-test-overflow-in-ui-12345';
   const { container } = render(<TruncatedName text={name} />);
   const root = container.firstElementChild as HTMLElement;
   expect(root.textContent).toBe(name);
   expect(root.title).toBe(name);
+});
+
+test('a split name keeps its spaces at the cut (R2-17)', () => {
+  const name = 'How to take a proxy to production in a few steps';
+  const sw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+  const cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 500 });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 100 });
+  try {
+    const { container } = render(<TruncatedName text={name} />);
+    const root = container.firstElementChild as HTMLElement;
+    // `white-space: nowrap` collapses a space at the end of the head and at the start of the tail.
+    expect(root.children[0]).toHaveStyle({ whiteSpace: 'pre' });
+    expect(root.children[1]).toHaveStyle({ whiteSpace: 'pre' });
+  } finally {
+    if (sw) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', sw);
+    else delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+    if (cw) Object.defineProperty(HTMLElement.prototype, 'clientWidth', cw);
+    else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+  }
 });
 
 test('title={false} leaves the hover text to an ancestor', () => {

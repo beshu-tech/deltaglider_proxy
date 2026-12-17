@@ -71,6 +71,8 @@ interface MasterDetailPanelProps<T> {
    */
   listEmptyState?: ReactNode;
 
+  /** The detail pane shows a form (a row is open, or a new one is being made), not the empty state. */
+  detailOpen: boolean;
   /** The right-hand detail pane (form-or-empty-state). */
   detail: ReactNode;
 }
@@ -95,6 +97,7 @@ export default function MasterDetailPanel<T>({
   error,
   onRetry,
   listEmptyState,
+  detailOpen,
   detail,
 }: MasterDetailPanelProps<T>) {
   const colors = useColors();
@@ -102,6 +105,7 @@ export default function MasterDetailPanel<T>({
   return (
     <div
       className="dg-master-detail"
+      data-detail-open={detailOpen ? '' : undefined}
       style={
         {
           display: 'flex',

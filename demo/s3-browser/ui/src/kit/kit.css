@@ -243,6 +243,9 @@
   font-size: 14px;
   font-weight: 700;
 }
+.kit-banner:has(> .kit-banner__actions) {
+  grid-template-columns: auto minmax(0, max-content) auto auto;
+}
 .kit-banner--urgent {
   background: color-mix(in srgb, var(--kit-destructive) 14%, var(--kit-surface));
 }
@@ -329,6 +332,11 @@
 }
 .kit-tree__name {
   flex: 1;
+}
+.kit-tree__name--wrap {
+  min-width: 0;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
 }
 .kit-tree__meta {
   flex: none;
