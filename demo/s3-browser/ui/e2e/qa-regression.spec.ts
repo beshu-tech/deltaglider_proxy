@@ -364,6 +364,8 @@ test('3. bulk copy, move, ZIP, delete; refusals for move-into-source and path es
   await expect(inside.getByRole('alert')).toContainText('A folder cannot go into itself');
   await expect(inside.locator('.ant-modal-footer .ant-btn-primary')).toBeDisabled();
   await inside.getByRole('button', { name: 'Cancel' }).click();
+  // A typed destination asks before Cancel throws it away.
+  await page.getByRole('dialog').filter({ hasText: 'Discard your input?' }).getByRole('button', { name: 'Discard' }).click();
   expect(await getText(BUCKET, 'mv/sub/a.txt')).toBe('SUB-A');
   expect(await getText(BUCKET, 'mv/a.txt')).toBe('A');
   // The selection survives a refused move, so the user can retry.
@@ -376,6 +378,7 @@ test('3. bulk copy, move, ZIP, delete; refusals for move-into-source and path es
   await expect(picker.getByRole('alert')).toContainText('cannot be "." or ".."');
   await expect(picker.locator('.ant-modal-footer .ant-btn-primary')).toBeDisabled();
   await picker.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('dialog').filter({ hasText: 'Discard your input?' }).getByRole('button', { name: 'Discard' }).click();
   // The server refuses the same shape on its own (a client that skips the UI).
   const r = await page.request.post('/_/api/admin/jobs', {
     data: {

@@ -68,3 +68,17 @@ test('R2-03: the request rule dialog asks on Esc after the name was typed', asyn
   expect((await screen.findAllByText('Discard your input?')).length).toBeGreaterThan(0);
   expect(close).not.toHaveBeenCalled();
 });
+
+test('after Discard, a close that is a route change is not asked a second time', async () => {
+  const seen: Array<boolean | null> = [];
+  const close = vi.fn(async () => {
+    const q = pendingLeaveQuestion();
+    seen.push(q === null ? null : await q);
+  });
+  render(modal(close));
+  await userEvent.type(screen.getByLabelText('Bucket name'), 'abc');
+  await userEvent.keyboard('{Escape}');
+  await userEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  await vi.waitFor(() => expect(seen).toHaveLength(1));
+  expect(seen[0] === null || seen[0] === true).toBe(true);
+});

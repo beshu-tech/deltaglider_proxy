@@ -90,11 +90,14 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
   useLeaveGuard(
     typed
       ? () =>
-          new Promise<boolean>((resolve) => {
-            answerLeave(false);
-            leaving.current = resolve;
-            setAsking(true);
-          })
+          // After Discard the dialog's own close may be a route change: it is not asked a second time.
+          discarding.current
+            ? Promise.resolve(true)
+            : new Promise<boolean>((resolve) => {
+                answerLeave(false);
+                leaving.current = resolve;
+                setAsking(true);
+              })
       : null,
   );
   return (

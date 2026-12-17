@@ -15,8 +15,13 @@ export function GuardedModal({ onCancel, busy, modalRender, ...rest }: ModalProp
   const box = useRef<HTMLDivElement>(null);
   const { changed, reset, handlers } = useFormChanged(box);
   const open = Boolean(rest.open);
+  // Once the user said Discard, the close that follows (it may be a route change) is not asked again.
+  const discarded = useRef(false);
   useEffect(() => {
-    if (!open) reset();
+    if (!open) {
+      reset();
+      discarded.current = false;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the dialog closes
   }, [open]);
   const dirty = open && changed && !busy;
@@ -30,13 +35,22 @@ export function GuardedModal({ onCancel, busy, modalRender, ...rest }: ModalProp
     });
   const cancel = () => {
     if (!dirty) onCancel();
-    else void ask().then((yes) => yes && onCancel());
+    else
+      void ask().then((yes) => {
+        if (!yes) return;
+        discarded.current = true;
+        onCancel();
+      });
   };
   useLeaveGuard(
     dirty
       ? async () => {
+          if (discarded.current) return true;
           const yes = await ask();
-          if (yes) onCancel();
+          if (yes) {
+            discarded.current = true;
+            onCancel();
+          }
           return yes;
         }
       : null,

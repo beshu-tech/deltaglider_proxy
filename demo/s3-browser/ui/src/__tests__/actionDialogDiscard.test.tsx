@@ -161,3 +161,20 @@ test('while its own action is pending, the dialog does not hold the page back', 
   await userEvent.click(screen.getByRole('button', { name: 'Create' }));
   expect(pendingLeaveQuestion()).toBeNull();
 });
+
+// Combination R2-02 + URL overlays: a dialog that closes by a route change must not ask a second time after Discard.
+test('after Discard, the route change that closes the dialog is not asked again', async () => {
+  const seen: Array<boolean | null> = [];
+  const close = vi.fn(async () => {
+    const q = pendingLeaveQuestion();
+    seen.push(q === null ? null : await q);
+  });
+  render(form(close));
+  await userEvent.type(screen.getByLabelText('Name'), 'abc');
+  await userEvent.keyboard('{Escape}');
+  await userEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(seen).toHaveLength(1));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(seen[0] === null || seen[0] === true).toBe(true);
+});
