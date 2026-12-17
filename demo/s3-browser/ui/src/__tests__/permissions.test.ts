@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { canUse } from '../permissions';
+import { canSeeBucket, canUse } from '../permissions';
 import type { WhoamiResponse } from '../adminApi/whoami';
 
 const identity: WhoamiResponse = {
@@ -84,4 +84,19 @@ test('canUse: open mode allows everything; no identity denies everything', () =>
   const openIdentity: WhoamiResponse = { mode: 'open', version: 'test', user: null };
   assert.equal(canUse(openIdentity, 'write', 'anything', 'anywhere'), true);
   assert.equal(canUse(null, 'read', 'artifacts', 'team-a/report.txt'), false);
+});
+
+// R1-15: a bucket the account cannot see answers 403 to the bucket status: do not ask.
+test('canSeeBucket: an Allow rule on the bucket or on a prefix of it, an admin, or open access', () => {
+  const user = (resources: string[], effect: 'Allow' | 'Deny' = 'Allow') =>
+    ({ mode: 'iam', user: { name: 'x', access_key_id: 'K', is_admin: false, permissions: [{ id: 1, effect, actions: ['read'], resources }] } }) as never;
+  assert.equal(canSeeBucket(user(['releases/*']), 'releases'), true);
+  assert.equal(canSeeBucket(user(['releases/ci/*']), 'releases'), true);
+  assert.equal(canSeeBucket(user(['rel*']), 'releases'), true);
+  assert.equal(canSeeBucket(user(['*']), 'releases'), true);
+  assert.equal(canSeeBucket(user(['other/*']), 'releases'), false);
+  assert.equal(canSeeBucket(user(['releases/*'], 'Deny'), 'releases'), false);
+  assert.equal(canSeeBucket(null, 'releases'), false);
+  assert.equal(canSeeBucket({ mode: 'open', user: null }, 'releases'), true);
+  assert.equal(canSeeBucket({ mode: 'bootstrap', user: { name: 'a', access_key_id: 'K', is_admin: true } } as never, 'releases'), true);
 });

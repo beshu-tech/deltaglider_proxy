@@ -143,3 +143,14 @@ describe('the inspected object', () => {
     expect(caps.canDeleteInspected).toBe(true);
   });
 });
+
+// R1-12: a folder the user may not list is not an empty folder.
+test('canListFolder: the list permission of the folder, not the read permission', () => {
+  const blind = iam([{ actions: ['read'], resources: ['releases/*'] }]);
+  const scoped = iam([{ actions: ['list', 'read'], resources: ['releases/*'], conditions: { StringLike: { 's3:prefix': ['ci/*'] } } }]);
+  expect(deriveBrowserCapabilities(input({ identity: READER, prefix: 'a/' })).canListFolder).toBe(true);
+  expect(deriveBrowserCapabilities(input({ identity: blind, prefix: 'a/' })).canListFolder).toBe(false);
+  expect(deriveBrowserCapabilities(input({ identity: scoped, prefix: 'ci/x/' })).canListFolder).toBe(true);
+  expect(deriveBrowserCapabilities(input({ identity: scoped, prefix: 'many-folders/' })).canListFolder).toBe(false);
+  expect(deriveBrowserCapabilities(input({ identity: BOOTSTRAP, prefix: 'a/' })).canListFolder).toBe(true);
+});

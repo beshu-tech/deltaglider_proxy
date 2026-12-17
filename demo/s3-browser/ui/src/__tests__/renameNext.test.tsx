@@ -114,6 +114,8 @@ test('a failed move keeps the dialog, the name and the cause, and the source sta
 test.each([
   ['an empty name', '', 'Type a new name'],
   ['the same name', 'readme.md', 'This is the current name'],
+  ['a trailing space', 'b.md ', 'A name cannot start or end with a space'],
+  ['a leading space', ' b.md', 'A name cannot start or end with a space'],
   ['a slash', 'a/b.md', 'A name cannot hold “/”: use Move To… for another folder'],
 ])('%s is refused before any request', async (_case, typed, error) => {
   showObjects(DELETER, { s3: { prefix: 'docs/', objects: [OBJ] } });

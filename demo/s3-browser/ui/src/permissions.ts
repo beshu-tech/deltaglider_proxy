@@ -104,6 +104,20 @@ export function canUse(identity: WhoamiResponse | null, action: UiAction, bucket
   );
 }
 
+/**
+ * Whether the account can see the bucket at all, as the server decides it (`can_see_bucket`): any
+ * Allow rule on the bucket or on a prefix of it. A bucket it cannot see answers 403 to the bucket status.
+ */
+export function canSeeBucket(identity: WhoamiResponse | null, bucket: string): boolean {
+  if (!identity || !bucket) return false;
+  if (identity.mode === 'open' || identity.mode === 'bootstrap' || identity.user?.is_admin) return true;
+  return (identity.user?.permissions ?? []).some(
+    (p) =>
+      (p.effect ?? 'Allow').toLowerCase() !== 'deny' &&
+      p.resources.some((r) => globMatches(r.split('/')[0], bucket)),
+  );
+}
+
 /** Derive writable folder roots for this user in a bucket. */
 export function writablePrefixesForBucket(identity: WhoamiResponse | null, bucket: string): string[] {
   if (!identity || !bucket) return [];

@@ -134,7 +134,8 @@ export default function BrowserScreen({
             onlyHiddenEntries={!s3.searchQuery && !s3.showHidden && s3.allFolders.length > 0}
             emptied={emptied}
             bucketCount={bucketCount}
-            canUpload={caps.canUpload}
+            canUpload={caps.canWriteFolder}
+            canList={caps.canListFolder}
             canCreateBucket={caps.canCreateBucket}
             canAdmin={canAdmin}
             onReload={s3.mutate}

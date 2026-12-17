@@ -403,3 +403,10 @@ test('a waiting row whose object the listing shows written again comes back', as
   );
   expect(await screen.findByRole('button', { name: 'a.txt Menu' })).toBeInTheDocument();
 });
+
+test('an empty listing of a bucket the account may not list says so, never "Nothing is stored" (R1-12)', async () => {
+  const blind = iam([{ effect: 'Allow', actions: ['read'], resources: ['releases/*'] }]);
+  show(blind, false, { objects: [], prefix: 'many-folders/' });
+  expect(await screen.findByText('You Cannot List This Folder')).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing is stored/)).toBeNull();
+});

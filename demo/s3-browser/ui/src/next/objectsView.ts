@@ -117,6 +117,7 @@ const MAX_KEY_BYTES = 1024;
 /** Why `name` cannot be a new folder in `prefix`, or null. `folders`: the folder prefixes listed there. Pure. */
 export function folderNameError(name: string, prefix: string, folders: string[]): string | null {
   if (name.trim() === '') return 'Type a name for the folder';
+  if (name !== name.trim()) return 'A folder name cannot start or end with a space';
   if (name.includes('/')) return 'A folder name cannot hold “/”';
   if (name === '.' || name === '..') return 'A folder name cannot be “.” or “..”';
   if (name.includes('\0')) return 'A folder name cannot hold a NUL character';

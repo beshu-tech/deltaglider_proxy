@@ -19,6 +19,7 @@ function mount(over: Partial<Props> = {}) {
     onlyHiddenEntries: false,
     bucketCount: 1,
     canUpload: true,
+    canList: true,
     canCreateBucket: false,
     canAdmin: false,
     onReload: vi.fn(),
@@ -92,4 +93,26 @@ test('an admin also sees the demo data action, below Upload', () => {
   const upload = screen.getByRole('button', { name: /Upload files/ });
   const demo = screen.getByRole('button', { name: /Add demo data to releases/ });
   expect(upload.compareDocumentPosition(demo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// R1-12: a folder the user may not list says so, instead of "Nothing is stored".
+test('an empty listing of a folder the user may not list says there is no list permission', () => {
+  mount({ prefix: 'many-folders/', canList: false });
+  expect(screen.getByText('You cannot list this folder')).toBeInTheDocument();
+  expect(screen.getByText(/no permission to list releases\/many-folders\//)).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing is stored/)).toBeNull();
+});
+
+// R1-13: upload is offered where the user may write, not where the upload page has a writable prefix elsewhere.
+test('a read-only folder offers no upload button', () => {
+  mount({ prefix: 'builds/', canUpload: false });
+  expect(screen.queryByRole('button', { name: /Upload files here/ })).toBeNull();
+});
+
+// R1-14: a user who cannot create a bucket is not told to.
+test('no buckets and no right to create one: no "Create a bucket" advice', () => {
+  mount({ bucketCount: 0, canCreateBucket: false });
+  expect(screen.getByText('There are no buckets')).toBeInTheDocument();
+  expect(screen.queryByText(/Create a bucket before/)).toBeNull();
+  expect(screen.getByText(/ask an administrator/i)).toBeInTheDocument();
 });

@@ -18,6 +18,7 @@ const MAX_KEY_BYTES = 1024;
 export function renameNameError(name: string, key: string): string | null {
   if (name.trim() === '') return 'Type a new name';
   if (name === getFileName(key)) return 'This is the current name';
+  if (name !== name.trim()) return 'A name cannot start or end with a space';
   if (name.includes('/')) return 'A name cannot hold “/”: use Move To… for another folder';
   if (name === '.' || name === '..') return 'A name cannot be “.” or “..”';
   if (name.includes('\0')) return 'A name cannot hold a NUL character';

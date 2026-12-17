@@ -8,7 +8,7 @@ import { parentPrefix } from '../utils';
 import { plainError } from '../plainError';
 import { SPACE } from '../components/shared-styles';
 import { useColors } from '../ThemeContext';
-import { MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
+import { CANNOT_LIST_TITLE, MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
 
 interface Props {
   bucket: string;
@@ -23,7 +23,10 @@ interface Props {
   emptied?: boolean;
   /** null until the sidebar has listed the buckets. */
   bucketCount: number | null;
+  /** The account may write into this folder (not: some other folder). */
   canUpload: boolean;
+  /** The account may list this folder. */
+  canList: boolean;
   canCreateBucket: boolean;
   canAdmin: boolean;
   /** Retry, and after demo data: list again. */
@@ -50,6 +53,7 @@ export default function ListingPlaceholder({
   emptied = false,
   bucketCount,
   canUpload,
+  canList,
   canCreateBucket,
   canAdmin,
   onReload,
@@ -95,6 +99,9 @@ export default function ListingPlaceholder({
     </Button>
   ) : undefined;
 
+  if (!canList) {
+    return <EmptyState icon={<FolderOpenOutlined />} title={CANNOT_LIST_TITLE} hint={cannotListHint(bucket, prefix)} secondaryAction={goUp} />;
+  }
   if (searchQuery) {
     return (
       <EmptyState
@@ -109,7 +116,7 @@ export default function ListingPlaceholder({
       <EmptyState
         icon={<InboxOutlined />}
         title="There are no buckets"
-        hint="Create a bucket before uploading objects or generating demo data."
+        hint={canCreateBucket ? 'Create a bucket before uploading objects or generating demo data.' : 'This account cannot see any bucket. Ask an administrator for access.'}
         action={canCreateBucket ? (
           <Button type="primary" onClick={onCreateBucket}>Create a bucket</Button>
         ) : undefined}

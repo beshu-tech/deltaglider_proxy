@@ -27,12 +27,12 @@ import { getBucket, hasCredentials, disconnect, initFromSession, getCredentials 
 import { clearSessionCredentials } from './sessionApi';
 import { adminLogout, whoami, checkSession, resolveIamIdentity } from './adminApi';
 import type { WhoamiResponse } from './adminApi';
-import { deriveSessionCapabilities, hasSessionToEnd, showsFilesOnlyTip } from './sessionCapabilities';
+import { deriveSessionCapabilities, hasSessionToEnd, showsFilesOnlyTip, showsSettingsEntry } from './sessionCapabilities';
 import { deriveBrowserCapabilities } from './browserCapabilities';
 import { useColors } from './ThemeContext';
 import useComputeSize from './useComputeSize';
 import { NavigationContext } from './NavigationContext';
-import { canRequestPrefixUsageScan, canUse, writablePrefixesForBucket } from './permissions';
+import { canRequestPrefixUsageScan, canSeeBucket, canUse, writablePrefixesForBucket } from './permissions';
 import { useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
@@ -133,7 +133,7 @@ export default function App() {
   // Maintenance (re-encryption) status for the active bucket. Polls fast
   // while a job runs; the banner self-dismisses on completion. Reads keep
   // working — only write affordances are disabled below.
-  const bucketStatusQuery = useBucketMaintenance(view === 'browser' ? activeBucket || null : null);
+  const bucketStatusQuery = useBucketMaintenance(view === 'browser' && canSeeBucket(identity, activeBucket) ? activeBucket : null);
   const bucketStatus = bucketStatusQuery.data;
   const runningBulk = useMemo(() => bucketStatus?.bulk ?? [], [bucketStatus]);
   // The server's write gate decides: a migration that is being cancelled
@@ -441,7 +441,7 @@ export default function App() {
       identityLabel={who.name}
       identityDetail={who.detail}
       onBrowserClick={view === 'browser' ? undefined : () => navigate(buildViewUrl('browser'))}
-      onSettingsClick={view === 'admin' || topBarHasSettings ? undefined : openSettings}
+      onSettingsClick={showsSettingsEntry(canAdmin, view, topBarHasSettings) ? openSettings : undefined}
       onDocsClick={view === 'docs' ? undefined : () => navigate(buildViewUrl('docs'))}
       onLogout={handleLogout}
       showHidden={includeBrowserToggles ? s3.showHidden : undefined}
@@ -526,7 +526,7 @@ export default function App() {
               identity={identity}
               includeBucketOrigins={sessionCaps.canLoadBucketOrigins}
               adminSession={hasAdminSession}
-              filesOnlyKey={showsFilesOnlyTip(identity?.mode, sessionCaps) ? (currentAccessKey ?? who.name) : undefined}
+              filesOnlyKey={showsFilesOnlyTip(identity?.mode, sessionCaps, canAdmin) ? (currentAccessKey ?? who.name) : undefined}
               writesBlocked={bucketBusy}
               runningJobs={runningBulk.length}
               bulkJobs={runningBulk}
@@ -704,7 +704,7 @@ export default function App() {
             {view !== 'upload' && <h1 className="sr-only">{pageTitle(view, activeBucket, view === 'admin' ? headerForPath(subPath)?.title : undefined)}</h1>}
             {/* A plain div: AntD's Layout.Content is a second <main>. */}
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
-              <FileBrowserSessionTip visible={view === 'browser' && showsFilesOnlyTip(identity?.mode, sessionCaps)} userKey={currentAccessKey ?? who.name} />
+              <FileBrowserSessionTip visible={view === 'browser' && showsFilesOnlyTip(identity?.mode, sessionCaps, canAdmin)} userKey={currentAccessKey ?? who.name} />
               {content}
             </div>
           </main>

@@ -17,6 +17,12 @@ export function nothingStoredHint(bucket: string, prefix: string, canUpload: boo
   return `Nothing is stored under ${bucket}/${prefix}. A folder exists only while it holds files, so check the path for a typo${canUpload ? ', or upload files to create it' : ''}.`;
 }
 
+/** The empty listing of a folder that the account may not list: say that, never "nothing is stored". */
+export const CANNOT_LIST_TITLE = 'You cannot list this folder';
+export function cannotListHint(bucket: string, prefix: string): string {
+  return `Your account has no permission to list ${bucket}/${prefix}, so the proxy shows no objects, although it may hold some. Ask an administrator for list access.`;
+}
+
 export const FILES_ONLY_TIP = {
   title: 'Signed in for files only',
   text: 'You connected with an access key, so you can browse buckets and objects, and copy, move, download or delete the ones your permissions allow. For folder sizes, metrics, and full bucket details in the inspector, open Settings and sign in as an administrator (bootstrap password or an admin IAM account, depending on your setup).',

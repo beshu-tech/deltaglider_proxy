@@ -48,7 +48,16 @@ export function hasSessionToEnd(mode: string | undefined, adminGui: boolean): bo
   return mode !== 'open' || adminGui;
 }
 
-/** The "Signed in for files only" tip: for a sign-in with an access key. Open access has no sign-in. */
-export function showsFilesOnlyTip(mode: string | undefined, caps: Pick<SessionCapabilities, 'signedInForFilesOnly'>): boolean {
-  return mode !== 'open' && caps.signedInForFilesOnly;
+/**
+ * The "Signed in for files only" tip: for an administrator who signed in with an access key (it
+ * points at the Settings sign-in). Open access has no sign-in, and a user who is no administrator
+ * has nothing to sign in to.
+ */
+export function showsFilesOnlyTip(mode: string | undefined, caps: Pick<SessionCapabilities, 'signedInForFilesOnly'>, canAdmin: boolean): boolean {
+  return mode !== 'open' && caps.signedInForFilesOnly && canAdmin;
+}
+
+/** The account menu's Settings entry: administrators only, and not on a screen that has its own button. */
+export function showsSettingsEntry(canAdmin: boolean, view: string, topBarHasSettings: boolean): boolean {
+  return canAdmin && view !== 'admin' && !topBarHasSettings;
 }
