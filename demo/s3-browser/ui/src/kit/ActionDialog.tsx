@@ -67,7 +67,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
   const { changed, reset, handlers } = useFormChanged(form);
   // Another title is another dialog in the same place (a step): it starts clean.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the title changes
-  useLayoutEffect(() => reset(true), [title]);
+  useLayoutEffect(() => reset(), [title]);
   // While its own action runs the dialog is not held back: the action may open the new page itself (New Group, New Folder).
   const typed = changed && !escapeKeepsInput && !isBusy && !action?.isPending;
   const [missing, setMissing] = useState<string[]>([]);
@@ -80,6 +80,15 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
   });
   const [asking, setAsking] = useState(false);
   const discarding = useRef(false);
+  // What runs after Discard: the dialog's own close (Esc, mask) or its Cancel button's.
+  const afterDiscard = useRef(onEscape);
+  // Cancel is Esc: a changed dialog asks first, a step back that keeps its input does not.
+  const requestClose = (close: () => void) => {
+    if (typed) {
+      afterDiscard.current = close;
+      setAsking(true);
+    } else close();
+  };
   // A Back press or a link waits for the answer of the discard question.
   const leaving = useRef<((go: boolean) => void) | null>(null);
   const answerLeave = (go: boolean) => {
@@ -96,6 +105,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
             : new Promise<boolean>((resolve) => {
                 answerLeave(false);
                 leaving.current = resolve;
+                afterDiscard.current = onEscape;
                 setAsking(true);
               })
       : null,
@@ -106,8 +116,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
       isOpen
       onOpenChange={(open) => {
         if (open) return;
-        if (typed) setAsking(true);
-        else onEscape();
+        requestClose(onEscape);
       }}
       isDismissable={false}
       className="kit-scrim kit-scrim--sheet kit-overlay"
@@ -127,7 +136,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
             <div className="kit-adialog__head">
               <span className="kit-adialog__start">
                 {cancel && (
-                  <Button variant="normal" onPress={cancel.onPress} isDisabled={cancel.isDisabled}>
+                  <Button variant="normal" onPress={() => requestClose(cancel.onPress)} isDisabled={cancel.isDisabled}>
                     {cancel.label}
                   </Button>
                 )}
@@ -186,7 +195,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
         discarding.current = true;
         setAsking(false);
         answerLeave(true);
-        onEscape();
+        afterDiscard.current();
       }}
     >
       <p>What you typed is lost.</p>

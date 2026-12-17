@@ -29,8 +29,9 @@ export function useFormChanged(box: RefObject<HTMLElement | null>) {
   const touchedList = useRef<Field[]>([]);
   const carried = useRef(false);
   const lastChanged = useRef(false);
-  const startCount = useRef<number | null>(null);
-  const pressed = useRef(false);
+  // The field count at the last button press: a count that moves after the press is the press's doing (Add Header).
+  const pressCount = useRef<number | null>(null);
+  const reshaped = useRef(false);
   const toggled = useRef(false);
   const [changed, setChanged] = useState(false);
   const fields = () => [...(box.current?.querySelectorAll<Field>(FIELDS) ?? [])];
@@ -39,11 +40,11 @@ export function useFormChanged(box: RefObject<HTMLElement | null>) {
   };
   const compute = () => {
     const list = fields();
-    startCount.current ??= list.length;
-    const reshaped = pressed.current && list.length !== startCount.current;
+    if (pressCount.current !== null && list.length !== pressCount.current) reshaped.current = true;
+    pressCount.current = null;
     if (lastChanged.current && touchedList.current.some((f) => !f.isConnected)) carried.current = true;
     touchedList.current = touchedList.current.filter((f) => f.isConnected);
-    lastChanged.current = carried.current || toggled.current || reshaped || list.some((f) => touched.current.has(f) && fieldValue(f) !== base.current.get(f));
+    lastChanged.current = carried.current || toggled.current || reshaped.current || list.some((f) => touched.current.has(f) && fieldValue(f) !== base.current.get(f));
     return lastChanged.current;
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the live DOM each render; the equality check stops the loop
@@ -55,10 +56,17 @@ export function useFormChanged(box: RefObject<HTMLElement | null>) {
   // Before a press, a key or a focus reaches a field, its value is the start value.
   const before = (e: SyntheticEvent) => {
     const f = asField(e.target);
-    if (f) seed([f]);
+    // A click already flipped a box or radio: its start value is the one the render seeded.
+    if (f && !(e.type === 'click' && f instanceof HTMLInputElement && (f.type === 'checkbox' || f.type === 'radio'))) seed([f]);
     if (e.target instanceof HTMLElement) {
-      if (e.target.closest('button')) pressed.current = true;
-      if (e.type === 'click' && e.target.closest(TOGGLES)) toggled.current = true;
+      if (e.type === 'click' && e.target.closest('button')) pressCount.current = fields().length;
+      // A real input is compared with its start value; only a control that is no input counts by its press.
+      const hit = e.type === 'click' ? e.target.closest(TOGGLES) : null;
+      if (hit && !f && !hit.querySelector(FIELDS) && !hit.closest('label')) {
+        toggled.current = true;
+        // A switch or option that no field event follows still counts.
+        setChanged(true);
+      }
     }
   };
   const after = (e: SyntheticEvent) => {
@@ -69,10 +77,10 @@ export function useFormChanged(box: RefObject<HTMLElement | null>) {
     }
     setChanged(compute());
   };
-  // Start clean: a dialog that stays mounted while closed (count 0 until it opens), or another dialog in the same place.
-  const reset = (recount = false) => {
-    startCount.current = recount ? fields().length : null;
-    pressed.current = false;
+  // Start clean: a dialog that stays mounted while closed, or another dialog in the same place.
+  const reset = () => {
+    pressCount.current = null;
+    reshaped.current = false;
     toggled.current = false;
     touched.current = new WeakSet();
     touchedList.current = [];

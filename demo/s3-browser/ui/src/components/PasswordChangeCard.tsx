@@ -11,6 +11,7 @@ import MaskedSecretInput from './MaskedSecretInput';
 import { CodeTokenText } from './CodeTokenText';
 import { useColors } from '../ThemeContext';
 import { focusFirstInvalid } from '../kit/focus';
+import { PASSWORD_DIRTY_KEY, useDirtyFlag } from '../useDirtyFlag';
 
 export default function PasswordChangeCard() {
   const { cardStyle, inputRadius } = useCardStyles();
@@ -18,6 +19,8 @@ export default function PasswordChangeCard() {
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  // R3-05: typed passwords ask before the sidebar or Back drops them.
+  useDirtyFlag(PASSWORD_DIRTY_KEY, currentPassword !== '' || newPassword !== '');
   const [changing, setChanging] = useState(false);
   const [result, setResult] = useState<{ ok: true } | { ok: false; error: PlainError } | null>(null);
   // The button is always usable; a click checks the fields and marks the

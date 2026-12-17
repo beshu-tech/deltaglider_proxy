@@ -128,10 +128,16 @@ test('the review shows the YAML of the answers; Save and Start applies it and op
   renderWithQuery(<Page />);
   await user.click(await screen.findByRole('button', { name: 'Next' }));
   await user.type(screen.getByRole('textbox', { name: 'Data Directory' }), '/srv/dg');
+  const { getDirtySections } = await import('../useDirtySection');
+  await waitFor(() => expect(getDirtySections().has('setup')).toBe(true));
   await user.click(screen.getByRole('button', { name: 'Next' }));
   await user.click(await screen.findByRole('button', { name: 'Next' }));
   await user.click(await screen.findByRole('button', { name: 'Next' }));
   expect(await screen.findByRole('region', { name: 'The configuration that the wizard applies' })).toHaveTextContent('filesystem: "/srv/dg"');
+  // R3-06: the dashboard navigation after the apply is never asked.
+  go.mockImplementation((u: string) => {
+    if (u.includes('dashboard')) expect(getDirtySections().has('setup')).toBe(false);
+  });
   await user.click(screen.getByRole('button', { name: 'Save and Start' }));
   await waitFor(() => expect(go).toHaveBeenLastCalledWith('/_/admin/dashboard?ui=next'));
   expect(http.calls.filter((c) => c.method === 'POST' && c.path === '/_/api/admin/config/apply')).toHaveLength(1);
@@ -205,4 +211,21 @@ test('the public bucket step lowercases the name and adds it to the YAML', async
   expect(screen.getByRole('textbox', { name: 'Bucket Name' })).toHaveValue('docsx');
   await user.click(screen.getByRole('button', { name: 'Next' }));
   expect(await screen.findByRole('region', { name: 'The configuration that the wizard applies' })).toHaveTextContent('public: true');
+});
+
+// R3-06: the answers ask before they are dropped; a clean or saved wizard asks nothing.
+test('the wizard is dirty once an answer differs from its start value, and clean again when put back', async () => {
+  config();
+  const { getDirtySections } = await import('../useDirtySection');
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('radio', { name: /^Filesystem/ }));
+  expect(getDirtySections().has('setup')).toBe(false);
+  await user.click(screen.getByRole('radio', { name: /^S3-compatible/ }));
+  await waitFor(() => expect(getDirtySections().has('setup')).toBe(true));
+  const unload = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(unload);
+  expect(unload.defaultPrevented).toBe(true);
+  await user.click(screen.getByRole('radio', { name: /^Filesystem/ }));
+  await waitFor(() => expect(getDirtySections().has('setup')).toBe(false));
 });

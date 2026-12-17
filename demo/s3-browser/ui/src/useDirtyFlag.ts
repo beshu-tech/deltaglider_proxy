@@ -2,20 +2,16 @@
  * Dirty-state registration for forms that keep their own field state (the
  * immediate-save IAM forms) instead of a single `useDirtySection` value.
  *
- * Thin wrapper over the public `useDirtySection` API: the tracked value is the
- * boolean itself against a `false` baseline, so a dirty form lights the
+ * Thin wrapper over `useDirtyMark`, so a dirty form lights the
  * sidebar dot, the `● ` tab-title prefix and the beforeunload prompt exactly
  * like the section editors do.
  */
 import { confirmDialog } from './confirmDialog';
-import { useEffect, useState } from 'react';
-import { getDirtySections, useDirtySection } from './useDirtySection';
+import { useState } from 'react';
+import { getDirtySections, useDirtyMark } from './useDirtySection';
 
 export function useDirtyFlag(key: string, isDirty: boolean): void {
-  const { setValue } = useDirtySection<boolean>(key, false);
-  useEffect(() => {
-    setValue(isDirty);
-  }, [isDirty, setValue]);
+  useDirtyMark(key, isDirty);
 }
 
 /**
@@ -49,6 +45,9 @@ export async function confirmDiscardEdits(key: string): Promise<boolean> {
  * Dirty/⌘S keys of the IAM forms. Each must appear in the matching leaf's
  * `dirtyKeys` in components/adminNavigation.tsx so the right sidebar dot lights.
  */
+export const NEW_BACKEND_DIRTY_KEY = 'storage/backends/new';
+export const PASSWORD_DIRTY_KEY = 'access/credentials/password';
+
 export const IAM_DIRTY_KEYS = {
   users: 'access/users',
   groups: 'access/groups',

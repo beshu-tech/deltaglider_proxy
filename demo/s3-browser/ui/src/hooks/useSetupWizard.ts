@@ -3,6 +3,8 @@
  * apply. The classic and the new interface render it; neither keeps a copy of a rule.
  */
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { useDirtyFlag } from '../useDirtyFlag';
 import { applyConfigYaml, testS3Connection } from '../adminApi';
 import { plainError } from '../plainError';
 import { useAdminConfig, useConfigSections } from '../queries/config';
@@ -24,12 +26,21 @@ import { generateSetupYaml, setupEnvControl, setupStepComplete } from '../setupY
 import { getCredentials, setCredentials } from '../s3client';
 import { isAbsolutePath } from '../utils';
 
+const SETUP_DIRTY_KEY = 'setup';
+
 /** What an apply came to. */
 export type ApplyOutcome = { kind: 'done' } | { kind: 'warnings'; warnings: string[] } | { kind: 'failed'; text: string };
 
 /** `goToStep` moves the URL to a step (pushed, so Back walks the steps); `search` is the page's query. */
 export function useSetupWizard({ search, goToStep }: { search?: string; goToStep: (step: number) => void }) {
   const [state, setState] = useState<WizardState>(INITIAL_WIZARD);
+  // The answers the wizard started with (what the running setup gave); a change from them asks before the page is left.
+  const start = useRef<WizardState>(INITIAL_WIZARD);
+  const seed = (from: (s: WizardState) => WizardState) => {
+    start.current = from(start.current);
+    setState(from);
+  };
+  const [applied, setApplied] = useState(false);
 
   // The wizard applies a WHOLE configuration document. On a proxy that is already configured, say so
   // first, and start from the running backend's type. Fail safe: until the check settles the steps
@@ -54,14 +65,14 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
   const envControl = setupEnvControl(configQuery.data?.env_overrides);
   const envBackendKind = envControl.backendKind;
   useEffect(() => {
-    if (envBackendKind) setState((s) => ({ ...s, backendKind: envBackendKind }));
+    if (envBackendKind) seed((s) => ({ ...s, backendKind: envBackendKind }));
   }, [envBackendKind]);
   const seeded = useRef(false);
   useEffect(() => {
     if (!existing || seeded.current) return;
     seeded.current = true;
     if (!existing.kind) return;
-    setState((s) => ({
+    seed((s) => ({
       ...s,
       backendKind: existing.kind ?? s.backendKind,
       fsPath: existing.fsPath && isAbsolutePath(existing.fsPath) ? existing.fsPath : s.fsPath,
@@ -82,6 +93,10 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     }
     setStep(stepFromSearch(search ?? ''));
   }, [search]);
+
+  // R3-06: typed answers ask before the sidebar, Back or a reload drops them; a saved setup asks nothing.
+  const answersChanged = !applied && JSON.stringify(state) !== JSON.stringify(start.current);
+  useDirtyFlag(SETUP_DIRTY_KEY, answersChanged);
 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestOutcome | null>(null);
@@ -150,6 +165,8 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
       if (!resp.applied) return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };
       const keys = keysAfterSetup(state, envControl, getCredentials().accessKeyId, configQuery.data?.access_key_id ?? '');
       if (keys) await setCredentials(keys.accessKeyId, keys.secretAccessKey);
+      // The page that follows must not ask: the dirty mark ends before apply returns.
+      flushSync(() => setApplied(true));
       if (resp.warnings && resp.warnings.length > 0) {
         setAppliedWarnings(resp.warnings);
         return { kind: 'warnings', warnings: resp.warnings };

@@ -21,6 +21,7 @@ import {
 import type { ReactNode } from 'react';
 import type { SectionName } from '../adminApi';
 import { findEntry } from '../adminNavTree';
+import { NEW_BACKEND_DIRTY_KEY, PASSWORD_DIRTY_KEY } from '../useDirtyFlag';
 
 export interface SidebarEntry {
   /** Path sub-segment: `dashboard`, `access/users`, `jobs`, `system`. */
@@ -105,7 +106,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
         label: 'Credentials & mode',
         icon: <LockOutlined />,
         section: 'access',
-        dirtyKeys: ['access/credentials'],
+        dirtyKeys: ['access/credentials', PASSWORD_DIRTY_KEY],
         applyKey: 'access/credentials',
         description: 'IAM mode, authentication mode, bootstrap credentials, admin password.',
       },
@@ -159,7 +160,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
         label: 'Backends',
         icon: <DatabaseOutlined />,
         section: 'storage',
-        dirtyKeys: ['storage/backends'],
+        dirtyKeys: ['storage/backends', NEW_BACKEND_DIRTY_KEY],
         applyKey: 'storage/backends',
         description: 'Storage backends, connection tests, encryption at rest.',
       },

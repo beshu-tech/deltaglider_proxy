@@ -12,6 +12,7 @@ import type { BackendEncryptionMode, BackendHealthEntry, BackendInfo, ConfirmHea
 import { conversionCountText, offersPurge, versionedWarnings } from '../conversionView';
 import PurgeVersionsBox from './PurgeVersionsBox';
 import { confirmDialog } from '../confirmDialog';
+import { confirmDiscardEdits, NEW_BACKEND_DIRTY_KEY, useDirtyFlag } from '../useDirtyFlag';
 import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, getSectionVersioned, validateSection } from '../adminApi';
 import type { PlainError } from '../adminApi';
 import PlainErrorAlert from './PlainErrorAlert';
@@ -217,6 +218,11 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   // so on the field itself (a disabled Create button said nothing).
   const [createTried, setCreateTried] = useState(false);
   const nameMissing = !formName.trim();
+  // R3-05: a typed or changed new-backend form asks before the sidebar, Back or Cancel drops it.
+  const formDirty =
+    showForm &&
+    (formName !== '' || formType !== 'filesystem' || formPath !== '' || formEndpoint !== '' || formRegion !== 'us-east-1' || !formForcePathStyle || formAccessKey !== '' || formSecretKey !== '' || formSetDefault);
+  useDirtyFlag(NEW_BACKEND_DIRTY_KEY, formDirty);
 
   const [testingBackend, setTestingBackend] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ name: string; ok: boolean; message: string } | null>(null);
@@ -859,7 +865,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
               <Button data-testid="backend-create" type="primary" icon={<CheckCircleOutlined />} onClick={handleCreate} loading={saving} style={{ fontWeight: 600 }}>
                 Create backend
               </Button>
-              <Button onClick={() => { setShowForm(false); resetForm(); }}>Cancel</Button>
+              <Button onClick={() => void confirmDiscardEdits(NEW_BACKEND_DIRTY_KEY).then((go) => { if (go) { setShowForm(false); resetForm(); } })}>Cancel</Button>
             </div>
           </div>
         )}

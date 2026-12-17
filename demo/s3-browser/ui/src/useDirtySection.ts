@@ -238,6 +238,26 @@ function stableStringify(value: unknown): string {
   });
 }
 
+/** Marks `key` dirty while `isDirty`: one effect, so a render that clears it also removes the mark. */
+export function useDirtyMark(key: DirtyKey, isDirty: boolean): void {
+  useEffect(() => {
+    if (!isDirty) return;
+    addDirty(key);
+    notifyDirtyListeners();
+    // The new interface mounts no AdminPage: a reload asks here too.
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => {
+      removeDirty(key);
+      notifyDirtyListeners();
+      window.removeEventListener('beforeunload', beforeUnload);
+    };
+  }, [key, isDirty]);
+}
+
 export function useDirtySection<T>(
   key: DirtyKey,
   initial: T
