@@ -29,6 +29,15 @@ const none = { mode: 'none', has_key: false, shim_active: false } as const;
 const aes = { mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k1', shim_active: false } as const;
 const blockedOf = (cs: ReturnType<typeof backendChoices>) => Object.fromEntries(cs.map((c) => [c.value, c.blocked]));
 
+test('a local filesystem backend offers no S3 encryption (R1-22)', () => {
+  const cas = { verdict: 'cas-verified', via: 'probe' } as const;
+  const blocked = blockedOf(backendChoices(none, 'local-disk', cas, 'filesystem'));
+  expect(blocked['sse-kms']).toMatch(/S3 backend/);
+  expect(blocked['sse-s3']).toMatch(/S3 backend/);
+  expect(blocked['aes256-gcm-proxy']).toBeNull();
+  expect(blockedOf(backendChoices(none, 'hetzner-fsn1', cas, 's3'))['sse-kms']).toBeNull();
+});
+
 test('backend choices: the mode in use, atomic writes and the key slot gate them', () => {
   const cas = { verdict: 'cas-verified', via: 'probe' } as const;
   expect(blockedOf(backendChoices(none, 'hetzner-fsn1', cas))).toEqual({ none: 'In use', 'aes256-gcm-proxy': null, 'sse-kms': null, 'sse-s3': null });

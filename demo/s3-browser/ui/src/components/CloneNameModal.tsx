@@ -19,7 +19,7 @@ interface Props {
 }
 
 /** The first free `<name>-copy`, `<name>-copy2`, … */
-export function suggestCopyName(source: string, existing: readonly string[]): string {
+function suggestCopyName(source: string, existing: readonly string[]): string {
   const taken = new Set(existing);
   let n = `${source}-copy`;
   for (let i = 2; taken.has(n); i += 1) n = `${source}-copy${i}`;

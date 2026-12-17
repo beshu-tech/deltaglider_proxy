@@ -187,7 +187,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
   const [bucketKey, setBucketKey] = useState(true);
   const kmsNote = useId();
 
-  const choices = backendChoices(current, backend.name, backend.capability);
+  const choices = backendChoices(current, backend.name, backend.capability, backend.backend_type);
   const change = backendChange(choice, key, kmsId, bucketKey);
   const problem = backendInputProblem(change, choice, stored);
   const slot = keyChangeBlocked(current);

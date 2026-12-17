@@ -141,7 +141,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
             end={<MenuButton label="Main Menu" icon="menu" sections={mainMenu} />}
           />
         )}
-        {!board && <AdminBanners onSystem={route.page === 'system'} onSessionExpired={onSessionExpired} />}
+        <AdminBanners onSystem={route.page === 'system'} onSessionExpired={onSessionExpired} />
         <div className="next-body">
           {!narrow && !board && <div className="next-side">{sidebar}</div>}
           {narrow && !board && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}

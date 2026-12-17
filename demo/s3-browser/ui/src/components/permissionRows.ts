@@ -1,5 +1,6 @@
 import type { IamPermission } from '../adminApi';
 import { normalizeResourcePattern } from '../storagePath';
+import { isPrefixScoped, reconcileActionsForScope } from './permissionActions';
 
 export interface PermissionRow {
   /**
@@ -31,7 +32,8 @@ export function permissionsToRows(perms: IamPermission[]): PermissionRow[] {
   return perms.map(p => ({
     _uiId: freshPermissionRowId(),
     effect: p.effect || 'Allow',
-    actions: [...p.actions],
+    // The editor's own rule, applied here so a form baseline never sees it as an edit.
+    actions: reconcileActionsForScope([...p.actions], isPrefixScoped(p.resources)),
     resources: [...p.resources],
     conditions: p.conditions,
   }));

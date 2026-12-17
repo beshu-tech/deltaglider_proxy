@@ -66,6 +66,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
   const [missing, setMissing] = useState<string[]>([]);
   const off = Boolean(action?.isDisabled);
   // A disabled action says why: the empty required fields (a field with a wrong value shows its own reason).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the live form each render; the equality check stops the loop
   useLayoutEffect(() => {
     const next = off && form.current ? emptyRequired(form.current) : [];
     setMissing((cur) => (cur.join('|') === next.join('|') ? cur : next));

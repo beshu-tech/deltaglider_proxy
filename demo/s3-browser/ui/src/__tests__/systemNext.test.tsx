@@ -188,3 +188,16 @@ test.each([
   expect(status.dataset.tone).toBe(tone);
   expect(status.querySelector('svg') !== null).toBe(tone === 'ok' || tone === 'warn' || tone === 'bad');
 });
+
+test('the Dashboard shows the paused-disk alert like every Settings page (R1-24)', async () => {
+  http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: { name: 'root', access_key_id: 'AKROOT', is_admin: true, permissions: [{ id: 1, effect: 'Allow', actions: ['*'], resources: ['*'] }] } }));
+  http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: true }));
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'backend_paused', largest_file: 1, disk: { path: '/d', free_bytes: 0, total_bytes: 1 }, measured_secs_ago: 1 }));
+  http.on('GET', '/_/metrics', () => new Response('', { status: 200 }));
+  http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
+  renderWithQuery(
+    <GatedSettingsScreen target={{ kind: 'page', route: { page: 'dashboard' }, canonical: null }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
+  );
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Uploads are paused: the disk is full.');
+});

@@ -857,21 +857,37 @@ mod tests {
         let one = StorageId("fs\0releases".into());
         let other = StorageId("fs\0downloads".into());
         // The selected folder `builds/`: its objects are `builds/<name>`, relative to the parent.
-        let items = || vec![item("builds/a", "builds/a"), item("builds/sub/b", "builds/sub/b")];
+        let items = || {
+            vec![
+                item("builds/a", "builds/a"),
+                item("builds/sub/b", "builds/sub/b"),
+            ]
+        };
         for dest in ["builds/", "builds/sub/", "builds/x/y/"] {
             let why = plan_refusal(&params(dest, items()), &one, &one).unwrap_or_default();
             assert!(why.contains("into itself"), "{dest}: {why:?}");
         }
         for dest in ["", "other/", "builds2/", "buildsx/builds/"] {
-            assert_eq!(plan_refusal(&params(dest, items()), &one, &one), None, "{dest}");
+            assert_eq!(
+                plan_refusal(&params(dest, items()), &one, &one),
+                None,
+                "{dest}"
+            );
         }
-        assert_eq!(plan_refusal(&params("builds/", items()), &one, &other), None, "another storage");
+        assert_eq!(
+            plan_refusal(&params("builds/", items()), &one, &other),
+            None,
+            "another storage"
+        );
         // A folder one level down: `a/builds/` into `a/builds/` is refused, into `a/` is not.
         let nested = || vec![item("a/builds/x", "builds/x")];
         assert!(plan_refusal(&params("a/builds/", nested()), &one, &one).is_some());
         assert_eq!(plan_refusal(&params("a/", nested()), &one, &one), None);
         // A plain object has no folder: it may go anywhere.
-        assert_eq!(plan_refusal(&params("a/", vec![item("a/x", "x")]), &one, &one), None);
+        assert_eq!(
+            plan_refusal(&params("a/", vec![item("a/x", "x")]), &one, &one),
+            None
+        );
     }
 
     #[test]

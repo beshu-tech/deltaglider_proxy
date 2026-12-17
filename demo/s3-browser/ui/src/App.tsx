@@ -7,6 +7,7 @@ import { bucketWritesBlocked } from './maintenanceStatus';
 import Sidebar from './components/Sidebar';
 import InspectorPanel from './components/InspectorPanel';
 import ReloginModal from './components/ReloginModal';
+import StorageBanner from './components/StorageBanner';
 import { adminTarget, carryQuery, SETTINGS_HOME } from './next/settingsNav';
 import { docHref } from './next/docsView';
 import FilePreview from './components/FilePreview';
@@ -704,6 +705,7 @@ export default function App() {
             {view !== 'upload' && <h1 className="sr-only">{pageTitle(view, activeBucket, view === 'admin' ? headerForPath(subPath)?.title : undefined)}</h1>}
             {/* A plain div: AntD's Layout.Content is a second <main>. */}
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
+              {view === 'browser' && <StorageBanner enabled={hasAdminSession && canAdmin} onFix={() => navigate(buildViewUrl('admin', 'system'))} />}
               <FileBrowserSessionTip visible={view === 'browser' && showsFilesOnlyTip(identity?.mode, sessionCaps, canAdmin)} userKey={currentAccessKey ?? who.name} />
               {content}
             </div>

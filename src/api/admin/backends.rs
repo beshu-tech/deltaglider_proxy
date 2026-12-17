@@ -284,7 +284,8 @@ pub async fn probe_backend(
         return Err(AdminError::not_found(format!("no backend named '{name}'")));
     };
     let verdict =
-        crate::coordination::health::probe_backend_health(&backend, fallback.as_deref()).await;
+        crate::coordination::health::probe_running_backend_health(&backend, fallback.as_deref())
+            .await;
     state.s3_state.backend_health.set(&name, &backend, verdict);
     let entry = state
         .s3_state

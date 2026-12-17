@@ -28,7 +28,7 @@ function props(bucket: string, objects: S3Object[]): Props {
   return {
     s3: s3(objects),
     bucket,
-    caps: { canAdmin: false, canUpload: true, canCreateBucket: true, bulk: {} } as unknown as Props['caps'],
+    caps: { canAdmin: false, canUpload: true, canCreateBucket: true, canListFolder: true, canWriteFolder: true, bulk: {} } as unknown as Props['caps'],
     identity: null,
     jobs: { active: null, bulk: [], writesBlocked: false, refetch: vi.fn() },
     bucketCount: 2,

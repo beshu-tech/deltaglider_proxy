@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { permissionsToRows, rowsToPermissions, freshPermissionRowId, type PermissionRow } from '../components/permissionRows';
 import type { IamPermission } from '../adminApi';
+import { isPrefixScoped, reconcileActionsForScope } from '../components/permissionActions';
 
 test('freshPermissionRowId: stable, unique', () => {
   const a = freshPermissionRowId();
@@ -72,4 +73,10 @@ test('THE data-loss regression: a comma-bearing pattern is preserved', () => {
   assert.deepEqual(commaRows[0].resources, ['releases/a,b/*', 'db/*'], 'comma stays intact on load');
   const commaWire = rowsToPermissions(commaRows);
   assert.deepEqual(commaWire[0].resources, ['releases/a,b/*', 'db/*'], 'comma stays ONE entry through save');
+});
+
+test('permissionsToRows hands over rows the editor leaves as they are (R1-18)', () => {
+  const rows = permissionsToRows([{ id: 1, effect: 'Allow', actions: ['*'], resources: ['releases/builds/*'] }]);
+  assert.equal(reconcileActionsForScope(rows[0].actions, isPrefixScoped(rows[0].resources)), rows[0].actions);
+  assert.ok(!rows[0].actions.includes('admin'));
 });

@@ -724,7 +724,7 @@ pub async fn confirm_suspect(
     let outcome = match target {
         Some((_, backend, fallback)) => {
             let started = std::time::Instant::now();
-            let verdict = probe_backend_health(&backend, fallback.as_deref()).await;
+            let verdict = probe_running_backend_health(&backend, fallback.as_deref()).await;
             Some((fp.to_string(), verdict, started))
         }
         None => None,
@@ -771,7 +771,7 @@ pub async fn reprobe_all(health: &BackendHealthCache, config: &crate::config::Sh
         .into_iter()
         .map(|(name, backend, fallback)| async move {
             let started = std::time::Instant::now();
-            let verdict = probe_backend_health(&backend, fallback.as_deref()).await;
+            let verdict = probe_running_backend_health(&backend, fallback.as_deref()).await;
             (name, fingerprint(&backend), verdict, started)
         })
         .collect();
@@ -809,24 +809,50 @@ pub async fn reprobe_all(health: &BackendHealthCache, config: &crate::config::Sh
 /// credential, or no answer within the request deadline on both attempts
 /// (a hung backend) gates; a slow answer within the deadline or a 5xx is
 /// `Erroring` or healthy, which does not.
-/// Filesystem: the root path must exist and be a directory.
-/// ponytail: fs probe is exists+is_dir; add a write test if silent read-only
-/// mounts ever bite.
+/// Filesystem: the root path must exist and be a directory. This probe
+/// CREATES a missing root (a backend about to go live, as the engine does);
+/// `probe_running_backend_health` never does.
 pub async fn probe_backend_health(
     config: &BackendConfig,
     fallback_bucket: Option<&str>,
 ) -> HealthVerdict {
+    probe_with(config, fallback_bucket, true).await
+}
+
+/// The probe of a backend that is already serving: a filesystem root that
+/// vanished is `Unreachable`, never re-created by the probe.
+pub async fn probe_running_backend_health(
+    config: &BackendConfig,
+    fallback_bucket: Option<&str>,
+) -> HealthVerdict {
+    probe_with(config, fallback_bucket, false).await
+}
+
+async fn probe_with(
+    config: &BackendConfig,
+    fallback_bucket: Option<&str>,
+    create_root: bool,
+) -> HealthVerdict {
     match config {
-        // Mirror FilesystemBackend::new: the engine CREATES the root dir on
-        // build, so a not-yet-existing path is a healthy backend-to-be — the
-        // probe must create it too, or adding a fresh filesystem backend via
-        // apply would always be rejected as "unreachable".
-        BackendConfig::Filesystem { path, .. } => match tokio::fs::create_dir_all(path).await {
-            Ok(()) => HealthVerdict::Healthy,
-            Err(e) => HealthVerdict::Unreachable {
-                detail: format!("{}: {e}", path.display()),
-            },
-        },
+        BackendConfig::Filesystem { path, .. } => {
+            let checked = if create_root {
+                tokio::fs::create_dir_all(path).await
+            } else {
+                tokio::fs::metadata(path).await.and_then(|m| {
+                    if m.is_dir() {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::other("not a directory"))
+                    }
+                })
+            };
+            match checked {
+                Ok(()) => HealthVerdict::Healthy,
+                Err(e) => HealthVerdict::Unreachable {
+                    detail: format!("{}: {e}", path.display()),
+                },
+            }
+        }
         BackendConfig::S3 { .. } => {
             let client = match probe_client(config).await {
                 Ok(c) => c,
@@ -1344,6 +1370,27 @@ mod tests {
         .expect("fixture parses");
         let backend = cfg.backend_by_name(name).expect("named backend").clone();
         (cfg.into_shared(), backend)
+    }
+
+    /// R1-17: a filesystem root that vanished under a running proxy was
+    /// re-created by the re-probe and shown as reachable.
+    #[tokio::test]
+    async fn a_running_probe_never_recreates_a_missing_filesystem_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("moved-away");
+        let (_config, cfg) = fs_backend("local-disk", &root);
+        let v = probe_running_backend_health(&cfg, None).await;
+        assert!(matches!(v, HealthVerdict::Unreachable { .. }), "{v:?}");
+        assert!(!root.exists(), "the running probe created the root");
+        // A backend about to go live still gets its root (as the engine does).
+        assert_eq!(
+            probe_backend_health(&cfg, None).await,
+            HealthVerdict::Healthy
+        );
+        assert!(root.is_dir());
+        std::fs::remove_dir(&root).unwrap();
+        let v = probe_running_backend_health(&cfg, None).await;
+        assert!(v.is_gating(), "{v:?}");
     }
 
     const TIMED_OUT: &str = "head_object on bucket 'releases': request has timed out";

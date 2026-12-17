@@ -38,6 +38,9 @@ export interface BackendChoice {
   blocked: string | null;
 }
 
+/** The storage encrypts new writes only on an S3 backend; the server refuses it on a local filesystem. */
+const NEEDS_S3_REASON = 'Only an S3 backend can use this. A local filesystem backend cannot';
+
 const BACKEND_MODE_TEXT: Record<BackendEncryptionMode, { label: string; subtitle: string }> = {
   none: { label: 'No Encryption', subtitle: 'New writes are stored as plaintext' },
   'aes256-gcm-proxy': { label: 'Proxy Encryption (AES-256-GCM)', subtitle: 'The proxy encrypts each object with a key that only you hold' },
@@ -55,12 +58,13 @@ export function keyChangeBlocked(current: Pick<BackendEncryptionSummary, 'mode' 
  * The mode in use is offered only when it takes more input (KMS: another key
  * id), and a rotation of the proxy key is its own action. Pure.
  */
-export function backendChoices(current: BackendEncryptionSummary, backend: string, capability: BackendCapabilityVerdict | undefined): BackendChoice[] {
+export function backendChoices(current: BackendEncryptionSummary, backend: string, capability: BackendCapabilityVerdict | undefined, backendType?: string): BackendChoice[] {
   const atomic = atomicWrites(capability);
   const slot = keyChangeBlocked(current);
   return (['none', 'aes256-gcm-proxy', 'sse-kms', 'sse-s3'] as const).map((value) => {
     let blocked: string | null = null;
     if (slot) blocked = KEY_SLOT_REASON;
+    else if (backendType === 'filesystem' && (value === 'sse-kms' || value === 'sse-s3')) blocked = NEEDS_S3_REASON;
     else if (value === current.mode && value === 'aes256-gcm-proxy') blocked = 'In use. Rotate Key changes the key';
     else if (value === current.mode && value !== 'sse-kms') blocked = 'In use';
     else if (value === 'aes256-gcm-proxy') blocked = needsAtomicWrites(backend, atomic);
