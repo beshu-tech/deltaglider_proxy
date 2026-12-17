@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 
 type AnyRef<T extends HTMLElement = HTMLElement> = RefObject<T | null>;
 
 function useLatest<T>(value: T) {
   const ref = useRef(value);
-  useEffect(() => {
+  // A layout effect: a key pressed right after a commit must see that commit's handler.
+  useLayoutEffect(() => {
     ref.current = value;
   }, [value]);
   return ref;
