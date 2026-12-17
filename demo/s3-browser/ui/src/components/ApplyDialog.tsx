@@ -23,6 +23,7 @@ import type { SectionApplyResponse, SectionName } from '../adminApi';
 import { useColors } from '../ThemeContext';
 import { BORDER_RADIUS } from './overlayStyles';
 import { diffFields, expandDiff, formatDiffValue, type DiffLine } from '../applyDiff';
+import { publicAccessWarnings } from '../bucketPublic';
 import { SPACE } from './shared-styles';
 import { plainError } from '../adminApi';
 
@@ -64,6 +65,8 @@ export default function ApplyDialog({
   const diffRows = expandDiff(Object.entries(sectionDiff));
   // A diff that the server computed and found empty: nothing to apply.
   const noChanges = diff != null && diffRows.length === 0;
+  // A change that opens a bucket to everyone says so in words, above the diff.
+  const openToAll = publicAccessWarnings(diffRows);
   // A refused body has no plan and no diff worth reading (the server sends
   // an empty one): the dialog shows the reason only (UX harvest C21).
   const refused = !ok;
@@ -133,6 +136,17 @@ export default function ApplyDialog({
 
       {!refused && (
         <>
+
+          {openToAll.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              data-testid="apply-dialog-public"
+              title="This makes data public"
+              description={<WarningList items={openToAll} />}
+              style={{ marginBottom: 12 }}
+            />
+          )}
 
           {/* Warnings this change introduces (semi-blocking — operator must
               read, but Apply still available). Same contract as the field-level

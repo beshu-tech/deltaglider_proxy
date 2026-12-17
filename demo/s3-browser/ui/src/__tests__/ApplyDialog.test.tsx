@@ -237,3 +237,10 @@ test('a section created as a whole reads field by field, with the raw JSON folde
   await userEvent.setup().click(within(dialog).getByText('Show the raw change'));
   expect(raw.textContent).toContain('"expire_after": "30d"');
 });
+
+// R2-04: the classic review of a make-public change warns in plain words.
+test('a change that makes a bucket public shows the warning above the diff', () => {
+  const response: SectionApplyResponse = { ok: true, diff: { storage: { 'buckets.backup-hz.public': { before: null, after: true } } } };
+  render(<ApplyDialog open section="storage" response={response} onApply={vi.fn()} onCancel={vi.fn()} />);
+  expect(screen.getByTestId('apply-dialog-public')).toHaveTextContent('Anyone on the internet can read and list every object in the bucket backup-hz, with no credentials.');
+});

@@ -30,3 +30,18 @@ test('publicMarkerAt: public folder, private folder, parent of a public folder, 
   assert.equal(publicMarkerAt({ whole: false, prefixes: ['a/b/'] }, 'a/')?.label, 'Partly public');
   assert.equal(publicMarkerAt({ whole: true }, 'qa-many/')?.label, 'Public');
 });
+
+// R2-04: the review of a change that opens a bucket says so in plain words.
+test('public turned on, or a prefix added, is a warning; turned off or unchanged is not', async () => {
+  const { publicAccessWarnings } = await import('../bucketPublic');
+  assert.deepEqual(publicAccessWarnings([{ path: 'buckets.backup-hz.public', before: undefined, after: true }]), [
+    'Anyone on the internet can read and list every object in the bucket backup-hz, with no credentials.',
+  ]);
+  assert.deepEqual(publicAccessWarnings([{ path: 'buckets.my.data.public', before: false, after: true }]).length, 1);
+  assert.deepEqual(publicAccessWarnings([{ path: 'buckets.a.public', before: true, after: false }]), []);
+  assert.deepEqual(publicAccessWarnings([{ path: 'buckets.a.public_prefixes', before: ['x/'], after: ['x/', 'pub/'] }]), [
+    'Anyone on the internet can read and list the objects under pub/ in the bucket a, with no credentials.',
+  ]);
+  assert.equal(publicAccessWarnings([{ path: 'buckets.a.public_prefixes', before: [], after: [''] }]).length, 1);
+  assert.deepEqual(publicAccessWarnings([{ path: 'buckets.a.quota_bytes', before: 1, after: 2 }]), []);
+});
