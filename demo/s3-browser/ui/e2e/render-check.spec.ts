@@ -920,7 +920,8 @@ async function smallTouchTargets(page: Page, within?: string): Promise<string[]>
         view = { l: Math.max(view.l, c.left), t: Math.max(view.t, c.top), r: Math.min(view.r, c.right), b: Math.min(view.b, c.bottom) };
       }
       const miss = [[cx - 21, cy], [cx + 21, cy], [cx, cy - 21], [cx, cy + 21]].filter(([x, y]) => {
-        if (x < view.l || y < view.t || x > view.r || y > view.b) return false;
+        // The end edges are outside: elementFromPoint answers null on x = innerWidth or y = innerHeight.
+        if (x < view.l || y < view.t || x >= view.r || y >= view.b) return false;
         const hit = document.elementFromPoint(x, y);
         return !hit || !target.contains(hit);
       });
