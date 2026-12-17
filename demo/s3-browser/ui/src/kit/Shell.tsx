@@ -48,8 +48,10 @@ export function Banner({ children, action, urgent = false }: { children: ReactNo
 /** The bottom toolbar of selection mode; it stays on one line and its buttons share the width. */
 export function ActionBar({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Toolbar aria-label={label} className="kit-actionbar">
-      {children}
-    </Toolbar>
+    <section aria-label="Selection" className="kit-actionbar-region">
+      <Toolbar aria-label={label} className="kit-actionbar">
+        {children}
+      </Toolbar>
+    </section>
   );
 }

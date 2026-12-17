@@ -659,7 +659,7 @@ export default function InspectorPanel({
                   <div style={{ fontSize: 28, fontWeight: 700, color: TEXT_PRIMARY, fontFamily: 'var(--font-mono)', lineHeight: 1.2 }}>
                     {formatBytes(object.size)}
                   </div>
-                  <div style={{ fontSize: 11, color: TEXT_FAINT, fontFamily: 'var(--font-ui)', marginTop: 8 }}>
+                  <p style={{ fontSize: 11, color: TEXT_FAINT, fontFamily: 'var(--font-ui)', margin: '8px 0 0' }}>
                     {storedWhole ? passthroughSentence(storedWhole) : 'Compression is off for this bucket.'}
                     {hasAdminSession && currentBucket && storedWhole && storedWhole.kind !== 'unknown' && (
                       <>
@@ -676,7 +676,7 @@ export default function InspectorPanel({
                         </a>
                       </>
                     )}
-                  </div>
+                  </p>
                 </div>
               </InspectorSection>
             )}

@@ -151,3 +151,20 @@ test('a session that runs two searches already waits and retries from the same c
   expect(await screen.findByRole('link', { name: 'v1/x' })).toBeInTheDocument();
   expect(http.callsTo('GET', SEARCH).map((c) => param(c, 'cursor'))).toEqual([null, 'c1', 'c1']);
 });
+
+test('every search landmark has its own name (R1-37)', async () => {
+  answers(reply([], { complete: true, cursor: null }));
+  show('?ui=next&view=search');
+  await screen.findByRole('searchbox', { name: /Search keys/ });
+  const names = screen.getAllByRole('search').map((s) => s.getAttribute('aria-label'));
+  expect(names.every(Boolean)).toBe(true);
+  expect(new Set(names).size).toBe(names.length);
+});
+
+test('keys typed right after "/" all reach the folder filter (R1-38)', async () => {
+  const setSearchQuery = vi.fn();
+  showObjects(DELETER, { s3: { prefix: 'v1/', setSearchQuery } });
+  await screen.findByRole('main');
+  await userEvent.setup({ delay: null }).keyboard('/zzz');
+  expect(setSearchQuery).toHaveBeenCalledTimes(3);
+});

@@ -5,7 +5,7 @@
  */
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import FileBrowserSessionTip from '../components/FileBrowserSessionTip';
 
 const setWidth = (w: number) => {
@@ -34,4 +34,16 @@ test('on a phone the banner is compact', () => {
   render(<FileBrowserSessionTip visible userKey="dana" />);
   expect(screen.getByText('Signed in for files only')).toBeInTheDocument();
   expect(screen.queryByText(/For folder sizes, metrics/)).not.toBeInTheDocument();
+});
+
+test('dismissing the tip with the keyboard leaves focus on the page, not on <body>', async () => {
+  const user = userEvent.setup();
+  render(
+    <>
+      <main id="main-content" tabIndex={-1} />
+      <FileBrowserSessionTip visible userKey="dana" />
+    </>,
+  );
+  await user.click(screen.getByRole('button', { name: 'Dismiss this tip' }));
+  await vi.waitFor(() => expect(document.getElementById('main-content')).toHaveFocus());
 });

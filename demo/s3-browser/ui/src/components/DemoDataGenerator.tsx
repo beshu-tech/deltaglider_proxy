@@ -35,7 +35,8 @@ export default function DemoDataGenerator({ onDone, variant = 'inline', label = 
           background: 'transparent',
           transition: 'color 0.15s',
           fontFamily: "var(--font-ui)",
-          opacity: generating ? 0.6 : (isEmptyState ? 1 : 0.7),
+          // Text at 0.7 opacity read 3.4:1 (R1-34): only a running job dims it.
+          opacity: generating ? 0.6 : 1,
         }}
       >
         {generating

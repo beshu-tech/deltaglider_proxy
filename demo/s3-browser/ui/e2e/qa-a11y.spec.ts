@@ -19,15 +19,14 @@
  * Run with the other QA specs: `npm run e2e:qa` (scripts/qa-e2e.sh starts
  * the proxy). Without QA_REGRESSION=1 the spec skips itself.
  */
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page, proxy } from './fixtures';
+import { settle, violations, within } from './axeHelpers';
 import { S3Client, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = process.env.QA_PASSWORD ?? 'testpass';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const BUCKET = `qa-a11y-${Date.now().toString(36)}`;
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
 /** One page (settle + scan + its popups) must end within this. */
 const STEP_LIMIT_MS = 60_000;
@@ -36,59 +35,6 @@ const THEME_LIMIT_MS = 240_000;
 
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with `npm run e2e:qa`');
 test.describe.configure({ timeout: THEME_LIMIT_MS });
-
-/** Fail with `where` when `work` does not end within `ms`. */
-async function within<T>(where: string, ms: number, work: () => Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${where}: not finished within ${ms / 1000} s`)), ms);
-  });
-  try {
-    return await Promise.race([work(), limit]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** One line per serious/critical violation: rule, impact, first targets. */
-async function violations(page: Page, where: string): Promise<string[]> {
-  // A fading popup or a fade-in card is measured mid-opacity: low contrast
-  // and stale listboxes that no user sees. Scan the settled page. rc-motion
-  // sets its `*-enter`/`*-appear` class a frame after the click, so an empty
-  // getAnimations() alone can pass before the fade starts: wait for both.
-  // An infinite animation (a spinner, a pulse) never ends and is ignored by
-  // name; a finite one that outlasts the timeout FAILS the spec: scanning an
-  // unsettled page would hide or invent violations.
-  await page
-    .waitForFunction(
-      () => {
-        const motion = /\bant-[\w-]+-(enter|appear|leave)\b/;
-        const moving = [...document.querySelectorAll('[class*="ant-"]')].some((el) =>
-          motion.test(typeof el.className === 'string' ? el.className : ''),
-        );
-        const finiteRunning = document
-          .getAnimations()
-          .some((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity);
-        return !moving && !finiteRunning;
-      },
-      null,
-      { timeout: 10_000, polling: 'raf' },
-    )
-    .catch((e: unknown) => {
-      throw new Error(`${where}: the page did not settle within 10 s (a finite animation or an ant-* motion class is still running): ${String(e)}`);
-    });
-  const result = await new AxeBuilder({ page })
-    .withTags(TAGS)
-    // Monaco draws its own editor surface; its internals are not ours to fix.
-    .exclude('.monaco-editor')
-    .analyze();
-  return result.violations
-    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
-    .map((v) => {
-      const targets = v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ');
-      return `${where}: ${v.id} (${v.impact}, ${v.nodes.length}x) ${targets}`;
-    });
-}
 
 async function signIn(page: Page) {
   await page.goto('/_/browse');
@@ -123,12 +69,6 @@ async function popupViolations(page: Page, where: string): Promise<string[]> {
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   }
   return found;
-}
-
-/** Wait until the page settles: no skeleton, no spinner. */
-async function settle(page: Page) {
-  await page.waitForLoadState('networkidle').catch(() => {});
-  await expect(page.locator('.ant-skeleton-active, .ant-spin-spinning')).toHaveCount(0, { timeout: 15_000 }).catch(() => {});
 }
 
 test.beforeAll(async () => {

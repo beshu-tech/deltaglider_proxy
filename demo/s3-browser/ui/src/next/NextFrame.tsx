@@ -37,12 +37,21 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
   const [goTo, setGoTo] = useState(false);
   useRevealFocus();
   const openGoTo = useCallback(() => setGoTo(true), []);
+  const claimed = useRef<(() => void) | null>(null);
+  const claimGoToKey = useCallback((handler: () => void) => {
+    claimed.current = handler;
+    return () => {
+      if (claimed.current === handler) claimed.current = null;
+    };
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isGoToKey(e, isApplePlatform(), isTextEntry(e.target))) return;
       // The browser's own Ctrl+K (Firefox: its search bar) never runs here.
       e.preventDefault();
-      if (!anyOverlayOpen()) setGoTo(true);
+      if (anyOverlayOpen()) return;
+      if (claimed.current) claimed.current();
+      else setGoTo(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -52,7 +61,7 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
     listeners.current.add(l);
     return () => void listeners.current.delete(l);
   }, []);
-  const frame = useMemo(() => ({ onArrived, openGoTo }), [onArrived, openGoTo]);
+  const frame = useMemo(() => ({ onArrived, openGoTo, claimGoToKey }), [onArrived, openGoTo, claimGoToKey]);
   const arrived = useCallback((b: string, p: string) => listeners.current.forEach((l) => l(b, p)), []);
   return (
     <ToastProvider>

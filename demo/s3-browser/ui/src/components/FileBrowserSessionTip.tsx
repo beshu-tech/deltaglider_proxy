@@ -7,6 +7,7 @@ import { FILES_ONLY_TIP, dismissFilesOnlyTip, filesOnlyTipDismissed } from '../l
 import { useIsNarrow } from '../useIsNarrow';
 import { BREAKPOINT } from './shared-styles';
 import { tint } from '../themeVars';
+import { focusAfterRemoval } from '../kit/focus';
 
 interface Props {
   visible: boolean;
@@ -36,6 +37,7 @@ export default function FileBrowserSessionTip({ visible, userKey = '' }: Props) 
       onClick={() => {
         dismissFilesOnlyTip(userKey);
         setDismissed(true);
+        focusAfterRemoval();
       }}
     />
   );

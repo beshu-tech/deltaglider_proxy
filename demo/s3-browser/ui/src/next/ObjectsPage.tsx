@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, RouterProvider } from 'react-aria-components';
 import '../kit/kit.css';
@@ -68,6 +69,7 @@ import { bucketSavingsText, bulkDeleteDialog, filterByName, filterNote, listingC
 import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
+import { pageHeading } from '../pageTitle';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -416,8 +418,9 @@ export default function ObjectsPage({
           document.querySelector<HTMLInputElement>('.next-search input')?.focus();
           return;
         }
-        setFilterOpen(true);
-        window.setTimeout(() => filterInput.current?.focus(), 0);
+        // Mounted and focused in this event, so a key typed at once is not lost.
+        flushSync(() => setFilterOpen(true));
+        filterInput.current?.focus();
         return;
       }
       if (e.key !== 'Escape') return;
@@ -765,7 +768,7 @@ export default function ObjectsPage({
       current={bucket || null}
       before={
         (buckets?.length ?? 0) >= BUCKET_FILTER_MIN ? (
-          <div className="next-filter next-filter--side" role="search">
+          <div className="next-filter next-filter--side" role="search" aria-label="Filter buckets">
             <Icon name="search" />
             <input
               type="search"
@@ -834,8 +837,8 @@ export default function ObjectsPage({
                 {folderActions && (
                   <>
                     <IconButton label="Filter Objects" icon="search" shortcut="/" onPress={() => {
-                      setFilterOpen((o) => !o);
-                      window.setTimeout(() => filterInput.current?.focus(), 0);
+                      flushSync(() => setFilterOpen((o) => !o));
+                      filterInput.current?.focus();
                     }} />
                     <MenuButton label="Folder Menu" icon="more" sections={folderMenu} />
                   </>
@@ -863,9 +866,9 @@ export default function ObjectsPage({
           {!narrowShell && <div className="next-side">{sidebar}</div>}
           {narrowShell && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main">
-            <h1 className="kit-sr-only">{bucket ? `Objects in ${bucket}` : 'Objects'}</h1>
+            <h1 className="kit-sr-only">{pageHeading('browser', bucket, undefined, { folder: prefix })}</h1>
             {(filterOpen || q) && !searchOpen && (
-              <div className="next-filter" role="search">
+              <div className="next-filter" role="search" aria-label="Filter this folder">
                 <Icon name="search" />
                 <input
                   ref={filterInput}

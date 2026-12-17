@@ -585,6 +585,9 @@
 }
 
 /* ── Action bar (selection mode) ── */
+.kit-actionbar-region {
+  display: contents;
+}
 .kit-actionbar {
   display: flex;
   justify-content: center;

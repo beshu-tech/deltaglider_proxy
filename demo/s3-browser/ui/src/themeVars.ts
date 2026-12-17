@@ -62,8 +62,11 @@ export function tint(color: string, percent: number): string {
  * accent at 9 % behind, at 30 % as the bottom rule. CSS vars, so it follows
  * the theme without a hook.
  */
+/** How much of its accent a notice band shows behind its text (contrast.test.ts holds the link colour to 4.5:1 on it). */
+export const NOTICE_TINT = 7;
+
 export function noticeBand(accent: 'ACCENT_BLUE' | 'ACCENT_AMBER' | 'ACCENT_RED' | 'ACCENT_GREEN') {
-  return { background: tint(cssVar(accent), 9), borderBottom: `1px solid ${tint(cssVar(accent), 30)}` };
+  return { background: tint(cssVar(accent), NOTICE_TINT), borderBottom: `1px solid ${tint(cssVar(accent), 30)}` };
 }
 
 /** Pure: the declarations of one palette, one per token. */

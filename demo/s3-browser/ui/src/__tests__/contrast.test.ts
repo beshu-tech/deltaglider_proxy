@@ -7,6 +7,7 @@ import { theme, type ThemeConfig } from 'antd';
 import { test } from 'vitest';
 import { flatten, meetsAA, ratio } from '../test/contrastMath';
 import { ALL_THEMES } from '../test/themes';
+import { NOTICE_TINT } from '../themeVars';
 
 for (const { name, colors: c, antd: t } of ALL_THEMES) {
   test(`${name}: text tokens reach 4.5:1 on every surface`, () => {
@@ -159,6 +160,23 @@ for (const { name, antd: t } of ALL_THEMES) {
       const fill = flatten(tok[key], tok.colorBgContainer);
       const r = ratio(flatten(tok.colorTextLightSolid, fill), fill);
       if (!meetsAA(r)) fails.push(`${key}: ${tok.colorTextLightSolid} on ${fill}: ${r.toFixed(2)}`);
+    }
+    assert.deepEqual(fails, []);
+  });
+}
+
+// R1-33: the link of a notice band ("Fix it →") sits on the band's tint of each tone, over the page and the card (a band never sits on the sidebar).
+for (const { name, colors: c, antd: t } of ALL_THEMES) {
+  test(`${name}: link and text reach 4.5:1 on every notice band`, () => {
+    const link = (t.token as { colorLink?: string }).colorLink ?? c.ACCENT_BLUE;
+    const fails: string[] = [];
+    for (const surface of [c.BG_BASE, c.BG_CARD]) {
+      for (const tone of [c.ACCENT_BLUE, c.ACCENT_AMBER, c.ACCENT_RED, c.ACCENT_GREEN]) {
+        const band = flatten(tone + Math.round((NOTICE_TINT / 100) * 255).toString(16).padStart(2, '0'), surface);
+        for (const [tn, tc] of Object.entries({ link, TEXT_PRIMARY: c.TEXT_PRIMARY, TEXT_SECONDARY: c.TEXT_SECONDARY })) {
+          if (!meetsAA(ratio(tc, band))) fails.push(`${tn} ${tc} on band ${band}: ${ratio(tc, band).toFixed(2)}`);
+        }
+      }
     }
     assert.deepEqual(fails, []);
   });

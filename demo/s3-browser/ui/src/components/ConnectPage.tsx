@@ -134,6 +134,7 @@ export default function ConnectPage({ onConnect, showError }: Props) {
       <div className="dg-login-grid" />
 
       <section className="dg-login-card animate-fade-in" aria-label="DeltaGlider sign in" style={{ boxShadow: LOGIN_CARD_SHADOW }}>
+        <h1 className="sr-only">{SIGN_IN_TEXT.pageHeading}</h1>
         <ConfigProvider theme={LOGIN_INPUT_THEME}>
         <Space orientation="vertical" size={22} style={{ width: '100%' }}>
           <div className="dg-login-brand-block">

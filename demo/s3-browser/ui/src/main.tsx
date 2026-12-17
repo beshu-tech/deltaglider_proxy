@@ -10,8 +10,10 @@ import '@fontsource-variable/jetbrains-mono'
 import '@fontsource-variable/fraunces/full.css'
 import './theme.css'
 import { installThemeVars } from './themeVars'
+import { installModalFocusReturn } from './modalFocus'
 
 installThemeVars()
+installModalFocusReturn()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

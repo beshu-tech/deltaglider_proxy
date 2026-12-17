@@ -96,6 +96,7 @@ export default function ResourcePatternInput({ value, onChange, buckets = [], st
   const knownBucket = activePattern.bucket && (buckets.includes(activePattern.bucket) || activeValue.includes('/'))
     ? activePattern.bucket
     : '';
+  const bucketListed = buckets.includes(knownBucket);
   const variableSuggestions = useMemo(
     () =>
       knownBucket
@@ -194,7 +195,8 @@ export default function ResourcePatternInput({ value, onChange, buckets = [], st
 
   useEffect(() => {
     let cancelled = false;
-    if (!knownBucket) {
+    // A bucket that is not in the list is not listed: the request would only answer 404 into the console.
+    if (!knownBucket || !bucketListed) {
       setPrefixOptions([]);
       return;
     }
@@ -213,7 +215,7 @@ export default function ResourcePatternInput({ value, onChange, buckets = [], st
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activePattern.prefix, knownBucket]);
+  }, [activePattern.prefix, knownBucket, bucketListed]);
 
   const updateRow = (id: string, nextValue: string) => {
     emit((current) =>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { findDocByFilename, type DocEntry } from '../docsBundle';
 import { readHeadings, type TocItem } from '../docsToc';
 import { useDocs } from '../queries/docs';
+import { setOpenDocTitle } from '../pageTitle';
 
 const EMPTY_DOCS: DocEntry[] = [];
 const EMPTY_GROUPS: readonly string[] = [];
@@ -39,6 +40,11 @@ export function useDocsViewer({ docId, onOpenDoc }: { docId?: string; onOpenDoc:
   // An address that names no doc (an old or mistyped link): say so instead of the landing page.
   const unknownDocId = !!bundle && !!docId && !docs.some((d) => d.id === docId);
   const showLanding = !!bundle && !unknownDocId && (selectedId === 'readme' || !selectedDoc);
+  const openTitle = showLanding || unknownDocId ? undefined : selectedDoc?.title;
+  useEffect(() => {
+    setOpenDocTitle(openTitle);
+    return () => setOpenDocTitle(undefined);
+  }, [openTitle]);
 
   // Scroll only the content pane: scrollIntoView would also scroll every ancestor and push the header away.
   const scrollToHeading = useCallback((id: string, smooth = true) => {

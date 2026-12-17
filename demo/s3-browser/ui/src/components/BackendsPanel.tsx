@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LinkifiedText } from './LinkifiedText';
 import { CAPABILITY_DOC_URL } from '../linkifyDocUrl';
 import { CHECKING_TITLE, readOnlyBadge } from '../atomicWrites';
@@ -43,6 +43,7 @@ import {
 } from '../backendEncryptionPayload';
 import MaskedSecretInput from './MaskedSecretInput';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
+import { useFocusRegion } from '../hooks/useRestoreFocus';
 import { isSessionExpired } from '../errorHandling';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
 import RowActionsMenu, { type RowActionConfirm } from './RowActionsMenu';
@@ -190,10 +191,10 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   const [showForm, setShowForm] = useState(false);
   // The "New backend" button is in the page header, far above the form:
   // bring the form into view when it opens.
-  const formRef = useRef<HTMLDivElement>(null);
+  const formRef = useFocusRegion(showForm);
   useEffect(() => {
     if (showForm) formRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  }, [showForm]);
+  }, [showForm, formRef]);
   const [formName, setFormName] = useState('');
   const [formType, setFormType] = useState<'filesystem' | 's3'>('filesystem');
   // No prefill: a relative path such as ./data resolves against the proxy's

@@ -1,0 +1,106 @@
+/**
+ * Focus return (R1-26..28): after a menu, a dialog, a toast or the Go To palette closes, focus goes
+ * back to the control that opened it, or to the page heading when that control is gone. Never to <body>.
+ * Walks the flows of the defect hunt in both interfaces.
+ *
+ * Run with the other QA specs: `npm run e2e:qa` (scripts/qa-e2e.sh). Without QA_REGRESSION=1 it skips.
+ */
+import { test, expect, type Page, proxy } from './fixtures';
+import { S3Client, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+
+const PASSWORD = process.env.QA_PASSWORD ?? 'testpass';
+const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
+const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
+const BUCKET = `qa-focus-${Date.now().toString(36)}`;
+
+test.skip(!process.env.QA_REGRESSION, 'QA pass: run with `npm run e2e:qa`');
+
+const setInterface = (page: Page, ui: 'classic' | 'next') => page.evaluate((v) => localStorage.setItem('dg-ui', v), ui);
+
+/** A short name of the focused element; "BODY" when nothing has focus. */
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const e = document.activeElement;
+    if (!e || e === document.body) return 'BODY';
+    return `${e.tagName} ${e.getAttribute('aria-label') ?? e.textContent?.trim().slice(0, 40) ?? ''}`;
+  });
+
+async function signIn(page: Page, ui: 'classic' | 'next') {
+  await page.goto('/_/browse');
+  await setInterface(page, 'classic');
+  await page.reload();
+  await page.getByLabel('Admin password', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('navigation', { name: 'Bucket list' })).toBeVisible({ timeout: 30_000 });
+  await setInterface(page, ui);
+}
+
+test.beforeAll(async () => {
+  const s3 = new S3Client({ endpoint: proxy.url, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY } });
+  await s3.send(new CreateBucketCommand({ Bucket: BUCKET }));
+  for (const key of ['docs/readme.txt', 'docs/other.txt', 'a.txt', 'b.txt']) {
+    await s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: `${key}\n`.repeat(8) }));
+  }
+});
+
+test('new interface: details, Go To, a cancelled delete and Undo never leave focus on the body', async ({ page }) => {
+  await signIn(page, 'next');
+  await page.goto(`/_/browse/${BUCKET}/docs/`);
+  await expect(page.getByRole('button', { name: 'readme.txt Menu' })).toBeVisible({ timeout: 30_000 });
+
+  // Details from the row menu, then Escape: back to the row menu button.
+  await page.getByRole('button', { name: 'readme.txt Menu' }).click();
+  await page.getByRole('menuitem', { name: /details/i }).click();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => focused(page)).toContain('readme.txt Menu');
+
+  // Go To: Enter on a result lands in the new page, on its heading.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('system logs');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'System Logs' })).toBeVisible();
+  await expect.poll(() => focused(page)).not.toBe('BODY');
+
+  // A cancelled delete: focus stays in the page.
+  await page.goto(`/_/browse/${BUCKET}/`);
+  await page.getByRole('button', { name: 'docs Menu' }).click();
+  await page.getByRole('menuitem', { name: /select/i }).click();
+  await page.getByRole('button', { name: /^Delete/ }).click();
+  await page.locator('[role=alertdialog], [role=dialog]').getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => focused(page)).not.toBe('BODY');
+  await page.keyboard.press('Escape');
+
+  // Delete a file, then Undo in the toast: focus is not lost.
+  await page.getByRole('button', { name: 'a.txt Menu' }).click();
+  await page.getByRole('menuitem', { name: /delete/i }).click();
+  const dialog = page.locator('[role=alertdialog], [role=dialog]');
+  if (await dialog.isVisible()) await dialog.getByRole('button', { name: /^Delete/ }).click();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => focused(page)).not.toBe('BODY');
+});
+
+test('classic interface: a menu, a dialog and a settings form return focus', async ({ page }) => {
+  await signIn(page, 'classic');
+  await page.goto(`/_/browse/${BUCKET}/`);
+  const account = page.getByRole('button', { name: /Account menu/ });
+  await expect(account).toBeVisible({ timeout: 30_000 });
+  await account.click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(account).toBeFocused();
+
+  // The delete dialog of the bulk bar: Escape ends in the page.
+  await page.getByRole('checkbox').nth(1).check();
+  await page.getByRole('button', { name: /^Delete/ }).first().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => focused(page)).not.toBe('BODY');
+
+  // New backend: the form takes focus, and Escape ends in the page.
+  await page.goto('/_/admin/storage/backends');
+  await page.getByRole('button', { name: /New backend/i }).first().click();
+  await expect.poll(() => focused(page)).not.toBe('BODY');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => focused(page)).not.toBe('BODY');
+});

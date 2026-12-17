@@ -36,6 +36,9 @@ function sources(dir: string): string[] {
 
 /** Module-level state that holds no data of a signed-in user, and why. */
 const NOT_IDENTITY: Record<string, string> = {
+  'kit/focus.ts pageControl': 'the last focused page control, a DOM node with no user data',
+  'pageTitle.ts openDoc': 'the title of the open doc, public text',
+  'pageTitle.ts listeners': 'subscribers',
   'useDirtySection.ts dirtyCounts': 'unsaved-edit counts of the open settings page',
   'useDirtySection.ts dirtyListeners': 'subscribers',
   'useDirtySection.ts applyHandlers': 'Apply callbacks of the mounted editors',

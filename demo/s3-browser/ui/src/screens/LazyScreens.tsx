@@ -5,6 +5,7 @@ import { Spin } from 'antd';
 // shell doesn't pay for Monaco / mermaid / recharts on first paint.
 const AdminPage = lazy(() => import('../components/AdminPage'));
 const DocsPage = lazy(() => import('../components/DocsPage'));
+const CommandPalette = lazy(() => import('../components/CommandPalette'));
 // The opt-in Objects screen and its kit: a chunk of its own, off the default bundle.
 const ObjectsPage = lazy(() => import('../next/ObjectsPage'));
 const GatedSettingsScreen = lazy(() => import('./GatedSettingsScreen'));
@@ -27,6 +28,14 @@ export function AdminScreen(props: ComponentProps<typeof AdminPage>) {
   return (
     <Suspense fallback={LAZY_FALLBACK}>
       <AdminPage {...props} />
+    </Suspense>
+  );
+}
+
+export function PaletteScreen(props: ComponentProps<typeof CommandPalette>) {
+  return (
+    <Suspense fallback={null}>
+      <CommandPalette {...props} />
     </Suspense>
   );
 }

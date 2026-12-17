@@ -252,7 +252,6 @@ export default function ConditionPrefixInput({ value, onChange, bucket = '', sty
                 aria-label="Prefix pattern"
                 value={row.text}
                 filterText={row.text}
-                autoComplete={`dgp-prefix-${bucket || 'nobucket'}-${row.id}`}
                 onChange={(v) => updateRow(row.id, v)}
                 onBlur={() => normalizeRowOnBlur(row.id)}
                 optionGroups={optionGroups}

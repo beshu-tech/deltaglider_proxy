@@ -34,6 +34,7 @@ import { useCopyToClipboard } from '../useCopyToClipboard';
 import { aesKeyPatch, encryptionKeyEnvVar } from '../backendEncryptionPayload';
 import LegacyKeyBanner from './LegacyKeyBanner';
 import { ConversionStatusLine } from './ConversionStatus';
+import { useFocusRegion } from '../hooks/useRestoreFocus';
 import type { ConversionView } from '../adminApi';
 
 const { Text } = Typography;
@@ -128,6 +129,7 @@ export default function BackendEncryptionEditor({
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [storedSafelyChecked, setStoredSafelyChecked] = useState(false);
   const [applying, setApplying] = useState(false);
+  const editRegion = useFocusRegion(pending !== null);
   const [togglingOpaque, setTogglingOpaque] = useState(false);
 
   const tone = current.mode !== 'none' ? colors.ACCENT_GREEN : colors.TEXT_MUTED;
@@ -375,7 +377,7 @@ export default function BackendEncryptionEditor({
 
       {/* Per-mode edit surface. Renders only when `pending` is set. */}
       {pending && (
-        <div style={{ marginTop: 12 }}>
+        <div ref={editRegion} style={{ marginTop: 12 }}>
           {/* The single most-misunderstood fact about at-rest encryption:
               enabling it does NOT rewrite existing objects. Say so up front. */}
           {pending.mode !== 'none' && (

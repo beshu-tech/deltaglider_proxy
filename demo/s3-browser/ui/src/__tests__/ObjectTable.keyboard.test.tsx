@@ -81,6 +81,16 @@ function row(key: RowKey): HTMLElement {
 const cursorRow = () => document.querySelector('.dg-row-cursor')?.getAttribute('data-row-key') ?? null;
 
 describe('keyboard', () => {
+  test('arrows from <body> move focus to the cursor row, so a screen reader reads it', async () => {
+    mount();
+    await screen.findByText('app-1.0.zip');
+    expect(document.body).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    await waitFor(() => expect(row(folderRowKey('builds/nightly/'))).toHaveFocus());
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    await waitFor(() => expect(row(objectRowKey('builds/app-1.0.zip'))).toHaveFocus());
+  });
+
   test('arrows walk folders then files; Home/End jump; Enter opens', async () => {
     const spies = mount();
     await screen.findByText('app-1.0.zip');

@@ -17,7 +17,7 @@ import type { ConnectOutcome } from './hooks/useConnect';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
-import { AdminScreen, DocsScreen, NextDocsScreen, NextFrameScreen, NextGateLoading, NextRelogin, NextSignIn, ObjectsScreen, SettingsScreen, ShortcutsDialog } from './screens/LazyScreens';
+import { AdminScreen, DocsScreen, PaletteScreen, NextDocsScreen, NextFrameScreen, NextGateLoading, NextRelogin, NextSignIn, ObjectsScreen, SettingsScreen, ShortcutsDialog } from './screens/LazyScreens';
 import UploadScreen from './screens/UploadScreen';
 import BrowserScreen from './screens/BrowserScreen';
 import MissingBucketScreen from './screens/MissingBucketScreen';
@@ -39,7 +39,7 @@ import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
 import { arriveOnMigratedScreen, isNextSearch, settingsItemName, withNextFlag } from './nextUi';
 import { writeStorage } from './safeStorage';
-import { pageTitle } from './pageTitle';
+import { pageHeading, pageTitle, useOpenDocTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
 import { identitySummary } from './identitySummary';
 import { useNextUploads } from './next/useNextUploads';
@@ -105,6 +105,7 @@ export default function App() {
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
   const [toastNotice, setToastNotice] = useState<{ id: number; title: string } | null>(null);
   const showShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   /** Any valid session cookie (administrator sign-in or access-key file browser). */
   const [sessionValid, setSessionValid] = useState(false);
@@ -179,6 +180,8 @@ export default function App() {
     onSettings: () => navigate(nextFlag ? SETTINGS_HOME : buildViewUrl('admin')),
     onDocs: () => navigate(nextFlag ? docHref() : buildViewUrl('docs')),
     onHelp: showShortcuts,
+    // The browser of the classic interface; Settings and the docs bind Ctrl+K themselves.
+    onGoTo: !nextFlag && hasAdminSession && (view === 'browser' || view === 'upload') ? () => setPaletteOpen(true) : undefined,
     enabled: !needsConnect,
   });
   // Arrow-key navigation of the classic browser; the Objects screen runs its own.
@@ -308,6 +311,7 @@ export default function App() {
   }, [needsConnect, reconnectS3, sessionLoading]);
 
   const screens = useBreakpoint();
+  const openDoc = useOpenDocTitle();
   const isMobile = !screens.md;
   const mainRef = useRef<HTMLElement>(null);
 
@@ -325,8 +329,8 @@ export default function App() {
     const route = target?.kind === 'page' ? target.route : null;
     const label = view === 'admin' ? ((route && settingsItemName(route)) ?? headerForPath(subPath)?.title) : undefined;
     const marker = document.title.startsWith('● ') ? '● ' : '';
-    document.title = marker + pageTitle(view, activeBucket, label);
-  }, [view, activeBucket, subPath, target]);
+    document.title = marker + pageTitle(view, activeBucket, label, { folder: s3.prefix, doc: openDoc });
+  }, [view, activeBucket, subPath, target, s3.prefix, openDoc]);
 
   // Focus management: move focus to main content area on view change
   useEffect(() => {
@@ -702,7 +706,7 @@ export default function App() {
           <main id="main-content" ref={mainRef} tabIndex={-1} style={{ outline: 'none', flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
             {/* The one level-1 heading: names the view for assistive tech
                 (the upload page renders its own visible h1). */}
-            {view !== 'upload' && <h1 className="sr-only">{pageTitle(view, activeBucket, view === 'admin' ? headerForPath(subPath)?.title : undefined)}</h1>}
+            {view !== 'upload' && <h1 className="sr-only">{pageHeading(view, activeBucket, view === 'admin' ? headerForPath(subPath)?.title : undefined, { folder: s3.prefix, doc: openDoc })}</h1>}
             {/* A plain div: AntD's Layout.Content is a second <main>. */}
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
               {view === 'browser' && <StorageBanner enabled={hasAdminSession && canAdmin} onFix={() => navigate(buildViewUrl('admin', 'system'))} />}
@@ -734,6 +738,16 @@ export default function App() {
       />
       {shortcutsOpen && (
         <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      )}
+      {paletteOpen && (
+        <PaletteScreen
+          open
+          onClose={() => setPaletteOpen(false)}
+          onNavigateAdmin={(path) => {
+            setPaletteOpen(false);
+            navigate(buildViewUrl('admin', path));
+          }}
+        />
       )}
       {view === 'browser' && caps.canWriteFolder && <DropZone onDrop={handleBrowserDrop} prefix={s3.prefix} />}
     </Layout>

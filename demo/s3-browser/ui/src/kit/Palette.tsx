@@ -39,6 +39,8 @@ export function Palette({ label, placeholder, query, onQueryChange, sections, st
   onClose: () => void;
 }) {
   const body = useRef<HTMLElement>(null);
+  // An open ends in a navigation: focus goes to the new page, not back to the opener.
+  const opened = useRef(false);
   // react-aria moves the active row 500 ms after typing; meanwhile the field can name a row that left the list.
   // Drop that reference (the list commits after this component, so watch the DOM); react-aria sets the new one.
   useLayoutEffect(() => {
@@ -57,7 +59,7 @@ export function Palette({ label, placeholder, query, onQueryChange, sections, st
     <ModalOverlay isOpen isDismissable onOpenChange={(open) => !open && onClose()} className="kit-scrim kit-scrim--palette kit-overlay">
       <Modal className="kit-dialog kit-palette">
         <RacDialog ref={body} aria-label={label} className="kit-palette__body">
-          <ReturnFocus />
+          <ReturnFocus landed={() => opened.current} />
           <Autocomplete inputValue={query} onInputChange={onQueryChange}>
             <TextField aria-label={label} className="kit-palette__field" autoFocus>
               <Icon name="search" />
@@ -74,7 +76,10 @@ export function Palette({ label, placeholder, query, onQueryChange, sections, st
                 <ListBoxSection id={section.id} className="kit-palette__section">
                   <Header className="kit-palette__header">{section.title}</Header>
                   {section.items.map((item) => (
-                    <ListBoxItem key={item.key} id={item.key} href={item.href} textValue={item.label} onAction={() => onOpen(item)} className="kit-palette__item">
+                    <ListBoxItem key={item.key} id={item.key} href={item.href} textValue={item.label} onAction={() => {
+                        opened.current = true;
+                        onOpen(item);
+                      }} className="kit-palette__item">
                       <Icon name={item.icon} />
                       <span className="kit-truncate kit-palette__label">{item.label}</span>
                       {item.detail && <span className="kit-palette__detail">{item.detail}</span>}

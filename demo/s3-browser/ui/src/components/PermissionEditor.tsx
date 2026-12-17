@@ -43,6 +43,8 @@ export default function PermissionEditor({ permissions, onChange }: PermissionEd
   const { condLabelStyle, monoTextStyle } = usePermissionStyles();
   const colors = useColors();
   const [bucketNames, setBucketNames] = useState<string[]>([]);
+  // A bucket that does not exist is never listed: the 404 would only fill the console.
+  const listedBucket = (name: string) => (bucketNames.includes(name) ? name : '');
   /**
    * Ids of rows whose optional-filters pane was explicitly opened without data
    * yet. Keyed by the STABLE `_uiId` (not array index) so the expanded state
@@ -370,7 +372,7 @@ export default function PermissionEditor({ permissions, onChange }: PermissionEd
                     </div>
                     <ConditionPrefixInput
                       value={prefixVal}
-                      bucket={firstConcreteResourceBucket(row.resources)}
+                      bucket={listedBucket(firstConcreteResourceBucket(row.resources))}
                       onChange={value => updateRow(id, {
                         conditions: setConditionArray(row.conditions, 'StringLike', 's3:prefix', value),
                       })}

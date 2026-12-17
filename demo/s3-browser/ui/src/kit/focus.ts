@@ -1,28 +1,105 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
-/**
- * Where focus goes back to when a layer that opens now (a mode, a pane)
- * closes: the focused element, or for a menu item the button of its menu.
- */
-export function focusOpener(): HTMLElement | null {
-  const active = document.activeElement;
-  if (!(active instanceof HTMLElement) || active === document.body) return null;
-  if (active.closest('.kit-popover')) return document.querySelector<HTMLElement>('button[aria-expanded="true"]');
-  return active;
+/** A layer that opens over the page: a menu, a dialog, a pane, the toast, an AntD modal, drawer or dropdown. */
+const LAYER =
+  '[role=menu], [role=dialog], [role=alertdialog], .kit-popover, .kit-scrim, .kit-pane, .kit-toast-region, .ant-modal-root, .ant-drawer, .ant-dropdown';
+
+// The last control outside every layer that had focus: where a layer opened from a menu item came from.
+let pageControl: HTMLElement | null = null;
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      const t = e.target;
+      if (t instanceof HTMLElement && !t.closest(LAYER)) pageControl = t;
+    },
+    true,
+  );
 }
 
 /**
- * Mount inside a dialog: when it closes and focus is left on <body>, focus goes
- * back to its opener. React may lift the page's `inert` after react-aria tries.
+ * Where focus goes back to when a layer that opens now (a dialog, a pane, a menu)
+ * closes: the focused element, for a menu item the button of its menu, and when
+ * the menu already closed (focus is on <body>) the last control of the page.
  */
-export function ReturnFocus() {
+export function focusOpener(): HTMLElement | null {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body) {
+    if (active.closest('.kit-popover, .ant-dropdown')) {
+      const trigger = document.querySelector<HTMLElement>('button[aria-expanded="true"]');
+      if (trigger) return trigger;
+    } else return active;
+  }
+  return pageControl?.isConnected ? pageControl : null;
+}
+
+/** The stable place of a page: its heading, else its main region. */
+function stableTarget(): HTMLElement | null {
+  const q = (css: string) => document.querySelector<HTMLElement>(css);
+  return q('main h1[tabindex="-1"]') ?? q('main[tabindex="-1"], [role=main][tabindex="-1"], #main-content');
+}
+
+/**
+ * THE rule for a layer that closed: when focus is lost (on <body>, gone, or still in `layer`),
+ * it goes to the opener, and when the opener is gone to the stable target of the page.
+ * Focus that the page moved on purpose is left alone. It keeps watching for half a second: an inert page can refuse
+ * focus at first, and a page that loads has no target yet or drops its loading heading.
+ */
+export function restoreFocus(opener: HTMLElement | null, layer?: string): void {
+  const lostFocus = (): boolean => {
+    const a = document.activeElement;
+    return a === null || a === document.body || !a.isConnected || (layer !== undefined && a.closest(layer) !== null);
+  };
+  let placed: Element | null = null;
+  const attempt = () => {
+    for (const target of [opener, stableTarget()]) {
+      if (!target?.isConnected) continue;
+      target.focus();
+      if (document.activeElement === target) {
+        placed = target;
+        return;
+      }
+    }
+  };
+  if (!lostFocus()) return;
+  attempt();
+  // A page that is still loading has no target yet, or its loading heading leaves: watch for about half a second.
+  // A press or a key means the user took over.
+  let frames = 30;
+  const stop = () => {
+    frames = 0;
+  };
+  window.addEventListener('pointerdown', stop, { once: true, capture: true });
+  window.addEventListener('keydown', stop, { once: true, capture: true });
+  const again = () => {
+    if (frames-- > 0) {
+      // An opener that is disabled now (a bar button that waits for its request) takes focus when it can.
+      if (lostFocus() || (opener?.isConnected && placed !== opener && document.activeElement === placed)) attempt();
+      requestAnimationFrame(again);
+    } else {
+      window.removeEventListener('pointerdown', stop, true);
+      window.removeEventListener('keydown', stop, true);
+    }
+  };
+  requestAnimationFrame(again);
+}
+
+/** The focused control is about to leave the page (a dismissed tip): once it left, focus goes to the opener or the stable target. */
+export function focusAfterRemoval(opener: HTMLElement | null = null): void {
+  requestAnimationFrame(() => restoreFocus(opener));
+}
+
+/**
+ * Mount inside a dialog: when it closes, focus goes back to its opener (the page's stable
+ * target when that is gone). `landed` says the dialog ended in a navigation: then focus goes to the new page.
+ */
+export function ReturnFocus({ landed }: { landed?: () => boolean }) {
   const [opener] = useState(focusOpener);
+  const landedRef = useRef(landed);
+  landedRef.current = landed;
   useEffect(
     () => () => {
-      queueMicrotask(() => {
-        const active = document.activeElement;
-        if ((active === null || active === document.body) && opener?.isConnected) opener.focus();
-      });
+      queueMicrotask(() => restoreFocus(landedRef.current?.() ? null : opener));
     },
     [opener],
   );
@@ -38,8 +115,6 @@ export function returnFocus(opener: HTMLElement | null, fallback: HTMLElement | 
 
 /** A row of a list or a table: the unit that a delete removes. */
 const ROW = 'tr, .kit-row';
-/** A menu or dialog that a row control opens: focus there keeps the row's place. */
-const LAYER = '[role=menu], [role=dialog], [role=alertdialog], .kit-popover';
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function controlsOf(row: Element): HTMLElement[] {
@@ -58,12 +133,15 @@ interface FocusPlace {
   parent: Element | null;
   pos: number;
   index: number;
+  /** The first control after the whole list (the "Add" button below it): where an emptied list sends focus. */
+  after: HTMLElement | null;
 }
 
 function placeOf(el: HTMLElement): FocusPlace {
   const row = el.closest(ROW);
   const parent = row?.parentElement ?? null;
-  return { el, row, parent, pos: parent && row ? rowsOf(parent).indexOf(row) : -1, index: row ? controlsOf(row).indexOf(el) : -1 };
+  const after = parent ? ([...document.querySelectorAll<HTMLElement>(FOCUSABLE)].find((c) => !parent.contains(c) && parent.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) ?? null) : null;
+  return { el, row, parent, pos: parent && row ? rowsOf(parent).indexOf(row) : -1, index: row ? controlsOf(row).indexOf(el) : -1, after };
 }
 
 function lost(): boolean {
@@ -71,7 +149,7 @@ function lost(): boolean {
   return a === null || a === document.body || !a.isConnected;
 }
 
-/** The control that takes focus after `place.el` left: the same control of its row, of the row now at its place, of the row before, else the first left in `root`. */
+/** The control that takes focus after `place.el` left: the same control of its row, of the row now at its place, of the row before, else the first one at or after the list. */
 function neighbourOf(place: FocusPlace, root: HTMLElement): HTMLElement | null {
   const pick = (row: Element | undefined | null) => {
     if (!row?.isConnected) return null;
@@ -84,6 +162,8 @@ function neighbourOf(place: FocusPlace, root: HTMLElement): HTMLElement | null {
     const found = pick(rows[place.pos]) ?? pick(rows[place.pos - 1]);
     if (found) return found;
   }
+  // An emptied list: the control after it (the "Add" button below it), not the page's first link.
+  if (place.after?.isConnected && root.contains(place.after)) return place.after;
   return root.querySelector<HTMLElement>(FOCUSABLE) ?? root.querySelector<HTMLElement>('h1[tabindex="-1"]');
 }
 

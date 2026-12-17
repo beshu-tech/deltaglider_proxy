@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
+import { focusAfterRemoval, focusOpener, restoreFocus } from '../kit/focus';
 
 /**
  * While `active`, remember what had focus before; when it ends (or the
@@ -11,10 +12,7 @@ export function useRestoreFocus(active: boolean): void {
   // the overlay's autoFocus already moved focus inside it.
   const opener = useRef<HTMLElement | null>(null);
   const wasActive = useRef(false);
-  if (active && !wasActive.current) {
-    const el = typeof document !== 'undefined' ? document.activeElement : null;
-    opener.current = el instanceof HTMLElement && el !== document.body ? el : null;
-  }
+  if (active && !wasActive.current) opener.current = typeof document !== 'undefined' ? focusOpener() : null;
   wasActive.current = active;
 
   useEffect(() => {
@@ -22,14 +20,26 @@ export function useRestoreFocus(active: boolean): void {
     return () => {
       const target = opener.current;
       // After the overlay's own teardown (AntD moves focus as it closes).
-      setTimeout(() => {
-        const current = document.activeElement;
-        const lost = !current || current === document.body || !current.isConnected
-          || current.closest('.ant-drawer, .ant-modal-root, .ant-modal-wrap') !== null;
-        if (!lost) return; // something else took focus on purpose
-        if (target?.isConnected) target.focus();
-        else document.getElementById('main-content')?.focus();
-      }, 0);
+      setTimeout(() => restoreFocus(target, '.ant-drawer, .ant-modal-root, .ant-modal-wrap'), 0);
     };
   }, [active]);
+}
+
+/**
+ * A control that opens an inline editor (and goes away or is disabled while it is open): focus moves to the
+ * first control of the editor when it opens, and back to the opener (else the page) when it closes.
+ */
+export function useFocusRegion(open: boolean): RefObject<HTMLDivElement | null> {
+  const region = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  if (open && !wasOpen.current) opener.current = typeof document !== 'undefined' ? focusOpener() : null;
+  wasOpen.current = open;
+  useEffect(() => {
+    if (!open) return;
+    const first = region.current?.querySelector<HTMLElement>('input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)');
+    first?.focus({ preventScroll: true });
+    return () => focusAfterRemoval(opener.current);
+  }, [open]);
+  return region;
 }

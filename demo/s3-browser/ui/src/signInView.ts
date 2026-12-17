@@ -5,6 +5,7 @@ export const SIGN_IN_TEXT = {
   unreachable: 'Could not reach the S3 API. The server may still be starting, or its storage backend is misconfigured.',
   keysNotSaved: 'Connected, but the server session did not save your credentials. A page reload will ask you to sign in again.',
   storedInvalid: 'Stored credentials are invalid or the endpoint is unreachable.',
+  pageHeading: 'Sign in to DeltaGlider Proxy',
   signedOutTitle: 'You signed out',
   signedOutText: 'This server uses open access. Connect again to return to the file browser, or open Settings from the menu after connecting if you need administrator tools.',
   noCredential: 'No IAM user and no bootstrap key pair exist, so the proxy refuses every S3 request. Sign in with the admin password and create an IAM user.',

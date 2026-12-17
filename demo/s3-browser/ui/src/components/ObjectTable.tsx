@@ -431,11 +431,12 @@ export default function ObjectTable({
     // scrollTo({key}) instead of querySelector + scrollIntoView.
     const id = requestAnimationFrame(() => {
       tableRef.current?.scrollTo?.({ key: cursorKey });
-      // Roving focus: when a row has the focus, the focus follows the
+      // Roving focus: when a row, or nothing, has the focus, the focus follows the
       // cursor, so a screen reader announces the row the arrows moved to.
       const root = scrollContainerRef.current;
       const active = document.activeElement;
-      if (root && active instanceof HTMLElement && active.classList.contains('ant-table-row') && root.contains(active)) {
+      const onRow = active instanceof HTMLElement && active.classList.contains('ant-table-row') && root?.contains(active);
+      if (root && (onRow || active === null || active === document.body)) {
         requestAnimationFrame(() => rowElement(root, cursorKey)?.focus({ preventScroll: true }));
       }
     });

@@ -1,0 +1,49 @@
+/** R1-41: the classic docs search opens a result with the keyboard, and its clear button has the 24 px target. */
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test, vi } from 'vitest';
+import DocSearch from '../components/DocSearch';
+import { buildDocsBundle } from '../docsBundle';
+import ThemeProvider from '../ThemeProvider';
+
+const BUNDLE = buildDocsBundle({
+  manifest: { groups: [{ id: 'Guides', tagline: 'How to.' }], docs: [{ path: 'lifecycle', group: 'Guides', order: 0 }, { path: 'lifecycle-more', group: 'Guides', order: 1 }] },
+  docs: [
+    { path: 'lifecycle', content: '# Lifecycle rules\nExpire old objects.' },
+    { path: 'lifecycle-more', content: '# Lifecycle examples\nMore lifecycle text.' },
+  ],
+});
+
+function setup() {
+  const onSelect = vi.fn();
+  render(
+    <ThemeProvider>
+      <DocSearch docs={BUNDLE.docs} onSelect={onSelect} />
+    </ThemeProvider>,
+  );
+  return { onSelect, user: userEvent.setup() };
+}
+
+test('Arrow Down then Enter opens the first result; Arrow Up returns to the field', async () => {
+  const { onSelect, user } = setup();
+  await user.type(screen.getByRole('textbox', { name: 'Search the docs' }), 'lifecycle');
+  await user.keyboard('{ArrowDown}');
+  const first = document.activeElement as HTMLElement;
+  expect(first.tagName).toBe('BUTTON');
+  await user.keyboard('{ArrowDown}{ArrowUp}{ArrowUp}');
+  expect(screen.getByRole('textbox', { name: 'Search the docs' })).toHaveFocus();
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(onSelect).toHaveBeenCalledTimes(1);
+});
+
+test('Enter in the field opens the best result', async () => {
+  const { onSelect, user } = setup();
+  await user.type(screen.getByRole('textbox', { name: 'Search the docs' }), 'lifecycle{Enter}');
+  expect(onSelect).toHaveBeenCalledTimes(1);
+});
+
+test('the clear button carries the minimum-target class', async () => {
+  const { user } = setup();
+  await user.type(screen.getByRole('textbox', { name: 'Search the docs' }), 'life');
+  expect(screen.getByRole('button', { name: 'Clear the search' })).toHaveClass('dg-icon-target');
+});

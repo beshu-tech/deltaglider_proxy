@@ -63,6 +63,7 @@ import { conversionCountText, conversionRowState, offersPurge, versionedWarnings
 import PurgeVersionsBox from './PurgeVersionsBox';
 import { formRow } from './ruleEditorHelpers';
 import { SPACE } from './shared-styles';
+import { useFocusRegion } from '../hooks/useRestoreFocus';
 
 const { Text } = Typography;
 
@@ -126,6 +127,7 @@ export default function BucketEncryptionGroup({
   const qc = useQueryClient();
   const [choice, setChoice] = useState<BucketEncryptionChoice | null>(null);
   const [rotating, setRotating] = useState(false);
+  const editRegion = useFocusRegion(rotating);
   const [keyValue, setKeyValue] = useState<BucketKeyValue | null>(null);
   const [kmsKeyId, setKmsKeyId] = useState('');
   const [bucketKeyEnabled, setBucketKeyEnabled] = useState(true);
@@ -524,7 +526,7 @@ export default function BucketEncryptionGroup({
       )}
 
       {editing && (
-        <div style={{ marginTop: SPACE.sm, paddingLeft: SPACE.xxs }}>
+        <div ref={editRegion} style={{ marginTop: SPACE.sm, paddingLeft: SPACE.xxs }}>
           {(rotating || selected === 'bucket-key') && (
             <BucketKeySetup
               bucket={bucket}

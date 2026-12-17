@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Button, IconButton } from './Button';
 import { isUndoKey, secondsLeft, toastLift, toastTimeout, type ToastMessage } from './logic';
 import { ToastContext } from './toastContext';
+import { focusAfterRemoval, focusOpener } from './focus';
 
 
 
@@ -21,16 +22,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const current = useRef<ToastMessage | null>(null);
   // Replaced toasts that asked to come back (`resume`), newest last.
   const behind = useRef<ToastMessage[]>([]);
+  // Where focus goes when the toast ends with focus on its own button.
+  const opener = useRef<HTMLElement | null>(null);
+  const region = useRef<HTMLDivElement>(null);
   const show = useCallback((t: ToastMessage) => {
     if (current.current?.resume) behind.current.push(current.current);
+    if (!region.current?.contains(document.activeElement)) opener.current = focusOpener();
     current.current = t;
     seq.current += 1;
     setFocused(false);
     setToast({ ...t, id: seq.current });
   }, []);
   const close = useCallback(() => {
+    const held = region.current?.contains(document.activeElement) === true;
     current.current = null;
     setToast(null);
+    // The focused button leaves with the toast: focus goes back to the opener, else to the page.
+    if (held) focusAfterRemoval(opener.current);
     while (behind.current.length > 0) {
       const back = behind.current.pop()!;
       if (back.until === undefined || back.until > Date.now()) {
@@ -74,7 +82,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [toast, close]);
 
   // The toast rises above a bottom bar (view switcher, action bar), also one that shows or goes while it is up.
-  const region = useRef<HTMLDivElement>(null);
   const shown = toast !== null;
   useEffect(() => {
     const el = region.current;

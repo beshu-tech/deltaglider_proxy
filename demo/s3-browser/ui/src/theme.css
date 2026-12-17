@@ -503,6 +503,15 @@ code, kbd, pre, samp, .ant-typography code,
   border-radius: 6px;
 }
 
+/* A bare icon button reaches the 24 px minimum target (WCAG 2.2, 2.5.8). */
+.dg-icon-target {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
 /* ───── Hover feedback: CSS, never an onMouseEnter style write ─────
    A mouse handler that writes `style` misses keyboard focus and keeps a
    stale colour across a theme flip. Add the class only while the hover
@@ -1588,8 +1597,8 @@ code, kbd, pre, samp, .ant-typography code,
  * rc-motion in the prepare phase, leaving the popup stranded ~10000px
  * off-screen (invisible). This was the real cause of the "AntD dropdowns
  * don't open" malfunction — NOT a portal/transform bug. AntD already
- * honours the OS reduced-motion preference internally, so excluding its
- * motion classes here is correct, not a regression.
+ * honours the OS reduced-motion preference for its popups, so the blanket
+ * reset skips them; the static controls it paints are listed after it.
  *
  * `:not([class*="ant-"])` keeps the blanket reset off every AntD-animated
  * element; our own components don't use the `ant-` class prefix.
@@ -1600,6 +1609,13 @@ code, kbd, pre, samp, .ant-typography code,
   *:not([class*="ant-"])::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* AntD's static controls and the table: transitions only, never a popup's motion class. */
+  :is(.ant-layout-sider, .ant-input, .ant-input-affix-wrapper, .ant-input-clear-icon, .ant-btn, .ant-select, .ant-select-suffix, .ant-spin-container, .ant-switch, .ant-checkbox-inner, .ant-radio-inner, .ant-tag, .ant-table, .ant-table *),
+  :is(.ant-spin-container, .ant-table-container, .ant-table-cell, .ant-table-cell *)::before,
+  :is(.ant-spin-container, .ant-table-container, .ant-table-cell, .ant-table-cell *)::after {
     transition-duration: 0.01ms !important;
   }
 }

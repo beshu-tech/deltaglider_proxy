@@ -3,14 +3,17 @@ import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { ReturnFocus, useFocusKeeper, useRevealFocus } from '../kit/focus';
+import { ActionBar } from '../kit/Shell';
+import { Button } from '../kit/Button';
 
 /** A list whose rows each have a link and a Delete button; the delete lands later, as a refetch does. */
-function List({ initial }: { initial: string[] }) {
+function List({ initial, lead }: { initial: string[]; lead?: boolean }) {
   const [items, setItems] = useState(initial);
   const root = useRef<HTMLDivElement>(null);
   useFocusKeeper(root);
   return (
     <div ref={root}>
+      {lead && <a href="#top">Breadcrumb</a>}
       {items.length === 0 ? (
         <button type="button">New Item</button>
       ) : (
@@ -29,6 +32,7 @@ function List({ initial }: { initial: string[] }) {
           </tbody>
         </table>
       )}
+      {lead && <button type="button">Add Item</button>}
     </div>
   );
 }
@@ -52,6 +56,16 @@ test('the last row hands focus to the row before it; an emptied list to its firs
   await user.click(screen.getByRole('button', { name: 'Delete a' }));
   await settle();
   expect(screen.getByRole('button', { name: 'New Item' })).toHaveFocus();
+});
+
+test('an emptied list hands focus to the control after it, not to the first link of the page', async () => {
+  const user = userEvent.setup();
+  render(
+    <List initial={['a']} lead />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Delete a' }));
+  await settle();
+  expect(screen.getByRole('button', { name: 'Add Item' })).toHaveFocus();
 });
 
 test('a press on empty space is not a removal: focus stays where the user put it', async () => {
@@ -197,4 +211,9 @@ test('focus on a native box or switch scrolls its whole row into view, not only 
   expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
   act(() => screen.getByRole('button', { name: 'Plain' }).focus());
   expect(scroll.mock.contexts[1]).toBe(screen.getByRole('button', { name: 'Plain' }));
+});
+
+test('the selection bar is a named landmark (R1-37)', () => {
+  render(<ActionBar label="Actions for Selection"><Button>Delete</Button></ActionBar>);
+  expect(screen.getByRole('region', { name: 'Selection' })).toContainElement(screen.getByRole('toolbar', { name: 'Actions for Selection' }));
 });

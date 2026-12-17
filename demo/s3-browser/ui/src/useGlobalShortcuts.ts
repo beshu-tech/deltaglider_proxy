@@ -8,6 +8,7 @@
  *
  *   ⌘/Ctrl + ,   → open Settings (admin)   [the universal "Preferences" combo]
  *   ⌘/Ctrl + /   → open Docs
+ *   ⌘/Ctrl + K   → open the Go To palette (only when the caller gives `onGoTo`)
  *   ?            → open the shortcuts help modal (suppressed while typing)
  *
  * Built on the shared `useDocumentEvent` listener pattern. Suppressed while the
@@ -24,6 +25,8 @@ interface GlobalShortcutHandlers {
   onDocs: () => void;
   /** Open the keyboard-shortcuts help modal. */
   onHelp: () => void;
+  /** Open the Go To palette; no handler leaves ⌘/Ctrl+K to the view. */
+  onGoTo?: () => void;
   /** Master gate — listener does nothing while false (e.g. not authenticated). */
   enabled?: boolean;
 }
@@ -32,6 +35,7 @@ export function useGlobalShortcuts({
   onSettings,
   onDocs,
   onHelp,
+  onGoTo,
   enabled = true,
 }: GlobalShortcutHandlers) {
   useDocumentEvent(
@@ -50,6 +54,10 @@ export function useGlobalShortcuts({
           e.preventDefault();
           onDocs();
           return;
+        }
+        if (e.key.toLowerCase() === 'k' && onGoTo && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          onGoTo();
         }
         return;
       }

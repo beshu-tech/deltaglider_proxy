@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { IconButton } from './Button';
+import { focusOpener, restoreFocus } from './focus';
 import type { PaneMode } from './logic';
 
 
@@ -42,15 +43,12 @@ export function UtilityPane({ title, mode, onClose, closeLabel, children }: {
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const opener = useRef<Element | null>(null);
+  // Read in the first render: the menu that opened the pane has closed by the time an effect runs.
+  const [opener] = useState(focusOpener);
   useEffect(() => {
-    opener.current = document.activeElement;
     heading.current?.focus();
-    return () => {
-      const back = opener.current;
-      if (back instanceof HTMLElement && back.isConnected) back.focus();
-    };
-  }, []);
+    return () => queueMicrotask(() => restoreFocus(opener));
+  }, [opener]);
   const floating = mode !== 'beside';
   return (
     <>

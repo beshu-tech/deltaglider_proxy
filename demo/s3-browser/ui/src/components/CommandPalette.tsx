@@ -211,7 +211,9 @@ export default function CommandPalette({
       closable={false}
       destroyOnHidden
       width={640}
+      title={<span className="sr-only">Go to a page or run an action</span>}
       styles={{
+        header: { margin: 0, padding: 0, border: 0, height: 0, minHeight: 0, overflow: 'hidden' },
         body: {
           padding: 0,
           maxHeight: '70vh',

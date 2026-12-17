@@ -3,7 +3,21 @@ import { createContext, useContext, useEffect, useRef } from 'react';
 type Arrived = (bucket: string, prefix: string) => void;
 
 /** What NextFrame shares with the screens inside it. */
-export const FrameContext = createContext<{ onArrived: (listener: Arrived) => () => void; openGoTo: () => void }>({ onArrived: () => () => {}, openGoTo: () => {} });
+export const FrameContext = createContext<{
+  onArrived: (listener: Arrived) => () => void;
+  openGoTo: () => void;
+  claimGoToKey: (handler: () => void) => () => void;
+}>({ onArrived: () => () => {}, openGoTo: () => {}, claimGoToKey: () => () => {} });
+
+/** While mounted, the Go To key (Ctrl+K) runs `handler` instead of opening Go To… (the docs use it for their own search). */
+export function useClaimGoToKey(handler: () => void) {
+  const { claimGoToKey } = useContext(FrameContext);
+  const latest = useRef(handler);
+  useEffect(() => {
+    latest.current = handler;
+  });
+  useEffect(() => claimGoToKey(() => latest.current()), [claimGoToKey]);
+}
 
 /** Opens Go To… (the main menu item; the keys open it in NextFrame). */
 export function useOpenGoTo(): () => void {

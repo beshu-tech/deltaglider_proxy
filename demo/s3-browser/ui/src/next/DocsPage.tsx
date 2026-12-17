@@ -26,7 +26,7 @@ import { useTheme } from '../ThemeContext';
 import { buildBrowserUrl } from '../urlState';
 import { SETTINGS_HOME } from './settingsNav';
 import { docHref, docsPaletteSections, docsTreeGroups } from './docsView';
-import { useOpenGoTo } from './frameContext';
+import { useClaimGoToKey, useOpenGoTo } from './frameContext';
 import { useCopy } from './useObjectActions';
 
 interface Props {
@@ -100,6 +100,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
   const [searching, setSearching] = useState(false);
   const [about, setAbout] = useState(false);
   const openGoTo = useOpenGoTo();
+  useClaimGoToKey(() => setSearching(true));
   const copy = useCopy();
   const [copied, setCopied] = useState(false);
   useEffect(() => {

@@ -15,6 +15,7 @@ export default function DocSearch({ docs, onSelect }: Props) {
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   // Build the search index lazily (once)
   const searchIndex = useMemo(() => buildDocIndex(docs), [docs]);
@@ -53,8 +54,9 @@ export default function DocSearch({ docs, onSelect }: Props) {
           <button
             type="button"
             aria-label="Clear the search"
+            className="dg-icon-target"
             onClick={() => setQuery('')}
-            style={{ display: 'inline-flex', padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
+            style={{ padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
           >
             <CloseCircleFilled aria-hidden="true" style={{ color: colors.TEXT_FAINT, fontSize: 12 }} />
           </button>
@@ -66,6 +68,16 @@ export default function DocSearch({ docs, onSelect }: Props) {
         placeholder="Search docs..."
         value={query}
         onChange={e => setQuery(e.target.value)}
+        onKeyDown={e => {
+          if (!isActive || results.length === 0) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            listRef.current?.querySelector<HTMLElement>('button')?.focus();
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            handleSelect(results[0].docId);
+          }
+        }}
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 200)}
         size="small"
@@ -78,7 +90,20 @@ export default function DocSearch({ docs, onSelect }: Props) {
       />
 
       {isActive && (
-        <div style={{ marginTop: 8 }}>
+        <div
+          ref={listRef}
+          style={{ marginTop: 8 }}
+          onKeyDown={e => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            const buttons = [...(listRef.current?.querySelectorAll<HTMLElement>('button') ?? [])];
+            const at = buttons.indexOf(document.activeElement as HTMLElement);
+            if (at < 0) return;
+            e.preventDefault();
+            if (e.key === 'ArrowDown') buttons[Math.min(at + 1, buttons.length - 1)]?.focus();
+            else if (at === 0) inputRef.current?.focus();
+            else buttons[at - 1]?.focus();
+          }}
+        >
           {results.length === 0 ? (
             <div style={{ padding: '8px 4px', fontSize: 11, color: colors.TEXT_FAINT, fontFamily: 'var(--font-ui)' }}>
               No results for &ldquo;{query}&rdquo;

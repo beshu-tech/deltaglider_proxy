@@ -179,6 +179,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
         ref={form}
         className="next-search__form"
         role="search"
+        aria-label="Search the bucket"
         onSubmit={(e) => {
           e.preventDefault();
           submit();

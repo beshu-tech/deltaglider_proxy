@@ -68,3 +68,9 @@ test('a wrong key is one plain sentence; the request id is only in the hover tex
   expect(text).toHaveAttribute('title', 'Request ID: 4657c220-aaaa');
   expect(screen.queryByText(/request-id|403|Connection failed/)).toBeNull();
 });
+
+test('the sign-in page has a level-1 heading (R1-36)', async () => {
+  mount();
+  await screen.findByLabelText('Secret access key');
+  expect(screen.getByRole('heading', { level: 1, name: 'Sign in to DeltaGlider Proxy' })).toBeInTheDocument();
+});

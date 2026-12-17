@@ -309,10 +309,9 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
         {providers.length > 0 && (
         <div role="list" aria-label="Identity providers" style={{ width: 220, flexShrink: 0, flexGrow: 1, maxWidth: '100%' }}>
           {providers.map(p => (
+            <div role="listitem" key={p.id}>
             <button
               type="button"
-              role="listitem"
-              key={p.id}
               aria-current={selectedProviderId === p.id && !creating ? 'true' : undefined}
               onClick={async () => {
                 if (p.id === selectedProviderId && !creating) return;
@@ -334,6 +333,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                 {p.provider_type} {p.enabled ? '' : '(disabled)'}
               </div>
             </button>
+            </div>
           ))}
         </div>
         )}
