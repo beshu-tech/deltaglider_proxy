@@ -13,7 +13,7 @@ import { BoxedGroup, EntryRow, PropertyRow, SelectRow } from '../kit/BoxedList';
 import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { deleteBucketText, newBucketNameError, normalPrefix, prefixError, type ContentCheck } from './bucketsView';
+import { deleteBucketText, newBucketNameError, normalPrefix, prefixError, prefixNote, type ContentCheck } from './bucketsView';
 import { DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
 import { fieldSentence } from './usersView';
@@ -156,7 +156,7 @@ export function AddPrefixDialog({ bucket, existing, add, onClose, onSessionExpir
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: 'Add Prefix', onPress: () => void submit(), isDisabled: Boolean(problem), isPending: busy }}
     >
-      <BoxedGroup captionId={note} caption={shownError ? <StatusText tone="bad">{shownError}</StatusText> : 'Anyone can read and list the objects below it, with no credentials'}>
+      <BoxedGroup captionId={note} caption={shownError ? <StatusText tone="bad">{shownError}</StatusText> : (prefixNote(text) ?? 'Anyone can read and list the objects below it, with no credentials')}>
         <EntryRow
           label="Prefix"
           mono

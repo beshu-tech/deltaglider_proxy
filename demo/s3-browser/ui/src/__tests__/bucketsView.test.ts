@@ -9,6 +9,7 @@ import {
   newBucketNameError,
   parseBucketsQuery,
   prefixError,
+  prefixNote,
   publicPrefixes,
   quotaInput,
   quotaText,
@@ -155,4 +156,11 @@ test('Delete Bucket says what it can do: only an empty bucket goes, and kept set
   // The cut listing says "100 or more"; the number of the bucket page wins when it is known (R2-33).
   expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, false).text).toContain('releases holds 100 or more objects');
   expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, false, 1514).text).toContain('releases holds 1514 objects');
+});
+
+test('R2-10: a prefix with a space is allowed, with a note; a clean one has none', () => {
+  expect(prefixError('a b/', [])).toBeUndefined();
+  expect(prefixNote('a b/')).toMatch(/has a space/);
+  expect(prefixNote('ok/')).toBeUndefined();
+  expect(prefixNote('')).toBeUndefined();
 });

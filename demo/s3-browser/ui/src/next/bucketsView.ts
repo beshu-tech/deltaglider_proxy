@@ -173,6 +173,11 @@ export function prefixError(text: string, existing: readonly string[]): string |
   return undefined;
 }
 
+/** A note (not an error) for a prefix that is valid but often a typo: a space or a tab in it. */
+export function prefixNote(text: string): string | undefined {
+  return /\s/.test(text.trim()) ? 'This prefix has a space. Keep it only if the folder name has one: the prefix must match the name exactly' : undefined;
+}
+
 /** A prefix as the server stores it: no leading `/`. */
 export function normalPrefix(text: string): string {
   return text.trim().replace(/^\/+/, '');
