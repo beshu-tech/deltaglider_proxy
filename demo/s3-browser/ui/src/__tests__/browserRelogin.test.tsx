@@ -31,7 +31,7 @@ beforeEach(() => {
     endpoint: 'http://localhost:9000', region: 'us-east-1', bucket: 'releases', access_key_id: 'AK', secret_access_key: 'secret',
   }));
   http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: true }));
-  http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: { name: 'admin', is_admin: true, permissions: [] } }));
+  http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', version: '2.3.3', user: { name: 'admin', is_admin: true, permissions: [] } }));
   http.on('GET', '/_/api/admin/config', json({ error: 'unauthorized' }, 401));
   http.on('POST', '/_/api/admin/logout', new Response(null, { status: 204 }));
 });

@@ -46,6 +46,7 @@ test('the modal signs in with the admin password and resolves true', async () =>
 
 test('the modal signs in an IAM admin with an access key', async () => {
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
+  http.on('POST', '/_/api/iam/identity', json({ mode: 'iam', user: { name: 'a', access_key_id: 'AK', is_admin: true, permissions: [] } }));
   http.on('POST', '/_/api/admin/login-as', json({ ok: true }));
   http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
   await setCredentials('REVIEWADMIN', 'secret-1234');
@@ -63,6 +64,7 @@ test('the modal signs in an IAM admin with an access key', async () => {
 
 test('a sign-in as another user empties the query cache; the same user keeps it', async () => {
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
+  http.on('POST', '/_/api/iam/identity', json({ mode: 'iam', user: { name: 'a', access_key_id: 'AK', is_admin: true, permissions: [] } }));
   http.on('POST', '/_/api/admin/login-as', json({ ok: true }));
   http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
   const user = userEvent.setup();
@@ -95,6 +97,7 @@ test.each([
   let deletes = 0;
   http.on('DELETE', '/_/api/admin/users/7', () => (++deletes === 1 ? json({ error: 'unauthorized' }, 401) : json({})));
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
+  http.on('POST', '/_/api/iam/identity', json({ mode: 'iam', user: { name: 'a', access_key_id: 'AK', is_admin: true, permissions: [] } }));
   http.on('POST', '/_/api/admin/login-as', json({ ok: true }));
   http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
   await setCredentials('FIRSTADMIN', 'secret-1234');

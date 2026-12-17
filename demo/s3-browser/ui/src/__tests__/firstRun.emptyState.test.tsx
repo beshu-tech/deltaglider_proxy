@@ -29,7 +29,7 @@ beforeEach(() => {
     endpoint: 'http://localhost:9000', region: 'us-east-1', bucket: '', access_key_id: 'AK', secret_access_key: 'secret',
   }));
   http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: true }));
-  http.on('GET', '/_/api/whoami', json({ mode: 'open', user: null }));
+  http.on('GET', '/_/api/whoami', json({ mode: 'open', version: '2.3.3', user: null }));
 });
 afterEach(() => vi.unstubAllGlobals());
 

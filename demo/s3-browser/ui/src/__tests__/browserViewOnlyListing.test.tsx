@@ -37,7 +37,7 @@ beforeEach(() => {
     endpoint: 'http://localhost:9000', region: 'us-east-1', bucket: 'releases', access_key_id: 'AK', secret_access_key: 'secret',
   }));
   http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: true }));
-  http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: { name: 'admin', is_admin: true, permissions: [] } }));
+  http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', version: '2.3.3', user: { name: 'admin', is_admin: true, permissions: [] } }));
   Object.defineProperty(document, 'hidden', { configurable: true, value: false });
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   // Only the intervals are fake, and they follow real time too (waitFor polls
@@ -100,12 +100,14 @@ test('the browser view lists the folder once, then once per minute', async () =>
 test('whoami answering after the first listing adds no second LIST', async () => {
   let answer: (r: Response) => void = () => {};
   const whoami = new Promise<Response>((r) => (answer = r));
-  http.on('GET', '/_/api/whoami', () => whoami);
+  // The session gate asks first and gets its answer at once; the identity request answers late.
+  let asked = 0;
+  http.on('GET', '/_/api/whoami', () => (asked++ === 0 ? json({ mode: 'bootstrap', version: '2.3.3', user: null }) : whoami));
   window.history.replaceState(null, '', '/_/browse/releases/');
   renderWithQuery(<ThemeProvider><Root /></ThemeProvider>);
   await waitFor(() => expect(s3.lists).toBe(1), SLOW);
   // An admin can write everywhere: the writable prefixes change from [] to [''].
-  answer(json({ mode: 'bootstrap', user: { name: 'admin', is_admin: true, permissions: [] } }));
+  answer(json({ mode: 'bootstrap', version: '2.3.3', user: { name: 'admin', is_admin: true, permissions: [] } }));
   await whoamiSettles();
   expect(s3.lists).toBe(1);
 });

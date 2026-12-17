@@ -85,7 +85,7 @@ test('an admin goes to settings pages, and none of them opens the classic interf
   await screen.findByRole('table');
   await user.keyboard('{Control>}k{/Control}');
   const settings = within(palette()).getByRole('group', { name: 'Settings' });
-  for (const name of [/^Setup Wizard/, /^Compression health/, /^Jobs/, /^Replication/, /^Buckets/, /^Groups/, /^Backends/]) {
+  for (const name of [/^Setup Wizard/, /^Compression Health/, /^Jobs/, /^Replication/, /^Buckets/, /^Groups/, /^Backends/]) {
     expect(within(settings).getByRole('option', { name })).toBeInTheDocument();
   }
   expect(within(settings).queryAllByRole('option', { name: /classic/i })).toEqual([]);

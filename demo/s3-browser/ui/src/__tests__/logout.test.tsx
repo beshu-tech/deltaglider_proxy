@@ -47,7 +47,7 @@ beforeEach(() => {
   }));
   http.on('DELETE', CREDS, new Response(null, { status: 204 }));
   http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: false }));
-  http.on('GET', '/_/api/whoami', json({ mode: 'open', user: null }));
+  http.on('GET', '/_/api/whoami', json({ mode: 'open', version: '2.3.3', user: null }));
   http.on('POST', LOGOUT, new Response(null, { status: 204 }));
 });
 afterEach(() => {

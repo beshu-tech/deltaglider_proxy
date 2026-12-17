@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { AdminLoginGate } from '../components/admin/AdminLoginGate';
 import ReloginModal from '../components/ReloginModal';
 import { requestRelogin } from '../sessionRelogin';
-import { mockFetch } from '../test/fetchMock';
+import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 let http: ReturnType<typeof mockFetch>;
@@ -38,6 +38,7 @@ test('the admin password form says the sign-in is locked, and for how long', asy
 
 test('the IAM re-login modal names the lockout too', async () => {
   http.on('GET', '/_/api/whoami', new Response(JSON.stringify({ mode: 'iam', user: null }), { status: 200 }));
+  http.on('POST', '/_/api/iam/identity', json({ mode: 'iam', user: { name: 'a', access_key_id: 'AK', is_admin: true, permissions: [] } }));
   http.on('POST', '/_/api/admin/login-as', lockedOut);
   const user = userEvent.setup();
   renderWithQuery(<ReloginModal />);

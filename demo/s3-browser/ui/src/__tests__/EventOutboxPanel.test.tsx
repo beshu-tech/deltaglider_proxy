@@ -68,11 +68,15 @@ function page(rows: EventOutboxRecord[], counts = { pending: 0, in_progress: 0, 
 }
 
 let http: ReturnType<typeof mockFetch>;
+const WIDTH = window.innerWidth;
 beforeEach(() => {
   http = mockFetch();
+  // The full table shows from 1320 px; below it the rows stack (R1-47).
+  window.innerWidth = 1440;
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.innerWidth = WIDTH;
 });
 
 /** The table body row that holds `text`. */
@@ -269,4 +273,13 @@ test('the page has no second header that repeats the page title', async () => {
   renderWithQuery(<EventOutboxPanel />);
   await rowWith('v1.1.zip');
   expect(screen.queryByText('Object change events')).not.toBeInTheDocument();
+});
+
+test('below 1320 px the rows stack: no column scrolls sideways (R1-47)', async () => {
+  window.innerWidth = 1024;
+  http.on('GET', LIST, page([record(1)]));
+  renderWithQuery(<EventOutboxPanel onSessionExpired={() => {}} />);
+  await waitFor(() => expect(document.querySelector('.ant-table-tbody tr.ant-table-row')).not.toBeNull());
+  expect(document.querySelector('.ant-table-content')).not.toHaveStyle({ overflowX: 'auto' });
+  expect(document.querySelectorAll('.ant-table-thead th').length).toBeLessThan(6);
 });
