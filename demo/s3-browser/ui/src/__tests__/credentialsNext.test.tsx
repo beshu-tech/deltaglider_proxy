@@ -56,7 +56,7 @@ test('Change IAM Mode: Continue runs the dry run, the review says the effect and
   expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
   expect(dialog).toHaveAccessibleDescription(/users, groups, providers and mapping rules that it does not list are deleted/);
   expect(dialog).not.toHaveAccessibleDescription(/signed in as/);
-  expect(within(dialog).getByText('declarative IAM preview: 1 user to delete')).toBeInTheDocument();
+  expect(within(dialog).getByText('Declarative IAM preview: 1 user to delete')).toBeInTheDocument();
   await user.click(verb);
   await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
   const put = http.callsTo('PUT', SECTION)[0];
@@ -228,7 +228,7 @@ test('Remove Credentials asks with the key, then shows the server warning in the
   const ask = await screen.findByRole('alertdialog', { name: 'Remove Bootstrap Credentials?' });
   expect(ask).toHaveTextContent('No IAM user exists, so after this the proxy refuses every S3 request');
   await user.click(within(ask).getByRole('button', { name: 'Remove Credentials' }));
-  expect(await screen.findByText("the removed access key id is also IAM user 'legacy-admin'")).toBeInTheDocument();
+  expect(await screen.findByText("The removed access key id is also IAM user 'legacy-admin'")).toBeInTheDocument();
 });
 
 test('Change Admin Password: the effect is said in the dialog; a refusal stays in it; a change closes it', async () => {
