@@ -58,6 +58,7 @@ import { useCardStyles, contentColumn, CONTENT_FORM } from './shared-styles';
 import FormField from './FormField';
 import MaskedSecretInput from './MaskedSecretInput';
 import { useNavigation } from '../NavigationContext';
+import { focusWhenPresent } from '../kit/focus';
 import { buildViewUrl } from '../urlState';
 import { type SetupEnvControl } from '../setupYaml';
 import { useSetupWizard } from '../hooks/useSetupWizard';
@@ -96,12 +97,15 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
   const w = useSetupWizard({ search, goToStep: (n) => navigate(buildViewUrl('admin', 'setup', { step: String(n) })) });
   const { state, update, step, envControl, existing } = w;
 
+  const [failed, setFailed] = useState<string | null>(null);
   const apply = async () => {
+    setFailed(null);
     const out = await w.apply();
-    if (out.kind === 'failed') message.error(out.text);
+    if (out.kind === 'failed') setFailed(out.text);
     else if (out.kind === 'done') {
       message.success('Setup complete!');
       onComplete();
+      focusWhenPresent(() => document.getElementById('main-content'));
     }
   };
 
@@ -206,7 +210,14 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
 
       <div style={{ minHeight: 320 }}>{screen}</div>
 
+      {failed && (
+        <div data-wizard-focus="failure" tabIndex={-1}>
+          <Alert type="error" showIcon role="alert" title={failed} />
+        </div>
+      )}
+
       {w.appliedWarnings && (
+        <div data-wizard-focus="warnings" tabIndex={-1}>
         <Alert
           type="warning"
           showIcon
@@ -220,6 +231,7 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
             </>
           }
         />
+        </div>
       )}
 
       {/* Nav */}
@@ -271,7 +283,7 @@ function PickBackendStep({
   const { cardStyle } = useCardStyles();
   return (
     <div style={cardStyle}>
-      <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
+      <h3 data-wizard-focus="title" tabIndex={-1} style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
         {SETUP_TEXT.pickTitle}
       </h3>
       <Text
@@ -351,7 +363,7 @@ function ConfigureBackendStep({
     const pathError = fsPathError(state.fsPath, showErrors);
     return (
       <div style={cardStyle}>
-        <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
+        <h3 data-wizard-focus="title" tabIndex={-1} style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
           {SETUP_TEXT.pathTitle}
         </h3>
         <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
@@ -380,7 +392,7 @@ function ConfigureBackendStep({
   const s3Error = s3StepError(state, env, testResult?.success === true, showErrors);
   return (
     <div style={cardStyle}>
-      <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
+      <h3 data-wizard-focus="title" tabIndex={-1} style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
         {SETUP_TEXT.s3ConnectTitle}
       </h3>
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
@@ -469,10 +481,10 @@ function ConfigureBackendStep({
         </Text>
       )}
       {testResult && env.backendKind === null && (
+        <div data-wizard-focus="test-result" tabIndex={-1} style={{ marginTop: 12 }}>
         <Alert
           type={testResult.success ? 'success' : 'error'}
           showIcon
-          style={{ marginTop: 12 }}
           title={testTitle(testResult)}
           description={
             testResult.success
@@ -492,6 +504,7 @@ function ConfigureBackendStep({
                 )
           }
         />
+        </div>
       )}
     </div>
   );
@@ -516,7 +529,7 @@ function CreateAdminStep({
   const errors = adminStepErrors(state, env, showErrors);
   return (
     <div style={cardStyle}>
-      <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
+      <h3 data-wizard-focus="title" tabIndex={-1} style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
         {SETUP_TEXT.adminTitle}
       </h3>
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
@@ -588,7 +601,7 @@ function OptionalPublicBucketStep({
 }) {
   return (
     <div style={cardStyle}>
-      <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
+      <h3 data-wizard-focus="title" tabIndex={-1} style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
         {SETUP_TEXT.publicTitle} <Text type="secondary" style={{ fontSize: 16, fontWeight: 400 }}>(optional)</Text>
       </h3>
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
@@ -643,7 +656,7 @@ function ReviewStep({ yaml, preview, cardStyle }: { yaml: string; preview: strin
   const [revealed, setRevealed] = useState(false);
   return (
     <div style={cardStyle}>
-      <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
+      <h3 data-wizard-focus="title" tabIndex={-1} style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
         {SETUP_TEXT.reviewTitle}
       </h3>
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>

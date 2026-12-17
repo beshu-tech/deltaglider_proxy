@@ -178,13 +178,16 @@ export function firstField(root: ParentNode | null): HTMLElement | null {
  */
 export function focusWhenPresent(find: () => HTMLElement | null, maxFrames = 30): void {
   let frames = maxFrames;
+  let tookOver = false;
   const stop = () => {
     frames = 0;
+    tookOver = true;
   };
   window.addEventListener('pointerdown', stop, { once: true, capture: true });
   window.addEventListener('keydown', stop, { once: true, capture: true });
   const look = () => {
-    const el = find();
+    // A press or a key since the last frame: the user chose a place, so this frame must not move focus.
+    const el = tookOver ? null : find();
     if (el?.isConnected) {
       el.focus();
       if (document.activeElement === el) frames = 0;

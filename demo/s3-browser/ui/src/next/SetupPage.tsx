@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useId, useState } from 'react';
+import { focusWhenPresent } from '../kit/focus';
 import { useSetupWizard } from '../hooks/useSetupWizard';
 import { BoxedGroup, ActionRow, EntryRow, ExpanderRow, PropertyRow, RadioRows } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
@@ -34,17 +35,6 @@ export function SetupView({ search, navigate }: { search: string; navigate: (url
   const toast = useToast();
   const w = useSetupWizard({ search, goToStep: (n) => navigate(withParams(SETUP, { step: String(n) })) });
   const { step } = w;
-  const stepHeading = useRef<HTMLHeadingElement>(null);
-  const first = useRef(true);
-  // A new step: focus goes to its heading, so a screen reader reads where it is.
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    stepHeading.current?.focus();
-  }, [step]);
-
   const [failed, setFailed] = useState<string | null>(null);
   const apply = async () => {
     setFailed(null);
@@ -52,6 +42,7 @@ export function SetupView({ search, navigate }: { search: string; navigate: (url
     if (out.kind === 'done') {
       toast({ title: 'Setup complete' });
       navigate(DASHBOARD);
+      focusWhenPresent(() => document.querySelector<HTMLElement>('h1[tabindex="-1"]'));
     }
     if (out.kind === 'failed') setFailed(out.text);
   };
@@ -78,22 +69,24 @@ export function SetupView({ search, navigate }: { search: string; navigate: (url
       ) : (
         <>
           <p className="next-caption" role="status">{`Step ${step + 1} of ${MAX_STEP + 1}: ${STEP_TITLES[step]}`}</p>
-          {step === 0 && <PickBackend heading={stepHeading} envKind={w.envControl.backendKind} value={w.state.backendKind} onChange={w.chooseBackend} />}
-          {step === 1 && <ConfigureBackend heading={stepHeading} w={w} />}
-          {step === 2 && <AdminStep heading={stepHeading} w={w} />}
-          {step === 3 && <PublicStep heading={stepHeading} state={w.state} update={w.update} error={w.errors.publicBucket} />}
-          {step === 4 && <ReviewStep heading={stepHeading} yaml={w.generatedYaml} preview={w.previewYaml} />}
+          {step === 0 && <PickBackend envKind={w.envControl.backendKind} value={w.state.backendKind} onChange={w.chooseBackend} />}
+          {step === 1 && <ConfigureBackend w={w} />}
+          {step === 2 && <AdminStep w={w} />}
+          {step === 3 && <PublicStep state={w.state} update={w.update} error={w.errors.publicBucket} />}
+          {step === 4 && <ReviewStep yaml={w.generatedYaml} preview={w.previewYaml} />}
           {w.appliedWarnings && (
-            <BoxedGroup
-              level={2}
-              title={appliedWarningsTitle(w.appliedWarnings.length)}
-              caption="The proxy runs with this configuration. Read the warnings, then continue."
-            >
-              {w.appliedWarnings.map((t) => <PropertyRow key={t} label={t} />)}
-              <ActionRow label="Continue" icon="next" onPress={() => navigate(DASHBOARD)} />
-            </BoxedGroup>
+            <div data-wizard-focus="warnings" tabIndex={-1}>
+              <BoxedGroup
+                level={2}
+                title={appliedWarningsTitle(w.appliedWarnings.length)}
+                caption="The proxy runs with this configuration. Read the warnings, then continue."
+              >
+                {w.appliedWarnings.map((t) => <PropertyRow key={t} label={t} />)}
+                <ActionRow label="Continue" icon="next" onPress={() => navigate(DASHBOARD)} />
+              </BoxedGroup>
+            </div>
           )}
-          {failed && <p className="next-dialog-note" role="alert"><StatusText tone="bad">{failed}</StatusText></p>}
+          {failed && <p className="next-dialog-note" role="alert" data-wizard-focus="failure" tabIndex={-1}><StatusText tone="bad">{failed}</StatusText></p>}
           <div className="next-marks">
             <Button onPress={step === 0 ? () => navigate(DASHBOARD) : w.prev} isDisabled={w.applying}>{step === 0 ? 'Cancel' : 'Back'}</Button>
             {step < MAX_STEP ? (
@@ -109,13 +102,12 @@ export function SetupView({ search, navigate }: { search: string; navigate: (url
 }
 
 type Wizard = ReturnType<typeof useSetupWizard>;
-type Heading = RefObject<HTMLHeadingElement | null>;
 
 /** The heading of a step: a level-2 title that takes focus on a new step. */
-function StepTitle({ heading, title, caption, captionId }: { heading: Heading; title: string; caption: string; captionId: string }) {
+function StepTitle({ title, caption, captionId }: { title: string; caption: string; captionId: string }) {
   return (
     <>
-      <h2 ref={heading} className="kit-group__title" tabIndex={-1}>{title}</h2>
+      <h2 data-wizard-focus="title" className="kit-group__title" tabIndex={-1}>{title}</h2>
       <p id={captionId} className="next-caption">{caption}</p>
     </>
   );
@@ -139,11 +131,11 @@ function Examples({ values, onPick }: { values: string[]; onPick: (v: string) =>
   );
 }
 
-function PickBackend({ heading, envKind, value, onChange }: { heading: Heading; envKind: WizardState['backendKind'] | null; value: WizardState['backendKind']; onChange: (v: WizardState['backendKind']) => void }) {
+function PickBackend({ envKind, value, onChange }: { envKind: WizardState['backendKind'] | null; value: WizardState['backendKind']; onChange: (v: WizardState['backendKind']) => void }) {
   const id = useId();
   return (
     <section>
-      <StepTitle heading={heading} title={SETUP_TEXT.pickTitle} caption={SETUP_TEXT.pickCaption} captionId={id} />
+      <StepTitle title={SETUP_TEXT.pickTitle} caption={SETUP_TEXT.pickCaption} captionId={id} />
       {envKind && <p className="next-callout" role="status">{envBackendText(envKind)}</p>}
       <RadioRows
         label="Backend"
@@ -158,14 +150,14 @@ function PickBackend({ heading, envKind, value, onChange }: { heading: Heading; 
   );
 }
 
-function ConfigureBackend({ heading, w }: { heading: Heading; w: Wizard }) {
+function ConfigureBackend({ w }: { w: Wizard }) {
   const { state, update, envControl: env, errors } = w;
   const id = useId();
   const envSet = env.backendKind !== null;
   if (state.backendKind === 'filesystem') {
     return (
       <section>
-        <StepTitle heading={heading} title={SETUP_TEXT.pathTitle} caption={envSet ? SETUP_TEXT.pathEnvCaption : SETUP_TEXT.pathCaption} captionId={id} />
+        <StepTitle title={SETUP_TEXT.pathTitle} caption={envSet ? SETUP_TEXT.pathEnvCaption : SETUP_TEXT.pathCaption} captionId={id} />
         <BoxedGroup caption={errors.fsPath ?? SETUP_TEXT.pathHelp} captionId={`${id}-help`}>
           <EntryRow
             label="Data Directory"
@@ -184,7 +176,7 @@ function ConfigureBackend({ heading, w }: { heading: Heading; w: Wizard }) {
   }
   return (
     <section>
-      <StepTitle heading={heading} title={SETUP_TEXT.s3ConnectTitle} caption={envSet ? SETUP_TEXT.s3ConnectEnvCaption : SETUP_TEXT.s3ConnectCaption} captionId={id} />
+      <StepTitle title={SETUP_TEXT.s3ConnectTitle} caption={envSet ? SETUP_TEXT.s3ConnectEnvCaption : SETUP_TEXT.s3ConnectCaption} captionId={id} />
       <BoxedGroup caption={envSet ? undefined : `${SETUP_TEXT.endpointHelp} ${SETUP_TEXT.regionHelp}`}>
         <EntryRow label="Endpoint URL" value={state.s3Endpoint} onChange={(v) => update({ s3Endpoint: v })} mono placeholder="(empty = AWS S3 default)" isDisabled={envSet} />
         {!envSet && <Examples values={ENDPOINT_EXAMPLES} onPick={(v) => update({ s3Endpoint: v })} />}
@@ -210,11 +202,11 @@ function ConfigureBackend({ heading, w }: { heading: Heading; w: Wizard }) {
         </BoxedGroup>
       )}
       {w.testResult && !envSet && (
+        <div data-wizard-focus="test-result" tabIndex={-1}>
         <BoxedGroup level={3} title={testTitle(w.testResult)}>
           <PropertyRow
-            label={w.testResult.success ? 'Connected' : 'Failed'}
-            value={<StatusText tone={w.testResult.success ? 'ok' : 'bad'}>{w.testResult.success ? 'Passed' : 'Failed'}</StatusText>}
-            below={<span role={w.testResult.success ? 'status' : 'alert'}>{testBody(w.testResult)}</span>}
+            label="Result"
+            below={<StatusText tone={w.testResult.success ? 'ok' : 'bad'}><span role={w.testResult.success ? 'status' : 'alert'}>{testBody(w.testResult)}</span></StatusText>}
           />
           {w.testResult.details && (
             <ExpanderRow title="Details">
@@ -222,12 +214,13 @@ function ConfigureBackend({ heading, w }: { heading: Heading; w: Wizard }) {
             </ExpanderRow>
           )}
         </BoxedGroup>
+        </div>
       )}
     </section>
   );
 }
 
-function AdminStep({ heading, w }: { heading: Heading; w: Wizard }) {
+function AdminStep({ w }: { w: Wizard }) {
   const { state, update, envControl: env, errors } = w;
   const id = useId();
   const e = errors.admin;
@@ -235,7 +228,7 @@ function AdminStep({ heading, w }: { heading: Heading; w: Wizard }) {
   const secretHelp = env.adminSecretKey ? undefined : SETUP_TEXT.adminSecretHelp;
   return (
     <section>
-      <StepTitle heading={heading} title={SETUP_TEXT.adminTitle} caption={SETUP_TEXT.adminCaption} captionId={id} />
+      <StepTitle title={SETUP_TEXT.adminTitle} caption={SETUP_TEXT.adminCaption} captionId={id} />
       <BoxedGroup caption={e.keyId ?? keyHelp} captionId={`${id}-key`}>
         <EntryRow
           label="Access Key ID"
@@ -278,11 +271,11 @@ function AdminStep({ heading, w }: { heading: Heading; w: Wizard }) {
   );
 }
 
-function PublicStep({ heading, state, update, error }: { heading: Heading; state: WizardState; update: (p: Partial<WizardState>) => void; error?: string }) {
+function PublicStep({ state, update, error }: { state: WizardState; update: (p: Partial<WizardState>) => void; error?: string }) {
   const id = useId();
   return (
     <section>
-      <StepTitle heading={heading} title={`${SETUP_TEXT.publicTitle} (optional)`} caption={SETUP_TEXT.publicCaption} captionId={id} />
+      <StepTitle title={`${SETUP_TEXT.publicTitle} (optional)`} caption={SETUP_TEXT.publicCaption} captionId={id} />
       <RadioRows
         label="Public Bucket"
         value={state.enablePublicBucket ? 'yes' : 'no'}
@@ -309,7 +302,7 @@ function PublicStep({ heading, state, update, error }: { heading: Heading; state
   );
 }
 
-function ReviewStep({ heading, yaml, preview }: { heading: Heading; yaml: string; preview: string }) {
+function ReviewStep({ yaml, preview }: { yaml: string; preview: string }) {
   const id = useId();
   // The preview hides the secret access keys; Copy and the apply always use the full text.
   const [revealed, setRevealed] = useState(false);
@@ -324,7 +317,7 @@ function ReviewStep({ heading, yaml, preview }: { heading: Heading; yaml: string
   };
   return (
     <section>
-      <StepTitle heading={heading} title={SETUP_TEXT.reviewTitle} caption={SETUP_TEXT.reviewCaption} captionId={id} />
+      <StepTitle title={SETUP_TEXT.reviewTitle} caption={SETUP_TEXT.reviewCaption} captionId={id} />
       <pre className="next-preview-text kit-mono" tabIndex={0} role="region" aria-label="The configuration that the wizard applies">
         {revealed ? yaml : preview}
       </pre>

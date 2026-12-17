@@ -55,3 +55,12 @@ test('a public bucket needs a name the server accepts', async () => {
   await user.click(screen.getByRole('button', { name: /Next/ }));
   expect(await screen.findByText('Step 5 of 5')).toBeInTheDocument();
 });
+
+test('R3-17: a new step puts focus on its title; Next with errors goes to the first error', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<SetupWizard onComplete={() => {}} onCancel={() => {}} />);
+  await user.click(await screen.findByRole('button', { name: /Next/ }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Pick a data directory' })));
+  await user.click(screen.getByRole('button', { name: /Next/ }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Data directory' })));
+});

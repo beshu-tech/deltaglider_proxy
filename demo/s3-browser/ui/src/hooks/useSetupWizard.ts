@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useDirtyFlag } from '../useDirtyFlag';
+import { focusFirstInvalid, focusWhenPresent } from '../kit/focus';
 import { applyConfigYaml, testS3Connection } from '../adminApi';
 import { plainError } from '../plainError';
 import { useAdminConfig, useConfigSections } from '../queries/config';
@@ -28,6 +29,20 @@ import { getCredentials, setCredentials } from '../s3client';
 import { isAbsolutePath } from '../utils';
 
 const SETUP_DIRTY_KEY = 'setup';
+
+/**
+ * Where focus goes after a step of the wizard. Both interfaces mark the element with `data-wizard-focus=<target>`
+ * and `tabindex=-1`; the test button is found by its name.
+ */
+export type WizardFocus = 'title' | 'test-result' | 'warnings' | 'failure';
+
+function focusWizard(target: WizardFocus | 'test-button') {
+  focusWhenPresent(() =>
+    target === 'test-button'
+      ? [...document.querySelectorAll<HTMLElement>('button')].find((b) => /^test connection/i.test(b.textContent?.trim() ?? '')) ?? null
+      : document.querySelector<HTMLElement>(`[data-wizard-focus="${target}"]`),
+  );
+}
 
 /** What an apply came to. */
 export type ApplyOutcome = { kind: 'done' } | { kind: 'warnings'; warnings: string[] } | { kind: 'failed'; text: string };
@@ -129,9 +144,18 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     setStep(to);
     goToStep(to);
   };
+  // A new step: focus goes to its title, so a reader hears where they are (not on the first render).
+  const firstStep = useRef(true);
+  useEffect(() => {
+    if (firstStep.current) firstStep.current = false;
+    else focusWizard('title');
+  }, [step]);
   const next = () => {
     if (!canAdvance) {
       setShowStepErrors(true);
+      // The first marked field; the S3 step with no marked field needs its test.
+      if (step === 1 && state.backendKind === 's3' && state.s3AccessKey && state.s3SecretKey) focusWizard('test-button');
+      else focusFirstInvalid();
       return;
     }
     move(Math.min(step + 1, MAX_STEP));
@@ -157,6 +181,7 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
       setTestResult({ success: false, error: plain.text, details: plain.details });
     } finally {
       setTesting(false);
+      focusWizard('test-result');
     }
   };
 
@@ -164,17 +189,22 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     setApplying(true);
     try {
       const resp = await applyConfigYaml(generatedYaml);
-      if (!resp.applied) return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };
+      if (!resp.applied) {
+        focusWizard('failure');
+        return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };
+      }
       const keys = keysAfterSetup(state, envControl, getCredentials().accessKeyId, configQuery.data?.access_key_id ?? '');
       if (keys) await setCredentials(keys.accessKeyId, keys.secretAccessKey);
       // The page that follows must not ask: the dirty mark ends before apply returns.
       flushSync(() => setApplied(true));
       if (resp.warnings && resp.warnings.length > 0) {
         setAppliedWarnings(resp.warnings);
+        focusWizard('warnings');
         return { kind: 'warnings', warnings: resp.warnings };
       }
       return { kind: 'done' };
     } catch (e) {
+      focusWizard('failure');
       return { kind: 'failed', text: plainError(e, 'The proxy could not apply the setup. Try again.').text };
     } finally {
       setApplying(false);
@@ -196,7 +226,10 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     mustConfirm: (existing?.configured || checkFailed) && !overwriteConfirmed,
     /** The check has not settled: the steps stay hidden. */
     checking: !existing && !checkFailed,
-    confirmOverwrite: () => setOverwriteConfirmed(true),
+    confirmOverwrite: () => {
+      setOverwriteConfirmed(true);
+      focusWizard('title');
+    },
     testing,
     testResult,
     runTest,

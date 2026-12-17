@@ -281,3 +281,32 @@ test('the review masks the admin secret key; Show reveals it; Copy copies the fu
   expect(region).toHaveTextContent('new-secret-1234');
   expect(screen.getByRole('button', { name: 'Hide Secrets' })).toBeInTheDocument();
 });
+
+test('R3-17: focus follows the wizard: step title, first error, test result, Start Over', async () => {
+  config();
+  http.on('POST', '/_/api/admin/test-s3', json({ success: true, buckets: ['a'] }));
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('radio', { name: /^S3-compatible/ }));
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: /Connect to your S3/ })));
+  await user.type(await screen.findByRole('textbox', { name: 'Access Key ID' }), 'AKIAEXAMPLE');
+  await user.type(screen.getByLabelText('Secret Access Key'), 'secret');
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByText('Test the connection. Next needs a test that passes.')).toBeInTheDocument();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Test Connection' })));
+  await user.click(screen.getByRole('button', { name: 'Test Connection' }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Connected — 1 bucket(s) visible').closest('[data-wizard-focus]')));
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
+  expect(await screen.findByText('Enter an access key ID.')).toBeInTheDocument();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Access Key ID' })));
+});
+
+test('R3-17: Start Over Anyway puts focus on the step title', async () => {
+  config({ backends: [{ name: 'default', backend_type: 'filesystem', path: '/data' }], default_backend: 'default' }, { storage: { filesystem: '/data' } });
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('button', { name: 'Start Over Anyway' }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Where should data live?' })));
+});
