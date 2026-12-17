@@ -40,10 +40,23 @@ test('focus returns to the opener when the overlay closes', async () => {
   expect(opener).toHaveFocus();
 });
 
-test('with no focused opener, focus goes to the main region', async () => {
-  render(<Harness />);
+// The page remembers its last control (kit/focus.ts), so "no opener" means the remembered control is gone too.
+function GoneHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <main id="main-content" tabIndex={-1} />
+      {!open && <button onClick={() => setOpen(true)}>launch</button>}
+      <button onClick={() => setOpen(false)}>close</button>
+      <Overlay open={open} />
+    </>
+  );
+}
+
+test('when the opener is gone, focus goes to the main region', async () => {
+  render(<GoneHarness />);
   (document.activeElement as HTMLElement | null)?.blur();
-  act(() => screen.getByRole('button', { name: 'open' }).click());
+  act(() => screen.getByRole('button', { name: 'launch' }).click());
   await tick();
   act(() => screen.getByRole('button', { name: 'close' }).click());
   await tick();
