@@ -3,6 +3,18 @@
 :root:has(.next-app) {
   scrollbar-gutter: auto;
 }
+/* Dialogs, menus and toasts render outside the app element: the page body takes the kit face too. */
+:root:has(.next-app, .next-gate) body {
+  font-family: var(--kit-font);
+  word-spacing: var(--kit-font-spacing);
+}
+/* Headings take the style's kit display face (theme.css gives every heading --font-display); a mono heading stays mono. */
+:root:has(.next-app, .next-gate) :is(h1, h2, h3, h4) {
+  font-family: var(--kit-font-display);
+}
+:root:has(.next-app, .next-gate) :is(h1, h2, h3, h4):is(.kit-mono, .kit-pane__title) {
+  font-family: var(--kit-font-mono);
+}
 .next-app {
   display: flex;
   flex-direction: column;
@@ -138,6 +150,7 @@
   margin: 0;
   color: var(--kit-text-secondary);
   font-size: 12px;
+  line-height: 1.4;
 }
 .next-caption--list {
   padding-inline: 12px;
@@ -145,7 +158,7 @@
 .next-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 24px;
 }
 .next-callout {
   display: flex;
@@ -156,6 +169,7 @@
   border-radius: var(--kit-radius);
   background: var(--kit-warning-soft);
   color: var(--kit-text);
+  line-height: 1.4;
 }
 .next-callout .kit-icon {
   flex: none;
@@ -226,6 +240,7 @@
   margin: 0;
   color: var(--kit-text-secondary);
   font-size: 12px;
+  line-height: 1.4;
 }
 /* ── Settings (SettingsPage): one column of boxed groups with a maximum width ── */
 .next-clamp {
@@ -261,9 +276,10 @@
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.3;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
   outline: none;
 }
@@ -386,7 +402,7 @@
 .next-search__title {
   margin: 0;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 800;
 }
 .next-search__form {
   display: flex;

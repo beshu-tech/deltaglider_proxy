@@ -6,6 +6,8 @@ import Root from './Root'
 import ThemeProvider from './ThemeProvider'
 import '@fontsource-variable/manrope'
 import '@fontsource-variable/jetbrains-mono'
+// Inter with its optical-size axis: the face of the new interface (src/next).
+import '@fontsource-variable/inter/opsz.css'
 // Fraunces: the Editorial serif (all axes: opsz, SOFT). Fetched only when a style uses it.
 import '@fontsource-variable/fraunces/full.css'
 import './theme.css'

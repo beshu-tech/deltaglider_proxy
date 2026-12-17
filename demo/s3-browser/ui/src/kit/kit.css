@@ -692,7 +692,7 @@
 .kit-dialog__title {
   margin: 0;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 800;
   overflow-wrap: anywhere;
 }
 .kit-dialog__target {
@@ -909,6 +909,7 @@
   padding-inline: 12px;
   color: var(--kit-text-muted);
   font-size: 12px;
+  line-height: 1.4;
 }
 .kit-box {
   border: 1px solid var(--kit-border);
@@ -973,6 +974,7 @@
   color: var(--kit-text-muted);
   font-size: 12px;
   overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 .kit-row__value {
   min-width: 0;
@@ -1044,14 +1046,16 @@
 }
 .kit-state__title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
 }
 .kit-state__text {
   margin: 0;
   max-width: 480px;
   color: var(--kit-text-secondary);
   font-size: 14px;
+  line-height: 1.4;
 }
 .kit-spinner {
   display: inline-flex;
@@ -1092,6 +1096,7 @@
   color: var(--kit-text-secondary);
   font-size: 12px;
   overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 .kit-row--link {
   color: inherit;
@@ -1301,6 +1306,7 @@
   padding: 8px 24px 0;
   color: var(--kit-text-secondary);
   font-size: 13px;
+  line-height: 1.4;
 }
 .kit-adialog__content {
   display: flex;

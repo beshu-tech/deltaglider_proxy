@@ -21,8 +21,9 @@
    --kit-focus-width    --focus-ring-width        } the focus ring's line; its colour
    --kit-focus-style    --focus-ring-style        } is --kit-focus-ring (= accent;
    --kit-focus-offset   --focus-ring-offset       } theme.css maps it for xp, editorial dark)
-   --kit-font           --font-ui                 all kit text
-   --kit-font-spacing   --font-ui-spacing         word spacing of --kit-font (a metric of the face)
+   --kit-font           --font-kit                all kit text (Inter: GNOME's Adwaita Sans is based on it)
+   --kit-font-spacing   --font-kit-spacing        word spacing of --kit-font (a metric of the face)
+   --kit-font-display   --font-kit-display        headings (the style's display face)
    --kit-font-mono      --font-mono               names, keys, paths
    --kit-radius         4px                       controls; -sm 2.7px, -lg 8px (cards, dialogs);
                                                   -pill follows it (0 = square pills), -round is 50% */
@@ -45,8 +46,9 @@
   --kit-focus-width: var(--focus-ring-width);
   --kit-focus-style: var(--focus-ring-style);
   --kit-focus-offset: var(--focus-ring-offset);
-  --kit-font: var(--font-ui);
-  --kit-font-spacing: var(--font-ui-spacing);
+  --kit-font: var(--font-kit);
+  --kit-font-spacing: var(--font-kit-spacing);
+  --kit-font-display: var(--font-kit-display);
   --kit-font-mono: var(--font-mono);
   --kit-radius: 4px;
 

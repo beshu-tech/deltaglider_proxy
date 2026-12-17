@@ -26,6 +26,7 @@ export const KIT_HANDLES = {
   focusOffset: '--kit-focus-offset',
   font: '--kit-font',
   fontSpacing: '--kit-font-spacing',
+  fontDisplay: '--kit-font-display',
   fontMono: '--kit-font-mono',
   radius: '--kit-radius',
 } as const;

@@ -8,7 +8,7 @@
  *   BG_CARD → --dg-bg-card, TEXT_MUTED → --dg-text-muted, …
  *
  * The fonts live here too: FONT_UI / FONT_MONO feed AntD (theme.ts), mermaid
- * and `--font-ui` / `--font-mono`; FONT_DISPLAY gives each style its
+ * and `--font-ui` / `--font-mono`; FONT_KIT is `--font-kit`, the face of the new interface; FONT_DISPLAY gives each style its
  * `--font-display`. The faces are bundled (@fontsource-variable,
  * imported by the entry points), never fetched from a CDN: the admin UI must
  * work on an air-gapped host and must not tell a third party who opens it.
@@ -19,6 +19,8 @@ import { DEFAULT_THEME_STYLE, PALETTES, type ColorTokens, type ThemeStyle } from
 
 export const FONT_UI = "'Manrope Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 export const FONT_MONO = "'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace";
+/** The face of the new interface (src/kit, src/next): Inter, the base of GNOME's Adwaita Sans. Its own word space is right, so none is added. */
+export const FONT_KIT = "'Inter Variable', 'Adwaita Sans', system-ui, -apple-system, 'Segoe UI', sans-serif";
 /** The serif of the Editorial style: headlines, panel titles, big numbers. Never body text. */
 const FONT_SERIF = "'Fraunces Variable', Georgia, 'Times New Roman', serif";
 /**
@@ -31,9 +33,11 @@ const FONT_TITLE_XP = "'Trebuchet MS', Tahoma, Verdana, 'DejaVu Sans', sans-seri
 const FONT_MONO_XP = "'Lucida Console', 'Courier New', 'JetBrains Mono Variable', monospace";
 /** `--font-display` of each style: the face of headings and display numbers (`.dg-display`). */
 export const FONT_DISPLAY: Record<ThemeStyle, string> = { instrument: 'var(--font-ui)', editorial: FONT_SERIF, xp: FONT_TITLE_XP };
+/** `--font-kit-display` of each style: the face of headings in the new interface (Inter in the default style). */
+const FONT_KIT_DISPLAY: Record<ThemeStyle, string> = { instrument: FONT_KIT, editorial: FONT_SERIF, xp: FONT_TITLE_XP };
 /** Manrope's space is narrow: at 11-13 px "2h 55m ago" reads as one token. A metric of the face, so it travels with it. */
 const FONT_UI_SPACING = '0.12em';
-/** The styles that replace the UI and code faces too (the others keep Manrope and JetBrains Mono). */
+/** The styles that replace the UI, kit and code faces too (the others keep Manrope, Inter and JetBrains Mono). */
 const FONT_FACES: Partial<Record<ThemeStyle, { ui: string; uiSpacing: string; mono: string }>> = {
   xp: { ui: FONT_UI_XP, uiSpacing: 'normal', mono: FONT_MONO_XP },
 };
@@ -90,14 +94,14 @@ export function themeSelector(style: ThemeStyle, mode: 'dark' | 'light'): string
 export function themeStylesheet(): string {
   const styles = Object.keys(PALETTES) as ThemeStyle[];
   return [
-    `:root { --font-ui: ${FONT_UI}; --font-ui-spacing: ${FONT_UI_SPACING}; --font-mono: ${FONT_MONO}; --font-display: ${FONT_DISPLAY[DEFAULT_THEME_STYLE]}; }`,
+    `:root { --font-ui: ${FONT_UI}; --font-ui-spacing: ${FONT_UI_SPACING}; --font-kit: ${FONT_KIT}; --font-kit-spacing: normal; --font-kit-display: ${FONT_KIT_DISPLAY[DEFAULT_THEME_STYLE]}; --font-mono: ${FONT_MONO}; --font-display: ${FONT_DISPLAY[DEFAULT_THEME_STYLE]}; }`,
     ...styles
       .filter((st) => st !== DEFAULT_THEME_STYLE)
       .flatMap((st) => {
         const faces = FONT_FACES[st];
         return [
-          `[data-theme-style="${st}"] { --font-display: ${FONT_DISPLAY[st]}; }`,
-          ...(faces ? [`[data-theme-style="${st}"] { --font-ui: ${faces.ui}; --font-ui-spacing: ${faces.uiSpacing}; --font-mono: ${faces.mono}; }`] : []),
+          `[data-theme-style="${st}"] { --font-display: ${FONT_DISPLAY[st]}; --font-kit-display: ${FONT_KIT_DISPLAY[st]}; }`,
+          ...(faces ? [`[data-theme-style="${st}"] { --font-ui: ${faces.ui}; --font-ui-spacing: ${faces.uiSpacing}; --font-kit: ${faces.ui}; --font-kit-spacing: ${faces.uiSpacing}; --font-mono: ${faces.mono}; }`] : []),
         ];
       }),
     ...styles.flatMap((st) =>
