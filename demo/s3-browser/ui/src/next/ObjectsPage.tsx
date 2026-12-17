@@ -250,6 +250,8 @@ export default function ObjectsPage({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [filterOpen, setFilterOpen] = useState(false);
+  // What had focus when the filter opened (the Filter button, or the control `/` was pressed in): Esc gives it back.
+  const filterOpener = useRef<HTMLElement | null>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -431,6 +433,7 @@ export default function ObjectsPage({
           return;
         }
         // Mounted and focused in this event, so a key typed at once is not lost.
+        filterOpener.current = focusOpener();
         flushSync(() => setFilterOpen(true));
         filterInput.current?.focus();
         return;
@@ -865,6 +868,7 @@ export default function ObjectsPage({
                 {folderActions && (
                   <>
                     <IconButton label="Filter Objects" icon="search" shortcut="/" onPress={() => {
+                      filterOpener.current = focusOpener();
                       flushSync(() => setFilterOpen((o) => !o));
                       filterInput.current?.focus();
                     }} />
@@ -894,7 +898,7 @@ export default function ObjectsPage({
           {!narrowShell && <div className="next-side">{sidebar}</div>}
           {narrowShell && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main">
-            <h1 className="kit-sr-only">{pageHeading('browser', bucket, undefined, { folder: prefix })}</h1>
+            <h1 className="kit-sr-only">{pageHeading('browser', bucket, { folder: prefix })}</h1>
             {(filterOpen || q) && !searchOpen && (
               <div className="next-filter" role="search" aria-label="Filter this folder">
                 <Icon name="search" />
@@ -911,7 +915,10 @@ export default function ObjectsPage({
                       e.preventDefault();
                       s3.setSearchQuery('');
                       setFilterOpen(false);
-                      mainRef.current?.focus();
+                      returnFocus(filterOpener.current, () => {
+                        mainRef.current?.focus();
+                        return true;
+                      });
                     }
                   }}
                 />

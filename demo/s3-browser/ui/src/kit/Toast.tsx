@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Button, IconButton } from './Button';
 import { isUndoKey, secondsLeft, toastLift, toastTimeout, type ToastMessage } from './logic';
 import { ToastContext } from './toastContext';
-import { focusAfterRemoval, focusOpener } from './focus';
+import { focusAfterRemoval, focusOpener, focusWhenBack, takeRemoved } from './focus';
 
 
 
@@ -24,10 +24,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const behind = useRef<ToastMessage[]>([]);
   // Where focus goes when the toast ends with focus on its own button.
   const opener = useRef<HTMLElement | null>(null);
+  // The control that left with the action an Undo reverts: it gets focus back with the row.
+  const removedBy = useRef<HTMLElement | null>(null);
   const region = useRef<HTMLDivElement>(null);
   const show = useCallback((t: ToastMessage) => {
     if (current.current?.resume) behind.current.push(current.current);
     if (!region.current?.contains(document.activeElement)) opener.current = focusOpener();
+    removedBy.current = t.action?.undo ? takeRemoved() : null;
     current.current = t;
     seq.current += 1;
     setFocused(false);
@@ -65,6 +68,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [until]);
   const left = until === undefined ? 0 : secondsLeft(until, now);
 
+  const undo = useCallback((run: () => void) => {
+    const back = removedBy.current;
+    run();
+    close();
+    if (back) focusWhenBack(back);
+  }, [close]);
+
   // A toast is hard to reach with the keyboard: its Undo also runs on Ctrl/Cmd+Z.
   useEffect(() => {
     const action = toast?.action;
@@ -74,12 +84,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const inText = Boolean(el?.closest('input, textarea, select, [contenteditable="true"]'));
       if (!isUndoKey(e, inText) || document.querySelector('.kit-scrim') !== null) return;
       e.preventDefault();
-      action.onAction();
-      close();
+      undo(action.onAction);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [toast, close]);
+  }, [toast, undo]);
 
   // The toast rises above a bottom bar (view switcher, action bar), also one that shows or goes while it is up.
   const shown = toast !== null;
@@ -127,8 +136,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <Button
                 variant="flat"
                 onPress={() => {
-                  toast.action?.onAction();
-                  close();
+                  if (toast.action?.undo) undo(toast.action.onAction);
+                  else {
+                    toast.action?.onAction();
+                    close();
+                  }
                 }}
               >
                 {toast.action.label}

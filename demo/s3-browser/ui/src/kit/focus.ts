@@ -11,7 +11,7 @@ if (typeof document !== 'undefined') {
     'focusin',
     (e) => {
       const t = e.target;
-      if (t instanceof HTMLElement && !t.closest(LAYER)) pageControl = t;
+      if (t instanceof HTMLElement && !t.closest(LAYER)) pageControl = remember(t);
     },
     true,
   );
@@ -27,10 +27,44 @@ export function focusOpener(): HTMLElement | null {
   if (active instanceof HTMLElement && active !== document.body) {
     if (active.closest('.kit-popover, .ant-dropdown')) {
       const trigger = document.querySelector<HTMLElement>('button[aria-expanded="true"]');
-      if (trigger) return trigger;
-    } else return active;
+      if (trigger) return remember(trigger);
+    } else return remember(active);
   }
-  return pageControl?.isConnected ? pageControl : null;
+  // A control that left the page may come back as a new element: `standIn` finds it when the layer closes.
+  return pageControl;
+}
+
+/** What identifies a control across a re-render: the bar or row that holds it may mount a new element for the same control. */
+interface Anchor {
+  tag: string;
+  label: string;
+  row: string | null;
+}
+const anchors = new WeakMap<HTMLElement, Anchor>();
+
+function labelOf(el: HTMLElement): string {
+  // A big region has no name of its own: its text would only make a slow, wrong match.
+  const text = el.childElementCount <= 6 ? (el.textContent ?? '') : '';
+  return (el.getAttribute('aria-label') ?? text).trim().replace(/\s+/g, ' ').slice(0, 80);
+}
+
+function anchorOf(el: HTMLElement): Anchor {
+  return { tag: el.tagName, label: labelOf(el), row: el.closest('[data-row-key]')?.getAttribute('data-row-key') ?? null };
+}
+
+/** Remember how to find `el` again when its element is replaced (a toolbar that unmounts while a dialog asks). */
+function remember(el: HTMLElement | null): HTMLElement | null {
+  if (el) anchors.set(el, anchorOf(el));
+  return el;
+}
+
+/** The control itself, else the element that now stands for it (same tag, same name, same row). */
+function standIn(el: HTMLElement | null): HTMLElement | null {
+  if (!el || el.isConnected) return el;
+  const a = anchors.get(el);
+  if (!a || a.label === '') return null;
+  const same = [...document.querySelectorAll<HTMLElement>(a.tag)].filter((c) => labelOf(c) === a.label && (c.closest('[data-row-key]')?.getAttribute('data-row-key') ?? null) === a.row);
+  return same.find((c) => !c.hasAttribute('disabled')) ?? same[0] ?? null;
 }
 
 /** The stable place of a page: its heading, else its main region. */
@@ -45,14 +79,14 @@ function stableTarget(): HTMLElement | null {
  * Focus that the page moved on purpose is left alone. It keeps watching for half a second: an inert page can refuse
  * focus at first, and a page that loads has no target yet or drops its loading heading.
  */
-export function restoreFocus(opener: HTMLElement | null, layer?: string): void {
+export function restoreFocus(opener: HTMLElement | null, layer?: string, followOpener = true): void {
   const lostFocus = (): boolean => {
     const a = document.activeElement;
     return a === null || a === document.body || !a.isConnected || (layer !== undefined && a.closest(layer) !== null);
   };
   let placed: Element | null = null;
   const attempt = () => {
-    for (const target of [opener, stableTarget()]) {
+    for (const target of [standIn(opener), stableTarget()]) {
       if (!target?.isConnected) continue;
       target.focus();
       if (document.activeElement === target) {
@@ -73,8 +107,9 @@ export function restoreFocus(opener: HTMLElement | null, layer?: string): void {
   window.addEventListener('keydown', stop, { once: true, capture: true });
   const again = () => {
     if (frames-- > 0) {
-      // An opener that is disabled now (a bar button that waits for its request) takes focus when it can.
-      if (lostFocus() || (opener?.isConnected && placed !== opener && document.activeElement === placed)) attempt();
+      // An opener that is disabled now, or that a re-render replaces (a bar that remounts), takes focus when it can.
+      const home = followOpener ? standIn(opener) : null;
+      if (lostFocus() || (home?.isConnected && placed !== home && document.activeElement === placed)) attempt();
       requestAnimationFrame(again);
     } else {
       window.removeEventListener('pointerdown', stop, true);
@@ -82,6 +117,96 @@ export function restoreFocus(opener: HTMLElement | null, layer?: string): void {
     }
   };
   requestAnimationFrame(again);
+}
+
+let layerWatcher: MutationObserver | null = null;
+
+/** A modal that opens on its frame or its Close icon (not on a button it chose) starts on its first field. */
+function focusFirstFieldOfModal(): void {
+  const modal = [...document.querySelectorAll<HTMLElement>('.ant-modal-wrap')].filter((w) => w.style.display !== 'none').pop();
+  if (!modal) return;
+  const active = document.activeElement;
+  const idle = !active || active === document.body || !modal.contains(active) || active.matches('.ant-modal-wrap, .ant-modal, .ant-modal-content, .ant-modal-close, .ant-modal-section');
+  if (idle) firstField(modal.querySelector('.ant-modal-body'))?.focus();
+}
+
+/** An AntD modal or drawer that is showing now (a closed one may stay in the page, hidden). */
+function antLayerOpen(): boolean {
+  return [...document.querySelectorAll<HTMLElement>('.ant-modal-wrap')].some((w) => w.style.display !== 'none') || document.querySelector('.ant-drawer-open') !== null;
+}
+
+/**
+ * THE rule for every AntD modal and drawer: when the last one closes, focus goes back to the control that
+ * was in use when it opened (a menu item is gone by then: its menu button), and when that is gone to the
+ * page. One watcher here, so no modal has to remember it. Call once at start-up.
+ */
+export function installLayerFocusReturn(): () => void {
+  if (layerWatcher) return () => undefined;
+  let opener: HTMLElement | null = null;
+  let open = false;
+  // Each change is seen as it happens (the opener is the control in use now); the focus moves on the next frame, after the layer's own.
+  const watcher = new MutationObserver(() => {
+    const now = antLayerOpen();
+    if (now === open) return;
+    open = now;
+    if (now) {
+      opener = pageControl?.isConnected ? pageControl : null;
+      requestAnimationFrame(focusFirstFieldOfModal);
+    } else {
+      const home = opener;
+      requestAnimationFrame(() => restoreFocus(home, LAYER, false));
+    }
+  });
+  layerWatcher = watcher;
+  watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+  return () => {
+    watcher.disconnect();
+    layerWatcher = null;
+  };
+}
+
+/** The first control of a form, a dialog or a row that a person types in. */
+export const FIELD = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not(:disabled), textarea:not(:disabled), select:not(:disabled)';
+
+export function firstField(root: ParentNode | null): HTMLElement | null {
+  return root?.querySelector<HTMLElement>(FIELD) ?? null;
+}
+
+/**
+ * Something that opens or adds a field (a new row, an editor): focus goes to what `find` returns once it is in the
+ * page, within about half a second, unless the user pressed a key or the mouse first.
+ */
+export function focusWhenPresent(find: () => HTMLElement | null): void {
+  let frames = 30;
+  const stop = () => {
+    frames = 0;
+  };
+  window.addEventListener('pointerdown', stop, { once: true, capture: true });
+  window.addEventListener('keydown', stop, { once: true, capture: true });
+  const look = () => {
+    const el = find();
+    if (el?.isConnected) {
+      el.focus();
+      if (document.activeElement === el) frames = 0;
+    }
+    if (frames-- > 0) requestAnimationFrame(look);
+    else {
+      window.removeEventListener('pointerdown', stop, true);
+      window.removeEventListener('keydown', stop, true);
+    }
+  };
+  requestAnimationFrame(look);
+}
+
+/** The first field marked invalid in the top layer (the open drawer or dialog), else the page. */
+function firstInvalid(): HTMLElement | null {
+  const layers = [...document.querySelectorAll('.ant-modal-wrap, .ant-drawer-open, [role=dialog]')].filter((l) => l.querySelector('[aria-invalid="true"]'));
+  return (layers.pop() ?? document).querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)');
+}
+
+/** A submit that found errors: once they show, focus goes to the first invalid field, so the reader hears what to fix. */
+export function focusFirstInvalid(): void {
+  requestAnimationFrame(() => firstInvalid()?.focus());
 }
 
 /** The focused control is about to leave the page (a dismissed tip): once it left, focus goes to the opener or the stable target. */
@@ -112,7 +237,8 @@ export function ReturnFocus({ landed, skip }: { landed?: () => boolean; skip?: (
 
 /** Give focus back to `opener` when it is still in the page, else to `fallback`. */
 export function returnFocus(opener: HTMLElement | null, fallback: HTMLElement | null | (() => boolean)) {
-  if (opener?.isConnected) opener.focus();
+  const home = standIn(opener);
+  if (home?.isConnected) home.focus();
   else if (typeof fallback === 'function') fallback();
   else fallback?.focus();
 }
@@ -162,13 +288,49 @@ function neighbourOf(place: FocusPlace, root: HTMLElement): HTMLElement | null {
   };
   if (place.row?.isConnected) return pick(place.row);
   if (place.parent?.isConnected && place.pos >= 0) {
+    // The row now at its place, then the rows after it ("Add" under a list), then the rows before it; a row with no control (a "none yet" note) is passed over.
     const rows = rowsOf(place.parent);
-    const found = pick(rows[place.pos]) ?? pick(rows[place.pos - 1]);
-    if (found) return found;
+    const order = [...rows.keys()].filter((i) => i >= place.pos).concat([...rows.keys()].filter((i) => i < place.pos).reverse());
+    for (const i of order) {
+      const found = pick(rows[i]);
+      if (found) return found;
+    }
   }
   // An emptied list: the control after it (the "Add" button below it), not the page's first link.
   if (place.after?.isConnected && root.contains(place.after)) return place.after;
   return root.querySelector<HTMLElement>(FOCUSABLE) ?? root.querySelector<HTMLElement>('h1[tabindex="-1"]');
+}
+
+let removed: { el: HTMLElement; at: number } | null = null;
+
+/** The control that just left the page with focus on it (a deleted row's button): what an Undo gives focus back to. */
+export function takeRemoved(): HTMLElement | null {
+  const r = removed;
+  removed = null;
+  return r && Date.now() - r.at < 15_000 ? r.el : null;
+}
+
+/** An Undo brings `el` back a moment later (after its request): focus goes to the control that stands for it, unless the user moved on. */
+export function focusWhenBack(el: HTMLElement): void {
+  let frames = 90;
+  const stop = () => {
+    frames = 0;
+  };
+  window.addEventListener('pointerdown', stop, { once: true, capture: true });
+  window.addEventListener('keydown', stop, { once: true, capture: true });
+  const look = () => {
+    const back = standIn(el);
+    if (back?.isConnected && back !== el) {
+      back.focus();
+      if (document.activeElement === back) frames = 0;
+    }
+    if (frames-- > 0) requestAnimationFrame(look);
+    else {
+      window.removeEventListener('pointerdown', stop, true);
+      window.removeEventListener('keydown', stop, true);
+    }
+  };
+  requestAnimationFrame(look);
 }
 
 /** A control removed from `root` hands focus to a near neighbour, never to <body>.
@@ -186,13 +348,16 @@ export function useFocusKeeper(root: RefObject<HTMLElement | null>): { rescue: (
       if (!target) return false;
       last.current = null;
       target.focus();
-      if (document.activeElement === target) return true;
+      if (document.activeElement === target) {
+        removed = { el: place.el, at: Date.now() };
+        return true;
+      }
       // An inert page (a modal still closing) refuses focus: keep the place for the next try.
       last.current = place;
       return false;
     };
     const onFocusIn = (e: FocusEvent) => {
-      if (e.target instanceof HTMLElement && e.target !== node) last.current = placeOf(e.target);
+      if (e.target instanceof HTMLElement && e.target !== node) last.current = placeOf(remember(e.target) as HTMLElement);
     };
     // Focus that moves to a control outside `node` (not a menu or dialog it opened) ends the place.
     const onPageFocusIn = (e: FocusEvent) => {

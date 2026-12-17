@@ -1,5 +1,5 @@
 import { Modal } from 'antd';
-import { focusAfterRemoval, focusOpener } from './kit/focus';
+import { focusAfterRemoval, focusOpener, installLayerFocusReturn } from './kit/focus';
 
 interface Config {
   afterClose?: () => void;
@@ -9,10 +9,11 @@ type Open = (config: Config) => unknown;
 const KINDS = ['confirm', 'info', 'success', 'warning', 'error'] as const;
 
 /**
- * Every static AntD modal (Modal.confirm and its kin) gives focus back to the control that opened it, or to the page
- * when that control is gone: one rule here, so no call site has to remember it. Call once at start-up.
+ * Every AntD modal and drawer, and every static one (Modal.confirm and its kin), gives focus back to the control that
+ * opened it, or to the page when that control is gone: one rule here, so no call site has to remember it. Call once at start-up.
  */
-export function installModalFocusReturn(): void {
+export function installModalFocusReturn(): () => void {
+  const stopLayers = installLayerFocusReturn();
   const statics = Modal as unknown as Record<string, Open & { returnsFocus?: true }>;
   for (const kind of KINDS) {
     const open = statics[kind];
@@ -30,4 +31,5 @@ export function installModalFocusReturn(): void {
     wrapped.returnsFocus = true;
     statics[kind] = wrapped;
   }
+  return stopLayers;
 }

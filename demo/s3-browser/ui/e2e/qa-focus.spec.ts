@@ -104,3 +104,35 @@ test('classic interface: a menu, a dialog and a settings form return focus', asy
   await page.keyboard.press('Escape');
   await expect.poll(() => focused(page)).not.toBe('BODY');
 });
+
+test('new interface: the filter and a select-all close onto the control that opened them (R1-26, R1-27)', async ({ page }) => {
+  await signIn(page, 'next');
+  await page.goto(`/_/browse/${BUCKET}/`);
+  const filter = page.getByRole('button', { name: 'Filter Objects' });
+  await expect(filter).toBeVisible({ timeout: 30_000 });
+  await filter.click();
+  await page.getByRole('searchbox', { name: 'Filter objects in this folder' }).fill('a');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => focused(page)).toContain('Filter Objects');
+
+  // A cancelled bulk delete returns to the control that opened it, though the toolbar re-mounted.
+  await page.getByRole('button', { name: 'docs Menu' }).click();
+  await page.getByRole('menuitem', { name: /select/i }).click();
+  const del = page.getByRole('button', { name: /^Delete/ });
+  await del.focus();
+  await del.click();
+  await page.locator('[role=alertdialog], [role=dialog]').getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => focused(page)).toMatch(/^BUTTON Delete/);
+});
+
+test('classic interface: the settings drawer has a name and a dialog opened from a menu returns focus (R2-12, R2-13)', async ({ page }) => {
+  await signIn(page, 'classic');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/_/admin/access/users');
+  const open = page.getByRole('button', { name: 'Open navigation' });
+  await expect(open).toBeVisible({ timeout: 30_000 });
+  await open.click();
+  await expect(page.getByRole('dialog', { name: 'Settings navigation' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(open).toBeFocused();
+});
