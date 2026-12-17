@@ -110,6 +110,9 @@ test('the restore summary names the users imported disabled for want of a secret
   const two = restoreSummaryLines({ ...base, users_need_secret: ['admin', 'backup-bot'] }).join('\n');
   expect(two).toContain('2 users were imported disabled');
   expect(two).toContain('admin, backup-bot');
+  const declarative = restoreSummaryLines({ ...base, users_need_secret: ['backup-bot'], declarative_iam: true }).join('\n');
+  expect(declarative).toContain('access.iam_users');
+  expect(declarative).not.toContain('then enable the user');
 });
 
 test('the restore summary says when the bootstrap password was kept', () => {

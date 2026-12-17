@@ -92,6 +92,10 @@ pub struct ImportResult {
     /// for them (empty, or an `${env:…}` ref): an admin sets a new secret
     /// before enabling them.
     pub users_need_secret: Vec<String>,
+    /// The running config is declarative: a missing secret is set in its
+    /// `access.iam_users`, not in the GUI.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub declarative_iam: bool,
     /// Users (and groups) removed because the backup does not hold them
     /// (replace mode only).
     pub users_deleted: u32,
@@ -175,30 +179,24 @@ impl ConfigDb {
     /// Restore `backup` in one transaction (see the module doc).
     /// `bootstrap_key`: the bootstrap access key; a backup user with it is
     /// skipped, because the key would collide with the bootstrap login.
-    /// `allow_empty`: false refuses (`Refused`, nothing committed) a restore
-    /// that leaves no IAM user (review A14: the caller has no other
-    /// credential left).
+    /// `keep_credential`: `Some(outcome)` refuses (`Refused`, nothing
+    /// committed) a restore that leaves no user that can sign, with
+    /// `outcome` as the fallback while no user exists (review A14).
     pub fn restore_iam(
         &self,
         backup: &IamBackup,
         mode: IamRestoreMode,
         bootstrap_key: Option<&str>,
-        allow_empty: bool,
+        keep_credential: Option<&crate::iam::EmptyIamOutcome>,
     ) -> Result<ImportResult, ConfigDbError> {
         let tx = self.conn.unchecked_transaction()?;
         let result = restore_on(&tx, backup, mode, bootstrap_key)?;
-        if !allow_empty {
-            // A user with no usable secret is no credential.
-            let mut stmt = tx.prepare("SELECT secret_access_key FROM users")?;
-            let secrets = stmt.query_map([], |r| r.get::<_, String>(0))?;
-            let mut usable = 0usize;
-            for s in secrets {
-                usable += usize::from(crate::iam::secret::is_usable(&s?));
-            }
-            drop(stmt);
-            if usable == 0 {
+        if let Some(when_empty) = keep_credential {
+            // The same connection: the load sees the restore.
+            let users = self.load_users()?;
+            if !crate::iam::AuthSurface::of_users(&users, when_empty).has_credential() {
                 return Err(ConfigDbError::Refused(format!(
-                    "the IAM restore leaves no IAM user: {}",
+                    "the IAM restore leaves no user that can sign requests: {}",
                     crate::iam::Lockout
                 )));
             }
@@ -656,11 +654,11 @@ mod tests {
             ],
             external_identities: vec![],
         };
-        db.restore_iam(&backup, IamRestoreMode::Merge, None, true)
+        db.restore_iam(&backup, IamRestoreMode::Merge, None, None)
             .unwrap();
         assert_eq!(db.load_group_mapping_rules().unwrap().len(), 2);
         let again = db
-            .restore_iam(&backup, IamRestoreMode::Merge, None, true)
+            .restore_iam(&backup, IamRestoreMode::Merge, None, None)
             .unwrap();
         assert_eq!(db.load_group_mapping_rules().unwrap().len(), 2);
         assert_eq!((again.rules_created, again.rules_skipped), (0, 2));
@@ -679,7 +677,7 @@ mod tests {
             },
         )
         .unwrap();
-        db.restore_iam(&backup, IamRestoreMode::Merge, None, true)
+        db.restore_iam(&backup, IamRestoreMode::Merge, None, None)
             .unwrap();
         assert_eq!(db.load_group_mapping_rules().unwrap().len(), 2);
     }
@@ -698,7 +696,7 @@ mod tests {
             external_identities: vec![],
         };
         let r = db
-            .restore_iam(&backup, IamRestoreMode::Merge, None, true)
+            .restore_iam(&backup, IamRestoreMode::Merge, None, None)
             .unwrap();
         assert!(db.load_group_mapping_rules().unwrap().is_empty());
         assert_eq!((r.rules_created, r.rules_skipped), (0, 1));
@@ -723,7 +721,7 @@ mod tests {
                 mapping_rules: vec![],
                 external_identities: vec![],
             };
-            let r = db.restore_iam(&backup, mode, None, true).unwrap();
+            let r = db.restore_iam(&backup, mode, None, None).unwrap();
             let users = db.load_users().unwrap();
             let by = |n: &str| users.iter().find(|u| u.name == n).unwrap().clone();
             for name in ["admin", "backup-bot"] {
@@ -752,7 +750,12 @@ mod tests {
             external_identities: vec![],
         };
         let err = db
-            .restore_iam(&backup, IamRestoreMode::Replace, None, false)
+            .restore_iam(
+                &backup,
+                IamRestoreMode::Replace,
+                None,
+                Some(&crate::iam::EmptyIamOutcome::DenyAll),
+            )
             .unwrap_err();
         assert!(matches!(err, ConfigDbError::Refused(_)), "{err}");
     }
@@ -779,7 +782,7 @@ mod tests {
             external_identities: vec![],
         };
         let r = db
-            .restore_iam(&backup, IamRestoreMode::Replace, None, true)
+            .restore_iam(&backup, IamRestoreMode::Replace, None, None)
             .unwrap();
         assert_eq!(names(&db), ["dana"], "the user was skipped");
         assert_eq!(r.users_skipped, 0);
@@ -805,14 +808,19 @@ mod tests {
             mapping_rules: vec![],
             external_identities: vec![],
         };
-        let refused = db.restore_iam(&empty, IamRestoreMode::Replace, None, false);
+        let refused = db.restore_iam(
+            &empty,
+            IamRestoreMode::Replace,
+            None,
+            Some(&crate::iam::EmptyIamOutcome::DenyAll),
+        );
         assert!(
             matches!(refused, Err(ConfigDbError::Refused(_))),
             "{:?}",
             refused.map(|r| r.users_deleted)
         );
         assert_eq!(names(&db), ["dana"], "a refused restore changed the DB");
-        db.restore_iam(&empty, IamRestoreMode::Replace, None, true)
+        db.restore_iam(&empty, IamRestoreMode::Replace, None, None)
             .unwrap();
         assert!(names(&db).is_empty());
     }
@@ -837,7 +845,7 @@ mod tests {
             external_identities: vec![],
         };
         let r = db
-            .restore_iam(&backup, IamRestoreMode::Replace, None, true)
+            .restore_iam(&backup, IamRestoreMode::Replace, None, None)
             .unwrap();
         assert_eq!(names(&db), ["ci-uploader"]);
         assert_eq!(r.users_deleted, 1);
@@ -849,7 +857,7 @@ mod tests {
         db.create_user("dana", "AKDANA", "s", true, &[perm()])
             .unwrap();
         let r = db
-            .restore_iam(&backup, IamRestoreMode::Merge, None, true)
+            .restore_iam(&backup, IamRestoreMode::Merge, None, None)
             .unwrap();
         assert_eq!(names(&db), ["ci-uploader", "dana"]);
         assert_eq!((r.users_deleted, r.users_skipped), (0, 1));
@@ -874,7 +882,7 @@ mod tests {
         .unwrap();
         for mode in [IamRestoreMode::Replace, IamRestoreMode::Merge] {
             let (_d, db) = open();
-            db.restore_iam(&backup, mode, None, true).unwrap();
+            db.restore_iam(&backup, mode, None, None).unwrap();
             let src = |k: &str| db.get_user_by_access_key(k).unwrap().unwrap().auth_source;
             assert_eq!(src("AKDANA"), "external", "{mode:?}");
             assert_eq!(src("AKCI"), "local", "{mode:?}");
@@ -902,7 +910,7 @@ mod tests {
             external_identities: vec![],
         };
         assert!(db
-            .restore_iam(&backup, IamRestoreMode::Replace, None, true)
+            .restore_iam(&backup, IamRestoreMode::Replace, None, None)
             .is_err());
         assert_eq!(names(&db), ["dana"]);
     }

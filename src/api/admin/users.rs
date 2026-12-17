@@ -843,12 +843,12 @@ async fn delete_user_inner(
     let users_now = db.load_users()?;
     if users_now.iter().any(|u| u.id == user_id) {
         let when_empty = state.iam_state.load().when_empty();
-        let surface = |users| iam::AuthSurface {
-            users,
-            when_empty: &when_empty,
-        };
-        iam::check_lockout(surface(users_now.len()), surface(users_now.len() - 1))
-            .map_err(DeleteRefusal::Lockout)?;
+        let after = users_now.iter().filter(|u| u.id != user_id);
+        iam::check_lockout(
+            iam::AuthSurface::of_users(&users_now, &when_empty),
+            iam::AuthSurface::of_users(after, &when_empty),
+        )
+        .map_err(DeleteRefusal::Lockout)?;
     }
 
     // Capture every revocation identity BEFORE the rows disappear: the access

@@ -1036,3 +1036,46 @@ async fn a_user_with_a_blank_secret_is_refused() {
     }
     assert_pair_refused(&server, "", "after refused creates").await;
 }
+
+/// A replace restore that would leave only users that cannot sign (the
+/// bootstrap pair is already an IAM user here) is refused, and nothing
+/// changes: the existing users still sign.
+#[tokio::test]
+async fn a_restore_that_leaves_no_user_that_can_sign_is_refused() {
+    let server = TestServer::builder()
+        .auth("BOOTLK01", "BOOTLK01SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let (ak, sk) = create_user(&admin, &ep, "dana", admin_perms()).await;
+    let perms = json!([{ "id": 0, "effect": "Allow", "actions": ["*"], "resources": ["*"] }]);
+    let backup = json!({
+        "version": 2,
+        "users": [
+            { "id": 1, "name": "admin", "access_key_id": "AKNOSECRET01",
+              "secret_access_key": "", "enabled": true, "permissions": perms, "group_ids": [] },
+            { "id": 2, "name": "backup-bot", "access_key_id": "AKOFF0001",
+              "secret_access_key": "backup-bot-secret-0001", "enabled": false,
+              "permissions": perms, "group_ids": [] }
+        ],
+        "groups": []
+    });
+    let r = admin
+        .post(format!("{ep}/_/api/admin/backup?mode=iam-only"))
+        .header("content-type", "application/json")
+        .body(backup.to_string())
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let body = r.text().await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    for (key, secret) in [(ak.as_str(), sk.as_str()), ("BOOTLK01", "BOOTLK01SECRET")] {
+        let s3 = server.s3_client_with_creds(key, secret).await;
+        assert!(
+            s3.list_buckets().send().await.is_ok(),
+            "{key} must still sign"
+        );
+    }
+}

@@ -1609,3 +1609,72 @@ async fn no_admin_request_makes_changes_or_removes_a_migrate_route() {
         .unwrap();
     assert!(ok.status().is_success(), "{}", ok.status());
 }
+
+const DR_CI_SK: &str = "dr-ci-uploader-secret-0001";
+
+/// The access section of the disaster-recovery pair: one IAM user whose
+/// secret comes from `${env:DR_CI_SK}`, under `iam_mode`.
+fn dr_access(iam_mode: &str) -> String {
+    format!(
+        "iam_mode: {iam_mode}\n\
+         iam_users:\n\
+         \x20 - name: ci-uploader\n\
+         \x20   access_key_id: AKCIDR0001\n\
+         \x20   secret_access_key: ${{env:DR_CI_SK}}\n\
+         \x20   enabled: true\n\
+         \x20   permissions:\n\
+         \x20     - effect: Allow\n\
+         \x20       actions: [\"*\"]\n\
+         \x20       resources: [\"*\"]\n"
+    )
+}
+
+/// A GUI-mode host restores the zip of a declarative host (replace mode):
+/// the user whose secret comes from the environment signs at once, with no
+/// restart, and the answer names no user without a secret.
+#[tokio::test]
+async fn a_declarative_backup_restores_its_env_sourced_users_at_once() {
+    let source = TestServer::builder()
+        .env("DR_CI_SK", DR_CI_SK)
+        .extra_yaml_section("access", &dr_access("declarative"))
+        .build()
+        .await;
+    let zip = common::admin_http_client(&source.endpoint())
+        .await
+        .get(url(&source, "backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&zip).contains(DR_CI_SK));
+
+    let target = TestServer::builder()
+        .env("DR_CI_SK", DR_CI_SK)
+        .extra_yaml_section("access", &dr_access("gui"))
+        .build()
+        .await;
+    let admin = common::admin_http_client(&target.endpoint()).await;
+    let resp = admin
+        .post(url(&target, "backup?mode=preserve-bootstrap"))
+        .header("content-type", "application/zip")
+        .body(zip.to_vec())
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap();
+    assert!(status.is_success(), "{status}: {body}");
+    let s3 = target.s3_client_with_creds("AKCIDR0001", DR_CI_SK).await;
+    assert!(
+        s3.list_buckets().send().await.is_ok(),
+        "the restored user must sign at once: {body}"
+    );
+    assert!(
+        body["users_need_secret"]
+            .as_array()
+            .is_none_or(|a| a.is_empty()),
+        "{body}"
+    );
+}

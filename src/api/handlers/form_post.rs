@@ -1064,7 +1064,9 @@ fn authenticate_form_post(
         IamState::Legacy(auth) => {
             // Constant-time, like the SigV4 path: a plain `!=` leaks how many
             // leading bytes of the bootstrap key a guess got right.
-            if crate::security::secret_eq(access_key.as_bytes(), auth.access_key_id.as_bytes()) {
+            if crate::security::secret_eq(access_key.as_bytes(), auth.access_key_id.as_bytes())
+                && crate::iam::secret::is_usable(&auth.secret_access_key)
+            {
                 (
                     auth.secret_access_key.clone(),
                     Some(AuthenticatedUser::bootstrap_shared(&auth.access_key_id)),

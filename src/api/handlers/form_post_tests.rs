@@ -1115,3 +1115,21 @@ async fn a_form_signed_with_an_unusable_secret_is_refused() {
         assert!(rig.stored("f/x.jpg").await.is_none(), "{stored:?}");
     }
 }
+
+/// The bootstrap pair: a form signed with an empty secret never verifies,
+/// even where the pair holds that value (the pair is checked again here).
+#[tokio::test]
+async fn a_form_signed_with_an_unusable_bootstrap_secret_is_refused() {
+    let rig = Rig::new().await;
+    for stored in ["", "\u{200B}"] {
+        rig.iam
+            .store(Arc::new(IamState::Legacy(crate::iam::AuthConfig {
+                access_key_id: AK.into(),
+                secret_access_key: stored.into(),
+            })));
+        let form = Form::signed("f/y.jpg", body(KIB), &[], stored, "2099-01-01T00:00:00Z");
+        let err = rig.post_form(&form).await.unwrap_err();
+        assert_eq!(err.code(), "SignatureDoesNotMatch", "{stored:?}: {err:?}");
+        assert!(rig.stored("f/y.jpg").await.is_none(), "{stored:?}");
+    }
+}

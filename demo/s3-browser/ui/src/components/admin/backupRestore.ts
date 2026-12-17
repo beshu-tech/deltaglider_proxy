@@ -64,7 +64,11 @@ export function restoreSummaryLines(result: ImportBackupResult): string[] {
   const needSecret = result.users_need_secret ?? [];
   if (needSecret.length > 0) {
     lines.push(
-      `${needSecret.length} user${needSecret.length === 1 ? ' was' : 's were'} imported disabled, because the backup holds no usable secret access key for ${needSecret.length === 1 ? 'it' : 'them'}: ${needSecret.join(', ')}. Set a new secret for each user, then enable the user.`,
+      `${needSecret.length} user${needSecret.length === 1 ? ' was' : 's were'} imported disabled, because the backup holds no usable secret access key for ${needSecret.length === 1 ? 'it' : 'them'}: ${needSecret.join(', ')}. ${
+        result.declarative_iam
+          ? 'The config manages the users: set the secret of each user in access.iam_users, then apply the config.'
+          : 'Set a new secret for each user, then enable the user.'
+      }`,
     );
   }
   const contained = result.contained_rules ?? [];

@@ -136,6 +136,29 @@ pub struct AuthSurface<'a> {
     pub when_empty: &'a EmptyIamOutcome,
 }
 
+/// The outcome of a user set that is not empty: any user, even a disabled
+/// one, puts S3 in IAM mode, where no fallback applies.
+static NO_FALLBACK: EmptyIamOutcome = EmptyIamOutcome::DenyAll;
+
+impl<'a> AuthSurface<'a> {
+    /// THE surface of a stored user set: only an enabled user whose secret
+    /// may sign counts, and `when_empty` applies only while no user exists.
+    pub fn of_users<'u>(
+        users: impl IntoIterator<Item = &'u IamUser>,
+        when_empty: &'a EmptyIamOutcome,
+    ) -> Self {
+        let (mut any, mut signers) = (false, 0);
+        for u in users {
+            any = true;
+            signers += usize::from(u.enabled && secret::is_usable(&u.secret_access_key));
+        }
+        Self {
+            users: signers,
+            when_empty: if any { &NO_FALLBACK } else { when_empty },
+        }
+    }
+}
+
 impl AuthSurface<'_> {
     /// Some request can still authenticate (or open access is on).
     pub fn has_credential(&self) -> bool {
@@ -1092,6 +1115,39 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Only an enabled user with a usable secret is a credential, and the
+    /// bootstrap pair counts only while no user exists at all.
+    #[test]
+    fn a_user_set_counts_only_users_that_can_sign() {
+        let pair = EmptyIamOutcome::Legacy(AuthConfig {
+            access_key_id: "AKBOOT".into(),
+            secret_access_key: "SKBOOT".into(),
+        });
+        let user = |enabled: bool, sk: &str| IamUser {
+            id: 1,
+            name: "u".into(),
+            access_key_id: "AKU".into(),
+            secret_access_key: sk.into(),
+            enabled,
+            created_at: String::new(),
+            permissions: vec![],
+            group_ids: vec![],
+            auth_source: "local".into(),
+            iam_policies: vec![],
+        };
+        let has = |users: &[IamUser], o: &EmptyIamOutcome| {
+            AuthSurface::of_users(users, o).has_credential()
+        };
+        assert!(has(&[], &pair));
+        assert!(!has(&[], &EmptyIamOutcome::DenyAll));
+        assert!(has(&[user(true, "s")], &EmptyIamOutcome::DenyAll));
+        // A disabled user, or one with no usable secret, hides the pair.
+        for u in [user(false, "s"), user(true, ""), user(true, "${env:X}")] {
+            assert!(!has(std::slice::from_ref(&u), &pair), "{u:?}");
+            assert!(has(&[u, user(true, "s")], &pair));
         }
     }
 

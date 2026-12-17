@@ -40,6 +40,8 @@ export interface ImportBackupResult {
   users_renamed?: string[];
   /** Users imported disabled because the backup holds no usable secret for them. */
   users_need_secret?: string[];
+  /** The running config is declarative: a missing secret is set in its `access.iam_users`. */
+  declarative_iam?: boolean;
   /** Policy rules kept with a condition the proxy cannot evaluate (contained: an
    *  Allow grants nothing, a Deny applies without its condition). Absent when none. */
   contained_rules?: string[];

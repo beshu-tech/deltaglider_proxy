@@ -521,7 +521,7 @@ fn the_ui_never_authorises_by_a_display_name() {
 }
 
 /// Review A14: every admin path that can remove IAM users decides the
-/// lockout rule (`check_lockout`, or `allow_empty` for the restore)
+/// lockout rule (`check_lockout`, or `keep_credential` for the restore)
 /// BEFORE the write, in the same function. A new path that deletes
 /// users without it fails here.
 #[test]
@@ -559,7 +559,7 @@ fn user_removal_calls(
 /// `(line, call)` of the user-removing calls of `src` (`delete_user`,
 /// `reconcile_declarative_iam`, `restore_iam`) with no lockout decision
 /// before them in their fn: a call of `check_lockout` /
-/// `import_lockout_check`, or a use of `allow_empty`. The old scan took
+/// `import_lockout_check`, or a use of `keep_credential`. The old scan took
 /// the text between the last `fn ` and the call, so a comment or a
 /// string that named the check passed.
 fn user_removals_without_lockout(src: &crate::source_scan::ast::Source) -> Vec<(usize, String)> {
@@ -573,11 +573,11 @@ fn user_removals_without_lockout(src: &crate::source_scan::ast::Source) -> Vec<(
             let allow = f.paths.iter().any(|p| {
                 p.func == c.func
                     && p.line <= c.line
-                    && p.segs.last().is_some_and(|s| s == "allow_empty")
+                    && p.segs.last().is_some_and(|s| s == "keep_credential")
             }) || f
                 .fields
                 .iter()
-                .any(|x| x.func == c.func && x.line <= c.line && x.name == "allow_empty");
+                .any(|x| x.func == c.func && x.line <= c.line && x.name == "keep_credential");
             !(call("check_lockout")
                 || call("config_lockout_refusal")
                 || call("import_lockout_check")
@@ -593,7 +593,7 @@ fn the_lockout_guard_ignores_comments_and_earlier_fns() {
     let n = |t: &str| user_removals_without_lockout(&parse("src/api/x.rs", t)).len();
     assert_eq!(n("fn a() { check_lockout(&db)?; db.delete_user(1); }"), 0);
     assert_eq!(n("fn a() { db.delete_user(1); }"), 1);
-    assert_eq!(n("fn a() { db.restore_iam(z, allow_empty); }"), 0);
+    assert_eq!(n("fn a() { db.restore_iam(z, keep_credential); }"), 0);
     // The text scan accepted a comment or a string that names the check.
     assert_eq!(
         n("fn a() { // check_lockout(\n db.delete_user(1); }"),
