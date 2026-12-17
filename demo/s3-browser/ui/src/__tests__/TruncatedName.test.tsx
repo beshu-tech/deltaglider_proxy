@@ -91,6 +91,9 @@ test('an overflowing name is split: the end stays in its own element', () => {
     expect(root.children[1].textContent).toBe(splitForMiddleEllipsis(name).tail);
     expect(root.children[0]).toHaveAttribute('aria-hidden', 'true');
     expect(root.children[2].textContent).toBe(name);
+    // One ellipsis for a cut name (R3-30): the head shows it, the tail is clipped.
+    expect((root.children[0] as HTMLElement).style.textOverflow).toBe('ellipsis');
+    expect((root.children[1] as HTMLElement).style.textOverflow).toBe('clip');
   } finally {
     // jsdom defines both on Element.prototype: drop the overrides.
     if (sw) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', sw);

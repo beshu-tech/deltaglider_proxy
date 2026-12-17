@@ -19,7 +19,7 @@ import { splitForMiddleEllipsis } from '../nameTruncation';
  * characters kept at the end (20 by default).
  *
  * The tail always holds the file extension. If the tail alone is wider than
- * the space, it is cut at its START (`direction: rtl`), so the end stays.
+ * the space, it is cut at its START (`direction: rtl`), so the end stays. Only the head shows an ellipsis (the tail is clipped), so a cut name has one.
  *
  * A name that fits stays ONE text node (so `getByText(name)` finds it); the
  * split into a cut head and a fixed tail happens only while the name
@@ -86,7 +86,7 @@ export default function TruncatedName({
   const cut: CSSProperties = { ...KEEP_SPACES, overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flexShrink: 1 };
   // The head gives way first; a tail wider than 65% of the space loses its START, so the end stays.
   const headCut: CSSProperties = { ...cut, flexShrink: 1000 };
-  const tailCut: CSSProperties = { ...KEEP_SPACES, flexShrink: 1, minWidth: '3ch', maxWidth: '65%', overflow: 'hidden', textOverflow: 'ellipsis', direction: 'rtl', textAlign: 'left' };
+  const tailCut: CSSProperties = { ...KEEP_SPACES, flexShrink: 1, minWidth: '3ch', maxWidth: '65%', overflow: 'hidden', textOverflow: 'clip', direction: 'rtl', textAlign: 'left' };
   return (
     <span
       ref={rootRef}

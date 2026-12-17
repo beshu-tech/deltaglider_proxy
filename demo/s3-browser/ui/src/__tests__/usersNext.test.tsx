@@ -517,3 +517,17 @@ test('the list: a user whose secret cannot sign shows "Needs a new secret" as it
   const ci = screen.getByRole('link', { name: 'ci-uploader' }).closest('tr') as HTMLElement;
   expect(ci).not.toHaveTextContent('Needs a new secret');
 });
+
+test('on a phone the status sits under the name, not in a column of its own (R3-30)', async () => {
+  const before = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 320 });
+  try {
+    screenOf(<UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />);
+    await screen.findByText('ci-uploader');
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull();
+    expect(screen.getByText('Enabled')).toBeInTheDocument();
+    expect(screen.getByText('Disabled')).toBeInTheDocument();
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: before });
+  }
+});

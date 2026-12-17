@@ -78,6 +78,17 @@ const GROUPS_HREF = settingsHref({ page: 'groups' });
 const userHref = (name: string) => settingsHref({ page: 'user', name });
 
 /** The page states that are not the content: loading, a failed load. */
+/** The status of a user in one word, coloured. */
+function userStatus(u: IamUser) {
+  return u.needs_new_secret ? (
+    <StatusText tone="bad">Needs a new secret</StatusText>
+  ) : u.enabled ? (
+    <StatusText tone="ok">Enabled</StatusText>
+  ) : (
+    <StatusText tone="neutral">Disabled</StatusText>
+  );
+}
+
 function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => void; level?: 1 | 2 }) {
   return (
     <Placeholder
@@ -245,6 +256,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
           <span className="next-lines">
             {name}
             <span className="next-quiet kit-truncate" data-truncate="" title={accessSummary(u)}>{accessSummary(u)}</span>
+            {userStatus(u)}
           </span>
         ) : name;
       },
@@ -255,19 +267,8 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
           { id: 'access' as const, label: 'Access', render: (u: IamUser) => <span className="next-quiet">{accessSummary(u)}</span> },
           { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || NO_VALUE}</span> },
         ]),
-    {
-      id: 'status',
-      label: 'Status',
-      sortable: true,
-      render: (u) =>
-        u.needs_new_secret ? (
-          <StatusText tone="bad">Needs a new secret</StatusText>
-        ) : u.enabled ? (
-          <StatusText tone="ok">Enabled</StatusText>
-        ) : (
-          <StatusText tone="neutral">Disabled</StatusText>
-        ),
-    },
+    // On a phone the status goes under the name too: a third column left the name "D… …ak".
+    ...(phone ? [] : [{ id: 'status' as const, label: 'Status', sortable: true, render: userStatus }]),
     ...(selecting
       ? []
       : [
