@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { headObject } from '../s3client';
 import { formatBytes, getFileName, relativeTime } from '../utils';
 import { failureText } from './errorText';
+import { isNotFoundError } from '../errorHandling';
 import { storageChip } from '../deltaSummary';
 import { isBaselineObject, summarizeObjectSavings } from '../savings';
 import type { S3Object } from '../types';
@@ -38,6 +39,7 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
 }) {
   const [head, setHead] = useState<Head | null>(null);
   const [headError, setHeadError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
   const copy = useCopy();
   const download = useDownload();
   const key = object.key;
@@ -46,10 +48,13 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
     const ctl = new AbortController();
     setHead(null);
     setHeadError(null);
+    setMissing(false);
     headObject(key, undefined, ctl.signal)
       .then((h) => setHead(h))
       .catch((e: unknown) => {
-        if (!ctl.signal.aborted) setHeadError(failureText(e, 'The details cannot be read.'));
+        if (ctl.signal.aborted) return;
+        setMissing(isNotFoundError(e));
+        setHeadError(failureText(e, 'The details cannot be read.'));
       });
     return () => ctl.abort();
   }, [key]);
@@ -66,6 +71,14 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
   const ownMeta = metaPairs(headers, true);
   const modified = object.lastModified || headers['last-modified'] || '';
   const name = getFileName(key);
+
+  if (missing) {
+    return (
+      <UtilityPane title={<Breakable text={name} />} mode={mode} onClose={onClose} closeLabel="Close Details">
+        <p className="next-pane-note" role="status">This object does not exist. It may have been deleted or moved.</p>
+      </UtilityPane>
+    );
+  }
 
   return (
     <UtilityPane title={<Breakable text={name} />} mode={mode} onClose={onClose} closeLabel="Close Details">

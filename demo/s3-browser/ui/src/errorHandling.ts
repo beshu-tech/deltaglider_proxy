@@ -173,6 +173,12 @@ type S3LikeError = {
  * text; `status` (0 = no HTTP answer, as in XHR) and `code` carry the facts
  * code decides on, so no caller parses the message.
  */
+/** True for a 404 from the proxy or the S3 SDK (the thing asked for is not there). */
+export function isNotFoundError(e: unknown): boolean {
+  if (e instanceof ApiError) return e.status === 404;
+  return (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404;
+}
+
 export function normalizeS3Error(err: unknown, context: string): ApiError {
   const e = err as S3LikeError;
   const prior = err instanceof ApiError ? err : undefined;

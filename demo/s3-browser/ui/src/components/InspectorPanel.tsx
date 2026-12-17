@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Drawer, Button, Modal, message, Skeleton, Space, Spin } from 'antd';
 import { CaretDownOutlined, DownloadOutlined, DeleteOutlined, LinkOutlined, FileOutlined, CloseOutlined, CheckCircleFilled, CheckOutlined, CopyOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons';
+import { isNotFoundError } from '../errorHandling';
 import { deleteObject, getDownloadUrl, getPresignedUrl, headObject, getBucket } from '../s3client';
 import { GlobalOutlined } from '@ant-design/icons';
 import { formatBytes, getFileName, downloadFromUrl, relativeTime } from '../utils';
@@ -211,6 +212,7 @@ export default function InspectorPanel({
   const [headData, setHeadData] = useState<{ headers: Record<string, string>; storageType?: string; storedSize?: number } | null>(null);
   const [headLoading, setHeadLoading] = useState(false);
   const [headReadable, setHeadReadable] = useState(false);
+  const [missing, setMissing] = useState(false);
 
   // Modal state for download / share operations (must be declared before early return)
   const [modalState, setModalState] = useState<
@@ -281,12 +283,13 @@ export default function InspectorPanel({
     hasAdminSession && !!currentBucket && !adminConfig && adminConfigLoading;
 
   useEffect(() => {
-    if (!objectKey) { setHeadData(null); setHeadReadable(false); return; }
+    if (!objectKey) { setHeadData(null); setHeadReadable(false); setMissing(false); return; }
     // Cancellation guard: rapid object switching previously let an older
     // headObject() resolve into the newer object's drawer, showing stale
     // metadata for the wrong file. Capture a flag, only commit when alive.
     let cancelled = false;
     setHeadReadable(false);
+    setMissing(false);
     // Seed from the listing's facts so Storage stats renders at once; one
     // HEAD per opened object fills in the full header view.
     const seed = listedFacts.current;
@@ -299,8 +302,9 @@ export default function InspectorPanel({
           setHeadReadable(true);
         }
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         if (!cancelled) {
+          setMissing(isNotFoundError(e));
           setHeadReadable(false);
           setHeadData((prev) => prev ?? { headers: {} });
         }
@@ -498,6 +502,12 @@ export default function InspectorPanel({
 
           {/* Content */}
           <div style={{ flex: 1, overflow: 'auto', padding: `${SPACE.md}px ${SPACE.lg}px` }}>
+            {missing ? (
+              <p role="status" style={{ fontSize: 13, color: TEXT_MUTED, fontFamily: 'var(--font-ui)', margin: 0 }}>
+                This object does not exist. It may have been deleted or moved.
+              </p>
+            ) : (
+              <>
             {/* Preview button (only for previewable files) */}
             {canReadObject && onPreview && object && getPreviewMode(object.key) && (
               <Button
@@ -748,9 +758,11 @@ export default function InspectorPanel({
                 No tags available
               </div>
             </InspectorSection>
+              </>
+            )}
           </div>
 
-          {canDelete && (
+          {canDelete && !missing && (
             <div style={{ padding: `${SPACE.md}px ${SPACE.lg}px`, borderTop: `1px solid ${BORDER}` }}>
               <Button
                 block
