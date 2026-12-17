@@ -129,6 +129,20 @@ pub(super) struct ConfigWrite<'a> {
     /// Extra `${env:NAME}` values the write may resolve (backup restore);
     /// also scrubbed from the response.
     pub extra_env: &'a ScrubMap,
+    /// When the jobs learn the rules of the applied config.
+    pub job_rules: JobRules,
+}
+
+/// When the jobs DB learns the replication and lifecycle rules of an applied
+/// config (a rule the config leaves out loses its rows then).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JobRules {
+    /// At the end of the write.
+    Now,
+    /// After the restore that made the write commits
+    /// ([`reconcile_job_rules`]): a rolled-back restore keeps every rule's
+    /// pause, cursor and failures.
+    AfterRestore,
 }
 
 /// What the handler's build step returns.
@@ -325,7 +339,7 @@ pub(super) async fn run(
         audit_write(&write, path);
     }
     drop(cfg);
-    if matches!(outcome, Outcome::Applied { .. }) {
+    if matches!(outcome, Outcome::Applied { .. }) && write.job_rules == JobRules::Now {
         reconcile_job_rules(state).await;
     }
     run_discoveries(discoveries).await;
@@ -381,7 +395,7 @@ async fn dry_run_gates(
 /// longer names (a rule removed or renamed by this write). It runs after
 /// the config write lock is released and reads a copy of the config: a
 /// task that holds the jobs DB can wait for the config.
-async fn reconcile_job_rules(state: &Arc<AdminState>) {
+pub(crate) async fn reconcile_job_rules(state: &Arc<AdminState>) {
     let Some(db) = state.jobs_db.clone() else {
         return;
     };
@@ -909,6 +923,7 @@ where
         mode: Mode::Apply,
         headers: Some(write.headers),
         extra_env: &ScrubMap::new(),
+        job_rules: JobRules::Now,
     };
     let mut refs = ScrubMap::new();
     let mut discoveries = Vec::new();
@@ -1204,6 +1219,7 @@ mod tests {
             mode,
             headers: None,
             extra_env: EMPTY.get_or_init(Default::default),
+            job_rules: JobRules::Now,
         }
     }
 

@@ -1550,6 +1550,10 @@ async fn import_zip_full_backup(
             return Err(e);
         }
     };
+    if mode.restores_config() {
+        // The config write of Phase B.1 left this to the commit.
+        crate::api::admin::config::reconcile_job_rules(&state).await;
+    }
     if let Some(secrets) = parts.secrets.as_ref().filter(|_| mode.restores_config()) {
         apply_oauth_client_secrets(&state, secrets).await;
     }
@@ -1760,11 +1764,14 @@ async fn apply_backup_config(
                 let req = crate::api::admin::ConfigDocumentRequest { yaml: yaml_str };
                 // Call the apply pipeline DIRECTLY (typed result) — no self-HTTP
                 // round-trip + response-body re-parse (retired the v0.9 TODO).
+                // The jobs learn the rules when the whole restore commits: a
+                // rollback finds every rule's job state as it was.
                 let (status, result) = crate::api::admin::apply_config_inner_with_env(
                     state,
                     headers,
                     req,
                     &restore_refs,
+                    crate::api::admin::config::JobRules::AfterRestore,
                 )
                 .await;
                 if !status.is_success() {

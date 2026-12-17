@@ -45,8 +45,8 @@ use std::sync::Arc;
 
 use super::super::{AdminError, AdminState};
 use super::write::{
-    self, Built, ConfigWrite, Mode, Outcome, Rejection, ScrubEnv, ScrubMap, Stage, Surface,
-    WriteResult,
+    self, Built, ConfigWrite, JobRules, Mode, Outcome, Rejection, ScrubEnv, ScrubMap, Stage,
+    Surface, WriteResult,
 };
 use super::{unknown_section_error, SectionName};
 use crate::config_sections::{AdmissionSection, SectionedConfig};
@@ -292,6 +292,7 @@ async fn section_write(
         mode,
         headers,
         extra_env: &no_env,
+        job_rules: JobRules::Now,
     };
     let result = write::run(state, write, |old| {
         let invalid = |e: String| Rejection::new(Stage::Build, StatusCode::BAD_REQUEST, e);

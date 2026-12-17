@@ -27,8 +27,8 @@ use std::sync::Arc;
 
 use super::super::{audit_log, AdminError, AdminState};
 use super::write::{
-    self, Built, ConfigWrite, Mode, Outcome, Rejection, ScrubEnv, ScrubMap, Stage, Surface,
-    Warnings, WriteResult,
+    self, Built, ConfigWrite, JobRules, Mode, Outcome, Rejection, ScrubEnv, ScrubMap, Stage,
+    Surface, Warnings, WriteResult,
 };
 use super::{unknown_section_error, SectionName};
 use axum::response::Response;
@@ -423,6 +423,7 @@ pub async fn validate_config_doc(
         mode: Mode::DryRun,
         headers: Some(&headers),
         extra_env: &no_env,
+        job_rules: JobRules::Now,
     };
     shape_validate(run_document(&state, &body.yaml, known, write).await)
 }
@@ -546,7 +547,7 @@ pub(crate) async fn apply_config_inner(
     headers: &HeaderMap,
     body: ConfigDocumentRequest,
 ) -> (StatusCode, ConfigApplyResponse) {
-    apply_config_inner_with_env(state, headers, body, &Default::default()).await
+    apply_config_inner_with_env(state, headers, body, &Default::default(), JobRules::Now).await
 }
 
 /// [`apply_config_inner`] that may also resolve the `${env:NAME}` refs in
@@ -557,6 +558,7 @@ pub(crate) async fn apply_config_inner_with_env(
     headers: &HeaderMap,
     body: ConfigDocumentRequest,
     extra: &crate::config::EnvRefs,
+    job_rules: JobRules,
 ) -> (StatusCode, ConfigApplyResponse) {
     let mut known = state.config.read().await.env_refs.clone();
     known.merge(extra.clone());
@@ -568,6 +570,7 @@ pub(crate) async fn apply_config_inner_with_env(
         mode: Mode::Apply,
         headers: Some(headers),
         extra_env,
+        job_rules,
     };
     let WriteResult { outcome, refs } = run_document(state, &body.yaml, known, write).await;
     let (status, mut resp) = shape_apply(outcome);
@@ -1385,6 +1388,7 @@ mod tests {
                 mode: Mode::DryRun,
                 headers: None,
                 extra_env: &no_env,
+                job_rules: JobRules::Now,
             };
             let validate_ok = parse_and_validate_yaml(yaml, &no_refs)
                 .map_err(|e| Rejection::new(Stage::Build, StatusCode::BAD_REQUEST, e))

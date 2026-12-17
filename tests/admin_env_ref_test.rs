@@ -1875,3 +1875,152 @@ async fn config_users_do_not_fit(env_secret: bool) {
     assert!(has("import_backup", "do not apply"), "{audit}");
     assert!(has("restore_rollback", "full backup"), "{audit}");
 }
+
+/// A restore whose config leaves out a lifecycle rule, and that fails and
+/// rolls back, keeps that rule's job state: the rule stays paused, and its
+/// run history is still there.
+#[tokio::test]
+async fn a_rolled_back_restore_keeps_the_job_state_of_a_dropped_rule() {
+    crate::common::expect_server_errors("the IAM part of the restore fails on purpose");
+    let server = TestServer::builder()
+        .bucket("life-rb")
+        .extra_yaml_storage_section(
+            "lifecycle:\n  enabled: true\n  tick_interval: \"1h\"\n  rules:\n    - name: keep-me\n      enabled: true\n      bucket: life-rb\n      prefix: \"\"\n      expire_after: \"30d\"\n      batch_size: 100\n      include_globs: [\"**\"]\n      exclude_globs: []\n",
+        )
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let run = common::lifecycle_run_now_and_wait(&admin, &ep, "keep-me").await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let pause = admin
+        .post(url(&server, "jobs/lifecycle:keep-me/pause"))
+        .send()
+        .await
+        .unwrap();
+    assert!(pause.status().is_success(), "pause: {}", pause.status());
+    let runs_of = |admin: Client| {
+        let u = url(&server, "jobs/lifecycle:keep-me/runs");
+        async move {
+            let v: Value = admin.get(u).send().await.unwrap().json().await.unwrap();
+            v["runs"].as_array().cloned().unwrap_or_default()
+        }
+    };
+    let runs_before = runs_of(admin.clone()).await;
+    assert_eq!(runs_before.len(), 1, "{runs_before:?}");
+
+    let zip = admin
+        .get(url(&server, "backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let broken = edited_backup(&zip, |name, bytes| match name {
+        "config.yaml" => without_lifecycle_rules(&bytes),
+        "iam.json" => serde_json::to_vec(&json!({
+            "version": 2,
+            "users": [],
+            "groups": [
+                { "id": 1, "name": "dup", "description": "", "permissions": [], "member_ids": [] },
+                { "id": 2, "name": "dup", "description": "", "permissions": [], "member_ids": [] },
+            ],
+            "auth_providers": [], "mapping_rules": [], "external_identities": [],
+        }))
+        .unwrap(),
+        _ => bytes,
+    });
+    let resp = admin
+        .post(url(&server, "backup"))
+        .header("content-type", "application/zip")
+        .body(broken)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let reply = resp.text().await.unwrap();
+    assert!(!status.is_success(), "the restore must fail: {reply}");
+    assert!(reply.contains("rolled back"), "{reply}");
+    assert!(
+        !reply.contains("rollback of the earlier phases failed"),
+        "{reply}"
+    );
+
+    let jobs: Value = admin
+        .get(url(&server, "jobs"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let row = jobs["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == "lifecycle:keep-me")
+        .unwrap_or_else(|| panic!("the rule is back: {jobs}"))
+        .clone();
+    assert_eq!(row["paused"], true, "{row}");
+    let runs_after = runs_of(admin.clone()).await;
+    assert_eq!(
+        runs_after, runs_before,
+        "the run history of the rule is kept"
+    );
+
+    // The same config in a restore that commits: the rule's rows go then.
+    let dropped = edited_backup(&zip, |name, bytes| match name {
+        "config.yaml" => without_lifecycle_rules(&bytes),
+        _ => bytes,
+    });
+    let resp = admin
+        .post(url(&server, "backup"))
+        .header("content-type", "application/zip")
+        .body(dropped)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let reply = resp.text().await.unwrap();
+    assert!(status.is_success(), "{status}: {reply}");
+    let jobs: Value = admin
+        .get(url(&server, "jobs"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        !jobs["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|j| j["id"] == "lifecycle:keep-me"),
+        "{jobs}"
+    );
+    assert!(
+        runs_of(admin.clone()).await.is_empty(),
+        "the rows of the dropped rule are gone"
+    );
+}
+
+/// `config.yaml` bytes with an empty `lifecycle.rules` list.
+fn without_lifecycle_rules(bytes: &[u8]) -> Vec<u8> {
+    let mut doc: serde_yaml::Value = serde_yaml::from_slice(bytes).unwrap();
+    let mut dropped = false;
+    if let Some(map) = doc.as_mapping_mut() {
+        for (_, section) in map.iter_mut() {
+            if let Some(rules) = section
+                .get_mut("lifecycle")
+                .and_then(|l| l.get_mut("rules"))
+            {
+                *rules = serde_yaml::Value::Sequence(Vec::new());
+                dropped = true;
+            }
+        }
+    }
+    assert!(dropped, "no lifecycle rules in the backup config");
+    serde_yaml::to_string(&doc).unwrap().into_bytes()
+}

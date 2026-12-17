@@ -42,8 +42,8 @@ use transition::requires_restart_warnings;
 pub(crate) use transition::{apply_config_transition, TransitionCtx};
 pub use version::install_version_key as install_config_version_key;
 pub(crate) use write::{
-    frozen_check, put_back_config, run_internal, run_internal_held, HeldRefusal, Internal,
-    InternalRefusal, OnPersistError, RunningRules,
+    frozen_check, put_back_config, reconcile_job_rules, run_internal, run_internal_held,
+    HeldRefusal, Internal, InternalRefusal, JobRules, OnPersistError, RunningRules,
 };
 
 /// Names of the four sections the admin API understands. Canonical
