@@ -6,6 +6,8 @@ import type { DocEntry } from '../docsBundle';
 import { DOC_REHYPE_PLUGINS, DOC_REMARK_PLUGINS, classifyDocHref, splitMermaid, themedShotSrc } from '../docsMarkdown';
 import DocTable from './DocTable';
 import Lightbox from './Lightbox';
+import ScrollBox from './ScrollBox';
+import { useScrollFocus } from '../hooks/useScrollFocus';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import { useColors, useTheme } from '../ThemeContext';
 import { mermaidConfig, mermaidDisplayWidth } from '../mermaidTheme';
@@ -144,6 +146,7 @@ function nodeToText(node: ReactNode): string {
 /** A fenced code block with a copy button (the website has the same). */
 function CodeBlock({ children, copyCode, ...props }: React.HTMLAttributes<HTMLPreElement> & { copyCode: (text: string) => Promise<boolean> }) {
   const ref = useRef<HTMLPreElement>(null);
+  useScrollFocus(ref, 'Code');
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -214,20 +217,20 @@ export default function DocsArticle({ doc, onDocLink, onAnchor, inlineToc, copyC
     table: ({ node: _node, ...props }) => (
       props.className?.split(' ').includes('docs-table-filterable')
         ? <DocTable {...props} />
-        : <div className="docs-table-wrap"><table {...props} /></div>
+        : <ScrollBox label="Table" className="docs-table-wrap"><table {...props} /></ScrollBox>
     ),
     // On a phone, "On this page" folds in right under the title.
     h1: ({ children, node: _node, ...props }) => (
       <>
-        <h1 {...props}>{children}</h1>
+        <h1 {...props} tabIndex={-1}>{children}</h1>
         {inlineToc}
       </>
     ),
-    // Wrap images in Lightbox — alt text becomes caption. A pipeline
+    // Wrap images in Lightbox — alt text becomes the caption, and the caption names the figure: the image itself has no second alt (axe image-redundant-alt). A pipeline
     // screenshot shows its light or dark variant (themedShotSrc).
     img: ({ alt, src, node: _node, ...props }) => (
       <Lightbox caption={alt}>
-        <img {...props} alt={alt} src={themedShotSrc(typeof src === 'string' ? src : undefined, isDark)} loading="lazy" style={{ width: '100%', display: 'block' }} />
+        <img {...props} alt="" src={themedShotSrc(typeof src === 'string' ? src : undefined, isDark)} loading="lazy" style={{ width: '100%', display: 'block' }} />
       </Lightbox>
     ),
     // Changelog version headings ("vX.Y.Z — DATE"): show the

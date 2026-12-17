@@ -3,6 +3,7 @@ import { findDocByFilename, type DocEntry } from '../docsBundle';
 import { readHeadings, type TocItem } from '../docsToc';
 import { useDocs } from '../queries/docs';
 import { setOpenDocTitle } from '../pageTitle';
+import { focusWhenPresent } from '../kit/focus';
 
 const EMPTY_DOCS: DocEntry[] = [];
 const EMPTY_GROUPS: readonly string[] = [];
@@ -27,14 +28,22 @@ export function useDocsViewer({ docId, onOpenDoc }: { docId?: string; onOpenDoc:
 
   // A heading to scroll to once the next doc has rendered: from a "page.md#section" link, or the URL hash.
   const pendingAnchor = useRef(typeof window !== 'undefined' ? decodeURIComponent(window.location.hash.slice(1)) : '');
+  const contentRef = useRef<HTMLDivElement>(null);
+  // Opening a doc moves focus to its title (a result or a link that left the page must not drop it on <body>).
   const selectDoc = useCallback((id: string) => {
     setSelectedIdState(id);
     onOpenDoc(id);
+    const title = () => contentRef.current?.querySelector<HTMLElement>('article h1') ?? null;
+    const before = title();
+    // The new doc's title, not the one that is about to leave.
+    focusWhenPresent(() => {
+      const now = title();
+      return now !== before ? now : null;
+    });
   }, [onOpenDoc]);
 
   const [activeHeading, setActiveHeading] = useState('');
   const [headings, setHeadings] = useState<TocItem[]>([]);
-  const contentRef = useRef<HTMLDivElement>(null);
 
   const selectedDoc = useMemo(() => docs.find((d) => d.id === selectedId), [selectedId, docs]);
   // An address that names no doc (an old or mistyped link): say so instead of the landing page.

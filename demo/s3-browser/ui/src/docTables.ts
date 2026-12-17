@@ -85,6 +85,11 @@ export function decorateTable(table: HastNode): Facet[] {
   const headRow = elements(elements(table, 'thead')[0], 'tr')[0];
   const ths = elements(headRow, 'th');
   const headers = ths.map((th) => textOf(th).trim());
+  // A table whose header cells are all empty (`| | |`) has no header: an empty cell reads as a defect to a screen reader.
+  if (ths.length > 0 && headers.every((h) => h === '')) {
+    const thead = elements(table, 'thead')[0];
+    table.children = (table.children ?? []).filter((c) => c !== thead);
+  }
   const rows = elements(table, 'tbody').flatMap((tbody) => elements(tbody, 'tr'));
   const long = rows.length >= SEARCHABLE_TABLE_MIN_ROWS;
   const fitCol = headers.indexOf(FIT_COLUMN);

@@ -63,3 +63,17 @@ test('the note of a type off the built-in list reads "off by default"', () => {
   const parts = cells(t)[0][0].children!;
   expect(parts[parts.length - 1].children).toEqual([text('off by default')]);
 });
+
+describe('decorateTable header', () => {
+  test('drops a header row whose cells are all empty', () => {
+    const t = table(['', ''], [['a', 'b']]);
+    decorateTable(t);
+    expect(t.children!.some((c) => c.tagName === 'thead')).toBe(false);
+  });
+
+  test('keeps a header row that names a column', () => {
+    const t = table(['Name', ''], [['a', 'b']]);
+    decorateTable(t);
+    expect(t.children!.some((c) => c.tagName === 'thead')).toBe(true);
+  });
+});

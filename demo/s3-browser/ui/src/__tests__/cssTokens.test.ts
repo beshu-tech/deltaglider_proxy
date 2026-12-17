@@ -240,3 +240,10 @@ test('every zIndex is a value of Z (theme.ts)', () => {
   );
   expect(found).toEqual([]);
 });
+
+test('docs text never fades with opacity: a faded link falls below 4.5:1', () => {
+  const css = stripComments(read(join(SRC, 'docs.css')));
+  const rule = css.match(/\.docs-toc a\.toc-h3\s*\{[^}]*\}/)?.[0] ?? '';
+  expect(rule).not.toBe('');
+  expect(rule).not.toMatch(/opacity/);
+});

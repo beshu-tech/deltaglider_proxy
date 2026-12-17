@@ -3,6 +3,7 @@ import { Input, Select } from 'antd';
 import { FACET_COLUMNS, columnSlug, rowMatchesFilter, rowRank } from '../docTables';
 import { SPACE, TYPE } from './shared-styles';
 import { cssVar } from '../themeVars';
+import ScrollBox from './ScrollBox';
 
 interface Facet {
   column: number;
@@ -93,9 +94,9 @@ export default function DocTable(props: ComponentProps<'table'>) {
           {countText}
         </span>
       </div>
-      <div className="docs-table-wrap" style={{ marginTop: SPACE.xs }}>
+      <ScrollBox label="Table" className="docs-table-wrap" style={{ marginTop: SPACE.xs }}>
         <table ref={ref} {...props} />
-      </div>
+      </ScrollBox>
     </>
   );
 }
