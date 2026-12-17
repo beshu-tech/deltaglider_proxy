@@ -54,6 +54,14 @@ function permissionKey(rowKey: RowKey): string {
   return id.kind === 'folder' ? id.prefix : id.key;
 }
 
+/**
+ * Whether "Upload files" is offered on `view`: in the browser only for a folder the user may write
+ * into (the new interface hides it there too); on the upload page itself while any upload is possible.
+ */
+export function uploadEntryOffered(view: string, caps: Pick<BrowserCapabilities, 'canUpload' | 'canWriteFolder'>): boolean {
+  return view === 'browser' ? caps.canWriteFolder : caps.canUpload;
+}
+
 export function deriveBrowserCapabilities(input: BrowserCapabilityInput): BrowserCapabilities {
   const { identity, session, bucket, prefix, bucketBusy, writablePrefixes, inspectedKey } = input;
   const selected = Array.from(input.selectedKeys, permissionKey);

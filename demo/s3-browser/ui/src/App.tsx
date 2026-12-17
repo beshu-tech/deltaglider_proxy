@@ -30,7 +30,7 @@ import { clearSessionCredentials } from './sessionApi';
 import { adminLogout, whoami, checkSession, resolveIamIdentity } from './adminApi';
 import type { WhoamiResponse } from './adminApi';
 import { deriveSessionCapabilities, hasSessionToEnd, showsFilesOnlyTip, showsSettingsEntry } from './sessionCapabilities';
-import { deriveBrowserCapabilities } from './browserCapabilities';
+import { deriveBrowserCapabilities, uploadEntryOffered } from './browserCapabilities';
 import { useColors } from './ThemeContext';
 import useComputeSize from './useComputeSize';
 import { NavigationContext } from './NavigationContext';
@@ -434,6 +434,8 @@ export default function App() {
   // A session can also belong to a non-admin external SSO user. Only
   // show Settings after whoami resolves admin/open/bootstrap authority.
   const { canAdmin, canCreateBucket, canUpload } = caps;
+  // A folder without write access offers no Upload entry (R1-13); the upload page still opens by its address.
+  const uploadOffered = uploadEntryOffered(view, caps);
   // The upload page opens at the folder the user is in, even a read-only one:
   // it says so there and offers the writable prefixes (never a silent move).
   const uploadPrefix = s3.prefix;
@@ -467,7 +469,7 @@ export default function App() {
     setCreateBucketFocusSignal((n) => n + 1);
   };
   const openUpload = () => {
-    if (!canUpload) return;
+    if (!uploadOffered) return;
     // Capture the destination BEFORE the URL changes: navigating to /_/upload
     // resets browser.prefix (and so uploadPrefix) to '', which would seed the
     // upload view at bucket root instead of the folder the user is in.
@@ -480,13 +482,13 @@ export default function App() {
   // current folder so the user confirms/adjusts the destination before
   // committing — rather than silently uploading in place.
   const handleBrowserDrop = useCallback((files: File[]) => {
-    if (!canUpload || files.length === 0) return;
+    if (!uploadOffered || files.length === 0) return;
     setDroppedFiles(files);
     // Same prefix capture as openUpload — see the comment there.
     setUploadSeedPrefix(uploadPrefix);
     navigate(buildViewUrl('upload'));
     setSiderOpen(false);
-  }, [canUpload, uploadPrefix, navigate]);
+  }, [uploadOffered, uploadPrefix, navigate]);
 
   // Stable context value so consumers of `useNavigation()` (AdminPage,
   // Sidebar, TopBar) don't re-render on every App render. Previously
@@ -678,7 +680,7 @@ export default function App() {
             createBucketFocusSignal={createBucketFocusSignal}
             canCreateBucket={canCreateBucket}
             canDeleteBucket={(bucket) => canUse(identity, 'admin', bucket)}
-            canUpload={canUpload}
+            canUpload={uploadOffered}
             canAdmin={canAdmin}
             includeBucketOrigins={sessionCaps.canLoadBucketOrigins}
             open={siderOpen}
@@ -709,7 +711,7 @@ export default function App() {
               onOpenSettings={canAdmin ? openSettings : undefined}
               deltaSummary={view === 'browser' ? s3.deltaSummary : null}
               bucketMissing={bucketMissing}
-              onUpload={canUpload ? openUpload : undefined}
+              onUpload={uploadOffered ? openUpload : undefined}
             />
           )}
 

@@ -154,3 +154,12 @@ test('canListFolder: the list permission of the folder, not the read permission'
   expect(deriveBrowserCapabilities(input({ identity: scoped, prefix: 'many-folders/' })).canListFolder).toBe(false);
   expect(deriveBrowserCapabilities(input({ identity: BOOTSTRAP, prefix: 'a/' })).canListFolder).toBe(true);
 });
+
+// R1-13: the classic Upload entries follow the folder's write permission, as the new interface does.
+test('Upload is offered in the browser only for a writable folder, and on the upload page while any upload is possible', async () => {
+  const { uploadEntryOffered } = await import('../browserCapabilities');
+  expect(uploadEntryOffered('browser', { canUpload: true, canWriteFolder: false })).toBe(false);
+  expect(uploadEntryOffered('browser', { canUpload: true, canWriteFolder: true })).toBe(true);
+  expect(uploadEntryOffered('upload', { canUpload: true, canWriteFolder: false })).toBe(true);
+  expect(uploadEntryOffered('upload', { canUpload: false, canWriteFolder: false })).toBe(false);
+});
