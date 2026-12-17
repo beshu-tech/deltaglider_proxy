@@ -234,7 +234,7 @@ describe('the job group', () => {
     jobs = [migrateRow({ status: 'failed', phase: 'copy', finished_at: NOW, last_error: 'copy of obj-1 failed: disk full' })];
     page();
     expect(await screen.findByRole('heading', { name: 'Last Job' })).toBeInTheDocument();
-    expect(screen.getByText('failed')).toBeInTheDocument();
+    expect(screen.getByText('Failed')).toBeInTheDocument();
     expect(screen.getByText('Copy of obj-1 failed: disk full')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Migrate Bucket…' })).toBeEnabled();
   });

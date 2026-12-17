@@ -217,7 +217,6 @@ function FleetRow({
                 padding: '1px 4px',
                 fontFamily: 'var(--font-ui)',
                 letterSpacing: '0.04em',
-                textTransform: 'lowercase',
                 cursor: 'help',
                 flexShrink: 0,
               }}

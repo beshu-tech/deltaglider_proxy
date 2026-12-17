@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { runJobAction } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
-import { jobStatusLabel } from '../jobsView';
 import { bucketWritesBlocked } from '../maintenanceStatus';
 import { qk } from '../queries/keys';
 import { useBucketMaintenance } from '../queries/maintenance';
@@ -37,7 +36,7 @@ export function BucketJobGroup({ name, active, last, stale = false, onSessionExp
       <BoxedGroup level={2} title="Last Job">
         <PropertyRow
           label={jobTitle(last)}
-          value={<StatusText tone={lastJobTone(last)}>{jobStatusLabel(last)}</StatusText>}
+          value={<StatusText tone={lastJobTone(last)}>{jobStateText(last)}</StatusText>}
           below={lastJobNote(last)}
         />
       </BoxedGroup>
