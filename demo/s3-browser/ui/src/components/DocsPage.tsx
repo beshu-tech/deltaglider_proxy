@@ -140,6 +140,7 @@ export default function DocsPage({ docId, onBack, accountMenu, onShowShortcuts }
       {narrow ? (
         <Drawer
           title={null}
+          aria-label="Documentation navigation"
           placement="left"
           open={navOpen}
           onClose={() => setNavOpen(false)}

@@ -706,6 +706,7 @@ export default function Sidebar({
     return (
       <>
         <Drawer
+          aria-label="Bucket navigation"
           placement="left"
           size={SIDEBAR_DEFAULT_WIDTH}
           open={open}

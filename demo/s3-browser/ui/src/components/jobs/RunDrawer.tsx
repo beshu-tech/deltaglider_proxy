@@ -28,7 +28,7 @@ export default function RunDrawer({ run, onClose }: Props) {
   const { navigate } = useNavigation();
   const nowSec = useNow(run && isActiveJobStatus(run.status) ? 1000 : 60_000) / 1000;
   const failures = useJobFailures(run ? run.job_id : null, run?.run_id);
-  if (!run) return <Drawer open={false} onClose={onClose} />;
+  if (!run) return <Drawer aria-label="Run details" open={false} onClose={onClose} />;
   const p = run.progress;
   const facts: [string, React.ReactNode][] = [
     ['Started by', runOriginLabel(run)],

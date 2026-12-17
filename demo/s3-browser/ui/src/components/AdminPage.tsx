@@ -397,6 +397,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
         {isNarrow && (
           <Drawer
             title={null}
+            aria-label="Settings navigation"
             placement="left"
             open={mobileNavOpen}
             onClose={() => setMobileNavOpen(false)}
