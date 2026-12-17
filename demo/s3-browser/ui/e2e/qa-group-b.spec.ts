@@ -60,3 +60,15 @@ test('new interface: setup wizard focuses the step title and masks the secret ke
     await expect(page.getByRole('button', { name: 'Hide Secrets' })).toBeVisible();
   }
 });
+
+test('classic interface: on a phone the setup step list is one row and the question is above the fold (R3-18)', async ({ page }) => {
+  await signIn(page, 'classic');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/_/admin/setup');
+  // A configured proxy asks before it opens the wizard.
+  await page.getByRole('button', { name: /start over anyway/i }).click({ timeout: 30_000 });
+  const question = page.getByText('Where should data live?', { exact: true });
+  await expect(question).toBeVisible({ timeout: 30_000 });
+  const box = await question.boundingBox();
+  expect(box?.y ?? 9999).toBeLessThan(450);
+});

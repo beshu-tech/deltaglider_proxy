@@ -54,7 +54,8 @@ import {
 } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { useCopyToClipboard } from '../useCopyToClipboard';
-import { useCardStyles, contentColumn, CONTENT_FORM } from './shared-styles';
+import { useCardStyles, contentColumn, CONTENT_FORM, BREAKPOINT } from './shared-styles';
+import { useIsNarrow } from '../useIsNarrow';
 import FormField from './FormField';
 import MaskedSecretInput from './MaskedSecretInput';
 import { useNavigation } from '../NavigationContext';
@@ -91,6 +92,7 @@ interface Props {
 const STEP_ICONS = [<DatabaseOutlined key="b" />, <CloudServerOutlined key="c" />, <KeyOutlined key="a" />, <CloudOutlined key="p" />, <CheckCircleOutlined key="r" />];
 
 export default function SetupWizard({ onComplete, onCancel, search }: Props) {
+  const narrow = useIsNarrow(BREAKPOINT.phone);
   const colors = useColors();
   const { cardStyle, inputRadius } = useCardStyles();
   const { navigate } = useNavigation();
@@ -206,7 +208,14 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
         />
       ) : (
       <>
-      <Steps current={step} size="small" items={STEP_TITLES.map((title, i) => ({ title, icon: STEP_ICONS[i] }))} />
+      {/* A phone: one row of icons, with the title of the current step only, so the question stays on screen. */}
+      <Steps
+        current={step}
+        size="small"
+        orientation="horizontal"
+        responsive={false}
+        items={STEP_TITLES.map((title, i) => ({ title: narrow && i !== step ? undefined : title, icon: STEP_ICONS[i] }))}
+      />
 
       <div style={{ minHeight: 320 }}>{screen}</div>
 

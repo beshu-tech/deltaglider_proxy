@@ -134,7 +134,7 @@ function Examples({ values, onPick }: { values: string[]; onPick: (v: string) =>
 function PickBackend({ envKind, value, onChange }: { envKind: WizardState['backendKind'] | null; value: WizardState['backendKind']; onChange: (v: WizardState['backendKind']) => void }) {
   const id = useId();
   return (
-    <section>
+    <section className="next-stack">
       <StepTitle title={SETUP_TEXT.pickTitle} caption={SETUP_TEXT.pickCaption} captionId={id} />
       {envKind && <p className="next-callout" role="status">{envBackendText(envKind)}</p>}
       <RadioRows
@@ -156,7 +156,7 @@ function ConfigureBackend({ w }: { w: Wizard }) {
   const envSet = env.backendKind !== null;
   if (state.backendKind === 'filesystem') {
     return (
-      <section>
+      <section className="next-stack">
         <StepTitle title={SETUP_TEXT.pathTitle} caption={envSet ? SETUP_TEXT.pathEnvCaption : SETUP_TEXT.pathCaption} captionId={id} />
         <BoxedGroup caption={errors.fsPath ?? SETUP_TEXT.pathHelp} captionId={`${id}-help`}>
           <EntryRow
@@ -175,7 +175,7 @@ function ConfigureBackend({ w }: { w: Wizard }) {
     );
   }
   return (
-    <section>
+    <section className="next-stack">
       <StepTitle title={SETUP_TEXT.s3ConnectTitle} caption={envSet ? SETUP_TEXT.s3ConnectEnvCaption : SETUP_TEXT.s3ConnectCaption} captionId={id} />
       <BoxedGroup caption={envSet ? undefined : `${SETUP_TEXT.endpointHelp} ${SETUP_TEXT.regionHelp}`}>
         <EntryRow label="Endpoint URL" value={state.s3Endpoint} onChange={(v) => update({ s3Endpoint: v })} mono placeholder="(empty = AWS S3 default)" isDisabled={envSet} />
@@ -227,7 +227,7 @@ function AdminStep({ w }: { w: Wizard }) {
   const keyHelp = env.adminAccessKeyId ? undefined : SETUP_TEXT.adminKeyHelp;
   const secretHelp = env.adminSecretKey ? undefined : SETUP_TEXT.adminSecretHelp;
   return (
-    <section>
+    <section className="next-stack">
       <StepTitle title={SETUP_TEXT.adminTitle} caption={SETUP_TEXT.adminCaption} captionId={id} />
       <BoxedGroup caption={e.keyId ?? keyHelp} captionId={`${id}-key`}>
         <EntryRow
@@ -274,7 +274,7 @@ function AdminStep({ w }: { w: Wizard }) {
 function PublicStep({ state, update, error }: { state: WizardState; update: (p: Partial<WizardState>) => void; error?: string }) {
   const id = useId();
   return (
-    <section>
+    <section className="next-stack">
       <StepTitle title={`${SETUP_TEXT.publicTitle} (optional)`} caption={SETUP_TEXT.publicCaption} captionId={id} />
       <RadioRows
         label="Public Bucket"
@@ -316,7 +316,7 @@ function ReviewStep({ yaml, preview }: { yaml: string; preview: string }) {
     }
   };
   return (
-    <section>
+    <section className="next-stack">
       <StepTitle title={SETUP_TEXT.reviewTitle} caption={SETUP_TEXT.reviewCaption} captionId={id} />
       <pre className="next-preview-text kit-mono" tabIndex={0} role="region" aria-label="The configuration that the wizard applies">
         {revealed ? yaml : preview}
