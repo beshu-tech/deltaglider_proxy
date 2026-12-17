@@ -99,6 +99,9 @@ pub struct ImportResult {
     /// Users (and groups) removed because the backup does not hold them
     /// (replace mode only).
     pub users_deleted: u32,
+    /// The admin user that the bootstrap SigV4 pair became in this restore.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bootstrap_user: Option<String>,
     /// The names of `users_created`, for a caller that changes the users after.
     #[serde(skip)]
     pub created_user_names: Vec<String>,
@@ -205,7 +208,7 @@ impl ConfigDb {
         keep_credential: Option<&crate::iam::EmptyIamOutcome>,
     ) -> Result<ImportResult, ConfigDbError> {
         let tx = self.conn.unchecked_transaction()?;
-        let result = restore_on(&tx, backup, mode, bootstrap.map(|b| b.access_key_id))?;
+        let mut result = restore_on(&tx, backup, mode, bootstrap.map(|b| b.access_key_id))?;
         if let Some(pair) = bootstrap.filter(|b| b.becomes_user) {
             let users = self.load_users()?;
             if !users.is_empty() && !users.iter().any(|u| u.access_key_id == pair.access_key_id) {
@@ -213,6 +216,7 @@ impl ConfigDb {
                     first_free_user_name(LEGACY_ADMIN, |n| users.iter().any(|u| u.name == n));
                 insert_admin_user(&tx, &name, pair.access_key_id, pair.secret_access_key)?;
                 tracing::info!("IAM restore: the bootstrap pair is now the IAM user '{name}'");
+                result.bootstrap_user = Some(name);
             }
         }
         if let Some(when_empty) = keep_credential {
@@ -840,13 +844,15 @@ mod tests {
         assert!(matches!(err, ConfigDbError::InvalidSecret(_)), "{err}");
         assert!(names(&db).is_empty(), "nothing committed");
 
-        db.restore_iam(
-            &backup,
-            IamRestoreMode::Replace,
-            Some(&pair("boot-secret")),
-            keep,
-        )
-        .unwrap();
+        let r = db
+            .restore_iam(
+                &backup,
+                IamRestoreMode::Replace,
+                Some(&pair("boot-secret")),
+                keep,
+            )
+            .unwrap();
+        assert_eq!(r.bootstrap_user.as_deref(), Some("legacy-admin-2"));
         let users = db.load_users().unwrap();
         let boot = users.iter().find(|u| u.access_key_id == "AKBOOT").unwrap();
         assert_eq!(boot.name, "legacy-admin-2");

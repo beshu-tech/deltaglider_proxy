@@ -71,6 +71,11 @@ export function restoreSummaryLines(result: ImportBackupResult): string[] {
       }`,
     );
   }
+  if (result.bootstrap_user) {
+    lines.push(
+      `The bootstrap access key is now the admin user ${result.bootstrap_user}, so it keeps signing S3 requests.`,
+    );
+  }
   const contained = result.contained_rules ?? [];
   if (contained.length > 0) {
     lines.push(

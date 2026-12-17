@@ -115,6 +115,13 @@ test('the restore summary names the users imported disabled for want of a secret
   expect(declarative).not.toContain('then enable the user');
 });
 
+test('the restore summary names the user that the bootstrap key became', () => {
+  const base = { users_created: 1, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+  expect(restoreSummaryLines(base).join('\n')).not.toContain('bootstrap access key');
+  const lines = restoreSummaryLines({ ...base, bootstrap_user: 'legacy-admin-2' }).join('\n');
+  expect(lines).toContain('The bootstrap access key is now the admin user legacy-admin-2');
+});
+
 test('the restore summary says when the bootstrap password was kept', () => {
   const base = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
   const note = 'The bootstrap password was kept: only a session that logged in with the bootstrap password may replace it.';

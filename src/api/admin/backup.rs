@@ -524,34 +524,34 @@ fn iam_backup_of(db: &crate::config_db::ConfigDb) -> Result<IamBackup, AdminErro
     })
 }
 
-/// Blank the IAM-database copy of every secret that the config file gives to
-/// the environment (the frozen set) while it still holds the environment's
-/// value; `iam.json` would hold that value. A secret changed in the GUI after
-/// the load differs, and the backup keeps it.
+/// Blank every IAM-database secret that equals a value the config file gives
+/// to the environment (a frozen IAM user or OIDC provider secret), whatever
+/// the name of its row: `iam.json` would hold that value. A secret changed
+/// in the GUI after the load differs, and the backup keeps it.
 fn without_frozen_secrets(cfg: &Config, iam: &mut IamBackup) {
     let frozen = &cfg.env_refs.frozen;
+    let users = cfg
+        .iam_users
+        .iter()
+        .filter(|c| frozen.holds_item("iam_users", &c.name, "secret_access_key"))
+        .map(|c| c.secret_access_key.as_str());
+    let providers = cfg
+        .auth_providers
+        .iter()
+        .filter(|c| frozen.holds_item("auth_providers", &c.name, "client_secret"))
+        .filter_map(|c| c.client_secret.as_deref());
+    let from_env: std::collections::HashSet<&str> =
+        users.chain(providers).filter(|v| !v.is_empty()).collect();
     for p in &mut iam.auth_providers {
-        let from_env = cfg
-            .auth_providers
-            .iter()
-            .find(|c| c.name == p.name)
-            .and_then(|c| c.client_secret.as_ref());
-        if frozen.holds_item("auth_providers", &p.name, "client_secret")
-            && from_env.is_some()
-            && p.client_secret.as_ref() == from_env
+        if p.client_secret
+            .as_deref()
+            .is_some_and(|v| from_env.contains(v))
         {
             p.client_secret = None;
         }
     }
     for u in &mut iam.users {
-        let from_env = cfg
-            .iam_users
-            .iter()
-            .find(|c| c.name == u.name)
-            .map(|c| c.secret_access_key.as_str());
-        if frozen.holds_item("iam_users", &u.name, "secret_access_key")
-            && from_env == Some(u.secret_access_key.as_str())
-        {
+        if from_env.contains(u.secret_access_key.as_str()) {
             u.secret_access_key.clear();
         }
     }
@@ -1355,13 +1355,16 @@ impl RestoreSnapshot {
 
     /// Put back the config (memory and file, through the config write
     /// pipeline), the admin password, and the IAM DB when the restore
-    /// switched it to declarative. Best effort: every step runs, the first
-    /// error is returned.
+    /// switched the config to declarative or the IAM step wrote it. Best
+    /// effort: every step runs, the first error is returned.
+    /// `iam_written`: the failure came from the IAM step, which may have
+    /// committed its restore before a later part of it failed.
     async fn roll_back(
         self,
         state: &Arc<AdminState>,
         headers: &HeaderMap,
         authority: Option<&BootstrapAuthority>,
+        iam_written: bool,
     ) -> Result<(), String> {
         let mut first_err: Option<String> = None;
         let now_declarative = matches!(
@@ -1393,7 +1396,7 @@ impl RestoreSnapshot {
                 }
             }
         }
-        if let Some(iam) = self.iam.filter(|_| now_declarative) {
+        if let Some(iam) = self.iam.filter(|_| now_declarative || iam_written) {
             if let Err(e) = import_backup_iam(
                 state.clone(),
                 headers.clone(),
@@ -1527,9 +1530,10 @@ async fn import_zip_full_backup(
         Err(mut e) => {
             if let Some(snapshot) = snapshot {
                 let was = e.detail.as_deref().unwrap_or("restore failed");
+                let iam_written = e.stage == "restore_iam";
                 e.detail = Some(sanitize_error_detail(
                     match snapshot
-                        .roll_back(&state, &headers, authority.as_ref())
+                        .roll_back(&state, &headers, authority.as_ref(), iam_written)
                         .await
                     {
                         Ok(()) => format!(
@@ -2132,12 +2136,16 @@ async fn import_backup_iam(
     let target = match &refused {
         Some(_) => format!("{mode:?}: the config users do not apply, {ended} sessions ended"),
         None => format!(
-            "{mode:?}: {}u+{}g+{}ext_id created, {}u+{}g deleted, {ended} sessions ended",
+            "{mode:?}: {}u+{}g+{}ext_id created, {}u+{}g deleted, {ended} sessions ended{}",
             result.users_created,
             result.groups_created,
             result.external_identities_created,
             result.users_deleted,
             result.groups_deleted,
+            match &result.bootstrap_user {
+                Some(name) => format!(", bootstrap pair is user {name}"),
+                None => String::new(),
+            },
         ),
     };
     after_iam_write(
@@ -2461,9 +2469,9 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
         assert_eq!(r.created_user_names, ["ci-uploader"]);
     }
 
-    /// A DB secret that still equals the value of its `${env:…}` reference
-    /// stays out of the backup, in any IAM mode; one changed in the GUI
-    /// after the load stays in it. The same holds for an OIDC client secret.
+    /// A DB secret that equals the value of a `${env:…}` reference stays out
+    /// of the backup, in any IAM mode and under any row name; one changed in
+    /// the GUI after the load stays in it. The same holds for OIDC secrets.
     #[test]
     fn a_db_secret_equal_to_its_env_value_stays_out_of_the_backup() {
         const FROM_ENV: &str = "from-env-0002";
@@ -2477,9 +2485,15 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
             for (db_value, blanked) in [(FROM_ENV, true), (ROTATED, false)] {
                 let mut iam: IamBackup = serde_json::from_value(serde_json::json!({
                     "version": 2,
-                    "users": [{"id":1,"name":"backup-bot","access_key_id":"AKBOT","secret_access_key":db_value,"enabled":true,"permissions":[],"group_ids":[]}],
+                    "users": [
+                        {"id":1,"name":"backup-bot","access_key_id":"AKBOT","secret_access_key":db_value,"enabled":true,"permissions":[],"group_ids":[]},
+                        {"id":2,"name":"renamed-bot","access_key_id":"AKBOT2","secret_access_key":db_value,"enabled":true,"permissions":[],"group_ids":[]}
+                    ],
                     "groups": [],
-                    "auth_providers": [{"id":1,"name":"corp-oidc","provider_type":"oidc","enabled":true,"priority":0,"client_secret":db_value,"created_at":"","updated_at":""}]
+                    "auth_providers": [
+                        {"id":1,"name":"corp-oidc","provider_type":"oidc","enabled":true,"priority":0,"client_secret":db_value,"created_at":"","updated_at":""},
+                        {"id":2,"name":"renamed-oidc","provider_type":"oidc","enabled":true,"priority":1,"client_secret":db_value,"created_at":"","updated_at":""}
+                    ]
                 }))
                 .unwrap();
                 without_frozen_secrets(&cfg, &mut iam);
@@ -2488,12 +2502,18 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
                 } else {
                     (db_value, Some(db_value))
                 };
-                assert_eq!(iam.users[0].secret_access_key, user, "{mode} {db_value}");
-                assert_eq!(
-                    iam.auth_providers[0].client_secret.as_deref(),
-                    provider,
-                    "{mode} {db_value}"
-                );
+                // A row under another name holds the same value: blanked too.
+                for i in 0..2 {
+                    assert_eq!(
+                        iam.users[i].secret_access_key, user,
+                        "{mode} {db_value} {i}"
+                    );
+                    assert_eq!(
+                        iam.auth_providers[i].client_secret.as_deref(),
+                        provider,
+                        "{mode} {db_value} {i}"
+                    );
+                }
             }
         }
     }
