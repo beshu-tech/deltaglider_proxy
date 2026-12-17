@@ -3,7 +3,7 @@ import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-co
 import { Button } from './Button';
 import { Dialog, type DialogTarget } from './Dialog';
 import { ReturnFocus } from './focus';
-import { useLeaveGuard } from '../leaveGuard';
+import { useDropGuard, useLeaveGuard } from '../leaveGuard';
 import { useFormChanged } from '../formChanged';
 
 interface HeaderButton {
@@ -96,20 +96,19 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
     leaving.current = null;
   };
   useLayoutEffect(() => () => answerLeave(false), []);
-  useLeaveGuard(
-    typed
-      ? () =>
-          // After Discard the dialog's own close may be a route change: it is not asked a second time.
-          discarding.current
-            ? Promise.resolve(true)
-            : new Promise<boolean>((resolve) => {
-                answerLeave(false);
-                leaving.current = resolve;
-                afterDiscard.current = onEscape;
-                setAsking(true);
-              })
-      : null,
-  );
+  const askToLeave = () =>
+    // After Discard the dialog's own close may be a route change: it is not asked a second time.
+    discarding.current
+      ? Promise.resolve(true)
+      : new Promise<boolean>((resolve) => {
+          answerLeave(false);
+          leaving.current = resolve;
+          afterDiscard.current = onEscape;
+          setAsking(true);
+        });
+  useLeaveGuard(typed ? askToLeave : null);
+  // A request stuck on a new sign-in still holds the input: a session end asks too.
+  useDropGuard(changed && !escapeKeepsInput && !isBusy ? askToLeave : null);
   return (
     <>
     <ModalOverlay

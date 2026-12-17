@@ -39,6 +39,7 @@ const NOT_IDENTITY: Record<string, string> = {
   'kit/focus.ts pageControl': 'the last focused page control, a DOM node with no user data',
   'kit/focus.ts layerWatcher': 'the one MutationObserver of open dialogs, no user data',
   'kit/focus.ts anchors': 'a WeakMap of DOM nodes to their labels, no user data and no strong reference',
+  'kit/focus.ts pressedButton': 'a flag for one task: a button press is running, no user data',
   'kit/focus.ts removed': 'the last control that left the page, a DOM node for 15 s, no user data',
   'useDirtySection.ts dirtyCounts': 'unsaved-edit counts of the open settings page',
   'useDirtySection.ts dirtyListeners': 'subscribers',
@@ -52,6 +53,8 @@ const NOT_IDENTITY: Record<string, string> = {
   'conditionPrefixRows.ts rowIdCounter': 'a counter',
   'components/permissionRows.ts permissionRowIdCounter': 'a counter',
   'components/bucketPolicyPayload.ts rowIdCounter': 'a counter',
+  'useUrlRouter.ts askingDrop': 'the question in progress, no data of a user',
+  'leaveGuard.ts dropGuards': 'the session-end guards of the mounted dialogs',
   'leaveGuard.ts guards': 'the leave guards of the mounted pages',
   'sessionRelogin.ts handler': 'the mounted sign-in dialog',
   'sessionRelogin.ts pending': 'the prompt in progress',
@@ -122,9 +125,9 @@ test('dropClient empties the registered caches and, on a sign-out or another ide
 test('Sign Out and an expired session end in disconnect(), the one site that empties the query cache', () => {
   const app = readFileSync(join(SRC, 'App.tsx'), 'utf8');
   expect(app).toMatch(/const leaveSession = [^\n]*\n {4}disconnect\(\);/);
-  expect(app).toMatch(/const endSession = async[\s\S]*?leaveSession\(after\);\n {2}\};/);
+  expect(app).toMatch(/const endSession = async[\s\S]*?leaveSession\(after\);\n {4}return true;\n {2}\};/);
   expect(app).toMatch(/const handleLogout = \(\) => endSession\('sign-out'\)/);
-  expect(app).toMatch(/const handleSessionExpired = \(\) => \{[\s\S]*?void handleLogout\(\)/);
+  expect(app).toMatch(/const handleSessionExpired = async \(\) => \{[\s\S]*?void endSession\('sign-out', true\)/);
 });
 
 test('every function that changes the credentials goes through dropClient', () => {

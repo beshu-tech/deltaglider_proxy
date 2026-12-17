@@ -31,3 +31,15 @@ test('a dialog with typed input asks: Keep Editing answers no, Discard answers y
   await expect(again).resolves.toBe(true);
   expect(close).toHaveBeenCalledTimes(1);
 });
+
+test('a dialog whose own request is pending (stuck on a new sign-in) still asks before the session ends', async () => {
+  render(
+    <ActionDialog title="New User" onEscape={vi.fn()} cancel={{ label: 'Cancel', onPress: vi.fn() }} action={{ label: 'Create', onPress: vi.fn(), isPending: true }}>
+      <input aria-label="Name" />
+    </ActionDialog>,
+  );
+  await userEvent.type(screen.getByLabelText('Name'), 'abc');
+  const answer = askBeforeDroppingEdits();
+  await userEvent.click(await screen.findByRole('button', { name: 'Keep Editing' }));
+  await expect(answer).resolves.toBe(false);
+});

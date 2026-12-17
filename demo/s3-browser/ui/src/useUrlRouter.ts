@@ -1,7 +1,7 @@
 import { confirmDialog } from './confirmDialog';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDirtySections } from './useDirtySection';
-import { pendingLeaveQuestion } from './leaveGuard';
+import { pendingDropQuestion, pendingLeaveQuestion } from './leaveGuard';
 import {
   BASE,
   isAdminPageLeave,
@@ -79,7 +79,7 @@ let askingDrop: Promise<boolean> | null = null;
  */
 export function askBeforeDroppingEdits(): Promise<boolean> {
   if (!askingDrop) {
-    const q = pendingLeaveQuestion() ?? dirtySectionsQuestion() ?? Promise.resolve(true);
+    const q = pendingLeaveQuestion() ?? pendingDropQuestion() ?? dirtySectionsQuestion() ?? Promise.resolve(true);
     askingDrop = q.finally(() => {
       askingDrop = null;
     });

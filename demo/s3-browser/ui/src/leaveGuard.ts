@@ -4,11 +4,34 @@ import { useEffect, useRef } from 'react';
 type LeaveGuard = () => Promise<boolean>;
 
 const guards: LeaveGuard[] = [];
+// Guards that only a session end reads: a dialog whose own request is pending still holds typed input.
+const dropGuards: LeaveGuard[] = [];
 
 /** The question of the newest mounted guard, or null when none holds the page. */
 export function pendingLeaveQuestion(): Promise<boolean> | null {
   const guard = guards[guards.length - 1];
   return guard ? guard() : null;
+}
+
+/** The question of the newest dialog that holds input, even while its own request runs; null when none does. */
+export function pendingDropQuestion(): Promise<boolean> | null {
+  const guard = dropGuards[dropGuards.length - 1];
+  return guard ? guard() : null;
+}
+
+/** While `ask` is set, a session end (sign out, expiry) asks it too, also when `useLeaveGuard` is off for a pending request. */
+export function useDropGuard(ask: LeaveGuard | null) {
+  const current = useRef(ask);
+  current.current = ask;
+  const active = ask !== null;
+  useEffect(() => {
+    if (!active) return;
+    const guard: LeaveGuard = () => current.current?.() ?? Promise.resolve(true);
+    dropGuards.push(guard);
+    return () => {
+      dropGuards.splice(dropGuards.indexOf(guard), 1);
+    };
+  }, [active]);
 }
 
 /**
