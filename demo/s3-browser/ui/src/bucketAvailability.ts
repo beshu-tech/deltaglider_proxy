@@ -9,3 +9,13 @@ export function classifyBucketProbe(err: unknown): Exclude<BucketAvailability, '
   if (status === 404 || status === 403) return 'missing';
   return 'unavailable';
 }
+
+/** Pure: the remembered bucket is forgotten when the URL names none and the list lacks it (a missing bucket that an old link opened). */
+export function forgetsRememberedBucket(urlBucket: string, listed: readonly string[], remembered: string): boolean {
+  return !urlBucket && listed.length > 0 && remembered !== '' && !listed.includes(remembered);
+}
+
+/** Pure: the bucket a bare URL opens: the one used last when it is listed and answers, else the first that answers, else the first. */
+export function defaultBucket<B extends { name: string; unavailable?: string | boolean }>(buckets: readonly B[], last: string): B | undefined {
+  return buckets.find((b) => b.name === last && !b.unavailable) ?? buckets.find((b) => !b.unavailable) ?? buckets[0];
+}

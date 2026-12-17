@@ -15,6 +15,7 @@ import DropZone from './components/DropZone';
 import ConnectPage from './components/ConnectPage';
 import type { ConnectOutcome } from './hooks/useConnect';
 import { useBucketAvailability } from './hooks/useBucketAvailability';
+import { forgetsRememberedBucket } from './bucketAvailability';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
@@ -25,7 +26,7 @@ import MissingBucketScreen from './screens/MissingBucketScreen';
 import { useGlobalShortcuts } from './useGlobalShortcuts';
 import { useBrowserKeyboardNav } from './useBrowserKeyboardNav';
 import { useFilePreview } from './browser/useFilePreview';
-import { getBucket, hasCredentials, disconnect, initFromSession, getCredentials } from './s3client';
+import { getBucket, setBucket, hasCredentials, disconnect, initFromSession, getCredentials } from './s3client';
 import { focusPageTitle } from './kit/focus';
 import { clearSessionCredentials } from './sessionApi';
 import { adminLogout, whoami, checkSession, hasLiveSession, resolveIamIdentity } from './adminApi';
@@ -89,7 +90,10 @@ export default function App() {
   const [bucketNames, setBucketNames] = useState<string[] | null>(null);
   const [flaggedBuckets, setFlaggedBuckets] = useState<string[]>([]);
   // Stable: the Sidebar reloads its list whenever this callback changes.
+  const urlBucketRef = useRef('');
   const handleBucketNames = useCallback((names: string[], flagged: string[]) => {
+    // A remembered bucket that the list lacks (a missing one that an old link opened) is forgotten when the URL names none.
+    if (forgetsRememberedBucket(urlBucketRef.current, names, getBucket())) setBucket('');
     setBucketNames(names);
     setFlaggedBuckets(flagged);
   }, []);
@@ -127,21 +131,22 @@ export default function App() {
   // Fall back to the s3client module state during the brief window before the
   // first bucket is chosen / synced.
   const activeBucket = browser.bucket || getBucket();
+  urlBucketRef.current = browser.bucket;
   // The classic interface stays the default; a user who chose the new one (its URL, or its
   // main menu) is sent there from every screen. The address of an old admin page becomes its page.
   useEffect(() => {
     if (arriveOnMigratedScreen(search)) {
       const here = window.location.pathname + window.location.search;
       if (view === 'browser') navigate(toObjectsUrl(buildBrowserUrl(browser)), { replace: true });
-      else if (view === 'upload') navigate(toObjectsUrl(buildBrowserUrl({ bucket: activeBucket })), { replace: true });
+      else if (view === 'upload') navigate(toObjectsUrl(buildBrowserUrl({ bucket: browser.bucket })), { replace: true });
       else if (target?.kind === 'page' && target.canonical) navigate(carryQuery(target.canonical, search), { replace: true });
       else navigate(withNextFlag(here), { replace: true });
     } else if (nextFlag && view === 'upload') {
-      navigate(toObjectsUrl(buildBrowserUrl({ bucket: activeBucket })), { replace: true });
+      navigate(toObjectsUrl(buildBrowserUrl({ bucket: browser.bucket })), { replace: true });
     } else if (nextFlag && target?.kind === 'page' && target.canonical) {
       navigate(carryQuery(target.canonical, search), { replace: true });
     }
-  }, [view, browser, navigate, search, nextFlag, target, activeBucket]);
+  }, [view, browser, navigate, search, nextFlag, target]);
   // Maintenance (re-encryption) status for the active bucket. Polls fast
   // while a job runs; the banner self-dismisses on completion. Reads keep
   // working — only write affordances are disabled below.
@@ -159,10 +164,11 @@ export default function App() {
   // until the user switches buckets. REPLACE (not push) so it doesn't add a
   // spurious history entry. Fixes the v1.3.1 "folders don't open at /_/browse".
   useEffect(() => {
-    if (view === 'browser' && !browser.bucket && activeBucket) {
+    // Only a bucket that the list holds: a remembered one that is gone must not come back into the URL. The new interface picks its own.
+    if (view === 'browser' && !objectsView && !browser.bucket && activeBucket && bucketNames?.includes(activeBucket)) {
       browserNavigate(buildBrowserUrl({ bucket: activeBucket }), { replace: true });
     }
-  }, [view, browser.bucket, activeBucket, browserNavigate]);
+  }, [view, objectsView, browser.bucket, activeBucket, bucketNames, browserNavigate]);
   const writablePrefixes = useMemo(
     () => writablePrefixesForBucket(identity, activeBucket),
     [identity, activeBucket],

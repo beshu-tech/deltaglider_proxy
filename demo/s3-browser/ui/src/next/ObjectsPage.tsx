@@ -14,7 +14,8 @@ import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { docHref } from './docsView';
 import { useDemoData } from '../hooks/useDemoData';
 import { useBucketAvailability } from '../hooks/useBucketAvailability';
-import { getCredentials } from '../s3client';
+import { defaultBucket } from '../bucketAvailability';
+import { getBucket, getCredentials } from '../s3client';
 import { deleteJobMessage, deleteTarget } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
@@ -177,8 +178,9 @@ export default function ObjectsPage({
   const [bucketFilter, setBucketFilter] = useState('');
   useEffect(() => {
     if (bucket || !buckets || buckets.length === 0) return;
-    const first = buckets.find((b) => !b.unavailable) ?? buckets[0];
-    navigate(href({ bucket: first.name }), { replace: true });
+    // The bucket the user used last, when it is listed; else the first one that answers.
+    const first = defaultBucket(buckets, getBucket());
+    if (first) navigate(href({ bucket: first.name }), { replace: true });
   }, [bucket, buckets, href, navigate]);
   const bucketUnlisted = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
   // A bucket that is unlisted, or listed with its backend flagged, asks the server: "missing" and "backend down" differ.
