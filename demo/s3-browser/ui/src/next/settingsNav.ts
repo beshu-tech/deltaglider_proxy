@@ -43,6 +43,16 @@ function leaves(entries: SidebarEntry[]): SidebarEntry[] {
   return entries.flatMap((e) => [e, ...leaves(e.children ?? [])]);
 }
 
+const SMALL_WORDS = new Set(['a', 'an', 'and', 'for', 'in', 'of', 'on', 'the', 'to']);
+
+/** The title of a page: the IA label in title case, as the new interface writes every title. Pure. */
+export function titleCase(label: string): string {
+  return label
+    .split(' ')
+    .map((w, i) => (i > 0 && SMALL_WORDS.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(' ');
+}
+
 /** One category for each IA group, but the switcher's views. Every leaf opens its page of the new interface. Pure. */
 export function settingsGroups(ia: typeof ADMIN_IA = ADMIN_IA): TreeGroup[] {
   return ia
@@ -51,7 +61,7 @@ export function settingsGroups(ia: typeof ADMIN_IA = ADMIN_IA): TreeGroup[] {
       category: g.group,
       rows: leaves(g.entries)
         .filter((e) => !SWITCHER_PATHS.has(e.path))
-        .map((e) => ({ id: e.path, label: e.label, href: withNextFlag(buildViewUrl('admin', e.path)) })),
+        .map((e) => ({ id: e.path, label: titleCase(e.label), href: withNextFlag(buildViewUrl('admin', e.path)) })),
     }))
     .filter((g) => g.rows.length > 0);
 }
