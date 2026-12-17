@@ -78,3 +78,24 @@ test('filterItems (case-insensitive, identity on empty query)', () => {
   assert.deepEqual(filterItems(groups, 'DEV', byGroupFields).map((g) => g.name), ['developers']);
   assert.deepEqual(filterItems(groups, 'x', byGroupFields), []);
 });
+
+test('summaries follow the effective rules: Deny wins (R3-19)', () => {
+  const deny = { effect: 'Deny', actions: ['*'], resources: ['*'] };
+  const allow = rule(['*'], ['*']);
+  // deny-all
+  assert.equal(userPermissionSummary({ permissions: [deny] }), 'Everything denied');
+  assert.equal(groupPermissionSummary({ permissions: [deny] }), 'Everything denied');
+  // allow-all
+  assert.equal(userPermissionSummary({ permissions: [allow] }), 'Full admin');
+  assert.equal(groupPermissionSummary({ permissions: [allow] }), 'Full access');
+  // mixed: a Deny beats the Allow; a partial Deny means not full
+  assert.equal(userPermissionSummary({ permissions: [allow, deny] }), 'Everything denied');
+  assert.equal(userPermissionSummary({ permissions: [allow, { effect: 'Deny', actions: ['delete'], resources: ['b/*'] }] }), '2 rules');
+  assert.equal(groupPermissionSummary({ permissions: [allow, deny] }), 'Everything denied');
+  // a conditional Allow-all is not full; a conditional Deny-all is not denied
+  assert.equal(userPermissionSummary({ permissions: [{ ...allow, conditions: { IpAddress: { 'aws:SourceIp': '1.2.3.4' } } }] }), '1 rule');
+  assert.equal(userPermissionSummary({ permissions: [{ ...deny, conditions: { IpAddress: { 'aws:SourceIp': '1.2.3.4' } } }] }), '1 rule');
+  // a Deny inherited from a group beats the user's own Allow-all
+  assert.equal(userPermissionSummary({ permissions: [allow], group_ids: [1] }, [deny]), 'Everything denied');
+  assert.equal(userPermissionSummary({ permissions: [allow], group_ids: [1] }, [rule(['read'], ['a'])]), 'Full admin');
+});

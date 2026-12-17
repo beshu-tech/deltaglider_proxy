@@ -7,13 +7,12 @@
  * IMPORTANT: these are behaviour-preserving copies of the `permissionSummary`
  * functions and the `.filter(...)` predicates that previously lived inline in
  * UsersPanel.tsx and GroupsPanel.tsx. Do not change the truth tables without a
- * matching update to src/__tests__/masterDetailFilter.test.ts.
+ * matching update to src/__tests__/masterDetailFilter.test.ts. The full-admin / denied rule lives in accessState.ts.
  */
 
-interface PermissionRule {
-  actions: string[];
-  resources: string[];
-}
+import { accessState, type AccessRule } from './accessState';
+
+type PermissionRule = AccessRule;
 
 /** Minimal shape of an IAM user needed for the list-label summary. */
 interface UserSummaryInput {
@@ -27,8 +26,8 @@ interface GroupSummaryInput {
   permissions: PermissionRule[];
 }
 
-const hasFullAdmin = (perms: PermissionRule[]): boolean =>
-  perms.some(p => p.actions.includes('*') && p.resources.includes('*'));
+/** Shown when an unconditional Deny of everything is in the effective rules. */
+export const DENIED_LABEL = 'Everything denied';
 
 /**
  * Label shown under a user row in the master list.
@@ -38,8 +37,9 @@ const hasFullAdmin = (perms: PermissionRule[]): boolean =>
  * (Wave 11 UX-5). A user with group memberships but no direct rules surfaces
  * the inheritance instead of "No access".
  */
-export function userPermissionSummary(user: UserSummaryInput): string | null {
+export function userPermissionSummary(user: UserSummaryInput, inherited: PermissionRule[] = []): string | null {
   const groupCount = user.group_ids?.length ?? 0;
+  if (accessState([...user.permissions, ...inherited]) === 'denied') return DENIED_LABEL;
   if (user.permissions.length === 0) {
     if (user.auth_source === 'external') return null;
     if (groupCount > 0) {
@@ -47,7 +47,7 @@ export function userPermissionSummary(user: UserSummaryInput): string | null {
     }
     return 'No access';
   }
-  if (hasFullAdmin(user.permissions)) return 'Full admin';
+  if (accessState(user.permissions) === 'full') return 'Full admin';
   const rulePart = `${user.permissions.length} rule${user.permissions.length !== 1 ? 's' : ''}`;
   if (groupCount > 0) {
     return `${rulePart} · ${groupCount} group${groupCount !== 1 ? 's' : ''}`;
@@ -58,7 +58,8 @@ export function userPermissionSummary(user: UserSummaryInput): string | null {
 /** Label shown under a group row in the master list. */
 export function groupPermissionSummary(group: GroupSummaryInput): string {
   if (group.permissions.length === 0) return 'No permissions';
-  if (hasFullAdmin(group.permissions)) return 'Full access';
+  if (accessState(group.permissions) === 'denied') return DENIED_LABEL;
+  if (accessState(group.permissions) === 'full') return 'Full access';
   return `${group.permissions.length} rule${group.permissions.length !== 1 ? 's' : ''}`;
 }
 

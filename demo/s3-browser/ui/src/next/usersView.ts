@@ -5,7 +5,8 @@ import { getConditionArray, getConditionValue, otherConditions } from '../compon
 import { permissionsToRows, rowsToPermissions } from '../components/permissionRows';
 import { invalidPatternWarnings } from '../components/permissionWarnings';
 import type { TableSort } from '../kit/logic';
-import { filterItems } from '../masterDetailFilter';
+import { filterItems, DENIED_LABEL } from '../masterDetailFilter';
+import { accessState } from '../accessState';
 import { iamNameError } from '../userName';
 import { FULL_ACCESS_PRESET } from '../userPresets';
 
@@ -28,9 +29,9 @@ function joinAnd(words: string[]): string {
 
 const isDeny = (p: Pick<IamPermission, 'effect'>) => (p.effect ?? 'Allow').toLowerCase() === 'deny';
 
-/** An Allow of every action on every resource: the user is an administrator. */
+/** An Allow of every action on every resource, and no Deny: the user is an administrator. */
 export function grantsFullAdmin(perms: IamPermission[]): boolean {
-  return perms.some((p) => !isDeny(p) && p.actions.includes('*') && p.resources.includes('*'));
+  return accessState(perms) === 'full';
 }
 
 /** The Access column: the user's own rules in a few words (group rules are in the Groups column). */
@@ -39,6 +40,7 @@ export function accessSummary(user: Pick<IamUser, 'permissions' | 'group_ids' | 
     if ((user.group_ids?.length ?? 0) > 0) return 'Group rules only';
     return user.auth_source === 'external' ? 'Set at sign-in' : 'No access';
   }
+  if (accessState(user.permissions) === 'denied') return DENIED_LABEL;
   if (grantsFullAdmin(user.permissions)) return FULL_ACCESS_PRESET;
   return plural(user.permissions.length, 'rule');
 }

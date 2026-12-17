@@ -7,9 +7,10 @@ import type { IamUser } from '../adminApi';
 import { useColors } from '../ThemeContext';
 import CloneNameModal from './CloneNameModal';
 import { useUsers, useCloneUser } from '../queries/users';
+import { useGroups } from '../queries/groups';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { qk } from '../queries/keys';
-import { userPermissionSummary, filterItems } from '../masterDetailFilter';
+import { userPermissionSummary, filterItems, DENIED_LABEL } from '../masterDetailFilter';
 import MasterDetailPanel from './MasterDetailPanel';
 import UserForm from './UserForm';
 import { useFormReload } from '../hooks/useFormReload';
@@ -68,6 +69,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
   // mutations on this resource invalidate this key (see queries/users.ts)
   // so we never have to manually call a refresh callback.
   const usersQuery = useUsers();
+  const groupsQuery = useGroups();
   const users = usersQuery.data ?? [];
   const loading = usersQuery.isLoading;
   const rawError = usersQuery.error;
@@ -263,7 +265,8 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
       ) : undefined}
       renderRowBody={user => {
         const isExternal = user.auth_source === 'external';
-        const summary = userPermissionSummary(user);
+        const inherited = (groupsQuery.data ?? []).filter(g => (user.group_ids ?? []).includes(g.id) || g.member_ids.includes(user.id)).flatMap(g => g.permissions);
+        const summary = userPermissionSummary(user, inherited);
         return (
           <>
             {/* Row 1: status dot + name + badges + actions */}
@@ -297,7 +300,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
             {summary && (
               <div style={{ marginLeft: 16, marginTop: 4 }}>
                 <Text style={{
-                  fontSize: 11, color: summary === 'Full admin' ? colors.ACCENT_GREEN : summary === 'No access' ? colors.ACCENT_RED : colors.TEXT_MUTED,
+                  fontSize: 11, color: summary === 'Full admin' ? colors.ACCENT_GREEN : summary === 'No access' || summary === DENIED_LABEL ? colors.ACCENT_RED : colors.TEXT_MUTED,
                   fontFamily: 'var(--font-ui)', fontWeight: summary === 'Full admin' ? 600 : 400,
                 }}>
                   {summary}

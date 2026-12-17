@@ -1,7 +1,8 @@
 // Pure logic of Settings › Groups on the new interface: no React, no I/O.
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
 import type { TableSort } from '../kit/logic';
-import { filterItems } from '../masterDetailFilter';
+import { filterItems, DENIED_LABEL } from '../masterDetailFilter';
+import { accessState } from '../accessState';
 import { iamNameError } from '../userName';
 import { FULL_ACCESS_PRESET } from '../userPresets';
 import { fieldSentence, grantsFullAdmin } from './usersView';
@@ -37,6 +38,7 @@ export function visibleGroups(groups: IamGroup[], q: string, sort: TableSort<Gro
 /** The rules of a group in a few words. */
 export function rulesSummary(perms: IamPermission[]): string {
   if (perms.length === 0) return 'No rules';
+  if (accessState(perms) === 'denied') return DENIED_LABEL;
   return grantsFullAdmin(perms) ? FULL_ACCESS_PRESET : plural(perms.length, 'rule');
 }
 

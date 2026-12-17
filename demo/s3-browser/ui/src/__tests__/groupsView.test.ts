@@ -41,6 +41,7 @@ describe('the Groups list', () => {
     expect(rulesSummary([])).toBe('No rules');
     expect(rulesSummary(ENG.permissions)).toBe('1 rule');
     expect(rulesSummary(ADMINS.permissions)).toBe(FULL_ACCESS_PRESET);
+    expect(rulesSummary([{ id: 9, effect: 'Deny', actions: ['*'], resources: ['*'] }])).toBe('Everything denied');
   });
 });
 
