@@ -252,8 +252,13 @@ fn rebuild_iam_index_inner(
                     resources: vec!["*".into()],
                     conditions: None,
                 }];
+                // A user may hold the name already (a restored backup).
+                let name = crate::config_db::first_free_user_name(
+                    crate::config_db::restore::LEGACY_ADMIN,
+                    |n| users.iter().any(|u| u.name == n),
+                );
                 match db.create_user(
-                    "legacy-admin",
+                    &name,
                     &legacy.access_key_id,
                     &legacy.secret_access_key,
                     true,
@@ -261,7 +266,7 @@ fn rebuild_iam_index_inner(
                 ) {
                     Ok(migrated) => {
                         tracing::info!(
-                            "Migrated legacy credentials to IAM user 'legacy-admin' ({})",
+                            "Migrated legacy credentials to IAM user '{name}' ({})",
                             migrated.access_key_id
                         );
                         users.push(migrated);

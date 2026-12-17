@@ -1079,3 +1079,43 @@ async fn a_restore_that_leaves_no_user_that_can_sign_is_refused() {
         );
     }
 }
+
+/// On an instance with only the bootstrap pair, a restore whose users are
+/// all disabled (one holds the name the pair takes as a user) keeps the
+/// pair working: the restore stores it as an admin user under a free name.
+#[tokio::test]
+async fn the_bootstrap_pair_still_signs_after_a_restore_of_disabled_users() {
+    let server = TestServer::builder()
+        .auth("BOOTLK02", "BOOTLK02SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let perms = json!([{ "id": 0, "effect": "Allow", "actions": ["*"], "resources": ["*"] }]);
+    let backup = json!({
+        "version": 2,
+        "users": [
+            { "id": 1, "name": "legacy-admin", "access_key_id": "AKOLDADMIN01",
+              "secret_access_key": "old-admin-secret-0001", "enabled": false,
+              "permissions": perms, "group_ids": [] }
+        ],
+        "groups": []
+    });
+    let r = admin
+        .post(format!("{ep}/_/api/admin/backup?mode=iam-only"))
+        .header("content-type", "application/json")
+        .body(backup.to_string())
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let body = r.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let s3 = server
+        .s3_client_with_creds("BOOTLK02", "BOOTLK02SECRET")
+        .await;
+    assert!(
+        s3.list_buckets().send().await.is_ok(),
+        "the bootstrap pair must still sign"
+    );
+}

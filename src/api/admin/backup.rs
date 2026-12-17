@@ -461,8 +461,25 @@ async fn build_iam_backup(state: &Arc<AdminState>) -> Result<IamBackup, AdminErr
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
-    let db = db.lock().await;
+    iam_backup_of(&*db.lock().await)
+}
 
+/// A user deleted by the reconcile that follows a restore: one that the
+/// restore created counts as no creation, any other as a deletion.
+fn count_reconcile_deletes(result: &mut ImportResult, deleted: &[String]) {
+    for name in deleted {
+        match result.created_user_names.iter().position(|n| n == name) {
+            Some(i) => {
+                result.created_user_names.swap_remove(i);
+                result.users_created -= 1;
+            }
+            None => result.users_deleted += 1,
+        }
+    }
+}
+
+/// The IAM rows of `db` as a backup.
+fn iam_backup_of(db: &crate::config_db::ConfigDb) -> Result<IamBackup, AdminError> {
     let users = db.load_users().inspect_err(|e| {
         tracing::error!("Failed to load users for backup: {}", e);
     })?;
@@ -471,9 +488,10 @@ async fn build_iam_backup(state: &Arc<AdminState>) -> Result<IamBackup, AdminErr
         tracing::error!("Failed to load groups for backup: {}", e);
     })?;
 
-    let auth_providers = db.load_auth_providers().unwrap_or_default();
-    let mapping_rules = db.load_group_mapping_rules().unwrap_or_default();
-    let external_identities = db.list_external_identities().unwrap_or_default();
+    // A missing part would make the backup (or a put-back) delete those rows.
+    let auth_providers = db.load_auth_providers()?;
+    let mapping_rules = db.load_group_mapping_rules()?;
+    let external_identities = db.list_external_identities()?;
 
     Ok(IamBackup {
         version: 2,
@@ -507,21 +525,33 @@ async fn build_iam_backup(state: &Arc<AdminState>) -> Result<IamBackup, AdminErr
 }
 
 /// Blank the IAM-database copy of every secret that the config file gives to
-/// the environment (the frozen set); `iam.json` would hold the resolved value.
-/// Only a declarative config owns the IAM rows: in GUI mode an `iam_users`
-/// entry of the file is a leftover, and the DB's secret is the GUI's own.
+/// the environment (the frozen set) while it still holds the environment's
+/// value; `iam.json` would hold that value. A secret changed in the GUI after
+/// the load differs, and the backup keeps it.
 fn without_frozen_secrets(cfg: &Config, iam: &mut IamBackup) {
-    if !matches!(cfg.iam_mode, crate::config_sections::IamMode::Declarative) {
-        return;
-    }
     let frozen = &cfg.env_refs.frozen;
     for p in &mut iam.auth_providers {
-        if frozen.holds_item("auth_providers", &p.name, "client_secret") {
+        let from_env = cfg
+            .auth_providers
+            .iter()
+            .find(|c| c.name == p.name)
+            .and_then(|c| c.client_secret.as_ref());
+        if frozen.holds_item("auth_providers", &p.name, "client_secret")
+            && from_env.is_some()
+            && p.client_secret.as_ref() == from_env
+        {
             p.client_secret = None;
         }
     }
     for u in &mut iam.users {
-        if frozen.holds_item("iam_users", &u.name, "secret_access_key") {
+        let from_env = cfg
+            .iam_users
+            .iter()
+            .find(|c| c.name == u.name)
+            .map(|c| c.secret_access_key.as_str());
+        if frozen.holds_item("iam_users", &u.name, "secret_access_key")
+            && from_env == Some(u.secret_access_key.as_str())
+        {
             u.secret_access_key.clear();
         }
     }
@@ -2007,12 +2037,7 @@ async fn import_backup_iam(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    // A backup user with the bootstrap key would collide with the bootstrap login.
     let current = state.iam_state.load_full();
-    let bootstrap_key = match current.as_ref() {
-        crate::iam::IamState::Legacy(auth) => Some(auth.access_key_id.clone()),
-        _ => None,
-    };
     let when_empty = current.when_empty();
     // A declarative config owns the users: its reconcile below sets them.
     let declarative = {
@@ -2027,44 +2052,72 @@ async fn import_backup_iam(
             )
         })
     };
+    // A backup user with the bootstrap key would collide with the bootstrap
+    // login. A GUI config stores the pair as a user in the restore itself.
+    let bootstrap = match current.as_ref() {
+        crate::iam::IamState::Legacy(auth) => Some(crate::config_db::restore::BootstrapPair {
+            access_key_id: &auth.access_key_id,
+            secret_access_key: &auth.secret_access_key,
+            becomes_user: declarative.is_none(),
+        }),
+        _ => None,
+    };
     // A14: a restore may not take S3 from a credential to none. Not checked
-    // for a rollback (it puts back what was live), for a declarative config
-    // (its apply checked the YAML), and in Legacy state (the rebuild below
-    // makes the bootstrap pair a user).
+    // for a rollback (it puts back what was live) or a declarative config
+    // (the reconcile below sets the users from the YAML that its apply checked).
     let keep_credential = (!restoring
         && declarative.is_none()
-        && !matches!(current.as_ref(), crate::iam::IamState::Legacy(_))
         && crate::iam::AuthSurface::of_users(&db.load_users()?, &when_empty).has_credential())
     .then_some(&when_empty);
+    // A declarative reconcile that fails puts this back.
+    let before = match declarative {
+        Some(_) => Some(iam_backup_of(&db)?),
+        None => None,
+    };
     let mut result = db
-        .restore_iam(&backup, mode, bootstrap_key.as_deref(), keep_credential)
+        .restore_iam(&backup, mode, bootstrap.as_ref(), keep_credential)
         .inspect_err(|e| {
             tracing::warn!("IAM restore rolled back: {e}");
         })?;
 
     // The backup holds no secret for a user whose key comes from the
     // environment: the running YAML puts those back, under the same lock.
-    let rebuild_result = match &declarative {
-        Some(yaml) => {
-            let reconciled = crate::iam::reconcile_declarative_iam(&db, yaml);
-            let users = db.load_users()?;
-            result.users_need_secret.retain(|name| {
-                users.iter().any(|u| {
-                    &u.name == name && !crate::iam::secret::is_usable(&u.secret_access_key)
-                })
-            });
-            result.declarative_iam = true;
-            // The restore is committed either way: rebuild, sync and audit run.
-            let rebuilt =
-                super::users::rebuild_iam_index_declarative(&db, &state.iam_state, when_empty);
-            match reconciled {
-                Ok(_) => rebuilt,
-                Err(e) => Err(AdminError::internal(format!(
-                    "the IAM restore is committed, but the declarative reconcile failed: {e}"
-                ))),
+    let mut undone: Option<String> = None;
+    let rebuild_result = match (&declarative, before) {
+        (Some(yaml), Some(before)) => {
+            match crate::iam::reconcile_declarative_iam(&db, yaml) {
+                Ok(stats) => {
+                    count_reconcile_deletes(&mut result, &stats.users_deleted);
+                    let users = db.load_users()?;
+                    result.users_need_secret.retain(|name| {
+                        users.iter().any(|u| {
+                            &u.name == name && !crate::iam::secret::is_usable(&u.secret_access_key)
+                        })
+                    });
+                    result.declarative_iam = true;
+                }
+                Err(e) => {
+                    tracing::warn!("IAM restore: the declarative reconcile failed: {e}");
+                    undone = Some(
+                        match db.restore_iam(&before, IamRestoreMode::Replace, None, None) {
+                            Ok(put_back) => {
+                                result.stale_user_ids.extend(put_back.stale_user_ids);
+                                format!(
+                                    "the IAM restore is undone: the users of the config do not \
+                                     apply on top of it: {e}"
+                                )
+                            }
+                            Err(pb) => format!(
+                                "the users of the config do not apply on top of the IAM \
+                                 restore ({e}), and putting the IAM database back failed: {pb}"
+                            ),
+                        },
+                    );
+                }
             }
+            super::users::rebuild_iam_index_declarative(&db, &state.iam_state, when_empty)
         }
-        None => rebuild_iam_index(&db, &state.iam_state),
+        _ => rebuild_iam_index(&db, &state.iam_state),
     };
     // Reload OAuth providers into memory (otherwise imported providers
     // won't work until restart). A replace can also leave none.
@@ -2080,21 +2133,26 @@ async fn import_backup_iam(
     if let Some(ref ext_auth) = state.external_auth {
         ext_auth.spawn_discovery();
     }
-    let target = format!(
-        "{mode:?}: {}u+{}g+{}ext_id created, {}u+{}g deleted, {ended} sessions ended",
-        result.users_created,
-        result.groups_created,
-        result.external_identities_created,
-        result.users_deleted,
-        result.groups_deleted,
-    );
+    let target = match &undone {
+        Some(_) => format!("{mode:?}: undone, {ended} sessions ended"),
+        None => format!(
+            "{mode:?}: {}u+{}g+{}ext_id created, {}u+{}g deleted, {ended} sessions ended",
+            result.users_created,
+            result.groups_created,
+            result.external_identities_created,
+            result.users_deleted,
+            result.groups_deleted,
+        ),
+    };
     after_iam_write(
         rebuild_result,
         || trigger_config_sync(&state),
         || audit_log("import_backup", "admin", &target, &headers),
     )?;
-
-    Ok(Json(result))
+    match undone {
+        Some(why) => Err(AdminError::conflict(why)),
+        None => Ok(Json(result)),
+    }
 }
 
 #[cfg(test)]
@@ -2393,33 +2451,54 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
         );
     }
 
-    /// The DB copy of a user's secret is blanked only when a declarative
-    /// config owns it. In GUI mode an `iam_users` entry of the file with a
-    /// `${env:…}` secret is a leftover: the DB secret (a GUI rotation) stays.
+    /// A user that the reconcile deletes after the restore created it is no
+    /// creation; a deleted user that the restore did not create is a deletion.
     #[test]
-    fn only_a_declarative_config_blanks_the_db_secret_of_a_user() {
-        const DB_SK: &str = "rotated-in-the-gui-0001";
-        let env = |n: &str| (n == "BOT_SK").then(|| "from-env-0002".to_string());
-        for (mode, blanked) in [("gui", false), ("declarative", true)] {
+    fn reconcile_deletes_correct_the_restore_counts() {
+        let mut r = ImportResult {
+            users_created: 2,
+            created_user_names: vec!["ci-uploader".into(), "stale-bot".into()],
+            ..ImportResult::default()
+        };
+        count_reconcile_deletes(&mut r, &["stale-bot".into(), "dana".into()]);
+        assert_eq!((r.users_created, r.users_deleted), (1, 1));
+        assert_eq!(r.created_user_names, ["ci-uploader"]);
+    }
+
+    /// A DB secret that still equals the value of its `${env:…}` reference
+    /// stays out of the backup, in any IAM mode; one changed in the GUI
+    /// after the load stays in it. The same holds for an OIDC client secret.
+    #[test]
+    fn a_db_secret_equal_to_its_env_value_stays_out_of_the_backup() {
+        const FROM_ENV: &str = "from-env-0002";
+        const ROTATED: &str = "rotated-in-the-gui-0001";
+        let env = |n: &str| matches!(n, "BOT_SK" | "OIDC_CS").then(|| FROM_ENV.to_string());
+        for mode in ["gui", "declarative"] {
             let yaml = format!(
-                "access:\n  iam_mode: {mode}\n  iam_users:\n    - name: backup-bot\n      access_key_id: AKBOT\n      secret_access_key: ${{env:BOT_SK}}\n"
+                "access:\n  iam_mode: {mode}\n  iam_users:\n    - name: backup-bot\n      access_key_id: AKBOT\n      secret_access_key: ${{env:BOT_SK}}\n  auth_providers:\n    - name: corp-oidc\n      provider_type: oidc\n      client_id: dgp\n      client_secret: ${{env:OIDC_CS}}\n      issuer_url: https://id.example.com\n"
             );
             let cfg = crate::config::Config::from_template_with(&yaml, &env).unwrap();
-            assert!(
-                cfg.env_refs
-                    .frozen
-                    .holds_item("iam_users", "backup-bot", "secret_access_key"),
-                "{mode}: the file gives the secret to the environment"
-            );
-            let mut iam: IamBackup = serde_json::from_value(serde_json::json!({
-                "version": 2,
-                "users": [{"id":1,"name":"backup-bot","access_key_id":"AKBOT","secret_access_key":DB_SK,"enabled":true,"permissions":[],"group_ids":[]}],
-                "groups": []
-            }))
-            .unwrap();
-            without_frozen_secrets(&cfg, &mut iam);
-            let expected = if blanked { "" } else { DB_SK };
-            assert_eq!(iam.users[0].secret_access_key, expected, "{mode}");
+            for (db_value, blanked) in [(FROM_ENV, true), (ROTATED, false)] {
+                let mut iam: IamBackup = serde_json::from_value(serde_json::json!({
+                    "version": 2,
+                    "users": [{"id":1,"name":"backup-bot","access_key_id":"AKBOT","secret_access_key":db_value,"enabled":true,"permissions":[],"group_ids":[]}],
+                    "groups": [],
+                    "auth_providers": [{"id":1,"name":"corp-oidc","provider_type":"oidc","enabled":true,"priority":0,"client_secret":db_value,"created_at":"","updated_at":""}]
+                }))
+                .unwrap();
+                without_frozen_secrets(&cfg, &mut iam);
+                let (user, provider) = if blanked {
+                    ("", None)
+                } else {
+                    (db_value, Some(db_value))
+                };
+                assert_eq!(iam.users[0].secret_access_key, user, "{mode} {db_value}");
+                assert_eq!(
+                    iam.auth_providers[0].client_secret.as_deref(),
+                    provider,
+                    "{mode} {db_value}"
+                );
+            }
         }
     }
 

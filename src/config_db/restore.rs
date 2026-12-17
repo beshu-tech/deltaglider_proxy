@@ -99,6 +99,9 @@ pub struct ImportResult {
     /// Users (and groups) removed because the backup does not hold them
     /// (replace mode only).
     pub users_deleted: u32,
+    /// The names of `users_created`, for a caller that changes the users after.
+    #[serde(skip)]
+    pub created_user_names: Vec<String>,
     pub groups_created: u32,
     pub groups_skipped: u32,
     pub groups_deleted: u32,
@@ -175,10 +178,22 @@ fn keep_id(keep_ids: bool, id: Option<i64>, taken: &HashSet<i64>) -> Option<i64>
     id.filter(|id| keep_ids && !taken.contains(id))
 }
 
+/// The bootstrap SigV4 pair of an instance that has no IAM user yet.
+pub struct BootstrapPair<'a> {
+    pub access_key_id: &'a str,
+    pub secret_access_key: &'a str,
+    /// Any user puts S3 in IAM mode: the restore then stores the pair as an
+    /// admin user, so that it keeps signing.
+    pub becomes_user: bool,
+}
+
+/// The name of the user that the bootstrap pair becomes in IAM mode.
+pub const LEGACY_ADMIN: &str = "legacy-admin";
+
 impl ConfigDb {
     /// Restore `backup` in one transaction (see the module doc).
-    /// `bootstrap_key`: the bootstrap access key; a backup user with it is
-    /// skipped, because the key would collide with the bootstrap login.
+    /// `bootstrap`: a backup user with its access key is skipped, because
+    /// the key would collide with the bootstrap login.
     /// `keep_credential`: `Some(outcome)` refuses (`Refused`, nothing
     /// committed) a restore that leaves no user that can sign, with
     /// `outcome` as the fallback while no user exists (review A14).
@@ -186,11 +201,20 @@ impl ConfigDb {
         &self,
         backup: &IamBackup,
         mode: IamRestoreMode,
-        bootstrap_key: Option<&str>,
+        bootstrap: Option<&BootstrapPair<'_>>,
         keep_credential: Option<&crate::iam::EmptyIamOutcome>,
     ) -> Result<ImportResult, ConfigDbError> {
         let tx = self.conn.unchecked_transaction()?;
-        let result = restore_on(&tx, backup, mode, bootstrap_key)?;
+        let result = restore_on(&tx, backup, mode, bootstrap.map(|b| b.access_key_id))?;
+        if let Some(pair) = bootstrap.filter(|b| b.becomes_user) {
+            let users = self.load_users()?;
+            if !users.is_empty() && !users.iter().any(|u| u.access_key_id == pair.access_key_id) {
+                let name =
+                    first_free_user_name(LEGACY_ADMIN, |n| users.iter().any(|u| u.name == n));
+                insert_admin_user(&tx, &name, pair.access_key_id, pair.secret_access_key)?;
+                tracing::info!("IAM restore: the bootstrap pair is now the IAM user '{name}'");
+            }
+        }
         if let Some(when_empty) = keep_credential {
             // The same connection: the load sees the restore.
             let users = self.load_users()?;
@@ -204,6 +228,28 @@ impl ConfigDb {
         tx.commit()?;
         Ok(result)
     }
+}
+
+/// Insert an enabled user with `*` on `*`.
+pub(super) fn insert_admin_user(
+    conn: &Connection,
+    name: &str,
+    access_key_id: &str,
+    secret_access_key: &str,
+) -> Result<(), ConfigDbError> {
+    let secret = crate::iam::UsableSecret::new(secret_access_key)?;
+    conn.execute(
+        "INSERT INTO users (name, access_key_id, secret_access_key, enabled) VALUES (?1, ?2, ?3, 1)",
+        params![name, access_key_id, secret.as_str()],
+    )?;
+    let admin = Permission {
+        id: 0,
+        effect: "Allow".into(),
+        actions: vec!["*".into()],
+        resources: vec!["*".into()],
+        conditions: None,
+    };
+    ConfigDb::insert_permissions(conn, conn.last_insert_rowid(), &[admin])
 }
 
 fn restore_on(
@@ -366,6 +412,7 @@ fn restore_on(
             }
         }
         result.users_created += 1;
+        result.created_user_names.push(name.clone());
         if name != bu.name {
             tracing::warn!(
                 "Importing user '{}' as '{}': another user already has that name",
@@ -758,6 +805,54 @@ mod tests {
             )
             .unwrap_err();
         assert!(matches!(err, ConfigDbError::Refused(_)), "{err}");
+    }
+
+    /// A restore that leaves users stores the bootstrap pair as an admin user
+    /// in the same transaction, under a free name; a restore that cannot is
+    /// refused whole.
+    #[test]
+    fn a_restore_makes_the_bootstrap_pair_a_user_under_a_free_name() {
+        let mut old_admin = backup_user(1, LEGACY_ADMIN, "AKOLDADMIN", vec![]);
+        old_admin.enabled = false;
+        let backup = IamBackup {
+            version: 2,
+            users: vec![old_admin],
+            groups: vec![],
+            auth_providers: vec![],
+            mapping_rules: vec![],
+            external_identities: vec![],
+        };
+        let pair = |secret| BootstrapPair {
+            access_key_id: "AKBOOT",
+            secret_access_key: secret,
+            becomes_user: true,
+        };
+        let keep = Some(&crate::iam::EmptyIamOutcome::DenyAll);
+        let (_d, db) = open();
+        let err = db
+            .restore_iam(
+                &backup,
+                IamRestoreMode::Replace,
+                Some(&pair("\u{200B}")),
+                keep,
+            )
+            .unwrap_err();
+        assert!(matches!(err, ConfigDbError::InvalidSecret(_)), "{err}");
+        assert!(names(&db).is_empty(), "nothing committed");
+
+        db.restore_iam(
+            &backup,
+            IamRestoreMode::Replace,
+            Some(&pair("boot-secret")),
+            keep,
+        )
+        .unwrap();
+        let users = db.load_users().unwrap();
+        let boot = users.iter().find(|u| u.access_key_id == "AKBOOT").unwrap();
+        assert_eq!(boot.name, "legacy-admin-2");
+        assert!(boot.enabled);
+        assert_eq!(boot.secret_access_key, "boot-secret");
+        assert!(crate::iam::permissions::is_admin(&boot.permissions, None));
     }
 
     /// Review A13: a backup user whose condition the save would refuse is
