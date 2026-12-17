@@ -171,6 +171,23 @@ test('R2-01: an unlisted bucket whose backend answers 503 is not called missing,
   await vi.waitFor(() => expect(probes()).toBeGreaterThan(before));
 });
 
+test('R2-01: a listed bucket that the server flags unavailable shows the backend screen, not an error list', async () => {
+  mockBucketList(http, ['other'], ['releases']);
+  mockBucketProbe(http, 'releases', 503, 'SlowDown');
+  show(DELETER, false, { objects: [] });
+  await screen.findByText('Backend Does Not Answer');
+  expect(screen.queryByText(/No Bucket Named/)).toBeNull();
+});
+
+test('R2-01: a flagged bucket whose backend answers again opens as usual', async () => {
+  mockBucketList(http, ['other'], ['releases']);
+  mockBucketProbe(http, 'releases', 200, '');
+  show(DELETER, false, { objects: [] });
+  await vi.waitFor(() => expect(http.callsTo('HEAD', '/releases/').length).toBeGreaterThan(0));
+  await vi.waitFor(() => expect(screen.queryByText('Backend Does Not Answer')).toBeNull());
+  expect(screen.queryByText(/No Bucket Named/)).toBeNull();
+});
+
 test('a bucket that does not exist offers no folder action, also not by the / key', async () => {
   mockBucketList(http, ['other']);
   mockBucketProbe(http, 'releases', 404, 'NoSuchBucket');

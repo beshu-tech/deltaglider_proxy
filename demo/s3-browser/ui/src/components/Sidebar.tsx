@@ -85,7 +85,7 @@ interface Props {
   /** The listed bucket names, after every listing. When set, a linked
    *  bucket that is not in the list stays at its URL: the caller shows it
    *  as missing instead of the sidebar switching to another bucket. */
-  onBucketNamesChanged?: (names: string[]) => void;
+  onBucketNamesChanged?: (names: string[], unavailable: string[]) => void;
   createBucketFocusSignal?: number;
   canCreateBucket: boolean;
   canDeleteBucket: (bucket: string) => boolean;
@@ -166,7 +166,7 @@ export default function Sidebar({
         setLoadError(null);
         setBuckets(list);
         onBucketsChanged?.(list.length);
-        onBucketNamesChanged?.(list.map((b) => b.name));
+        onBucketNamesChanged?.(list.map((b) => b.name), list.filter((b) => b.unavailable).map((b) => b.name));
         const requested = getBucket();
         // A linked bucket that is not listed stays at its URL when the
         // caller shows it as missing; switching to another bucket in
@@ -218,7 +218,7 @@ export default function Sidebar({
       const updated = await listBuckets({ includeOrigins: includeBucketOrigins });
       setBuckets(updated);
       onBucketsChanged?.(updated.length);
-      onBucketNamesChanged?.(updated.map((b) => b.name));
+      onBucketNamesChanged?.(updated.map((b) => b.name), updated.filter((b) => b.unavailable).map((b) => b.name));
     } catch {
       /* refresh failure is non-fatal — the bucket was created */
     }
@@ -243,7 +243,7 @@ export default function Sidebar({
     const updated = await listBuckets({ includeOrigins: includeBucketOrigins });
     setBuckets(updated);
     onBucketsChanged?.(updated.length);
-    onBucketNamesChanged?.(updated.map((b) => b.name));
+    onBucketNamesChanged?.(updated.map((b) => b.name), updated.filter((b) => b.unavailable).map((b) => b.name));
     if (getBucket() === name && updated.length > 0) {
       setBucket(updated[0].name);
       onBucketChange(updated[0].name);

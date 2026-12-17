@@ -84,6 +84,12 @@ export default function App() {
   // The sidebar's bucket names (null until listed): a linked bucket that is
   // not among them shows "No bucket named …" at its own URL.
   const [bucketNames, setBucketNames] = useState<string[] | null>(null);
+  const [flaggedBuckets, setFlaggedBuckets] = useState<string[]>([]);
+  // Stable: the Sidebar reloads its list whenever this callback changes.
+  const handleBucketNames = useCallback((names: string[], flagged: string[]) => {
+    setBucketNames(names);
+    setFlaggedBuckets(flagged);
+  }, []);
   const [createBucketFocusSignal, setCreateBucketFocusSignal] = useState(0);
   // Files dropped onto the browser (from Finder) are staged here and the Upload
   // view is opened so the user can confirm/adjust the destination prefix before
@@ -160,9 +166,10 @@ export default function App() {
   );
   const bucketUnlisted =
     view === 'browser' && !!browser.bucket && bucketNames !== null && bucketNames.length > 0 && !bucketNames.includes(browser.bucket);
-  // An unlisted bucket is "missing" only when the server says so; a backend that does not answer is not "gone".
-  const availability = useBucketAvailability(browser.bucket, bucketUnlisted);
-  const bucketMissing = bucketUnlisted && availability.state !== 'reachable';
+  // A bucket that is unlisted, or listed with its backend flagged, asks the server: "missing" and "backend down" differ.
+  const bucketDoubtful = bucketUnlisted || (view === 'browser' && flaggedBuckets.includes(browser.bucket));
+  const availability = useBucketAvailability(browser.bucket, bucketDoubtful);
+  const bucketMissing = bucketDoubtful && availability.state !== 'reachable';
   const s3 = useS3Browser({
     writablePrefixes,
     adminSession: hasAdminSession,
@@ -676,7 +683,7 @@ export default function App() {
             onUploadClick={openUpload}
             onBucketChange={handleBucketChange}
             onBucketsChanged={setBucketCount}
-            onBucketNamesChanged={setBucketNames}
+            onBucketNamesChanged={handleBucketNames}
             createBucketFocusSignal={createBucketFocusSignal}
             canCreateBucket={canCreateBucket}
             canDeleteBucket={(bucket) => canUse(identity, 'admin', bucket)}

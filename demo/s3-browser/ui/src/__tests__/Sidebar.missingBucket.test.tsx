@@ -33,7 +33,7 @@ test('a missing linked bucket is reported, not swapped for another bucket', asyn
     />,
   );
   await screen.findByText('releases');
-  await waitFor(() => expect(onBucketNamesChanged).toHaveBeenCalledWith(['db-archive', 'releases']));
+  await waitFor(() => expect(onBucketNamesChanged).toHaveBeenCalledWith(['db-archive', 'releases'], []));
   expect(onBucketChange).not.toHaveBeenCalled();
   expect(setBucket).not.toHaveBeenCalled();
 });

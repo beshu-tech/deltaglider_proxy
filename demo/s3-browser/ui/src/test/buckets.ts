@@ -1,8 +1,10 @@
 import { json, type mockFetch } from './fetchMock';
 
-/** Routes for the two requests of `listBuckets()`: the S3 ListBuckets and the admin origins. */
-export function mockBucketList(http: ReturnType<typeof mockFetch>, names: string[] = []): void {
-  http.on('GET', '/_/api/admin/buckets', json({ buckets: names.map((name) => ({ name })) }));
+/** Routes for the two requests of `listBuckets()`: the S3 ListBuckets and the admin origins (`flagged` = a closed backend). */
+export function mockBucketList(http: ReturnType<typeof mockFetch>, names: string[] = [], flagged: string[] = []): void {
+  // A flagged bucket is on a backend that the server closed: only the admin origins list it.
+  const origins = [...names.map((name) => ({ name })), ...flagged.map((name) => ({ name, unavailable: 'endpoint unreachable' }))];
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: origins }));
   const items = names.map((n) => `<Bucket><Name>${n}</Name><CreationDate>2026-01-01T00:00:00.000Z</CreationDate></Bucket>`).join('');
   http.on('GET', /^\/(\?|$)/, () =>
     new Response(`<ListAllMyBucketsResult><Buckets>${items}</Buckets></ListAllMyBucketsResult>`, {

@@ -320,10 +320,26 @@ pub async fn list_bucket_origins(
         .map(|backend| (backend.name.as_str(), backend))
         .collect();
     let engine = state.s3_state.engine.load();
-    let bucket_list = engine
+    let mut bucket_list = engine
         .list_bucket_origins()
         .await
         .map_err(|e| AdminError::internal(format!("failed to list bucket origins: {e}")))?;
+    {
+        let cfg = state.config.read().await;
+        flag_gated_backends(
+            &mut bucket_list,
+            &cfg.buckets,
+            &cfg.default_backend_name(),
+            |backend| {
+                state
+                    .s3_state
+                    .backend_health
+                    .unhealthy_verdict(backend)
+                    .filter(|v| v.is_gating())
+                    .map(|v| v.cause())
+            },
+        );
+    }
 
     // The coordination bucket is not a client bucket.
     let registry = engine.bucket_policy_registry();
@@ -382,6 +398,37 @@ pub async fn list_bucket_origins(
         .await;
 
     Ok(Json(BucketOriginListResponse { buckets }))
+}
+
+/// A backend that the health check closed answers every request with 503, and a filesystem root that is gone
+/// lists no buckets. Flag the listed buckets of such a backend, and add each routed bucket the listing lost.
+fn flag_gated_backends(
+    listing: &mut Vec<crate::storage::BucketListing>,
+    routes: &std::collections::BTreeMap<String, crate::bucket_policy::BucketPolicyConfig>,
+    default_backend: &str,
+    gate: impl Fn(&str) -> Option<String>,
+) {
+    for row in listing.iter_mut().filter(|r| r.unavailable.is_none()) {
+        let backend = row.backend_name.as_deref().unwrap_or(default_backend);
+        row.unavailable = gate(backend);
+    }
+    for (name, policy) in routes {
+        let Some(backend) = policy.backend.as_deref() else {
+            continue;
+        };
+        if listing.iter().any(|r| r.name.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        if let Some(cause) = gate(backend) {
+            listing.push(crate::storage::BucketListing {
+                name: name.clone(),
+                creation_date: None,
+                backend_name: Some(backend.to_string()),
+                real_bucket: policy.alias.clone().filter(|a| a != name),
+                unavailable: Some(cause),
+            });
+        }
+    }
 }
 
 /// POST /api/admin/buckets — create a bucket pinned to a named backend.
@@ -820,6 +867,56 @@ fn delete_backend_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listed(name: &str, backend: &str) -> crate::storage::BucketListing {
+        crate::storage::BucketListing {
+            name: name.into(),
+            creation_date: None,
+            backend_name: Some(backend.into()),
+            real_bucket: None,
+            unavailable: None,
+        }
+    }
+
+    /// R2-01: a closed backend keeps its routed buckets in the list, flagged with the cause.
+    #[test]
+    fn a_closed_backend_keeps_its_buckets_in_the_origin_list() {
+        let cfg = crate::config::Config::from_yaml_str(
+            "storage:\n  backends:\n  - name: a\n    type: filesystem\n    path: /tmp/r201a\n  - name: br\n    type: filesystem\n    path: /tmp/r201b\n  buckets:\n    qa-scratch:\n      backend: br\n      alias: real-scratch\n    on-a:\n      backend: a\n",
+        )
+        .unwrap();
+        let gate = |b: &str| (b == "br").then(|| "endpoint unreachable".to_string());
+        let mut rows = vec![listed("plain", "a"), listed("on-a", "a")];
+        flag_gated_backends(&mut rows, &cfg.buckets, "a", gate);
+        let by = |n: &str| {
+            rows.iter()
+                .find(|r| r.name == n)
+                .unwrap_or_else(|| panic!("{n} left the list"))
+        };
+        assert_eq!(
+            by("qa-scratch").unavailable.as_deref(),
+            Some("endpoint unreachable")
+        );
+        assert_eq!(
+            by("qa-scratch").real_bucket.as_deref(),
+            Some("real-scratch")
+        );
+        assert_eq!(by("plain").unavailable, None);
+        assert_eq!(by("on-a").unavailable, None);
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn a_listed_bucket_on_a_closed_backend_is_flagged_and_not_duplicated() {
+        let cfg = crate::config::Config::from_yaml_str(
+            "storage:\n  backends:\n  - name: a\n    type: filesystem\n    path: /tmp/r201c\n  - name: br\n    type: filesystem\n    path: /tmp/r201d\n  buckets:\n    qa-scratch:\n      backend: br\n",
+        )
+        .unwrap();
+        let mut rows = vec![listed("qa-scratch", "br")];
+        flag_gated_backends(&mut rows, &cfg.buckets, "a", |_| Some("down".to_string()));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].unavailable.as_deref(), Some("down"));
+    }
 
     /// B091: with no `default_backend` key, the first named backend is the
     /// default; deleting it moves every unrouted bucket elsewhere.

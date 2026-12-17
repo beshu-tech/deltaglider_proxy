@@ -180,9 +180,10 @@ export default function ObjectsPage({
     navigate(href({ bucket: first.name }), { replace: true });
   }, [bucket, buckets, href, navigate]);
   const bucketUnlisted = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
-  // An unlisted bucket is "missing" only when the server says so; a backend that does not answer is not "gone".
-  const availability = useBucketAvailability(bucket, bucketUnlisted);
-  const bucketMissing = bucketUnlisted && availability.state !== 'reachable';
+  // A bucket that is unlisted, or listed with its backend flagged, asks the server: "missing" and "backend down" differ.
+  const bucketDoubtful = bucketUnlisted || Boolean(buckets?.some((b) => b.name === bucket && b.unavailable));
+  const availability = useBucketAvailability(bucket, bucketDoubtful);
+  const bucketMissing = bucketDoubtful && availability.state !== 'reachable';
   // Admin endpoints: a session that is not an administrator sends none of these.
   const usage = useAllUsage(adminSession);
   const counters = useMemo(() => indexUsage(usage.data).counters, [usage.data]);

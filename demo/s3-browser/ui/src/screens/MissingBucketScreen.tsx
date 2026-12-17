@@ -5,7 +5,7 @@ import { useColors } from '../ThemeContext';
 import type { BucketAvailability } from '../bucketAvailability';
 
 interface Props {
-  /** The bucket of the URL, which the bucket list does not have. */
+  /** The bucket of the URL: not in the bucket list, or listed with its backend flagged. */
   bucket: string;
   /** The buckets the user can open instead. */
   buckets: string[];
