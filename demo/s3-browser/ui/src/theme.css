@@ -1789,13 +1789,20 @@ code, kbd, pre, samp, .ant-typography code,
   }
 }
 
-/* The box of a control is at least 24 px (WCAG 2.5.8, R1-52) on a touch screen: a name button of a table row, the field inside a select. */
+/* The box of a control is at least 24 px (WCAG 2.5.8, R1-52) on a touch screen: a name button of a table row, the field inside a select, a page link of a pager. */
 @media (pointer: coarse) {
   .btn-reset {
     min-height: 24px;
   }
   .ant-select .ant-select-content,
   .ant-select-input {
+    min-height: 24px;
+  }
+  .ant-pagination-item a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
     min-height: 24px;
   }
 }

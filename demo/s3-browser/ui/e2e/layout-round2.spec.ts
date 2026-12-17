@@ -130,6 +130,9 @@ test('R1-52: every control is at least 24px at 390px on a touch screen (classic)
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   await signIn(page, baseURL, 'classic');
+  // A table with rows draws its pager (AntD page links): the empty pages of a fresh proxy hide it.
+  const row = { id: 1, kind: 'ObjectCreated', bucket: 'b', key: 'k', source: 's', occurred_at: 1e9, payload: {}, status: 'delivered', attempts: 1, next_attempt_at: null, claimed_by: null, claimed_at: null, delivered_at: 1e9, last_error: null, created_at: 1e9, deliveries: [] };
+  await page.route('**/api/admin/event-outbox?*', (route) => route.fulfill({ json: { events: [row], records: [row], items: [row], total: 1, counts: {} } }));
   const small: string[] = [];
   for (const path of ['/_/browse', '/_/upload', ...ADMIN]) {
     await page.goto(path);
