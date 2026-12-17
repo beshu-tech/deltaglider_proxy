@@ -4,9 +4,10 @@ import { classifyBucketProbe, type BucketAvailability } from '../bucketAvailabil
 
 /**
  * THE answer to "is this unlisted bucket gone, or is its backend down?" for both interfaces.
- * `enabled` is true only while the bucket is absent from the list; it then asks the server once.
+ * `enabled` is true only while the bucket is absent from the list or flagged; it then asks the server once.
+ * `flagged`: the list already says its backend is unavailable, so the page shows that at once while the probe still waits.
  */
-export function useBucketAvailability(bucket: string, enabled: boolean): { state: BucketAvailability; recheck: () => void } {
+export function useBucketAvailability(bucket: string, enabled: boolean, flagged = false): { state: BucketAvailability; recheck: () => void } {
   const [answer, setAnswer] = useState<{ bucket: string; state: BucketAvailability }>({ bucket: '', state: 'checking' });
   const [round, setRound] = useState(0);
   useEffect(() => {
@@ -25,5 +26,6 @@ export function useBucketAvailability(bucket: string, enabled: boolean): { state
   }, [bucket, enabled, round]);
   const recheck = useCallback(() => setRound((n) => n + 1), []);
   // An answer of another bucket is no answer.
-  return { state: answer.bucket === bucket ? answer.state : 'checking', recheck };
+  const state = answer.bucket === bucket ? answer.state : 'checking';
+  return { state: state === 'checking' && flagged ? 'unavailable' : state, recheck };
 }

@@ -177,7 +177,7 @@ export default function App() {
     view === 'browser' && !!browser.bucket && bucketNames !== null && bucketNames.length > 0 && !bucketNames.includes(browser.bucket);
   // A bucket that is unlisted, or listed with its backend flagged, asks the server: "missing" and "backend down" differ.
   const bucketDoubtful = bucketUnlisted || (view === 'browser' && flaggedBuckets.includes(browser.bucket));
-  const availability = useBucketAvailability(browser.bucket, bucketDoubtful);
+  const availability = useBucketAvailability(browser.bucket, bucketDoubtful, flaggedBuckets.includes(browser.bucket));
   const bucketMissing = bucketDoubtful && availability.state !== 'reachable';
   const s3 = useS3Browser({
     writablePrefixes,
