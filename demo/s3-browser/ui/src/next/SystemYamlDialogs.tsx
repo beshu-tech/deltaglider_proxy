@@ -27,7 +27,7 @@ import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlU
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
 import { useReviewedIamYaml, useReviewedSettingsYaml } from './reviewedWrite';
-import type { WriteAnswer } from './settingWrite';
+import { warningSentence, type WriteAnswer } from './settingWrite';
 import { fieldSentence } from './usersView';
 
 interface Base {
@@ -172,7 +172,7 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
             <p className="next-dialog-note"><StatusText tone="ok">The YAML is valid</StatusText></p>
           ) : (
             <BoxedGroup title={`${warnings.length} ${warnings.length === 1 ? 'Warning' : 'Warnings'}`}>
-              {warnings.map((w) => <PropertyRow key={w} label={fieldSentence(w)} />)}
+              {warnings.map((w) => <PropertyRow key={w} label={warningSentence(w)} />)}
             </BoxedGroup>
           )}
         </>

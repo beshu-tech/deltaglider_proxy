@@ -67,3 +67,14 @@ describe('writeList: one list write that loses no edit', () => {
     await expect(writeList(t, { value: ['a'], version: 'v1' }, (cur) => cur)).rejects.toThrow('boom');
   });
 });
+
+// R2-11: a server warning reads as one plain sentence.
+test('a warning starts with a capital; a rule that overlaps itself is named once', async () => {
+  const { answerNotes } = await import('../next/settingWrite');
+  const text =
+    "replication rules 'also-none' and 'also-none' both write into the storage default (buckets 'a' and 'b') with overlapping prefixes — give each rule a distinct destination prefix.";
+  expect(answerNotes({ ok: true, warnings: [text] })).toEqual([
+    "Two replication rules are both named 'also-none', and they write into the same storage with overlapping prefixes. Rename one and give each a distinct destination prefix",
+  ]);
+  expect(answerNotes({ ok: true, warnings: ['the disk is low.'] })).toEqual(['The disk is low']);
+});

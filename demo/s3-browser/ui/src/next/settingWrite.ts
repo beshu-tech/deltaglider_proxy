@@ -7,6 +7,19 @@ import { fieldSentence } from './usersView';
 /** What a write may answer: the facts of a section PUT. An IAM write answers none of them. */
 export type WriteAnswer = Partial<Pick<SectionApplyResponse, 'ok' | 'error' | 'warnings' | 'requires_restart' | 'restart_reasons' | 'persist_error'>>;
 
+/**
+ * A server warning as one plain sentence with no final period: it starts with a capital, and the
+ * overlap warning of a rule that overlaps itself names the one rule once (a duplicated name).
+ */
+export function warningSentence(text: string): string {
+  const same = /^replication rules '([^']+)' and '\1' both write into the storage /.exec(text);
+  const plain = same
+    ? `Two replication rules are both named '${same[1]}', and they write into the same storage with overlapping prefixes. Rename one and give each a distinct destination prefix`
+    : text;
+  const sentence = fieldSentence(plain);
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+}
+
 /** The facts of an answer that the page banner keeps, each a sentence with no final period. */
 export function answerNotes(answer: WriteAnswer | void | null): string[] {
   if (!answer) return [];
@@ -17,7 +30,7 @@ export function answerNotes(answer: WriteAnswer | void | null): string[] {
     const reasons = answer.restart_reasons ?? [];
     out.push(`The change takes effect after a restart of the proxy${reasons.length > 0 ? `: ${reasons.join('; ')}` : ''}`);
   }
-  for (const w of answer.warnings ?? []) out.push(fieldSentence(w));
+  for (const w of answer.warnings ?? []) out.push(warningSentence(w));
   return out;
 }
 

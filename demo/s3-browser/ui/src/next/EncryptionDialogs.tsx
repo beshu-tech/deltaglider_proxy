@@ -54,6 +54,7 @@ import {
 } from './encryptionView';
 import { writeFailure } from './encryptionWrite';
 import { useReviewedWrite } from './reviewedWrite';
+import { warningSentence } from './settingWrite';
 import { useCopy } from './useObjectActions';
 import { PURGE_EXPLANATION, PURGE_LABEL } from '../conversionView';
 
@@ -133,7 +134,7 @@ function PlanRows({ facts, plan, purge, onPurge, lead }: { facts: ReviewFacts; p
         </BoxedGroup>
       )}
       {facts.warnings.map((w) => (
-        <Callout key={w}>{w}</Callout>
+        <Callout key={w}>{warningSentence(w)}</Callout>
       ))}
       {facts.restart && (
         <p className="next-dialog-note">{['These changes take effect only after a restart of the proxy', ...facts.restart].join('. ')}</p>
