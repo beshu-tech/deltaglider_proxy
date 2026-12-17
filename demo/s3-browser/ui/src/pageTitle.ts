@@ -34,11 +34,12 @@ export function pageTitle(view: View, bucket: string, adminPageLabel?: string, d
 }
 
 /** The Settings page that a tab names: the open thing, the item, the setup wizard, "not found", else the page label (every page has a name). Pure. */
-export function adminTabLabel(target: { kind: 'page'; route: { page: string } } | { kind: 'missing' } | null | undefined, subject: string | undefined, itemName: string | null | undefined, label: string | undefined): string | undefined {
-  if (target?.kind === 'missing') return 'Page not found';
-  if (target?.kind === 'page' && target.route.page === 'setup') return 'Setup wizard';
+export function adminTabLabel(target: { kind: 'page'; route: { page: string } } | { kind: 'missing' } | null | undefined, subject: string | undefined, itemName: string | null | undefined, label: string | undefined, words: (fixed: string) => string = (fixed) => fixed): string | undefined {
+  // `words` styles the words of the product (the new interface writes them in title case); a subject or an item is data.
+  if (target?.kind === 'missing') return words('Page not found');
+  if (target?.kind === 'page' && target.route.page === 'setup') return words('Setup wizard');
   if (subject) return subject;
-  return itemName ?? label;
+  return itemName ?? (label === undefined ? label : words(label));
 }
 
 /** The level-1 heading of a view: the tab title without the product name, so the two never repeat each other. Pure. */

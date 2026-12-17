@@ -8,7 +8,7 @@ import Sidebar from './components/Sidebar';
 import InspectorPanel from './components/InspectorPanel';
 import ReloginModal from './components/ReloginModal';
 import StorageBanner from './components/StorageBanner';
-import { adminTarget, carryQuery, SETTINGS_HOME } from './next/settingsNav';
+import { adminTarget, carryQuery, SETTINGS_HOME, titleCase } from './next/settingsNav';
 import { docHref } from './next/docsView';
 import FilePreview from './components/FilePreview';
 import DropZone from './components/DropZone';
@@ -350,10 +350,10 @@ export default function App() {
   // unsaved-edits "● " marker that useDirtyGlobalIndicators owns.
   useEffect(() => {
     const route = target?.kind === 'page' ? target.route : null;
-    const label = view === 'admin' ? adminTabLabel(target, subject, route && settingsItemName(route), headerForPath(subPath)?.title) : undefined;
+    const label = view === 'admin' ? adminTabLabel(target, subject, route && settingsItemName(route), headerForPath(subPath)?.title, nextFlag ? titleCase : undefined) : undefined;
     const marker = document.title.startsWith('● ') ? '● ' : '';
     document.title = marker + pageTitle(view, activeBucket, label, { folder: s3.prefix, doc: openDoc });
-  }, [view, activeBucket, subPath, target, s3.prefix, openDoc, subject]);
+  }, [view, activeBucket, subPath, target, s3.prefix, openDoc, subject, nextFlag]);
 
   // Focus management: move focus to main content area on view change
   useEffect(() => {

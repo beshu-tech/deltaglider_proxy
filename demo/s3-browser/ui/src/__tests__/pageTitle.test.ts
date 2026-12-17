@@ -33,3 +33,13 @@ test('the admin tab title names the subject, the item or the page, and the dead 
   assert.equal(adminTabLabel(page('users'), undefined, 'ci-uploader', 'Users'), 'ci-uploader');
   assert.equal(adminTabLabel(page('users'), undefined, null, 'Users'), 'Users');
 });
+
+test('the new interface writes the tab title of a page in title case, like its h1 (R3-32)', () => {
+  const page = (name: string) => ({ kind: 'page' as const, route: { page: name } });
+  const title = (w: string) => w.split(' ').map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ');
+  assert.equal(adminTabLabel(page('audit'), undefined, null, 'Audit log', title), 'Audit Log');
+  assert.equal(adminTabLabel({ kind: 'missing' }, undefined, null, undefined, title), 'Page Not Found');
+  assert.equal(adminTabLabel(page('setup'), undefined, null, 'Setup', title), 'Setup Wizard');
+  // a user's own text is never restyled
+  assert.equal(adminTabLabel(page('users'), undefined, 'ci uploader', 'Users', title), 'ci uploader');
+});
