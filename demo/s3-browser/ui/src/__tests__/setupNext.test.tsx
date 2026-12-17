@@ -229,3 +229,55 @@ test('the wizard is dirty once an answer differs from its start value, and clean
   await user.click(screen.getByRole('radio', { name: /^Filesystem/ }));
   await waitFor(() => expect(getDirtySections().has('setup')).toBe(false));
 });
+
+test('R3-14: no endpoint example uses http, and the help says why', async () => {
+  config();
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('radio', { name: /^S3-compatible/ }));
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByText(/allow_local: true/)).toBeInTheDocument();
+  for (const b of screen.getAllByRole('button', { name: /^Use / })) expect(b.getAttribute('aria-label')).not.toMatch(/Use http:/);
+});
+
+test('R3-15: a public bucket needs a name the server accepts, and Next says so', async () => {
+  config({ env_overrides: ENV });
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  for (let i = 0; i < 3; i++) await user.click(await screen.findByRole('button', { name: 'Next' }));
+  await user.click(await screen.findByRole('radio', { name: /^Yes, set up one public bucket/ }));
+  expect(screen.getByText(/does not create the bucket/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByText(/Enter the bucket name/)).toBeInTheDocument();
+  expect(screen.getByText('Step 4 of 5: Public?')).toBeInTheDocument();
+  await user.type(screen.getByRole('textbox', { name: 'Bucket Name' }), 'a');
+  expect(await screen.findByText(/3 to 63 characters \(this one has 1\)/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  expect(screen.getByText('Step 4 of 5: Public?')).toBeInTheDocument();
+  await user.type(screen.getByRole('textbox', { name: 'Bucket Name' }), 'bc');
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByText('Step 5 of 5: Review')).toBeInTheDocument();
+});
+
+test('the review masks the admin secret key; Show reveals it; Copy copies the full text', async () => {
+  config();
+  Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
+  await user.type(screen.getByRole('textbox', { name: 'Data Directory' }), '/srv/dg');
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Access Key ID' }), 'NEWADMIN');
+  const [secret, again] = screen.getAllByLabelText(/Secret Access Key/);
+  await user.type(secret, 'new-secret-1234');
+  await user.type(again, 'new-secret-1234');
+  for (let i = 0; i < 2; i++) await user.click(await screen.findByRole('button', { name: 'Next' }));
+  const region = await screen.findByRole('region', { name: 'The configuration that the wizard applies' });
+  expect(region).toHaveTextContent('NEWADMIN');
+  expect(region).not.toHaveTextContent('new-secret-1234');
+  await user.click(screen.getByRole('button', { name: 'Copy YAML' }));
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toContain('new-secret-1234'));
+  await user.click(screen.getByRole('button', { name: 'Show Secrets' }));
+  expect(region).toHaveTextContent('new-secret-1234');
+  expect(screen.getByRole('button', { name: 'Hide Secrets' })).toBeInTheDocument();
+});

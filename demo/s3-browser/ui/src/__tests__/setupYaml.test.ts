@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { parse } from 'yaml';
-import { generateSetupYaml, setupEnvControl, setupStepComplete, type SetupYamlInput, type SetupEnvControl, type SetupStepInput } from '../setupYaml';
+import { generateSetupYaml, MASKED_SECRET, setupEnvControl, setupStepComplete, type SetupYamlInput, type SetupEnvControl, type SetupStepInput } from '../setupYaml';
 import type { EnvOverride } from '../envOverrides';
 
 const NO_ENV_CONTROL: SetupEnvControl = { adminAccessKeyId: false, adminSecretKey: false, backendKind: null };
@@ -137,7 +137,7 @@ test('env-controlled answers (#92): counted as given, left out of the YAML', () 
 
 test('setupStepComplete: step gating with and without env control', () => {
   const isAbs = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
-  const empty: SetupStepInput = { backendKind: 's3', fsPath: '', adminAccessKeyId: '', adminSecretKey: '', adminSecretKeyConfirm: '' };
+  const empty: SetupStepInput = { backendKind: 's3', fsPath: '', adminAccessKeyId: '', adminSecretKey: '', adminSecretKeyConfirm: '', enablePublicBucket: false, publicBucketName: '' };
   const envList: EnvOverride[] = [
     { env: 'DGP_ACCESS_KEY_ID', yaml_path: 'access.access_key_id', secret: false, value: 'AKIAENV', set: true },
     { env: 'DGP_SECRET_ACCESS_KEY', yaml_path: 'access.secret_access_key', secret: true, set: true },
@@ -166,4 +166,23 @@ test('setupStepComplete: step gating with and without env control', () => {
   );
   // Windows paths are absolute too.
   assert.equal(setupStepComplete(1, { ...empty, backendKind: 'filesystem', fsPath: 'C:\\dgp' }, NO_ENV_CONTROL, false, isAbs), true);
+});
+
+test('R3-15: the public bucket step needs a name the server accepts', () => {
+  const isAbs = () => true;
+  const empty: SetupStepInput = { backendKind: 'filesystem', fsPath: '/d', adminAccessKeyId: '', adminSecretKey: '', adminSecretKeyConfirm: '', enablePublicBucket: false, publicBucketName: '' };
+  assert.equal(setupStepComplete(3, empty, NO_ENV_CONTROL, false, isAbs), true);
+  for (const bad of ['', 'a', '..', 'ab', 'a..b', '-ab', 'ab-', '192.168.0.1']) {
+    assert.equal(setupStepComplete(3, { ...empty, enablePublicBucket: true, publicBucketName: bad }, NO_ENV_CONTROL, false, isAbs), false, bad);
+  }
+  assert.equal(setupStepComplete(3, { ...empty, enablePublicBucket: true, publicBucketName: 'public-assets' }, NO_ENV_CONTROL, false, isAbs), true);
+});
+
+test('the preview masks every secret access key; the full text keeps them', () => {
+  const s = { ...base, backendKind: 's3' as const, s3Endpoint: 'https://s3.example.com', s3AccessKey: 'AK', s3SecretKey: 'S3-SECRET-VALUE', adminAccessKeyId: 'AKIAADMIN', adminSecretKey: 'ADMIN-SECRET-VALUE' };
+  const full = generateSetupYaml(s);
+  const masked = generateSetupYaml(s, NO_ENV_CONTROL, { maskSecrets: true });
+  assert.ok(full.includes('ADMIN-SECRET-VALUE') && full.includes('S3-SECRET-VALUE'));
+  assert.ok(!masked.includes('SECRET-VALUE'));
+  assert.deepEqual(serverParse(masked), { access: { access_key_id: 'AKIAADMIN', secret_access_key: MASKED_SECRET }, storage: { s3: 'https://s3.example.com', access_key_id: 'AK', secret_access_key: MASKED_SECRET } });
 });

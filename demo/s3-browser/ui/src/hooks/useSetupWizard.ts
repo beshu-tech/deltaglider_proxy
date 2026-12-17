@@ -15,6 +15,7 @@ import {
   INITIAL_WIZARD,
   keysAfterSetup,
   MAX_STEP,
+  publicBucketError,
   s3StepError,
   SETUP_TEXT,
   stepFromSearch,
@@ -116,6 +117,7 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
   };
 
   const generatedYaml = generateSetupYaml(state, envControl);
+  const previewYaml = generateSetupYaml(state, envControl, { maskSecrets: true });
   const tested = testResult?.success === true;
   const canAdvance = setupStepComplete(step, state, envControl, tested, isAbsolutePath);
 
@@ -202,11 +204,14 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     apply,
     appliedWarnings,
     generatedYaml,
+    /** The same document with the secret access keys masked: what the Review step shows. */
+    previewYaml,
     showStepErrors,
     errors: {
       fsPath: fsPathError(state.fsPath, showStepErrors),
       s3: s3StepError(state, envControl, tested, showStepErrors),
       admin: adminStepErrors(state, envControl, showStepErrors),
+      publicBucket: publicBucketError(state, showStepErrors),
     },
   };
 }

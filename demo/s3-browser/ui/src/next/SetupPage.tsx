@@ -24,7 +24,7 @@ const SETUP = settingsHref({ page: 'setup' });
 const DASHBOARD = settingsHref({ page: 'dashboard' });
 
 const FS_EXAMPLES = ['/var/lib/deltaglider', '/mnt/fast-nvme/dgp'];
-const ENDPOINT_EXAMPLES = ['https://s3.us-east-1.amazonaws.com', 'http://localhost:9000', 'https://hel1.your-objectstorage.com'];
+const ENDPOINT_EXAMPLES = ['https://s3.us-east-1.amazonaws.com', 'https://minio.example.com:9000', 'https://hel1.your-objectstorage.com'];
 const REGION_EXAMPLES = ['us-east-1', 'eu-central-1', 'hel1'];
 const KEY_EXAMPLES = ['AKIAADMINDEVELOPER01', 'AKIAMYDGPSITEADMIN'];
 const BUCKET_EXAMPLES = ['docs', 'releases', 'public-assets'];
@@ -81,8 +81,8 @@ export function SetupView({ search, navigate }: { search: string; navigate: (url
           {step === 0 && <PickBackend heading={stepHeading} envKind={w.envControl.backendKind} value={w.state.backendKind} onChange={w.chooseBackend} />}
           {step === 1 && <ConfigureBackend heading={stepHeading} w={w} />}
           {step === 2 && <AdminStep heading={stepHeading} w={w} />}
-          {step === 3 && <PublicStep heading={stepHeading} state={w.state} update={w.update} />}
-          {step === 4 && <ReviewStep heading={stepHeading} yaml={w.generatedYaml} />}
+          {step === 3 && <PublicStep heading={stepHeading} state={w.state} update={w.update} error={w.errors.publicBucket} />}
+          {step === 4 && <ReviewStep heading={stepHeading} yaml={w.generatedYaml} preview={w.previewYaml} />}
           {w.appliedWarnings && (
             <BoxedGroup
               level={2}
@@ -278,7 +278,7 @@ function AdminStep({ heading, w }: { heading: Heading; w: Wizard }) {
   );
 }
 
-function PublicStep({ heading, state, update }: { heading: Heading; state: WizardState; update: (p: Partial<WizardState>) => void }) {
+function PublicStep({ heading, state, update, error }: { heading: Heading; state: WizardState; update: (p: Partial<WizardState>) => void; error?: string }) {
   const id = useId();
   return (
     <section>
@@ -293,12 +293,13 @@ function PublicStep({ heading, state, update }: { heading: Heading; state: Wizar
         ]}
       />
       {state.enablePublicBucket && (
-        <BoxedGroup caption={SETUP_TEXT.bucketNameHelp} captionId={`${id}-name`}>
+        <BoxedGroup caption={error ?? SETUP_TEXT.bucketNameHelp} captionId={`${id}-name`}>
           <EntryRow
             label="Bucket Name"
             value={state.publicBucketName}
             onChange={(v) => update({ publicBucketName: v.toLowerCase().replace(/[^a-z0-9.-]/g, '') })}
             mono
+            isInvalid={error !== undefined}
             describedBy={`${id}-name`}
           />
           <Examples values={BUCKET_EXAMPLES} onPick={(v) => update({ publicBucketName: v })} />
@@ -308,8 +309,10 @@ function PublicStep({ heading, state, update }: { heading: Heading; state: Wizar
   );
 }
 
-function ReviewStep({ heading, yaml }: { heading: Heading; yaml: string }) {
+function ReviewStep({ heading, yaml, preview }: { heading: Heading; yaml: string; preview: string }) {
   const id = useId();
+  // The preview hides the secret access keys; Copy and the apply always use the full text.
+  const [revealed, setRevealed] = useState(false);
   const toast = useToast();
   const copy = async () => {
     try {
@@ -323,9 +326,10 @@ function ReviewStep({ heading, yaml }: { heading: Heading; yaml: string }) {
     <section>
       <StepTitle heading={heading} title={SETUP_TEXT.reviewTitle} caption={SETUP_TEXT.reviewCaption} captionId={id} />
       <pre className="next-preview-text kit-mono" tabIndex={0} role="region" aria-label="The configuration that the wizard applies">
-        {yaml}
+        {revealed ? yaml : preview}
       </pre>
       <BoxedGroup>
+        <ActionRow label={revealed ? 'Hide Secrets' : 'Show Secrets'} icon={revealed ? 'eyeOff' : 'eye'} onPress={() => setRevealed((v) => !v)} />
         <ActionRow label="Copy YAML" icon="copy" onPress={() => void copy()} />
       </BoxedGroup>
       <BoxedGroup title={SETUP_TEXT.nextHeading}>

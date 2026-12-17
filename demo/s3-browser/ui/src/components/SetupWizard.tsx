@@ -31,6 +31,7 @@
  *   * Skip where legitimate.
  *   * Total time under 3 minutes.
  */
+import { useState } from 'react';
 import {
   Alert,
   Button,
@@ -76,7 +77,6 @@ import {
   type TestOutcome,
   type WizardState,
 } from '../setupWizardView';
-import { Z } from '../theme';
 
 const { Text, Paragraph } = Typography;
 
@@ -128,9 +128,9 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
           <CreateAdminStep env={envControl} state={state} update={update} showErrors={w.showStepErrors} cardStyle={cardStyle} inputRadius={inputRadius} />
         );
       case 3:
-        return <OptionalPublicBucketStep state={state} update={update} cardStyle={cardStyle} inputRadius={inputRadius} />;
+        return <OptionalPublicBucketStep state={state} update={update} error={w.errors.publicBucket} cardStyle={cardStyle} inputRadius={inputRadius} />;
       case 4:
-        return <ReviewStep yaml={w.generatedYaml} cardStyle={cardStyle} />;
+        return <ReviewStep yaml={w.generatedYaml} preview={w.previewYaml} cardStyle={cardStyle} />;
       default:
         return null;
     }
@@ -392,7 +392,7 @@ function ConfigureBackendStep({
         helpText={env.backendKind !== null ? undefined : SETUP_TEXT.endpointHelp}
         examples={[
           'https://s3.us-east-1.amazonaws.com',
-          'http://localhost:9000',
+          'https://minio.example.com:9000',
           'https://hel1.your-objectstorage.com',
         ]}
         onExampleClick={(v) => update({ s3Endpoint: String(v) })}
@@ -576,11 +576,13 @@ function CreateAdminStep({
 function OptionalPublicBucketStep({
   state,
   update,
+  error,
   cardStyle,
   inputRadius,
 }: {
   state: WizardState;
   update: (patch: Partial<WizardState>) => void;
+  error?: string;
   cardStyle: React.CSSProperties;
   inputRadius: { borderRadius: number };
 }) {
@@ -617,6 +619,7 @@ function OptionalPublicBucketStep({
           helpText={SETUP_TEXT.bucketNameHelp}
           examples={['docs', 'releases', 'public-assets']}
           onExampleClick={(v) => update({ publicBucketName: String(v) })}
+          error={error}
         >
           <Input
             value={state.publicBucketName}
@@ -633,9 +636,11 @@ function OptionalPublicBucketStep({
   );
 }
 
-function ReviewStep({ yaml, cardStyle }: { yaml: string; cardStyle: React.CSSProperties }) {
+function ReviewStep({ yaml, preview, cardStyle }: { yaml: string; preview: string; cardStyle: React.CSSProperties }) {
   const colors = useColors();
   const { copy, copied } = useCopyToClipboard();
+  // The preview hides the secret access keys; Copy and the apply always use the full text.
+  const [revealed, setRevealed] = useState(false);
   return (
     <div style={cardStyle}>
       <h3 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
@@ -644,39 +649,38 @@ function ReviewStep({ yaml, cardStyle }: { yaml: string; cardStyle: React.CSSPro
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
         {SETUP_TEXT.reviewCaption}
       </Text>
-      <div style={{ position: 'relative' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginBottom: 8 }}>
+        <Button size="small" aria-pressed={revealed} onClick={() => setRevealed((v) => !v)}>
+          {revealed ? 'Hide secrets' : 'Show secrets'}
+        </Button>
         <Button
           size="small"
           onClick={() => {
             void copy(yaml, { successMessage: 'Copied setup YAML to clipboard', resetMs: 1500 });
           }}
-          style={{
-            position: 'absolute',
-            top: 8,
-            right: 8,
-            zIndex: Z.local,
-          }}
         >
           {copied ? 'Copied!' : 'Copy'}
         </Button>
-        <pre
-          style={{
-            margin: 0,
-            padding: 16,
-            background: colors.BG_ELEVATED,
-            border: `1px solid ${colors.BORDER}`,
-            borderRadius: 10,
-            fontFamily: 'var(--font-mono)',
-            fontSize: 12,
-            lineHeight: 1.6,
-            color: colors.TEXT_SECONDARY,
-            maxHeight: 400,
-            overflowY: 'auto',
-          }}
-        >
-          {yaml}
-        </pre>
       </div>
+      <pre
+        tabIndex={0}
+        aria-label="The configuration that the wizard applies"
+        style={{
+          margin: 0,
+          padding: 16,
+          background: colors.BG_ELEVATED,
+          border: `1px solid ${colors.BORDER}`,
+          borderRadius: 10,
+          fontFamily: 'var(--font-mono)',
+          fontSize: 12,
+          lineHeight: 1.6,
+          color: colors.TEXT_SECONDARY,
+          maxHeight: 400,
+          overflow: 'auto',
+        }}
+      >
+        {revealed ? yaml : preview}
+      </pre>
       <Alert
         type="info"
         showIcon

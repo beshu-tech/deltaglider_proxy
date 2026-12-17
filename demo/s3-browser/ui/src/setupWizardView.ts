@@ -3,6 +3,7 @@
  * interface (components/SetupWizard.tsx, next/SetupPage.tsx). Pure: no React, no I/O.
  */
 import type { TestS3Response } from './adminApi';
+import { bucketNameError } from './bucketName';
 import { parseAdminQuery } from './urlState';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from './utils';
 import type { SetupEnvControl } from './setupYaml';
@@ -88,7 +89,7 @@ export const SETUP_TEXT = {
   s3ConnectTitle: 'Connect to your S3-compatible store',
   s3ConnectCaption: "Enter the endpoint and credentials. Test the connection before you continue: you can't go on until the test passes, because a typo is easier to catch now than later.",
   s3ConnectEnvCaption: 'Environment variables connect this proxy to its S3 store. Their values are shown below.',
-  endpointHelp: 'Leave empty for AWS default. Include http(s):// scheme.',
+  endpointHelp: 'Leave empty for AWS default. Start with https://. The proxy refuses an http:// or loopback endpoint (such as a local MinIO) unless you set allow_local: true on the backend in the YAML file, or DGP_BACKEND_ALLOW_LOCAL=true, so this wizard cannot set one up.',
   regionHelp: 'Region of the S3 endpoint. Required by AWS SigV4; many S3-compatible stores accept any value.',
   accessKeyHelp: 'Access key the proxy uses to reach the upstream S3 backend.',
   secretKeyHelp: 'Secret paired with the access key ID. Stored in the backend config; never exposed to S3 clients.',
@@ -104,8 +105,8 @@ export const SETUP_TEXT = {
   publicNoTitle: 'No, skip this step',
   publicNoText: 'All buckets stay authenticated-only.',
   publicYesTitle: 'Yes, set up one public bucket now',
-  publicYesText: 'Anyone can download objects from this bucket without credentials.',
-  bucketNameHelp: 'Lowercase letters, digits, dots, and hyphens only. The wizard makes this bucket publicly readable.',
+  publicYesText: 'Anyone can download objects from this bucket without credentials. The wizard does not create the bucket: it must exist, or you create it under Buckets with this name.',
+  bucketNameHelp: 'Lowercase letters, digits, dots, and hyphens, 3 to 63 characters. The wizard makes this bucket publicly readable.',
   reviewTitle: 'Review + apply',
   reviewCaption: 'This is the YAML that the wizard will apply. Save it somewhere safe for GitOps — the admin GUI can regenerate it any time via Export YAML.',
   nextHeading: 'What happens next',
@@ -172,6 +173,13 @@ export function adminStepErrors(s: Pick<WizardState, 'adminAccessKeyId' | 'admin
       : show ? 'Enter the secret access key again.' : undefined;
   }
   return out;
+}
+
+/** The public bucket name's error: the server's naming rules, and an empty name once Next was pressed. */
+export function publicBucketError(s: Pick<WizardState, 'enablePublicBucket' | 'publicBucketName'>, show: boolean): string | undefined {
+  if (!s.enablePublicBucket) return undefined;
+  if (s.publicBucketName === '') return show ? 'Enter the bucket name, or choose “No, skip this step”.' : undefined;
+  return bucketNameError(s.publicBucketName) ?? undefined;
 }
 
 /** The title of a finished connection test. */
