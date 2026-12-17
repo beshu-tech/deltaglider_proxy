@@ -3,7 +3,7 @@ import { registerIdentityCache } from '../identityCaches';
 import type { SearchMatch, SearchResponse } from '../adminApi';
 import { count } from '../bulkBatches';
 import { withParams } from '../nextUi';
-import { noun } from '../utils';
+import { noun, numericCompare } from '../utils';
 
 const VIEW_PARAM = 'view';
 const VIEW_SEARCH = 'search';
@@ -21,6 +21,11 @@ export function parseSearchView(search: string): { open: boolean; q: string } {
 /** An Objects-screen URL with the search view open on `q` (null closes it). */
 export function withSearchView(url: string, q: string | null): string {
   return withParams(url, { [VIEW_PARAM]: q === null ? null : VIEW_SEARCH, [FIND_PARAM]: q || null });
+}
+
+/** The matches in the order of the folder list: by key, numbers by value (`1.62.0` before `1.610.0`). */
+export function sortedMatches(matches: SearchMatch[]): SearchMatch[] {
+  return matches.slice().sort((a, b) => numericCompare(a.key, b.key));
 }
 
 /** What the search covers, in words. */

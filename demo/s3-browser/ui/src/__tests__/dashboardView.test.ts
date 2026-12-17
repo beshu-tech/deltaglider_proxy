@@ -89,6 +89,12 @@ describe('storage savings from the usage counters', () => {
     ]);
   });
 
+  test('Stored above Original says why: the reference files count in Stored (R2-32)', () => {
+    expect(usageFigures([bucket('refs', 1000, 1300)]).note).toMatch(/reference files/);
+    expect(usageFigures([bucket('plain', 1000, 800)]).note).toBeNull();
+    expect(usageFigures([bucket('empty', 0, 0)]).note).toBeNull();
+  });
+
   test('no buckets: no share', () => {
     expect(usageFigures([]).total.share).toBe(NO_VALUE);
   });

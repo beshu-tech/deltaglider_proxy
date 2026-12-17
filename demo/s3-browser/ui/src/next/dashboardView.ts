@@ -8,7 +8,7 @@ import { fmtDuration, fmtNum, fmtPct } from '../components/dashboard/chartDefaul
 import { fmtLatencyBound, fmtRatioBound, histogramBars, histStats, nonZeroByLabel, val, type ParsedMetric } from '../components/dashboard/prometheus';
 import { backendTypeWords } from '../backendTypeWords';
 import { operationWords } from '../words';
-import { summarizeScopeSavings } from '../savings';
+import { storedAboveOriginalNote, summarizeScopeSavings } from '../savings';
 import { cacheMissSeverity, serverErrorSeverity } from '../statusTone';
 import { cacheEntrySubtitle, formatBytes, noun } from '../utils';
 import type { Meter } from '../kit/Chart';
@@ -202,6 +202,7 @@ export function usageFigures(list: BucketUsage[]) {
     })
     .sort((a, b) => b.value - a.value);
   return {
+    note: storedAboveOriginalNote(original, stored),
     total: { stored: formatBytes(stored), original: formatBytes(original), saved: formatBytes(all.savedBytes), share: all.empty ? NO_VALUE : `${all.pctOneDecimal.toFixed(1)}%` },
     buckets,
   };

@@ -70,7 +70,7 @@ function SavingsGroups() {
     );
   return (
     <>
-      <BoxedGroup level={2} title="Storage Savings" caption="From the running counters; a usage scan corrects them">
+      <BoxedGroup level={2} title="Storage Savings" caption={['From the running counters; a usage scan corrects them', figures.note].filter(Boolean).join('. ')}>
         <PropertyRow label="Saved" value={`${figures.total.saved} (${figures.total.share})`} />
         <PropertyRow label="Stored" value={figures.total.stored} />
         <PropertyRow label="Original Size" value={figures.total.original} />

@@ -303,6 +303,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
       <DeleteBucketDialog
         bucket={deleting}
         hasSettings={Boolean(deleting) && hasStoredSettings(config.data?.bucket_policies, deleting ?? '')}
+        counted={all?.find((r) => r.name === deleting)?.usage?.object_count}
         onCancel={() => setDeleting(null)}
         remove={remove}
         onSessionExpired={onSessionExpired}
@@ -712,6 +713,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
       <DeleteBucketDialog
         bucket={deleting ? name : null}
         hasSettings={hasStoredSettings(config.data?.bucket_policies, name)}
+        counted={row.usage?.object_count}
         onCancel={() => setDeleting(false)}
         remove={remove}
         onSessionExpired={onSessionExpired}

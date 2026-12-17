@@ -204,15 +204,17 @@ function useContentCheck(bucket: string | null): ContentCheck {
 }
 
 /** Delete Bucket asks first: only an empty bucket goes, and it cannot come back. */
-export function DeleteBucketDialog({ bucket, hasSettings, onCancel, remove, onSessionExpired }: {
+export function DeleteBucketDialog({ bucket, hasSettings, counted, onCancel, remove, onSessionExpired }: {
   bucket: string | null;
   hasSettings: boolean;
+  /** The object count that the bucket page shows (the running counter), when known. */
+  counted?: number;
   onCancel: () => void;
   remove: (name: string) => Promise<void>;
   onSessionExpired: () => void;
 }) {
   const check = useContentCheck(bucket);
-  const { text, blocked } = deleteBucketText(bucket ?? '', check, hasSettings);
+  const { text, blocked } = deleteBucketText(bucket ?? '', check, hasSettings, counted);
   const run = async (): Promise<string | null> => {
     if (!bucket) return null;
     try {

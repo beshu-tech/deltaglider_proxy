@@ -81,12 +81,16 @@ describe('one banner slot, fixed precedence', () => {
     expect(objectsBanner({ ...none, storage: filling, runningJobs: 1 })?.kind).toBe('storage');
     expect(objectsBanner({ ...none, runningJobs: 1 })?.kind).toBe('bulk-job');
   });
-  test('words: the backend by name and what fails; no final period', () => {
-    expect(objectsBanner({ ...none, backendDown: down })).toMatchObject({ text: 'The backend of this bucket, “hetzner-fsn1”, cannot be reached', action: 'backends' });
-    expect(objectsBanner({ ...none, backendDown: { backend: 'aws-dr', status: 'auth-rejected' } })?.text).toBe('The backend of this bucket, “aws-dr”, refuses the proxy’s credentials');
-    expect(objectsBanner({ ...none, storage: paused })).toMatchObject({ text: 'Uploads are paused: the disk is full', action: 'storage' });
-    expect(objectsBanner({ ...none, storage: filling })?.text).toBe('The disk is filling up. Uploads will pause when it is full');
-    expect(objectsBanner({ ...none, writesBlocked: true })?.text).toBe('Uploads and deletes in this bucket wait until its job ends');
-    expect(objectsBanner({ ...none, runningJobs: 1 })?.text).toBe('A bulk job is changing this bucket');
+  test('words: the backend by name and what fails; every banner ends with a full stop', () => {
+    expect(objectsBanner({ ...none, backendDown: down })).toMatchObject({ text: 'The backend of this bucket, “hetzner-fsn1”, cannot be reached.', action: 'backends' });
+    expect(objectsBanner({ ...none, backendDown: { backend: 'aws-dr', status: 'auth-rejected' } })?.text).toBe('The backend of this bucket, “aws-dr”, refuses the proxy’s credentials.');
+    expect(objectsBanner({ ...none, storage: paused })).toMatchObject({ text: paused.text, action: 'storage' });
+    expect(objectsBanner({ ...none, storage: filling })?.text).toBe(filling.text);
+    expect(objectsBanner({ ...none, writesBlocked: true })?.text).toBe('Uploads and deletes in this bucket wait until its job ends.');
+    expect(objectsBanner({ ...none, runningJobs: 1 })?.text).toBe('A bulk job is changing this bucket.');
+  });
+  test('the disk warning can be dismissed like the one in Settings; a pause cannot (R2-31)', () => {
+    expect(objectsBanner({ ...none, storage: filling })?.dismissible).toBe(true);
+    expect(objectsBanner({ ...none, storage: paused })?.dismissible).toBe(false);
   });
 });

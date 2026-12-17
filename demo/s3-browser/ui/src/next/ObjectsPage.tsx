@@ -66,6 +66,7 @@ import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
 import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
+import { useBannerDismissal } from './bannerDismissal';
 import { ROWS_PER_PAGE, bucketSavingsText, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';
@@ -833,6 +834,8 @@ export default function ObjectsPage({
     writesBlocked,
     runningJobs,
   });
+  const bannerDismissal = useBannerDismissal();
+  const bannerShown = banner && !(banner.dismissible && bannerDismissal.dismissed === banner.text);
   const savings = signInNeeded || s3.error ? null : savingsCaption(s3.deltaSummary ?? null);
 
   const progress = s3.bulkProgress && s3.bulkProgress.phase !== 'confirming' ? s3.bulkProgress : null;
@@ -880,9 +883,10 @@ export default function ObjectsPage({
             }
           />
         )}
-        {banner && (
+        {banner && bannerShown && (
           <Banner
             urgent={banner.urgent}
+            onDismiss={banner.dismissible ? () => bannerDismissal.dismiss(banner.text) : undefined}
             action={
               banner.action === 'backends' ? (
                 <Link className="kit-btn kit-btn--flat" href={BACKENDS}>Open Backends</Link>
@@ -930,7 +934,7 @@ export default function ObjectsPage({
               <PathBar
                 crumbs={titleIsBucket && !prefix ? [] : crumbs}
                 max={phone ? 3 : 5}
-                caption={searchOpen ? [] : [(s3.loading && rows.length === 0) || s3.error || signInNeeded ? null : listingCaption(named.folders.length, objects, s3.isTruncated && !q), savings]}
+                caption={searchOpen ? [] : [(s3.loading && rows.length === 0) || s3.error || signInNeeded || !caps.canListFolder ? null : listingCaption(named.folders.length, objects, s3.isTruncated && !q), savings]}
               />
             )}
             {uploads && !searchOpen && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}

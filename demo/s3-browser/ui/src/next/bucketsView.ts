@@ -223,9 +223,9 @@ export function newBucketNameError(name: string, existing: readonly string[], ru
   return existing.includes(n) ? 'A bucket with this name exists' : undefined;
 }
 
-/** The body of Delete Bucket, from the count of a small listing. */
+/** The body of Delete Bucket, from the count of a small listing; `counted` is the running counter of the bucket, when known. */
 export type ContentCheck = { state: 'checking' } | { state: 'known'; count: number; truncated: boolean } | { state: 'error' };
-export function deleteBucketText(name: string, check: ContentCheck, hasSettings: boolean): { text: string; blocked: boolean } {
+export function deleteBucketText(name: string, check: ContentCheck, hasSettings: boolean, counted?: number): { text: string; blocked: boolean } {
   const kept = hasSettings ? '. Its settings stay: a new bucket with this name gets them' : '';
   switch (check.state) {
     case 'checking':
@@ -235,7 +235,8 @@ export function deleteBucketText(name: string, check: ContentCheck, hasSettings:
     case 'known':
       if (check.count === 0) return { text: `The bucket is empty${kept}. This cannot be undone`, blocked: false };
       return {
-        text: `${name} holds ${check.truncated ? `${check.count} or more objects` : plural(check.count, 'object')}. The proxy deletes only an empty bucket: delete or move the objects first`,
+        // The listing stops at a cap: the counter of the bucket page gives the number that page shows.
+        text: `${name} holds ${check.truncated ? (counted !== undefined && counted >= check.count ? plural(counted, 'object') : `${check.count} or more objects`) : plural(check.count, 'object')}. The proxy deletes only an empty bucket: delete or move the objects first`,
         blocked: true,
       };
   }

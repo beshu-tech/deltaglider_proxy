@@ -44,7 +44,7 @@ import { SettingOutlined } from '@ant-design/icons';
 import { useColors, useTheme } from '../ThemeContext';
 import { formatBytes, clamp, noun } from '../utils';
 import { HERO_DIGIT_EM, heroFontPx } from '../heroNumberSize';
-import { biggestSaveSentence, heroPresentation, monthlyCost, savingsColors } from '../savings';
+import { biggestSaveSentence, heroPresentation, monthlyCost, savingsColors, storedAboveOriginalNote } from '../savings';
 import { useFixedOverlayPosition } from '../useFixedOverlayPosition';
 import { readStorage, writeStorage } from '../safeStorage';
 import { activateOnKey } from '../keyboard';
@@ -756,6 +756,12 @@ function HeroInner({
             <FooterFact
               text={biggestSaveSentence(biggestSave.bucket, formatBytes(biggestSave.bytes))}
             />
+          </>
+        )}
+        {storedAboveOriginalNote(totalOriginal, totalStored) && (
+          <>
+            <Dot colors={colors} />
+            <FooterFact text={storedAboveOriginalNote(totalOriginal, totalStored) ?? ''} />
           </>
         )}
         {referenceShare !== null && referenceShare > 0 && referenceShare <= 1 && (

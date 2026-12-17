@@ -13,6 +13,7 @@ import {
   searchPlaceholder,
   searchReducer,
   searchScope,
+  sortedMatches,
   wantsSearchStart,
   clearSearchStart,
   withSearchView,
@@ -127,4 +128,10 @@ describe('the memory of a page load', () => {
     clearSearchStart();
     expect(wantsSearchStart('r', '', 'x')).toBe(false);
   });
+});
+
+test('matches sort like the folder list: numbers by value (R2-35)', () => {
+  const keys = ['v/1.610.0/a.zip', 'v/1.62.0/a.zip', 'v/1.9.0/a.zip'];
+  expect(sortedMatches(page(keys).matches).map((m) => m.key)).toEqual(['v/1.9.0/a.zip', 'v/1.62.0/a.zip', 'v/1.610.0/a.zip']);
+  expect(page(keys).matches.map((m) => m.key)).toEqual(keys);
 });

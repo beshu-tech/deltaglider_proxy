@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Link } from 'react-aria-components';
 import { searchObjects, type SearchMatch } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
@@ -19,6 +19,7 @@ import {
   searchPlaceholder,
   searchReducer,
   searchScope,
+  sortedMatches,
   wantsSearchStart,
   type SearchStatus,
 } from './searchView';
@@ -54,6 +55,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
   const [state, dispatch] = useReducer(searchReducer, null, () => recallSearch(bucket, prefix, q) ?? IDLE);
   const [autoStart] = useState(() => q !== '' && wantsSearchStart(bucket, prefix, q));
   const scope = searchScope(bucket, prefix);
+  const ordered = useMemo(() => sortedMatches(state.matches), [state.matches]);
   const input = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const abort = useRef<AbortController | null>(null);
@@ -242,7 +244,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
         <DataTable
           label={`Keys ${scope} that hold “${q}”`}
           columns={columns}
-          rows={state.matches}
+          rows={ordered}
           rowKey={(m) => m.key}
           sort={NO_SORT}
           onSort={() => undefined}

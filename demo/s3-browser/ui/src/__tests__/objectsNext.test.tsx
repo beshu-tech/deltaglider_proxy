@@ -439,4 +439,6 @@ test('an empty listing of a bucket the account may not list says so, never "Noth
   show(blind, false, { objects: [], prefix: 'many-folders/' });
   expect(await screen.findByText('You Cannot List This Folder')).toBeInTheDocument();
   expect(screen.queryByText(/Nothing is stored/)).toBeNull();
+  // No count beside it: the screen cannot know one (R2-34).
+  expect(screen.queryByText(/\b0 objects\b/)).toBeNull();
 });

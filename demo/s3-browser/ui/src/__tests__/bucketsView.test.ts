@@ -152,4 +152,7 @@ test('Delete Bucket says what it can do: only an empty bucket goes, and kept set
   );
   expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, false)).toMatchObject({ blocked: true });
   expect(deleteBucketText('releases', { state: 'error' }, false)).toMatchObject({ blocked: false });
+  // The cut listing says "100 or more"; the number of the bucket page wins when it is known (R2-33).
+  expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, false).text).toContain('releases holds 100 or more objects');
+  expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, false, 1514).text).toContain('releases holds 1514 objects');
 });

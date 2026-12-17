@@ -82,6 +82,13 @@ export function summarizeScopeSavings(
   return { pct, pctOneDecimal, savedBytes: saved, empty: false };
 }
 
+/** Why "Saved 0 B" shows beside a Stored figure above the Original one: the reference files count in Stored. */
+export function storedAboveOriginalNote(originalBytes: number, storedBytes: number): string | null {
+  return originalBytes > 0 && storedBytes > originalBytes
+    ? 'Stored is more than the original size because it includes the reference files that the deltas need.'
+    : null;
+}
+
 /**
  * The per-OBJECT savings view, intended for the single-row InspectorPanel
  * + the post-upload batch summary in UploadPage. Differs from
