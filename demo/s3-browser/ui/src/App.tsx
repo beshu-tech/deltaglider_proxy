@@ -40,7 +40,7 @@ import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
 import { arriveOnMigratedScreen, isNextSearch, settingsItemName, withNextFlag } from './nextUi';
 import { writeStorage } from './safeStorage';
-import { pageHeading, pageTitle, useOpenDocTitle } from './pageTitle';
+import { adminTabLabel, pageHeading, pageTitle, useOpenDocTitle, usePageSubject } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
 import { identitySummary } from './identitySummary';
 import { useNextUploads } from './next/useNextUploads';
@@ -323,6 +323,7 @@ export default function App() {
 
   const screens = useBreakpoint();
   const openDoc = useOpenDocTitle();
+  const subject = usePageSubject();
   const isMobile = !screens.md;
   const mainRef = useRef<HTMLElement>(null);
 
@@ -338,10 +339,10 @@ export default function App() {
   // unsaved-edits "● " marker that useDirtyGlobalIndicators owns.
   useEffect(() => {
     const route = target?.kind === 'page' ? target.route : null;
-    const label = view === 'admin' ? ((route && settingsItemName(route)) ?? headerForPath(subPath)?.title) : undefined;
+    const label = view === 'admin' ? adminTabLabel(target, subject, route && settingsItemName(route), headerForPath(subPath)?.title) : undefined;
     const marker = document.title.startsWith('● ') ? '● ' : '';
     document.title = marker + pageTitle(view, activeBucket, label, { folder: s3.prefix, doc: openDoc });
-  }, [view, activeBucket, subPath, target, s3.prefix, openDoc]);
+  }, [view, activeBucket, subPath, target, s3.prefix, openDoc, subject]);
 
   // Focus management: move focus to main content area on view change
   useEffect(() => {
@@ -724,8 +725,8 @@ export default function App() {
 
           <main id="main-content" ref={mainRef} tabIndex={-1} style={{ outline: 'none', flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
             {/* The one level-1 heading: names the view for assistive tech
-                (the upload page renders its own visible h1). */}
-            {view !== 'upload' && <h1 className="sr-only">{pageHeading(view, activeBucket, view === 'admin' ? headerForPath(subPath)?.title : undefined, { folder: s3.prefix, doc: openDoc })}</h1>}
+                (the upload page and an open doc render their own visible h1). */}
+            {view !== 'upload' && !(view === 'docs' && openDoc) && <h1 className="sr-only">{pageHeading(view, activeBucket, { folder: s3.prefix, doc: openDoc })}</h1>}
             {/* A plain div: AntD's Layout.Content is a second <main>. */}
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
               {view === 'browser' && <StorageBanner enabled={hasAdminSession && canAdmin} onFix={() => navigate(buildViewUrl('admin', 'system'))} />}

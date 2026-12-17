@@ -30,7 +30,7 @@ export default function MissingBucketScreen({ bucket, buckets, onOpenBucket, ava
       style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: '64px 16px', textAlign: 'center' }}
     >
       <InboxOutlined aria-hidden="true" style={{ fontSize: 32, color: TEXT_MUTED }} />
-      <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600, color: TEXT_PRIMARY, fontFamily: 'var(--font-ui)', overflowWrap: 'anywhere' }}>
+      <h2 style={{ margin: 0, fontSize: 20, fontWeight: 600, color: TEXT_PRIMARY, fontFamily: 'var(--font-ui)', overflowWrap: 'anywhere' }}>
         {down ? (
           <>
             Backend of <code>{bucket}</code> does not answer
@@ -44,7 +44,7 @@ export default function MissingBucketScreen({ bucket, buckets, onOpenBucket, ava
             No bucket named <code>{bucket}</code>
           </>
         )}
-      </h1>
+      </h2>
       <p style={{ margin: 0, maxWidth: 520, fontSize: 14, color: TEXT_SECONDARY, fontFamily: 'var(--font-ui)', lineHeight: 1.5 }}>
         {down
           ? 'The storage backend of this bucket is not available now. The bucket and its objects are not lost. Try again in a moment.'

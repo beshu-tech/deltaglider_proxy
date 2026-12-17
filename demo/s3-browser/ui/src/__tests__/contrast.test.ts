@@ -32,6 +32,17 @@ for (const { name, colors: c, antd: t } of ALL_THEMES) {
   });
 }
 
+// R2-28: a danger text button (Remove) takes its text from the error seed; it sits on every surface.
+for (const { name, colors: c, antd: t } of ALL_THEMES) {
+  test(`${name}: the error colour reaches 4.5:1 as text on every surface`, () => {
+    const seed = (t.token as { colorError: string }).colorError;
+    const fails = Object.entries({ BG_BASE: c.BG_BASE, BG_SIDEBAR: c.BG_SIDEBAR, BG_CARD: c.BG_CARD, BG_ELEVATED: c.BG_ELEVATED })
+      .filter(([, bg]) => !meetsAA(ratio(seed, bg)))
+      .map(([n, bg]) => `${seed} on ${n} ${bg}: ${ratio(seed, bg).toFixed(2)}`);
+    assert.deepEqual(fails, []);
+  });
+}
+
 // B37: links use the brand teal and reach 4.5:1 on every surface.
 for (const { name, colors: c, antd: t } of ALL_THEMES) {
   test(`${name}: link colour is the brand teal and reaches 4.5:1`, () => {

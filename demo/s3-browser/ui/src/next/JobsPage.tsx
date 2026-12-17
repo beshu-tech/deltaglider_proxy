@@ -61,6 +61,7 @@ import {
 } from './jobRunsView';
 import { removeFailure, STOP_ANSWER_MS, stepStop, stopLine, stopRefusal, stopRetryable, type StopEvent, type StopState } from './jobStop';
 import { formatClock } from '../dateTime';
+import { setPageSubject } from '../pageTitle';
 import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
@@ -307,6 +308,13 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
       return null;
     }
   };
+
+  // The tab names the open job, not only the list.
+  const subject = record ? runHeading(record) : undefined;
+  useEffect(() => {
+    setPageSubject(subject);
+    return () => setPageSubject(undefined);
+  }, [subject]);
 
   const crumbs = [{ label: 'Jobs', href: backHref }, ...(record ? [{ label: runHeading(record), href: withParams(LIST_HREF, { job: id }) }] : [])];
   const what = rule ? 'run' : 'job';

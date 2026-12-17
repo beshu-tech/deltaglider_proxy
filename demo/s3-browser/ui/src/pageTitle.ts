@@ -33,8 +33,16 @@ export function pageTitle(view: View, bucket: string, adminPageLabel?: string, d
   }
 }
 
+/** The Settings page that a tab names: the open thing, the item, the setup wizard, "not found", else the page label (every page has a name). Pure. */
+export function adminTabLabel(target: { kind: 'page'; route: { page: string } } | { kind: 'missing' } | null | undefined, subject: string | undefined, itemName: string | null | undefined, label: string | undefined): string | undefined {
+  if (target?.kind === 'missing') return 'Page not found';
+  if (target?.kind === 'page' && target.route.page === 'setup') return 'Setup wizard';
+  if (subject) return subject;
+  return itemName ?? label;
+}
+
 /** The level-1 heading of a view: the tab title without the product name, so the two never repeat each other. Pure. */
-export function pageHeading(view: View, bucket: string, adminPageLabel?: string, detail: PageDetail = {}): string {
+export function pageHeading(view: View, bucket: string, detail: PageDetail = {}): string {
   switch (view) {
     case 'browser': {
       if (!bucket) return 'Browse buckets';
@@ -45,27 +53,41 @@ export function pageHeading(view: View, bucket: string, adminPageLabel?: string,
       return bucket ? `Upload to ${bucket}` : 'Upload';
     case 'docs':
       return detail.doc ?? 'Documentation';
+    // The page's own visible heading (level 2) names the page: the h1 names the area, so a reader does not hear it twice.
     case 'admin':
-      return adminPageLabel ?? 'Settings';
+      return 'Settings';
   }
 }
 
-let openDoc: string | undefined;
-const listeners = new Set<() => void>();
+/** A title that a page reports about itself (the open document, the open job); App reads it for the tab title. */
+function titleSlot() {
+  let value: string | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    set(title: string | undefined): void {
+      if (value === title) return;
+      value = title;
+      listeners.forEach((l) => l());
+    },
+    use(): string | undefined {
+      return useSyncExternalStore(
+        (l) => {
+          listeners.add(l);
+          return () => listeners.delete(l);
+        },
+        () => value,
+      );
+    },
+  };
+}
+
+const docSlot = titleSlot();
+const subjectSlot = titleSlot();
 
 /** The docs viewer reports the title of the open document here; App puts it in the tab title and the heading. */
-export function setOpenDocTitle(title: string | undefined): void {
-  if (openDoc === title) return;
-  openDoc = title;
-  listeners.forEach((l) => l());
-}
+export const setOpenDocTitle = docSlot.set;
+export const useOpenDocTitle = docSlot.use;
 
-export function useOpenDocTitle(): string | undefined {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => openDoc,
-  );
-}
+/** A Settings page that shows one thing (a job, a run) reports its name here; App puts it in the tab title. */
+export const setPageSubject = subjectSlot.set;
+export const usePageSubject = subjectSlot.use;

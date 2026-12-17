@@ -93,7 +93,7 @@ export const lightTheme = {
     colorBgElevated: L.BG_ELEVATED,
     colorBorderSecondary: L.BORDER,
     colorSuccess: '#059669',
-    colorError: '#e11d48',
+    colorError: L.ACCENT_RED,
     colorWarning: '#d97706',
     colorTextBase: L.TEXT_PRIMARY,
     borderRadius: 8,
@@ -197,7 +197,7 @@ function xpTheme(isDark: boolean) {
       colorTextPlaceholder: c.TEXT_FAINT,
       ...(isDark
         ? { colorSuccess: c.ACCENT_GREEN, colorError: c.ACCENT_RED, colorWarning: c.ACCENT_AMBER }
-        : { colorSuccess: '#2f9a2f', colorError: '#c8342a', colorWarning: '#e08a00' }),
+        : { colorSuccess: '#2f9a2f', colorError: c.ACCENT_RED, colorWarning: '#e08a00' }),
       colorInfo: c.ACCENT_BLUE,
       fontSize: 13,
       controlHeight: 28,
