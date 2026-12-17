@@ -461,9 +461,11 @@ export default function ObjectsPage({
   const lastPlace = useRef(place);
   useEffect(() => {
     if (lastPlace.current === place) return;
+    const chosenForUser = lastPlace.current.startsWith('\u0000');
     lastPlace.current = place;
     setDrawerOpen(false);
-    mainRef.current?.focus();
+    // The first bucket arrives on its own (a sign-in, a bare URL): focus stays where the arrival put it.
+    if (!chosenForUser) mainRef.current?.focus();
   }, [place]);
 
   // A deleted row hands focus to its neighbour; selection mode gives it back to what started it.

@@ -34,8 +34,21 @@ test('a key or a press before the frame means the user took over: focus stays wh
 
 test('focusPageTitle moves focus to the h1 of the page that replaced the sign-in (R3-23)', async () => {
   const { focusPageTitle } = await import('../kit/focus');
-  render(<h1>Objects</h1>);
+  const { rerender } = render(<h1 key="gate">Sign In</h1>);
   focusPageTitle();
+  rerender(<h1 key="page">Objects</h1>);
+  await frame();
+  await frame();
+  expect(screen.getByRole('heading', { name: 'Objects' })).toHaveFocus();
+});
+
+test('focusPageTitle skips the title of the sign-in that is still on the page and waits for the new one', async () => {
+  const { focusPageTitle } = await import('../kit/focus');
+  const { rerender } = render(<h1 key="gate">Sign In</h1>);
+  focusPageTitle();
+  await frame();
+  expect(screen.getByRole('heading', { name: 'Sign In' })).not.toHaveFocus();
+  rerender(<h1 key="page">Objects</h1>);
   await frame();
   await frame();
   expect(screen.getByRole('heading', { name: 'Objects' })).toHaveFocus();

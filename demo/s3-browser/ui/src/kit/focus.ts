@@ -217,8 +217,10 @@ export function focusDrawerStart(layer?: ParentNode | null): void {
 
 /** A page that replaced the one in focus (a sign-in): focus goes to its title once it is in the page, so a reader hears where they are. */
 export function focusPageTitle(): void {
+  // The title of the page that is leaving (the sign-in) is still here when this runs: it is never the target.
+  const leaving = new Set<Element>(document.querySelectorAll('h1'));
   focusWhenPresent(() => {
-    const h1 = document.querySelector<HTMLElement>('h1');
+    const h1 = [...document.querySelectorAll<HTMLElement>('h1')].find((h) => !leaving.has(h)) ?? null;
     if (h1 && !h1.hasAttribute('tabindex')) h1.tabIndex = -1;
     return h1;
   }, 240);
