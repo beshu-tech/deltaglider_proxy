@@ -214,7 +214,7 @@ export default function Sidebar({
     return () => {
       cancelled = true;
     };
-  }, [onBucketChange, onBucketsChanged, onBucketNamesChanged, includeBucketOrigins, reloadSignal, messageApi]);
+  }, [onBucketChange, onBucketsChanged, onBucketNamesChanged, onSignInNeeded, includeBucketOrigins, reloadSignal, messageApi]);
 
   useEffect(() => {
     if (createBucketFocusSignal <= 0) return;
