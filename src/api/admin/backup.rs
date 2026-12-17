@@ -2069,11 +2069,6 @@ async fn import_backup_iam(
         && declarative.is_none()
         && crate::iam::AuthSurface::of_users(&db.load_users()?, &when_empty).has_credential())
     .then_some(&when_empty);
-    // A declarative reconcile that fails puts this back.
-    let before = match declarative {
-        Some(_) => Some(iam_backup_of(&db)?),
-        None => None,
-    };
     let mut result = db
         .restore_iam(&backup, mode, bootstrap.as_ref(), keep_credential)
         .inspect_err(|e| {
@@ -2082,9 +2077,12 @@ async fn import_backup_iam(
 
     // The backup holds no secret for a user whose key comes from the
     // environment: the running YAML puts those back, under the same lock.
-    let mut undone: Option<String> = None;
-    let rebuild_result = match (&declarative, before) {
-        (Some(yaml), Some(before)) => {
+    // A declarative config refuses `POST /backup`, so this runs only in a zip
+    // restore that made the config declarative; on an error its
+    // `RestoreSnapshot` puts the IAM database back.
+    let mut refused: Option<String> = None;
+    let rebuild_result = match &declarative {
+        Some(yaml) => {
             match crate::iam::reconcile_declarative_iam(&db, yaml) {
                 Ok(stats) => {
                     count_reconcile_deletes(&mut result, &stats.users_deleted);
@@ -2098,26 +2096,14 @@ async fn import_backup_iam(
                 }
                 Err(e) => {
                     tracing::warn!("IAM restore: the declarative reconcile failed: {e}");
-                    undone = Some(
-                        match db.restore_iam(&before, IamRestoreMode::Replace, None, None) {
-                            Ok(put_back) => {
-                                result.stale_user_ids.extend(put_back.stale_user_ids);
-                                format!(
-                                    "the IAM restore is undone: the users of the config do not \
-                                     apply on top of it: {e}"
-                                )
-                            }
-                            Err(pb) => format!(
-                                "the users of the config do not apply on top of the IAM \
-                                 restore ({e}), and putting the IAM database back failed: {pb}"
-                            ),
-                        },
-                    );
+                    refused = Some(format!(
+                        "the users of the config do not apply on top of the IAM restore: {e}"
+                    ));
                 }
             }
             super::users::rebuild_iam_index_declarative(&db, &state.iam_state, when_empty)
         }
-        _ => rebuild_iam_index(&db, &state.iam_state),
+        None => rebuild_iam_index(&db, &state.iam_state),
     };
     // Reload OAuth providers into memory (otherwise imported providers
     // won't work until restart). A replace can also leave none.
@@ -2133,8 +2119,8 @@ async fn import_backup_iam(
     if let Some(ref ext_auth) = state.external_auth {
         ext_auth.spawn_discovery();
     }
-    let target = match &undone {
-        Some(_) => format!("{mode:?}: undone, {ended} sessions ended"),
+    let target = match &refused {
+        Some(_) => format!("{mode:?}: the config users do not apply, {ended} sessions ended"),
         None => format!(
             "{mode:?}: {}u+{}g+{}ext_id created, {}u+{}g deleted, {ended} sessions ended",
             result.users_created,
@@ -2149,7 +2135,7 @@ async fn import_backup_iam(
         || trigger_config_sync(&state),
         || audit_log("import_backup", "admin", &target, &headers),
     )?;
-    match undone {
+    match refused {
         Some(why) => Err(AdminError::conflict(why)),
         None => Ok(Json(result)),
     }

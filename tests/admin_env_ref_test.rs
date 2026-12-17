@@ -1678,3 +1678,167 @@ async fn a_declarative_backup_restores_its_env_sourced_users_at_once() {
         "{body}"
     );
 }
+
+/// The users and groups of `GET /users` and `GET /groups`, without the
+/// fields that a re-insert changes (versions, times, permission row ids).
+async fn iam_rows(admin: &Client, server: &TestServer) -> Value {
+    let perms = |p: &Value| -> Value {
+        p.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| json!([r["effect"], r["actions"], r["resources"], r["conditions"]]))
+            .collect()
+    };
+    let mut rows = json!({});
+    for (what, fields) in [
+        (
+            "users",
+            &[
+                "id",
+                "name",
+                "access_key_id",
+                "enabled",
+                "group_ids",
+                "auth_source",
+            ][..],
+        ),
+        ("groups", &["id", "name", "description", "member_ids"][..]),
+    ] {
+        let list: Value = admin
+            .get(url(server, what))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let mut picked: Vec<Value> = list
+            .as_array()
+            .unwrap_or_else(|| panic!("{what}: {list}"))
+            .iter()
+            .map(|r| {
+                let mut o: serde_json::Map<String, Value> = fields
+                    .iter()
+                    .map(|f| (f.to_string(), r[*f].clone()))
+                    .collect();
+                o.insert("permissions".into(), perms(&r["permissions"]));
+                Value::Object(o)
+            })
+            .collect();
+        picked.sort_by_key(|r| r["name"].to_string());
+        rows[what] = Value::Array(picked);
+    }
+    rows
+}
+
+/// A GUI host restores the zip of a declarative host whose users do not
+/// apply on top of its IAM part (a backup user holds the access key of a
+/// config user): `409` with the reason, and the restore is rolled back. The
+/// IAM database is as before, the users sign as before, and the audit names
+/// the restore and its rollback.
+#[tokio::test]
+async fn a_restore_that_the_config_users_do_not_fit_is_rolled_back() {
+    // A literal secret: a rollback cannot leave `declarative` while a user
+    // secret comes from the environment.
+    let access = dr_access("declarative").replace("${env:DR_CI_SK}", DR_CI_SK);
+    let source = TestServer::builder()
+        .extra_yaml_section("access", &access)
+        .build()
+        .await;
+    let zip = admin_http_client(&source.endpoint())
+        .await
+        .get(url(&source, "backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let zip = edited_backup(&zip, |name, bytes| {
+        if name != "iam.json" {
+            return bytes;
+        }
+        let mut iam: Value = serde_json::from_slice(&bytes).unwrap();
+        iam["users"] = json!([{
+            "id": 7, "name": "old-alice", "access_key_id": "AKCIDR0001",
+            "secret_access_key": "old-alice-secret-0001", "enabled": true,
+            "permissions": [{ "id": 0, "effect": "Allow", "actions": ["*"], "resources": ["*"] }],
+            "group_ids": []
+        }]);
+        serde_json::to_vec(&iam).unwrap()
+    });
+
+    let target = TestServer::builder().build().await;
+    let admin = admin_http_client(&target.endpoint()).await;
+    let perms = json!([{ "actions": ["*"], "resources": ["*"] }]);
+    let resp = admin
+        .post(url(&target, "groups"))
+        .json(&json!({ "name": "Engineering", "permissions": perms }))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success(), "{}", resp.text().await.unwrap());
+    let dana: Value = admin
+        .post(url(&target, "users"))
+        .json(&json!({ "name": "dana", "permissions": perms }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let dana_key = dana["access_key_id"].as_str().unwrap().to_string();
+    let dana_secret = dana["secret_access_key"].as_str().unwrap().to_string();
+    let before = iam_rows(&admin, &target).await;
+    assert_eq!(
+        before["users"].as_array().unwrap().len(),
+        2,
+        "dana and legacy-admin: {before}"
+    );
+
+    let resp = admin
+        .post(url(&target, "backup?mode=preserve-bootstrap"))
+        .header("content-type", "application/zip")
+        .body(zip)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("do not apply"), "{body}");
+    assert!(body.contains("rolled back"), "{body}");
+
+    assert_eq!(iam_rows(&admin, &target).await, before);
+    assert!(
+        target.s3_client().await.list_buckets().send().await.is_ok(),
+        "the bootstrap pair must still sign"
+    );
+    for (key, secret, signs) in [
+        (dana_key.as_str(), dana_secret.as_str(), true),
+        ("AKCIDR0001", "old-alice-secret-0001", false),
+        ("AKCIDR0001", DR_CI_SK, false),
+    ] {
+        let s3 = target.s3_client_with_creds(key, secret).await;
+        assert_eq!(s3.list_buckets().send().await.is_ok(), signs, "{key}");
+    }
+    let audit: Value = admin
+        .get(url(&target, "audit?limit=200"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = audit["entries"]
+        .as_array()
+        .or(audit.as_array())
+        .expect("audit rows");
+    let has = |action: &str, part: &str| {
+        rows.iter().any(|e| {
+            e["action"] == action && e["target"].as_str().is_some_and(|t| t.contains(part))
+        })
+    };
+    assert!(has("import_backup", "do not apply"), "{audit}");
+    assert!(has("restore_rollback", "full backup"), "{audit}");
+}
