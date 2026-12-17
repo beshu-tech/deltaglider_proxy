@@ -36,6 +36,7 @@ import { useCopyToClipboard } from '../useCopyToClipboard';
 import { confirmDialog } from '../confirmDialog';
 import { tint } from '../themeVars';
 import { formatDate } from '../dateTime';
+import { firstField, focusWhenPresent } from '../kit/focus';
 
 const { Text } = Typography;
 
@@ -260,6 +261,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
           if (!(await confirmDiscardEdits(IAM_DIRTY_KEYS.providers))) return;
           setCreating(true);
           setSelectedProviderId(null);
+          focusWhenPresent(() => firstField(document.querySelector('[data-provider-editor]')));
         }}
       >
         New provider
@@ -342,7 +344,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
         {/* Right: provider form — keyed remount resets state per selection
             (key={provider.id} for edit, key="new" for create), so there's no
             imperative prop→state mirror. */}
-        <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+        <div data-provider-editor style={{ flex: '1 1 280px', minWidth: 0 }}>
           {creating ? (
             <ProviderForm
               key="new"

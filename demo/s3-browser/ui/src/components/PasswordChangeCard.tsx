@@ -10,6 +10,7 @@ import FormField from './FormField';
 import MaskedSecretInput from './MaskedSecretInput';
 import { CodeTokenText } from './CodeTokenText';
 import { useColors } from '../ThemeContext';
+import { focusFirstInvalid } from '../kit/focus';
 
 export default function PasswordChangeCard() {
   const { cardStyle, inputRadius } = useCardStyles();
@@ -34,7 +35,10 @@ export default function PasswordChangeCard() {
 
   const handleSubmit = async () => {
     setShowFieldErrors(true);
-    if (currentError || newError) return;
+    if (currentError || newError) {
+      focusFirstInvalid();
+      return;
+    }
     setChanging(true);
     setResult(null);
     try {

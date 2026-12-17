@@ -170,7 +170,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
                 </Fragment>
               ),
             )}
-            <ActionRow icon="add" label="Add Header" onPress={addHeader} />
+            <ActionRow icon="add" label="Add Header" adds onPress={addHeader} />
           </BoxedGroup>
         </>
       ) : (

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link, Toolbar } from 'react-aria-components';
 import { IconButton } from './Button';
 import { Icon, type IconName } from './Icon';
+import { focusAfterRemoval } from './focus';
 
 /** The app top bar: start = the view's main actions, center = title or switcher, end = search and menus. */
 export function TopBar({ start, center, end, mode = 'normal' }: { start?: ReactNode; center?: ReactNode; end?: ReactNode; mode?: 'normal' | 'selection' }) {
@@ -43,7 +44,17 @@ export function Banner({ children, action, urgent = false, info = false, onDismi
       <Icon name={info ? 'info' : 'warning'} />
       <span className="kit-banner__text">{children}</span>
       {action && <span className="kit-banner__actions">{action}</span>}
-      {onDismiss && <IconButton label="Dismiss" icon="close" onPress={onDismiss} />}
+      {onDismiss && (
+        <IconButton
+          label="Dismiss"
+          icon="close"
+          onPress={() => {
+            // The focused button leaves with the strip: focus goes to the page title.
+            onDismiss();
+            focusAfterRemoval();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import {
 } from 'react-aria-components';
 import { IconButton } from './Button';
 import { Icon, LeaveMark, type IconName } from './Icon';
+import { FIELD, focusWhenPresent } from './focus';
 
 /**
  * A group of rows in a rounded box; the caption below explains the group.
@@ -74,18 +75,28 @@ const ACTION_ROW_CLASS = {
  * A row that runs an action (Add, Remove…). A disabled row names its reason
  * in visible text: pass the id of that text as `describedBy`.
  */
-export function ActionRow({ label, icon, onPress, isDisabled, describedBy, destructive }: {
+export function ActionRow({ label, icon, onPress, isDisabled, describedBy, destructive, adds }: {
   label: string;
   icon?: IconName;
   onPress: () => void;
   isDisabled?: boolean;
   describedBy?: string;
   destructive?: boolean;
+  /** The action adds a row of fields to this box: focus goes to the first new field. */
+  adds?: boolean;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const press = () => {
+    const box = button.current?.closest('.kit-box') ?? null;
+    const before = box ? box.querySelectorAll(FIELD).length : 0;
+    onPress();
+    if (adds) focusWhenPresent(() => (box?.querySelectorAll<HTMLElement>(FIELD)[before]) ?? null);
+  };
   return (
     <RacButton
+      ref={button}
       className={ACTION_ROW_CLASS[destructive ? 'destructive' : 'normal']}
-      onPress={onPress}
+      onPress={press}
       isDisabled={isDisabled}
       aria-describedby={describedBy}
     >

@@ -22,6 +22,7 @@ import type { ReactNode } from 'react';
 import { Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
+import { firstField, focusWhenPresent } from '../kit/focus';
 
 /** Anything editable by this component must carry a stable string id. */
 interface HasId {
@@ -81,13 +82,18 @@ export default function RowListEditor<T extends HasId>({
   const update = (id: string, patch: Partial<T>) =>
     onChange(items.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const remove = (id: string) => onChange(items.filter((r) => r.id !== id));
-  const add = () => onChange([...items, newItem()]);
+  // The new row opens on its first field, so the add button does not keep focus while the row asks for input.
+  const add = () => {
+    const item = newItem();
+    onChange([...items, item]);
+    focusWhenPresent(() => firstField(document.querySelector(`[data-row-id="${CSS.escape(item.id)}"]`)));
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap, ...style }}>
       {items.length === 0 && emptyHint != null && emptyHint}
       {items.map((item) => (
-        <div key={item.id}>
+        <div key={item.id} data-row-id={item.id}>
           {renderRow(
             item,
             (patch) => update(item.id, patch),

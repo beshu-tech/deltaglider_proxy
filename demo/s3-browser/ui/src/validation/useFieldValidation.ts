@@ -31,6 +31,7 @@
  */
 import { useCallback, useRef, useState } from 'react';
 import type { Validator } from './validators';
+import { focusFirstInvalid } from '../kit/focus';
 
 interface FieldBinding {
   /** The sentence to show (only once touched or submitted), else undefined. */
@@ -119,7 +120,9 @@ export function useFieldValidation(): FieldValidation {
 
   const submit = useCallback(() => {
     setSubmitted(true);
-    return errorsRef.current.size === 0;
+    const ok = errorsRef.current.size === 0;
+    if (!ok) focusFirstInvalid();
+    return ok;
   }, []);
 
   const reset = useCallback(() => {

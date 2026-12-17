@@ -493,7 +493,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
             }
           />
         ))}
-        <ActionRow icon="add" label="Add Resource" onPress={() => setResources((rs) => [...rs, ''])} />
+        <ActionRow icon="add" label="Add Resource" adds onPress={() => setResources((rs) => [...rs, ''])} />
       </BoxedGroup>
 
       <section className="kit-group">
@@ -548,7 +548,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
               }
             />
           ))}
-          <ActionRow icon="add" label="Add List Prefix" onPress={() => setPrefixes((p) => ({ ...p, rows: [...p.rows, { id: freshRowId(), text: '' }] }))} />
+          <ActionRow icon="add" label="Add List Prefix" adds onPress={() => setPrefixes((p) => ({ ...p, rows: [...p.rows, { id: freshRowId(), text: '' }] }))} />
           {otherConditions(conditions).map((c) => (
             <PropertyRow key={`${c.operator}:${c.key}`} label={`${c.operator} on ${c.key}`} mono below={c.values.join(', ')} />
           ))}

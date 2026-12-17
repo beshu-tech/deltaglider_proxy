@@ -65,6 +65,7 @@ import { bucketsWhoseEncryptionChanged, dominantTransition, manualReencryptTrans
 import type { EffectiveEncryption } from '../adminApi';
 import { numericCompare } from '../utils';
 import { BUCKET_SETTINGS_PARAM, parseAdminQuery } from '../urlState';
+import { focusWhenPresent } from '../kit/focus';
 
 interface Props {
   onSessionExpired?: () => void;
@@ -359,6 +360,8 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
     const id = freshId();
     setRows((cur) => [...cur, { _id: id, name: '', ...DEFAULT_ROW_FIELDS }]);
     setExpandedKey(id);
+    // The draft's name is the first thing to type.
+    focusWhenPresent(() => [...document.querySelectorAll<HTMLElement>('input[aria-label="Bucket name"]')].find((i) => (i as HTMLInputElement).value === '') ?? null);
   };
 
   // ── Display list: every real bucket (with its row when one exists), then

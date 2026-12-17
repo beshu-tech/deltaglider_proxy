@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { focusFirstInvalid } from '../../kit/focus';
 
 /**
  * When a field of a rules page shows its validation error — the rule of the
@@ -23,7 +24,10 @@ export function useErrorGate() {
   );
   const props = useCallback((key: string) => ({ onBlur: () => touch(key) }), [touch]);
   const show = useCallback((key: string) => submitted || left.has(key), [submitted, left]);
-  const submit = useCallback(() => setSubmitted(true), []);
+  const submit = useCallback(() => {
+    setSubmitted(true);
+    focusFirstInvalid();
+  }, []);
   const reset = useCallback(() => {
     setSubmitted(false);
     setLeft(new Set());
