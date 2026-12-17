@@ -68,7 +68,8 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
   // Another title is another dialog in the same place (a step): it starts clean.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the title changes
   useLayoutEffect(() => reset(true), [title]);
-  const typed = changed && !escapeKeepsInput && !isBusy;
+  // While its own action runs the dialog is not held back: the action may open the new page itself (New Group, New Folder).
+  const typed = changed && !escapeKeepsInput && !isBusy && !action?.isPending;
   const [missing, setMissing] = useState<string[]>([]);
   const off = Boolean(action?.isDisabled);
   // A disabled action says why: the empty required fields (a field with a wrong value shows its own reason).

@@ -117,3 +117,47 @@ test('with nothing typed, Back is not held, and a changed form arms the reload p
   window.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(true);
 });
+
+// Combination R2-02 + steps: the fields that come back from a review step are new elements with the typed values.
+test('typed input is still asked about after a step went to a review and back', async () => {
+  const close = vi.fn();
+  function Steps() {
+    const [review, setReview] = useState(false);
+    const [name, setName] = useState('');
+    return (
+      <ActionDialog
+        title="Set Credentials"
+        onEscape={review ? () => setReview(false) : close}
+        escapeKeepsInput={review}
+        action={{ label: review ? 'Save' : 'Continue', onPress: () => setReview(true) }}
+      >
+        {review ? <p>Review {name}</p> : <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />}
+      </ActionDialog>
+    );
+  }
+  render(<Steps />);
+  await userEvent.type(screen.getByLabelText('Name'), 'abc');
+  await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  await userEvent.keyboard('{Escape}');
+  expect(screen.getByLabelText('Name')).toHaveValue('abc');
+  await userEvent.keyboard('{Escape}');
+  await screen.findByRole('alertdialog', { name: 'Discard Your Input?' });
+  expect(close).not.toHaveBeenCalled();
+});
+
+// Combination R2-02 + create-then-open: a dialog whose action is running navigates away by itself (New Group, New Folder).
+test('while its own action is pending, the dialog does not hold the page back', async () => {
+  function Creating() {
+    const [busy, setBusy] = useState(false);
+    return <ActionDialog title="New Group" onEscape={vi.fn()} action={{ label: 'Create', onPress: () => setBusy(true), isPending: busy }}>
+      <input aria-label="Name" />
+    </ActionDialog>;
+  }
+  render(<Creating />);
+  await userEvent.type(screen.getByLabelText('Name'), 'abc');
+  expect(pendingLeaveQuestion()).not.toBeNull();
+  await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeInTheDocument());
+  await userEvent.click(screen.getByRole('button', { name: 'Keep Editing' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(pendingLeaveQuestion()).toBeNull();
+});

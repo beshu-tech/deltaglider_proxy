@@ -25,6 +25,10 @@ const asField = (t: EventTarget | null): Field | null => (t instanceof HTMLEleme
 export function useFormChanged(box: RefObject<HTMLElement | null>) {
   const base = useRef(new WeakMap<Field, string>());
   const touched = useRef(new WeakSet<Field>());
+  // A changed field that leaves the page (a step shows a review, then comes back with new elements) keeps the change.
+  const touchedList = useRef<Field[]>([]);
+  const carried = useRef(false);
+  const lastChanged = useRef(false);
   const startCount = useRef<number | null>(null);
   const pressed = useRef(false);
   const toggled = useRef(false);
@@ -37,7 +41,10 @@ export function useFormChanged(box: RefObject<HTMLElement | null>) {
     const list = fields();
     startCount.current ??= list.length;
     const reshaped = pressed.current && list.length !== startCount.current;
-    return toggled.current || reshaped || list.some((f) => touched.current.has(f) && fieldValue(f) !== base.current.get(f));
+    if (lastChanged.current && touchedList.current.some((f) => !f.isConnected)) carried.current = true;
+    touchedList.current = touchedList.current.filter((f) => f.isConnected);
+    lastChanged.current = carried.current || toggled.current || reshaped || list.some((f) => touched.current.has(f) && fieldValue(f) !== base.current.get(f));
+    return lastChanged.current;
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the live DOM each render; the equality check stops the loop
   useLayoutEffect(() => {
@@ -56,7 +63,10 @@ export function useFormChanged(box: RefObject<HTMLElement | null>) {
   };
   const after = (e: SyntheticEvent) => {
     const f = asField(e.target);
-    if (f) touched.current.add(f);
+    if (f) {
+      touched.current.add(f);
+      if (!touchedList.current.includes(f)) touchedList.current.push(f);
+    }
     setChanged(compute());
   };
   // Start clean: a dialog that stays mounted while closed (count 0 until it opens), or another dialog in the same place.
@@ -65,6 +75,9 @@ export function useFormChanged(box: RefObject<HTMLElement | null>) {
     pressed.current = false;
     toggled.current = false;
     touched.current = new WeakSet();
+    touchedList.current = [];
+    carried.current = false;
+    lastChanged.current = false;
     setChanged(false);
   };
   return {
