@@ -53,3 +53,20 @@ test('a staged file can be removed, and picking it twice lists it once', async (
   await waitFor(() => expect(uploadObject).toHaveBeenCalledTimes(1));
   expect(uploadObject.mock.calls[0][0]).toBe('builds/b.txt');
 });
+
+// R2-05: staged files are lost on Back, a link or a reload; each asks first.
+test('with files listed, leaving asks; with none, it does not', async () => {
+  const { pendingLeaveQuestion } = await import('../leaveGuard');
+  const user = userEvent.setup();
+  const { container } = renderWithQuery(<UploadPage prefix="" onBack={() => {}} onDone={() => {}} />);
+  expect(pendingLeaveQuestion()).toBeNull();
+  await user.upload(fileInput(container), [new File(['a'], 'a.txt')]);
+  await screen.findByRole('list', { name: 'Staged files' });
+  const answer = pendingLeaveQuestion();
+  expect(answer).not.toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Stay' }));
+  expect(await answer).toBe(false);
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+});

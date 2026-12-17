@@ -16,6 +16,8 @@ import {
 } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { getBucket } from '../s3client';
+import { confirmDialog } from '../confirmDialog';
+import { useLeaveGuard } from '../leaveGuard';
 import { formatBytes } from '../utils';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
 import { useFolderSuggestions } from '../useFolderSuggestions';
@@ -129,6 +131,20 @@ export default function UploadPage({
     retryUpload,
     removeUpload,
   } = useUploadQueue(destination);
+
+  // Files that are listed but not uploaded are lost on Back, a link or a reload: ask first.
+  useLeaveGuard(
+    pendingFiles.length > 0
+      ? () =>
+          confirmDialog({
+            title: 'Leave without uploading?',
+            content: `${pendingFiles.length === 1 ? '1 file is' : `${pendingFiles.length} files are`} listed but not uploaded. The list is lost if you leave.`,
+            okText: 'Leave',
+            cancelText: 'Stay',
+            danger: true,
+          })
+      : null,
+  );
 
   const stage = (added: File[]) => setStaged((prev) => withStaged(prev, added));
 
