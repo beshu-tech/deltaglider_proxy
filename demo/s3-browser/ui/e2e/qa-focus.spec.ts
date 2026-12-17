@@ -151,3 +151,14 @@ test('classic interface: the new-rule drawers start on the rule name (R2-14)', a
     await expect(drawer.getByLabel('Rule name')).toBeFocused();
   }
 });
+
+for (const ui of ['classic', 'next'] as const) {
+  test(`${ui} interface: after sign-in focus is on the page title, not the body (R3-23)`, async ({ page }) => {
+    await page.goto('/_/browse');
+    await setInterface(page, ui);
+    await page.reload();
+    await page.getByLabel(/^Admin password$/i).fill(PASSWORD);
+    await page.getByRole('button', { name: /^Sign in/i }).click();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName), { timeout: 30_000 }).toBe('H1');
+  });
+}

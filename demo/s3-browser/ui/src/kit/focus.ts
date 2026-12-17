@@ -176,8 +176,8 @@ export function firstField(root: ParentNode | null): HTMLElement | null {
  * Something that opens or adds a field (a new row, an editor): focus goes to what `find` returns once it is in the
  * page, within about half a second, unless the user pressed a key or the mouse first.
  */
-export function focusWhenPresent(find: () => HTMLElement | null): void {
-  let frames = 30;
+export function focusWhenPresent(find: () => HTMLElement | null, maxFrames = 30): void {
+  let frames = maxFrames;
   const stop = () => {
     frames = 0;
   };
@@ -218,7 +218,7 @@ export function focusPageTitle(): void {
     const h1 = document.querySelector<HTMLElement>('h1');
     if (h1 && !h1.hasAttribute('tabindex')) h1.tabIndex = -1;
     return h1;
-  });
+  }, 240);
 }
 
 /** The first field marked invalid in the top layer (the open drawer or dialog), else the page. */
