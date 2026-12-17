@@ -1454,6 +1454,27 @@ mod backend_tests {
     }
 }
 
+/// R3-09: a backend whose data directory is gone is unavailable, never "no such bucket".
+#[tokio::test]
+async fn a_missing_data_directory_is_unavailable_not_a_missing_bucket() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("data");
+    let fs = FilesystemBackend::new(root.clone()).await.unwrap();
+    fs.create_bucket("b").await.unwrap();
+    assert!(fs.head_bucket("b").await.unwrap());
+    assert!(!fs.head_bucket("nope").await.unwrap());
+    std::fs::remove_dir_all(&root).unwrap();
+    for bucket in ["b", "nope"] {
+        assert!(
+            matches!(
+                fs.head_bucket(bucket).await,
+                Err(StorageError::Unavailable(_))
+            ),
+            "{bucket}"
+        );
+    }
+}
+
 /// Review B11: a stat error on a bucket or listing directory is an error,
 /// never "no bucket" or "no objects". An empty listing made a mirror tool
 /// delete every copy; a missing bucket made the router pick another backend.

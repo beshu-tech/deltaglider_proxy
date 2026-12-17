@@ -1710,7 +1710,17 @@ impl StorageBackend for FilesystemBackend {
 
     #[instrument(skip(self))]
     async fn head_bucket(&self, bucket: &str) -> Result<bool, StorageError> {
-        fsio::dir_exists(&self.bucket_dir(bucket)).await
+        if fsio::dir_exists(&self.bucket_dir(bucket)).await? {
+            return Ok(true);
+        }
+        // A bucket is a directory of the root: with no root the backend is gone, not the bucket.
+        if fsio::dir_exists(&self.root).await? {
+            return Ok(false);
+        }
+        Err(StorageError::Unavailable(format!(
+            "the data directory '{}' of the backend is missing",
+            self.root.display()
+        )))
     }
 
     // === Reference operations ===
