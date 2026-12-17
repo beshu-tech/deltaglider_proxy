@@ -21,7 +21,9 @@ export function LinkedText({ text }: { text: string }) {
 /** An error of a form dialog: announced, in the alert colour, and brought into view when the form scrolls. */
 export function DialogError({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLParagraphElement>(null);
-  useEffect(() => ref.current?.scrollIntoView?.({ block: 'nearest' }), []);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   return <p ref={ref} role="alert" className="next-dialog-note kit-dialog__error">{children}</p>;
 }
 

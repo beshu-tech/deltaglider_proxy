@@ -72,6 +72,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
     setMissing((cur) => (cur.join('|') === next.join('|') ? cur : next));
   });
   const [asking, setAsking] = useState(false);
+  const discarding = useRef(false);
   const noteEdit = (e: FormEvent) => {
     if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select')) setTyped(true);
   };
@@ -152,8 +153,13 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
       target={{ kind: 'Dialog', name: title }}
       cancelLabel="Keep Editing"
       actionLabel="Discard"
-      onCancel={() => setAsking(false)}
+      onCancel={() => {
+        discarding.current = false;
+        setAsking(false);
+      }}
+      returnsFocus={() => !discarding.current}
       onAction={() => {
+        discarding.current = true;
         setAsking(false);
         onEscape();
       }}

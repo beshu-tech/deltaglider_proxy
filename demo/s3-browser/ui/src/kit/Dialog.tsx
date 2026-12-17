@@ -27,6 +27,8 @@ interface DialogBase {
   isActionDisabled?: boolean;
   /** The first button's words when "Cancel" would be unclear ("Keep Editing"). */
   cancelLabel?: string;
+  /** False when another layer that closes with this one places focus (a discard question inside a dialog). */
+  returnsFocus?: () => boolean;
   /** A third button between Cancel and the action (an alternative answer). */
   extra?: { label: string; onAction: () => void };
 }
@@ -38,7 +40,7 @@ export type DialogProps = DialogBase & ({ destructive: true; target: DialogTarge
  * A confirmation or a message (an alert): heading, Cancel first, then the
  * affirmative verb. Esc cancels; focus returns to the trigger on close.
  */
-export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, extra, cancelLabel }: DialogProps) {
+export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, extra, cancelLabel, returnsFocus }: DialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -73,7 +75,7 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
       <Modal className="kit-dialog">
         {/* A confirmation interrupts (alertdialog); a message or a reference does not. */}
         <RacDialog role={actionLabel ? 'alertdialog' : 'dialog'} className="kit-dialog__body">
-          <ReturnFocus />
+          <ReturnFocus skip={returnsFocus && (() => !returnsFocus())} />
           <form
             aria-busy={busy || undefined}
             className="kit-dialog__form"

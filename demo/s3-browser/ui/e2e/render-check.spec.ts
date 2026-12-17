@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from './fixtures';
+import { escapeDiscarding } from './dialogs';
 import { kitThemeCss } from '../src/kit/theme';
 import { METRICS_FIXTURE } from '../src/test/metrics';
 
@@ -1377,7 +1378,7 @@ test.describe('Objects workflow', () => {
         await share.getByRole('combobox', { name: 'Unit' }).selectOption('days');
         await expect(share.getByText('A link works for 7 days at most')).toBeVisible();
         await check(page, testInfo, `objects-share-custom-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(share).toBeHidden();
         await expectFocused(rowMenu, 'Share Link');
 
@@ -1391,7 +1392,7 @@ test.describe('Objects workflow', () => {
         await page.keyboard.type('a/b');
         await expect(newFolder.getByText('A folder name cannot hold “/”')).toBeVisible();
         await check(page, testInfo, `objects-new-folder-error-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(newFolder).toBeHidden();
         await expectFocused(folderMenu, 'New Folder');
 
@@ -1406,7 +1407,7 @@ test.describe('Objects workflow', () => {
         await expect(rename.getByText('An object named “other.txt” already exists here. Rename replaces it')).toBeVisible();
         await expect(rename.getByRole('button', { name: 'Replace Object' })).toBeVisible();
         await check(page, testInfo, `objects-rename-replace-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(rename).toBeHidden();
         await expectFocused(rowMenu, 'Rename');
 
@@ -1836,7 +1837,7 @@ test.describe('Settings', () => {
         await expect(add.getByRole('radio', { name: /^S3-compatible/ })).toBeChecked();
         await expect(add.getByRole('textbox', { name: 'Endpoint' })).toBeVisible();
         await check(page, testInfo, `add-backend-s3-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(add).toBeHidden();
 
         // The detail: Remove asks first; the default switch has a name (a click writes at once, so none here).
@@ -2096,7 +2097,7 @@ test.describe('Credentials and External Authentication', () => {
         await check(page, testInfo, `bootstrap-review-${tag}`);
         await page.keyboard.press('Escape');
         await expect(pair.getByRole('button', { name: 'Continue' })).toBeVisible();
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(page.getByRole('dialog')).toHaveCount(0);
         // Open access with no IAM user: auto-detect would leave the proxy without authentication, so the server refuses it.
         await page.getByRole('button', { name: 'Change Authentication Mode…' }).click();
@@ -2278,7 +2279,7 @@ test.describe('Request Rules', () => {
         await add.getByRole('textbox', { name: 'Name' }).fill('rc-everything');
         await expect(add.getByText(/^Every S3 request gets a 403 Access Denied answer/)).toBeVisible();
         await check(page, testInfo, `add-request-rule-catch-all-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(add).toBeHidden();
 
         await page.getByRole('button', { name: 'rc-maint Menu' }).click();
@@ -2709,7 +2710,7 @@ test.describe('Replication and Lifecycle', () => {
         await check(page, testInfo, `add-lifecycle-rule-${tag}`);
         await lc.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: /Keep the newest/ }) }).click();
         await check(page, testInfo, `add-lifecycle-retain-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(page.getByRole('dialog')).toHaveCount(0);
         expect(await ruleNames(baseURL)).toEqual({ replication: ['rc-repl'], lifecycle: ['rc-expire'] });
       });
@@ -2912,7 +2913,7 @@ test.describe('Buckets', () => {
         await dialog.getByRole('textbox', { name: 'Name' }).fill(OWN);
         await expect(dialog.getByRole('button', { name: 'Create Bucket' })).toBeDisabled();
         await check(page, testInfo, `new-bucket-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(dialog).toBeHidden();
         await expectFocused(newButton, 'New Bucket');
 
@@ -2928,7 +2929,7 @@ test.describe('Buckets', () => {
         await addDialog.getByRole('textbox', { name: 'Prefix' }).fill('docs');
         await expect(addDialog.getByRole('button', { name: 'Add Prefix' })).toBeDisabled();
         await check(page, testInfo, `add-prefix-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expectFocused(add, 'Add Prefix');
         const del = page.getByRole('button', { name: 'Delete Bucket…' });
         await del.click();
@@ -3594,7 +3595,7 @@ test.describe('Users', () => {
         await rule.getByRole('textbox', { name: 'Bucket and Prefix' }).fill('releases/*');
         await expect(rule).toContainText('A deny rule wins over an allow rule');
         await check(page, testInfo, `deny-rule-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(rule).toBeHidden();
         await page.getByRole('button', { name: 'Add to Group…' }).click();
         const group = page.getByRole('dialog', { name: /^Add .* to a Group$/ });
@@ -3720,6 +3721,8 @@ test.describe('Users', () => {
     // The Settings shortcuts list names Ctrl+Z, and Ctrl+Z runs the notice's Undo.
     await remove.click();
     await expect(remove).toHaveCount(0);
+    // Add to Group stays disabled during the undo window, so focus went to the next control (a select, which keeps its own keys).
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Shift+?');
     const keys = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
     await expect(keys).toBeVisible({ timeout: 10_000 });
@@ -3730,6 +3733,8 @@ test.describe('Users', () => {
     await expect(page.getByRole('dialog', { name: 'Go To' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Go To' })).toBeHidden();
+    // The palette gave focus back to the select; a press on the page heading takes it off the select, which keeps Ctrl+Z.
+    await page.locator('main h1').first().click({ position: { x: 2, y: 2 } });
     await page.keyboard.press('Control+z');
     await expect(remove).toBeVisible({ timeout: 30_000 });
 
@@ -3792,7 +3797,7 @@ test.describe('Users', () => {
         await expect(dialog.getByText('A group with this name exists')).toBeVisible();
         await expect(dialog.getByRole('button', { name: 'Create Group' })).toBeDisabled();
         await check(page, testInfo, `new-group-${tag}`);
-        await page.keyboard.press('Escape');
+        await escapeDiscarding(page);
         await expect(dialog).toBeHidden();
 
         // 3. The detail, then each of its dialogs.

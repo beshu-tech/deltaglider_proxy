@@ -91,15 +91,19 @@ export function focusAfterRemoval(opener: HTMLElement | null = null): void {
 
 /**
  * Mount inside a dialog: when it closes, focus goes back to its opener (the page's stable
- * target when that is gone). `landed` says the dialog ended in a navigation: then focus goes to the new page.
+ * target when that is gone). `landed` says the dialog ended in a navigation: then focus goes to the new page. `skip` says another layer that closes with it places focus.
  */
-export function ReturnFocus({ landed }: { landed?: () => boolean }) {
+export function ReturnFocus({ landed, skip }: { landed?: () => boolean; skip?: () => boolean }) {
   const [opener] = useState(focusOpener);
   const landedRef = useRef(landed);
   landedRef.current = landed;
+  const skipRef = useRef(skip);
+  skipRef.current = skip;
   useEffect(
     () => () => {
-      queueMicrotask(() => restoreFocus(landedRef.current?.() ? null : opener));
+      queueMicrotask(() => {
+        if (!skipRef.current?.()) restoreFocus(landedRef.current?.() ? null : opener);
+      });
     },
     [opener],
   );

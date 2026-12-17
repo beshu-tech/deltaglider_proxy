@@ -353,14 +353,17 @@ test('3. bulk copy, move, ZIP, delete; refusals for move-into-source and path es
   expect(afterMove).not.toContain('nested/deep/inner.txt');
 
   // Move INTO a subfolder of a selected source: mv/a.txt would land on
-  // mv/sub/a.txt, which is itself selected (inside mv/sub/). The browser
-  // checks the whole plan before the job starts and sends no request; a
-  // 409 from the server would mean it did not, and fails the watch.
+  // mv/sub/a.txt, which is itself selected (inside mv/sub/). The dialog
+  // refuses it before any request; a 409 from the server fails the watch.
   await openBucket(BUCKET);
   await page.getByRole('button', { name: 'mv/', exact: true }).click();
   await select('a.txt', 'sub/');
-  await bulkTo('Move', BUCKET, 'mv/sub/');
-  await expect(page.locator('.ant-message-notice-error')).toContainText(/selected source/, { timeout: 30_000 });
+  await toolbar().getByRole('button', { name: /^Move \d+ selected/ }).click();
+  const inside = page.getByRole('dialog').filter({ hasText: 'Destination bucket' });
+  await inside.getByPlaceholder('/ (bucket root)').fill('mv/sub/');
+  await expect(inside.getByRole('alert')).toContainText('A folder cannot go into itself');
+  await expect(inside.locator('.ant-modal-footer .ant-btn-primary')).toBeDisabled();
+  await inside.getByRole('button', { name: 'Cancel' }).click();
   expect(await getText(BUCKET, 'mv/sub/a.txt')).toBe('SUB-A');
   expect(await getText(BUCKET, 'mv/a.txt')).toBe('A');
   // The selection survives a refused move, so the user can retry.
@@ -694,9 +697,9 @@ test('7. backup export downloads a zip; audit log shows actors; Jobs lists the b
   const table = page.locator('#main-content');
   // Sign-ins record the bootstrap principal; admin changes made with the
   // bootstrap session record `admin` (the break-glass label).
-  await expect(table).toContainText('login', { timeout: 30_000 });
+  await expect(table).toContainText(/login/i, { timeout: 30_000 });
   await expect(table).toContainText('bootstrap');
-  await expect(table).toContainText('export_backup');
+  await expect(table).toContainText(/export backup/i);
 
   // The Jobs page lists every run: the bulk delete of step 3 ran as a
   // server job that the file browser started.

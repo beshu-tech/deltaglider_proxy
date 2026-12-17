@@ -12,6 +12,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test, expect, type Page, proxy, lazy } from './fixtures';
+import { escapeDiscarding } from './dialogs';
 import { S3Client, CreateBucketCommand, DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
@@ -203,7 +204,7 @@ async function mirrorSteps(page: Page, { src, dst, rule, id }: { src: string; ds
   await edit.getByRole('textbox', { name: 'Name' }).fill(`${rule}-x`);
   await expect(edit.getByText(/The rule keeps its pause, its next run and its run history under the new name/)).toBeVisible();
   await expect(edit.getByRole('button', { name: 'Save Rule' })).toBeEnabled();
-  await page.keyboard.press('Escape');
+  await escapeDiscarding(page);
 
   // Paused: the delete event is dropped, so the copy stays.
   await s3.send(new DeleteObjectCommand({ Bucket: src, Key: 'm/1.txt' }));
