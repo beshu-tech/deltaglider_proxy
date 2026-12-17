@@ -41,6 +41,7 @@ import { askBeforeDroppingEdits, useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
 import { arriveOnMigratedScreen, isNextSearch, settingsItemName, withNextFlag } from './nextUi';
+import { switchToNextInterface } from './nextSwitch';
 import { writeStorage } from './safeStorage';
 import { adminTabLabel, pageHeading, pageTitle, useOpenDocTitle, usePageSubject } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
@@ -147,6 +148,9 @@ export default function App() {
       navigate(carryQuery(target.canonical, search), { replace: true });
     }
   }, [view, browser, navigate, search, nextFlag, target]);
+  // The menu entry: remember the new interface, then open this screen's page there.
+  const switchToNext = () =>
+    switchToNextInterface({ view, browser, target, search, here: window.location.pathname + window.location.search }, navigate);
   // Maintenance (re-encryption) status for the active bucket. Polls fast
   // while a job runs; the banner self-dismisses on completion. Reads keep
   // working — only write affordances are disabled below.
@@ -492,6 +496,7 @@ export default function App() {
       onSettingsClick={showsSettingsEntry(canAdmin, view, topBarHasSettings) ? openSettings : undefined}
       onDocsClick={view === 'docs' ? undefined : () => navigate(buildViewUrl('docs'))}
       onLogout={handleLogout}
+      onSwitchToNext={switchToNext}
       showHidden={includeBrowserToggles ? s3.showHidden : undefined}
       onToggleHidden={includeBrowserToggles ? () => s3.setShowHidden(!s3.showHidden) : undefined}
       placement="down"
@@ -627,6 +632,7 @@ export default function App() {
         canAdmin={canAdmin}
         onShowShortcuts={showShortcuts}
         proxyVersion={identity?.version}
+        onSwitchToNext={switchToNext}
       />
     );
   } else if (view === 'docs') {

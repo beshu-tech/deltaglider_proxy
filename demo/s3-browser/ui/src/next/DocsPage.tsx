@@ -19,7 +19,8 @@ import { TopBar } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { SidebarTree } from '../kit/SidebarTree';
 import { toObjectsUrl } from '../objectsUrl';
-import { rememberInterface, withoutNextFlag } from '../nextUi';
+import { withoutNextFlag } from '../nextUi';
+import { interfaceSection } from './interfaceMenu';
 import { themedShotSrc } from '../docsMarkdown';
 import { useIsNarrow } from '../useIsNarrow';
 import { useTheme } from '../ThemeContext';
@@ -129,16 +130,9 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
       { id: 'search', label: 'Search the Docs…', onAction: () => setSearching(true) },
       { id: 'goto', label: 'Go To…', onAction: openGoTo },
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
-      {
-        id: 'classic',
-        label: 'Use Classic Interface',
-        onAction: () => {
-          rememberInterface('classic');
-          navigate(withoutNextFlag(window.location.pathname + window.location.search));
-        },
-      },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
     ],
+    interfaceSection(() => navigate(withoutNextFlag(window.location.pathname + window.location.search))),
     onLogout ? [{ id: 'signout', label: 'Sign Out', onAction: onLogout }] : [],
   ];
 

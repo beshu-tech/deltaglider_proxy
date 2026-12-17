@@ -9,7 +9,7 @@ import type { WhoamiResponse } from '../adminApi/whoami';
 import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
-import { rememberInterface } from '../nextUi';
+import { interfaceSection } from './interfaceMenu';
 import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { docHref } from './docsView';
 import { useDemoData } from '../hooks/useDemoData';
@@ -775,16 +775,9 @@ export default function ObjectsPage({
       { id: 'goto', label: 'Go To…', onAction: openGoTo },
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
       { id: 'help', label: 'Help', href: docHref() },
-      {
-        id: 'classic',
-        label: 'Use Classic Interface',
-        onAction: () => {
-          rememberInterface('classic');
-          navigate(toBrowseUrl(window.location.pathname + window.location.search));
-        },
-      },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
     ],
+    interfaceSection(() => navigate(toBrowseUrl(window.location.pathname + window.location.search))),
     onLogout ? [{ id: 'signout', label: 'Sign Out', onAction: onLogout }] : [],
   ];
   const folderMenu: MenuEntry[][] = [

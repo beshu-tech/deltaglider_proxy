@@ -57,14 +57,14 @@ test('src/next names a stored baseline and the all-access preset only through th
   expect(off).toEqual([]);
 });
 
-// No link of the new interface opens the classic one, but the menu item "Use Classic Interface".
+// No link of the new interface opens the classic one, but the menu item "Classic Interface".
 const CLASSIC_EXITS = /classicAdminHref\(|rememberInterface\('classic'\)|withoutNextFlag\(/;
 
-/** The files of src/next (not tests) that leave the new interface with no "Use Classic Interface" item, or build an admin URL with no interface flag. */
+/** The files of src/next (not tests) that leave the new interface with no "Classic Interface" item, or build an admin URL with no interface flag. */
 function classicLeaks(files: Array<{ name: string; source: string }>): string[] {
   return files
     .filter((f) => {
-      const exits = CLASSIC_EXITS.test(f.source) && f.name !== 'settingsNav.ts' && !f.source.includes("label: 'Use Classic Interface'");
+      const exits = CLASSIC_EXITS.test(f.source) && f.name !== 'settingsNav.ts' && !f.source.includes("label: 'Classic Interface'") && !f.source.includes('interfaceSection(');
       const unflagged = f.source
         .split('\n')
         .some((line) => line.includes("buildViewUrl('admin'") && !line.includes('withNextFlag(') && !/return buildViewUrl\('admin', classicAdminPath\(place\)\)/.test(line));
@@ -78,11 +78,11 @@ test('the leak rule catches a classic exit with no menu item, an admin URL with 
   expect(classicLeaks([{ name: 'X.tsx', source: 'navigate(classicAdminHref(place));' }])).toEqual(['X.tsx']);
   expect(classicLeaks([{ name: 'X.tsx', source: "const u = buildViewUrl('admin', 'jobs');" }])).toEqual(['X.tsx']);
   expect(classicLeaks([{ name: 'X.tsx', source: 'const u = buildBrowserUrl({});' }])).toEqual(['X.tsx']);
-  expect(classicLeaks([{ name: 'X.tsx', source: "label: 'Use Classic Interface', onAction: () => navigate(classicAdminHref(place))" }])).toEqual([]);
+  expect(classicLeaks([{ name: 'X.tsx', source: 'interfaceSection(() => navigate(classicAdminHref(place)))' }])).toEqual([]);
   expect(classicLeaks([{ name: 'X.tsx', source: "withNextFlag(buildViewUrl('admin', e.path)); toObjectsUrl(buildBrowserUrl({}))" }])).toEqual([]);
 });
 
-test('src/next has no link to the classic interface but "Use Classic Interface"', () => {
+test('src/next has no link to the classic interface but "Classic Interface"', () => {
   const files = readdirSync(NEXT)
     .filter((f) => /\.tsx?$/.test(f))
     .map((name) => ({ name, source: readFileSync(join(NEXT, name), 'utf8') }));

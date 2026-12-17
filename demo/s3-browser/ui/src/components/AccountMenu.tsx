@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { confirmDialog } from '../confirmDialog';
 import {
+  AppstoreOutlined,
   BgColorsOutlined,
   BookOutlined,
   CheckOutlined,
@@ -14,6 +15,7 @@ import {
   SunOutlined,
   UpOutlined,
 } from '@ant-design/icons';
+import { NEXT_INTERFACE_LABEL } from '../nextSwitch';
 import { THEME_STYLES, useTheme } from '../ThemeContext';
 import TruncatedName from './TruncatedName';
 
@@ -25,6 +27,8 @@ interface Props {
   onSettingsClick?: () => void;
   onDocsClick?: () => void;
   onLogout?: () => void;
+  /** Move to the new interface; listed with the theme styles. */
+  onSwitchToNext?: () => void;
   showHidden?: boolean;
   onToggleHidden?: () => void;
   placement?: 'up' | 'down';
@@ -47,6 +51,7 @@ export default function AccountMenu({
   onSettingsClick,
   onDocsClick,
   onLogout,
+  onSwitchToNext,
   showHidden,
   onToggleHidden,
   placement = 'up',
@@ -230,6 +235,22 @@ export default function AccountMenu({
                 <span>{s.label} style</span>
               </button>
             ))}
+            {onSwitchToNext && (
+              <button
+                type="button"
+                className="account-menu-item"
+                role="menuitemradio"
+                aria-checked={false}
+                title="Open this page in the new interface"
+                onClick={() => {
+                  close();
+                  onSwitchToNext();
+                }}
+              >
+                <AppstoreOutlined aria-hidden style={iconStyle} />
+                <span>{NEXT_INTERFACE_LABEL}</span>
+              </button>
+            )}
           </div>
           {onToggleHidden && (
             <div className="account-menu-section" role="group" aria-label="Quick actions">

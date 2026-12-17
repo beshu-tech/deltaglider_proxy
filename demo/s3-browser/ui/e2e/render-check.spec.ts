@@ -583,9 +583,20 @@ test('Objects screen: the URL holds the view, Back works, and the choice is reme
 
   // ... until the main menu switches back, which is remembered too.
   await page.getByRole('button', { name: 'Main Menu' }).click();
-  await page.getByRole('menuitem', { name: 'Use Classic Interface' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Classic Interface' }).click();
   await expect(page).not.toHaveURL(/ui=next/);
   await page.goto(`/_/browse/${BUCKET}/`);
+  await expect(page).not.toHaveURL(/ui=next/);
+  await expect(page.locator('.next-app')).toHaveCount(0);
+
+  // The classic theme list switches to the new interface, on the same page, and Classic goes back.
+  await page.getByRole('button', { name: /Account menu/ }).click();
+  await page.getByRole('menuitemradio', { name: 'New interface (Adwaita)' }).click();
+  await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/\\?ui=next$`));
+  await expect(table).toBeVisible();
+  await page.getByRole('button', { name: 'Main Menu' }).click();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'New Interface (Adwaita)' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('menuitemcheckbox', { name: 'Classic Interface' }).click();
   await expect(page).not.toHaveURL(/ui=next/);
   await expect(page.locator('.next-app')).toHaveCount(0);
 });
@@ -1790,7 +1801,7 @@ test.describe('Settings', () => {
 
     // ... until the main menu switches back, which is remembered too.
     await page.getByRole('button', { name: 'Main Menu' }).click();
-    await page.getByRole('menuitem', { name: 'Use Classic Interface' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Classic Interface' }).click();
     await expect(page).not.toHaveURL(/ui=next/);
     await page.goto('/_/admin/storage/backends');
     await expect(page).not.toHaveURL(/ui=next/);

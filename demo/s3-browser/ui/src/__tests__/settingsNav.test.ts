@@ -17,7 +17,7 @@ describe('settingsNav', () => {
     expect(views.filter((v) => sidebar.includes(v.id))).toEqual([]);
   });
 
-  test('Use Classic Interface opens the list page of the place: the classic interface has no page for one item', () => {
+  test('Classic Interface opens the list page of the place: the classic interface has no page for one item', () => {
     expect(classicAdminHref('storage/buckets')).toBe('/_/admin/storage/buckets');
     expect(classicAdminHref('access/users/dana')).toBe('/_/admin/access/users');
     expect(classicAdminHref('system')).toBe('/_/admin/system');

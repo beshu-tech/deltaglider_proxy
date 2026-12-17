@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Alert, Button, Drawer } from 'antd';
 import { MenuOutlined } from '@ant-design/icons';
 import { THEME_STYLES, useColors, useTheme } from '../ThemeContext';
-import { BgColorsOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, BgColorsOutlined } from '@ant-design/icons';
+import { NEXT_INTERFACE_LABEL } from '../nextSwitch';
 import { useIsNarrow } from '../useIsNarrow';
 import { BREAKPOINT } from './shared-styles';
 import FullScreenHeader from './FullScreenHeader';
@@ -59,9 +60,11 @@ interface AdminPageProps {
   onShowShortcuts: () => void;
   /** Running proxy version from whoami (App owns identity). */
   proxyVersion?: string;
+  /** Move to the new interface (⌘K entry next to the theme styles). */
+  onSwitchToNext?: () => void;
 }
 
-export default function AdminPage({ onBack, onSessionExpired, subPath, search, accountMenu, canAdmin = false, onShowShortcuts, proxyVersion }: AdminPageProps) {
+export default function AdminPage({ onBack, onSessionExpired, subPath, search, accountMenu, canAdmin = false, onShowShortcuts, proxyVersion, onSwitchToNext }: AdminPageProps) {
   const colors = useColors();
   const { setStyle } = useTheme();
   const { navigate } = useNavigation();
@@ -274,8 +277,18 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
         icon: <BgColorsOutlined />,
         onRun: () => setStyle(s.id),
       })),
+      ...(onSwitchToNext
+        ? [{
+            id: 'action:interface-next',
+            label: NEXT_INTERFACE_LABEL,
+            hint: 'Open this page in the new interface',
+            keywords: 'theme style look appearance interface new adwaita',
+            icon: <AppstoreOutlined />,
+            onRun: onSwitchToNext,
+          }]
+        : []),
     ],
-    [navigateAdmin, onBack, onShowShortcuts, openYamlModal, setStyle]
+    [navigateAdmin, onBack, onShowShortcuts, onSwitchToNext, openYamlModal, setStyle]
   );
 
   const navigateToGroup = useCallback(

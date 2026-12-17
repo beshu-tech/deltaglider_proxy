@@ -24,7 +24,7 @@ export function verifyHref(name: string): string {
 /** Where "Settings" goes from the new interface: its first migrated page. */
 export const SETTINGS_HOME = settingsHref({ page: 'backends' });
 
-/** The classic admin page of a Settings place: the one link of src/next that leaves the new interface ("Use Classic Interface"). */
+/** The classic admin page of a Settings place: the one link of src/next that leaves the new interface ("Classic Interface"). */
 export function classicAdminHref(place: string): string {
   return buildViewUrl('admin', classicAdminPath(place));
 }
