@@ -14,6 +14,7 @@ import FilePreview from './components/FilePreview';
 import DropZone from './components/DropZone';
 import ConnectPage from './components/ConnectPage';
 import type { ConnectOutcome } from './hooks/useConnect';
+import { useBucketAvailability } from './hooks/useBucketAvailability';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
@@ -157,8 +158,11 @@ export default function App() {
     () => writablePrefixesForBucket(identity, activeBucket),
     [identity, activeBucket],
   );
-  const bucketMissing =
+  const bucketUnlisted =
     view === 'browser' && !!browser.bucket && bucketNames !== null && bucketNames.length > 0 && !bucketNames.includes(browser.bucket);
+  // An unlisted bucket is "missing" only when the server says so; a backend that does not answer is not "gone".
+  const availability = useBucketAvailability(browser.bucket, bucketUnlisted);
+  const bucketMissing = bucketUnlisted && availability.state !== 'reachable';
   const s3 = useS3Browser({
     writablePrefixes,
     adminSession: hasAdminSession,
@@ -613,7 +617,13 @@ export default function App() {
     );
   } else if (bucketMissing) {
     content = (
-      <MissingBucketScreen bucket={browser.bucket} buckets={bucketNames ?? []} onOpenBucket={handleBucketChange} />
+      <MissingBucketScreen
+        bucket={browser.bucket}
+        buckets={bucketNames ?? []}
+        onOpenBucket={handleBucketChange}
+        availability={availability.state}
+        onRetry={availability.recheck}
+      />
     );
   } else {
     content = (

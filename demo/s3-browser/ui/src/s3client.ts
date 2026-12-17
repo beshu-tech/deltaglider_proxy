@@ -12,6 +12,7 @@ import {
   ListBucketsCommand,
   type ListBucketsCommandOutput,
   CreateBucketCommand,
+  HeadBucketCommand,
   DeleteBucketCommand,
 } from '@aws-sdk/client-s3';
 import { encryptedAtRestText } from './bucketEncryption';
@@ -921,6 +922,11 @@ async function listBucketsUncached(opts?: ListBucketsOptions): Promise<BucketInf
   }
   merged.sort((a, b) => numericCompare(a.name, b.name));
   return merged;
+}
+
+/** One HeadBucket request by name: resolves when the server serves it, rejects with its failure. */
+export async function probeBucket(name: string, signal?: AbortSignal): Promise<void> {
+  await sendCommand(new HeadBucketCommand({ Bucket: name }), `Probe bucket ${name}`, signal);
 }
 
 export async function createBucket(

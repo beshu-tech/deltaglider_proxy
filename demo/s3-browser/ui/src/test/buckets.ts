@@ -26,3 +26,8 @@ export function mockRuleEditorRequests(http: ReturnType<typeof mockFetch>): void
     }),
   );
 }
+
+/** The probe of a bucket that the list does not show: a status and the S3 error code the server answers with. */
+export function mockBucketProbe(http: ReturnType<typeof mockFetch>, bucket: string, status: number, code: string): void {
+  http.on('HEAD', `/${bucket}/`, () => new Response(null, { status, headers: { 'x-amz-error-code': code } }));
+}

@@ -2,6 +2,7 @@ import { Button } from 'antd';
 import { InboxOutlined } from '@ant-design/icons';
 import TruncatedName from '../components/TruncatedName';
 import { useColors } from '../ThemeContext';
+import type { BucketAvailability } from '../bucketAvailability';
 
 interface Props {
   /** The bucket of the URL, which the bucket list does not have. */
@@ -9,6 +10,9 @@ interface Props {
   /** The buckets the user can open instead. */
   buckets: string[];
   onOpenBucket: (bucket: string) => void;
+  /** What the server said about the bucket: "unavailable" is a backend that does not answer, not a missing bucket. */
+  availability?: BucketAvailability;
+  onRetry?: () => void;
 }
 
 /**
@@ -16,8 +20,10 @@ interface Props {
  * stays as it was linked: the page says so and offers the real buckets,
  * instead of opening another bucket in silence.
  */
-export default function MissingBucketScreen({ bucket, buckets, onOpenBucket }: Props) {
+export default function MissingBucketScreen({ bucket, buckets, onOpenBucket, availability, onRetry }: Props) {
   const { TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY } = useColors();
+  const down = availability === 'unavailable';
+  const checking = availability === 'checking';
   return (
     <div
       role="status"
@@ -25,11 +31,28 @@ export default function MissingBucketScreen({ bucket, buckets, onOpenBucket }: P
     >
       <InboxOutlined aria-hidden="true" style={{ fontSize: 32, color: TEXT_MUTED }} />
       <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600, color: TEXT_PRIMARY, fontFamily: 'var(--font-ui)', overflowWrap: 'anywhere' }}>
-        No bucket named <code>{bucket}</code>
+        {down ? (
+          <>
+            Backend of <code>{bucket}</code> does not answer
+          </>
+        ) : checking ? (
+          <>
+            Checking <code>{bucket}</code>
+          </>
+        ) : (
+          <>
+            No bucket named <code>{bucket}</code>
+          </>
+        )}
       </h1>
       <p style={{ margin: 0, maxWidth: 520, fontSize: 14, color: TEXT_SECONDARY, fontFamily: 'var(--font-ui)', lineHeight: 1.5 }}>
-        This bucket does not exist, or your account cannot see it. Check the link, or open one of your buckets.
+        {down
+          ? 'The storage backend of this bucket is not available now. The bucket and its objects are not lost. Try again in a moment.'
+          : checking
+            ? 'Asking the server whether the bucket is available.'
+            : 'This bucket does not exist, or your account cannot see it. Check the link, or open one of your buckets.'}
       </p>
+      {down && onRetry && <Button onClick={onRetry}>Try Again</Button>}
       {buckets.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', maxWidth: 'min(640px, 100%)' }}>
           {buckets.map((b) => (

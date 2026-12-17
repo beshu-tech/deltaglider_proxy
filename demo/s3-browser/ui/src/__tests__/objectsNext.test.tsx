@@ -7,7 +7,7 @@ import { deriveBrowserCapabilities } from '../browserCapabilities';
 import { folderRowKey, objectRowKey } from '../rowKey';
 import { invalidateListBucketsCache } from '../s3client';
 import { deriveSessionCapabilities } from '../sessionCapabilities';
-import { mockBucketList } from '../test/buckets';
+import { mockBucketList, mockBucketProbe } from '../test/buckets';
 import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 import { Framed, WithUploads } from '../test/objectsPage';
 import { renderWithQuery } from '../test/render';
@@ -159,8 +159,21 @@ test('Upload… and Upload Files… upload here: no leave mark, they open the fi
   expect(click.mock.contexts.every((input) => (input as HTMLInputElement).type === 'file')).toBe(true);
 });
 
+test('R2-01: an unlisted bucket whose backend answers 503 is not called missing, and Try Again asks again', async () => {
+  mockBucketList(http, ['other']);
+  mockBucketProbe(http, 'releases', 503, 'SlowDown');
+  show(DELETER, false, { objects: [] });
+  await screen.findByText('Backend Does Not Answer');
+  expect(screen.queryByText(/No Bucket Named/)).toBeNull();
+  const probes = () => http.callsTo('HEAD', '/releases/').length;
+  const before = probes();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Try Again' }));
+  await vi.waitFor(() => expect(probes()).toBeGreaterThan(before));
+});
+
 test('a bucket that does not exist offers no folder action, also not by the / key', async () => {
-  mockBucketList(mockFetch(), ['other']);
+  mockBucketList(http, ['other']);
+  mockBucketProbe(http, 'releases', 404, 'NoSuchBucket');
   show(DELETER, false, { objects: [] }, vi.fn(), true);
   await screen.findByText('No Bucket Named “releases”');
   expect(screen.queryByRole('button', { name: /^Upload/ })).toBeNull();

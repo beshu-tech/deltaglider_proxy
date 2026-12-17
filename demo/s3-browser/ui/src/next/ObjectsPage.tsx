@@ -13,6 +13,7 @@ import { rememberInterface } from '../nextUi';
 import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { docHref } from './docsView';
 import { useDemoData } from '../hooks/useDemoData';
+import { useBucketAvailability } from '../hooks/useBucketAvailability';
 import { getCredentials } from '../s3client';
 import { deleteJobMessage, deleteTarget } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
@@ -178,7 +179,10 @@ export default function ObjectsPage({
     const first = buckets.find((b) => !b.unavailable) ?? buckets[0];
     navigate(href({ bucket: first.name }), { replace: true });
   }, [bucket, buckets, href, navigate]);
-  const bucketMissing = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
+  const bucketUnlisted = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
+  // An unlisted bucket is "missing" only when the server says so; a backend that does not answer is not "gone".
+  const availability = useBucketAvailability(bucket, bucketUnlisted);
+  const bucketMissing = bucketUnlisted && availability.state !== 'reachable';
   // Admin endpoints: a session that is not an administrator sends none of these.
   const usage = useAllUsage(adminSession);
   const counters = useMemo(() => indexUsage(usage.data).counters, [usage.data]);
@@ -655,6 +659,16 @@ export default function ObjectsPage({
         }
       />
     );
+  else if (bucketMissing && availability.state === 'unavailable')
+    content = (
+      <Placeholder
+        icon="warning"
+        title="Backend Does Not Answer"
+        description={`The storage backend of “${bucket}” is not available now. The bucket and its objects are not lost`}
+        action={<Button variant="pill" onPress={availability.recheck}>Try Again</Button>}
+      />
+    );
+  else if (bucketMissing && availability.state === 'checking') content = <LoadingState label="Checking bucket" />;
   else if (bucketMissing)
     content = (
       <Placeholder
