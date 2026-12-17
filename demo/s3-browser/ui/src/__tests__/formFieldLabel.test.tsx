@@ -119,3 +119,13 @@ test("a FormField error is linked to a MaskedSecretInput: aria-invalid and aria-
   expect(input).toHaveAttribute('aria-invalid', 'true');
   expect(input).toHaveAccessibleDescription('Enter a secret. Leave empty to keep it.');
 });
+
+test('the YAML path is the hover text of the label, never text beside it (R1-71)', () => {
+  renderWithQuery(
+    <FormField label="Listen address" yamlPath="advanced.listen_addr" helpText="host:port">
+      <Input value="0.0.0.0:9000" onChange={() => {}} />
+    </FormField>,
+  );
+  expect(screen.queryByText('advanced.listen_addr')).toBeNull();
+  expect(screen.getByText('Listen address')).toHaveAttribute('title', 'YAML path: advanced.listen_addr');
+});

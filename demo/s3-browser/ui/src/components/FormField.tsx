@@ -11,7 +11,7 @@
  * ## Anatomy
  *
  * ```
- *  ┌── Label — Plain English name (not YAML key)  `yaml.path` (code chip)
+ *  ┌── Label — Plain English name (not YAML key); the YAML path is its hover text
  *  │     [       input (passed as children)       ]
  *  │     Help text below the input — one sentence. Try: example, example
  *  └──
@@ -233,19 +233,14 @@ export default function FormField({
   return (
     <div className="dg-field" style={containerStyle}>
       <div style={barStyle} aria-hidden="true" />
-      {/* Label row: plain-English name + the YAML path as a code chip on the
-          side. The chip is hidden until the field is hovered/focused (see
-          `.dg-field .dg-yaml-path` in theme.css) so the bold label is the only
-          thing competing for the eye at rest. */}
+      {/* Label row: the plain-English name (the YAML path is its hover text) and the env/owner badge. */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: SPACE.xs,
           marginBottom: SPACE.xxs,
-          // No wrap: in a narrow column the hidden (opacity 0) YAML chip
-          // wrapped to a second line and left an empty band between the
-          // label and its input. The chip truncates instead.
+          // No wrap: a badge that wrapped left an empty band between the label and its input.
           flexWrap: 'nowrap',
           minWidth: 0,
         }}
@@ -253,34 +248,12 @@ export default function FormField({
         <label
           id={labelId}
           htmlFor={envOverride ? undefined : controlId}
+          // The YAML path is the hover text of the label, never text beside it.
+          title={yamlPath ? `YAML path: ${yamlPath}` : undefined}
           style={{ color: TEXT, fontSize: 14, fontWeight: 600, letterSpacing: '-0.005em', flex: '0 0 auto', maxWidth: '100%' }}
         >
           {label}
         </label>
-        {yamlPath && (
-          <code
-            className="dg-yaml-path"
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11,
-              color: TEXT_FAINT,
-              background: BG_CARD,
-              border: `1px solid ${BORDER}`,
-              borderRadius: 4,
-              padding: `1px ${SPACE.xxs}px`,
-              lineHeight: '18px',
-              // The label keeps its width; the chip gets only what is left.
-              flex: '0 1 auto',
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-            title={`YAML path for this field: ${yamlPath}`}
-          >
-            {yamlPath}
-          </code>
-        )}
         {(envBadge ?? ownerBadge) && (
           <Tag
             style={{
