@@ -40,3 +40,26 @@ test('focusPageTitle moves focus to the h1 of the page that replaced the sign-in
   await frame();
   expect(screen.getByRole('heading', { name: 'Objects' })).toHaveFocus();
 });
+
+test('focusDrawerStart focuses the first field of the open drawer, else its first control, never the frame (R2-14)', async () => {
+  const { focusDrawerStart } = await import('../kit/focus');
+  const { unmount } = render(
+    <div className="ant-drawer-open" tabIndex={-1}>
+      <div className="ant-drawer-body"><button>Menu item</button><input aria-label="Rule name" /></div>
+    </div>,
+  );
+  focusDrawerStart();
+  await frame();
+  await frame();
+  expect(screen.getByLabelText('Rule name')).toHaveFocus();
+  unmount();
+  render(
+    <div className="ant-drawer-open" tabIndex={-1}>
+      <div className="ant-drawer-body"><button>Dashboard</button></div>
+    </div>,
+  );
+  focusDrawerStart();
+  await frame();
+  await frame();
+  expect(screen.getByRole('button', { name: 'Dashboard' })).toHaveFocus();
+});

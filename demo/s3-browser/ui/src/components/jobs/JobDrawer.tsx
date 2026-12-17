@@ -54,6 +54,7 @@ import VerifyTab from './VerifyTab';
 import LifecyclePreviewTab from './LifecyclePreviewTab';
 import { useBucketNames } from '../../queries/backends';
 import TruncatedName from '../TruncatedName';
+import { focusDrawerStart } from '../../kit/focus';
 
 const { Text } = Typography;
 
@@ -441,6 +442,8 @@ export default function JobDrawer({
     <Drawer
       open={!!jobId}
       onClose={onClose}
+      // A new rule (a draft) starts on its first field; an existing job keeps the frame, as it only shows.
+      afterOpenChange={(isOpen) => { if (isOpen && !serverRow && ruleKind) focusDrawerStart(); }}
       // 100%, not 100vw: the drawer sits left of a classic scrollbar, and
       // 100vw pushed its left edge off a phone screen.
       size="min(640px, 100%)"

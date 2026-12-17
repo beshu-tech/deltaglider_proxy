@@ -132,7 +132,22 @@ test('classic interface: the settings drawer has a name and a dialog opened from
   const open = page.getByRole('button', { name: 'Open navigation' });
   await expect(open).toBeVisible({ timeout: 30_000 });
   await open.click();
-  await expect(page.getByRole('dialog', { name: 'Settings navigation' })).toBeVisible();
+  const nav = page.getByRole('dialog', { name: 'Settings navigation' });
+  await expect(nav).toBeVisible();
+  // R2-14: focus starts on a control of the drawer, never on its frame.
+  await expect.poll(() => nav.evaluate((d) => d !== document.activeElement && d.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(open).toBeFocused();
+});
+
+test('classic interface: the new-rule drawers start on the rule name (R2-14)', async ({ page }) => {
+  await signIn(page, 'classic');
+  for (const [path, button] of [['/_/admin/storage/replication', 'New replication rule'], ['/_/admin/storage/lifecycle', 'New lifecycle rule']]) {
+    await page.goto(path);
+    await page.getByRole('button', { name: button }).click();
+    const drawer = page.locator('.ant-drawer-open').first();
+    await expect(drawer).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('INPUT');
+    await expect(drawer.getByLabel('Rule name')).toBeFocused();
+  }
 });

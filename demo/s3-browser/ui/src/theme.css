@@ -1794,6 +1794,20 @@ code, kbd, pre, samp, .ant-typography code,
     min-width: 24px;
     min-height: 24px;
   }
+  /* The clear icon of a field and the box of a row: the hit area grows, the drawn box stays. */
+  .ant-input-clear-icon,
+  .ant-select-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+  }
+  .ant-checkbox-input {
+    inset: -4px;
+    width: 24px;
+    height: 24px;
+  }
 }
 
 /* ───── Windows XP style (data-theme-style="xp") ─────

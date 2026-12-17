@@ -192,7 +192,7 @@ export default function FormField({
   controlId: explicitControlId,
   error,
 }: FormFieldProps) {
-  const { TEXT_PRIMARY: TEXT, TEXT_MUTED, TEXT_FAINT, BG_CARD, BORDER, ACCENT_AMBER, ACCENT_RED, ACCENT_BLUE } = useColors();
+  const { TEXT_PRIMARY: TEXT, TEXT_MUTED, TEXT_FAINT, BG_CARD, ACCENT_AMBER, ACCENT_RED, ACCENT_BLUE } = useColors();
   // THE env rule: a field that a `DGP_*` variable controls shows the
   // effective value read-only with a "from env" badge, never an empty or
   // editable-looking input (an edit would be overridden again at restart).

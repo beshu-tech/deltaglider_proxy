@@ -125,6 +125,28 @@ for (const width of [1024, 768]) {
   });
 }
 
+/** The visible controls of the page that are under 24 px in a side, as text. */
+async function smallControls(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const visible = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      const s = getComputedStyle(e);
+      return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && Number(s.opacity) > 0.05;
+    };
+    const controls = [...document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=switch],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=combobox],[tabindex="0"]')].filter(visible);
+    return controls
+      .filter((e) => !(e.tagName === 'A' && getComputedStyle(e).display === 'inline') && !e.closest('.sr-only'))
+      .filter((e) => {
+        const r = e.getBoundingClientRect();
+        return r.height < 24 || r.width < 24;
+      })
+      .map((e) => {
+        const r = e.getBoundingClientRect();
+        return `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`;
+      });
+  });
+}
+
 test('R1-52: every control is at least 24px at 390px on a touch screen (classic)', async ({ browser, baseURL }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -137,26 +159,14 @@ test('R1-52: every control is at least 24px at 390px on a touch screen (classic)
   for (const path of ['/_/browse', '/_/upload', ...ADMIN]) {
     await page.goto(path);
     await settle(page);
-    const found = await page.evaluate(() => {
-      const visible = (e: Element) => {
-        const r = e.getBoundingClientRect();
-        const s = getComputedStyle(e);
-        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && Number(s.opacity) > 0.05;
-      };
-      const controls = [...document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=switch],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=combobox],[tabindex="0"]')].filter(visible);
-      return controls
-        .filter((e) => !(e.tagName === 'A' && getComputedStyle(e).display === 'inline') && !e.closest('.sr-only'))
-        .filter((e) => {
-          const r = e.getBoundingClientRect();
-          return r.height < 24 || r.width < 24;
-        })
-        .map((e) => {
-          const r = e.getBoundingClientRect();
-          return `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`;
-        });
-    });
+    const found = await smallControls(page);
     for (const f of found) small.push(`${path}: ${f}`);
   }
+  // A field with text shows its clear icon (the log filters); it is a control too.
+  await page.goto('/_/admin/diagnostics/logs');
+  await settle(page);
+  await page.getByLabel('Target (module)').fill('proxy');
+  for (const f of await smallControls(page)) small.push(`logs with a filter: ${f}`);
   await context.close();
   expect(small).toEqual([]);
 });

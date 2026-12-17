@@ -198,6 +198,20 @@ export function focusWhenPresent(find: () => HTMLElement | null): void {
   requestAnimationFrame(look);
 }
 
+/** The controls that Tab reaches, for a layer with no field. */
+const TAB_STOP = 'button:not(:disabled), a[href], [tabindex="0"]';
+
+/**
+ * A drawer has opened: focus goes to its first field, else to its first control, never to the frame.
+ * `layer` is the drawer's root; the newest open AntD drawer by default.
+ */
+export function focusDrawerStart(layer?: ParentNode | null): void {
+  focusWhenPresent(() => {
+    const root = layer ?? [...document.querySelectorAll('.ant-drawer-open .ant-drawer-body')].pop() ?? null;
+    return firstField(root) ?? root?.querySelector<HTMLElement>(TAB_STOP) ?? null;
+  });
+}
+
 /** A page that replaced the one in focus (a sign-in): focus goes to its title once it is in the page, so a reader hears where they are. */
 export function focusPageTitle(): void {
   focusWhenPresent(() => {

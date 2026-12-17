@@ -30,6 +30,7 @@ import { useDirtyGlobalIndicators, requestApplyFirst } from '../useDirtySection'
 import { useAdminConfig } from '../queries/config';
 import { AdminRouteContent, type AdminRouteContext } from './admin/adminRoutes';
 import { AdminGateScreen } from './admin/AdminGateScreen';
+import { focusDrawerStart } from '../kit/focus';
 import { useAdminGate } from './admin/useAdminGate';
 import RestoreBackupModal from './admin/RestoreBackupModal';
 import { DECLARATIVE_IMPORT_BLOCKED } from '../iamImportSummary';
@@ -401,6 +402,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
             placement="left"
             open={mobileNavOpen}
             onClose={() => setMobileNavOpen(false)}
+            afterOpenChange={(isOpen) => { if (isOpen) focusDrawerStart(); }}
             closable={false}
             size={260}
             styles={{

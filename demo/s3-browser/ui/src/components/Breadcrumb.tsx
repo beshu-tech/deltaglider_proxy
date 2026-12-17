@@ -209,7 +209,7 @@ export default function Breadcrumb({ bucket, prefix, onNavigate, canAdmin = fals
                   href={hrefFor(seg.prefix)}
                   onClick={onCrumbClick(seg.prefix)}
                   aria-label={seg.collapsed ? 'Parent folder' : undefined}
-                  style={{ ...segmentBase, color: TEXT_SECONDARY, maxWidth: 140, transition: 'color 0.15s' }}
+                  style={{ ...segmentBase, color: TEXT_SECONDARY, maxWidth: 140, transition: 'color 0.15s', ...(seg.collapsed ? { minWidth: 24, justifyContent: 'center' } : {}) }}
                 >
                   {seg.collapsed ? seg.label : <TruncatedName text={seg.label} />}
                 </a>
