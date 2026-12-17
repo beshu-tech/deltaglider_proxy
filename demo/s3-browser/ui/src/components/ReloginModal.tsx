@@ -23,6 +23,10 @@ export default function ReloginModal() {
       onCancel={r.cancel}
       confirmLoading={r.busy}
       mask={{ closable: false }}
+      // R3-24: the first field takes focus, not the dialog frame.
+      afterOpenChange={(open) => {
+        if (open) document.getElementById(r.keys ? 'relogin-ak' : 'relogin-pw')?.focus();
+      }}
       destroyOnHidden
     >
       <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
@@ -39,7 +43,7 @@ export default function ReloginModal() {
         ) : (
           <>
             <label htmlFor="relogin-pw" style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>Admin password</label>
-            <MaskedSecretInput mode="new" placeholder="" id="relogin-pw" value={form.password} onChange={form.setPassword} autoComplete="current-password" autoFocus />
+            <MaskedSecretInput mode="new" placeholder="" id="relogin-pw" value={form.password} onChange={form.setPassword} autoComplete="current-password" />
           </>
         )}
         {/* Enter submits the form. */}

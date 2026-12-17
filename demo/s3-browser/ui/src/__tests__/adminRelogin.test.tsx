@@ -90,3 +90,12 @@ test('after a cancel, background reads stop asking; an action still asks', async
   await signInThroughModal();
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs/x/run-now')).toHaveLength(3));
 });
+
+// R3-24: the expired-session dialog starts on its first field, not on the dialog frame.
+test('the classic session-expired dialog focuses the admin password field when it opens', async () => {
+  http.on('GET', '/_/api/admin/users', json({ error: 'unauthorized' }, 401));
+  renderWithQuery(<ReloginModal />);
+  act(() => { void adminFetch('/api/admin/users'); });
+  const dialog = await screen.findByRole('dialog', { name: /Your session expired/ });
+  await waitFor(() => expect(within(dialog).getByLabelText('Admin password')).toHaveFocus());
+});
