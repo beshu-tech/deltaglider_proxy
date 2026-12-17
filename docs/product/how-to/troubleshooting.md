@@ -150,7 +150,7 @@ The proxy measures the free space of its disks every 30 seconds ([Disk watermark
 
 To find the full disk and free space on it:
 
-1. Sign in to the admin UI as an administrator. While a disk is filling up or uploads are paused, every admin page shows a banner with a **Fix it** link. Click **Fix it**, or open **System → System** (`/_/admin/system`).
+1. Sign in to the admin UI as an administrator. While a disk is filling up or uploads are paused, every admin page shows a banner with an **Open Storage** link. Click **Open Storage**, or open **System → System** (`/_/admin/system`).
 2. Read the **Storage** card at the top of the page. Its title says what is wrong, and its text names each full disk and the free space on it:
    - **The disk is filling up**: the spool disk is at level low, or a filesystem backend disk is at level high. Nothing is refused yet. Uploads pause when the disk is full.
    - **Large uploads are paused**: the spool disk is at level high or critical, or running requests reserved nearly all of the spool budget. A single upload that is not larger than `DGP_SPOOL_THRESHOLD_BYTES` (16 MiB by default) still passes, because the proxy keeps its body in memory. A new multipart upload of any size is refused, because every part goes to a spool file.
