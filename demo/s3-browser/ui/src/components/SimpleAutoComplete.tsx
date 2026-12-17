@@ -39,7 +39,6 @@ interface Props {
   filterText?: string;
   onOptionSelect?: (value: string) => void;
   placeholder?: string;
-  inputTitle?: string;
   style?: React.CSSProperties;
   /** Override browser autofill name (reduces “ghost” inline predictions on technical fields). */
   autoComplete?: string;
@@ -87,7 +86,6 @@ export default function SimpleAutoComplete({
   filterText,
   onOptionSelect,
   placeholder,
-  inputTitle,
   style,
   autoComplete = 'off',
   id,
@@ -205,7 +203,6 @@ export default function SimpleAutoComplete({
             }, 150);
           }}
           placeholder={placeholder ?? 'Type to search...'}
-          title={inputTitle}
           style={{
             width: '100%',
             height: 36,

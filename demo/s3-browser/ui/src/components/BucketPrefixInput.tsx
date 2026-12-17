@@ -82,7 +82,6 @@ export default function BucketPrefixInput({
           onChange={(bucket) => onChange({ ...value, bucket })}
           options={buckets}
           placeholder={bucketPlaceholder}
-          inputTitle="Bucket name. Type a custom bucket or pick one of the discovered buckets."
           style={{ width: '100%' }}
         />
         <Text type="secondary" style={{ display: 'block', fontSize: 11, marginTop: 4 }}>
@@ -100,7 +99,6 @@ export default function BucketPrefixInput({
           onBlur={() => onChange({ ...value, prefix: normalized })}
           options={prefixOptions}
           placeholder={prefixPlaceholder}
-          inputTitle="Optional prefix inside the bucket. Leave empty for the whole bucket; slashes are normalized on blur."
           style={{ width: '100%' }}
         />
         {showHelp && (

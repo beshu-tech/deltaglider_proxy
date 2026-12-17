@@ -397,6 +397,7 @@ Each item names the replacement. The sections below have the details.
 - **The classic interface follows the new one in small things.** The button rows of the YAML dialogs wrap on a phone, the disk banner can be dismissed, Esc clears the object filter, field labels show the YAML path only as a hover title, and the clear icons, row boxes and the collapsed breadcrumb are at least 24 px on a touch screen.
 - **Cut names show one ellipsis, the Users list puts the status under the name on a phone, and the tab titles of the new interface use the title case of the page titles.**
 - **The Settings gate of a proxy with open access no longer says that someone is signed in.**
+- **The bucket and prefix fields of a replication rule are named by their visible label only.** They no longer carry a `title`, which a screen reader reported as the only label.
 
 ## v2.3.3 — 2026-11-30
 
