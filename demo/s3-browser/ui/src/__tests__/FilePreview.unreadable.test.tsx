@@ -16,7 +16,7 @@ import FilePreview from '../components/FilePreview';
 
 test('an unreadable image explains itself and offers Download', async () => {
   renderWithQuery(
-    <FilePreview open object={{ key: 'brand/logo.png', size: 2048, lastModified: '', etag: '', headers: {} }} onClose={() => {}} />,
+    <FilePreview bucket="releases" open object={{ key: 'brand/logo.png', size: 2048, lastModified: '', etag: '', headers: {} }} onClose={() => {}} />,
   );
   const img = await screen.findByAltText('logo.png');
   fireEvent.error(img);

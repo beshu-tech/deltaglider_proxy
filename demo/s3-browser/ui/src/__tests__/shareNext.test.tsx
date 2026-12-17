@@ -8,7 +8,7 @@ import { mockFetch } from '../test/fetchMock';
 import { DELETER, showObjects } from '../test/objectsPage';
 
 const { getPresignedUrl, headObject, writeClipboard } = vi.hoisted(() => ({
-  getPresignedUrl: vi.fn(async (key: string, seconds: number) => `https://proxy/${key}?X-Amz-Expires=${seconds}`),
+  getPresignedUrl: vi.fn(async (key: string, _bucket: string, seconds: number) => `https://proxy/${key}?X-Amz-Expires=${seconds}`),
   headObject: vi.fn(async () => ({ headers: {} })),
   writeClipboard: vi.fn(async () => {}),
 }));
@@ -51,7 +51,7 @@ test('Copy Link signs for the chosen lifetime and the toast names the exact expi
   await user.click(within(dialog).getByRole('radio', { name: '1 hour' }));
   expect(within(dialog).getByText(/^Anyone with the link can download “a\.txt” until .*\b\d{1,2}:\d{2}:\d{2}/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Copy Link' }));
-  expect(getPresignedUrl).toHaveBeenCalledWith('a.txt', 3600);
+  expect(getPresignedUrl).toHaveBeenCalledWith('a.txt', 'releases', 3600);
   expect(writeClipboard).toHaveBeenCalledWith('https://proxy/a.txt?X-Amz-Expires=3600');
   expect(await screen.findByText(/^Link copied, it works until .*\b\d{1,2}:\d{2}:\d{2}/)).toBeInTheDocument();
   await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Share Link' })).toBeNull());
@@ -86,7 +86,7 @@ test('Custom refuses more than 7 days, and accepts 1 second', async () => {
   await user.type(amount, '1');
   await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Unit' }), 'seconds');
   await user.click(within(dialog).getByRole('button', { name: 'Copy Link' }));
-  expect(getPresignedUrl).toHaveBeenCalledWith('a.txt', 1);
+  expect(getPresignedUrl).toHaveBeenCalledWith('a.txt', 'releases', 1);
 });
 
 test('a link the proxy cannot sign keeps the dialog and says why', async () => {

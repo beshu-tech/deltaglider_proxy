@@ -187,7 +187,7 @@ export default function ListingPlaceholder({
       {/* Fixture objects inside a real bucket: an administrator's extra, last. */}
       {isRootBucketEmpty && canUpload && canAdmin && (
         <div style={{ display: 'flex', justifyContent: 'center', marginTop: -SPACE.md }}>
-          <DemoDataGenerator onDone={onReload} label={`Add demo data to ${bucket}`} />
+          <DemoDataGenerator bucket={bucket} onDone={onReload} label={`Add demo data to ${bucket}`} />
         </div>
       )}
     </div>

@@ -5,6 +5,6 @@ import DemoDataGenerator from '../components/DemoDataGenerator';
 import { renderWithQuery } from '../test/render';
 
 test('the inline button is not dimmed while idle', () => {
-  renderWithQuery(<DemoDataGenerator onDone={() => {}} label="Add demo data to empty-bucket" />);
+  renderWithQuery(<DemoDataGenerator bucket="releases" onDone={() => {}} label="Add demo data to empty-bucket" />);
   expect(screen.getByRole('button', { name: 'Add demo data to empty-bucket' }).style.opacity).toBe('1');
 });

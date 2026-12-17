@@ -10,7 +10,7 @@ import type { S3Object } from '../types';
 const { getPresignedUrl, headObject, downloadObject } = vi.hoisted(() => ({
   getPresignedUrl: vi.fn(async (key: string) => `https://proxy/wf/${encodeURIComponent(key)}?X-Amz-Expires=300`),
   headObject: vi.fn(async () => ({ headers: {} })),
-  downloadObject: vi.fn<(key: string, signal?: AbortSignal) => Promise<Blob>>(),
+  downloadObject: vi.fn<(key: string, bucket: string, signal?: AbortSignal) => Promise<Blob>>(),
 }));
 vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), getPresignedUrl, headObject, downloadObject }));
 
@@ -28,7 +28,7 @@ function previewGroup(): HTMLElement {
 }
 
 function pane(o: S3Object) {
-  return render(<DetailsPane object={o} mode="beside" onClose={vi.fn()} canRead onShare={vi.fn()} />);
+  return render(<DetailsPane bucket="releases" object={o} mode="beside" onClose={vi.fn()} canRead onShare={vi.fn()} />);
 }
 
 test('a text file loads only on request, and shows markup as text', async () => {
@@ -40,7 +40,7 @@ test('a text file loads only on request, and shows markup as text', async () => 
   const text = await within(group).findByRole('region', { name: 'Contents of notes.txt' });
   expect(text).toHaveTextContent('<script>window.pwned = 1</script> plain');
   expect(document.querySelector('script')).toBeNull();
-  expect(downloadObject).toHaveBeenCalledWith('notes.txt', expect.any(AbortSignal));
+  expect(downloadObject).toHaveBeenCalledWith('notes.txt', 'releases', expect.any(AbortSignal));
   expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
 });
 
@@ -56,7 +56,7 @@ test('an image is an <img> of the 300 s link, with the file name as its text', a
   pane(obj('logo.svg'));
   await userEvent.setup().click(screen.getByRole('button', { name: 'Show Preview' }));
   const img = await screen.findByRole('img', { name: 'logo.svg' });
-  expect(getPresignedUrl).toHaveBeenCalledWith('logo.svg', 300);
+  expect(getPresignedUrl).toHaveBeenCalledWith('logo.svg', 'releases', 300);
   expect(img).toHaveAttribute('src', 'https://proxy/wf/logo.svg?X-Amz-Expires=300');
   expect(document.querySelector('object, iframe, embed')).toBeNull();
 });
@@ -92,7 +92,7 @@ test('a load in flight stops when the pane closes (another object opens)', async
   const view = pane(obj('notes.txt'));
   await userEvent.setup().click(screen.getByRole('button', { name: 'Show Preview' }));
   await vi.waitFor(() => expect(downloadObject).toHaveBeenCalled());
-  const signal = downloadObject.mock.calls[0][1]!;
+  const signal = downloadObject.mock.calls[0][2]!;
   view.unmount();
   expect(signal.aborted).toBe(true);
 });

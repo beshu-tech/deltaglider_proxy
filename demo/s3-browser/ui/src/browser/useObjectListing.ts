@@ -143,7 +143,7 @@ export function useObjectListing({
       setRefreshing(true);
     }
 
-    listObjects(prefix, pageOne ? 1 : undefined)
+    listObjects(listBucket, prefix, pageOne ? 1 : undefined)
       .then((listing) => {
         if (seq !== loadSeq.current) return; // stale response — newer load in flight
         const { objects: objs, folders: dirs } = pageOne

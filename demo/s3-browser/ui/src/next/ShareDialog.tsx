@@ -15,7 +15,8 @@ import { fieldSentence } from './usersView';
  * Share Link: how long a presigned link to one object works, the exact time
  * it stops, and Copy Link. The row menu and the details pane open this one dialog.
  */
-export default function ShareDialog({ objectKey, onClose, onCopied }: {
+export default function ShareDialog({ bucket, objectKey, onClose, onCopied }: {
+  bucket: string;
   objectKey: string;
   onClose: () => void;
   /** The link is on the clipboard; `expiry` is when it stops working. */
@@ -37,7 +38,7 @@ export default function ShareDialog({ objectKey, onClose, onCopied }: {
     setBusy(true);
     setError(null);
     try {
-      const url = await getPresignedUrl(objectKey, picked.seconds);
+      const url = await getPresignedUrl(objectKey, bucket, picked.seconds);
       // The expiry counts from the signing time.
       const expiry = shareExpiry(new Date(), picked.seconds);
       await writeClipboard(url);

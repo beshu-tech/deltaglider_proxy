@@ -15,7 +15,7 @@ import FilePreview from '../components/FilePreview';
 const object = (size = PAGE.length) => ({ key: 'site/notes.html', size, lastModified: '', etag: '', headers: {} });
 
 test('an HTML object renders in an isolated iframe, scripts off', async () => {
-  renderWithQuery(<FilePreview open object={object()} onClose={() => {}} />);
+  renderWithQuery(<FilePreview bucket="releases" open object={object()} onClose={() => {}} />);
   const frame = await screen.findByTitle('Preview of notes.html');
   expect(frame.getAttribute('sandbox')).toBe('');
   const doc = frame.getAttribute('srcdoc') ?? '';
@@ -24,7 +24,7 @@ test('an HTML object renders in an isolated iframe, scripts off', async () => {
 });
 
 test('Run scripts allows scripts but never the same origin', async () => {
-  renderWithQuery(<FilePreview open object={object()} onClose={() => {}} />);
+  renderWithQuery(<FilePreview bucket="releases" open object={object()} onClose={() => {}} />);
   await screen.findByTitle('Preview of notes.html');
   fireEvent.click(screen.getByRole('switch', { name: 'Run scripts' }));
   const frame = await screen.findByTitle('Preview of notes.html');
@@ -33,7 +33,7 @@ test('Run scripts allows scripts but never the same origin', async () => {
 });
 
 test('Source shows the markup as text', async () => {
-  renderWithQuery(<FilePreview open object={object()} onClose={() => {}} />);
+  renderWithQuery(<FilePreview bucket="releases" open object={object()} onClose={() => {}} />);
   await screen.findByTitle('Preview of notes.html');
   fireEvent.click(screen.getByText('Source'));
   expect((await screen.findByLabelText('Source of notes.html')).textContent).toBe(PAGE);
@@ -41,7 +41,7 @@ test('Source shows the markup as text', async () => {
 });
 
 test('a page above the limit offers the download instead', async () => {
-  renderWithQuery(<FilePreview open object={object(6 * 1024 * 1024)} onClose={() => {}} />);
+  renderWithQuery(<FilePreview bucket="releases" open object={object(6 * 1024 * 1024)} onClose={() => {}} />);
   expect(await screen.findByText(/File too large for preview/)).toBeInTheDocument();
   expect(screen.queryByTitle('Preview of notes.html')).toBeNull();
 });

@@ -316,7 +316,7 @@ function listWithFacts(
  * it; `continuesAfter` = the listing stopped with more entries after this
  * key (the cap, or `maxPages`).
  */
-export async function listObjects(prefix = '', maxPages = MAX_LIST_PAGES): Promise<ListResult> {
+export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LIST_PAGES): Promise<ListResult> {
   const allObjects: S3Object[] = [];
   const folderSet = new Set<string>();
   let continuationToken: string | undefined;
@@ -331,14 +331,14 @@ export async function listObjects(prefix = '', maxPages = MAX_LIST_PAGES): Promi
     const resp: ListObjectsV2CommandOutput = await sendCommand<ListObjectsV2CommandOutput>(
       listWithFacts(
         {
-          Bucket: activeBucket,
+          Bucket: bucket,
           Prefix: prefix || undefined,
           Delimiter: '/',
           ContinuationToken: continuationToken,
         },
         (parsed) => { facts = parsed; },
       ),
-      `List objects in bucket ${activeBucket}`
+      `List objects in bucket ${bucket}`
     );
 
     let lastListed = '';
@@ -481,9 +481,8 @@ function formatHeadObjectResponse(resp: HeadObjectCommandOutput): HeadObjectShap
 }
 
 /** Fetch HEAD metadata for a single object (called lazily by InspectorPanel). */
-/** `bucket` defaults to the active one; pass it when the caller captured it earlier. */
 /** `signal` aborts the request (the browser's table drops a folder's HEADs when the user leaves it). */
-export async function headObject(key: string, bucket = activeBucket, signal?: AbortSignal): Promise<HeadObjectShape> {
+export async function headObject(key: string, bucket: string, signal?: AbortSignal): Promise<HeadObjectShape> {
   const headResp = await sendCommand<HeadObjectCommandOutput>(
     new HeadObjectCommand({ Bucket: bucket, Key: key }),
     `Read object metadata for ${key}`,
@@ -517,8 +516,8 @@ interface UploadProgressEvent {
 }
 
 interface UploadObjectOptions {
-  /** Target bucket; defaults to the active one. The upload queue captures it at enqueue time. */
-  bucket?: string;
+  /** Target bucket. The upload queue captures it at enqueue time. */
+  bucket: string;
   onTelemetry?: (telemetry: UploadTelemetry) => void;
   signal?: AbortSignal;
   partSize?: number;
@@ -549,7 +548,7 @@ function nowMs(): number {
 export async function uploadObject(
   key: string,
   data: Blob | ArrayBuffer,
-  options: UploadObjectOptions = {},
+  options: UploadObjectOptions,
 ): Promise<WriteFacts | undefined> {
   const body = data instanceof Blob ? data : new Uint8Array(data);
   const contentType = data instanceof Blob && data.type ? data.type : 'application/octet-stream';
@@ -588,7 +587,7 @@ export async function uploadObject(
     const upload = new Upload({
       client: getClient(),
       params: {
-        Bucket: options.bucket ?? activeBucket,
+        Bucket: options.bucket,
         Key: key,
         Body: body,
         ContentType: contentType,
@@ -682,7 +681,7 @@ export async function uploadObject(
   }
 }
 
-export async function deleteObject(key: string, bucket = activeBucket): Promise<void> {
+export async function deleteObject(key: string, bucket: string): Promise<void> {
   await sendCommand(
     new DeleteObjectCommand({ Bucket: bucket, Key: key }),
     `Delete object ${key}`,
@@ -693,9 +692,9 @@ export async function deleteObject(key: string, bucket = activeBucket): Promise<
  * Create a folder: an empty marker object `key` (ends with `/`), only when
  * none is there (`If-None-Match: *`). The proxy stores it as a real marker.
  */
-export async function createFolderMarker(key: string): Promise<void> {
+export async function createFolderMarker(key: string, bucket: string): Promise<void> {
   await sendCommand(
-    new PutObjectCommand({ Bucket: activeBucket, Key: key, Body: '', ContentLength: 0, IfNoneMatch: '*' }),
+    new PutObjectCommand({ Bucket: bucket, Key: key, Body: '', ContentLength: 0, IfNoneMatch: '*' }),
     `Create folder ${key}`,
   );
 }
@@ -712,9 +711,9 @@ async function readStreamToBlob(stream: ReadableStream<Uint8Array>): Promise<Blo
   return new Blob(chunks);
 }
 
-export async function downloadObject(key: string, signal?: AbortSignal): Promise<Blob> {
+export async function downloadObject(key: string, bucket: string, signal?: AbortSignal): Promise<Blob> {
   const resp = await sendCommand<GetObjectCommandOutput>(
-    new GetObjectCommand({ Bucket: activeBucket, Key: key }),
+    new GetObjectCommand({ Bucket: bucket, Key: key }),
     `Download object ${key}`,
     signal,
   );
@@ -723,7 +722,7 @@ export async function downloadObject(key: string, signal?: AbortSignal): Promise
   return readStreamToBlob(resp.Body as ReadableStream<Uint8Array>);
 }
 
-export async function getPresignedUrl(key: string, expiresInSeconds = 7 * 24 * 3600 - 1, bucket = activeBucket): Promise<string> {
+export async function getPresignedUrl(key: string, bucket: string, expiresInSeconds = 7 * 24 * 3600 - 1): Promise<string> {
   try {
     const client = getClient();
     const command = new GetObjectCommand({ Bucket: bucket, Key: key });
@@ -738,7 +737,7 @@ export async function getPresignedUrl(key: string, expiresInSeconds = 7 * 24 * 3
  * `filename` (response-content-disposition). The browser's own downloader
  * streams it to disk: no Blob in page memory, whatever the object size.
  */
-export async function getDownloadUrl(key: string, filename: string, expiresInSeconds = 300, bucket = activeBucket): Promise<string> {
+export async function getDownloadUrl(key: string, bucket: string, filename: string, expiresInSeconds = 300): Promise<string> {
   const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
   const disposition = `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
   try {

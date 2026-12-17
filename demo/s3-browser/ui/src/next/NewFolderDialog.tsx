@@ -38,7 +38,7 @@ export default function NewFolderDialog({ bucket, prefix, folders, onClose, onCr
     setError(null);
     const folder = `${prefix}${name}/`;
     try {
-      await createFolderMarker(folder);
+      await createFolderMarker(folder, bucket);
       onCreated(folder, name);
     } catch (e) {
       setBusy(false);

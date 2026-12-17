@@ -20,7 +20,7 @@ type Shown =
  * The preview of one object in the details pane, loaded on request (an image
  * through a short-lived link). User content shows only as React text or an <img>.
  */
-export function PreviewGroup({ object }: { object: S3Object }) {
+export function PreviewGroup({ bucket, object }: { bucket: string; object: S3Object }) {
   const plan = previewPlan(object.key, object.size);
   const name = getFileName(object.key);
   const [shown, setShown] = useState<Shown>({ phase: 'idle' });
@@ -36,11 +36,11 @@ export function PreviewGroup({ object }: { object: S3Object }) {
     void (async () => {
       try {
         if (image) {
-          const url = await getPresignedUrl(object.key, PREVIEW_LINK_SECONDS);
+          const url = await getPresignedUrl(object.key, bucket, PREVIEW_LINK_SECONDS);
           if (!ctl.signal.aborted) setShown({ phase: 'image', url });
           return;
         }
-        const raw = await (await downloadObject(object.key, ctl.signal)).text();
+        const raw = await (await downloadObject(object.key, bucket, ctl.signal)).text();
         if (!ctl.signal.aborted) setShown({ phase: 'text', text: previewText(raw, json) });
       } catch (e) {
         if (!ctl.signal.aborted) setShown({ phase: 'error', message: failureText(e, 'The preview cannot be loaded') });
@@ -48,7 +48,7 @@ export function PreviewGroup({ object }: { object: S3Object }) {
     })();
     // Another object, or a closed pane: the request in flight stops.
     return () => ctl.abort();
-  }, [attempt, object.key, image, json]);
+  }, [attempt, bucket, object.key, image, json]);
 
   if (plan.kind === 'none')
     return plan.text ? (

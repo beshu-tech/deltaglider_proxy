@@ -7,7 +7,7 @@ vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typ
 
 test('the button is free again after a run under StrictMode, which mounts twice', async () => {
   const done = vi.fn();
-  const { result } = renderHook(() => useDemoData(done), { wrapper: StrictMode });
+  const { result } = renderHook(() => useDemoData("releases", done), { wrapper: StrictMode });
   await act(() => result.current.generate());
   expect(done).toHaveBeenCalledOnce();
   expect(result.current.generating).toBe(false);

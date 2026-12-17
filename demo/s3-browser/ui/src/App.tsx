@@ -789,6 +789,7 @@ export default function App() {
       <FilePreview
         open={previewObject !== null}
         object={previewObject}
+        bucket={browser.bucket}
         onClose={closePreview}
       />
       {shortcutsOpen && (

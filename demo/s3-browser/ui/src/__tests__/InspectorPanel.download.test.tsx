@@ -12,7 +12,7 @@ import { renderWithQuery } from '../test/render';
 
 const s3 = vi.hoisted(() => ({
   downloadObject: vi.fn(async () => new Blob(['x'])),
-  getDownloadUrl: vi.fn(async (_key: string, _name: string) => 'http://proxy/releases/builds/app.zip?X-Amz-Signature=abc'),
+  getDownloadUrl: vi.fn(async (_key: string, _bucket: string, _name: string) => 'http://proxy/releases/builds/app.zip?X-Amz-Signature=abc'),
 }));
 vi.mock('../s3client', () => ({
   getBucket: () => 'releases',
@@ -35,10 +35,10 @@ test('Download streams through a presigned URL, not a Blob', async () => {
   });
   const user = userEvent.setup();
   const obj = { key: 'builds/app.zip', size: 5, lastModified: '2026-01-01T00:00:00Z' } as S3Object;
-  renderWithQuery(<InspectorPanel object={obj} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
+  renderWithQuery(<InspectorPanel bucket="releases" object={obj} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
   await user.click(await screen.findByRole('button', { name: /^(download )?Download$/ }));
   await waitFor(() => expect(clicked).toHaveLength(1));
   expect(clicked[0]).toEqual({ href: 'http://proxy/releases/builds/app.zip?X-Amz-Signature=abc', download: 'app.zip' });
-  expect(s3.getDownloadUrl).toHaveBeenCalledWith('builds/app.zip', 'app.zip', undefined, 'releases');
+  expect(s3.getDownloadUrl).toHaveBeenCalledWith('builds/app.zip', 'releases', 'app.zip');
   expect(s3.downloadObject).not.toHaveBeenCalled();
 });

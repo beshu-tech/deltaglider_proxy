@@ -29,7 +29,8 @@ function metaPairs(headers: Record<string, string>, own: boolean): [string, stri
  * The details of one object (`?object=`): what the proxy stored, the key and
  * the metadata. One HEAD per opened object; the listing's facts show first.
  */
-export default function DetailsPane({ object, mode, onClose, canRead, onShare }: {
+export default function DetailsPane({ bucket, object, mode, onClose, canRead, onShare }: {
+  bucket: string;
   object: S3Object;
   mode: PaneMode;
   onClose: () => void;
@@ -49,7 +50,7 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
     setHead(null);
     setHeadError(null);
     setMissing(false);
-    headObject(key, undefined, ctl.signal)
+    headObject(key, bucket, ctl.signal)
       .then((h) => setHead(h))
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
@@ -57,7 +58,7 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
         setHeadError(failureText(e, 'The details cannot be read.'));
       });
     return () => ctl.abort();
-  }, [key]);
+  }, [key, bucket]);
 
   const headers = head?.headers ?? {};
   const storageType = head?.storageType ?? object.storageType;
@@ -83,7 +84,7 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
   return (
     <UtilityPane title={<Breakable text={name} />} mode={mode} onClose={onClose} closeLabel="Close Details">
       <div className="next-pane-actions">
-        <Button variant="suggested" isDisabled={!canRead} onPress={() => void download(key)}>
+        <Button variant="suggested" isDisabled={!canRead} onPress={() => void download(key, bucket)}>
           Download
         </Button>
         <Button isDisabled={!canRead} onPress={onShare}>
@@ -91,7 +92,7 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
         </Button>
       </div>
       {!canRead && <p className="next-pane-note">This account cannot read the object</p>}
-      {canRead && <PreviewGroup object={object} />}
+      {canRead && <PreviewGroup bucket={bucket} object={object} />}
 
       <BoxedGroup
         title="Storage"

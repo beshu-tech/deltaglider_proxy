@@ -15,7 +15,7 @@ vi.mock('../s3client', () => ({
   hasCredentials: () => true,
   getBucket: () => 'releases',
   setBucket: () => {},
-  listObjects: (prefix: string) => {
+  listObjects: (_bucket: string, prefix: string) => {
     s3.calls.push(prefix);
     return new Promise<Listing>((resolve) => s3.pending.set(prefix, resolve));
   },

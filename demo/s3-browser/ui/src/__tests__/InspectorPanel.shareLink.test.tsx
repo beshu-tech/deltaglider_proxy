@@ -31,7 +31,7 @@ const OBJ = { key: 'builds/app.zip', size: 5, lastModified: '2026-01-01T00:00:00
 
 async function share() {
   const user = userEvent.setup();
-  renderWithQuery(<InspectorPanel object={OBJ} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
+  renderWithQuery(<InspectorPanel bucket="releases" object={OBJ} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
   await user.click(await screen.findByRole('button', { name: 'Share link (7 days)' }));
 }
 

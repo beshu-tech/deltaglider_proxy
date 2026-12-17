@@ -11,7 +11,7 @@ const DEMO_TEXT = {
 };
 
 /** Uploads five release zips that share most bytes, so an empty bucket can show delta compression. `onDone` reloads the listing. */
-export function useDemoData(onDone: () => void) {
+export function useDemoData(bucket: string, onDone: () => void) {
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState('');
   const mounted = useRef(true);
@@ -28,7 +28,7 @@ export function useDemoData(onDone: () => void) {
       for (let v = 1; v <= DEMO_VERSIONS; v++) {
         if (!mounted.current) return;
         setProgress(DEMO_TEXT.version(v));
-        await uploadObject(`demo-releases/app-v${v}.zip`, makeReleaseZip(v).buffer as ArrayBuffer);
+        await uploadObject(`demo-releases/app-v${v}.zip`, makeReleaseZip(v).buffer as ArrayBuffer, { bucket });
       }
       setProgress(DEMO_TEXT.done);
       onDone();

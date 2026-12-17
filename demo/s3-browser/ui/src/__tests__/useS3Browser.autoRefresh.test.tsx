@@ -22,7 +22,7 @@ vi.mock('../s3client', () => ({
   hasCredentials: () => true,
   getBucket: () => 'releases',
   setBucket: () => {},
-  listObjects: async (_prefix: string, maxPages?: number) => {
+  listObjects: async (_bucket: string, _prefix: string, maxPages?: number) => {
     s3.calls.push(maxPages);
     if (maxPages === 1) {
       return { objects: s3.page1.map(row), folders: [], isTruncated: false, continuesAfter: s3.page1[s3.page1.length - 1], pages: 1 };

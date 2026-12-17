@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { Drawer, Button, Modal, message, Skeleton, Space, Spin } from 'antd';
 import { CaretDownOutlined, DownloadOutlined, DeleteOutlined, LinkOutlined, FileOutlined, CloseOutlined, CheckCircleFilled, CheckOutlined, CopyOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons';
 import { isNotFoundError } from '../errorHandling';
-import { deleteObject, getDownloadUrl, getPresignedUrl, headObject, getBucket } from '../s3client';
+import { deleteObject, getDownloadUrl, getPresignedUrl, headObject } from '../s3client';
 import { GlobalOutlined } from '@ant-design/icons';
 import { formatBytes, getFileName, downloadFromUrl, relativeTime } from '../utils';
 import { plainError } from '../plainError';
@@ -74,7 +74,7 @@ interface Props {
   /** When false, skip loading full bucket policy from Settings; public-prefix hint stays hidden. */
   hasAdminSession?: boolean;
   /** The bucket of the page URL: every request names it, never the module's active bucket. */
-  bucket?: string;
+  bucket: string;
 }
 
 function getDgMetadata(headers: Record<string, string>): [string, string][] {
@@ -195,7 +195,7 @@ export default function InspectorPanel({
   canDelete = true,
   canRead = true,
   hasAdminSession = true,
-  bucket: bucketProp,
+  bucket,
 }: Props) {
   const colors = useColors();
   // THE savings colour (wave 2, §8): the same green as the header pill and the Delta chip.
@@ -256,15 +256,13 @@ export default function InspectorPanel({
   // cached admin config — no bespoke per-bucket fetch effect. Skip the query
   // when the user has not signed in through Settings (a fetch would 403).
   //
-  // `getBucket()` is a non-reactive module getter, so we read it during render
-  // into `currentBucket`. The previous effect tracked bucket changes manually
-  // and cancelled stale fetches; with a cached query the active bucket's policy
-  // is just a lookup against `config.bucket_policies`, recomputed each render.
+  // The bucket of the URL comes in as a prop; its policy is a lookup against
+  // `config.bucket_policies`, recomputed each render.
   const { navigate } = useNavigation();
   const { data: adminConfig, isLoading: adminConfigLoading } = useAdminConfig({
     enabled: hasAdminSession,
   });
-  const currentBucket = bucketProp || getBucket();
+  const currentBucket = bucket;
   const bucketPolicy: BucketPolicyInfo | null = (() => {
     if (!hasAdminSession || !currentBucket || !adminConfig) return null;
     const bp = bucketPolicyFor(adminConfig, currentBucket);
@@ -425,7 +423,7 @@ export default function InspectorPanel({
   const handleDownload = async () => {
     const reqKey = object.key;
     try {
-      const url = await getDownloadUrl(reqKey, fileName, undefined, currentBucket);
+      const url = await getDownloadUrl(reqKey, currentBucket, fileName);
       if (latestKeyRef.current !== reqKey) return;
       downloadFromUrl(url, fileName);
     } catch (e) {
@@ -444,7 +442,7 @@ export default function InspectorPanel({
       // No fallback to the bare object URL (F60): it is not signed and never
       // expires, so it would sit under "Signed link ready" and a duration it
       // does not have. A failed signing is an error.
-      const url = await getPresignedUrl(reqKey, expiresInSeconds, currentBucket);
+      const url = await getPresignedUrl(reqKey, currentBucket, expiresInSeconds);
       // Stale-commit guard: don't surface A's URL after the user moved to B.
       if (latestKeyRef.current !== reqKey) return;
       setModalState({ mode: 'share', phase: 'ready', url, expiresAt });

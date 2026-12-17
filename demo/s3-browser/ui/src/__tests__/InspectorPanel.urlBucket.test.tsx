@@ -14,7 +14,7 @@ vi.mock('../s3client', () => ({
     return { headers: {}, storageType: 'passthrough', storedSize: 5 };
   },
   getDownloadUrl: async () => 'http://example/download',
-  getPresignedUrl: async (_key: string, _secs?: number, bucket?: string) => {
+  getPresignedUrl: async (_key: string, bucket?: string) => {
     s3.signed.push(bucket ?? 'module');
     return 'http://example/presigned';
   },

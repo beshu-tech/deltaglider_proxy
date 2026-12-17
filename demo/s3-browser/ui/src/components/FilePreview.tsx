@@ -26,10 +26,12 @@ const UNREADABLE: Record<MediaMode, { title: string; hint: string }> = {
 interface FilePreviewProps {
   open: boolean;
   object: S3Object | null;
+  /** The bucket of the object. */
+  bucket: string;
   onClose: () => void;
 }
 
-export default function FilePreview({ open, object, onClose }: FilePreviewProps) {
+export default function FilePreview({ open, object, bucket, onClose }: FilePreviewProps) {
   const colors = useColors();
   const [loading, setLoading] = useState(false);
   // The failure as thrown: ErrorState words it (plainError), raw text in Details.
@@ -66,13 +68,13 @@ export default function FilePreview({ open, object, onClose }: FilePreviewProps)
     setUnreadable(null);
 
     if (mode === 'html' && !tooLarge) {
-      downloadObject(object.key)
+      downloadObject(object.key, bucket)
         .then(blob => blob.text())
         .then(raw => { if (!cancelled) setHtmlContent(raw); })
         .catch(e => { if (!cancelled) setError(e ?? new Error("The file could not be read.")); })
         .finally(() => { if (!cancelled) setLoading(false); });
     } else if (mode === 'text' && !tooLarge) {
-      downloadObject(object.key)
+      downloadObject(object.key, bucket)
         .then(blob => blob.text())
         .then(raw => {
           if (cancelled) return;
@@ -90,7 +92,7 @@ export default function FilePreview({ open, object, onClose }: FilePreviewProps)
       // Stream the bytes straight from a presigned URL — the browser's native
       // <img>/<video>/<audio> handles range requests and decoding, so large
       // media never has to be buffered through JS.
-      getPresignedUrl(object.key)
+      getPresignedUrl(object.key, bucket)
         .then(url => { if (!cancelled) setMediaUrl(url); })
         .catch(e => { if (!cancelled) setError(e ?? new Error("The file could not be read.")); })
         .finally(() => { if (!cancelled) setLoading(false); });
@@ -102,13 +104,13 @@ export default function FilePreview({ open, object, onClose }: FilePreviewProps)
     // `mode` and `tooLarge` are pure derivations of `object` (recomputed each
     // render), so they're redundant given `object` — but listed explicitly to
     // keep exhaustive-deps happy and to make the effect's read set self-evident.
-  }, [open, object, mode, tooLarge, attempt]);
+  }, [open, object, bucket, mode, tooLarge, attempt]);
 
   // Native, streamed download (see InspectorPanel): no page-memory Blob.
   const handleDownload = async () => {
     if (!object) return;
     try {
-      downloadFromUrl(await getDownloadUrl(object.key, filename), filename);
+      downloadFromUrl(await getDownloadUrl(object.key, bucket, filename), filename);
     } catch (e) {
       // A failed download is not a failed preview: the preview stays.
       void message.error(plainError(e, 'The download could not start. Try again.').text);

@@ -5,14 +5,15 @@ import { useColors } from '../ThemeContext';
 const MENU_ICON_STYLE: React.CSSProperties = { fontSize: 14, width: 22, textAlign: 'center', display: 'inline-flex', justifyContent: 'center' };
 
 interface Props {
+  bucket: string;
   onDone: () => void;
   variant?: 'inline' | 'empty-state';
   label?: string;
 }
 
 
-export default function DemoDataGenerator({ onDone, variant = 'inline', label = 'Demo Data' }: Props) {
-  const { generating, progress, generate } = useDemoData(onDone);
+export default function DemoDataGenerator({ bucket, onDone, variant = 'inline', label = 'Demo Data' }: Props) {
+  const { generating, progress, generate } = useDemoData(bucket, onDone);
 
   const { TEXT_SECONDARY, ACCENT_BLUE } = useColors();
   const isEmptyState = variant === 'empty-state';

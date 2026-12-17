@@ -18,7 +18,7 @@ const OBJ = { key: 'docs/gone.log', size: 0, lastModified: '', headers: {} } as 
 
 test('the new pane says the object does not exist and has no Download or Share', async () => {
   mockFetch();
-  render(<DetailsPane object={OBJ} mode="beside" onClose={vi.fn()} canRead onShare={vi.fn()} />);
+  render(<DetailsPane bucket="releases" object={OBJ} mode="beside" onClose={vi.fn()} canRead onShare={vi.fn()} />);
   expect(await screen.findByText(/This object does not exist/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
   expect(screen.queryByRole('button', { name: /Share/ })).toBeNull();

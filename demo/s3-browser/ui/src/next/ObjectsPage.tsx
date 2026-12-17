@@ -280,7 +280,7 @@ export default function ObjectsPage({
   });
   const picker = useRef<HTMLInputElement>(null);
   const pickFiles = () => picker.current?.click();
-  const demo = useDemoData(() => s3.mutate());
+  const demo = useDemoData(bucket, () => s3.mutate());
   // Files dragged over the window: the content area takes the drop; anywhere else the browser must not open the file.
   const [dragging, setDragging] = useState(false);
   const startUpload = uploadFlow.start;
@@ -521,7 +521,7 @@ export default function ObjectsPage({
       : [
           [
             { id: 'details', label: 'Show Details', href: objectHref(r.key) },
-            { id: 'download', label: 'Download', isDisabled: !caps.canReadFolder, onAction: () => void download(r.key) },
+            { id: 'download', label: 'Download', isDisabled: !caps.canReadFolder, onAction: () => void download(r.key, bucket) },
             { id: 'share', label: 'Share…', isDisabled: !caps.canReadFolder, onAction: () => setShare(r.key) },
             { id: 'path', label: 'Copy Path', onAction: () => void copy(r.key, 'Path copied') },
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
@@ -976,7 +976,7 @@ export default function ObjectsPage({
             )}
           </main>
           {s3.inspectorObject && !selectionMode && (
-            <DetailsPane key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} onShare={() => setShare(s3.inspectorObject!.key)} />
+            <DetailsPane bucket={bucket} key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} onShare={() => setShare(s3.inspectorObject!.key)} />
           )}
           {dragging && (
             <div className="next-drop" aria-hidden="true">
@@ -1044,6 +1044,7 @@ export default function ObjectsPage({
       )}
       {share !== null && (
         <ShareDialog
+          bucket={bucket}
           objectKey={share}
           onClose={() => setShare(null)}
           onCopied={(expiry) => {

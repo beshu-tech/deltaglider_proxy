@@ -22,9 +22,9 @@ export function useCopy() {
 /** Download an object through the browser's own downloader. */
 export function useDownload() {
   const toast = useToast();
-  return async (key: string) => {
+  return async (key: string, bucket: string) => {
     try {
-      downloadFromUrl(await getDownloadUrl(key, getFileName(key)), getFileName(key));
+      downloadFromUrl(await getDownloadUrl(key, bucket, getFileName(key)), getFileName(key));
     } catch (e) {
       toast({ title: failureText(e, 'The download cannot start') });
     }
