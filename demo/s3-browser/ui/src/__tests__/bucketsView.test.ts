@@ -111,6 +111,9 @@ test('a public prefix: the server’s rules in words, and its stored form', () =
   expect(prefixError('', [])).toBe('Enter a prefix');
   expect(prefixError('//', [])).toMatch(/^A bare \/ is the whole bucket/);
   expect(prefixError('a/../b/', [])).toBe('A prefix cannot hold .. or //');
+  // R2-10: * and ? are no wildcards; the hint says so instead of asking for */.
+  expect(prefixError('*', [])).toMatch(/not wildcards/);
+  expect(prefixError('*/', [])).toMatch(/not wildcards/);
   expect(prefixError('builds', [])).toBe('End the prefix with /, such as builds/. Without it, builds-old/ is public too');
   expect(prefixError('/builds/', ['builds/'])).toBe('This prefix is in the list');
   expect(prefixError('/builds/', [])).toBeUndefined();

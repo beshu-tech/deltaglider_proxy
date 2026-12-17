@@ -165,6 +165,8 @@ export function prefixError(text: string, existing: readonly string[]): string |
   if (!t) return 'Enter a prefix';
   if (/^\/+$/.test(t)) return 'A bare / is the whole bucket. Choose Entire Bucket for that';
   const p = normalPrefix(t);
+  // A prefix is matched as plain text: a pattern character names no objects but those that hold it.
+  if (/[*?]/.test(p)) return 'A prefix is a folder name, not a pattern: * and ? are not wildcards. Type a folder such as builds/';
   if (p.includes('..') || p.includes('//') || p.includes('\0')) return 'A prefix cannot hold .. or //';
   if (!p.endsWith('/')) return `End the prefix with /, such as ${p}/. Without it, ${p}-old/ is public too`;
   if (existing.includes(p)) return 'This prefix is in the list';
