@@ -27,7 +27,7 @@ import { useBrowserKeyboardNav } from './useBrowserKeyboardNav';
 import { useFilePreview } from './browser/useFilePreview';
 import { getBucket, hasCredentials, disconnect, initFromSession, getCredentials } from './s3client';
 import { clearSessionCredentials } from './sessionApi';
-import { adminLogout, whoami, checkSession, resolveIamIdentity } from './adminApi';
+import { adminLogout, whoami, checkSession, hasLiveSession, resolveIamIdentity } from './adminApi';
 import type { WhoamiResponse } from './adminApi';
 import { deriveSessionCapabilities, hasSessionToEnd, showsFilesOnlyTip, showsSettingsEntry } from './sessionCapabilities';
 import { deriveBrowserCapabilities, uploadEntryOffered } from './browserCapabilities';
@@ -216,6 +216,13 @@ export default function App() {
   }, [computeSize, s3.virtualFolders, hasAdminSession]);
 
   const refreshSessionGate = useCallback(async () => {
+    // No live session: skip the two session requests, which would only answer 401 (and the browser logs each one).
+    if ((await hasLiveSession()) === false) {
+      setSessionValid(false);
+      setSessionCaps(deriveSessionCapabilities({ valid: false, admin_gui: false }));
+      setNeedsConnect(true);
+      return;
+    }
     const restored = await initFromSession().catch(() => false);
     try {
       const session = await checkSession();
@@ -254,7 +261,7 @@ export default function App() {
   const pollSession = useCallback(async () => {
     let session: { valid: boolean; admin_gui: boolean };
     try {
-      session = await checkSession();
+      session = (await hasLiveSession()) === false ? { valid: false, admin_gui: false } : await checkSession();
     } catch {
       return; /* keep last-known session snapshot on transient errors */
     }

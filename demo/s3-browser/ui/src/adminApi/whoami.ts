@@ -56,6 +56,22 @@ export async function whoami(signal?: AbortSignal): Promise<WhoamiResponse> {
   }
 }
 
+/**
+ * Is there a live session? One public request that always answers 200: only a live
+ * session gets the `version`. `null` = no answer (a network blip): the caller then asks the
+ * session endpoints. This keeps the sign-in page from logging two 401s for a probe it expects.
+ */
+export async function hasLiveSession(): Promise<boolean | null> {
+  try {
+    const res = await adminFetch('/api/whoami', 'GET');
+    if (!res.ok) return null;
+    const info = await safeJson<WhoamiResponse>(res);
+    return info.version !== undefined;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveIamIdentity(
   accessKeyId: string,
   secretAccessKey: string,
@@ -74,6 +90,8 @@ export async function resolveIamIdentity(
   }
 }
 
+const NOT_ADMIN_TEXT = 'Admin access denied — invalid credentials or insufficient permissions';
+
 export type LoginAsResult = { ok: true } | { ok: false; status: number; error: string };
 
 /**
@@ -82,6 +100,9 @@ export type LoginAsResult = { ok: true } | { ok: false; status: number; error: s
  * admin"; 429 (rate limit) and 5xx are not an answer about the user at all.
  */
 export async function loginAs(accessKeyId: string, secretAccessKey: string): Promise<LoginAsResult> {
+  // A user who is not an admin is known before the request: login-as would only answer 403, and the browser logs that.
+  const known = await resolveIamIdentity(accessKeyId, secretAccessKey);
+  if (known?.user && !known.user.is_admin) return { ok: false, status: 403, error: NOT_ADMIN_TEXT };
   try {
     const locked = await signInRequest('/api/admin/login-as', {
       access_key_id: accessKeyId,
@@ -90,13 +111,7 @@ export async function loginAs(accessKeyId: string, secretAccessKey: string): Pro
     return locked ?? { ok: true };
   } catch (e) {
     if (!(e instanceof ApiError)) throw e; // network failure: the caller shows it
-    if (e.status === 403) {
-      return {
-        ok: false,
-        status: 403,
-        error: 'Admin access denied — invalid credentials or insufficient permissions',
-      };
-    }
+    if (e.status === 403) return { ok: false, status: 403, error: NOT_ADMIN_TEXT };
     return { ok: false, status: e.status, error: e.message };
   }
 }
