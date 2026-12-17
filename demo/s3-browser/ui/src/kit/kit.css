@@ -1079,14 +1079,24 @@
   }
 }
 
-/* ── Sidebar categories (Settings): a dimmed caption heading, more space above than below ── */
+/* ── Sidebar categories (Settings): a dimmed capital caption that hangs left of its indented rows ── */
 .kit-tree__category {
   margin: 0;
-  padding: 8px 12px 4px;
+  padding: 0 12px 4px;
   color: var(--kit-text-muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.kit-tree__category + .kit-tree__list .kit-tree__row {
+  padding-inline-start: 24px;
+}
+/* A hairline and 28 px above each category after the first. */
+.kit-tree__group + .kit-tree__group:has(> .kit-tree__category) {
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--kit-border);
 }
 
 /* ── More boxed-list rows ── */

@@ -13,11 +13,11 @@ import { expect, test } from 'vitest';
 
 const SRC = join(__dirname, '..');
 
-/** CSS selectors that may use caps: the eyebrow, the table headers and the
- *  brand wordmark (login, admin header lockup, sidebar footer). */
+/** CSS selectors that may use caps: the eyebrow (with the new interface's Settings sidebar groups),
+ *  the table headers and the brand wordmark (login, admin header lockup, sidebar footer). */
 const EYEBROW_SELECTORS = [
   '.dg-eyebrow', '.account-menu-section-label', '.ant-table-thead', '.dg-record-hcell',
-  '.dg-wordmark', '.dg-login-brand', '.dg-login-product',
+  '.dg-wordmark', '.dg-login-brand', '.dg-login-product', '.kit-tree__category',
 ];
 
 function files(dir: string, ext: RegExp): string[] {
