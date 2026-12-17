@@ -124,6 +124,9 @@ test('quota and cutoff: the typed text as a value, or the reason in a field sent
   expect(ratioInput('0.6')).toEqual({ ok: true, ratio: 0.6 });
   expect(quotaText(null)).toBe('');
   expect(quotaText(GIB * 1.5)).toBe('1.5');
+  // R2-08: a stored small quota is not shown as 0.
+  expect(quotaText(107374)).toBe('0.0001');
+  expect(quotaInput(quotaText(107374))).toMatchObject({ ok: true });
   expect(quotaUseText(GIB * 2, { logical_bytes: GIB, stored_bytes: 1, object_count: 1 })).toBe('1.0 GiB of 2.0 GiB used (50%)');
   expect(quotaUseText(null, null)).toBeNull();
 });

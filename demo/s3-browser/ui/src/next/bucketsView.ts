@@ -192,6 +192,8 @@ export function ratioInput(text: string): { ok: true; ratio: number | null } | {
 export function quotaText(bytes: number | null): string {
   if (bytes === null) return '';
   const gib = bytes / 1024 ** 3;
+  // A small quota keeps its digits: it never reads "0" (the field refuses a typed 0).
+  if (bytes > 0 && gib < 0.001) return gib.toFixed(Math.min(12, Math.ceil(-Math.log10(gib)) + 3)).replace(/0+$/, '');
   return String(Number(gib.toFixed(3)));
 }
 
