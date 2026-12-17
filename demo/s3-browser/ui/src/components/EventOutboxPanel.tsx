@@ -79,10 +79,16 @@ function bulkLabel(label: string, count: number): string {
   return count > 0 ? `${label} (${count})` : label;
 }
 
+/** The width of the full table, and the viewport from which it fits beside the 220 px sidebar. */
+const TABLE_MIN_WIDTH = 1040;
+const TABLE_FITS_FROM = 1320;
+
 export default function EventOutboxPanel({ onSessionExpired }: Props) {
   const colors = useColors();
   // Phone: hide the secondary columns; the table keeps its own scroller.
   const narrow = useIsNarrow(BREAKPOINT.phone);
+  // The 8-column table needs the sidebar's width and its own: below this a row is stacked, never scrolled sideways.
+  const stacked = useIsNarrow(TABLE_FITS_FROM);
   const [filter, setFilter] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [page, setPage] = useState(1);
@@ -461,14 +467,14 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
         >
         {() => (
         <Table<EventOutboxRecord>
-          columns={withKeyboardSort(narrow ? narrowColumns : columns)}
+          columns={withKeyboardSort(stacked ? narrowColumns : columns)}
           dataSource={filtered}
           rowKey="id"
           loading={loading && !autoRefresh}
           size="small"
           tableLayout="fixed"
           showSorterTooltip={false}
-          scroll={narrow ? undefined : { x: 1040 }}
+          scroll={stacked ? undefined : { x: TABLE_MIN_WIDTH }}
           onChange={onTableChange}
           expandable={{
             // Per-endpoint delivery state: which webhook URL or Slack channel
