@@ -32,6 +32,23 @@ for (const { name, colors: c, antd: t } of ALL_THEMES) {
   });
 }
 
+// R3-27: a loading button is dimmed by the AntD loading opacity; its text must still reach 4.5:1 on every surface.
+for (const { name, colors: c, antd: t } of ALL_THEMES) {
+  test(`${name}: a loading primary button keeps its text at 4.5:1`, () => {
+    const tok = t.token as { colorPrimary: string; colorTextLightSolid?: string; opacityLoading?: number };
+    const o = tok.opacityLoading ?? 0.65;
+    const onPrimary = tok.colorTextLightSolid ?? '#ffffff';
+    const fails: string[] = [];
+    for (const [sn, sc] of Object.entries({ BG_BASE: c.BG_BASE, BG_SIDEBAR: c.BG_SIDEBAR, BG_CARD: c.BG_CARD, BG_ELEVATED: c.BG_ELEVATED })) {
+      const fg = flatten(`${onPrimary}${Math.round(o * 255).toString(16).padStart(2, '0')}`, sc);
+      const bg = flatten(`${tok.colorPrimary}${Math.round(o * 255).toString(16).padStart(2, '0')}`, sc);
+      const r = ratio(fg, bg);
+      if (!meetsAA(r)) fails.push(`${sn}: ${r.toFixed(2)}`);
+    }
+    assert.deepEqual(fails, []);
+  });
+}
+
 // R2-28: a danger text button (Remove) takes its text from the error seed; it sits on every surface.
 for (const { name, colors: c, antd: t } of ALL_THEMES) {
   test(`${name}: the error colour reaches 4.5:1 as text on every surface`, () => {

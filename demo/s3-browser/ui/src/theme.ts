@@ -45,6 +45,8 @@ const COMPONENTS = {
 const DG_BRAND = {
   fontFamily: FONT_UI,
   fontFamilyCode: FONT_MONO,
+  // The default 0.65 dims a loading button's text under 3:1; contrast.test.ts holds this one at 4.5:1.
+  opacityLoading: 0.9,
 };
 
 export const darkTheme = {
