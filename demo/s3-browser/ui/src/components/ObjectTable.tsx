@@ -432,6 +432,7 @@ export default function ObjectTable({
     // Defer the scroll so the row exists after any page switch + render.
     // With `virtual`, offscreen rows have no DOM node, so use the table's
     // scrollTo({key}) instead of querySelector + scrollIntoView.
+    let inner = 0;
     const id = requestAnimationFrame(() => {
       tableRef.current?.scrollTo?.({ key: cursorKey });
       // Roving focus: when a row, or nothing, has the focus, the focus follows the
@@ -440,10 +441,14 @@ export default function ObjectTable({
       const active = document.activeElement;
       const onRow = active instanceof HTMLElement && active.classList.contains('ant-table-row') && root?.contains(active);
       if (root && (onRow || active === null || active === document.body)) {
-        requestAnimationFrame(() => rowElement(root, cursorKey)?.focus({ preventScroll: true }));
+        inner = requestAnimationFrame(() => rowElement(root, cursorKey)?.focus({ preventScroll: true }));
       }
     });
-    return () => cancelAnimationFrame(id);
+    // Both frames end with the cursor's move: a late focus on the old row would move the cursor back.
+    return () => {
+      cancelAnimationFrame(id);
+      cancelAnimationFrame(inner);
+    };
   }, [cursorKey, cursorIndex, pageSize]);
 
   // The grid root is AntD's `.ant-table` (the pager sits outside it, and a

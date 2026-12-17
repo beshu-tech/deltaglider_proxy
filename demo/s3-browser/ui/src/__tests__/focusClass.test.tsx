@@ -20,6 +20,13 @@ import { useToast } from '../kit/toastContext';
 import { installModalFocusReturn } from '../modalFocus';
 import { renderWithQuery, TEST_ANTD } from '../test/render';
 
+// A focus watch ends after 30 animation frames, not after a time: wait for frames, so load cannot cut the wait short.
+const framesPass = (n: number) =>
+  new Promise<void>((resolve) => {
+    const tick = (left: number) => (left <= 0 ? resolve() : requestAnimationFrame(() => tick(left - 1)));
+    tick(n);
+  });
+
 const page = (children: React.ReactNode) => (
   <>
     <main id="main-content" tabIndex={-1}>
@@ -61,7 +68,7 @@ test('R1-27: a toolbar that remounts while the dialog asks gets focus back on it
 
 test('R1-27: a dialog that opens after the toolbar already left (focus on the body) still returns to the new button', async () => {
   // The watchers of the tests before end within 0.5 s.
-  await new Promise((r) => setTimeout(r, 600));
+  await framesPass(35);
   function Harness() {
     const [phase, setPhase] = useState<'bar' | 'busy' | 'asking'>('bar');
     return (
@@ -89,7 +96,7 @@ test('R1-27: a dialog that opens after the toolbar already left (focus on the bo
 test('R2-13: an AntD modal opened from a menu item returns focus to the menu button, also with no hook of its own', async () => {
   installModalFocusReturn();
   // The focus watch of the test before (half a second) must have ended: it would move focus to the page heading.
-  await new Promise((r) => setTimeout(r, 600));
+  await framesPass(35);
   function Harness() {
     const [menu, setMenu] = useState(false);
     const [open, setOpen] = useState(false);
