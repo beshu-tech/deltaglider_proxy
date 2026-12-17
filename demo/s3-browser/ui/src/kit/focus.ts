@@ -173,10 +173,10 @@ export function firstField(root: ParentNode | null): HTMLElement | null {
 }
 
 /**
- * Something that opens or adds a field (a new row, an editor): focus goes to what `find` returns once it is in the
- * page, within about half a second, unless the user pressed a key or the mouse first.
+ * THE frame loop of a focus that waits for its target: `step` runs once per frame, up to `maxFrames`, and says true when
+ * it is done. A press or a key means the user chose a place: the frame that is already queued then moves nothing.
  */
-export function focusWhenPresent(find: () => HTMLElement | null, maxFrames = 30): void {
+function watchFrames(maxFrames: number, step: () => boolean): void {
   let frames = maxFrames;
   let tookOver = false;
   const stop = () => {
@@ -186,12 +186,7 @@ export function focusWhenPresent(find: () => HTMLElement | null, maxFrames = 30)
   window.addEventListener('pointerdown', stop, { once: true, capture: true });
   window.addEventListener('keydown', stop, { once: true, capture: true });
   const look = () => {
-    // A press or a key since the last frame: the user chose a place, so this frame must not move focus.
-    const el = tookOver ? null : find();
-    if (el?.isConnected) {
-      el.focus();
-      if (document.activeElement === el) frames = 0;
-    }
+    if (!tookOver && step()) frames = 0;
     if (frames-- > 0) requestAnimationFrame(look);
     else {
       window.removeEventListener('pointerdown', stop, true);
@@ -199,6 +194,19 @@ export function focusWhenPresent(find: () => HTMLElement | null, maxFrames = 30)
     }
   };
   requestAnimationFrame(look);
+}
+
+/**
+ * Something that opens or adds a field (a new row, an editor): focus goes to what `find` returns once it is in the
+ * page, within about half a second, unless the user pressed a key or the mouse first.
+ */
+export function focusWhenPresent(find: () => HTMLElement | null, maxFrames = 30): void {
+  watchFrames(maxFrames, () => {
+    const el = find();
+    if (!el?.isConnected) return false;
+    el.focus();
+    return document.activeElement === el;
+  });
 }
 
 /** The controls that Tab reaches, for a layer with no field. */
@@ -385,25 +393,12 @@ export function takeRemoved(): HTMLElement | null {
 
 /** An Undo brings `el` back a moment later (after its request): focus goes to the control that stands for it, unless the user moved on. */
 export function focusWhenBack(el: HTMLElement): void {
-  let frames = 90;
-  const stop = () => {
-    frames = 0;
-  };
-  window.addEventListener('pointerdown', stop, { once: true, capture: true });
-  window.addEventListener('keydown', stop, { once: true, capture: true });
-  const look = () => {
+  watchFrames(90, () => {
     const back = standIn(el);
-    if (back?.isConnected && back !== el) {
-      back.focus();
-      if (document.activeElement === back) frames = 0;
-    }
-    if (frames-- > 0) requestAnimationFrame(look);
-    else {
-      window.removeEventListener('pointerdown', stop, true);
-      window.removeEventListener('keydown', stop, true);
-    }
-  };
-  requestAnimationFrame(look);
+    if (!back?.isConnected || back === el) return false;
+    back.focus();
+    return document.activeElement === back;
+  });
 }
 
 /** A control removed from `root` hands focus to a near neighbour, never to <body>.
