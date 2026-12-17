@@ -26,6 +26,7 @@ import { useGlobalShortcuts } from './useGlobalShortcuts';
 import { useBrowserKeyboardNav } from './useBrowserKeyboardNav';
 import { useFilePreview } from './browser/useFilePreview';
 import { getBucket, hasCredentials, disconnect, initFromSession, getCredentials } from './s3client';
+import { focusPageTitle } from './kit/focus';
 import { clearSessionCredentials } from './sessionApi';
 import { adminLogout, whoami, checkSession, hasLiveSession, resolveIamIdentity } from './adminApi';
 import type { WhoamiResponse } from './adminApi';
@@ -249,6 +250,7 @@ export default function App() {
       deriveSessionCapabilities({ valid: true, admin_gui: outcome.kind === 'admin' }),
     );
     void refreshSessionGate();
+    focusPageTitle();
   }, [refreshSessionGate]);
 
   // THE session poller (AdminPage no longer runs its own). checkSession

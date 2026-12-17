@@ -272,3 +272,20 @@ test('the Encryption group shows no ETag row for a key block without opaque_etag
   await screen.findByText('Key ID');
   expect(screen.queryByText('ETags')).toBeNull();
 });
+
+test('Test Connection keeps focus on its button while it runs (R3-23)', async () => {
+  const user = userEvent.setup();
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  http.on('POST', '/_/api/admin/backends/aws-dr/probe', async () => {
+    await gate;
+    return json({ status: 'healthy', detail: null, probed_at: 1_700_000_001 });
+  });
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  const button = await screen.findByRole('button', { name: 'Test Connection' });
+  await user.click(button);
+  const busy = await screen.findByRole('button', { name: 'Testing…' });
+  expect(busy).toHaveFocus();
+  release();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Test Connection' })).toHaveFocus());
+});

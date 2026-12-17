@@ -198,6 +198,15 @@ export function focusWhenPresent(find: () => HTMLElement | null): void {
   requestAnimationFrame(look);
 }
 
+/** A page that replaced the one in focus (a sign-in): focus goes to its title once it is in the page, so a reader hears where they are. */
+export function focusPageTitle(): void {
+  focusWhenPresent(() => {
+    const h1 = document.querySelector<HTMLElement>('h1');
+    if (h1 && !h1.hasAttribute('tabindex')) h1.tabIndex = -1;
+    return h1;
+  });
+}
+
 /** The first field marked invalid in the top layer (the open drawer or dialog), else the page. */
 function firstInvalid(): HTMLElement | null {
   const layers = [...document.querySelectorAll('.ant-modal-wrap, .ant-drawer-open, [role=dialog]')].filter((l) => l.querySelector('[aria-invalid="true"]'));

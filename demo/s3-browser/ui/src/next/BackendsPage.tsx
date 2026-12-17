@@ -319,7 +319,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         <PathBar crumbs={[{ label: 'Backends', href: LIST_HREF }, { label: b.name, href: settingsHref({ page: 'backend', name: b.name }) }]} />
         <div className="next-viewhead">
           <h1 className="next-title kit-mono" tabIndex={-1}>{b.name}</h1>
-          <Button onPress={() => void testConnection()} isDisabled={testing}>
+          <Button onPress={() => void testConnection()} isPending={testing}>
             {testing ? 'Testing…' : 'Test Connection'}
           </Button>
         </div>

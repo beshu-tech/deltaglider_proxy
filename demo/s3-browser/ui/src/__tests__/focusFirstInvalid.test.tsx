@@ -31,3 +31,12 @@ test('a key or a press before the frame means the user took over: focus stays wh
   await frame();
   expect(screen.getByLabelText('New')).toHaveFocus();
 });
+
+test('focusPageTitle moves focus to the h1 of the page that replaced the sign-in (R3-23)', async () => {
+  const { focusPageTitle } = await import('../kit/focus');
+  render(<h1>Objects</h1>);
+  focusPageTitle();
+  await frame();
+  await frame();
+  expect(screen.getByRole('heading', { name: 'Objects' })).toHaveFocus();
+});
