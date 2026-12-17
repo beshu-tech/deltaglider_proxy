@@ -80,28 +80,37 @@ describe('Dashboard', () => {
     expect(hero).toHaveTextContent('Saved3.0 KiB');
     expect(hero).toHaveTextContent('3 objects in 1 bucket');
     expect(screen.getByRole('heading', { level: 2, name: 'Authentication' }).closest('section')).toHaveTextContent('bad_signature2');
-    // No chart before two changes: one sentence says why.
-    expect(screen.getByText('Waiting for data: the charts start after two more samples')).toBeInTheDocument();
+    // No trend before two changes: one sentence says why, and the tiles show the figures since the start.
+    expect(screen.getByText(/^Collecting data: the trend lines start in a few seconds/)).toBeInTheDocument();
+    const tile = screen.getByRole('heading', { level: 3, name: 'Server Errors' }).closest('section')!;
+    expect(tile).toHaveTextContent('2.0%10 of 500 requests since the proxy started');
   });
 
-  test('the charts draw after three scrapes, each with a hidden table of its points', async () => {
+  test('the charts draw after three scrapes a second apart, each with a hidden table of its rates', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let n = 0;
     http.on('GET', '/_/metrics', () => text(METRICS_FIXTURE.replace('status="200"} 300', `status="200"} ${300 + 10 * n++}`).replace('cache_hits_total 75', `cache_hits_total ${75 + n}`)));
     board();
     await screen.findByRole('heading', { level: 2, name: 'Recent Activity' });
-    await act(() => vi.advanceTimersByTimeAsync(5_100));
+    // The warm-up cadence: a scrape a second until two samples exist.
+    await act(() => vi.advanceTimersByTimeAsync(1_100));
     await waitFor(() => expect(scrapes()).toHaveLength(2));
-    await act(() => vi.advanceTimersByTimeAsync(5_100));
+    await act(() => vi.advanceTimersByTimeAsync(1_100));
     const table = await screen.findByRole('table', { name: 'Requests' });
     expect(within(table).getAllByRole('row')).toHaveLength(3);
     expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Time', 'Success', 'Client errors', 'Server errors']);
-    // The table holds each series' own counts, not the stacked sums the drawing uses.
-    expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual(['10', '0', '0', '10', '0', '0']);
+    // The table holds each series' own rate, not the stacked sums the drawing uses: 10 requests in about a second.
+    const cells = within(table).getAllByRole('cell').map((c) => c.textContent);
+    expect(cells.filter((_, i) => i % 3 !== 0)).toEqual(['0.0/s', '0.0/s', '0.0/s', '0.0/s']);
+    for (const c of cells.filter((_, i) => i % 3 === 0)) expect(Number(c?.replace('/s', ''))).toBeGreaterThan(5);
     // The tiles: the rate per second of the newest sample, and a line with a text for a screen reader.
     const tile = screen.getByRole('heading', { level: 3, name: 'Requests' }).closest('section')!;
-    expect(tile).toHaveTextContent('2.0/s');
-    expect(tile).toHaveTextContent('Requests per second from 2.0 to 2.0');
+    expect(tile.querySelector('.kit-tile__value')?.textContent).toMatch(/^\d+(\.\d)?\/s$/);
+    expect(tile).toHaveTextContent(/Requests per second from \d/);
+    // Then the usual cadence.
+    const seen = scrapes().length;
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(scrapes()).toHaveLength(seen);
     const lookups = screen.getByRole('table', { name: 'Cache Lookups' });
     expect(within(lookups).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Time', 'Hits', 'Misses']);
     expect(screen.getByRole('table', { name: 'Average Latency' })).toBeInTheDocument();
@@ -137,7 +146,10 @@ describe('Dashboard', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     const requests = (await screen.findByRole('heading', { level: 2, name: 'Requests' })).closest('section')!;
     expect(requests).toHaveTextContent('Average Latency—');
-    expect(screen.getByRole('heading', { level: 2, name: 'Latency' }).closest('section')).toHaveTextContent('No requests since the proxy started');
+    // No request since the start: one note instead of empty tiles and charts.
+    expect(screen.getByRole('heading', { level: 2, name: 'Recent Activity' }).closest('section')).toHaveTextContent('No requests since the proxy started. The live figures start with the first request.');
+    expect(screen.queryByRole('heading', { level: 3, name: 'Requests' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Latency' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Authentication' })).toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'Disks' }).closest('section')).toHaveTextContent('Not measured yet');
   });
@@ -162,6 +174,28 @@ describe('Dashboard', () => {
     const disks = (await screen.findByRole('heading', { level: 2, name: 'Disks' })).closest('section')!;
     expect(disks).toHaveTextContent('Data directory950 B of 1000 B95.0% · Critical');
     expect(disks.querySelector('.kit-meter__fill')).toHaveAttribute('data-tone', 'bad');
+  });
+
+  test('roles on one disk: a short name, the count, and the roles in a tooltip and for a screen reader', async () => {
+    const shared = ['spool_dir_total_bytes 1000', 'spool_dir_free_bytes 100', 'disk_total_bytes{path_role="data"} 1000', 'disk_free_bytes{path_role="data"} 100'].map((l) => `deltaglider_${l}\n`).join('');
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE + shared));
+    board();
+    const disks = (await screen.findByRole('heading', { level: 2, name: 'Disks' })).closest('section')!;
+    const label = await within(disks).findByTitle('Spool, Data directory');
+    expect(label).toHaveTextContent('Shared disk (Spool, Data directory)');
+    expect(label.querySelector('.kit-sr-only')).toHaveTextContent('(Spool, Data directory)');
+    expect(disks).toHaveTextContent('2 roles · 900 B of 1000 B90.0%');
+  });
+
+  test('no savings: a quiet ring with the reason, never a grey 0.0%', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [{ ...BUCKETS[0], logical_bytes: 1000, stored_bytes: 1000 }] }));
+    board();
+    const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
+    await within(hero).findByText('Nothing saved yet');
+    expect(hero.querySelector('.kit-ring')).toHaveAttribute('data-quiet');
+    expect(hero).toHaveTextContent(/Nothing saved yet: savings start when a bucket stores similar versions/);
+    expect(hero).not.toHaveTextContent('0.0%');
   });
 
   test('usage without the jobs database says so in the group', async () => {

@@ -6,6 +6,7 @@
 /* Dialogs, menus and toasts render outside the app element: the page body takes the kit face too. */
 :root:has(.next-app, .next-gate) body {
   font-family: var(--kit-font);
+  font-optical-sizing: var(--kit-font-optical);
   word-spacing: var(--kit-font-spacing);
 }
 /* Headings take the style's kit display face (theme.css gives every heading --font-display); a mono heading stays mono. */
@@ -22,6 +23,7 @@
   background: var(--kit-bg);
   color: var(--kit-text);
   font-family: var(--kit-font);
+  font-optical-sizing: var(--kit-font-optical);
   word-spacing: var(--kit-font-spacing);
 }
 .next-body {
@@ -283,7 +285,6 @@
   font-size: 24px;
   font-weight: 800;
   line-height: 1.25;
-  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
   outline: none;
 }
@@ -713,4 +714,15 @@
   font-family: var(--kit-font);
   font-size: 14px;
   font-weight: 400;
+}
+.next-hero__none {
+  max-width: 96px;
+  color: var(--kit-text-secondary);
+  font-size: 14px;
+  font-weight: 700;
+}
+.next-hero__reason {
+  margin: 16px 0 0;
+  color: var(--kit-text);
+  font-size: 14px;
 }

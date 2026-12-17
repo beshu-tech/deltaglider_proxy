@@ -11,6 +11,8 @@ import { StatusText, type StatusTone } from './Status';
 /** One bar of a meter list: a name (and a quiet detail), a value, and its text. */
 export interface Meter {
   name: string;
+  /** The whole name when `name` is short for it: a tooltip and screen-reader text. */
+  fullName?: string;
   value: number;
   text: string;
   detail?: string;
@@ -26,7 +28,10 @@ export function MeterRows({ rows, max, mono }: { rows: Meter[]; max?: number; mo
       {rows.map((r) => (
         <div key={r.name} className="kit-row kit-meter">
           <span className="kit-row__text">
-            <span className={mono ? 'kit-row__label kit-mono' : 'kit-row__label'}>{r.name}</span>
+            <span className={mono ? 'kit-row__label kit-mono' : 'kit-row__label'} title={r.fullName}>
+              {r.name}
+              {r.fullName !== undefined && <span className="kit-sr-only">{` (${r.fullName})`}</span>}
+            </span>
             {r.detail !== undefined && <span className="kit-row__sub">{r.detail}</span>}
           </span>
           <svg className="kit-meter__bar" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">
@@ -189,11 +194,11 @@ export function Sparkline({ values, tone = 'accent', summary }: { values: number
   );
 }
 
-/** A ring of one share (0–1): the arc in the accent, the rest the track; the centre holds the value in words. */
-export function Ring({ value, size = 'lg', children }: { value: number; size?: 'lg' | 'sm'; children: ReactNode }) {
-  const share = ringShare(value);
+/** A ring of one share (0–1): the arc in the accent, the rest the track; the centre holds the value in words. `quiet`: no share to show, a thin track. */
+export function Ring({ value, size = 'lg', quiet, children }: { value: number; size?: 'lg' | 'sm'; quiet?: boolean; children: ReactNode }) {
+  const share = quiet ? 0 : ringShare(value);
   return (
-    <div className="kit-ring" data-size={size}>
+    <div className="kit-ring" data-size={size} data-quiet={quiet || undefined}>
       <svg className="kit-ring__svg" viewBox="0 0 100 100" aria-hidden="true">
         <circle className="kit-ring__track" cx={50} cy={50} r={42} pathLength={100} />
         {share > 0 && <circle className="kit-ring__arc" cx={50} cy={50} r={42} pathLength={100} strokeDasharray={`${share} 100`} />}
@@ -214,7 +219,7 @@ export function ChartLegend({ items }: { items: { name: string; tone: 'accent' |
   );
 }
 
-/** One row of a split bar list: the parts (first solid, then soft) add up to the bar, to scale of the largest total. */
+/** One row of a split bar list: the parts (first solid, then soft) fill the bar together. */
 export interface SplitBar {
   name: string;
   parts: [number, number];
@@ -222,23 +227,25 @@ export interface SplitBar {
   detail?: string;
 }
 
-/** Split bars for a card: each bar's length is its total, so the sizes compare as well as the shares. */
+/** Split bars for a card: every bar is its own whole (100%), so the bars compare the shares; the sizes are in the text. */
 export function SplitBarRows({ rows }: { rows: SplitBar[] }) {
-  const top = Math.max(0, ...rows.map((r) => r.parts[0] + r.parts[1]));
-  const pct = (n: number) => (top > 0 ? (Math.max(0, n) / top) * 100 : 0);
   return (
     <ul className="kit-splits">
-      {rows.map((r) => (
-        <li key={r.name} className="kit-split">
-          <span className="kit-split__name">{r.name}</span>
-          <span className="kit-split__text">{r.text}</span>
-          <svg className="kit-split__bar" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">
-            <rect className="kit-split__part" data-tone="accent" width={pct(r.parts[0])} height={1} />
-            <rect className="kit-split__part" data-tone="soft" x={pct(r.parts[0])} width={pct(r.parts[1])} height={1} />
-          </svg>
-          {r.detail !== undefined && <span className="kit-split__detail">{r.detail}</span>}
-        </li>
-      ))}
+      {rows.map((r) => {
+        const whole = Math.max(0, r.parts[0]) + Math.max(0, r.parts[1]);
+        const pct = (n: number) => (whole > 0 ? (Math.max(0, n) / whole) * 100 : 0);
+        return (
+          <li key={r.name} className="kit-split">
+            <span className="kit-split__name">{r.name}</span>
+            <span className="kit-split__text">{r.text}</span>
+            <svg className="kit-split__bar" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">
+              <rect className="kit-split__part" data-tone="accent" width={pct(r.parts[0])} height={1} />
+              <rect className="kit-split__part" data-tone="soft" x={pct(r.parts[0])} width={pct(r.parts[1])} height={1} />
+            </svg>
+            {r.detail !== undefined && <span className="kit-split__detail">{r.detail}</span>}
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -24,6 +24,7 @@
    --kit-font           --font-kit                all kit text (Inter: GNOME's Adwaita Sans is based on it)
    --kit-font-spacing   --font-kit-spacing        word spacing of --kit-font (a metric of the face)
    --kit-font-display   --font-kit-display        headings (the style's display face)
+   --kit-font-optical   --font-kit-optical        optical sizing (none for Inter: its display cut crowds bold figures)
    --kit-font-mono      --font-mono               names, keys, paths
    --kit-radius         4px                       controls; -sm 2.7px, -lg 8px (cards, dialogs);
                                                   -pill follows it (0 = square pills), -round is 50% */
@@ -49,6 +50,7 @@
   --kit-font: var(--font-kit);
   --kit-font-spacing: var(--font-kit-spacing);
   --kit-font-display: var(--font-kit-display);
+  --kit-font-optical: var(--font-kit-optical);
   --kit-font-mono: var(--font-mono);
   --kit-radius: 4px;
 

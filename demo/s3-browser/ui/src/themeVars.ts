@@ -94,13 +94,13 @@ export function themeSelector(style: ThemeStyle, mode: 'dark' | 'light'): string
 export function themeStylesheet(): string {
   const styles = Object.keys(PALETTES) as ThemeStyle[];
   return [
-    `:root { --font-ui: ${FONT_UI}; --font-ui-spacing: ${FONT_UI_SPACING}; --font-kit: ${FONT_KIT}; --font-kit-spacing: normal; --font-kit-display: ${FONT_KIT_DISPLAY[DEFAULT_THEME_STYLE]}; --font-mono: ${FONT_MONO}; --font-display: ${FONT_DISPLAY[DEFAULT_THEME_STYLE]}; }`,
+    `:root { --font-ui: ${FONT_UI}; --font-ui-spacing: ${FONT_UI_SPACING}; --font-kit: ${FONT_KIT}; --font-kit-spacing: normal; --font-kit-display: ${FONT_KIT_DISPLAY[DEFAULT_THEME_STYLE]}; --font-kit-optical: none; --font-mono: ${FONT_MONO}; --font-display: ${FONT_DISPLAY[DEFAULT_THEME_STYLE]}; }`,
     ...styles
       .filter((st) => st !== DEFAULT_THEME_STYLE)
       .flatMap((st) => {
         const faces = FONT_FACES[st];
         return [
-          `[data-theme-style="${st}"] { --font-display: ${FONT_DISPLAY[st]}; --font-kit-display: ${FONT_KIT_DISPLAY[st]}; }`,
+          `[data-theme-style="${st}"] { --font-display: ${FONT_DISPLAY[st]}; --font-kit-display: ${FONT_KIT_DISPLAY[st]}; --font-kit-optical: auto; }`,
           ...(faces ? [`[data-theme-style="${st}"] { --font-ui: ${faces.ui}; --font-ui-spacing: ${faces.uiSpacing}; --font-kit: ${faces.ui}; --font-kit-spacing: ${faces.uiSpacing}; --font-mono: ${faces.mono}; }`] : []),
         ];
       }),

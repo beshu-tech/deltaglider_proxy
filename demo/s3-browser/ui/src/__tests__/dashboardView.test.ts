@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { NO_VALUE } from '../kit/logic';
-import { dashboardFigures, diskMeters, MAX_BUCKET_BARS, nextSnapshot, tileFigures, uptimeText, usageFigures, type HistoryPoint } from '../next/dashboardView';
+import { dashboardFigures, diskMeters, MAX_BUCKET_BARS, liveFigures, nextSnapshot, uptimeText, usageFigures, type HistoryPoint } from '../next/dashboardView';
 import { ringShare, stackSeries } from '../kit/chartLogic';
 import { METRICS_FIXTURE } from '../test/metrics';
 import { usageScan } from '../test/usage';
@@ -93,11 +93,21 @@ describe('storage savings from the usage counters', () => {
       ['small', [512, 512], '50.0% saved', '512 B stored of 1.0 KiB'],
       ['empty', [0, 0], 'Empty', undefined],
     ]);
-    expect(f.more).toBe(0);
+    expect([f.more, f.reason]).toEqual([0, null]);
   });
 
-  test('stored above original: the saved part is zero, never negative', () => {
-    expect(usageFigures([bucket('refs', 1000, 1300)]).bars[0].parts).toEqual([1300, 0]);
+  test('stored above original: the bar is all stored, the saved part zero, never negative', () => {
+    const f = usageFigures([bucket('refs', 1000, 1300)]);
+    expect([f.bars[0].parts, f.bars[0].text]).toEqual([[1000, 0], 'None saved']);
+    expect([f.share, f.total.share]).toEqual([0, NO_VALUE]);
+    expect(f.reason).toMatch(/a little above the original size\.$/);
+  });
+
+  test('no savings: the ring has no share and says why; a tiny one is not 0.0%', () => {
+    expect(usageFigures([bucket('plain', 1000, 1000)]).reason).toBe('Nothing saved yet: savings start when a bucket stores similar versions of a file, such as the releases of one build.');
+    expect(usageFigures([bucket('none', 0, 0)]).reason).toMatch(/no objects yet/);
+    const tiny = usageFigures([bucket('tiny', 100_000, 99_990)]);
+    expect([tiny.reason, tiny.total.share, tiny.bars[0].text]).toEqual([null, '<0.1%', '<0.1% saved']);
   });
 
   test('the bars stop at MAX_BUCKET_BARS and count the rest', () => {
@@ -116,7 +126,7 @@ describe('storage savings from the usage counters', () => {
 
   test('no buckets: no share', () => {
     const f = usageFigures([]);
-    expect([f.total.share, f.share, f.bars]).toEqual([NO_VALUE, 0, []]);
+    expect([f.total.share, f.share, f.bars, f.reason]).toEqual([NO_VALUE, 0, [], 'The buckets hold no objects yet.']);
   });
 });
 
@@ -159,20 +169,68 @@ describe('disks and live tiles', () => {
       'deltaglider_disk_level{path_role="data"} 2',
       '',
     ].join('\n');
-    expect(diskMeters(parsePrometheus(text)).map((d) => [d.name, d.text])).toEqual([['Spool, Data directory', '90.0% · High']]);
+    expect(diskMeters(parsePrometheus(text)).map((d) => [d.name, d.fullName, d.detail, d.text])).toEqual([['Shared disk', 'Spool, Data directory', '2 roles · 900 B of 1000 B', '90.0% · High']]);
+  });
+
+  test('two shared disks are numbered; a disk of one role keeps its name', () => {
+    const text = [
+      'deltaglider_spool_dir_total_bytes 1000',
+      'deltaglider_spool_dir_free_bytes 100',
+      'deltaglider_disk_total_bytes{path_role="data"} 1000',
+      'deltaglider_disk_free_bytes{path_role="data"} 100',
+      'deltaglider_disk_total_bytes{path_role="backend:a"} 5000',
+      'deltaglider_disk_free_bytes{path_role="backend:a"} 1000',
+      'deltaglider_disk_total_bytes{path_role="backend:b"} 5000',
+      'deltaglider_disk_free_bytes{path_role="backend:b"} 1000',
+      'deltaglider_disk_total_bytes{path_role="backend:c"} 9000',
+      'deltaglider_disk_free_bytes{path_role="backend:c"} 1000',
+      '',
+    ].join('\n');
+    expect(diskMeters(parsePrometheus(text)).map((d) => [d.name, d.fullName])).toEqual([
+      ['Shared disk 1', 'Spool, Data directory'],
+      ['Shared disk 2', 'Backend a, Backend b'],
+      ['Backend c', undefined],
+    ]);
   });
 
   const point = (at: number, requests: number, hits = 0, misses = 0, server = 0): HistoryPoint => ({ at, seconds: 5, requests, client: 0, server, latencyMs: requests ? 4 : 0, hits, misses });
 
-  test('tiles: the newest rate per second, the window, and the hit rate of the window', () => {
-    const t = tileFigures([point(0, 10, 3, 1), point(5000, 50, 1, 0, 2), point(65_000, 25, 0, 0)]);
-    expect(t).toMatchObject({ window: '1 min', rate: '5.0/s', latency: '4.0 ms', windowErrors: 2, windowRequests: 85, hitsInWindow: '4 hits of 5 lookups' });
-    expect(t.rates).toEqual([2, 10, 5]);
-    expect(t.hitRate).toBeCloseTo(0.8);
+  const START = 'process_start_time_seconds 1000\n';
+
+  test('live: the newest rate per second, the window figures and trend lines', () => {
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10, 3, 1), point(5000, 50, 1, 0, 2), point(65_000, 25, 0, 0)], 1_100_000);
+    expect([l.state, l.window]).toEqual(['live', '1 min']);
+    expect(l.tiles.map((t) => [t.title, t.value, t.detail])).toEqual([
+      ['Requests', '5.0/s', '500 since the proxy started'],
+      ['Average Latency', '4.0 ms', 'Of the requests in the last 1 min'],
+      ['Server Errors', '2.4%', '2 of 85 requests in the last 1 min'],
+      ['Cache Hit Rate', '80.0%', '4 hits of 5 lookups in the last 1 min'],
+    ]);
+    expect(l.tiles[0].spark?.values).toEqual([2, 10, 5]);
   });
 
-  test('tiles with no history show no value', () => {
-    expect(tileFigures([])).toMatchObject({ rate: NO_VALUE, latency: NO_VALUE, hitRate: null, window: '0 s' });
+  test('warming: the figures since the start, no trend line yet', () => {
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10)], 1_100_000);
+    expect(l.state).toBe('warming');
+    expect(l.note).toMatch(/^Collecting data/);
+    expect(l.tiles.map((t) => [t.value, t.detail, t.spark])).toEqual([
+      ['5.0/s', 'Average of 500 requests since the proxy started', null],
+      ['12.5 ms', 'Of the requests since the proxy started', null],
+      ['2.0%', '10 of 500 requests since the proxy started', null],
+      ['75.0%', '75 hits of 100 lookups since the proxy started', null],
+    ]);
+  });
+
+  test('a window with no requests falls back to the figures since the start', () => {
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 0), point(5000, 0)], 1_100_000);
+    expect(l.state).toBe('live');
+    expect(l.tiles.slice(1).map((t) => t.detail)).toEqual(['Of the requests since the proxy started', '10 of 500 requests since the proxy started', '75 hits of 100 lookups since the proxy started']);
+  });
+
+  test('idle: no request since the start is one note and no tile', () => {
+    const l = liveFigures(parsePrometheus(START), [], 6_400_000);
+    expect([l.state, l.tiles]).toEqual(['idle', []]);
+    expect(l.note).toBe('No requests since the proxy started 1h 30m ago. The live figures start with the first request.');
   });
 
   test('a stacked series is the running sum; a ring share is clamped to 0–100', () => {

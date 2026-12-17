@@ -202,9 +202,25 @@ export function nextSnapshot(prev: Totals | null, m: Metrics, at: number): { poi
 /** The most buckets the bar list shows; the rest are counted below it. */
 export const MAX_BUCKET_BARS = 8;
 
+/** "12.3% saved", "<0.1% saved", "None saved" or "Empty". */
+function savedWords(original: number, stored: number): string {
+  const s = summarizeScopeSavings(original, stored);
+  if (s.empty) return 'Empty';
+  if (s.savedBytes <= 0) return 'None saved';
+  return s.pctOneDecimal > 0 ? `${s.pctOneDecimal.toFixed(1)}% saved` : '<0.1% saved';
+}
+
+/** Why the ring shows no savings; null when it shows some. The usage counters cannot tell deltas from whole objects, so it names no cause. */
+function noSavingsReason(original: number, stored: number, savedBytes: number): string | null {
+  if (original <= 0) return 'The buckets hold no objects yet.';
+  if (savedBytes > 0) return null;
+  return `Nothing saved yet: savings start when a bucket stores similar versions of a file, such as the releases of one build.${stored > original ? ' Until then the stored size can be a little above the original size.' : ''}`;
+}
+
 /**
  * The savings of all buckets (the ring and its figures) and one split bar per
- * bucket, largest original first: stored, then saved. From the running counters.
+ * bucket, largest original first. Each bar is its bucket's original size:
+ * stored, then saved. From the running counters.
  */
 export function usageFigures(list: BucketUsage[]) {
   const original = list.reduce((a, b) => a + b.logical_bytes, 0);
@@ -214,23 +230,27 @@ export function usageFigures(list: BucketUsage[]) {
   const bars: SplitBar[] = [...list]
     .sort((a, b) => b.logical_bytes - a.logical_bytes || a.bucket.localeCompare(b.bucket))
     .map((b) => {
-      const s = summarizeScopeSavings(b.logical_bytes, b.stored_bytes);
+      const empty = b.logical_bytes <= 0;
       return {
         name: b.bucket,
-        parts: [b.stored_bytes, Math.max(0, b.logical_bytes - b.stored_bytes)],
-        text: s.empty ? 'Empty' : `${s.pctOneDecimal.toFixed(1)}% saved`,
-        detail: s.empty ? undefined : `${formatBytes(b.stored_bytes)} stored of ${formatBytes(b.logical_bytes)}`,
+        // Stored above the original fills the whole bar: nothing saved.
+        parts: [Math.min(b.stored_bytes, b.logical_bytes), Math.max(0, b.logical_bytes - b.stored_bytes)],
+        text: savedWords(b.logical_bytes, b.stored_bytes),
+        detail: empty ? undefined : `${formatBytes(b.stored_bytes)} stored of ${formatBytes(b.logical_bytes)}`,
       } satisfies SplitBar;
     });
+  const reason = noSavingsReason(original, stored, all.savedBytes);
   return {
     note: storedAboveOriginalNote(original, stored),
     /** The saved share, 0–1, for the ring. */
-    share: all.empty ? 0 : all.pctOneDecimal / 100,
+    share: reason ? 0 : all.pctOneDecimal / 100,
+    /** Why nothing is saved yet; the ring then shows no share. */
+    reason,
     total: {
       stored: formatBytes(stored),
       original: formatBytes(original),
       saved: formatBytes(all.savedBytes),
-      share: all.empty ? NO_VALUE : `${all.pctOneDecimal.toFixed(1)}%`,
+      share: reason ? NO_VALUE : all.pctOneDecimal > 0 ? `${all.pctOneDecimal.toFixed(1)}%` : '<0.1%',
       contents: `${fmtNum(objects)} ${noun(objects, 'object')} in ${fmtNum(list.length)} ${noun(list.length, 'bucket')}`,
     },
     bars: bars.slice(0, MAX_BUCKET_BARS),
@@ -252,19 +272,21 @@ function diskRoleWords(role: string): string {
   return role;
 }
 
-function diskMeter(name: string, used: number, total: number, level: number): Meter {
+function diskMeter(names: string[], label: string, used: number, total: number, level: number): Meter {
   const l = DISK_LEVEL[Math.min(3, Math.max(0, Math.round(level)))];
   const share = total > 0 ? Math.min(1, Math.max(0, used / total)) : 0;
+  const size = `${formatBytes(used)} of ${formatBytes(total)}`;
   return {
-    name,
+    name: label,
+    fullName: names.length > 1 ? names.join(', ') : undefined,
     value: share,
     text: l.word ? `${fmtPct(share)} · ${l.word}` : fmtPct(share),
-    detail: `${formatBytes(used)} of ${formatBytes(total)}`,
+    detail: names.length > 1 ? `${names.length} roles · ${size}` : size,
     tone: l.tone,
   };
 }
 
-/** One level bar per measured disk and the spool budget, from the disk monitor's gauges; roles on one disk share a bar. None before its first measure. */
+/** One level bar per measured disk and the spool budget, from the disk monitor's gauges; roles on one disk share a bar named "Shared disk". None before its first measure. */
 export function diskMeters(m: Metrics): Meter[] {
   const level = (role: string) => m.get('deltaglider_disk_level')?.samples.find((s) => s.labels.path_role === role)?.value ?? 0;
   const disks: Array<{ names: string[]; used: number; total: number; level: number }> = [];
@@ -285,33 +307,120 @@ export function diskMeters(m: Metrics): Meter[] {
     const f = free.find((s) => s.labels.path_role === role)?.value ?? 0;
     add(diskRoleWords(role), t.value - f, t.value, level(role));
   }
-  const out = disks.map((d) => diskMeter(d.names.join(', '), d.used, d.total, d.level));
+  // A disk of several roles gets a short name; the roles are in its full name.
+  const shared = disks.filter((d) => d.names.length > 1);
+  const out = disks.map((d) => diskMeter(d.names, d.names.length === 1 ? d.names[0] : shared.length > 1 ? `Shared disk ${shared.indexOf(d) + 1}` : 'Shared disk', d.used, d.total, d.level));
   const budget = val(m, 'deltaglider_spool_budget_bytes');
-  if (budget > 0) out.push(diskMeter('Spool budget', val(m, 'deltaglider_spool_used_bytes'), budget, level('spool-budget')));
+  if (budget > 0) out.push(diskMeter(['Spool budget'], 'Spool budget', val(m, 'deltaglider_spool_used_bytes'), budget, level('spool-budget')));
   return out;
 }
 
-/** The figures of the live tiles from the kept history: the newest value and the line of each. */
-export function tileFigures(history: HistoryPoint[]) {
-  const last = history[history.length - 1];
-  const rate = (p: HistoryPoint) => (p.seconds > 0 ? p.requests / p.seconds : 0);
-  const rates = history.map(rate);
-  const lookups = history.reduce((a, p) => a + p.hits + p.misses, 0);
-  const hits = history.reduce((a, p) => a + p.hits, 0);
-  const span = history.length > 1 ? Math.round((history[history.length - 1].at - history[0].at) / 1000) : 0;
+/** History points before the trend lines start. */
+export const WARM_UP_POINTS = 2;
+
+/** "0.4/s", "12/s". */
+export function rateText(n: number): string {
+  return `${n < 10 ? n.toFixed(1) : fmtNum(Math.round(n))}/s`;
+}
+
+/** Requests per second of one history point. */
+export const perSecond = (n: number, p: HistoryPoint) => (p.seconds > 0 ? n / p.seconds : 0);
+
+/** One live tile: the value of the window, or of the time since the proxy started while the window has none. */
+interface LiveTile {
+  title: string;
+  value: string;
+  tone: StatusTone;
+  detail: string;
+  spark: { values: number[]; summary: string; tone?: 'destructive' } | null;
+}
+
+/**
+ * The live tiles. `idle`: no request since the proxy started, so no tile.
+ * `warming`: too few samples for a trend, so the tiles show the figures since
+ * the proxy started. `live`: the figures of the kept window, with trend lines.
+ */
+export function liveFigures(m: Metrics, history: HistoryPoint[], now: number) {
+  const requests = sumOf(m, 'deltaglider_http_requests_total');
+  const start = val(m, 'process_start_time_seconds');
+  const uptime = uptimeText(start, now);
+  if (requests === 0)
+    return {
+      state: 'idle' as const,
+      note: `No requests since the proxy started${uptime ? ` ${uptime} ago` : ''}. The live figures start with the first request.`,
+      window: '',
+      tiles: [] as LiveTile[],
+    };
+
+  const live = history.length >= WARM_UP_POINTS;
+  const sum = (f: (p: HistoryPoint) => number) => history.reduce((a, p) => a + f(p), 0);
+  const span = live ? Math.round((history[history.length - 1].at - history[0].at) / 1000) : 0;
   const window = span >= 60 ? `${Math.round(span / 60)} min` : `${span} s`;
-  return {
-    window,
-    rate: last ? `${rate(last) < 10 ? rate(last).toFixed(1) : fmtNum(Math.round(rate(last)))}/s` : NO_VALUE,
-    rates,
-    latency: last && last.requests > 0 ? `${last.latencyMs.toFixed(1)} ms` : NO_VALUE,
-    latencies: history.map((p) => p.latencyMs),
-    serverErrors: history.map((p) => p.server),
-    windowErrors: history.reduce((a, p) => a + p.server, 0),
-    windowRequests: history.reduce((a, p) => a + p.requests, 0),
-    hitRate: lookups > 0 ? hits / lookups : null,
-    hitsInWindow: `${fmtNum(hits)} ${noun(hits, 'hit')} of ${fmtNum(lookups)} ${noun(lookups, 'lookup')}`,
+  const inWindow = `in the last ${window}`;
+  const sinceStart = 'since the proxy started';
+
+  // Requests: the newest rate, or the average since the start.
+  const uptimeSeconds = start > 0 ? Math.max(1, now / 1000 - start) : 0;
+  const newest = history[history.length - 1];
+  const rates = history.map((p) => perSecond(p.requests, p));
+  const rate: LiveTile = live
+    ? { title: 'Requests', value: rateText(perSecond(newest.requests, newest)), tone: 'neutral', detail: `${fmtNum(requests)} ${sinceStart}`, spark: { values: rates, summary: `Requests per second ${range(rates, (n) => n.toFixed(1))}` } }
+    : uptimeSeconds > 0
+      ? { title: 'Requests', value: rateText(requests / uptimeSeconds), tone: 'neutral', detail: `Average of ${fmtNum(requests)} ${noun(requests, 'request')} ${sinceStart}`, spark: null }
+      : { title: 'Requests', value: fmtNum(requests), tone: 'neutral', detail: `Requests ${sinceStart}`, spark: null };
+
+  // The other tiles: the window when it has data, else the time since the start.
+  const winRequests = sum((p) => p.requests);
+  const useWindow = live && winRequests > 0;
+  const scope = useWindow ? inWindow : sinceStart;
+
+  const total = histStats(m, 'deltaglider_http_request_duration_seconds');
+  const latencyMs = useWindow ? sum((p) => p.latencyMs * p.requests) / winRequests : total.avg * 1000;
+  const latencies = history.map((p) => p.latencyMs);
+  const latency: LiveTile = {
+    title: 'Average Latency',
+    value: latencyMs > 0 ? `${latencyMs.toFixed(1)} ms` : NO_VALUE,
+    tone: 'neutral',
+    detail: `Of the requests ${scope}`,
+    spark: live ? { values: latencies, summary: `Average latency ${range(latencies, (n) => `${n.toFixed(1)} ms`)}` } : null,
   };
+
+  const errors = useWindow ? sum((p) => p.server) : (m.get('deltaglider_http_requests_total')?.samples ?? []).filter((s) => s.labels.status?.[0] === '5').reduce((a, s) => a + s.value, 0);
+  const of = useWindow ? winRequests : requests;
+  const serverErrors = history.map((p) => p.server);
+  const errorTile: LiveTile = {
+    title: 'Server Errors',
+    value: fmtPct(errors / of),
+    tone: severityTone(serverErrorSeverity(errors, of)),
+    detail: `${fmtNum(errors)} of ${fmtNum(of)} ${noun(of, 'request')} ${scope}`,
+    spark: live ? { values: serverErrors, summary: `Server errors per sample ${range(serverErrors, fmtNum)}`, tone: 'destructive' } : null,
+  };
+
+  const winLookups = sum((p) => p.hits + p.misses);
+  const cacheWindow = live && winLookups > 0;
+  const hits = cacheWindow ? sum((p) => p.hits) : val(m, 'deltaglider_cache_hits_total');
+  const lookups = cacheWindow ? winLookups : hits + val(m, 'deltaglider_cache_misses_total');
+  const hitsLine = history.map((p) => p.hits);
+  const cache: LiveTile = {
+    title: 'Cache Hit Rate',
+    value: lookups > 0 ? fmtPct(hits / lookups) : 'No lookups',
+    tone: lookups > 0 ? severityTone(cacheMissSeverity(1 - hits / lookups, lookups)) : 'neutral',
+    detail: lookups > 0 ? `${fmtNum(hits)} ${noun(hits, 'hit')} of ${fmtNum(lookups)} ${noun(lookups, 'lookup')} ${cacheWindow ? inWindow : sinceStart}` : 'The reference cache serves the deltas',
+    spark: live ? { values: hitsLine, summary: `Cache hits per sample ${range(hitsLine, fmtNum)}` } : null,
+  };
+
+  return {
+    state: live ? ('live' as const) : ('warming' as const),
+    note: live
+      ? `The last ${window}, a sample every 5 seconds while this tab is in view`
+      : 'Collecting data: the trend lines start in a few seconds. Until then each tile shows the figure since the proxy started.',
+    window,
+    tiles: [rate, latency, errorTile, cache],
+  };
+}
+
+function range(values: number[], fmt: (n: number) => string): string {
+  return `from ${fmt(Math.min(...values))} to ${fmt(Math.max(...values))}`;
 }
 
 /** Histogram columns of a `_bucket` series, or none when nothing was measured. */

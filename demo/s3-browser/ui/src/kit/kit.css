@@ -8,6 +8,7 @@
 .kit-tooltip,
 .kit-toast-region {
   font-family: var(--kit-font);
+  font-optical-sizing: var(--kit-font-optical);
   word-spacing: var(--kit-font-spacing);
 }
 
@@ -1048,7 +1049,6 @@
   margin: 0;
   font-size: 24px;
   font-weight: 800;
-  letter-spacing: -0.01em;
 }
 .kit-state__text {
   margin: 0;
@@ -1791,6 +1791,10 @@
   stroke: var(--kit-accent);
   stroke-linecap: round;
 }
+/* No share to show: a thin track, so it does not read as an empty gauge. */
+.kit-ring[data-quiet] .kit-ring__track {
+  stroke-width: 4;
+}
 .kit-ring__centre {
   position: absolute;
   inset: 0;
@@ -1801,7 +1805,7 @@
   text-align: center;
 }
 
-/* ── Split bars: a whole in two parts per row, to scale of the largest ── */
+/* ── Split bars: each row a whole (100%) in two parts ── */
 .kit-legend {
   display: flex;
   flex-wrap: wrap;

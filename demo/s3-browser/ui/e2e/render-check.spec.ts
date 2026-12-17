@@ -3240,12 +3240,12 @@ test.describe('Dashboard', () => {
         await expect(page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
         await expect(page.getByRole('navigation', { name: 'Settings sections' })).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Settings Sections' })).toHaveCount(0);
-        await expect(page.getByText('Waiting for data: the charts start after two more samples')).toBeVisible();
+        await expect(page.getByText(/^Collecting data: the trend lines start in a few seconds/)).toBeVisible();
         await expect(page.getByRole('heading', { level: 2, name: 'Savings by Bucket' }).or(page.getByText(/Usage figures need|^No buckets$/))).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `dashboard-waiting-${tag}`);
-        // Three scrapes at 5 s: the charts and their hidden tables. Page time moves 5 s per step.
+        // Three scrapes a second apart (the warm-up): the charts and their hidden tables. Page time moves 1 s per step.
         await expect(async () => {
-          await page.clock.fastForward(5_000);
+          await page.clock.fastForward(1_000);
           await expect(page.getByRole('table', { name: 'Cache Lookups' })).toBeAttached({ timeout: 1_000 });
         }).toPass({ timeout: 30_000 });
         await expect(page.getByRole('table', { name: 'Requests' })).toBeAttached();
@@ -3265,7 +3265,9 @@ test.describe('Dashboard', () => {
         await page.unroute('**/_/metrics');
         await page.route('**/_/metrics', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: '' }));
         await page.getByRole('button', { name: 'Retry' }).click();
-        await expect(page.getByRole('heading', { level: 2, name: 'Latency', exact: true })).toBeVisible({ timeout: 30_000 });
+        // No request since the start: one note, no tiles or traffic charts.
+        await expect(page.getByText(/^No requests since the proxy started/)).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('heading', { level: 2, name: 'Latency', exact: true })).toHaveCount(0);
         await check(page, testInfo, `dashboard-empty-${tag}`);
       });
     }

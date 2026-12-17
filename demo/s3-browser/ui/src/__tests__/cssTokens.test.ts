@@ -63,7 +63,9 @@ test('every style publishes both palettes and its display face', () => {
   expect(css).toContain('[data-theme-style="editorial"] { --font-display: ' + FONT_DISPLAY.editorial + ';');
   // The new interface sets its text in Inter, and its headings in the style's display face.
   expect(css).toContain(`--font-kit: ${FONT_KIT}; --font-kit-spacing: normal; --font-kit-display: ${FONT_KIT};`);
-  expect(css).toContain('--font-kit-display: ' + FONT_DISPLAY.editorial + '; }');
+  expect(css).toContain('--font-kit-display: ' + FONT_DISPLAY.editorial + '; --font-kit-optical: auto; }');
+  // Inter's display cut crowds bold figures, so the default style turns optical sizing off.
+  expect(css).toContain(`--font-kit-display: ${FONT_KIT}; --font-kit-optical: none;`);
   expect(themeSelector('instrument', 'dark')).toBe('[data-theme="dark"]');
   expect(parseThemeStyle('editorial')).toBe('editorial');
   expect(parseThemeStyle('xp')).toBe('xp');
