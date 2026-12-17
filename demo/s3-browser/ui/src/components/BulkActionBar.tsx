@@ -8,13 +8,13 @@ import { plainError } from '../plainError';
 import { SPACE } from './shared-styles';
 import { useBackClosesModal } from '../hooks/useOverlayClose';
 import { type BulkProgress, bulkProgressPercent, bulkProgressText } from '../bulkBatches';
-import { type DeleteJobOutcome, type DeletePlanSummary, bulkDeleteConfirm, deleteJobMessage } from '../bulkDelete';
+import { type DeleteJobOutcome, type DeletePlanSummary, bulkDeleteConfirm, deleteJobMessage, deleteTarget } from '../bulkDelete';
 import { type BulkTransferOutcome, bulkTransferOutcomeMessage } from '../bulkTransfer';
 import { confirmDeletePlan } from './confirmDelete';
 import { confirmConflicts } from './confirmConflicts';
 import type { ConflictResolver } from '../bulkConflicts';
 import { pluralize } from '../utils';
-import type { RowKey } from '../rowKey';
+import { parseRowKey, type RowKey } from '../rowKey';
 import { useIsNarrow } from '../useIsNarrow';
 import { Z } from '../theme';
 
@@ -37,6 +37,8 @@ interface Props {
   onDownloadZip?: () => Promise<void>;
   /** The folder being browsed: the copy/move destination starts there. */
   currentPrefix?: string;
+  /** The bucket being browsed: the delete question names the selection with it. */
+  bucket?: string;
   /** The raw selection keys: the destination picker refuses to copy them onto themselves. */
   selectionKeys?: Iterable<RowKey>;
   /** The running bulk delete, copy or move (null/absent = none): the bar shows it instead of the actions. */
@@ -49,7 +51,7 @@ interface Props {
   onSessionExpired?: () => void;
 }
 
-export default function BulkActionBar({ selectedCount, onDelete, onCopy, onMove, onDownloadZip, progress, onCancel, hint, currentPrefix, selectionKeys, onSessionExpired }: Props) {
+export default function BulkActionBar({ selectedCount, onDelete, onCopy, onMove, onDownloadZip, progress, onCancel, hint, currentPrefix, bucket, selectionKeys, onSessionExpired }: Props) {
   const colors = useColors();
   // "2 selected objects" / "1 selected object": the names of the bulk buttons.
   const selected = pluralize(selectedCount, 'selected object');
@@ -102,7 +104,7 @@ export default function BulkActionBar({ selectedCount, onDelete, onCopy, onMove,
     try {
       // A started job is progress, not a result: an info toast, never the
       // success green (the objects are still being deleted).
-      const shown = deleteJobMessage(await onDelete((plan) => confirmDeletePlan(bulkDeleteConfirm(plan))));
+      const shown = deleteJobMessage(await onDelete((plan) => confirmDeletePlan(bulkDeleteConfirm(plan, selectionKeys ? deleteTarget([...selectionKeys].map(parseRowKey), bucket) : undefined))));
       if (shown) message.info(shown.text);
     } catch (e) {
       if (isSessionExpired(e) && onSessionExpired) onSessionExpired();

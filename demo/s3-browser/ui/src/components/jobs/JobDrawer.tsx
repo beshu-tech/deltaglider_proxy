@@ -269,6 +269,7 @@ export default function JobDrawer({
           okText: 'Cancel job',
           cancelText: 'Keep running',
           okButtonProps: { danger: true },
+          autoFocusButton: 'cancel',
           onOk: async () => {
             setCancelling(true);
             try {

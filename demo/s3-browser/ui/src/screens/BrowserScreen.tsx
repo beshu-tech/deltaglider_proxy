@@ -104,6 +104,7 @@ export default function BrowserScreen({
           progress={s3.bulkProgress}
           onCancel={s3.cancelBulk}
           currentPrefix={s3.prefix}
+          bucket={bucket}
           selectionKeys={s3.selectedKeys}
           onSessionExpired={onSessionExpired}
         />

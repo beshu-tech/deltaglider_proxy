@@ -130,6 +130,7 @@ export default function ReplicationRuleFields({
                   content: `When this rule runs, it deletes every object under ${rule.destination.bucket || 'the destination'}${rule.destination.prefix ? '/' + rule.destination.prefix : ''} that is not on the source, also objects that other tools wrote there. Objects that the rule's filters exclude stay.`,
                   okText: 'Turn on delete replication',
                   okButtonProps: { danger: true },
+                  autoFocusButton: 'cancel',
                   onOk: () => onChange({ replicate_deletes: true }),
                 });
               }}

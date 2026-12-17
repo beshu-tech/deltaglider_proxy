@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
-import type { DialogTarget } from './Dialog';
+import { Dialog, type DialogTarget } from './Dialog';
 import { ReturnFocus } from './focus';
 
 interface HeaderButton {
@@ -19,6 +19,8 @@ interface ActionDialogBase {
   onEscape: () => void;
   /** The start button: Cancel, or a step back. */
   cancel?: HeaderButton;
+  /** Esc only steps back and keeps what was typed: no question. */
+  escapeKeepsInput?: boolean;
   /** The id of a text that describes the dialog (a warning). */
   describedBy?: string;
   /** A request runs: the fields are read-only (inert), so nothing typed meanwhile is lost or half-used. */
@@ -43,13 +45,22 @@ export type ActionDialogProps = ActionDialogBase &
  * affirmative verb at the end. A press outside never closes it (it holds
  * input); on a phone it is a bottom sheet. Focus returns to the trigger.
  */
-export function ActionDialog({ title, onEscape, cancel, action, target, describedBy, isBusy, status, children }: ActionDialogProps) {
+export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action, target, describedBy, isBusy, status, children }: ActionDialogProps) {
   const variant = action?.variant ?? 'suggested';
+  // Any edit of a field inside the form counts; Esc then asks before it throws the input away.
+  const [typed, setTyped] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const noteEdit = (e: FormEvent) => {
+    if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select')) setTyped(true);
+  };
   return (
+    <>
     <ModalOverlay
       isOpen
       onOpenChange={(open) => {
-        if (!open) onEscape();
+        if (open) return;
+        if (typed && !escapeKeepsInput && !isBusy) setAsking(true);
+        else onEscape();
       }}
       isDismissable={false}
       className="kit-scrim kit-scrim--sheet kit-overlay"
@@ -59,6 +70,8 @@ export function ActionDialog({ title, onEscape, cancel, action, target, describe
           <ReturnFocus />
           <form
             className="kit-adialog__form"
+            onInput={noteEdit}
+            onChange={noteEdit}
             onSubmit={(e) => {
               e.preventDefault();
               if (action && variant !== 'destructive' && !action.isDisabled && !action.isPending) action.onPress();
@@ -104,5 +117,21 @@ export function ActionDialog({ title, onEscape, cancel, action, target, describe
         </RacDialog>
       </Modal>
     </ModalOverlay>
+    <Dialog
+      isOpen={asking}
+      title="Discard Your Input?"
+      destructive
+      target={{ kind: 'Dialog', name: title }}
+      cancelLabel="Keep Editing"
+      actionLabel="Discard"
+      onCancel={() => setAsking(false)}
+      onAction={() => {
+        setAsking(false);
+        onEscape();
+      }}
+    >
+      <p>What you typed is lost.</p>
+    </Dialog>
+    </>
   );
 }

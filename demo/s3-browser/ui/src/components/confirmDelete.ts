@@ -12,6 +12,7 @@ export function confirmDelete(content: string, onOk: () => unknown): void {
     content,
     okText: 'Delete',
     okButtonProps: { danger: true },
+    autoFocusButton: 'cancel',
     onOk,
   });
 }
@@ -27,6 +28,7 @@ export function confirmDeletePlan(c: { title: string; body: string[]; okText: st
       content: c.body.map((text, i) => createElement('p', { key: i, style: { margin: i ? '8px 0 0' : 0 } }, text)),
       okText: c.okText,
       okButtonProps: { danger: true },
+      autoFocusButton: 'cancel',
       onOk: () => resolve(true),
       onCancel: () => resolve(false),
     });

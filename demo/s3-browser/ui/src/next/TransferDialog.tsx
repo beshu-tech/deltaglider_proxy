@@ -40,6 +40,7 @@ export default function TransferDialog({ action, selection, buckets, bucket, pre
     <ActionDialog
       title={action === 'copy' ? 'Copy To' : 'Move To'}
       onEscape={busy ? onStop : onCancel}
+      escapeKeepsInput={busy}
       cancel={busy ? { label: 'Stop', onPress: onStop } : { label: 'Cancel', onPress: onCancel }}
       action={{ label: transferActionLabel(action, selection), onPress: () => void run(), isDisabled: !dest, isPending: busy }}
     >

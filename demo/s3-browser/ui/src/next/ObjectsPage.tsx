@@ -13,7 +13,7 @@ import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { docHref } from './docsView';
 import { useDemoData } from '../hooks/useDemoData';
 import { getCredentials } from '../s3client';
-import { deleteJobMessage } from '../bulkDelete';
+import { deleteJobMessage, deleteTarget } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
 import { storageChip } from '../deltaSummary';
@@ -32,7 +32,7 @@ import { Button, IconButton } from '../kit/Button';
 import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE, paneMode, type MenuEntry, type TableSort } from '../kit/logic';
-import { objectRowKey, splitRowKeys, type RowKey } from '../rowKey';
+import { objectRowKey, parseRowKey, splitRowKeys, type RowKey } from '../rowKey';
 import { Dialog, type DialogTarget } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { focusOpener, isTextEntry, returnFocus, useFocusKeeper } from '../kit/focus';
@@ -328,7 +328,7 @@ export default function ObjectsPage({
     try {
       const outcome = await s3.bulkDelete(async (plan) => {
         const d = bulkDeleteDialog(plan);
-        return (await question({ title: d.title, body: [d.body], actionLabel: d.actionLabel, destructive: true, target: { kind: 'Folder', name: `${bucket}/${prefix}` } })) === 'action';
+        return (await question({ title: d.title, body: [d.body], actionLabel: d.actionLabel, destructive: true, target: deleteTarget([...s3.selectedKeys].map(parseRowKey), bucket) })) === 'action';
       });
       const shown = deleteJobMessage(outcome);
       if (shown) toast({ title: shown.text });

@@ -18,6 +18,7 @@ export default function ReloginDialog() {
     <ActionDialog
       title="Session Expired"
       onEscape={r.cancel}
+      escapeKeepsInput
       cancel={{ label: 'Cancel', onPress: r.cancel }}
       action={{ label: 'Sign In', onPress: () => void r.signIn(), isDisabled: !filled, isPending: r.busy }}
     >

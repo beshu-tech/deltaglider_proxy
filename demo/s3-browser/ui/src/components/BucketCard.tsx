@@ -310,6 +310,7 @@ export default function BucketCard({
       title: `Re-route ${name || 'this bucket'} to ${target}?`,
       okText: 'Re-route anyway',
       okButtonProps: { danger: true },
+      autoFocusButton: 'cancel',
       content: (
         <Text type="secondary">
           Routing only — this does <strong>not</strong> move existing objects.
@@ -708,6 +709,7 @@ export default function BucketCard({
                   okText: 'Cancel job',
                   cancelText: 'Keep running',
                   okButtonProps: { danger: true },
+                  autoFocusButton: 'cancel',
                   onOk: () =>
                     runJobAction(maintenanceJob.id, 'cancel').catch(() => {
                       /* next poll reflects the real state either way */

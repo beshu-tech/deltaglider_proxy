@@ -59,6 +59,7 @@ export function SectionChangeDialog({ section, title, target, verb, destructive,
       title={title}
       target={target}
       onEscape={staged && !flow.busy ? flow.back : onClose}
+      escapeKeepsInput={Boolean(staged) && !flow.busy}
       describedBy={staged ? effectId : undefined}
       cancel={staged ? { label: 'Back', onPress: flow.back } : { label: 'Cancel', onPress: onClose }}
       action={

@@ -57,6 +57,7 @@ export default function RowActionsMenu({ actions, label, loading, disabled }: Pr
         content: c.content,
         okText: c.okText,
         okButtonProps: { danger: true },
+        autoFocusButton: 'cancel',
         onOk: () => a.onSelect(),
         // The row may be gone (a deleted rule); then focus stays where it is.
         afterClose: () => buttonRef.current?.focus(),

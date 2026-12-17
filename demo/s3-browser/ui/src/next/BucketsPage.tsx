@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, getSectionVersioned, probeBackendCapability, type AdminConfig } from '../adminApi';
@@ -22,6 +22,7 @@ import { formatBytes } from '../utils';
 import { ActionRow, BoxedGroup, EmptyRow, EntryRow, PropertyRow, RadioRows, SelectRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
+import { Dialog } from '../kit/Dialog';
 import { NO_VALUE, type MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
@@ -414,9 +415,15 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   });
 
   const stored = s?.publicMode ?? 'none';
+  const [askingEntire, setAskingEntire] = useState(false);
+  const entireConfirmed = useRef(false);
   const publicMode = useBucketSetting<PublicMode>(name, page, stored, (m) => {
     if (m === 'prefixes') {
       setAdding(true);
+      return null;
+    }
+    if (m === 'entire' && !entireConfirmed.current) {
+      setAskingEntire(true);
       return null;
     }
     return { field: 'public', mode: m };
@@ -683,6 +690,23 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
       {proposal && (
         <ReencryptProposalDialog buckets={[name]} transition={proposal.transition} onClose={() => setProposal(null)} onSessionExpired={onSessionExpired} />
       )}
+      <Dialog
+        isOpen={askingEntire}
+        title={`Make ${name} Public?`}
+        destructive
+        target={{ kind: 'Bucket', name }}
+        actionLabel="Make Bucket Public"
+        busyLabel="Saving…"
+        onCancel={() => setAskingEntire(false)}
+        onAction={async () => {
+          entireConfirmed.current = true;
+          await publicMode.set('entire');
+          entireConfirmed.current = false;
+          setAskingEntire(false);
+        }}
+      >
+        <p>Anyone on the internet can then read and list every object in this bucket, with no credentials.</p>
+      </Dialog>
       {adding && <AddPrefixDialog bucket={name} existing={prefixes} add={addPrefix} onClose={() => setAdding(false)} onSessionExpired={onSessionExpired} />}
       <DeleteBucketDialog
         bucket={deleting ? name : null}

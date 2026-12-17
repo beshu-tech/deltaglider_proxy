@@ -289,6 +289,7 @@ export default function Sidebar({
       content: deleteConfirmText(objectCounts[name]),
       okText: 'Delete',
       okButtonProps: { danger: true },
+      autoFocusButton: 'cancel',
       cancelText: 'Cancel',
       onOk: () => handleDeleteBucket(name),
       afterClose: () => {

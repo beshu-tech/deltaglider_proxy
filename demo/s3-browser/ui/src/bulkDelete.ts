@@ -7,6 +7,7 @@
  * status shows the job (BulkJobsBanner).
  */
 import { count } from './bulkBatches';
+import type { RowId } from './rowKey';
 import { noun } from './utils';
 
 /** What a delete is about to remove, counted before the confirmation. */
@@ -19,6 +20,19 @@ export interface DeletePlanSummary {
   files: number;
 }
 
+/** What a delete question names: the one row, or the first rows and a count of the rest. */
+export function deleteTarget(ids: readonly RowId[], bucket?: string): { kind: string; name: string } {
+  const path = (id: RowId) => {
+    const p = id.kind === 'folder' ? id.prefix : id.key;
+    return bucket ? `${bucket}/${p}` : p;
+  };
+  if (ids.length === 1) return { kind: ids[0].kind === 'folder' ? 'Folder' : 'Object', name: path(ids[0]) };
+  const shown = ids.slice(0, 3).map(path);
+  const rest = ids.length - shown.length;
+  const name = rest > 0 ? `${shown.join(', ')} and ${rest} more` : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
+  return { kind: 'Selection', name };
+}
+
 /** From this many objects the confirmation explains how a long delete runs. */
 const LARGE_DELETE_OBJECTS = 10_000;
 
@@ -27,7 +41,7 @@ const LARGE_DELETE_OBJECTS = 10_000;
  * counted: the exact number of objects, what the selection holds, and for a
  * large delete how it runs and how it stops.
  */
-export function bulkDeleteConfirm(s: DeletePlanSummary): { title: string; body: string[]; okText: string } {
+export function bulkDeleteConfirm(s: DeletePlanSummary, target?: { kind: string; name: string }): { title: string; body: string[]; okText: string } {
   const objects = `${count(s.objects)} ${noun(s.objects, 'object')}`;
   const parts = [
     s.folders > 0 ? `${count(s.folders)} ${noun(s.folders, 'folder')}` : '',
@@ -37,6 +51,7 @@ export function bulkDeleteConfirm(s: DeletePlanSummary): { title: string; body: 
     s.folders > 0
       ? [`You selected ${parts.join(' and ')}. With everything inside the ${noun(s.folders, 'folder')}, that is ${objects}. This cannot be undone.`]
       : [`This cannot be undone.`];
+  if (target) body.unshift(`${target.kind} ${target.name}`);
   if (s.objects >= LARGE_DELETE_OBJECTS) {
     body.push(
       `A delete this large can take several minutes. It runs on the server, so you can close this tab. The bucket shows how far it got.`,

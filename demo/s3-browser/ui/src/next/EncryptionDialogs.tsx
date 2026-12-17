@@ -222,6 +222,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
         title={rotating ? `Review the New Key of ${backend.name}` : `Review the Encryption of ${backend.name}`}
         target={{ kind: 'Backend', name: backend.name }}
         onEscape={flow.back}
+        escapeKeepsInput
         cancel={{ label: 'Back', onPress: flow.back }}
         action={{
           label: 'Apply Encryption',
@@ -444,6 +445,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
         title={`Review the Encryption of ${bucket}`}
         target={{ kind: 'Bucket', name: bucket }}
         onEscape={flow.back}
+        escapeKeepsInput
         cancel={{ label: 'Back', onPress: flow.back }}
         action={{ label: 'Apply Encryption', variant: downgrade ? 'destructive' : 'suggested', isDisabled: noChanges(plan), isPending: flow.busy, onPress: () => void flow.apply(done) }}
         status={<DialogStatus busy={flow.busy} busyText="Applying the change…" error={flow.error} />}

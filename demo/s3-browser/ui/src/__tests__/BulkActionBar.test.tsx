@@ -67,6 +67,18 @@ describe('delete', () => {
     await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
   });
 
+  test('the delete question names the selection and focuses Cancel, so Enter cannot delete (R1-03)', async () => {
+    const user = userEvent.setup();
+    const deleted = vi.fn(done);
+    bar({ bucket: 'beshu', selectionKeys: [folderRowKey('builds/nightly/')], onDelete: askingDelete({ objects: 5, folders: 1, files: 0 }, deleted) });
+    await user.click(screen.getByRole('button', { name: 'Delete 2 selected objects' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Folder beshu/builds/nightly/');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus());
+    await user.keyboard('{Enter}');
+    expect(deleted).not.toHaveBeenCalled();
+  });
+
   test('a large delete explains how it runs and names the count on its button', async () => {
     const user = userEvent.setup();
     bar({ onDelete: askingDelete({ objects: 230_412, folders: 2, files: 0 }, done) });

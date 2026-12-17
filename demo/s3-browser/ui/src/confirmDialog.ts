@@ -21,6 +21,7 @@ export function confirmDialog(opts: {
       okText: opts.okText ?? 'OK',
       cancelText: opts.cancelText ?? 'Cancel',
       okButtonProps: opts.danger ? { danger: true } : undefined,
+      autoFocusButton: opts.danger ? 'cancel' : undefined,
       onOk: () => resolve(true),
       onCancel: () => resolve(false),
     });

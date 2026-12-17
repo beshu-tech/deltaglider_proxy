@@ -199,6 +199,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
         ),
         okText: 'Switch to Declarative',
         okButtonProps: { danger: true },
+        autoFocusButton: 'cancel',
         cancelText: 'Cancel',
         onOk: () => setForm((prev) => ({ ...prev, iam_mode: 'declarative' })),
       });

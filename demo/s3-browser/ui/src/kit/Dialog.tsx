@@ -25,6 +25,8 @@ interface DialogBase {
   /** The action's label while it runs ("Deleting…"). */
   busyLabel?: string;
   isActionDisabled?: boolean;
+  /** The first button's words when "Cancel" would be unclear ("Keep Editing"). */
+  cancelLabel?: string;
   /** A third button between Cancel and the action (an alternative answer). */
   extra?: { label: string; onAction: () => void };
 }
@@ -36,7 +38,7 @@ export type DialogProps = DialogBase & ({ destructive: true; target: DialogTarge
  * A confirmation or a message (an alert): heading, Cancel first, then the
  * affirmative verb. Esc cancels; focus returns to the trigger on close.
  */
-export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, extra }: DialogProps) {
+export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, extra, cancelLabel }: DialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -108,7 +110,7 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
             ) : (
             <div className={extra ? 'kit-dialog__buttons kit-dialog__buttons--3' : 'kit-dialog__buttons'}>
               <Button variant="flat" onPress={onCancel} autoFocus={destructive} isDisabled={busy}>
-                Cancel
+                {cancelLabel ?? 'Cancel'}
               </Button>
               {extra && (
                 <Button variant="flat" onPress={extra.onAction}>

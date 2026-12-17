@@ -37,3 +37,21 @@ test('the delete confirmation gives the exact count, and explains a large delete
   assert.equal(large.body[2], 'Cancel stops it after the page in flight. Objects deleted before that stay deleted.');
   assert.equal(large.okText, 'Delete 230,412 objects', 'a large delete names the count on its button');
 });
+
+// R1-03 / R1-04: the delete question names what it deletes, not the folder around it.
+import { deleteTarget } from '../bulkDelete';
+import { folderRowKey, objectRowKey, parseRowKey } from '../rowKey';
+
+const ids = (...keys: ReturnType<typeof objectRowKey>[]) => keys.map(parseRowKey);
+
+test('the delete target names the one selected folder or object with its path', () => {
+  assert.deepEqual(deleteTarget(ids(folderRowKey('debug/builds/')), 'beshu'), { kind: 'Folder', name: 'beshu/debug/builds/' });
+  assert.deepEqual(deleteTarget(ids(objectRowKey('debug/a.zip')), 'beshu'), { kind: 'Object', name: 'beshu/debug/a.zip' });
+  assert.deepEqual(deleteTarget(ids(objectRowKey('a.zip'))), { kind: 'Object', name: 'a.zip' });
+});
+
+test('the delete target of a larger selection lists three names and counts the rest', () => {
+  const many = ids(folderRowKey('x/a/'), objectRowKey('x/b'), objectRowKey('x/c'), objectRowKey('x/d'), objectRowKey('x/e'));
+  assert.deepEqual(deleteTarget(many, 'b'), { kind: 'Selection', name: 'b/x/a/, b/x/b, b/x/c and 2 more' });
+  assert.deepEqual(deleteTarget(many.slice(0, 2), 'b'), { kind: 'Selection', name: 'b/x/a/ and b/x/b' });
+});

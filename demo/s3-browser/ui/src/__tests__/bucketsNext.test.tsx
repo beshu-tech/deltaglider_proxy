@@ -279,3 +279,18 @@ test('a change on a bucket with its own encryption sends no encryption field, so
   expect(JSON.stringify(puts()[0].body)).not.toContain('encryption');
   expect(stored.releases).toMatchObject({ encryption: { previous_locations: ['old'], opaque_etag: true } });
 });
+
+test('Entire bucket asks first, names the bucket and sends nothing until confirmed (R1-02)', async () => {
+  const user = userEvent.setup();
+  screenOf(detail('scratch'));
+  await user.click(await screen.findByRole('radio', { name: /Entire bucket/ }));
+  const ask = await screen.findByRole('alertdialog', { name: /Make scratch Public/ });
+  expect(ask).toHaveTextContent('Bucket scratch');
+  expect(puts()).toHaveLength(0);
+  expect(within(ask).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+  expect(puts()).toHaveLength(0);
+  await user.click(screen.getByRole('radio', { name: /Entire bucket/ }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Make Bucket Public' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+});

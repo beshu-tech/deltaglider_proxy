@@ -154,6 +154,7 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
       title="Import Settings YAML"
       target={{ kind: 'Settings', name: 'Whole configuration' }}
       onEscape={staged && !flow.busy ? flow.back : onClose}
+      escapeKeepsInput={Boolean(staged) && !flow.busy}
       describedBy={note}
       cancel={staged ? { label: 'Back', onPress: flow.back } : { label: 'Cancel', onPress: onClose }}
       action={
@@ -197,6 +198,7 @@ export function ImportIamDialog({ onClose, onDone, onSessionExpired }: Base & { 
       title="Import Full IAM"
       target={{ kind: 'IAM', name: 'Users, groups, providers and rules' }}
       onEscape={preview && !flow.busy ? flow.back : onClose}
+      escapeKeepsInput={Boolean(preview) && !flow.busy}
       describedBy={note}
       cancel={preview ? { label: 'Back', onPress: flow.back } : { label: 'Cancel', onPress: onClose }}
       action={

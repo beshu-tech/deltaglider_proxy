@@ -313,6 +313,8 @@ test('a selection of objects goes with Undo and no question; one with a folder a
   show(DELETER, false, { selectedKeys: new Set([folderRowKey('logs/'), objectRowKey('a.txt')]), bulkDelete } as Partial<S3Browser>);
   await user.click(await screen.findByRole('button', { name: 'Delete…' }));
   const dialog = await screen.findByRole('alertdialog');
+  // R1-04: the question names the selected rows, not the folder around them.
+  expect(dialog).toHaveTextContent('Selection releases/logs/ and releases/a.txt');
   await act(async () => user.click(within(dialog).getByRole('button', { name: 'Cancel' })));
   expect(bulkDelete).toHaveBeenCalledOnce();
 });
