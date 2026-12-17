@@ -235,7 +235,7 @@ fn the_frozen_set_is_made_at_load_and_judged_by_every_writer() {
         "the background writer must edit a masked view"
     );
     for call in [
-        "frozen_check(old, &incoming, false)",
+        "frozen_check(old, &incoming, FrozenWriter::Request)",
         "MaskedView::of(old, false)",
         "build_over_masked_frozen(cfg,",
     ] {

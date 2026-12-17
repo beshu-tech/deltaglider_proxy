@@ -510,7 +510,12 @@ fn tree_of(cfg: &Config) -> Value {
 
 /// `frozen_violation` of a change of the config `old` into `new`.
 fn violation(old: &Config, new: &Config) -> Option<String> {
-    frozen_violation(&old.env_refs, &tree_of(old), &tree_of(new), false)
+    frozen_violation(
+        &old.env_refs,
+        &tree_of(old),
+        &tree_of(new),
+        FrozenWriter::Request,
+    )
 }
 
 const EVENTS: &str = "advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: ops\n      type: webhook\n      url: https://hooks.example/in\n      headers:\n        Authorization: Bearer ${env:HOOK_TOKEN}\n        X-Literal: plain\n";
@@ -874,7 +879,14 @@ fn try_edit(running: &Config, edit: &Edit) -> Option<Config> {
             }
         }
     }
-    if frozen_violation(&running.env_refs, &tree_of(running), &tree_of(&new), false).is_some() {
+    if frozen_violation(
+        &running.env_refs,
+        &tree_of(running),
+        &tree_of(&new),
+        FrozenWriter::Request,
+    )
+    .is_some()
+    {
         return None;
     }
     Some(new)
@@ -1076,4 +1088,23 @@ fn the_cli_fails_on_an_unset_variable_that_the_server_does_not_have() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("NOPE"), "{err}");
+}
+
+/// A rollback may take the config out of `declarative` while an IAM secret
+/// comes from the environment (the config it puts back ran in that mode);
+/// a request may not. The frozen fields stay frozen for both.
+#[test]
+fn only_a_put_back_leaves_declarative_with_a_frozen_iam_secret() {
+    let old = Config::from_template_with(OIDC, &env_for_destinations).unwrap();
+    let mut gui = old.clone();
+    gui.iam_mode = crate::config_sections::IamMode::Gui;
+    let check = |new: &Config, writer| {
+        frozen_violation(&old.env_refs, &tree_of(&old), &tree_of(new), writer)
+    };
+    let refusal = check(&gui, FrozenWriter::Request).expect("a request is refused");
+    assert!(refusal.contains("cannot leave `declarative`"), "{refusal}");
+    assert_eq!(check(&gui, FrozenWriter::PutBack), None);
+    let mut changed = gui.clone();
+    changed.auth_providers[0].client_secret = Some("another-secret-0001".into());
+    assert!(check(&changed, FrozenWriter::PutBack).is_some());
 }

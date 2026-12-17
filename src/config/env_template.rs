@@ -1093,14 +1093,27 @@ const IAM_BACKED: [&str; 4] = [
     "/group_mapping_rules/",
 ];
 
+/// Who changes the config, for [`frozen_violation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrozenWriter {
+    /// An admin request, or any other forward change.
+    #[default]
+    Request,
+    /// The migrate job: it owns the `__dgmigrate_*` routes.
+    MigrateJob,
+    /// A rollback to a config that was live before: it may leave
+    /// `declarative`, because the config it puts back ran in its own mode.
+    PutBack,
+}
+
 /// `Some(message)` when `new` differs from `old` at a frozen path or destination, or
 /// leaves `declarative` while a frozen path is in the IAM state. Names the path, no value.
-/// Only the migrate job's own writer (`server_writer`) may change a `__dgmigrate_*` route.
+/// Only the migrate job may change a `__dgmigrate_*` route.
 pub fn frozen_violation(
     refs: &EnvRefs,
     old: &Value,
     new: &Value,
-    server_writer: bool,
+    writer: FrozenWriter,
 ) -> Option<String> {
     let frozen = &*refs.frozen;
     if frozen.is_empty() {
@@ -1112,7 +1125,7 @@ pub fn frozen_violation(
     for label in frozen
         .templates
         .keys()
-        .filter(|l| !(server_writer && is_server_route(l)))
+        .filter(|l| !(writer == FrozenWriter::MigrateJob && is_server_route(l)))
     {
         if before.get(label) != after.get(label) {
             return Some(frozen_refusal(label));
@@ -1133,7 +1146,7 @@ pub fn frozen_violation(
             .map(str::to_string)
     };
     let declarative = |m: Option<String>| m.as_deref() == Some("declarative");
-    if declarative(mode(&before)) && !declarative(mode(&after)) {
+    if writer != FrozenWriter::PutBack && declarative(mode(&before)) && !declarative(mode(&after)) {
         if let Some(label) = frozen
             .templates
             .keys()

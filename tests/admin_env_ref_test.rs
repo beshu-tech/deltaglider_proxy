@@ -1734,15 +1734,28 @@ async fn iam_rows(admin: &Client, server: &TestServer) -> Value {
 /// A GUI host restores the zip of a declarative host whose users do not
 /// apply on top of its IAM part (a backup user holds the access key of a
 /// config user): `409` with the reason, and the restore is rolled back. The
-/// IAM database is as before, the users sign as before, and the audit names
-/// the restore and its rollback.
+/// IAM database and the config are as before, the users sign as before, and
+/// the audit names the restore and its rollback.
 #[tokio::test]
 async fn a_restore_that_the_config_users_do_not_fit_is_rolled_back() {
-    // A literal secret: a rollback cannot leave `declarative` while a user
-    // secret comes from the environment.
-    let access = dr_access("declarative").replace("${env:DR_CI_SK}", DR_CI_SK);
+    config_users_do_not_fit(false).await;
+}
+
+/// The same when the user secret of both configs comes from `${env:…}`: the
+/// rollback leaves `declarative` although a user secret is frozen.
+#[tokio::test]
+async fn a_restore_that_the_config_users_do_not_fit_is_rolled_back_with_env_secrets() {
+    config_users_do_not_fit(true).await;
+}
+
+async fn config_users_do_not_fit(env_secret: bool) {
+    let access = |mode: &str| match env_secret {
+        true => dr_access(mode),
+        false => dr_access(mode).replace("${env:DR_CI_SK}", DR_CI_SK),
+    };
     let source = TestServer::builder()
-        .extra_yaml_section("access", &access)
+        .env("DR_CI_SK", DR_CI_SK)
+        .extra_yaml_section("access", &access("declarative"))
         .build()
         .await;
     let zip = admin_http_client(&source.endpoint())
@@ -1768,7 +1781,22 @@ async fn a_restore_that_the_config_users_do_not_fit_is_rolled_back() {
         serde_json::to_vec(&iam).unwrap()
     });
 
-    let target = TestServer::builder().build().await;
+    let target = match env_secret {
+        true => {
+            TestServer::builder()
+                .env("DR_CI_SK", DR_CI_SK)
+                .extra_yaml_section("access", &access("gui"))
+                .build()
+                .await
+        }
+        false => TestServer::builder().build().await,
+    };
+    let config_before = text(
+        &admin_http_client(&target.endpoint()).await,
+        &target,
+        "config/export",
+    )
+    .await;
     let admin = admin_http_client(&target.endpoint()).await;
     let perms = json!([{ "actions": ["*"], "resources": ["*"] }]);
     let resp = admin
@@ -1809,7 +1837,12 @@ async fn a_restore_that_the_config_users_do_not_fit_is_rolled_back() {
     assert!(body.contains("do not apply"), "{body}");
     assert!(body.contains("rolled back"), "{body}");
 
+    assert!(
+        !body.contains("rollback of the earlier phases failed"),
+        "{body}"
+    );
     assert_eq!(iam_rows(&admin, &target).await, before);
+    assert_eq!(text(&admin, &target, "config/export").await, config_before);
     assert!(
         target.s3_client().await.list_buckets().send().await.is_ok(),
         "the bootstrap pair must still sign"

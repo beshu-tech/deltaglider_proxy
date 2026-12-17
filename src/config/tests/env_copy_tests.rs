@@ -250,7 +250,11 @@ fn violation(cfg: &Config, new: &Config, server_writer: bool) -> Option<String> 
         &cfg.env_refs,
         &tree(cfg),
         &tree(new),
-        server_writer,
+        if server_writer {
+            crate::config::env_template::FrozenWriter::MigrateJob
+        } else {
+            crate::config::env_template::FrozenWriter::Request
+        },
     )
 }
 

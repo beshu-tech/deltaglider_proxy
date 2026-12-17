@@ -539,7 +539,12 @@ pub(crate) async fn start_migrate(
             &target_backend,
         );
         for edited in [&staged, &flipped] {
-            super::config::frozen_check(&cfg, edited, true).map_err(AdminError::conflict)?;
+            super::config::frozen_check(
+                &cfg,
+                edited,
+                crate::config::env_template::FrozenWriter::MigrateJob,
+            )
+            .map_err(AdminError::conflict)?;
         }
         let confirmed = crate::config::confirmed_downgrades(Some(headers));
         let downgrades = flipped.unconfirmed_encryption_downgrades(&cfg, Some(&confirmed));

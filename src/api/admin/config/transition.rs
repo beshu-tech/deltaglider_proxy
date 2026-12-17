@@ -516,8 +516,9 @@ pub(super) struct GateInputs {
     pub downgrades: Option<Vec<String>>,
     /// The configured buckets (old ∪ new) that no backend lists.
     pub absent: Vec<String>,
-    /// The writer is the migrate job's own: it owns the `__dgmigrate_*` routes.
-    pub server_writer: bool,
+    /// Who writes: the frozen set allows the migrate job its routes and a
+    /// rollback its return to a mode.
+    pub writer: crate::config::env_template::FrozenWriter,
 }
 
 impl GateInputs {
@@ -531,7 +532,7 @@ impl GateInputs {
         new_cfg: &Config,
         headers: Option<&HeaderMap>,
         forward: bool,
-        server_writer: bool,
+        writer: crate::config::env_template::FrozenWriter,
     ) -> Self {
         use crate::config::{confirmed_subjects, CONFIRM_ENCRYPTION_DOWNGRADE_HEADER};
         let judged = |header: &str| forward.then(|| confirmed_subjects(headers, header));
@@ -541,7 +542,7 @@ impl GateInputs {
             key_removals: confirmed_subjects(headers, CONFIRM_KEY_REMOVAL_HEADER),
             downgrades: judged(CONFIRM_ENCRYPTION_DOWNGRADE_HEADER),
             absent,
-            server_writer,
+            writer,
         }
     }
 }
@@ -556,7 +557,7 @@ pub(super) fn static_transition_gates(
 ) -> Result<(), String> {
     let absent_buckets = &inputs.absent;
     // Every writer meets the frozen set here, the background ones too.
-    super::write::frozen_check(old_cfg, new_cfg, inputs.server_writer)?;
+    super::write::frozen_check(old_cfg, new_cfg, inputs.writer)?;
     // FATAL config-graph errors (bucket → undefined backend, duplicate
     // backend names): un-runnable states that boot refuses too.
     let mut fatal = new_cfg.check_fatal();
@@ -652,13 +653,22 @@ async fn transition_gates(
     let app = ctx.app();
     // A background change (migrate) confirms nothing; the gates judge
     // forward admin writes only.
-    let (headers, forward, server_writer) = match ctx {
+    use crate::config::env_template::FrozenWriter;
+    let (headers, forward, writer) = match ctx {
         TransitionCtx::Admin {
             headers, restoring, ..
-        } => (Some(*headers), !*restoring, false),
-        TransitionCtx::Background { .. } => (None, false, true),
+        } => (
+            Some(*headers),
+            !*restoring,
+            if *restoring {
+                FrozenWriter::PutBack
+            } else {
+                FrozenWriter::Request
+            },
+        ),
+        TransitionCtx::Background { .. } => (None, false, FrozenWriter::MigrateJob),
     };
-    let inputs = GateInputs::gather(app, old_cfg, new_cfg, headers, forward, server_writer).await;
+    let inputs = GateInputs::gather(app, old_cfg, new_cfg, headers, forward, writer).await;
     static_transition_gates(old_cfg, new_cfg, &inputs)?;
     // A backend host that resolves only to refused addresses would fail
     // every request: refuse the apply that makes one.
@@ -1310,7 +1320,7 @@ mod keyless_proxy_gate_tests {
             key_removals: Vec::new(),
             downgrades: Some(Vec::new()),
             absent: absent.iter().map(|s| s.to_string()).collect(),
-            server_writer: false,
+            writer: crate::config::env_template::FrozenWriter::Request,
         }
     }
 

@@ -26,6 +26,7 @@
 //! scrub on the typed body ([`ScrubEnv`]) first, so no surface can echo a
 //! resolved `${env:NAME}` value.
 
+use crate::config::env_template::FrozenWriter;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -261,7 +262,7 @@ pub(super) async fn run(
                     &p.new_cfg,
                     write.headers,
                     true,
-                    false,
+                    crate::config::env_template::FrozenWriter::Request,
                 )
                 .await,
             ) {
@@ -517,8 +518,12 @@ async fn apply_locked(
 }
 
 /// `Err` when `new` differs from `old` over the frozen set (see
-/// `env_template::frozen_violation`). `server_writer`: the migrate job's own writer.
-pub(crate) fn frozen_check(old: &Config, new: &Config, server_writer: bool) -> Result<(), String> {
+/// `env_template::frozen_violation`).
+pub(crate) fn frozen_check(
+    old: &Config,
+    new: &Config,
+    writer: crate::config::env_template::FrozenWriter,
+) -> Result<(), String> {
     if old.env_refs.frozen.is_empty() {
         return Ok(());
     }
@@ -527,7 +532,7 @@ pub(crate) fn frozen_check(old: &Config, new: &Config, server_writer: bool) -> R
         &old.env_refs,
         &tree(old)?,
         &tree(new)?,
-        server_writer,
+        writer,
     ) {
         Some(message) => Err(message),
         None => Ok(()),
@@ -687,7 +692,7 @@ pub(super) fn prepare_with_refs(
 
     // The frozen set (S7): what the config file gave to the environment
     // stays as it is, whatever the request.
-    if let Err(e) = frozen_check(old, &incoming, false) {
+    if let Err(e) = frozen_check(old, &incoming, FrozenWriter::Request) {
         reject!(Stage::EnvResolve, StatusCode::BAD_REQUEST, e);
     }
     // A `__dgmigrate_*` route is the migrate job's: no request makes, edits or ends one.

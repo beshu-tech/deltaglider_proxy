@@ -1336,19 +1336,21 @@ struct RestoreSnapshot {
 }
 
 impl RestoreSnapshot {
-    async fn take(state: &Arc<AdminState>) -> Self {
+    /// `Err` when the IAM database cannot be read: a restore with no way
+    /// back does not start.
+    async fn take(state: &Arc<AdminState>) -> Result<Self, AdminError> {
         let config = state.config.read().await.clone();
         let gui = matches!(config.iam_mode, crate::config_sections::IamMode::Gui);
         let iam = if gui && state.config_db.is_some() {
-            build_iam_backup(state).await.ok()
+            Some(build_iam_backup(state).await?)
         } else {
             None
         };
-        Self {
+        Ok(Self {
             config,
             password_hash: state.password_hash.read().clone(),
             iam,
-        }
+        })
     }
 
     /// Put back the config (memory and file, through the config write
@@ -1369,7 +1371,7 @@ impl RestoreSnapshot {
         if let Err(e) =
             crate::api::admin::config::put_back_config(state, headers, self.config).await
         {
-            first_err.get_or_insert(e);
+            first_err.get_or_insert(format!("{e}; the config of the backup stays live"));
         }
         if *state.password_hash.read() != self.password_hash {
             // The hash changed only if this import held the authority.
@@ -1493,7 +1495,15 @@ async fn import_zip_full_backup(
     // Phase B is atomic: when a later phase fails, the restore puts back
     // what the earlier phases changed.
     let snapshot = if mode.restores_config() {
-        Some(RestoreSnapshot::take(&state).await)
+        Some(RestoreSnapshot::take(&state).await.map_err(|e| {
+            tracing::error!("Full-backup import: no rollback snapshot: {}", e.message());
+            import_fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "snapshot",
+                "IAM database",
+                "the IAM database cannot be read, so the restore cannot be undone; nothing changed",
+            )
+        })?)
     } else {
         None
     };
