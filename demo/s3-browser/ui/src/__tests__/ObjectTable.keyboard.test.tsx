@@ -5,7 +5,7 @@
  * inspector), Escape goes up; typing in a field or an open overlay owns the
  * keys; the checkbox cell selects without opening the inspector.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Modal } from 'antd';
 import { describe, expect, test, vi, type Mock } from 'vitest';
@@ -100,10 +100,13 @@ describe('keyboard', () => {
     await waitFor(() => expect(cursorRow()).toBe(objectRowKey('builds/app-1.0.zip')));
     fireEvent.keyDown(document, { key: 'End' });
     await waitFor(() => expect(cursorRow()).toBe(objectRowKey('builds/app-1.1.zip')));
+    // The key handler re-registers in a passive effect: flush it before the key.
+    await act(async () => {});
     fireEvent.keyDown(document, { key: 'Enter' });
     expect(spies.openInspector).toHaveBeenCalledWith('builds/app-1.1.zip');
     fireEvent.keyDown(document, { key: 'Home' });
     await waitFor(() => expect(cursorRow()).toBe(folderRowKey('builds/nightly/')));
+    await act(async () => {});
     fireEvent.keyDown(document, { key: 'Enter' });
     expect(spies.navigate).toHaveBeenCalledWith('builds/nightly/');
   });
