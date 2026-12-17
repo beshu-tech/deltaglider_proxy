@@ -19,7 +19,8 @@
  * block is listed by its own setting, not by its backend's.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Modal, Typography, message } from 'antd';
+import { Alert, Button, Checkbox, Input, Typography, message } from 'antd';
+import { GuardedModal, GuardedCancel } from './GuardedModal';
 import { useQueryClient } from '@tanstack/react-query';
 import { SyncOutlined } from '@ant-design/icons';
 import { startReencrypt } from '../adminApi';
@@ -124,7 +125,7 @@ export default function ReencryptProposalModal({
   };
 
   return (
-    <Modal
+    <GuardedModal
       open={open}
       onCancel={onClose}
       title={
@@ -134,9 +135,7 @@ export default function ReencryptProposalModal({
         </span>
       }
       footer={[
-        <Button key="later" onClick={onClose}>
-          Later
-        </Button>,
+        <GuardedCancel key="later">Later</GuardedCancel>,
         <Button
           key="start"
           type="primary"
@@ -264,6 +263,6 @@ export default function ReencryptProposalModal({
           ))}
         </div>
       )}
-    </Modal>
+    </GuardedModal>
   );
 }

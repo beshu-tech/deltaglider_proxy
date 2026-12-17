@@ -24,7 +24,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { LinkifiedText } from './LinkifiedText';
-import { Alert, Button, Modal, Space, Typography, Tag, Input } from 'antd';
+import { Alert, Button, Space, Typography, Tag, Input } from 'antd';
+import { GuardedModal } from './GuardedModal';
 import { CopyOutlined, CheckOutlined, UploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import {
   exportConfigYaml,
@@ -162,7 +163,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     );
 
   return (
-    <Modal
+    <GuardedModal
       title={title}
       open={open}
       onCancel={onClose}
@@ -338,6 +339,6 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
           </Space>
         </Space>
       )}
-    </Modal>
+    </GuardedModal>
   );
 }

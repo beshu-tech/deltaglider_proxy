@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
 import { Dialog, type DialogTarget } from './Dialog';
 import { ReturnFocus } from './focus';
+import { useLeaveGuard } from '../leaveGuard';
+import { useFormChanged } from '../formChanged';
 
 interface HeaderButton {
   label: string;
@@ -60,9 +62,13 @@ const joinWords = (list: string[]) => (list.length < 2 ? list.join('') : `${list
 
 export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action, target, describedBy, isBusy, status, children }: ActionDialogProps) {
   const variant = action?.variant ?? 'suggested';
-  // Any edit of a field inside the form counts; Esc then asks before it throws the input away.
-  const [typed, setTyped] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  // A changed field makes Esc, Back and a reload ask before they throw the input away.
+  const { changed, reset, handlers } = useFormChanged(form);
+  // Another title is another dialog in the same place (a step): it starts clean.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the title changes
+  useLayoutEffect(() => reset(true), [title]);
+  const typed = changed && !escapeKeepsInput && !isBusy;
   const [missing, setMissing] = useState<string[]>([]);
   const off = Boolean(action?.isDisabled);
   // A disabled action says why: the empty required fields (a field with a wrong value shows its own reason).
@@ -73,16 +79,30 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
   });
   const [asking, setAsking] = useState(false);
   const discarding = useRef(false);
-  const noteEdit = (e: FormEvent) => {
-    if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select')) setTyped(true);
+  // A Back press or a link waits for the answer of the discard question.
+  const leaving = useRef<((go: boolean) => void) | null>(null);
+  const answerLeave = (go: boolean) => {
+    leaving.current?.(go);
+    leaving.current = null;
   };
+  useLayoutEffect(() => () => answerLeave(false), []);
+  useLeaveGuard(
+    typed
+      ? () =>
+          new Promise<boolean>((resolve) => {
+            answerLeave(false);
+            leaving.current = resolve;
+            setAsking(true);
+          })
+      : null,
+  );
   return (
     <>
     <ModalOverlay
       isOpen
       onOpenChange={(open) => {
         if (open) return;
-        if (typed && !escapeKeepsInput && !isBusy) setAsking(true);
+        if (typed) setAsking(true);
         else onEscape();
       }}
       isDismissable={false}
@@ -94,8 +114,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
           <form
             ref={form}
             className="kit-adialog__form"
-            onInput={noteEdit}
-            onChange={noteEdit}
+            {...handlers}
             onSubmit={(e) => {
               e.preventDefault();
               if (action && variant !== 'destructive' && !action.isDisabled && !action.isPending) action.onPress();
@@ -150,17 +169,19 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
       isOpen={asking}
       title="Discard Your Input?"
       destructive
-      target={{ kind: 'Dialog', name: title }}
+      target={{ kind: 'Unsaved input of', name: title }}
       cancelLabel="Keep Editing"
       actionLabel="Discard"
       onCancel={() => {
         discarding.current = false;
+        answerLeave(false);
         setAsking(false);
       }}
       returnsFocus={() => !discarding.current}
       onAction={() => {
         discarding.current = true;
         setAsking(false);
+        answerLeave(true);
         onEscape();
       }}
     >

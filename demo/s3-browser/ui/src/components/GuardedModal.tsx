@@ -1,0 +1,67 @@
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
+import { Button, Modal, type ModalProps } from 'antd';
+import { confirmDialog } from '../confirmDialog';
+import { useFormChanged } from '../formChanged';
+import { useLeaveGuard } from '../leaveGuard';
+
+const GuardedCancelContext = createContext<(() => void) | null>(null);
+
+/**
+ * THE classic dialog with typed input: Esc, the close icon, a press outside, Cancel, the browser Back
+ * button and a reload all ask before they throw a changed field away. A dialog that is not changed
+ * closes at once. Use it for every AntD Modal that holds fields; footers use `GuardedCancel`.
+ */
+export function GuardedModal({ onCancel, busy, modalRender, ...rest }: ModalProps & { onCancel: () => void; busy?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const { changed, reset, handlers } = useFormChanged(box);
+  const open = Boolean(rest.open);
+  useEffect(() => {
+    if (!open) reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the dialog closes
+  }, [open]);
+  const dirty = open && changed && !busy;
+  const ask = () =>
+    confirmDialog({
+      title: 'Discard your input?',
+      content: 'What you typed in this dialog is lost.',
+      okText: 'Discard',
+      cancelText: 'Keep editing',
+      danger: true,
+    });
+  const cancel = () => {
+    if (!dirty) onCancel();
+    else void ask().then((yes) => yes && onCancel());
+  };
+  useLeaveGuard(
+    dirty
+      ? async () => {
+          const yes = await ask();
+          if (yes) onCancel();
+          return yes;
+        }
+      : null,
+  );
+  return (
+    <GuardedCancelContext.Provider value={cancel}>
+      <Modal
+        {...rest}
+        onCancel={cancel}
+        modalRender={(node) => (
+          <div ref={box} {...handlers}>
+            {modalRender ? modalRender(node) : node}
+          </div>
+        )}
+      />
+    </GuardedCancelContext.Provider>
+  );
+}
+
+/** The Cancel (or Close) button of a `GuardedModal` footer: it asks as Esc does. */
+export function GuardedCancel({ children = 'Cancel', disabled }: { children?: ReactNode; disabled?: boolean }) {
+  const cancel = useContext(GuardedCancelContext);
+  return (
+    <Button onClick={() => cancel?.()} disabled={disabled}>
+      {children}
+    </Button>
+  );
+}

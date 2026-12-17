@@ -27,7 +27,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Modal, Space, Typography, Tag, Input } from 'antd';
+import { Alert, Button, Space, Typography, Tag, Input } from 'antd';
+import { GuardedModal } from './GuardedModal';
 import {
   CopyOutlined,
   CheckOutlined,
@@ -199,7 +200,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
     );
 
   return (
-    <Modal title={title} open={open} onCancel={onClose} width={820} mask={{ closable: false }} footer={null} destroyOnHidden>
+    <GuardedModal title={title} open={open} onCancel={onClose} width={820} mask={{ closable: false }} footer={null} destroyOnHidden>
       {mode === 'export' && (
         <Space orientation="vertical" size="small" style={{ width: '100%' }}>
           <Alert
@@ -316,6 +317,6 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
           </Space>
         </Space>
       )}
-    </Modal>
+    </GuardedModal>
   );
 }

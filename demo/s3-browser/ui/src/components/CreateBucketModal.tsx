@@ -33,7 +33,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Modal, Input, Radio, Select, Typography, message } from 'antd';
+import { Button, Input, Radio, Select, Typography, message } from 'antd';
+import { GuardedModal } from './GuardedModal';
 import type { InputRef } from 'antd';
 import { createBucket } from '../s3client';
 import { getBucketEncryptionPreview } from '../adminApi';
@@ -242,12 +243,13 @@ export default function CreateBucketModal({
   return (
     <>
       {contextHolder}
-      <Modal
+      <GuardedModal
         title="Create bucket"
         open={open}
         okText="Create"
         onOk={() => void handleCreate()}
         confirmLoading={creating}
+        busy={creating}
         footer={(_, { OkBtn, CancelBtn }) => (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {canAdmin && (
@@ -389,7 +391,7 @@ export default function CreateBucketModal({
           </div>
         )}
         {createError && <PlainErrorAlert error={createError} style={{ marginTop: 12 }} />}
-      </Modal>
+      </GuardedModal>
     </>
   );
 }

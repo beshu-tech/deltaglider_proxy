@@ -27,15 +27,8 @@ import { ACTION_HELP, MESSAGE_HELP, SOURCE_IPS_HELP } from './admissionTexts';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm, useController, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import {
-  Modal,
-  Input,
-  Checkbox,
-  Radio,
-  Button,
-  Space,
-  Typography,
-} from 'antd';
+import { Input, Checkbox, Radio, Button, Space, Typography } from 'antd';
+import { GuardedModal, GuardedCancel } from './GuardedModal';
 import type { AdmissionBlock } from '../adminApi';
 import {
   actionKind,
@@ -209,7 +202,7 @@ export default function AdmissionBlockEditorModal({
   };
 
   return (
-    <Modal
+    <GuardedModal
       open={open}
       onCancel={onCancel}
       title={initial ? `Edit request rule: ${initial.name}` : 'Add request rule'}
@@ -217,7 +210,7 @@ export default function AdmissionBlockEditorModal({
       destroyOnHidden
       footer={
         <Space>
-          <Button onClick={onCancel}>Cancel</Button>
+          <GuardedCancel />
           <Button
             type="primary"
             onClick={handleSubmit(onSubmit)}
@@ -432,7 +425,7 @@ export default function AdmissionBlockEditorModal({
           </div>
         )}
       </div>
-    </Modal>
+    </GuardedModal>
   );
 }
 

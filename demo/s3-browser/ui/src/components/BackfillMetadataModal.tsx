@@ -12,7 +12,8 @@
  * buckets that failed stay selected.
  */
 import { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Modal, Typography, message } from 'antd';
+import { Alert, Button, Checkbox, Input, Typography, message } from 'antd';
+import { GuardedModal, GuardedCancel } from './GuardedModal';
 import { useQueryClient } from '@tanstack/react-query';
 import { TagsOutlined } from '@ant-design/icons';
 import { startBackfillMetadata } from '../adminApi';
@@ -72,7 +73,7 @@ export default function BackfillMetadataModal({ open, onClose }: Props) {
   };
 
   return (
-    <Modal
+    <GuardedModal
       open={open}
       onCancel={onClose}
       title={
@@ -82,9 +83,7 @@ export default function BackfillMetadataModal({ open, onClose }: Props) {
         </span>
       }
       footer={[
-        <Button key="cancel" onClick={onClose}>
-          Cancel
-        </Button>,
+        <GuardedCancel key="cancel" />,
         <Button key="start" type="primary" loading={starting} disabled={selected.length === 0} onClick={handleStart}>
           Start now ({selected.length} bucket{selected.length === 1 ? '' : 's'})
         </Button>,
@@ -160,6 +159,6 @@ export default function BackfillMetadataModal({ open, onClose }: Props) {
           )}
         </>
       )}
-    </Modal>
+    </GuardedModal>
   );
 }

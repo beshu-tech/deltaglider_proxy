@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Alert, Button, Modal, Radio, Space, Typography } from 'antd';
+import { Alert, Button, Radio, Space, Typography } from 'antd';
+import { GuardedModal, GuardedCancel } from '../GuardedModal';
 import type { ImportBackupMode, ImportIamMode } from '../../adminApi';
 import { useIamMode } from '../../queries/config';
 import { RESTORE_IAM_MODES, RESTORE_MODES } from './backupRestore';
@@ -37,14 +38,12 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
   const writesIam = RESTORE_MODES.find((m) => m.mode === mode)?.iam ?? false;
 
   return (
-    <Modal
+    <GuardedModal
       title="Restore backup"
       open={file !== null}
       onCancel={onCancel}
       footer={[
-        <Button key="cancel" onClick={onCancel}>
-          Cancel
-        </Button>,
+        <GuardedCancel key="cancel" />,
         <Button
           key="restore"
           type="primary"
@@ -114,6 +113,6 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
           </>
         )}
       </Space>
-    </Modal>
+    </GuardedModal>
   );
 }

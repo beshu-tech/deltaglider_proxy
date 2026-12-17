@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Modal, Input, Alert, Typography, Select } from 'antd';
+import { Input, Alert, Typography, Select } from 'antd';
+import { GuardedModal } from './GuardedModal';
 import { listBuckets, getBucket } from '../s3client';
 import { useColors } from '../ThemeContext';
 import { pluralize } from '../utils';
@@ -75,7 +76,7 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
   const insideFolder = destinationInsideSelectedFolder(sourceBucket, selectionKeys, destBucket, destPrefix);
 
   return (
-    <Modal
+    <GuardedModal
       open={open}
       title={getModalTitle(mode, itemCount, [...selectionKeys])}
       onCancel={onCancel}
@@ -83,6 +84,7 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
       okText={getModalTitle(mode, itemCount, [...selectionKeys])}
       okButtonProps={{ loading, disabled: !destBucket || sameLocation || insideFolder !== null || pathError !== null }}
       cancelButtonProps={{ disabled: loading }}
+      busy={loading}
       destroyOnHidden
       mask={{ closable: !loading }}
     >
@@ -150,6 +152,6 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
           A move copies each object, then deletes the source object once its copy succeeded.
         </Text>
       )}
-    </Modal>
+    </GuardedModal>
   );
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Checkbox, Input, Modal, Typography } from 'antd';
+import { Checkbox, Input, Typography } from 'antd';
+import { GuardedModal } from './GuardedModal';
 import { IAM_NAME_HELP, iamNameError } from '../userName';
 import FormLabel from './FormLabel';
 
@@ -35,7 +36,7 @@ export default function CloneNameModal({ noun, source, existing, members = 0, bu
     if (!problem && !busy) onConfirm(name, copyMembers);
   };
   return (
-    <Modal
+    <GuardedModal
       open
       title={`Duplicate ${noun} ${source}`}
       okText={`Duplicate ${noun}`}
@@ -43,6 +44,7 @@ export default function CloneNameModal({ noun, source, existing, members = 0, bu
       cancelButtonProps={{ disabled: busy }}
       onOk={submit}
       onCancel={onCancel}
+      busy={busy}
       destroyOnHidden
     >
       <FormLabel text="Name of the copy" htmlFor="clone-name" />
@@ -70,6 +72,6 @@ export default function CloneNameModal({ noun, source, existing, members = 0, bu
           {`Copy the ${members} member${members === 1 ? '' : 's'} into the new group`}
         </Checkbox>
       )}
-    </Modal>
+    </GuardedModal>
   );
 }

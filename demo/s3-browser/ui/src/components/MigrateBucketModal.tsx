@@ -18,7 +18,8 @@
  * bucket picker).
  */
 import { useState } from 'react';
-import { Modal, Select, Checkbox, Typography, Alert, message } from 'antd';
+import { Select, Checkbox, Typography, Alert, message } from 'antd';
+import { GuardedModal } from './GuardedModal';
 import { useQueryClient } from '@tanstack/react-query';
 import { createMigrateJob } from '../adminApi';
 import { qk } from '../queries/keys';
@@ -113,7 +114,7 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
   };
 
   return (
-    <Modal
+    <GuardedModal
       open={open}
       onCancel={() => {
         reset();
@@ -285,6 +286,6 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
           description={<span style={{ fontSize: 12 }}>{startError}</span>}
         />
       )}
-    </Modal>
+    </GuardedModal>
   );
 }
