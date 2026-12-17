@@ -117,6 +117,12 @@
   flex-direction: column;
   min-width: 0;
 }
+/* On touch the name link of a stacked cell is a full target: the lines under it would leave it 18 px high. */
+@media (pointer: coarse) {
+  .next-lines > .next-name {
+    min-height: 44px;
+  }
+}
 /* The marks of a row (Public, Encrypted, Quota): side by side, wrapped in a narrow cell. */
 .next-marks {
   display: flex;
