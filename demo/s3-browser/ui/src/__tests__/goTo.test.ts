@@ -67,7 +67,7 @@ describe('Go To sections', () => {
     const s = goToSections('log', items, ['bucket:logs-1']);
     expect(titles(s)).toEqual(['Buckets', 'Settings']);
     expect(s[0].items).toHaveLength(8);
-    expect(labels(s, 'Settings')).toEqual(['Audit log', 'Event log', 'System logs']);
+    expect(labels(s, 'Settings')).toEqual(['Audit Log', 'Event Log', 'System Logs']);
     expect(titles(goToSections('ann', items, []))[0]).toBe('Users');
     const withGroups = goToItems(src({ groups: [{ name: 'release-team' }] }));
     expect(labels(goToSections('release-t', withGroups, []), 'Groups')).toEqual(['release-team']);

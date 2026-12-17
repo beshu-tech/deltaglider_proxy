@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { ADMIN_IA } from '../components/adminNavigation';
-import { classicAdminHref, leafCaption, settingsGroups, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
+import { classicAdminHref, leafCaption, settingsGroups, titleCase, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
 
 describe('settingsNav', () => {
   test('the sidebar is the admin IA: every group as a category, every leaf in order, but a view of the switcher', () => {
     const groups = settingsGroups();
     expect(groups.map((g) => g.category)).toEqual(ADMIN_IA.map((g) => g.group));
-    expect(groups.map((g) => g.rows.map((r) => r.label))).toEqual(ADMIN_IA.map((g) => g.entries.filter((e) => e.path !== 'dashboard').map((e) => e.label)));
+    expect(groups.map((g) => g.rows.map((r) => r.label))).toEqual(ADMIN_IA.map((g) => g.entries.filter((e) => e.path !== 'dashboard').map((e) => titleCase(e.label))));
     for (const g of groups) expect(g.parent).toBeNull();
   });
 
