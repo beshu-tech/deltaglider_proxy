@@ -10,12 +10,12 @@ export interface ShortcutGroup {
 /** The screens of the new interface that have shortcuts. */
 export type NextScreenName = 'objects' | 'settings' | 'docs';
 
-export function shortcutGroups(screen: NextScreenName, mod: string): ShortcutGroup[] {
+export function shortcutGroups(screen: NextScreenName, mod: string, canAdmin: boolean): ShortcutGroup[] {
   const general: ShortcutGroup = {
     title: 'General',
     rows: [
       { keys: [mod, 'K'], what: 'Go To…' },
-      { keys: [mod, ','], what: 'Open Settings' },
+      ...(canAdmin ? [{ keys: [mod, ','], what: 'Open Settings' }] : []),
       { keys: [mod, '/'], what: 'Open Help' },
       { keys: ['?'], what: 'Show Keyboard Shortcuts' },
     ],

@@ -185,10 +185,12 @@ export default function App() {
 
   const { previewObject, openPreview, closePreview, clearPreview } = useFilePreview(browser, navigate, s3.objects);
 
+  // Set once `caps` is known: a non-admin's ⌘/Ctrl+, goes nowhere.
+  const canAdminRef = useRef(false);
   // App-wide shortcuts: ⌘/Ctrl+, → Settings, ⌘/Ctrl+/ → Docs, ? → help.
   // Disabled on the connect/login screen so we don't hijack keys there.
   useGlobalShortcuts({
-    onSettings: () => navigate(nextFlag ? SETTINGS_HOME : buildViewUrl('admin')),
+    onSettings: () => canAdminRef.current && navigate(nextFlag ? SETTINGS_HOME : buildViewUrl('admin')),
     onDocs: () => navigate(nextFlag ? docHref() : buildViewUrl('docs')),
     onHelp: showShortcuts,
     // The browser of the classic interface; Settings and the docs bind Ctrl+K themselves.
@@ -449,6 +451,7 @@ export default function App() {
   // A session can also belong to a non-admin external SSO user. Only
   // show Settings after whoami resolves admin/open/bootstrap authority.
   const { canAdmin, canCreateBucket, canUpload } = caps;
+  canAdminRef.current = canAdmin;
   // A folder without write access offers no Upload entry (R1-13); the upload page still opens by its address.
   const uploadOffered = uploadEntryOffered(view, caps);
   // The upload page opens at the folder the user is in, even a read-only one:
@@ -588,7 +591,7 @@ export default function App() {
           )}
         </NextFrameScreen>
         {hasAdminSession && <NextRelogin />}
-        {shortcutsOpen && <ShortcutsDialog screen={nextScreen} onClose={() => setShortcutsOpen(false)} />}
+        {shortcutsOpen && <ShortcutsDialog screen={nextScreen} canAdmin={canAdmin} onClose={() => setShortcutsOpen(false)} />}
       </NavigationContext.Provider>
     );
   }
@@ -764,7 +767,7 @@ export default function App() {
         onClose={closePreview}
       />
       {shortcutsOpen && (
-        <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <ShortcutsHelp open={shortcutsOpen} canAdmin={canAdmin} onClose={() => setShortcutsOpen(false)} />
       )}
       {paletteOpen && (
         <PaletteScreen

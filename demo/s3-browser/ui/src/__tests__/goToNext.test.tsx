@@ -96,7 +96,7 @@ test('an admin goes to settings pages, and none of them opens the classic interf
 test('another dialog keeps Ctrl+K: Go To does not open over it', async () => {
   renderWithQuery(
     <NextFrame navigate={vi.fn()}>
-      <ShortcutsDialog screen="objects" onClose={vi.fn()} />
+      <ShortcutsDialog screen="objects" canAdmin onClose={vi.fn()} />
     </NextFrame>,
   );
   const user = userEvent.setup();
@@ -105,7 +105,7 @@ test('another dialog keeps Ctrl+K: Go To does not open over it', async () => {
 });
 
 test('the shortcuts dialog lists Go To first', () => {
-  renderWithQuery(<ShortcutsDialog screen="settings" onClose={vi.fn()} />);
+  renderWithQuery(<ShortcutsDialog screen="settings" canAdmin onClose={vi.fn()} />);
   expect(document.querySelector('.kit-row__label')).toHaveTextContent('Go To…');
 });
 

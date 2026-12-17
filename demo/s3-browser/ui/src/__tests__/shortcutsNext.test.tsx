@@ -6,17 +6,17 @@ import ShortcutsDialog from '../next/ShortcutsDialog';
 import { shortcutGroups } from '../next/shortcuts';
 
 test('each screen lists the general keys and its own', () => {
-  expect(shortcutGroups('settings', 'Ctrl').map((g) => g.title)).toEqual(['General', 'Settings']);
-  expect(shortcutGroups('objects', 'Ctrl').map((g) => g.title)).toEqual(['General', 'Objects']);
+  expect(shortcutGroups('settings', 'Ctrl', true).map((g) => g.title)).toEqual(['General', 'Settings']);
+  expect(shortcutGroups('objects', 'Ctrl', true).map((g) => g.title)).toEqual(['General', 'Objects']);
 });
 
 test('the list uses the words of the new interface, never the classic terms', () => {
-  const words = JSON.stringify(shortcutGroups('objects', 'Ctrl'));
+  const words = JSON.stringify(shortcutGroups('objects', 'Ctrl', true));
   for (const classic of ['inspector', 'palette', 'dirty', 'Docs', '"S"']) expect(words).not.toContain(classic);
 });
 
 test('the dialog is a kit dialog titled Keyboard Shortcuts, with each key in a kbd', () => {
-  render(<ShortcutsDialog screen="objects" onClose={vi.fn()} />);
+  render(<ShortcutsDialog screen="objects" canAdmin onClose={vi.fn()} />);
   const dialog = screen.getByRole('dialog', { name: 'Keyboard Shortcuts' });
   expect(within(dialog).getByText('Filter This Folder')).toBeInTheDocument();
   expect(dialog.querySelectorAll('kbd').length).toBeGreaterThan(10);
@@ -28,4 +28,15 @@ test('the new screens open the kit shortcuts dialog, not the classic one', () =>
   expect(next).toContain('<NextFrameScreen');
   expect(next).not.toContain('<ShortcutsHelp');
   expect(next.match(/<ShortcutsDialog screen=\{nextScreen\}/g)).toHaveLength(1);
+});
+
+test('a non-admin sees no Settings entry in either shortcut list (R3-20)', async () => {
+  expect(JSON.stringify(shortcutGroups('objects', 'Ctrl', false))).not.toContain('Settings');
+  expect(JSON.stringify(shortcutGroups('objects', 'Ctrl', true))).toContain('Open Settings');
+  const { default: ShortcutsHelp } = await import('../components/ShortcutsHelp');
+  const { unmount } = render(<ShortcutsHelp open canAdmin={false} onClose={vi.fn()} />);
+  expect(document.body.textContent).not.toMatch(/Settings|palette/);
+  unmount();
+  render(<ShortcutsHelp open canAdmin onClose={vi.fn()} />);
+  expect(document.body.textContent).toMatch(/Open Settings/);
 });

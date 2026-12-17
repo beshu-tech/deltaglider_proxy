@@ -34,13 +34,13 @@ interface ShortcutGroup {
  * through `metaKeyLabel()` at render time means it's trivially correct on both
  * Mac and Windows/Linux — no duplicate "same as X on non-Apple" noise rows.
  */
-function buildGroups(): ShortcutGroup[] {
+function buildGroups(canAdmin: boolean): ShortcutGroup[] {
   const mod = metaKeyLabel(); // "⌘" on Apple, "Ctrl" elsewhere
-  return [
+  const groups: ShortcutGroup[] = [
     {
       title: 'Global',
       shortcuts: [
-        { keys: [mod, ','], description: 'Open Settings' },
+        ...(canAdmin ? [{ keys: [mod, ','], description: 'Open Settings' }] : []),
         { keys: [mod, '/'], description: 'Open Docs' },
         { keys: ['?'], description: 'Open this shortcuts reference' },
       ],
@@ -69,18 +69,21 @@ function buildGroups(): ShortcutGroup[] {
       ],
     },
   ];
+  // The palette and the apply key exist in Settings only, which a non-admin cannot open.
+  return canAdmin ? groups : groups.filter((g) => !g.title.startsWith('Settings'));
 }
 
 interface Props {
   open: boolean;
+  canAdmin: boolean;
   onClose: () => void;
 }
 
-export default function ShortcutsHelp({ open, onClose }: Props) {
+export default function ShortcutsHelp({ open, canAdmin, onClose }: Props) {
   const colors = useColors();
   // Computed at render time so we don't freeze the list at module
   // load — cheap, and keeps the detection logic owned by platform.ts.
-  const groups = buildGroups();
+  const groups = buildGroups(canAdmin);
   // The list scrolls inside the modal (it is taller than a laptop or phone
   // screen). A fade at the bottom shows that there is more below.
   const listRef = useRef<HTMLDivElement>(null);
@@ -153,11 +156,13 @@ export default function ShortcutsHelp({ open, onClose }: Props) {
               </table>
             </div>
           ))}
-          <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 4, lineHeight: 1.6 }}>
-            Tip: the palette accepts fuzzy input, e.g.{' '}
-            <code style={{ fontFamily: 'var(--font-mono)' }}>adm cred</code>{' '}
-            matches "Credentials &amp; mode" under Access.
-          </Text>
+          {canAdmin && (
+            <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 4, lineHeight: 1.6 }}>
+              Tip: the palette accepts fuzzy input, e.g.{' '}
+              <code style={{ fontFamily: 'var(--font-mono)' }}>adm cred</code>{' '}
+              matches "Credentials &amp; mode" under Access.
+            </Text>
+          )}
         </div>
         {moreBelow && (
           <div

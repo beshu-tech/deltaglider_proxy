@@ -5,10 +5,10 @@ import { metaKeyLabel } from '../platform';
 import { shortcutGroups, type NextScreenName } from './shortcuts';
 
 /** The keys that work on this screen of the new interface, one group per scope. */
-export default function ShortcutsDialog({ screen, onClose }: { screen: NextScreenName; onClose: () => void }) {
+export default function ShortcutsDialog({ screen, canAdmin, onClose }: { screen: NextScreenName; canAdmin: boolean; onClose: () => void }) {
   return (
     <Dialog isOpen onCancel={onClose} title="Keyboard Shortcuts">
-      {shortcutGroups(screen, metaKeyLabel()).map((g) => (
+      {shortcutGroups(screen, metaKeyLabel(), canAdmin).map((g) => (
         <BoxedGroup key={g.title} title={g.title}>
           {g.rows.map((r) => (
             <PropertyRow
