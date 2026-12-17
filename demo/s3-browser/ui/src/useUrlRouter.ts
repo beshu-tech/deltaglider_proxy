@@ -136,6 +136,8 @@ export function useUrlRouter(): UrlRouter {
   useEffect(() => {
     const onPopState = () => {
       const target = currentUrl();
+      // The same URL is a modal's own history entry (useBackClosesModal): the page is not left.
+      if (target === committedUrl.current) return;
       const ok = confirmLeave(committedUrl.current, target);
       if (ok === true) {
         committedUrl.current = target;

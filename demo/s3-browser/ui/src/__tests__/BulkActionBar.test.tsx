@@ -246,6 +246,31 @@ describe('copy / move destination', () => {
     ).toBeInTheDocument();
   });
 
+  // R2-02: browser Back pops the picker's history entry; a typed path asks before it is lost.
+  const discardQuestion = () => screen.findAllByText('Discard your input?');
+  test('Back with a typed path asks first, and Keep editing keeps the picker and the path', async () => {
+    const { user, dialog, path } = await openPicker('Copy', vi.fn());
+    await user.clear(path);
+    await user.type(path, 'elsewhere');
+    window.history.back();
+    expect((await discardQuestion()).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }));
+    await waitFor(() => expect(screen.queryByText('Discard your input?')).toBeNull());
+    expect(within(dialog).getByPlaceholderText('/ (bucket root)')).toHaveValue('elsewhere');
+    // The entry is back: a second Back asks again instead of leaving the page.
+    window.history.back();
+    expect((await discardQuestion()).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByPlaceholderText('/ (bucket root)')).toBeNull());
+  });
+
+  test('Back with an untouched picker closes it without a question', async () => {
+    await openPicker('Copy', vi.fn());
+    window.history.back();
+    await waitFor(() => expect(screen.queryByPlaceholderText('/ (bucket root)')).toBeNull());
+    expect(screen.queryByText('Discard your input?')).toBeNull();
+  });
+
   test('an expired admin session hands off instead of showing an error', async () => {
     const onSessionExpired = vi.fn();
     const user = userEvent.setup();

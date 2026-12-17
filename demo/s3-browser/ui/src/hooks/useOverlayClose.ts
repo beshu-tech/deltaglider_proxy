@@ -1,5 +1,6 @@
 import { useRef, useCallback, useEffect } from 'react';
 import { pushModalEntry, popModalEntryIfTop } from './modalHistory';
+import { pendingLeaveQuestion } from '../leaveGuard';
 
 /**
  * Direct-load-safe close for overlays (drawers, modals, inspector).
@@ -75,7 +76,20 @@ export function useBackClosesModal(open: boolean, onClose: () => void) {
     let ours = true; // false once Back already popped the entry
     const onPopState = () => {
       ours = false;
-      onCloseRef.current();
+      // A modal that holds typed input asks first; "Keep" puts its entry back.
+      const question = pendingLeaveQuestion();
+      if (!question) {
+        onCloseRef.current();
+        return;
+      }
+      void question.then((yes) => {
+        if (yes) {
+          onCloseRef.current();
+          return;
+        }
+        pushModalEntry(window.history, id, window.location.href);
+        ours = true;
+      });
     };
     window.addEventListener('popstate', onPopState);
     return () => {
