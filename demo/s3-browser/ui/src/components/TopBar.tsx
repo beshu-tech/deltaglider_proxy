@@ -15,6 +15,7 @@ import { isTypingTarget, anyOverlayOpen } from '../keyboard';
 import { useIsNarrow } from '../useIsNarrow';
 import { HEADER_STATS_MIN_VIEWPORT } from '../browser/layout';
 import { SPACE } from './shared-styles';
+import { focusWhenPresent } from '../kit/focus';
 
 const { Header } = Layout;
 
@@ -61,7 +62,8 @@ function SearchInput({
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  onClose: () => void;
+  /** `fromKey`: closed with Esc, so focus goes back to the Search button. */
+  onClose: (fromKey?: boolean) => void;
   size?: 'small' | 'middle' | 'large';
   style?: React.CSSProperties;
 }) {
@@ -73,6 +75,14 @@ function SearchInput({
       aria-label="Filter objects and folders"
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        // Esc clears the filter and leaves the box, as in the new interface.
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose(true);
+        }
+      }}
       prefix={<SearchOutlined aria-hidden="true" style={{ color: TEXT_MUTED }} />}
       suffix={
         <Button
@@ -81,7 +91,7 @@ function SearchInput({
           icon={<CloseOutlined />}
           aria-label="Close search"
           style={{ color: TEXT_MUTED, fontSize: 12 }}
-          onClick={onClose}
+          onClick={() => onClose()}
         />
       }
       allowClear={false}
@@ -132,9 +142,11 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
     }
   }, [searchOpen]);
 
-  const handleCloseSearch = () => {
+  const searchButton = useRef<HTMLAnchorElement | HTMLButtonElement>(null);
+  const handleCloseSearch = (fromKey = false) => {
     setSearchOpen(false);
     onSearchChange('');
+    if (fromKey) focusWhenPresent(() => searchButton.current);
   };
 
   return (
@@ -209,6 +221,7 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
           />
         ) : (
           <Button
+              ref={searchButton}
               type="text"
               icon={<SearchOutlined />}
               size="small"
