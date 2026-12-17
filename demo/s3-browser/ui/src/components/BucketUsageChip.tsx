@@ -1,3 +1,4 @@
+import { healthCauseSentence } from '../plainError';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ReloadOutlined } from '@ant-design/icons';
 import { getUsage, startBucketScan } from '../adminApi';
@@ -65,7 +66,7 @@ export default function BucketUsageChip({
   if (unavailable) {
     return (
       <span
-        title={`Backend unreachable — the stored size/count can't be verified. ${unavailable}`}
+        title={`Backend unreachable — the stored size/count can't be verified. ${healthCauseSentence(unavailable)}`}
         style={{
           display: 'inline-flex',
           alignItems: 'center',

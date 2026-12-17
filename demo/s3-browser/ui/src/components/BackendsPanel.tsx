@@ -647,7 +647,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                   {envOverrideHelp(defaultEnv).replace('this value', 'this backend')}
                 </div>
               )}
-              {testResult?.name === b.name && (
+              {testResult?.name === b.name && !(b.health && b.health.status !== 'healthy' && testResult.message === healthLabel(b.health)) && (
                 <Alert type={testResult.ok ? 'success' : 'error'} title={testResult.message} showIcon style={{ marginTop: 8 }} />
               )}
               {/* Loud connection-health fault. Only DEFINITIVE faults
@@ -661,8 +661,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                   title={b.health.status === 'erroring' ? 'Backend degraded' : 'Backend unavailable'}
                   description={
                     b.health.status === 'erroring'
-                      ? `${healthLabel(b.health)}. Requests are NOT blocked — the backend is reachable but fails some requests. Re-probed every 30s.`
-                      : `${healthLabel(b.health)}. Buckets routed to this backend answer 503 until it recovers — re-probed every 30s, or use 'Test connection' after fixing it.`
+                      ? `${healthLabel(b.health)} Requests are NOT blocked — the backend is reachable but fails some requests. Re-probed every 30s.`
+                      : `${healthLabel(b.health)} Buckets routed to this backend answer 503 until it recovers — re-probed every 30s, or use 'Test connection' after fixing it.`
                   }
                   style={{ marginTop: 8 }}
                 />

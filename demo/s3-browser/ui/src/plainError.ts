@@ -61,6 +61,12 @@ export function backendHealthSentence(status: 'auth-rejected' | 'unreachable' | 
   return probeCauseSentence(kind, detail);
 }
 
+/** Pure: the plain sentence for a server health cause ("<kind> (<detail>) — <advice>", `HealthVerdict::cause`), or the text as a sentence when it has another shape. */
+export function healthCauseSentence(cause: string): string {
+  const m = /^(credentials rejected|endpoint unreachable|backend erroring) \(([\s\S]*)\) — /.exec(cause);
+  return m ? probeCauseSentence(m[1], m[2]) : asSentence(cause);
+}
+
 /** Pure: one plain sentence for a server error text, or null when the
  *  text has no known shape (the caller then shows it as it is). */
 function knownErrorSentence(text: string): string | null {

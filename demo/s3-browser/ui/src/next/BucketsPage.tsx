@@ -67,6 +67,7 @@ import type { ListTarget, WriteAnswer } from './settingWrite';
 import { leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites, type PageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
+import { healthCauseSentence } from '../plainError';
 import { WriteBanner } from './WriteBanner';
 import TruncatedName from '../components/TruncatedName';
 
@@ -560,7 +561,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
           {fieldSentence(row.readOnly)}
         </Banner>
       )}
-      {row.unavailable && <Banner>{`The backend of this bucket does not answer: ${fieldSentence(row.unavailable)}`}</Banner>}
+      {row.unavailable && <Banner>{`The backend of this bucket does not answer. ${healthCauseSentence(row.unavailable)}`}</Banner>}
       {witnessMismatch && <Banner>{`Writes are refused on this instance. ${reasonText(mismatchReason(witnessMismatch))}`}</Banner>}
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Buckets', href: LIST_HREF }, { label: name, href: bucketHref(name) }]} />
