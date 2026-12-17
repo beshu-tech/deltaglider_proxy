@@ -1,0 +1,33 @@
+// A submit moves focus to the first invalid field one frame later, unless the user already took over.
+import { render, screen } from '@testing-library/react';
+import { expect, test } from 'vitest';
+import { focusFirstInvalid } from '../kit/focus';
+
+const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+function Form() {
+  return (
+    <>
+      <input aria-label="Current" aria-invalid="true" />
+      <input aria-label="New" aria-invalid="true" />
+    </>
+  );
+}
+
+test('focus goes to the first invalid field', async () => {
+  render(<Form />);
+  focusFirstInvalid();
+  await frame();
+  await frame();
+  expect(screen.getByLabelText('Current')).toHaveFocus();
+});
+
+test('a key or a press before the frame means the user took over: focus stays where they put it', async () => {
+  render(<Form />);
+  focusFirstInvalid();
+  screen.getByLabelText('New').focus();
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+  await frame();
+  await frame();
+  expect(screen.getByLabelText('New')).toHaveFocus();
+});

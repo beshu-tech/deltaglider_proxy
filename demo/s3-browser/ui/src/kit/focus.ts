@@ -206,7 +206,18 @@ function firstInvalid(): HTMLElement | null {
 
 /** A submit that found errors: once they show, focus goes to the first invalid field, so the reader hears what to fix. */
 export function focusFirstInvalid(): void {
-  requestAnimationFrame(() => firstInvalid()?.focus());
+  // A press or a key before the frame means the user went to a field of their own: never pull them back.
+  let tookOver = false;
+  const stop = () => {
+    tookOver = true;
+  };
+  window.addEventListener('pointerdown', stop, { once: true, capture: true });
+  window.addEventListener('keydown', stop, { once: true, capture: true });
+  requestAnimationFrame(() => {
+    window.removeEventListener('pointerdown', stop, true);
+    window.removeEventListener('keydown', stop, true);
+    if (!tookOver) firstInvalid()?.focus();
+  });
 }
 
 /** The focused control is about to leave the page (a dismissed tip): once it left, focus goes to the opener or the stable target. */
