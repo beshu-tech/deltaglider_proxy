@@ -28,6 +28,7 @@ interface LoginGateProps {
   externalProviders: ExternalProviderInfo[];
   /** A file-browser-only session is active (explains why Settings still asks). */
   s3BrowserSessionOnly: boolean;
+  openAccess: boolean;
   /** An error from the automatic sign-in attempt, shown until the next try. */
   initialError?: string;
   onAuthed: () => void;
@@ -35,7 +36,7 @@ interface LoginGateProps {
 }
 
 /** Admin password sign-in, plus OAuth buttons when providers exist. */
-export function AdminLoginGate({ externalProviders, s3BrowserSessionOnly, initialError = '', onAuthed, onBack }: LoginGateProps) {
+export function AdminLoginGate({ externalProviders, s3BrowserSessionOnly, openAccess, initialError = '', onAuthed, onBack }: LoginGateProps) {
   const colors = useColors();
   const { password, setPassword, loading: loginLoading, error: loginError, submit: handleLogin } = useAdminLogin({ initialError, onAuthed });
 
@@ -53,8 +54,8 @@ export function AdminLoginGate({ externalProviders, s3BrowserSessionOnly, initia
           <Alert
             type="info"
             showIcon
-            title="File browser session active"
-            description={ADMIN_GATE_TEXT.browserSession}
+            title={openAccess ? 'Open access' : 'File browser session active'}
+            description={ADMIN_GATE_TEXT.browserSession(openAccess)}
             style={{ marginBottom: 16 }}
           />
         )}

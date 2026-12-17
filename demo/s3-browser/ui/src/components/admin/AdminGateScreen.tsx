@@ -20,6 +20,7 @@ export function AdminGateScreen({ gate, onBack }: { gate: AdminGate; onBack: () 
     <AdminLoginGate
       externalProviders={gate.externalProviders}
       s3BrowserSessionOnly={gate.s3BrowserSessionOnly}
+      openAccess={gate.openAccess}
       initialError={gate.loginError}
       onAuthed={() => gate.setAuthed(true)}
       onBack={onBack}

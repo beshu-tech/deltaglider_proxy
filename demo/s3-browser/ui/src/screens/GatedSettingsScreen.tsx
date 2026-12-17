@@ -16,6 +16,7 @@ export default function GatedSettingsScreen({ target, onBack, ...props }: Props)
       <AdminLogin
         externalProviders={gate.externalProviders}
         s3BrowserSessionOnly={gate.s3BrowserSessionOnly}
+        openAccess={gate.openAccess}
         initialError={gate.loginError}
         onAuthed={() => gate.setAuthed(true)}
         onBack={onBack}

@@ -28,7 +28,7 @@ test('the admin password form says the sign-in is locked, and for how long', asy
   http.on('POST', '/_/api/admin/login', lockedOut);
   const user = userEvent.setup();
   renderWithQuery(
-    <AdminLoginGate externalProviders={[]} s3BrowserSessionOnly={false} onAuthed={() => {}} onBack={() => {}} />,
+    <AdminLoginGate externalProviders={[]} s3BrowserSessionOnly={false} openAccess={false} onAuthed={() => {}} onBack={() => {}} />,
   );
   await user.type(screen.getByPlaceholderText('Admin password'), 'right-password');
   await user.click(screen.getByRole('button', { name: /Sign in/i }));
@@ -48,4 +48,10 @@ test('the IAM re-login modal names the lockout too', async () => {
   await user.type(within(dialog).getByLabelText('Secret access key'), 'SK');
   await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
   expect(await within(dialog).findByText(/Too many sign-in attempts\. Try again in 9 min\./)).toBeInTheDocument();
+});
+
+test('with open access the gate never says that someone is signed in (R3-34)', () => {
+  renderWithQuery(<AdminLoginGate externalProviders={[]} s3BrowserSessionOnly openAccess onAuthed={() => {}} onBack={() => {}} />);
+  expect(document.body.textContent).toMatch(/open access mode/);
+  expect(document.body.textContent).not.toMatch(/signed in for S3 browsing/);
 });

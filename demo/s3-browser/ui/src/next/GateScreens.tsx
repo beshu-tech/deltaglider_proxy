@@ -43,10 +43,11 @@ export function AdminAccessDenied({ onBack }: { onBack: () => void }) {
 }
 
 /** The admin password sign-in of Settings, and the SSO links of the providers. */
-export function AdminLogin({ externalProviders, s3BrowserSessionOnly, initialError = '', onAuthed, onBack }: {
+export function AdminLogin({ externalProviders, s3BrowserSessionOnly, openAccess, initialError = '', onAuthed, onBack }: {
   externalProviders: ExternalProviderInfo[];
   /** A file-browser-only session is active (explains why Settings still asks). */
   s3BrowserSessionOnly: boolean;
+  openAccess: boolean;
   initialError?: string;
   onAuthed: () => void;
   onBack: () => void;
@@ -64,7 +65,7 @@ export function AdminLogin({ externalProviders, s3BrowserSessionOnly, initialErr
       >
         <h1 className="next-title" tabIndex={-1}>Admin Login</h1>
         <p className="next-caption">{ADMIN_GATE_TEXT.signInCaption(externalProviders.length > 0)}</p>
-        {s3BrowserSessionOnly && <Banner>{`File browser session active. ${ADMIN_GATE_TEXT.browserSession}`}</Banner>}
+        {s3BrowserSessionOnly && <Banner>{`${openAccess ? 'Open access.' : 'File browser session active.'} ${ADMIN_GATE_TEXT.browserSession(openAccess)}`}</Banner>}
         {login.error && <Banner urgent>{login.error}</Banner>}
         {externalProviders.length > 0 && (
           <BoxedGroup>

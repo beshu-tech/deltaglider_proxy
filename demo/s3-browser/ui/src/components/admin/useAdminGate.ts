@@ -9,6 +9,8 @@ export interface AdminGate {
   accessDenied: boolean;
   /** Valid session from access-key / open connect — file browser only, not Settings sign-in. */
   s3BrowserSessionOnly: boolean;
+  /** The proxy runs with no authentication: no one signs in to browse. */
+  openAccess: boolean;
   externalProviders: ExternalProviderInfo[];
   loginError: string;
   setAuthed: (v: boolean) => void;
@@ -35,6 +37,7 @@ export function useAdminGate(side: GateSide): AdminGate {
   const [externalProviders, setExternalProviders] = useState<ExternalProviderInfo[]>([]);
   const [accessDenied, setAccessDenied] = useState(false);
   const [s3BrowserSessionOnly, setS3BrowserSessionOnly] = useState(false);
+  const [openAccess, setOpenAccess] = useState(false);
   const [loginError, setLoginError] = useState('');
 
   // Check existing session on mount, or auto-login for IAM admins
@@ -49,6 +52,7 @@ export function useAdminGate(side: GateSide): AdminGate {
       const info = await whoami();
       if (cancelled) return;
       setExternalProviders(info.external_providers || []);
+      setOpenAccess(info.mode === 'open');
 
       // A failed probe (5xx, network) is not "no session": fall through to the
       // login gate, which still works, rather than hang on the spinner.
@@ -126,5 +130,5 @@ export function useAdminGate(side: GateSide): AdminGate {
     if (signedInSide === side) signedInSide = null;
   }, [side]);
 
-  return { authed, checkingSession, accessDenied, s3BrowserSessionOnly, externalProviders, loginError, setAuthed };
+  return { authed, checkingSession, accessDenied, s3BrowserSessionOnly, openAccess, externalProviders, loginError, setAuthed };
 }

@@ -5,7 +5,11 @@ import { initFromSession } from '../s3client';
 
 export const ADMIN_GATE_TEXT = {
   denied: "Your account has no admin rights, so Settings is not available to it. The file browser still works with your account's permissions. To change settings, ask an administrator to grant your account the \"admin\" action.",
-  browserSession: 'You are signed in for S3 browsing only. Use the admin password (or OAuth if configured) below to open a full administrator session.',
+  /** The note of a Settings gate over a file-browser session: with open access nobody signed in, so it never says so. */
+  browserSession: (openAccess: boolean) =>
+    openAccess
+      ? 'This proxy is in open access mode, so the file browser needs no sign-in. Use the admin password (or OAuth if configured) below to open an administrator session.'
+      : 'You are signed in for S3 browsing only. Use the admin password (or OAuth if configured) below to open a full administrator session.',
   signInCaption: (sso: boolean) => (sso ? 'Sign in to continue.' : 'Enter the admin password to continue.'),
 } as const;
 
