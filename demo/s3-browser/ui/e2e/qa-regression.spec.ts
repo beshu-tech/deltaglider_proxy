@@ -620,7 +620,9 @@ test('6. config: export YAML, edit + Review & apply, persisted; env refs in YAML
   // named; it used to show the file's default ("Debug") instead.
   const cfg = await (await page.request.get('/_/api/admin/config')).json();
   const rustLog = (cfg.env_overrides ?? []).find((o: { env: string }) => o.env === 'RUST_LOG');
-  const logField = page.locator('.dg-field').filter({ hasText: 'advanced.log_level' });
+  // The YAML path is the hover text of the field label, not text beside it.
+  const field = (path: string) => page.locator('.dg-field').filter({ has: page.locator(`label[title="YAML path: ${path}"]`) });
+  const logField = field('advanced.log_level');
   if (rustLog) {
     await expect(logField).toContainText('RUST_LOG');
     await expect(logField).toContainText(rustLog.value);
@@ -630,7 +632,7 @@ test('6. config: export YAML, edit + Review & apply, persisted; env refs in YAML
   expect(exported).not.toContain(SECRET_KEY);
 
   // Edit a hot-reloadable field and apply it through the ApplyDialog.
-  const mdCache = page.locator('.dg-field').filter({ hasText: 'advanced.metadata_cache_mb' }).getByRole('textbox');
+  const mdCache = field('advanced.metadata_cache_mb').getByRole('textbox');
   await expect(mdCache).toBeVisible();
   const newValue = String(60 + (Date.now() % 30));
   await mdCache.fill(newValue);
