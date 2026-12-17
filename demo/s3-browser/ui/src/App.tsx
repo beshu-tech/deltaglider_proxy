@@ -36,7 +36,7 @@ import { useColors } from './ThemeContext';
 import useComputeSize from './useComputeSize';
 import { NavigationContext } from './NavigationContext';
 import { canRequestPrefixUsageScan, canSeeBucket, canUse, writablePrefixesForBucket } from './permissions';
-import { useUrlRouter } from './useUrlRouter';
+import { askBeforeDroppingEdits, useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
 import { arriveOnMigratedScreen, isNextSearch, settingsItemName, withNextFlag } from './nextUi';
@@ -381,13 +381,15 @@ export default function App() {
     setIdentity(null);
     setSessionValid(false);
     setSessionCaps(deriveSessionCapabilities({ valid: false, admin_gui: false }));
-    if (after === 'sign-out') navigate(buildViewUrl('browser'));
+    if (after === 'sign-out') navigate(buildViewUrl('browser'), { asked: true });
   };
 
   // THE end of a session: the sign-in screen next. Sign Out goes home; a sign-in that
   // stopped working (keys refused) stays at the URL, so the new sign-in returns there.
   const signOutChannel = useRef<BroadcastChannel | null>(null);
-  const endSession = async (after: 'sign-out' | 'sign-in-again') => {
+  const endSession = async (after: 'sign-out' | 'sign-in-again', asked = false) => {
+    // Open input asks before the page goes away (R3-03); a tab that another tab signed out does not ask.
+    if (!asked && !(await askBeforeDroppingEdits())) return false;
     try {
       await clearSessionCredentials();
       await adminLogout();
@@ -396,6 +398,7 @@ export default function App() {
     }
     if (after === 'sign-out') signOutChannel.current?.postMessage('signed-out');
     leaveSession(after);
+    return true;
   };
   const handleLogout = () => endSession('sign-out');
   // The tabs share one session, but each holds the S3 keys in memory: a Sign Out in one tab ends all.
@@ -411,10 +414,16 @@ export default function App() {
 
   // An admin request answered 401 (or "admin session required"): the session
   // is gone on the server, so go back to the sign-in screen and say why.
-  const handleSessionExpired = () => {
+  const handleSessionExpired = async () => {
+    // The question comes first: the sign-in screen would drop a typed form (R3-03). "Keep editing" stays on the page.
+    if (!(await askBeforeDroppingEdits())) {
+      if (nextFlag) setToastNotice({ id: Date.now(), title: SESSION_EXPIRED_TEXT });
+      else message.warning(SESSION_EXPIRED_TEXT);
+      return;
+    }
     if (nextFlag) setSignInNotice(SESSION_EXPIRED_TEXT);
     else message.warning(SESSION_EXPIRED_TEXT);
-    void handleLogout();
+    void endSession('sign-out', true);
   };
   sessionExpiredRef.current = handleSessionExpired;
 

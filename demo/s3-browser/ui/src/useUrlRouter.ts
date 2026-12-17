@@ -56,8 +56,12 @@ function confirmLeave(fromUrl: string, toUrl: string): Promise<boolean> | true {
   const pageQuestion = pendingLeaveQuestion();
   if (pageQuestion) return pageQuestion;
   if (!isAdminPageLeave(fromUrl, toUrl)) return true;
+  return dirtySectionsQuestion() ?? true;
+}
+
+function dirtySectionsQuestion(): Promise<boolean> | null {
   const dirty = [...getDirtySections()];
-  if (dirty.length === 0) return true;
+  if (dirty.length === 0) return null;
   return confirmDialog({
     title: 'Leave this page and discard your changes?',
     content: `You have unsaved changes (${dirty.join(', ')}).`,
@@ -65,6 +69,22 @@ function confirmLeave(fromUrl: string, toUrl: string): Promise<boolean> | true {
     cancelText: 'Stay',
     danger: true,
   });
+}
+
+let askingDrop: Promise<boolean> | null = null;
+
+/**
+ * THE question before the page itself goes away (sign out, an expired session): any open dialog or
+ * form with changed input asks once. Concurrent callers share one question.
+ */
+export function askBeforeDroppingEdits(): Promise<boolean> {
+  if (!askingDrop) {
+    const q = pendingLeaveQuestion() ?? dirtySectionsQuestion() ?? Promise.resolve(true);
+    askingDrop = q.finally(() => {
+      askingDrop = null;
+    });
+  }
+  return askingDrop;
 }
 
 interface UrlRouter extends UrlLocation {
@@ -77,7 +97,7 @@ interface UrlRouter extends UrlLocation {
    * cascading re-renders. A move that would discard unsaved admin edits asks
    * first (`confirmLeave`) and does nothing when the operator cancels.
    */
-  navigate: (url: string, opts?: { replace?: boolean }) => void;
+  navigate: (url: string, opts?: { replace?: boolean; asked?: boolean }) => void;
 }
 
 /**
@@ -111,7 +131,7 @@ export function useUrlRouter(): UrlRouter {
     }
   }, []);
 
-  const navigate = useCallback((url: string, opts?: { replace?: boolean }) => {
+  const navigate = useCallback((url: string, opts?: { replace?: boolean; asked?: boolean }) => {
     // `url` is already BASE-prefixed by build*Url; tolerate a missing BASE.
     const fullPath = url.startsWith(BASE)
       ? url
@@ -128,7 +148,8 @@ export function useUrlRouter(): UrlRouter {
       committedUrl.current = currentUrl();
       setLocation(readLocation());
     };
-    const ok = confirmLeave(currentUrl(), fullPath);
+    // `asked`: the caller put the discard question already (sign out), so it is not put twice.
+    const ok = opts?.asked ? true : confirmLeave(currentUrl(), fullPath);
     if (ok === true) go();
     else void ok.then((yes) => { if (yes) go(); });
   }, []);
