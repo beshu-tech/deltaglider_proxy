@@ -23,6 +23,9 @@ export function cannotListHint(bucket: string, prefix: string): string {
   return `Your account has no permission to list ${bucket}/${prefix}, so the proxy shows no objects, although it may hold some. Ask an administrator for list access.`;
 }
 
+/** An account with no visible bucket: the one sentence of both interfaces, on the browser and upload pages. */
+export const NO_BUCKET_VISIBLE_HINT = 'This account cannot see any bucket. Ask an administrator for access.';
+
 export const FILES_ONLY_TIP = {
   title: 'Signed in for files only',
   text: 'You connected with an access key, so you can browse buckets and objects, and copy, move, download or delete the ones your permissions allow. For folder sizes, metrics, and full bucket details in the inspector, open Settings and sign in as an administrator (bootstrap password or an admin IAM account, depending on your setup).',

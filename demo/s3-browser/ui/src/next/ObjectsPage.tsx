@@ -23,7 +23,7 @@ import { isSessionExpired } from '../errorHandling';
 import { needsSignIn } from '../plainError';
 import { failureText } from './errorText';
 import { CompressedNote, FilesOnlyTip } from './ListingNotes';
-import { MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
+import { MISSING_ON_BACKEND_HINT, NO_BUCKET_VISIBLE_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
 import { formatBytes, prefixSegments, relativeTime } from '../utils';
 import { isCommandCombo } from '../keyboard';
 import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
@@ -646,7 +646,7 @@ export default function ObjectsPage({
       <Placeholder
         icon="empty"
         title="No Buckets"
-        description={caps.canCreateBucket ? 'Create a bucket in Settings to store objects' : 'This account cannot see any bucket'}
+        description={caps.canCreateBucket ? 'Create a bucket in Settings to store objects' : NO_BUCKET_VISIBLE_HINT}
         action={
           caps.canCreateBucket ? (
             <>

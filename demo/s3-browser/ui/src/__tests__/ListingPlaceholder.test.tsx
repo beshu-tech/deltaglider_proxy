@@ -116,3 +116,10 @@ test('no buckets and no right to create one: no "Create a bucket" advice', () =>
   expect(screen.queryByText(/Create a bucket before/)).toBeNull();
   expect(screen.getByText(/ask an administrator/i)).toBeInTheDocument();
 });
+
+test('no visible bucket outranks a listing fault with an empty bucket name (R3-21)', () => {
+  mount({ bucket: '', bucketCount: 0, error: new Error('List objects failed (403): denied') });
+  expect(screen.getByText('There are no buckets')).toBeInTheDocument();
+  expect(screen.getByText(/Ask an administrator for access/)).toBeInTheDocument();
+  expect(screen.queryByText(/Could not load/)).toBeNull();
+});

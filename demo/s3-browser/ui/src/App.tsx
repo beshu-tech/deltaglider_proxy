@@ -618,6 +618,7 @@ export default function App() {
     content = (
       <UploadScreen
         canUpload={canUpload}
+        bucketCount={bucketCount}
         prefix={uploadSeedPrefix ?? uploadPrefix}
         canWrite={canWriteUploadPrefix}
         writablePrefixes={writablePrefixes}

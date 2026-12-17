@@ -8,7 +8,7 @@ import { parentPrefix } from '../utils';
 import { plainError } from '../plainError';
 import { SPACE } from '../components/shared-styles';
 import { useColors } from '../ThemeContext';
-import { CANNOT_LIST_TITLE, MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
+import { CANNOT_LIST_TITLE, NO_BUCKET_VISIBLE_HINT, MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
 
 interface Props {
   bucket: string;
@@ -68,6 +68,23 @@ export default function ListingPlaceholder({
 
   if (loading) return <LoadingState variant="list" rows={8} label="Loading objects" />;
 
+  // No bucket at all outranks a listing fault: there is nothing to list, and the fault names no bucket.
+  if (hasNoBuckets) {
+    return (
+      <EmptyState
+        icon={<InboxOutlined />}
+        title="There are no buckets"
+        hint={canCreateBucket ? 'Create a bucket before uploading objects or generating demo data.' : NO_BUCKET_VISIBLE_HINT}
+        action={canCreateBucket ? (
+          <Button type="primary" onClick={onCreateBucket}>Create a bucket</Button>
+        ) : undefined}
+        // A fresh proxy: the wizard sets backend, admin and a bucket in one go.
+        secondaryAction={canAdmin ? (
+          <Button onClick={() => navigate(buildViewUrl('admin', 'setup'))}>Run the setup wizard</Button>
+        ) : undefined}
+      />
+    );
+  }
   // An unrefreshed FAULT always outranks the friendly empty state: a failed
   // listing must never render as "No objects yet" (the beshu-b2 incident: a
   // bucket whose backend was unreachable looked innocently empty).
@@ -108,22 +125,6 @@ export default function ListingPlaceholder({
         icon={<SearchOutlined />}
         title="No matches"
         hint={`No objects or folders in ${bucket}/${prefix} match "${searchQuery}".`}
-      />
-    );
-  }
-  if (hasNoBuckets) {
-    return (
-      <EmptyState
-        icon={<InboxOutlined />}
-        title="There are no buckets"
-        hint={canCreateBucket ? 'Create a bucket before uploading objects or generating demo data.' : 'This account cannot see any bucket. Ask an administrator for access.'}
-        action={canCreateBucket ? (
-          <Button type="primary" onClick={onCreateBucket}>Create a bucket</Button>
-        ) : undefined}
-        // A fresh proxy: the wizard sets backend, admin and a bucket in one go.
-        secondaryAction={canAdmin ? (
-          <Button onClick={() => navigate(buildViewUrl('admin', 'setup'))}>Run the setup wizard</Button>
-        ) : undefined}
       />
     );
   }
