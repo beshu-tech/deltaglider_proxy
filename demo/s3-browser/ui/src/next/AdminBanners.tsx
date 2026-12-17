@@ -6,7 +6,7 @@ import { useStorageStatus } from '../queries/storageStatus';
 import { storageBannerCopy } from '../storageStatusView';
 import { settingsHref } from './settingsNav';
 import { configFileNote } from '../configFileNote';
-import { useBannerDismissal } from './bannerDismissal';
+import { useBannerDismissal } from '../bannerDismissal';
 
 const SYSTEM = settingsHref({ page: 'system' });
 

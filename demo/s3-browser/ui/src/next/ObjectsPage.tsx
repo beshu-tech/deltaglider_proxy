@@ -66,7 +66,7 @@ import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
 import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
-import { useBannerDismissal } from './bannerDismissal';
+import { useBannerDismissal } from '../bannerDismissal';
 import { ROWS_PER_PAGE, bucketSavingsText, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';

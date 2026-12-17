@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { readStorage, writeStorage } from '../safeStorage';
+import { readStorage, writeStorage } from './safeStorage';
 
 const DISMISSED_KEY = 'dg-banner-dismissed';
 

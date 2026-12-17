@@ -1,4 +1,6 @@
 import { Button } from 'antd';
+import { CloseOutlined } from '@ant-design/icons';
+import { useBannerDismissal } from '../bannerDismissal';
 import { cssVar, noticeBand } from '../themeVars';
 import { storageBannerCopy } from '../storageStatusView';
 import { isAdminStatus } from '../adminApi';
@@ -12,13 +14,17 @@ import { TYPE, SPACE } from './shared-styles';
  */
 export default function StorageBanner({ enabled, onFix }: { enabled: boolean; onFix: () => void }) {
   const { data } = useStorageStatus(enabled);
+  const { dismissed, dismiss } = useBannerDismissal();
   if (!enabled || !data || !isAdminStatus(data)) return null;
   const copy = storageBannerCopy(data);
   if (!copy) return null;
+  // A filling disk can be dismissed for this browser session; a pause (urgent) cannot, as in the new interface.
+  const urgent = copy.tone === 'ACCENT_RED';
+  if (!urgent && dismissed === copy.text) return null;
   return (
     <div
       // A pause is urgent; a filling disk is not.
-      role={copy.tone === 'ACCENT_RED' ? 'alert' : 'status'}
+      role={urgent ? 'alert' : 'status'}
       aria-label="Storage"
       style={{
         display: 'flex',
@@ -35,9 +41,12 @@ export default function StorageBanner({ enabled, onFix }: { enabled: boolean; on
         <span aria-hidden style={{ width: SPACE.xs, height: SPACE.xs, borderRadius: '50%', background: cssVar(copy.tone), flex: 'none' }} />
         {copy.text}
       </span>
-      <Button type="link" size="small" onClick={onFix} style={{ padding: 0, fontWeight: 600 }}>
-        Open Storage<span className="sr-only"> on the System page</span>
-      </Button>
+      <span style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs }}>
+        <Button type="link" size="small" onClick={onFix} style={{ padding: 0, fontWeight: 600 }}>
+          Open Storage<span className="sr-only"> on the System page</span>
+        </Button>
+        {!urgent && <Button type="text" aria-label="Dismiss" icon={<CloseOutlined />} onClick={() => dismiss(copy.text)} />}
+      </span>
     </div>
   );
 }

@@ -24,6 +24,7 @@ const hexToRgb = (hex: string) => {
 };
 const STATUS = '/_/api/admin/storage/status';
 afterEach(() => {
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   queryClient.clear();
 });
@@ -196,6 +197,20 @@ describe('the admin banner', () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: /^Open Storage/ }));
     expect(onFix).toHaveBeenCalled();
+  });
+
+  test('a filling disk can be dismissed, a pause cannot (R3-31)', async () => {
+    const filling = cases.find(([n]) => n === 'filling_up')![1];
+    mockFetch().on('GET', STATUS, json(filling));
+    const user = userEvent.setup();
+    const { container } = renderWithQuery(<StorageBanner enabled onFix={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(container).toBeEmptyDOMElement();
+    queryClient.clear();
+    mockFetch().on('GET', STATUS, json(cases.find(([n]) => n === 'backend_paused')![1]));
+    renderWithQuery(<StorageBanner enabled onFix={() => {}} />);
+    await screen.findByText('Uploads are paused: the disk is full.');
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });
 
   test.each(['healthy', 'checking'])('is absent for %s', async (state) => {
