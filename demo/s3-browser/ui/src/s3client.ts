@@ -93,6 +93,13 @@ export function getCredentials(): { accessKeyId: string; secretAccessKey: string
   };
 }
 
+/** Switch the in-memory credentials, with no request (a session restore and the tests of a signed-in browser). */
+export function holdCredentials(accessKeyId: string, secretAccessKey: string): void {
+  activeAccessKeyId = accessKeyId;
+  activeSecretAccessKey = secretAccessKey;
+  dropClient();
+}
+
 /**
  * Switch the in-memory credentials (synchronously, before the first await) and
  * persist them to the server-side session, which is what survives a reload.
@@ -100,9 +107,7 @@ export function getCredentials(): { accessKeyId: string; secretAccessKey: string
  * but a reload will ask for a sign-in again. Callers that can, tell the user.
  */
 export async function setCredentials(accessKeyId: string, secretAccessKey: string): Promise<boolean> {
-  activeAccessKeyId = accessKeyId;
-  activeSecretAccessKey = secretAccessKey;
-  dropClient();
+  holdCredentials(accessKeyId, secretAccessKey);
   const saved = await storeSessionCredentials({
     endpoint: activeEndpoint,
     region: activeRegion,
@@ -197,7 +202,11 @@ function captureWriteFacts(client: S3Client) {
   );
 }
 
+/** THE choke point of every S3 request: with no keys the server can only answer 403, which the browser logs as an error, so none is sent. */
 function getClient(): S3Client {
+  if (!hasCredentials()) {
+    throw new ApiError('This session holds no S3 keys. Sign in with an access key to list or open objects.', 403, 'AccessDenied');
+  }
   if (!cachedClient) {
     const creds = getCredentials();
     cachedClient = new S3Client({

@@ -4,6 +4,7 @@ import { beforeEach, expect, test } from 'vitest';
 import type { WhoamiResponse } from '../adminApi';
 import type { DeltaSummary } from '../deltaSummary';
 import { invalidateListBucketsCache } from '../s3client';
+import { giveSessionKeys } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { DELETER, showObjects } from '../test/objectsPage';
 import { queryClient } from '../queries/client';
@@ -29,6 +30,7 @@ const backend = (health: object | undefined) => ({ backends: [{ name: 'local-dis
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   invalidateListBucketsCache();
+  giveSessionKeys();
   queryClient.clear();
   http = mockFetch();
   http.on('GET', '/_/api/admin/buckets', json({ buckets: ['releases', 'downloads'].map((name) => ({ name, backend_name: 'local-disk' })) }));

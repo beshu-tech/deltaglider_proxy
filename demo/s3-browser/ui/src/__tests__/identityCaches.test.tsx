@@ -132,10 +132,12 @@ test('Sign Out and an expired session end in disconnect(), the one site that emp
 
 test('every function that changes the credentials goes through dropClient', () => {
   const text = readFileSync(join(SRC, 's3client.ts'), 'utf8');
-  for (const fn of ['initFromSession', 'setCredentials', 'disconnect']) {
+  for (const fn of ['initFromSession', 'holdCredentials', 'disconnect']) {
     const body = new RegExp(`function ${fn}\\([^)]*\\)[^{]*\\{([\\s\\S]*?)\\n\\}`).exec(text)?.[1] ?? '';
     expect(body, fn).toMatch(/dropClient\(/);
   }
+  // setCredentials switches the keys only through holdCredentials.
+  expect(/function setCredentials\([^)]*\)[^{]*\{([\s\S]*?)\n\}/.exec(text)?.[1] ?? '').toMatch(/holdCredentials\(/);
   // disconnect() says a sign-out: it empties the cache whoever was signed in.
   expect(text).toMatch(/function disconnect\(\)[\s\S]*?dropClient\(true\)/);
 });

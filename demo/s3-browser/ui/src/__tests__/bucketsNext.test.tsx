@@ -6,6 +6,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { BucketDetail, BucketsList } from '../next/BucketsPage';
 import { bucketKeyEff, eff } from '../test/encryption';
+import { giveSessionKeys } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -24,6 +25,7 @@ const section = () => new Response(JSON.stringify({ buckets: stored }), { status
 
 beforeEach(() => {
   http = mockFetch();
+  giveSessionKeys();
   navigate.mockReset();
   version = 1;
   stored = { releases: { ...RELEASES }, 'old-logs': { compression: false } };
