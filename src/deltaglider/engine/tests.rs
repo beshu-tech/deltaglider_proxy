@@ -936,3 +936,26 @@ fn a_native_bucket_on_a_filesystem_backend_names_it_in_one_sentence() {
         "{err}"
     );
 }
+
+/// R3-09: a HEAD of a key on a filesystem backend whose data directory is
+/// gone is no "not found": internal readers (event replication, Verify)
+/// would drop the key or report it missing.
+#[tokio::test]
+async fn a_head_on_a_vanished_data_directory_is_not_a_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("data");
+    let cfg = crate::config::Config::from_yaml_str(&format!(
+        "storage:\n  filesystem: {}\n",
+        root.display()
+    ))
+    .unwrap();
+    let engine = DynEngine::new(&cfg, None).await.unwrap();
+    std::fs::create_dir_all(root.join("b")).unwrap();
+    assert!(engine.head("b", "k").await.unwrap_err().is_not_found());
+    std::fs::remove_dir_all(&root).unwrap();
+    let err = engine.head("b", "k").await.unwrap_err();
+    assert!(
+        matches!(err, EngineError::Storage(StorageError::Unavailable(_))),
+        "{err:?}"
+    );
+}

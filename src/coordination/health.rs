@@ -64,6 +64,10 @@ const MAX_PROBE_CLIENTS: usize = 64;
 /// answers every probe.
 const SUSPECT_PROBE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How often a backend that a failed request gated is probed again until it
+/// answers, so it reopens within seconds, not at the loop's next round.
+const RECOVERY_RECHECK: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Monotonic counter bumped on every health-verdict CHANGE — the
 /// `IAM_VERSION` pattern: lets tests poll for "the re-probe loop noticed"
 /// instead of sleeping, and lets the GUI cheap-poll for transitions.
@@ -368,6 +372,14 @@ impl BackendHealthCache {
             self.recovered.notify_one();
         }
         Some(changed)
+    }
+
+    /// Whether definition `fp` of `backend` has a gating verdict now.
+    fn gates(&self, backend: &str, fp: &str) -> bool {
+        self.entries
+            .read()
+            .get(backend)
+            .is_some_and(|s| s.fp == fp && s.entry.verdict.is_gating())
     }
 
     /// Verdict for this backend NAME, only if established against this exact
@@ -701,7 +713,36 @@ pub fn report_unavailable(
     let (name, fp, detail) = (name.to_string(), fp.to_string(), detail.to_string());
     Some(runtime.spawn(async move {
         confirm_suspect(&health, &config, &name, &fp, &detail).await;
+        recheck_until_open(&health, &config, &name, &fp).await;
     }))
+}
+
+/// A backend that the confirmation probe gated is probed every
+/// [`RECOVERY_RECHECK`] until it answers, for at most one loop interval
+/// (the loop takes over after that). Its buckets reopen within seconds.
+async fn recheck_until_open(
+    health: &BackendHealthCache,
+    config: &crate::config::SharedConfig,
+    name: &str,
+    fp: &str,
+) {
+    let window = health_probe_interval().unwrap_or(DEFAULT_HEALTH_INTERVAL);
+    let deadline = std::time::Instant::now() + window;
+    while health.gates(name, fp) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(RECOVERY_RECHECK).await;
+        let target = probe_targets(&*config.read().await)
+            .into_iter()
+            .find(|(n, backend, _)| n == name && fingerprint(backend) == fp);
+        let Some((_, backend, fallback)) = target else {
+            return;
+        };
+        let started = std::time::Instant::now();
+        let verdict = probe_running_backend_health(&backend, fallback.as_deref()).await;
+        if verdict.is_healthy() {
+            tracing::info!("backend health: '{name}' answers again — its buckets are open");
+        }
+        health.record(name, fp.to_string(), verdict, started, true);
+    }
 }
 
 /// The confirmation probe of suspect backend `name`: the same probe as the

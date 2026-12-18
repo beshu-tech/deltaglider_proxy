@@ -1072,6 +1072,14 @@ pub trait StorageBackend: Send + Sync {
         self.list_buckets()
     }
 
+    /// [`Self::list_buckets_live`] that fails when any backend does not
+    /// answer: for a gate that must not read a silent backend as no buckets.
+    fn list_buckets_complete(
+        &self,
+    ) -> impl Future<Output = Result<Vec<String>, StorageError>> + Send {
+        self.list_buckets()
+    }
+
     /// List all buckets with their creation dates.
     /// Default implementation falls back to `list_buckets()` with current time.
     fn list_buckets_with_dates(

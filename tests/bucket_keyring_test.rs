@@ -548,22 +548,15 @@ async fn restore_under_another_name(env: Env, old: &str, new: &str) {
     env.put(old, "photo.jpg", b"old passthrough body").await;
     env.put(old, "app.zip", &v1).await;
     env.put(old, "app2.zip", &v2).await;
-    // A roster listed now stays fresh for 5 s and still names `old`: the move must wait it out.
-    let s3 = env.server.s3_client().await;
-    s3.list_buckets().send().await.unwrap();
+    // A roster listed now stays fresh for 5 s and still names `old`: the gate must ask again.
+    env.server
+        .s3_client()
+        .await
+        .list_buckets()
+        .send()
+        .await
+        .unwrap();
     env.move_bucket_files(old, new).await;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        let listed = s3.list_buckets().send().await.unwrap();
-        if !listed.buckets().iter().any(|b| b.name() == Some(old)) {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{old} is still listed"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
     let mut patch = json!({ "buckets": {} });
     patch["buckets"][old] = serde_json::Value::Null;
     patch["buckets"][new] = json!({
@@ -641,6 +634,52 @@ async fn restore_under_another_name(env: Env, old: &str, new: &str) {
     // A second job has nothing left to relocate.
     let again = env.reencrypt_run(new).await;
     assert_eq!(again["objects_relocated"], 0, "{again}");
+}
+
+/// The key gate asks the storage now. A bucket that the cached roster does
+/// not list, but that was restored a moment ago, is present: dropping it
+/// with its primary key is refused.
+#[tokio::test]
+async fn the_key_gate_sees_a_bucket_restored_after_the_last_listing() {
+    let env = spawn(
+        Shape::NamedFs,
+        None,
+        &format!(
+            "    releases: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b }} }}\n"
+        ),
+        "",
+        "releases",
+    )
+    .await;
+    env.put("releases", "photo.jpg", b"body").await;
+    let Store::Fs(root) = &env.store else {
+        unreachable!("NamedFs")
+    };
+    let aside = root.with_extension("aside");
+    std::fs::create_dir_all(&aside).unwrap();
+    std::fs::rename(root.join("releases"), aside.join("releases")).unwrap();
+    let listed = env
+        .server
+        .s3_client()
+        .await
+        .list_buckets()
+        .send()
+        .await
+        .unwrap();
+    assert!(!listed
+        .buckets()
+        .iter()
+        .any(|b| b.name() == Some("releases")));
+    std::fs::rename(aside.join("releases"), root.join("releases")).unwrap();
+    let mut patch = json!({ "buckets": {} });
+    patch["buckets"]["releases"] = serde_json::Value::Null;
+    let (code, v) = env
+        .storage_patch_with(patch, &[("X-DGP-Confirm-Encryption-Downgrade", "releases")])
+        .await;
+    assert!(
+        code == 422 && v["error"].as_str().unwrap_or("").contains("releases-b"),
+        "{code} {v}"
+    );
 }
 
 #[tokio::test]

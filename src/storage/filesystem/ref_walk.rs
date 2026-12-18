@@ -64,7 +64,7 @@ pub(super) async fn stream(
     let base = backend.bucket_dir(bucket).join("deltaspaces");
     let scope_dir = backend.deltaspace_dir(bucket, scope)?;
     // A stat error is an error (B11), never "no references".
-    if !fsio::dir_exists(&scope_dir).await? {
+    if !fsio::walk_dir(&backend.root, &scope_dir).await? {
         return Ok(futures::stream::empty().boxed());
     }
     let first = match fs::read_dir(&scope_dir).await {

@@ -1511,6 +1511,42 @@ async fn a_missing_data_directory_is_unavailable_not_a_missing_bucket() {
     );
 }
 
+/// R3-09: every walk of a dead root fails; none answers an empty result
+/// (a usage scan saved 0 bytes for a backend that was down).
+#[tokio::test]
+async fn every_walk_of_a_missing_data_directory_fails() {
+    use futures::StreamExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("data");
+    let fs = FilesystemBackend::new(root.clone()).await.unwrap();
+    fs.create_bucket("b").await.unwrap();
+    assert!(fs
+        .bulk_list_objects_with_baselines("b", "", None, None)
+        .await
+        .is_ok());
+    std::fs::remove_dir_all(&root).unwrap();
+    let down = |r: Result<(), StorageError>| matches!(r, Err(StorageError::Unavailable(_)));
+    let bulk = fs
+        .bulk_list_objects_with_baselines("b", "x/", None, None)
+        .await;
+    assert!(down(bulk.map(|_| ())), "bulk listing");
+    assert!(down(fs.scan_deltaspace("b", "x").await.map(|_| ())), "scan");
+    assert!(
+        down(fs.holds_only_reference("b", "x").await.map(|_| ())),
+        "reference"
+    );
+    let refs = match fs.list_reference_prefix_stream("b", "").await {
+        Ok(mut stream) => stream.next().await.unwrap_or(Ok(String::new())).map(|_| ()),
+        Err(e) => Err(e),
+    };
+    assert!(down(refs), "reference stream");
+    assert!(down(fs.total_size(None).await.map(|_| ())), "total size");
+    assert!(
+        down(fs.total_size(Some("b")).await.map(|_| ())),
+        "bucket size"
+    );
+}
+
 /// Review B11: a stat error on a bucket or listing directory is an error,
 /// never "no bucket" or "no objects". An empty listing made a mirror tool
 /// delete every copy; a missing bucket made the router pick another backend.

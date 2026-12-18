@@ -19,16 +19,47 @@ pub(super) fn absent(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || io_error_is_path_type_conflict(e)
 }
 
+/// The data directory of a backend, and the backend that a missing one
+/// reports to the health state (`coordination::health::note_unavailable`).
+pub(crate) struct Root {
+    path: std::path::PathBuf,
+    health_key: Option<(String, String)>,
+}
+
+impl Root {
+    pub(super) fn new(path: std::path::PathBuf) -> Self {
+        Self {
+            path,
+            health_key: None,
+        }
+    }
+
+    /// `(backend name, definition fingerprint)` of the passive health signal.
+    pub(super) fn report_as(&mut self, name: String, fingerprint: String) {
+        self.health_key = Some((name, fingerprint));
+    }
+}
+
+impl AsRef<Path> for Root {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl std::ops::Deref for Root {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// THE verdict of a bucket directory that is not there: a missing bucket
 /// while the backend's root exists, else the backend is down (R3-09). Every
 /// `BucketNotFound` of this backend comes from here.
-pub(super) async fn missing_bucket(bucket_dir: &Path, bucket: &str) -> StorageError {
-    match bucket_dir.parent() {
-        Some(root) => match root_present(root).await {
-            Ok(()) => StorageError::BucketNotFound(bucket.to_string()),
-            Err(e) => e,
-        },
-        None => StorageError::BucketNotFound(bucket.to_string()),
+pub(super) async fn missing_bucket(root: &Root, bucket: &str) -> StorageError {
+    match root_present(root).await {
+        Ok(()) => StorageError::BucketNotFound(bucket.to_string()),
+        Err(e) => e,
     }
 }
 
@@ -41,13 +72,29 @@ pub(super) fn missing_bucket_blocking(bucket_dir: &Path, bucket: &str) -> Storag
     }
 }
 
-/// `Unavailable` unless the backend's root directory is there.
-pub(super) async fn root_present(root: &Path) -> Result<(), StorageError> {
-    if dir_exists(root).await? {
-        Ok(())
-    } else {
-        Err(root_missing(root))
+/// THE start of every walk and listing: whether `dir` is there to walk. A
+/// missing `dir` is an empty walk only while the backend's root is live
+/// (R3-09); a dead root is `Unavailable`, never an empty answer.
+pub(super) async fn walk_dir(root: &Root, dir: &Path) -> Result<bool, StorageError> {
+    if dir_exists(dir).await? {
+        return Ok(true);
     }
+    root_present(root).await?;
+    Ok(false)
+}
+
+/// `Unavailable` unless the backend's root directory is there. The one
+/// root check of the backend: a missing root is reported to the health
+/// state at once, so the backend is gated before the next health round.
+pub(super) async fn root_present(root: &Root) -> Result<(), StorageError> {
+    if dir_exists(root).await? {
+        return Ok(());
+    }
+    let down = root_missing(root);
+    if let Some((name, fp)) = &root.health_key {
+        crate::coordination::health::note_unavailable(name, fp, &down.to_string());
+    }
+    Err(down)
 }
 
 fn root_missing(root: &Path) -> StorageError {
@@ -244,6 +291,38 @@ mod tests {
             }
         }
         assert!(offenders.is_empty(), "probe through fsio: {offenders:#?}");
+    }
+
+    /// R3-09: a walk or listing that finds no directory answers empty only
+    /// after [`walk_dir`] checked the root. A plain probe that returns `Ok`
+    /// on a miss is a walk that skipped it (`walk-exempt` says why not).
+    #[test]
+    fn every_empty_walk_checks_the_root() {
+        let test_module = regex_lite::Regex::new(r"\n#\[cfg\(test\)\]\nmod \w+ \{").unwrap();
+        let probe = regex_lite::Regex::new(r"if !(super::)?fsio::(exists|dir_exists)\(").unwrap();
+        let mut offenders = Vec::new();
+        for entry in std::fs::read_dir("src/storage/filesystem").unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if name == "fsio.rs" || name.ends_with("tests.rs") || !name.ends_with(".rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = test_module.split(&src).next().unwrap().lines().collect();
+            for (n, pair) in lines.windows(2).enumerate() {
+                let exempt = n > 0 && lines[n - 1].contains("walk-exempt");
+                if probe.is_match(pair[0])
+                    && pair[1].trim_start().starts_with("return Ok(")
+                    && !exempt
+                {
+                    offenders.push(format!("{}:{}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "start the walk with fsio::walk_dir: {offenders:#?}"
+        );
     }
 
     /// R3-09: a missing bucket directory is "no such bucket" only while the

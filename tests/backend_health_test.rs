@@ -597,3 +597,60 @@ async fn a_vanished_data_dir_answers_503_at_once_and_recovers() {
     assert!(listed.text().await.unwrap().contains("dir/obj.txt"));
     assert_eq!(status(http.get(&ghost).send().await.unwrap()), 404);
 }
+
+/// R3-10: a request that finds a filesystem backend's data directory gone
+/// gates the backend at once, not at the next health round, and the backend
+/// opens again within seconds when the directory returns.
+#[tokio::test]
+async fn a_request_that_finds_the_data_dir_gone_updates_health_at_once() {
+    common::expect_server_errors("requests answer 503 while the data dir is gone");
+    let primary = tempfile::tempdir().unwrap();
+    let disk = tempfile::tempdir().unwrap();
+    let data = disk.path().join("data");
+    std::fs::create_dir_all(data.join("photos")).unwrap();
+    let server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(&format!(
+            "\nbackends:\n  - name: primary\n    type: filesystem\n    path: {}\n  \
+             - name: local-disk\n    type: filesystem\n    path: {}\n\
+             buckets:\n  photos:\n    backend: local-disk\n",
+            primary.path().display(),
+            data.display()
+        ))
+        .env("DGP_BOOT_BACKEND_PROBE", "enforce")
+        // No health round during the test: only the request can tell.
+        .env("DGP_BACKEND_HEALTH_INTERVAL_SECS", "600")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let verdict = |ep: String| async move { ready(&ep).await.1["backends"]["local-disk"].clone() };
+    let s3 = server.s3_client().await;
+    s3.put_object()
+        .bucket("photos")
+        .key("a.jpg")
+        .body(aws_sdk_s3::primitives::ByteStream::from_static(b"a"))
+        .send()
+        .await
+        .expect("PUT while healthy");
+    assert_eq!(verdict(ep.clone()).await, "healthy");
+
+    let aside = disk.path().join("aside");
+    std::fs::rename(&data, &aside).unwrap();
+    let http = server.http();
+    let got = http.get(format!("{ep}/photos/a.jpg")).send().await.unwrap();
+    assert_eq!(got.status().as_u16(), 503);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while verdict(ep.clone()).await == "healthy" {
+        assert!(std::time::Instant::now() < deadline, "never gated");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    std::fs::rename(&aside, &data).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while verdict(ep.clone()).await != "healthy" {
+        assert!(std::time::Instant::now() < deadline, "never reopened");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let got = http.get(format!("{ep}/photos/a.jpg")).send().await.unwrap();
+    assert_eq!(got.status().as_u16(), 200);
+}

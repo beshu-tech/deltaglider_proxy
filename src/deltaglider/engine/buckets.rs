@@ -60,6 +60,11 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         Ok(self.storage.list_buckets_live().await?)
     }
 
+    /// ListBuckets asked of every backend now; an error when any one fails.
+    pub async fn list_buckets_complete(&self) -> Result<Vec<String>, EngineError> {
+        Ok(self.storage.list_buckets_complete().await?)
+    }
+
     /// List all real buckets with their creation dates.
     pub async fn list_buckets_with_dates(
         &self,

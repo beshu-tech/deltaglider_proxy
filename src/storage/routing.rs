@@ -908,6 +908,35 @@ impl RoutingBackend {
     }
 }
 
+impl RoutingBackend {
+    /// Every backend's ListBuckets, asked now, past the rosters and the freshness window.
+    async fn live_listings(&self) -> Vec<BackendListing> {
+        let mut names: Vec<&String> = self.backends.keys().collect();
+        names.sort();
+        futures::future::join_all(names.into_iter().map(|name| async move {
+            let res = self.backends[name].list_buckets().await;
+            (
+                name.clone(),
+                res.map(|b| b.into_iter().map(|r| (r, chrono::Utc::now())).collect()),
+            )
+        }))
+        .await
+    }
+
+    /// The sorted virtual names of the listings that answered.
+    fn listed_virtual_names(&self, listed: &[BackendListing]) -> Vec<String> {
+        let mut all: Vec<String> = listed
+            .iter()
+            .filter_map(|(name, res)| res.as_ref().ok().map(|b| (name, b)))
+            .flat_map(|(name, b)| b.iter().flat_map(|(real, _)| self.listed_names(name, real)))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        all.sort();
+        all
+    }
+}
+
 impl StorageBackend for RoutingBackend {
     async fn needs_legacy_ref_key_conversion(
         &self,
@@ -980,28 +1009,21 @@ impl StorageBackend for RoutingBackend {
     /// Every backend asked now, past the rosters and the freshness window:
     /// an error only when no backend answers.
     async fn list_buckets_live(&self) -> Result<Vec<String>, StorageError> {
-        let mut names: Vec<&String> = self.backends.keys().collect();
-        names.sort();
-        let listed = futures::future::join_all(names.into_iter().map(|name| async move {
-            let res = self.backends[name].list_buckets().await;
-            (
-                name.clone(),
-                res.map(|b| b.into_iter().map(|r| (r, chrono::Utc::now())).collect()),
-            )
-        }))
-        .await;
+        let listed = self.live_listings().await;
         if let Some(e) = Self::total_failure_error(&listed) {
             return Err(e);
         }
-        let mut all: Vec<String> = listed
-            .iter()
-            .filter_map(|(name, res)| res.as_ref().ok().map(|b| (name, b)))
-            .flat_map(|(name, b)| b.iter().flat_map(|(real, _)| self.listed_names(name, real)))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        all.sort();
-        Ok(all)
+        Ok(self.listed_virtual_names(&listed))
+    }
+
+    async fn list_buckets_complete(&self) -> Result<Vec<String>, StorageError> {
+        let listed = self.live_listings().await;
+        if let Some((name, Err(e))) = listed.iter().find(|(_, r)| r.is_err()) {
+            return Err(StorageError::Unavailable(format!(
+                "backend '{name}' did not list its buckets: {e}"
+            )));
+        }
+        Ok(self.listed_virtual_names(&listed))
     }
 
     /// Aggregate buckets with dates across all backends.

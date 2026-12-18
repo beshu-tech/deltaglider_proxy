@@ -619,9 +619,9 @@ async fn listed_buckets(
 
 /// The configured buckets with their own encryption block that the storage
 /// listing does not show: they hold no object (see
-/// `Config::dropped_bucket_keys`). A failed listing, or a backend that did
-/// not answer (an `unavailable` placeholder lists the bucket), counts every
-/// bucket as present, so the key gate stays on.
+/// `Config::dropped_bucket_keys`). The listing is asked now, never a cached
+/// roster: a bucket restored a moment ago is present. A backend that does not
+/// answer fails the listing, which counts every bucket as present.
 pub(super) async fn absent_buckets(app: &AppState, cfg: &crate::config::Config) -> Vec<String> {
     let with_block: Vec<&String> = cfg
         .buckets
@@ -632,12 +632,12 @@ pub(super) async fn absent_buckets(app: &AppState, cfg: &crate::config::Config) 
     if with_block.is_empty() {
         return Vec::new();
     }
-    let Ok(listed) = app.engine.load().list_bucket_origins().await else {
+    let Ok(listed) = app.engine.load().list_buckets_complete().await else {
         return Vec::new();
     };
     with_block
         .into_iter()
-        .filter(|n| !listed.iter().any(|b| b.name.eq_ignore_ascii_case(n)))
+        .filter(|n| !listed.iter().any(|b| b.eq_ignore_ascii_case(n)))
         .cloned()
         .collect()
 }

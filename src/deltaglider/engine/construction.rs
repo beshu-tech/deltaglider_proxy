@@ -294,7 +294,9 @@ async fn build_raw_backend_native(
 ) -> Result<Box<DynStorageBackend<'static>>, StorageError> {
     match cfg {
         BackendConfig::Filesystem { path } => Ok(DynStorageBackend::new_box(
-            FilesystemBackend::new(path.clone()).await?,
+            FilesystemBackend::new(path.clone())
+                .await?
+                .with_health_name(name, cfg),
         )),
         BackendConfig::S3 { .. } => Ok(DynStorageBackend::new_box(
             S3Backend::new(cfg, native)

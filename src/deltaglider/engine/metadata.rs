@@ -347,6 +347,10 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             (Some(d), Some(p)) => Some(if delta_is_newest(&d, &p) { d } else { p }),
             (one, None) | (None, one) => one,
         };
+        if newest.is_none() {
+            // Neither form: a miss only while the backend can answer (R3-09).
+            self.storage.confirm_reachable(bucket).await?;
+        }
         Ok(newest.map(|meta| (meta, forms, refusal)))
     }
 

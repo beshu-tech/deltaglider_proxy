@@ -408,7 +408,7 @@ pub(crate) fn synthesise_unmanaged_etag(
 /// Each bucket is a real subdirectory under the root.
 pub struct FilesystemBackend {
     /// Root directory for all data
-    root: PathBuf,
+    root: fsio::Root,
     /// The data directory ignores letter case: a case variant of a reserved
     /// name is then the proxy's own file ([`check_path_segments`]).
     case_insensitive: bool,
@@ -437,9 +437,19 @@ impl FilesystemBackend {
         let case_insensitive = treat_as_case_insensitive(&probe);
 
         Ok(Self {
-            root,
+            root: fsio::Root::new(root),
             case_insensitive,
         })
+    }
+
+    /// Report a missing data directory as backend `name` to the health
+    /// state, as `S3Backend::with_health_name` does for S3 errors.
+    pub fn with_health_name(mut self, name: &str, config: &crate::config::BackendConfig) -> Self {
+        self.root.report_as(
+            name.to_string(),
+            crate::coordination::capability::fingerprint(config),
+        );
+        self
     }
 
     /// How this root names the proxy's own files (its case mode).
@@ -898,7 +908,7 @@ impl FilesystemBackend {
     async fn require_bucket_exists(&self, bucket: &str) -> Result<(), StorageError> {
         let dir = self.bucket_dir(bucket);
         if !fsio::dir_exists(&dir).await? {
-            return Err(fsio::missing_bucket(&dir, bucket).await);
+            return Err(fsio::missing_bucket(&self.root, bucket).await);
         }
         Ok(())
     }
@@ -974,6 +984,7 @@ impl FilesystemBackend {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, StorageError>> + Send + 'a>>
     {
         Box::pin(async move {
+            // walk-exempt: a subtree of a bucket that delete_bucket found; its remove_dir checks the root.
             if !fsio::exists(current_dir).await? {
                 return Ok(true);
             }
@@ -1518,7 +1529,7 @@ impl FilesystemBackend {
         use crate::storage::{ClaimOutcome, MarkerWrite};
         let dir = self.bucket_dir(bucket);
         if !fsio::exists(&dir).await? {
-            return Err(fsio::missing_bucket(&dir, bucket).await);
+            return Err(fsio::missing_bucket(&self.root, bucket).await);
         }
         let path = dir.join(name);
         // A Replace or Remove compares the version and then writes: one at
@@ -1635,7 +1646,7 @@ impl StorageBackend for FilesystemBackend {
     async fn delete_bucket(&self, bucket: &str) -> Result<(), StorageError> {
         let bucket_dir = self.bucket_dir(bucket);
         if !fsio::exists(&bucket_dir).await? {
-            return Err(fsio::missing_bucket(&bucket_dir, bucket).await);
+            return Err(fsio::missing_bucket(&self.root, bucket).await);
         }
         // Check if bucket has any user-visible object content.
         let deltaspaces_dir = bucket_dir.join("deltaspaces");
@@ -1662,7 +1673,7 @@ impl StorageBackend for FilesystemBackend {
         match fs::remove_dir(&bucket_dir).await {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(fsio::missing_bucket(&bucket_dir, bucket).await);
+                return Err(fsio::missing_bucket(&self.root, bucket).await);
             }
             Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
                 return Err(StorageError::BucketNotEmpty(bucket.to_string()));
@@ -1714,7 +1725,7 @@ impl StorageBackend for FilesystemBackend {
         if fsio::dir_exists(&dir).await? {
             return Ok(true);
         }
-        match fsio::missing_bucket(&dir, bucket).await {
+        match fsio::missing_bucket(&self.root, bucket).await {
             StorageError::BucketNotFound(_) => Ok(false),
             down => Err(down),
         }
@@ -2176,7 +2187,7 @@ impl StorageBackend for FilesystemBackend {
         let dir = self.deltaspace_dir(bucket, prefix)?;
         // A stat error is an error (B11): an empty scan let a delete
         // reclaim reference.bin under live deltas.
-        if !fsio::exists(&dir).await? {
+        if !fsio::walk_dir(&self.root, &dir).await? {
             return Ok(Vec::new());
         }
 
@@ -2227,7 +2238,7 @@ impl StorageBackend for FilesystemBackend {
     #[instrument(skip(self))]
     async fn holds_only_reference(&self, bucket: &str, prefix: &str) -> Result<bool, StorageError> {
         let dir = self.deltaspace_dir(bucket, prefix)?;
-        if !fsio::exists(&dir).await? {
+        if !fsio::walk_dir(&self.root, &dir).await? {
             return Ok(false);
         }
         let mut reference = false;
@@ -2257,8 +2268,7 @@ impl StorageBackend for FilesystemBackend {
     #[instrument(skip(self))]
     async fn list_deltaspaces(&self, bucket: &str) -> Result<Vec<String>, StorageError> {
         let deltaspaces_dir = self.bucket_dir(bucket).join("deltaspaces");
-        if !fsio::exists(&deltaspaces_dir).await? {
-            fsio::root_present(&self.root).await?;
+        if !fsio::walk_dir(&self.root, &deltaspaces_dir).await? {
             return Ok(Vec::new());
         }
 
@@ -2288,8 +2298,7 @@ impl StorageBackend for FilesystemBackend {
         let deltaspaces_dir = self.bucket_dir(bucket).join("deltaspaces");
         let scope_dir = self.deltaspace_dir(bucket, scope)?;
         // A stat error is an error (B11), never "no references".
-        if !fsio::dir_exists(&scope_dir).await? {
-            fsio::root_present(&self.root).await?;
+        if !fsio::walk_dir(&self.root, &scope_dir).await? {
             return Ok(Vec::new());
         }
         let mut prefixes = Vec::new();
@@ -2405,6 +2414,8 @@ impl StorageBackend for FilesystemBackend {
     }
 
     async fn total_size(&self, bucket: Option<&str>) -> Result<u64, StorageError> {
+        // A sum over a dead root is no data, not 0 bytes.
+        fsio::root_present(&self.root).await?;
         if let Some(b) = bucket {
             self.dir_size(&self.bucket_dir(b)).await
         } else {
@@ -2450,7 +2461,7 @@ impl StorageBackend for FilesystemBackend {
             deltaspaces_dir.join(dir_part)
         };
 
-        if !fsio::exists(&walk_root).await? {
+        if !fsio::walk_dir(&self.root, &walk_root).await? {
             return Ok(BulkListing::default());
         }
 
