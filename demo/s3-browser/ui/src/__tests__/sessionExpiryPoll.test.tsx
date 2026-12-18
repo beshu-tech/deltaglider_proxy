@@ -75,13 +75,16 @@ function FormWithInput() {
 test('a session that expires over unsaved input signs in again over the page and keeps the input (R3-03)', async () => {
   http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', version: '2.3.3', user: { name: 'admin', is_admin: true, permissions: [] } }));
   http.on('POST', '/_/api/admin/login', json({ ok: true }));
-  renderWithQuery(<ThemeProvider><Root /><FormWithInput /></ThemeProvider>);
-  await screen.findByRole('navigation', { name: 'Breadcrumb' }, SLOW);
   const success = vi.spyOn(message, 'success').mockImplementation(() => (() => {}) as never);
-  sessionValid = false;
-  act(() => {
+  // The tab comes back in the very task that paints the page.
+  const seen = new MutationObserver(() => {
+    if (!document.querySelector('nav[aria-label="Breadcrumb"]')) return;
+    seen.disconnect();
+    sessionValid = false;
     document.dispatchEvent(new Event('visibilitychange'));
   });
+  seen.observe(document.body, { childList: true, subtree: true });
+  renderWithQuery(<ThemeProvider><Root /><FormWithInput /></ThemeProvider>);
   const dialog = await screen.findByRole('dialog', { name: /Your session expired/ }, SLOW);
   sessionValid = true;
   await userEvent.type(within(dialog).getByLabelText('Admin password'), 'testpass');

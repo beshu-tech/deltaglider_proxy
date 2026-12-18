@@ -2,7 +2,7 @@
  * THE "sign in again" prompt of an admin session that expired mid-edit (sessionRelogin.ts): when it
  * opens, what it asks for, the sign-in and its answer. ReloginModal (classic) and ReloginDialog (new) render it.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { adminLogin, loginAs, whoami } from '../adminApi';
 import type { WhoamiResponse } from '../adminApi';
 import { plainError, type PlainError } from '../plainError';
@@ -26,7 +26,8 @@ export function useRelogin() {
   const [busy, setBusy] = useState(false);
   const resolveRef = useRef<((answer: ReloginAnswer) => void) | null>(null);
 
-  useEffect(() => {
+  // A layout effect: the prompt is ready in the commit that shows the page, not a task later.
+  useLayoutEffect(() => {
     const unregister = registerReloginHandler(
       () =>
         new Promise<ReloginAnswer>((resolve) => {

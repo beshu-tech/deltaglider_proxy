@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import { Layout, Spin, Grid, message } from 'antd';
 import useS3Browser from './useS3Browser';
 import TopBar from './components/TopBar';
@@ -297,7 +297,8 @@ export default function App() {
     });
   }, [refreshSessionGate]);
 
-  useEffect(() => {
+  // A layout effect: the poller is armed in the commit that shows the page, not a task later.
+  useLayoutEffect(() => {
     if (needsConnect || sessionLoading) return;
     const id = window.setInterval(() => void pollSession(), 5 * 60 * 1000);
     // A tab that comes back (a laptop that wakes up) checks at once, not up
