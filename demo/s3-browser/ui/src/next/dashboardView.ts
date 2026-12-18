@@ -317,10 +317,27 @@ export function diskMeters(m: Metrics): Meter[] {
 
 /** History points before the trend lines start. */
 export const WARM_UP_POINTS = 2;
+/** The newest points the charts keep, and the seconds between two of them once the trend lines run. */
+export const MAX_HISTORY = 60;
+export const SAMPLE_SECONDS = 5;
 
-/** "0.4/s", "12/s". */
+/** "0.4/s", "12/s"; a rate that rounds to 0.0 but is not zero reads "<0.1/s". */
 export function rateText(n: number): string {
+  if (n > 0 && n < 0.05) return '<0.1/s';
   return `${n < 10 ? n.toFixed(1) : fmtNum(Math.round(n))}/s`;
+}
+
+/** The rate of a tile: zero is said in words, so it never sits as "0.0/s" next to a total. */
+function rateTileValue(n: number): string {
+  return n > 0 ? rateText(n) : 'None now';
+}
+
+/** The note under "Recent Activity" for the trend lines: how much history exists, never a window the data does not fill. */
+function historyNote(window: string, points: number, auto: boolean): string {
+  if (!auto) return `${window} of data so far. Automatic refresh is off: each Refresh adds a sample`;
+  const cadence = `sample every ${SAMPLE_SECONDS} seconds while this tab is in view`;
+  if (points >= MAX_HISTORY) return `The last ${window}, a ${cadence}`;
+  return `${window} of data so far; the charts keep the last ${(MAX_HISTORY * SAMPLE_SECONDS) / 60} min. A ${cadence}`;
 }
 
 /** Requests per second of one history point. */
@@ -340,7 +357,7 @@ interface LiveTile {
  * `warming`: too few samples for a trend, so the tiles show the figures since
  * the proxy started. `live`: the figures of the kept window, with trend lines.
  */
-export function liveFigures(m: Metrics, history: HistoryPoint[], now: number) {
+export function liveFigures(m: Metrics, history: HistoryPoint[], now: number, auto: boolean) {
   const requests = sumOf(m, 'deltaglider_http_requests_total');
   const start = val(m, 'process_start_time_seconds');
   const uptime = uptimeText(start, now);
@@ -364,9 +381,9 @@ export function liveFigures(m: Metrics, history: HistoryPoint[], now: number) {
   const newest = history[history.length - 1];
   const rates = history.map((p) => perSecond(p.requests, p));
   const rate: LiveTile = live
-    ? { title: 'Requests', value: rateText(perSecond(newest.requests, newest)), tone: 'neutral', detail: `${fmtNum(requests)} ${sinceStart}`, spark: { values: rates, summary: `Requests per second ${range(rates, (n) => n.toFixed(1))}` } }
+    ? { title: 'Requests', value: rateTileValue(perSecond(newest.requests, newest)), tone: 'neutral', detail: `${fmtNum(requests)} ${sinceStart}`, spark: { values: rates, summary: `Requests per second ${range(rates, (n) => n.toFixed(1))}` } }
     : uptimeSeconds > 0
-      ? { title: 'Requests', value: rateText(requests / uptimeSeconds), tone: 'neutral', detail: `Average of ${fmtNum(requests)} ${noun(requests, 'request')} ${sinceStart}`, spark: null }
+      ? { title: 'Requests', value: rateTileValue(requests / uptimeSeconds), tone: 'neutral', detail: `Average of ${fmtNum(requests)} ${noun(requests, 'request')} ${sinceStart}`, spark: null }
       : { title: 'Requests', value: fmtNum(requests), tone: 'neutral', detail: `Requests ${sinceStart}`, spark: null };
 
   // The other tiles: the window when it has data, else the time since the start.
@@ -412,8 +429,10 @@ export function liveFigures(m: Metrics, history: HistoryPoint[], now: number) {
   return {
     state: live ? ('live' as const) : ('warming' as const),
     note: live
-      ? `The last ${window}, a sample every 5 seconds while this tab is in view`
-      : 'Collecting data: the trend lines start in a few seconds. Until then each tile shows the figure since the proxy started.',
+      ? historyNote(window, history.length, auto)
+      : auto
+        ? 'Collecting data: the trend lines start in a few seconds. Until then each tile shows the figure since the proxy started.'
+        : 'Automatic refresh is off: each Refresh adds a sample. Until there are two, each tile shows the figure since the proxy started.',
     window,
     tiles: [rate, latency, errorTile, cache],
   };

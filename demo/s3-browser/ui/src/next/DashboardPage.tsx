@@ -12,7 +12,7 @@ import { StatusText, type StatusTone } from '../kit/Status';
 import { withParams } from '../nextUi';
 import { noun } from '../utils';
 import { reachability } from './backendsView';
-import { dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, usageFigures, WARM_UP_POINTS, type HistoryPoint, type Totals } from './dashboardView';
+import { dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, usageFigures, MAX_HISTORY, SAMPLE_SECONDS, WARM_UP_POINTS, type HistoryPoint, type Totals } from './dashboardView';
 import { failureText } from './errorText';
 import { runHeading, runStatusWord, runTimeText } from './jobRunsView';
 import { ListHead, LoadFailed } from './ListParts';
@@ -20,11 +20,9 @@ import { settingsHref } from './settingsNav';
 import { formatClockShort } from '../dateTime';
 
 /** The classic dashboard's cadence; React Query does not poll a hidden tab. */
-const POLL_MS = 5000;
+const POLL_MS = SAMPLE_SECONDS * 1000;
 /** The cadence until the first trend points exist, so the charts start in seconds. */
 const WARM_UP_MS = 1000;
-/** The newest points the charts keep: five minutes at the cadence. */
-const MAX_HISTORY = 60;
 /** The newest runs the Recent Jobs card lists. */
 const RECENT_RUNS = 5;
 
@@ -210,7 +208,7 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
   const savings = useSavings();
   // The uptime follows the last scrape, not a ticking clock.
   const f = useMemo(() => dashboardFigures(parsePrometheus(metrics.data ?? ''), { now: metrics.dataUpdatedAt, version }), [metrics.data, metrics.dataUpdatedAt, version]);
-  const live = useMemo(() => liveFigures(parsePrometheus(metrics.data ?? ''), history, metrics.dataUpdatedAt), [metrics.data, metrics.dataUpdatedAt, history]);
+  const live = useMemo(() => liveFigures(parsePrometheus(metrics.data ?? ''), history, metrics.dataUpdatedAt, auto), [metrics.data, metrics.dataUpdatedAt, history, auto]);
   const refetch = () => void metrics.refetch();
 
   const head = (
@@ -237,7 +235,6 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
   const labels = history.map((p) => formatClockShort(p.at));
   const idle = live.state === 'idle';
   const collecting = <Quiet>Collecting data: the chart starts in a few seconds</Quiet>;
-  const note = live.state === 'warming' && !auto ? 'Automatic refresh is off: each Refresh adds a sample. Until there are two, each tile shows the figure since the proxy started.' : live.note;
 
   return (
     <>
@@ -248,7 +245,7 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
         <section className="next-board__section" aria-labelledby="next-live-title">
           <div className="next-board__head">
             <h2 id="next-live-title" className="kit-card__title">Recent Activity</h2>
-            <p className="kit-card__caption">{note}</p>
+            <p className="kit-card__caption">{live.note}</p>
           </div>
           {!idle && (
             <CardGrid>

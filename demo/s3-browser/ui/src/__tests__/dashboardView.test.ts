@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { NO_VALUE } from '../kit/logic';
-import { dashboardFigures, diskMeters, MAX_BUCKET_BARS, liveFigures, nextSnapshot, uptimeText, usageFigures, type HistoryPoint } from '../next/dashboardView';
+import { dashboardFigures, diskMeters, MAX_BUCKET_BARS, MAX_HISTORY, liveFigures, nextSnapshot, rateText, uptimeText, usageFigures, type HistoryPoint } from '../next/dashboardView';
 import { ringShare, stackSeries } from '../kit/chartLogic';
 import { METRICS_FIXTURE } from '../test/metrics';
 import { usageScan } from '../test/usage';
@@ -198,7 +198,7 @@ describe('disks and live tiles', () => {
   const START = 'process_start_time_seconds 1000\n';
 
   test('live: the newest rate per second, the window figures and trend lines', () => {
-    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10, 3, 1), point(5000, 50, 1, 0, 2), point(65_000, 25, 0, 0)], 1_100_000);
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10, 3, 1), point(5000, 50, 1, 0, 2), point(65_000, 25, 0, 0)], 1_100_000, true);
     expect([l.state, l.window]).toEqual(['live', '1 min']);
     expect(l.tiles.map((t) => [t.title, t.value, t.detail])).toEqual([
       ['Requests', '5.0/s', '500 since the proxy started'],
@@ -210,7 +210,7 @@ describe('disks and live tiles', () => {
   });
 
   test('warming: the figures since the start, no trend line yet', () => {
-    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10)], 1_100_000);
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10)], 1_100_000, true);
     expect(l.state).toBe('warming');
     expect(l.note).toMatch(/^Collecting data/);
     expect(l.tiles.map((t) => [t.value, t.detail, t.spark])).toEqual([
@@ -222,13 +222,33 @@ describe('disks and live tiles', () => {
   });
 
   test('a window with no requests falls back to the figures since the start', () => {
-    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 0), point(5000, 0)], 1_100_000);
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 0), point(5000, 0)], 1_100_000, true);
     expect(l.state).toBe('live');
     expect(l.tiles.slice(1).map((t) => t.detail)).toEqual(['Of the requests since the proxy started', '10 of 500 requests since the proxy started', '75 hits of 100 lookups since the proxy started']);
   });
 
+  test('the note says how much history exists, never a window longer or shorter than the data', () => {
+    const m = parsePrometheus(METRICS_FIXTURE + START);
+    const short = liveFigures(m, [point(0, 10), point(1000, 10)], 1_100_000, true).note;
+    expect(short).toBe('1 s of data so far; the charts keep the last 5 min. A sample every 5 seconds while this tab is in view');
+    const some = liveFigures(m, [point(0, 10), point(65_000, 10)], 1_100_000, true).note;
+    expect(some).toMatch(/^1 min of data so far; the charts keep the last 5 min/);
+    const full = Array.from({ length: MAX_HISTORY }, (_, i) => point(i * 5000, 1));
+    expect(liveFigures(m, full, 1_100_000, true).note).toBe('The last 5 min, a sample every 5 seconds while this tab is in view');
+    expect(liveFigures(m, [point(0, 10), point(5000, 10)], 1_100_000, false).note).toBe('5 s of data so far. Automatic refresh is off: each Refresh adds a sample');
+  });
+
+  test('a rate of zero is said in words and keeps the total since the start; a tiny rate is never 0.0/s', () => {
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10), point(5000, 0)], 1_100_000, true);
+    expect(l.tiles[0]).toMatchObject({ title: 'Requests', value: 'None now', detail: '500 since the proxy started' });
+    const slow = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10)], 100_000_000, true);
+    expect(slow.tiles[0].value).toBe('<0.1/s');
+    expect(rateText(0)).toBe('0.0/s');
+    expect(rateText(0.03)).toBe('<0.1/s');
+  });
+
   test('idle: no request since the start is one note and no tile', () => {
-    const l = liveFigures(parsePrometheus(START), [], 6_400_000);
+    const l = liveFigures(parsePrometheus(START), [], 6_400_000, true);
     expect([l.state, l.tiles]).toEqual(['idle', []]);
     expect(l.note).toBe('No requests since the proxy started 1h 30m ago. The live figures start with the first request.');
   });
