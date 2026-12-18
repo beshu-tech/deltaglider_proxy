@@ -154,6 +154,16 @@ describe('Dashboard', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Disks' }).closest('section')).toHaveTextContent('Not measured yet');
   });
 
+  test('a failed first scrape stops the polling: Retry stays the same button until it is pressed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    http.on('GET', '/_/metrics', text('', 500));
+    board();
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(scrapes()).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry);
+  });
+
   test('backends as chips with the state in words, each a link to its page; the newest jobs as links', async () => {
     http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
     board();
