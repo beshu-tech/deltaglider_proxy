@@ -48,9 +48,13 @@ test('Ctrl+K opens Go To: a combobox and a listbox of buckets, the count read al
   await user.keyboard('{Enter}');
   expect(navigate).toHaveBeenCalledWith('/_/browse/photos/?ui=next');
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Go To' })).toBeNull());
-  // The place is now the first recent one.
+  // The place is now the first recent one, also while the bucket list of the second opening is still on its way.
+  queryClient.clear();
+  invalidateListBucketsCache();
+  const slow = '<ListAllMyBucketsResult><Buckets><Bucket><Name>photos</Name><CreationDate>2026-01-01T00:00:00.000Z</CreationDate></Bucket></Buckets></ListAllMyBucketsResult>';
+  http.on('GET', /^\/(\?|$)/, () => new Promise<Response>((r) => setTimeout(() => r(new Response(slow, { status: 200, headers: { 'content-type': 'application/xml' } })), 300)));
   await user.keyboard('{Control>}k{/Control}');
-  const recent = within(palette()).getByRole('group', { name: 'Recent' });
+  const recent = await within(palette()).findByRole('group', { name: 'Recent' });
   expect(within(recent).getByRole('option', { name: 'photos' })).toBeInTheDocument();
 });
 

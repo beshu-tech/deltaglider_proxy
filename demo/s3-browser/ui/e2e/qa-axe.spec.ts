@@ -19,7 +19,8 @@ const STEP_LIMIT_MS = 60_000;
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with `npm run e2e:qa`');
 test.describe.configure({ timeout: 420_000 });
 
-const setInterface = (page: Page, ui: 'classic' | 'next') => page.evaluate((v) => localStorage.setItem('dg-ui', v), ui);
+const setInterface = (page: Page, ui: 'classic' | 'next') =>
+  page.evaluate((v) => { localStorage.setItem('dg-ui', v); sessionStorage.removeItem('dg-ui'); }, ui);
 
 test.beforeAll(async () => {
   const s3 = new S3Client({ endpoint: proxy.url, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY } });
@@ -46,6 +47,8 @@ for (const ui of ['classic', 'next'] as const) {
       await page.getByLabel(/^admin password$/i).fill(PASSWORD);
       await page.getByRole('button', { name: /^sign in$/i }).click();
       await expect(page.getByRole('heading', { level: 1, name: /sign in/i })).toHaveCount(0, { timeout: 30_000 });
+      // A next page still open rewrites `dg-ui=next` when its URL changes: leave it by URL, then store the choice on the classic page.
+      await page.goto('/_/admin/dashboard?ui=classic');
       await setInterface(page, 'classic');
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto('/_/admin/dashboard');

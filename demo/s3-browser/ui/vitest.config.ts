@@ -11,7 +11,8 @@ export default mergeConfig(
       projects: [
         {
           extends: true,
-          test: { name: 'unit', environment: 'node', include: ['src/**/*.test.ts'] },
+          // The source-scan guards parse the whole tree (0.5-1 s alone); a loaded host takes them past the 5 s default.
+          test: { name: 'unit', environment: 'node', include: ['src/**/*.test.ts'], testTimeout: 30_000 },
         },
         {
           extends: true,

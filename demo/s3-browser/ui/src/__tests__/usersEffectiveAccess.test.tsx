@@ -1,5 +1,5 @@
 // Effective access on the user page (#213): the proxy's trace decides; the page sends the request line and shows the answer.
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider } from 'react-aria-components';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -33,14 +33,15 @@ const open = () =>
 const traces = () => http.calls.filter((c) => c.path === '/_/api/admin/config/trace');
 
 test('a key: one trace with the user id; the answer names the deciding rule and its group', async () => {
-  const u = userEvent.setup();
   http.on('POST', '/_/api/admin/config/trace', trace({ user: 'ci-uploader', allowed: true, stage: 'policy', reason: 'allow_matched', action: 'read', list_scope: null, rules: [{ ...ENGINEERING.permissions[0], source: { kind: 'group', id: 1, name: 'Engineering' } }] }));
   open();
   await screen.findByRole('heading', { name: 'Effective Access' });
   const answer = screen.getByRole('status', { name: 'Effective access answer' });
   expect(answer).toHaveTextContent('Enter a key to see the answer');
   expect(traces()).toEqual([]);
-  await u.type(screen.getByRole('textbox', { name: 'Key' }), 'fw/v1.zip');
+  // Every letter changes the field in the same tick: the debounce, not the speed of a typist, makes it one request.
+  const field = screen.getByRole('textbox', { name: 'Key' });
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9]) fireEvent.change(field, { target: { value: 'fw/v1.zip'.slice(0, n) } });
   await waitFor(() => expect(answer).toHaveTextContent('Allowed'));
   expect(answer).toHaveTextContent('A rule allows it, and no rule denies it');
   expect(answer).toHaveTextContent('From the group Engineering');
@@ -59,11 +60,13 @@ test('List with a prefix and a client IP: the list request line; a denial names 
   await u.type(screen.getByRole('textbox', { name: 'Client IP Address' }), '10.0.0.7');
   await u.type(screen.getByRole('textbox', { name: 'Prefix' }), 'secret/');
   const answer = screen.getByRole('status', { name: 'Effective access answer' });
+  // The answer is the same for every request: wait for the request that holds the whole input.
+  const whole = { method: 'GET', path: '/releases', query: 'list-type=2&prefix=secret%2F', source_ip: '10.0.0.7', user_id: 3 };
+  await waitFor(() => expect(traces()[traces().length - 1]?.body).toEqual(whole));
   await waitFor(() => expect(answer).toHaveTextContent('Denied'));
   expect(answer).toHaveTextContent('A deny rule matches; a deny wins over an allow');
   expect(answer).toHaveTextContent('Own rule');
   expect(answer).toHaveTextContent('ci-uploader cannot read under releases/secret/');
-  expect(traces()[traces().length - 1]?.body).toEqual({ method: 'GET', path: '/releases', query: 'list-type=2&prefix=secret%2F', source_ip: '10.0.0.7', user_id: 3 });
 });
 
 test('a refused trace shows the reason, not an answer', async () => {
