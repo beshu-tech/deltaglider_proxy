@@ -106,10 +106,10 @@ bad()  { FAIL=$((FAIL+1)); printf '\033[31mFAIL\033[0m %s\n' "$*"; }
 check(){ if "$@" >/dev/null 2>&1; then ok "${ASSERT}"; else bad "${ASSERT}"; fi; }
 
 # SIGTERM, then up to ~20 s for the exit (the capability probe removes its keys), then SIGKILL.
-stop_proxy() {
-  local pid
-  [[ -f "${DIR}/proxy.pid" ]] || return 0
-  pid="$(cat "${DIR}/proxy.pid")"
+stop_proxy() {  # stop_proxy [dir of proxy.pid, default DIR]
+  local pid pdir="${1:-${DIR}}"
+  [[ -f "${pdir}/proxy.pid" ]] || return 0
+  pid="$(cat "${pdir}/proxy.pid")"
   kill "${pid}" 2>/dev/null || return 0
   for _ in $(seq 1 40); do
     kill -0 "${pid}" 2>/dev/null || return 0
@@ -119,6 +119,7 @@ stop_proxy() {
 }
 
 cleanup() {
+  stop_proxy "${DIR}/probe"
   stop_proxy
   rm -rf "${DIR}"
 }
@@ -152,7 +153,8 @@ port_in_use() {
 # ── Acquire prod state ──────────────────────────────────────────────────
 # shellcheck disable=SC2012 # the names are our own dgp-backup-*.zip
 BACKUP="${1:-$(ls -t "${TMP_ROOT}"/dgp-backup-*.zip 2>/dev/null | head -1 || true)}"
-start_proxy() {
+start_proxy() {  # start_proxy [dir to run in, default DIR]
+  local rdir="${1:-${DIR}}"
   # Fail loudly if something already holds the port — otherwise the health
   # probe below would happily talk to a STALE instance and every assertion
   # would test the wrong process (same trap tests/common/mod.rs guards).
@@ -163,17 +165,17 @@ start_proxy() {
   # `&` on the proxy command alone: `$!` must be the proxy's PID, not a
   # subshell's (killing a subshell leaves the proxy running with prod
   # credentials, and the next start finds the port taken).
-  ( cd "${DIR}" || exit 1
+  ( cd "${rdir}" || exit 1
     clean_dgp_env
     # No outside network: the 'enforce' gate would exit when every backend is remote.
-    DGP_BOOT_BACKEND_PROBE=warn DGP_LISTING_FACTS_GC=false nohup "${BIN}" --listen "127.0.0.1:${PORT}" > "${DIR}/proxy.log" 2>&1 &
-    echo $! > "${DIR}/proxy.pid" )
+    DGP_BOOT_BACKEND_PROBE=warn DGP_LISTING_FACTS_GC=false nohup "${BIN}" --listen "127.0.0.1:${PORT}" > "${rdir}/proxy.log" 2>&1 &
+    echo $! > "${rdir}/proxy.pid" )
   for _ in $(seq 1 40); do
     curl -fsS -o /dev/null "${BASE}/_/health" 2>/dev/null && return 0
     sleep 0.5
   done
   echo "ERROR: proxy did not become healthy; log tail:" >&2
-  tail -20 "${DIR}/proxy.log" >&2
+  tail -20 "${rdir}/proxy.log" >&2
   return 1
 }
 
@@ -218,7 +220,6 @@ if [[ -n "${BACKUP}" && -f "${BACKUP}" ]]; then
   echo "==> Source: backup zip ${BACKUP}"
   neutralize_backup "${BACKUP}" "${DIR}/backup-safe.zip"
   BACKUP="${DIR}/backup-safe.zip"
-  mkdir -p "${DIR}/data" && : > "${DIR}/data/.dg-root"
   IAM_MODE="$(unzip -p "${BACKUP}" config.yaml | python3 -c "
 import sys, yaml
 print(((yaml.safe_load(sys.stdin) or {}).get('access') or {}).get('iam_mode', 'gui'))")"
@@ -285,7 +286,6 @@ elif [[ -d ${TMP_ROOT}/dgp-prod-local ]]; then
   # proxy generates a fresh password and quarantines the cloned DB.
   cp "${TMP_ROOT}"/dgp-prod-local/.deltaglider_bootstrap_hash "${DIR}/" 2>/dev/null || true
   neutralize_yaml "${DIR}/deltaglider_proxy.yaml" "${DIR}/deltaglider_proxy.yaml"
-  mkdir -p "${DIR}/data" && : > "${DIR}/data/.dg-root"
 else
   echo "ERROR: no prod state found (no backup zip, no ${TMP_ROOT}/dgp-prod-local)" >&2
   exit 1
@@ -293,6 +293,27 @@ fi
 
 YAML="${DIR}/deltaglider_proxy.yaml"
 KEEP_ENV="${KEEP_ENV} $(env_refs < "${YAML}" | tr '\n' ' ')"
+
+# S3 identity of the script. A declarative YAML can hold an IAM user whose access key id
+# equals the bootstrap key id (prod: `admin`), and its secret then wins over the bootstrap
+# secret. So the script adds its own full-access user to the throwaway YAML and signs as it.
+S3_KEY="admin"
+S3_SECRET="${PW}"
+if [[ "$(python3 -c "import sys, yaml; print(((yaml.safe_load(open(sys.argv[1])) or {}).get('access') or {}).get('iam_mode', 'gui'))" "${YAML}")" == declarative ]]; then
+  S3_KEY="PRODCONFHARNESSKEY1"
+  S3_SECRET="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  S3_KEY="${S3_KEY}" S3_SECRET="${S3_SECRET}" python3 - "${YAML}" <<'PY'
+import os, sys, yaml
+cfg = yaml.safe_load(open(sys.argv[1])) or {}
+users = cfg.setdefault('access', {}).setdefault('iam_users', [])
+assert not any(u.get('access_key_id') == os.environ['S3_KEY'] for u in users)
+users.append({'name': 'prodconf-harness', 'access_key_id': os.environ['S3_KEY'],
+              'secret_access_key': os.environ['S3_SECRET'], 'enabled': True,
+              'permissions': [{'id': 0, 'effect': 'Allow', 'actions': ['*'], 'resources': ['*']}]})
+yaml.safe_dump(cfg, open(sys.argv[1], 'w'), sort_keys=False)
+PY
+  note "declarative IAM: S3 steps sign as the harness user 'prodconf-harness' (added to the throwaway YAML)"
+fi
 
 # Filesystem backends in the restored YAML may point at the source dir's
 # relative ./data — make sure relative paths resolve inside OUR dir (they
@@ -399,7 +420,7 @@ check curl -fsS -c "${COOKIES}" -X POST "${BASE}/_/api/admin/login" \
 # Filesystem-routed buckets have no directory yet in a fresh clone —
 # create them through the S3 API (safe: their backend path lives inside
 # the throwaway dir). Remote s3-backed buckets are NEVER created/touched.
-export AWS_ACCESS_KEY_ID=admin AWS_SECRET_ACCESS_KEY="${PW}" AWS_EC2_METADATA_DISABLED=true
+export AWS_ACCESS_KEY_ID="${S3_KEY}" AWS_SECRET_ACCESS_KEY="${S3_SECRET}" AWS_EC2_METADATA_DISABLED=true
 EP=(--endpoint-url "${BASE}")
 while read -r fsb; do
   [[ -n "$fsb" ]] && aws "${EP[@]}" s3 mb "s3://${fsb}" >/dev/null 2>&1 || true
@@ -495,7 +516,7 @@ if [[ -n "${NA_USER:-}" && -n "${FS_BUCKET}" ]]; then
   if AWS_ACCESS_KEY_ID="${NA_KEY}" AWS_SECRET_ACCESS_KEY="${NA_SECRET}" \
      aws "${EP[@]}" s3 cp "${DIR}/blob.bin" "s3://${FS_BUCKET}/__prodconf_denied/blob.bin" --no-progress >/dev/null 2>&1; then
     bad "${ASSERT} — write unexpectedly SUCCEEDED"
-    AWS_ACCESS_KEY_ID=admin AWS_SECRET_ACCESS_KEY="${PW}" \
+    AWS_ACCESS_KEY_ID="${S3_KEY}" AWS_SECRET_ACCESS_KEY="${S3_SECRET}" \
       aws "${EP[@]}" s3 rm "s3://${FS_BUCKET}/__prodconf_denied/blob.bin" >/dev/null 2>&1 || true
   else
     ok "${ASSERT}"
@@ -617,6 +638,49 @@ else
       if [[ "${CODE}" == 403 ]]; then ok "${ASSERT}"; else bad "${ASSERT}: HTTP ${CODE}"; fi
     fi
   done <<<"${PUBLIC_LINES}"
+fi
+
+# ── 10. .dg-root: per filesystem backend, does boot refuse an existing EMPTY directory? ──
+# The script never writes the marker. The run above started in a fresh directory, where the
+# proxy creates each data directory with its marker. Prod may hold an empty directory
+# instead: the probe below boots the YAML over empty relative directories and reads the log.
+ASSERT="no filesystem backend refused its data directory in the fresh run"
+if grep -q "\[storage\] the data directory .* \.dg-root" "${DIR}/proxy.log"; then bad "${ASSERT}"; else ok "${ASSERT}"; fi
+FS_ROOTS="$(python3 - "${YAML}" <<'PY'
+import sys, yaml
+s = (yaml.safe_load(open(sys.argv[1])) or {}).get('storage') or {}
+for b in s.get('backends') or []:
+    if b.get('type') == 'filesystem':
+        print(b['name'], b.get('path', ''), sep='\t')
+if isinstance(s.get('filesystem'), str):
+    print('default', s['filesystem'], sep='\t')
+PY
+)"
+if [[ -z "${FS_ROOTS}" ]]; then
+  note "dg-root: the YAML has no filesystem backend"
+else
+  stop_proxy
+  for _ in $(seq 1 20); do port_in_use "${PORT}" || break; sleep 0.5; done
+  PDIR="${DIR}/probe"
+  mkdir -p "${PDIR}" && cp "${YAML}" "${PDIR}/deltaglider_proxy.yaml"
+  cp "${DIR}/.deltaglider_bootstrap_hash" "${PDIR}/" 2>/dev/null || true
+  while IFS=$'\t' read -r FN FP; do
+    [[ "${FP}" == /* || -z "${FP}" ]] || mkdir -p "${PDIR}/${FP}"
+  done <<<"${FS_ROOTS}"
+  if start_proxy "${PDIR}" >/dev/null 2>&1; then
+    while IFS=$'\t' read -r FN FP; do
+      if [[ "${FP}" == /* || -z "${FP}" ]]; then
+        note "dg-root: backend '${FN}' (${FP:-no path}): absolute path, not probed; an existing empty directory on its parent's device is refused, so create ${FP}/.dg-root before the upgrade"
+      elif grep -qF "${FP#./}' is empty and has no .dg-root" "${PDIR}/proxy.log"; then
+        note "dg-root: backend '${FN}' (${FP}): an existing empty directory is REFUSED; on prod create ${FP}/.dg-root if the directory is empty (a missing directory is created, one with files is adopted)"
+      else
+        note "dg-root: backend '${FN}' (${FP}): served even when the directory exists empty"
+      fi
+    done <<<"${FS_ROOTS}"
+  else
+    note "dg-root: the probe boot failed; per-backend verdicts missing"
+  fi
+  stop_proxy "${PDIR}"
 fi
 
 echo
