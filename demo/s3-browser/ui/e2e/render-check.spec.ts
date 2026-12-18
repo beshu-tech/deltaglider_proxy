@@ -3257,12 +3257,11 @@ test.describe('Dashboard', () => {
         expect.soft(await keyboardDefects(page), `${tag}: dashboard tab stops`).toEqual([]);
 
         // A failed scrape is one state with Retry; an empty scrape shows no values.
-        await page.unroute('**/_/metrics');
+        // A newer route wins: no moment with no mock, where the real proxy would answer.
         await page.route('**/_/metrics', (route) => route.fulfill({ status: 500, body: 'boom' }));
         await page.reload();
         await expect(page.getByRole('heading', { name: 'The Metrics Cannot Be Loaded' })).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `dashboard-failed-${tag}`);
-        await page.unroute('**/_/metrics');
         await page.route('**/_/metrics', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: '' }));
         await page.getByRole('button', { name: 'Retry' }).click();
         // No request since the start: one note, no tiles or traffic charts.

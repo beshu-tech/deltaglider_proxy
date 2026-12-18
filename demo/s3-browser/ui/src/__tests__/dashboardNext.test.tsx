@@ -164,6 +164,18 @@ describe('Dashboard', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry);
   });
 
+  test('a first scrape that fails after the warm-up tick stops the polling too: a later 200 never replaces Retry', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    http.on('GET', '/_/metrics', () => new Promise<Response>((r) => setTimeout(() => r(text('boom', 500)), 2_500)));
+    board();
+    await act(() => vi.advanceTimersByTimeAsync(2_600));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(scrapes()).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry);
+  });
+
   test('backends as chips with the state in words, each a link to its page; the newest jobs as links', async () => {
     http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
     board();
