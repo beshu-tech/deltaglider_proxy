@@ -76,35 +76,34 @@ test('R2-18: with no row open the list is not capped at 390px, and the empty det
   }
 });
 
-test('R2-19: no page title of the new interface breaks inside a word at 390px', async ({ page, baseURL }) => {
-  // One load per Settings page: 24 s on a quiet host, so the 30 s default fails under load.
-  test.setTimeout(120_000);
-  await signIn(page, baseURL, 'next');
-  await page.setViewportSize({ width: 390, height: 844 });
-  const broken: string[] = [];
+test.describe('R2-19: no page title of the new interface breaks inside a word at 390px', () => {
   for (const path of ADMIN) {
-    await page.goto(`${path}?ui=next`);
-    await settle(page);
-    const found = await page.evaluate(() => {
-      const out: string[] = [];
-      for (const h of document.querySelectorAll('h1.next-title')) {
-        const text = (h.textContent ?? '').trim();
-        const range = document.createRange();
-        for (const m of text.matchAll(/\S+/g)) {
-          const node = [...h.childNodes].find((n) => n.nodeType === 3 && (n.textContent ?? '').includes(m[0]));
-          if (!node) continue;
-          const at = (node.textContent ?? '').indexOf(m[0]);
-          range.setStart(node, at);
-          range.setEnd(node, at + m[0].length);
-          // One word on two lines has two client rects of different tops.
-          if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) out.push(m[0]);
+    test(path, async ({ page, baseURL }) => {
+      await signIn(page, baseURL, 'next');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${path}?ui=next`);
+      await expect(page.locator('h1.next-title').first()).toBeVisible({ timeout: 30_000 });
+      await page.evaluate(() => document.fonts.ready);
+      const broken = await page.evaluate(() => {
+        const out: string[] = [];
+        for (const h of document.querySelectorAll('h1.next-title')) {
+          const text = (h.textContent ?? '').trim();
+          const range = document.createRange();
+          for (const m of text.matchAll(/\S+/g)) {
+            const node = [...h.childNodes].find((n) => n.nodeType === 3 && (n.textContent ?? '').includes(m[0]));
+            if (!node) continue;
+            const at = (node.textContent ?? '').indexOf(m[0]);
+            range.setStart(node, at);
+            range.setEnd(node, at + m[0].length);
+            // One word on two lines has two client rects of different tops.
+            if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) out.push(m[0]);
+          }
         }
-      }
-      return out;
+        return out;
+      });
+      expect(broken).toEqual([]);
     });
-    for (const w of found) broken.push(`${path}: ${w}`);
   }
-  expect(broken).toEqual([]);
 });
 
 for (const width of [1024, 768]) {
