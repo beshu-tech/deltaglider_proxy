@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 #[tokio::test]
 async fn pinned_range_read_errors_when_source_changes_generation() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let backend = FilesystemBackend::new(dir.path().to_path_buf())
         .await
         .expect("fs backend");

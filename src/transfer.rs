@@ -2663,7 +2663,7 @@ mod tests {
 
     async fn fs_engine_with(dir: &std::path::Path, buckets: &[&str]) -> Arc<DynEngine> {
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir))
                 .await
                 .unwrap(),
         );
@@ -2686,7 +2686,7 @@ mod tests {
     async fn a_delta_copied_into_a_bucket_without_compression_is_stored_plain() {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -2874,7 +2874,7 @@ mod tests {
     async fn delta_fast_path_refuses_a_source_overwritten_after_head() {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -3005,7 +3005,7 @@ mod tests {
     async fn delta_fast_path_never_seeds_over_an_unreadable_dest_reference() {
         let dir = tempfile::tempdir().unwrap();
         let faulty = crate::storage::FaultyFs::new(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -3114,7 +3114,7 @@ mod tests {
     async fn a_cut_heal_keeps_its_write_count_until_its_write_lands() {
         let dir = tempfile::tempdir().unwrap();
         let faulty = crate::storage::FaultyFs::new(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -3209,7 +3209,7 @@ mod tests {
     async fn a_stalled_source_read_is_cut_with_its_caller_and_frees_the_dest() {
         let dir = tempfile::tempdir().unwrap();
         let faulty = crate::storage::FaultyFs::new(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -5117,7 +5117,7 @@ mod counted_delete_tests {
     async fn a_cut_background_delete_keeps_its_write_count_until_the_delete_returns() {
         let dir = tempfile::tempdir().unwrap();
         let faulty = crate::storage::FaultyFs::new(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -5194,7 +5194,7 @@ mod counted_delete_tests {
 
     async fn faulty_engine(dir: &std::path::Path) -> (Arc<DynEngine>, crate::storage::Faults) {
         let faulty = crate::storage::FaultyFs::new(
-            crate::storage::FilesystemBackend::new(dir.to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir))
                 .await
                 .unwrap(),
         );

@@ -324,7 +324,7 @@ async fn the_boot_conversion_is_refused_without_atomic_writes() {
 /// backend and why; GET and LIST work; a plaintext bucket stays writable.
 #[tokio::test]
 async fn a_read_only_bucket_refuses_s3_writes_and_serves_reads() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let env = read_only_env("atoms3", &["atoms3"], &dir.path().join("flag")).await;
     let c = env.server.s3_client().await;
     c.create_bucket()
@@ -428,7 +428,7 @@ async fn a_read_only_bucket_refuses_s3_writes_and_serves_reads() {
 /// with the reason; into a plaintext bucket: stored (204).
 #[tokio::test]
 async fn a_read_only_bucket_refuses_form_post() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let env = read_only_env("atomform", &["atomform"], &dir.path().join("flag")).await;
     let r = common::signed_form_post(
         &env.ep(),
@@ -467,7 +467,7 @@ async fn a_read_only_bucket_refuses_form_post() {
 /// job on the read-only bucket: 403 with the reason.
 #[tokio::test]
 async fn a_read_only_bucket_refuses_admin_bulk_writes() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let env = read_only_env("atombulk", &["atombulk"], &dir.path().join("flag")).await;
     let c = env.server.s3_client().await;
     c.create_bucket()
@@ -519,7 +519,7 @@ async fn a_read_only_bucket_refuses_admin_bulk_writes() {
 /// into the read-only bucket is refused with the reason.
 #[tokio::test]
 async fn a_read_only_bucket_refuses_jobs_that_write_into_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let env = read_only_env("atomjobs", &["atomjobs"], &dir.path().join("flag")).await;
     for open_window in [false, true] {
         let (code, v) = env.reencrypt("atomjobs", open_window).await;
@@ -553,7 +553,7 @@ async fn a_read_only_bucket_refuses_jobs_that_write_into_it() {
 /// (the scheduler and the event consumer defer on the same rule).
 #[tokio::test]
 async fn replication_into_a_read_only_bucket_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let flag = dir.path().join("flag");
     let mut env = Env::new("atomrsrc", &[]).await;
     let client = env.server.s3_client().await;
@@ -601,7 +601,7 @@ async fn replication_into_a_read_only_bucket_is_refused() {
 /// read-only buckets before.
 #[tokio::test]
 async fn check_again_lifts_read_only_when_the_backend_has_atomic_writes() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let flag = dir.path().join("flag");
     let env = read_only_env("atomlift", &["atomlift"], &flag).await;
     let (_, v) = send(env.admin.get(format!("{}/_/api/admin/backends", env.ep()))).await;
@@ -812,11 +812,12 @@ async fn the_only_backend_without_atomic_writes_offers_no_proxy_aes() {
 /// encrypts with the proxy, and whose verdict is non-CAS.
 #[tokio::test]
 async fn read_only_holds_before_the_router_resolves_the_bucket() {
-    let data = tempfile::TempDir::new().unwrap();
+    let data = crate::common::data_dir();
     let local = data.path().join("local");
     let dr = data.path().join("dr");
     std::fs::create_dir_all(dr.join("photos")).unwrap();
     std::fs::create_dir_all(&local).unwrap();
+    crate::common::mark_root(&local);
     let doc = format!(
         "access:\n  access_key_id: {}\n  secret_access_key: {}\n\
          storage:\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: {}\n\
@@ -874,7 +875,7 @@ async fn read_only_holds_before_the_router_resolves_the_bucket() {
 /// the rule's catch-up run copies what it skipped.
 #[tokio::test]
 async fn replication_into_a_read_only_destination_is_visible_and_does_not_pin_the_outbox() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let flag = dir.path().join("flag");
     let mut env = Env::new("atomcsrc", &[]).await;
     let client = env.server.s3_client().await;

@@ -157,7 +157,7 @@ async fn assert_list_matches_head(engine: &Arc<DynEngine>, label: &str, lists_ba
 async fn listed_storage_facts_equal_the_head_on_the_filesystem() {
     for enc in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let fs = crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        let fs = crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap();
         let engine = if enc { encrypted(fs) } else { plain(fs) };
@@ -225,7 +225,7 @@ async fn listed_storage_facts_equal_the_head_on_s3_with_no_head() {
 async fn an_anonymous_reader_gets_no_storage_facts() {
     let dir = tempfile::tempdir().unwrap();
     let engine = plain(
-        crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap(),
     );

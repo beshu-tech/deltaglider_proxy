@@ -59,7 +59,7 @@ fn spawn_expect_exit_with_db_key(
     config: &str,
     db_key: Option<&str>,
 ) -> (std::process::ExitStatus, String) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::common::data_dir();
     let config_path = dir.path().join("test.yaml");
     std::fs::write(&config_path, config).expect("write config");
     let mut cmd = common::proxy_binary();
@@ -85,7 +85,7 @@ fn spawn_expect_exit_with_db_key(
 
 #[test]
 fn test_noncas_backend_with_client_writable_bucket_fails_boot() {
-    let dir = tempfile::tempdir().expect("data dir");
+    let dir = crate::common::data_dir();
     let config = boot_doc(&format!(
         "{}buckets:\n  mirror:\n    backend: b2sim\n",
         b2sim_yaml(&dir.path().join("local"))
@@ -114,7 +114,7 @@ fn test_noncas_backend_with_client_writable_bucket_fails_boot() {
 /// that names the variable (every instance must share the key).
 #[test]
 fn test_sync_bucket_without_config_db_key_fails_boot() {
-    let dir = tempfile::tempdir().expect("data dir");
+    let dir = crate::common::data_dir();
     let config = boot_doc(&format!("filesystem: \"{}\"\n", dir.path().display()));
     let (status, output) = spawn_expect_exit_with_db_key(&config, None);
     assert!(!status.success(), "boot must FAIL, output:\n{output}");
@@ -129,7 +129,7 @@ async fn test_single_instance_and_marked_bucket_boot_fine() {
     crate::common::expect_server_errors(
         "CreateBucket answers 503 while a backend is unprobed or dead",
     );
-    let local = tempfile::tempdir().expect("local-disk dir");
+    let local = crate::common::data_dir();
     // (a) Single instance (no config_sync_bucket): the gate skips entirely —
     //     the same forced-non-CAS backend + routed bucket boots.
     let server = TestServer::builder()
@@ -162,7 +162,7 @@ async fn test_hot_apply_rejects_routing_client_writable_bucket_to_noncas_backend
     crate::common::expect_server_errors(
         "CreateBucket answers 503 while a backend is unprobed or dead",
     );
-    let local = tempfile::tempdir().expect("local-disk dir");
+    let local = crate::common::data_dir();
     // Boot single-instance (gate skipped), then try to APPLY a config that
     // turns on multi-instance with the client-writable bucket still routed to
     // the forced-non-CAS backend → the pre-commit gate must refuse.
@@ -235,7 +235,7 @@ async fn test_create_bucket_on_noncas_backend_is_refused_multi_instance() {
     crate::common::expect_server_errors(
         "CreateBucket answers 503 while a backend is unprobed or dead",
     );
-    let local = tempfile::tempdir().expect("local-disk dir");
+    let local = crate::common::data_dir();
     let server = TestServer::builder()
         .auth("k", "s")
         .config_sync_bucket("dgp-sync")
@@ -279,7 +279,7 @@ async fn test_create_bucket_on_noncas_backend_is_refused_multi_instance() {
 /// when no bucket policy routes there.
 #[test]
 fn test_noncas_default_backend_without_policies_fails_boot() {
-    let dir = tempfile::tempdir().expect("data dir");
+    let dir = crate::common::data_dir();
     let config = boot_doc(&format!(
         "backends:\n  - name: b2sim\n    type: s3\n    endpoint: \"http://127.0.0.1:1\"\n    \
          region: \"us-east-1\"\n    force_path_style: true\n    access_key_id: \"x\"\n    \

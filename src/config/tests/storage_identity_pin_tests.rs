@@ -77,7 +77,7 @@ fn load(form: &str, yaml: &str) -> Config {
 #[tokio::test]
 async fn lock_key_key_id_and_marker_identity_are_pinned() {
     for (form, yaml) in fs_forms(std::path::Path::new("/unused")) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let yaml = yaml.replace("/unused", &dir.path().display().to_string());
         let engine = DynEngine::new(&load(form, &yaml), None).await.unwrap();
         engine.create_bucket("releases").await.unwrap();
@@ -132,7 +132,7 @@ async fn lock_key_key_id_and_marker_identity_are_pinned() {
             matches!(opened, ConversionReply::Opened(_)),
             "{form}: {opened:?}"
         );
-        let raw = crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        let raw = crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap();
         let marker = raw

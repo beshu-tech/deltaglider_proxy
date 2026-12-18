@@ -77,7 +77,7 @@ async fn a_scan_cut_by_the_page_budget_reads_no_baseline() {
 
 async fn fs_engine_with_one_object() -> (tempfile::TempDir, DynEngine, crate::storage::Faults) {
     let dir = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(dir.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
         .await
         .unwrap();
     fs.create_bucket("b").await.unwrap();
@@ -176,7 +176,7 @@ async fn an_s3_scan_holds_at_most_one_page_of_baselines() {
 #[tokio::test]
 async fn a_filesystem_scan_streams_its_baselines_in_batches() {
     let dir = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(dir.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
         .await
         .unwrap();
     fs.create_bucket("b").await.unwrap();

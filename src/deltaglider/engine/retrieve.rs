@@ -2152,9 +2152,10 @@ mod reference_download_tests {
     async fn a_filesystem_reference_is_not_kept() {
         const MIB: u64 = 1024 * 1024;
         let (data, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let backend = crate::storage::FilesystemBackend::new(data.path().to_path_buf())
-            .await
-            .unwrap();
+        let backend =
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(data.path()))
+                .await
+                .unwrap();
         let spool =
             crate::deltaglider::spool::SpoolDir::new(dir.path().to_path_buf(), 64 * MIB).unwrap();
         let engine: DynEngine = DeltaGliderEngine::new_with_backend(
@@ -2293,7 +2294,7 @@ mod range_spool_tests {
         crate::deltaglider::spool::as_background(async {
             let tmp = tempfile::tempdir().unwrap();
             let backend = Arc::new(
-                FilesystemBackend::new(tmp.path().to_path_buf())
+                FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                     .await
                     .unwrap(),
             );
@@ -2362,7 +2363,7 @@ mod range_spool_tests {
         crate::deltaglider::spool::as_background(async {
             let tmp = tempfile::tempdir().unwrap();
             let backend = Arc::new(
-                FilesystemBackend::new(tmp.path().to_path_buf())
+                FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                     .await
                     .unwrap(),
             );

@@ -1195,7 +1195,7 @@ mod tests {
         use crate::iam::Permission;
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -1343,7 +1343,7 @@ mod tests {
     async fn fs_engine(keys: &[&str]) -> (tempfile::TempDir, crate::deltaglider::DynEngine) {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -1604,7 +1604,7 @@ mod tests {
     async fn review3_a_write_only_grant_does_not_hide_the_readable_prefix() {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );

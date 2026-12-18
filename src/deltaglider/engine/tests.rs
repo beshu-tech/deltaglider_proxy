@@ -849,7 +849,7 @@ fn unresolved_delta_stub_is_detected() {
 async fn a_proxy_backend_without_a_key_refuses_writes_and_keeps_reads() {
     use crate::storage::StorageBackend;
     let tmp = tempfile::tempdir().unwrap();
-    let fs = crate::storage::FilesystemBackend::new(tmp.path().to_path_buf())
+    let fs = crate::storage::FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .unwrap();
     fs.create_bucket("b").await.unwrap();

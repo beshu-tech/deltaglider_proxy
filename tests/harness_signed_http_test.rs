@@ -66,7 +66,7 @@ async fn open_access_server_gets_an_unsigned_client() {
 async fn server_with_a_dead_backend_bucket() -> TestServer {
     // The healthy disk keeps the boot alive: the boot probe refuses to start
     // a proxy whose only backend is dead.
-    let good_dir = tempfile::tempdir().expect("tempdir").keep();
+    let good_dir = crate::common::data_dir().keep();
     TestServer::builder()
         .extra_yaml_storage_section(&format!(
             r#"

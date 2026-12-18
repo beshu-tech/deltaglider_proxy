@@ -16,7 +16,7 @@ const HELD_MAX: usize = 1_200;
 
 async fn engine_with_folder(files: usize) -> (tempfile::TempDir, Engine) {
     let tmp = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(tmp.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .unwrap();
     let engine: Engine = DeltaGliderEngine::new_with_backend(

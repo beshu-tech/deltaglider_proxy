@@ -13,7 +13,7 @@ async fn engines() -> Vec<(tempfile::TempDir, DynEngine)> {
     let mut out = Vec::new();
     for encrypted in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let fs = FilesystemBackend::new(dir.path().to_path_buf())
+        let fs = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap();
         let backend: Box<DynStorageBackend<'static>> = if encrypted {

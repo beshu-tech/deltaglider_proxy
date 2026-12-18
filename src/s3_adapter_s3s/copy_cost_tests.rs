@@ -232,7 +232,7 @@ async fn the_fast_copy_and_the_store_copy_write_the_same_object() {
         (
             "filesystem",
             DynStorageBackend::new_box(
-                crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+                crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                     .await
                     .unwrap(),
             ),
@@ -643,7 +643,7 @@ async fn the_server_side_copy_and_the_store_copy_write_the_same_object() {
         (
             "filesystem",
             DynStorageBackend::new_box(
-                crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+                crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                     .await
                     .unwrap(),
             ),
@@ -748,7 +748,7 @@ async fn a_source_that_changes_under_a_server_side_copy_answers_slowdown() {
     let backends: Vec<Box<DynStorageBackend<'static>>> = vec![
         DynStorageBackend::new_box(s3),
         DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         ),
@@ -872,7 +872,7 @@ async fn a_large_reference_object_copies_from_one_verified_spool_file() {
 async fn a_dropped_client_copy_keeps_its_write_count_until_its_write_lands() {
     let dir = tempfile::tempdir().unwrap();
     let faulty = crate::storage::FaultyFs::new(
-        crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap(),
     );
@@ -940,7 +940,7 @@ async fn a_dropped_client_copy_keeps_its_write_count_until_its_write_lands() {
 async fn a_dropped_delete_objects_keeps_its_write_count_until_its_delete_returns() {
     let dir = tempfile::tempdir().unwrap();
     let faulty = crate::storage::FaultyFs::new(
-        crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap(),
     );

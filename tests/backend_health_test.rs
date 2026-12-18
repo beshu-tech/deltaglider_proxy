@@ -25,7 +25,7 @@ async fn unhealthy_backend_gates_its_buckets_with_named_503() {
     // Absolute tempdir for the healthy filesystem backend — a relative path
     // would resolve against the spawned proxy's CWD (the repo root) and
     // leave litter behind.
-    let good_dir = tempfile::tempdir().expect("tempdir");
+    let good_dir = crate::common::data_dir();
     let server = TestServer::builder()
         .auth("bootstrap_key", "bootstrap_secret")
         .extra_yaml_storage_section(&format!(
@@ -192,7 +192,7 @@ lifecycle:
 /// ALL backends dead + `enforce` (the default) → the proxy refuses to start.
 #[tokio::test]
 async fn all_backends_dead_exits_on_boot_under_enforce() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::common::data_dir();
     let config_path = dir.path().join("cfg.yaml");
     std::fs::write(
         &config_path,
@@ -248,9 +248,9 @@ storage:
 /// the default 503'd buckets it does not host.
 #[tokio::test]
 async fn unrouted_bucket_on_a_healthy_backend_is_served_while_the_default_is_down() {
-    let primary_dir = tempfile::tempdir().expect("tempdir");
+    let primary_dir = crate::common::data_dir();
     let primary = primary_dir.path().join("primary");
-    let disk_dir = tempfile::tempdir().expect("tempdir");
+    let disk_dir = crate::common::data_dir();
     // `downloads` exists on local-disk only and has no bucket policy.
     std::fs::create_dir_all(disk_dir.path().join("downloads")).unwrap();
     let server = TestServer::builder()
@@ -390,7 +390,7 @@ async fn hung_backend_times_out_fast_and_is_marked_unhealthy() {
     crate::common::expect_server_errors("a hung backend answers 503 (asserted)");
     let hang = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let port = fake_s3(hang.clone()).await;
-    let disk = tempfile::tempdir().unwrap();
+    let disk = crate::common::data_dir();
     let server = TestServer::builder()
         .auth("bootstrap_key", "bootstrap_secret")
         .extra_yaml_storage_section(&hung_backend_yaml(port, disk.path()))
@@ -487,7 +487,7 @@ async fn hung_backend_times_out_fast_and_is_marked_unhealthy() {
 async fn health_loop_finds_a_hang_and_the_recovery() {
     let hang = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let port = fake_s3(hang.clone()).await;
-    let disk = tempfile::tempdir().unwrap();
+    let disk = crate::common::data_dir();
     let server = TestServer::builder()
         .auth("bootstrap_key", "bootstrap_secret")
         .extra_yaml_storage_section(&hung_backend_yaml(port, disk.path()))
@@ -604,8 +604,8 @@ async fn a_vanished_data_dir_answers_503_at_once_and_recovers() {
 #[tokio::test]
 async fn a_request_that_finds_the_data_dir_gone_updates_health_at_once() {
     common::expect_server_errors("requests answer 503 while the data dir is gone");
-    let primary = tempfile::tempdir().unwrap();
-    let disk = tempfile::tempdir().unwrap();
+    let primary = crate::common::data_dir();
+    let disk = crate::common::data_dir();
     let data = disk.path().join("data");
     std::fs::create_dir_all(data.join("photos")).unwrap();
     let server = TestServer::builder()
@@ -653,4 +653,96 @@ async fn a_request_that_finds_the_data_dir_gone_updates_health_at_once() {
     }
     let got = http.get(format!("{ep}/photos/a.jpg")).send().await.unwrap();
     assert_eq!(got.status().as_u16(), 200);
+}
+
+/// An unmounted volume leaves an empty directory with no `.dg-root` file:
+/// reads and listings answer 503, never a miss, until the volume returns.
+#[tokio::test]
+async fn an_unmounted_volume_answers_503_until_it_returns() {
+    common::expect_server_errors("requests answer 503 while the volume is away");
+    let server = TestServer::filesystem().await;
+    let http = server.http();
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let obj = format!("{ep}/{bucket}/dir/obj.txt");
+    let list = format!("{ep}/{bucket}?list-type=2");
+    let put = http.put(&obj).body(b"hello".to_vec()).send().await.unwrap();
+    assert_eq!(put.status().as_u16(), 200);
+
+    let root = server.data_dir().expect("fs data dir").to_path_buf();
+    let volume = root.with_extension("volume");
+    std::fs::rename(&root, &volume).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    let mut wrong = Vec::new();
+    for (what, url) in [("GET", &obj), ("LIST", &list)] {
+        let resp = http.get(url).send().await.unwrap();
+        let code = resp.status().as_u16();
+        if code != 503 {
+            wrong.push(format!(
+                "{what}: {code} {}",
+                resp.text().await.unwrap_or_default()
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "with the volume away: {wrong:#?}");
+    assert!(
+        !root.join(".dg-root").exists(),
+        "a running proxy never marks a directory"
+    );
+
+    std::fs::remove_dir(&root).unwrap();
+    std::fs::rename(&volume, &root).unwrap();
+    let got = http.get(&obj).send().await.unwrap();
+    assert_eq!(got.status().as_u16(), 200, "GET after the return");
+}
+
+/// At boot, a directory that holds data is adopted (the proxy writes its
+/// `.dg-root` file); an empty one on its parent's device is refused with 503
+/// and one log line that names the file to create.
+#[tokio::test]
+async fn boot_adopts_a_data_directory_and_refuses_an_empty_one() {
+    common::expect_server_errors("the empty directory's bucket answers 503");
+    let disks = tempfile::tempdir().unwrap();
+    let (data, empty) = (disks.path().join("data"), disks.path().join("empty"));
+    std::fs::create_dir_all(data.join("photos")).unwrap();
+    std::fs::create_dir(&empty).unwrap();
+    let mut server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(&format!(
+            "\nbackends:\n  - name: local-disk\n    type: filesystem\n    path: {}\n  \
+             - name: spare-disk\n    type: filesystem\n    path: {}\n\
+             buckets:\n  photos:\n    backend: local-disk\n  scans:\n    backend: spare-disk\n",
+            data.display(),
+            empty.display()
+        ))
+        .build()
+        .await;
+    assert!(
+        data.join(".dg-root").exists(),
+        "the data directory is adopted"
+    );
+    assert!(
+        !empty.join(".dg-root").exists(),
+        "the empty directory is not"
+    );
+    let (ep, http) = (server.endpoint(), server.http());
+    let put = http
+        .put(format!("{ep}/photos/a.jpg"))
+        .body(b"a".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status().as_u16(), 200);
+    for url in [
+        format!("{ep}/scans/a.jpg"),
+        format!("{ep}/scans?list-type=2"),
+    ] {
+        let got = http.get(&url).send().await.unwrap();
+        assert_eq!(got.status().as_u16(), 503, "{url}");
+    }
+
+    server.kill();
+    let (_, output) = server.spawn_expect_exit(&[], 5).await;
+    let tells = format!("create the empty file '{}/.dg-root'", empty.display());
+    assert_eq!(output.matches(&tells).count(), 1, "{output}");
 }

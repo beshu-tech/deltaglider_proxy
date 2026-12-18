@@ -94,7 +94,7 @@ class Proxy:
     def __init__(self, name, binary):
         self.name = name
         self.dir = tempfile.mkdtemp(prefix=f"pm-{slug(name)}-", dir=E["PM_DATA_ROOT"] or None)
-        self.data = os.path.join(self.dir, "data"); os.makedirs(self.data)
+        self.data = os.path.join(self.dir, "data"); os.makedirs(self.data); open(os.path.join(self.data, ".dg-root"), "w").close()
         self.port = free_port()
         cfg = os.path.join(self.dir, "proxy.yaml")
         if BACKEND == "fs":

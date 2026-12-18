@@ -45,7 +45,7 @@ async fn faulty_engine_with(
 ) -> (tempfile::TempDir, DynEngine, Faults) {
     let dir = tempfile::tempdir().unwrap();
     let faulty = make(
-        FilesystemBackend::new(dir.path().to_path_buf())
+        FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap(),
     );
@@ -419,7 +419,7 @@ async fn a_reference_stat_error_is_not_absent() {
     assert!(put.is_err(), "the PUT went on past a failed reference read");
     let fresh = DeltaGliderEngine::new_with_backend(
         Arc::new(
-            FilesystemBackend::new(dir.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         ),

@@ -495,7 +495,7 @@ async fn ranged_part_copy_reads_only_the_range() {
 async fn every_get_judges_fresh_storage_metadata() {
     const KEY_ID: &str = "CONDKEY";
     const SECRET: &str = "CONDSECRET";
-    let shared = tempfile::TempDir::new().unwrap();
+    let shared = crate::common::data_dir();
     let node = || async {
         let doc = format!(
             "access:\n  access_key_id: {KEY_ID}\n  secret_access_key: {SECRET}\n\
@@ -505,7 +505,7 @@ async fn every_get_judges_fresh_storage_metadata() {
             common::LISTEN_ADDR_PLACEHOLDER,
             common::TEST_BOOTSTRAP_PASSWORD_HASH
         );
-        let data = tempfile::TempDir::new().unwrap();
+        let data = crate::common::data_dir();
         common::TestServer::from_config_document(&doc, data, (KEY_ID, SECRET), "releases", vec![])
             .await
     };

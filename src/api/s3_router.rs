@@ -1017,7 +1017,7 @@ mod backend_share_tests {
     /// stores that late bodies still ran were beyond the share.
     #[tokio::test]
     async fn a_late_body_holds_its_backend_share() {
-        let disk = tempfile::tempdir().unwrap();
+        let disk = crate::storage::data_dir();
         let mut config = two_disk_backends(disk.path());
         // 75% of 2 slots is a share of 1 per backend.
         config.tuning.max_concurrent_requests = 2;
@@ -1070,7 +1070,7 @@ mod backend_share_tests {
     /// D2: a late body also holds its request's slot of the global cap.
     #[tokio::test]
     async fn a_late_body_holds_its_global_slot() {
-        let disk = tempfile::tempdir().unwrap();
+        let disk = crate::storage::data_dir();
         let mut config = two_disk_backends(disk.path());
         config.tuning.max_concurrent_requests = 1;
         let (app, senders, _) = slots_app(&config).await;
@@ -1108,7 +1108,7 @@ mod backend_share_tests {
     /// stores that run on are beyond the caps.
     #[tokio::test]
     async fn a_commit_task_holds_the_slots_of_its_request() {
-        let disk = tempfile::tempdir().unwrap();
+        let disk = crate::storage::data_dir();
         let mut config = two_disk_backends(disk.path());
         config.tuning.max_concurrent_requests = 1;
         let (app, _senders, commits) = slots_app(&config).await;
@@ -1147,7 +1147,7 @@ mod backend_share_tests {
     #[tokio::test]
     async fn a_slow_backend_cannot_take_every_request_slot() {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
-        let disk = tempfile::tempdir().unwrap();
+        let disk = crate::storage::data_dir();
         let mut config = Config::from_yaml_str(&format!(
             "storage:\n  backends:\n    - name: hetzner-fsn1\n      type: s3\n      \
              endpoint: \"{endpoint}\"\n      region: us-east-1\n      force_path_style: true\n      \

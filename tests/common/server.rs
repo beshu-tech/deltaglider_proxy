@@ -1003,6 +1003,7 @@ impl TestServerBuilder {
             None
         } else {
             let data_dir = TempDir::new().expect("Failed to create temp dir");
+            mark_root(data_dir.path());
             storage.push_str(&format!(
                 "    type: filesystem\n    path: \"{}\"\n",
                 data_dir.path().display()
@@ -1212,6 +1213,19 @@ fn sigterm_then_wait(child: &mut Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Writes the `.dg-root` marker: the proxy serves an empty directory only with it.
+pub fn mark_root(dir: &std::path::Path) -> std::path::PathBuf {
+    std::fs::write(dir.join(".dg-root"), b"").expect("write .dg-root");
+    dir.to_path_buf()
+}
+
+/// A temp dir that a filesystem backend serves: it holds the `.dg-root` marker.
+pub fn data_dir() -> TempDir {
+    let dir = tempfile::tempdir().expect("data dir");
+    mark_root(dir.path());
+    dir
 }
 
 /// A second proxy process of a test (see [`TestServer::spawn_sibling`]).

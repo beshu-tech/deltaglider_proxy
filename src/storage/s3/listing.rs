@@ -1681,7 +1681,7 @@ mod delegated_cost_tests {
         s3_keys.push(".dg/facts/y!!1.e.1.2.e".into());
         let (s3, _fake) = backend_with_keys(&s3_keys).await;
         let dir = tempfile::tempdir().unwrap();
-        let fs = crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        let fs = crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap();
         fs.create_bucket("b").await.unwrap();
@@ -1890,7 +1890,7 @@ mod delegated_cost_tests {
         let (_, prefixes) = walk_pages(&s3, "", Some("/"), 1000).await;
         assert_eq!(prefixes, ["ba/", "bd/"]);
         let dir = tempfile::tempdir().unwrap();
-        let fs = crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        let fs = crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap();
         fs.create_bucket("b").await.unwrap();

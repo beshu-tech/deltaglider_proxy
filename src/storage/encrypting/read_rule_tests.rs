@@ -331,7 +331,7 @@ impl Rig {
     /// opened now plus the grace), written without a key.
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let fs = crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        let fs = crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap();
         fs.create_bucket("releases").await.unwrap();
@@ -371,9 +371,10 @@ impl Rig {
         &self,
         cfg: EncryptionConfig,
     ) -> EncryptingBackend<crate::storage::FilesystemBackend> {
-        let fs = crate::storage::FilesystemBackend::new(self.dir.path().to_path_buf())
-            .await
-            .unwrap();
+        let fs =
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(self.dir.path()))
+                .await
+                .unwrap();
         EncryptingBackend::new(fs, Arc::new(ArcSwap::new(Arc::new(cfg))))
             .with_witness("local-disk", Arc::new(WitnessGate::default()))
     }

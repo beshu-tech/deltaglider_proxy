@@ -102,7 +102,7 @@ RUN echo "apt refresh ${APT_REFRESH}" && apt-get -o Acquire::Retries=5 update &&
 RUN groupadd --system dg && useradd --system --gid dg --no-create-home dg
 COPY --from=rust-build /app/target/dist/deltaglider_proxy /usr/local/bin/
 COPY --from=rust-build /usr/bin/xdelta3 /usr/bin/xdelta3
-RUN mkdir -p /data && chown dg:dg /data
+RUN mkdir -p /data && touch /data/.dg-root && chown -R dg:dg /data
 USER dg
 WORKDIR /data
 EXPOSE 9000

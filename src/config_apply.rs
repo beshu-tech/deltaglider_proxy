@@ -629,7 +629,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let yaml = format!(
             "storage:\n  backends:\n  - name: local\n    type: filesystem\n    path: {}\n  default_backend: local\n  lifecycle:\n    rules:\n    - name: keep\n      bucket: b\n      expire_after: 30d\n    - name: old\n      bucket: b\n      expire_after: 30d\n",
-            data.path().display()
+            crate::storage::marked_root(data.path()).display()
         );
         let cfg = Config::from_yaml_str(&yaml).unwrap();
         assert_eq!(cfg.lifecycle.rules.len(), 2, "{:?}", cfg.lifecycle);
@@ -725,9 +725,9 @@ mod tests {
         );
         let yaml = format!(
             "storage:\n  backends:\n  - name: src\n    type: filesystem\n    path: {}\n  - name: dst\n    type: filesystem\n    path: {}\n  - name: spare\n    type: filesystem\n    path: {}\n  default_backend: src\n  buckets:\n    b:\n      backend: src\n",
-            src.path().display(),
-            dst.path().display(),
-            spare.path().display()
+            crate::storage::marked_root(src.path()).display(),
+            crate::storage::marked_root(dst.path()).display(),
+            crate::storage::marked_root(spare.path()).display()
         );
         let cfg = Config::from_yaml_str(&yaml).unwrap();
         let engine = DynEngine::new(&cfg, None).await.unwrap();
@@ -773,7 +773,7 @@ mod tests {
     fn boot_with(data: &std::path::Path, extra: &str) -> Config {
         let text = format!(
             "access:\n  access_key_id: AK\n  secret_access_key: ${{env:SK}}\nstorage:\n  filesystem: {}\n{extra}",
-            data.display()
+            crate::storage::marked_root(data).display()
         );
         let env = |n: &str| match n {
             "SK" => Some(SK.to_string()),

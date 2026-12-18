@@ -1388,7 +1388,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let config = crate::config::Config::default();
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(data.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(data.path()))
                 .await
                 .unwrap(),
         );
@@ -1456,7 +1456,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let config = crate::config::Config::default();
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(data.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(data.path()))
                 .await
                 .unwrap(),
         );
@@ -1533,7 +1533,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let config = crate::config::Config::default();
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(data.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(data.path()))
                 .await
                 .unwrap(),
         );
@@ -1601,7 +1601,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let config = crate::config::Config::default();
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(data.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(data.path()))
                 .await
                 .unwrap(),
         );
@@ -2154,7 +2154,7 @@ mod request_count_tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = crate::config::Config::from_yaml_str(&format!(
             "storage:\n  filesystem: {}\n",
-            dir.path().display()
+            crate::storage::marked_root(dir.path()).display()
         ))
         .unwrap();
         let engine = Arc::new(DynEngine::new(&cfg, metrics).await.unwrap());
@@ -2263,7 +2263,7 @@ mod request_count_tests {
         let make = |listing: &str| {
             crate::config::Config::from_yaml_str(&format!(
                 "storage:\n  filesystem: {}\n  buckets:\n    new:\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{K}\", key_id: new-k{listing} }}\n",
-                dir.path().display()
+                crate::storage::marked_root(dir.path()).display()
             ))
             .unwrap()
         };

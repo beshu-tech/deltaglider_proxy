@@ -1774,7 +1774,7 @@ mod readiness_tests {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<crate::storage::DynStorageBackend<'static>> =
             crate::storage::DynStorageBackend::new_box(
-                crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+                crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                     .await
                     .unwrap(),
             );
@@ -1810,7 +1810,7 @@ mod readiness_tests {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<crate::storage::DynStorageBackend<'static>> =
             crate::storage::DynStorageBackend::new_box(
-                crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+                crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                     .await
                     .unwrap(),
             );

@@ -1309,7 +1309,7 @@ mod tests {
         #[tokio::test]
         async fn a_resumed_move_into_a_reserved_name_keeps_every_source() {
             const K: &str = "5555555555555555555555555555555555555555555555555555555555555555";
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::storage::data_dir();
             let make = |listing: &str| {
                 crate::config::Config::from_yaml_str(&format!(
                     "storage:\n  filesystem: {}\n  buckets:\n    new:\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{K}\", key_id: new-k{listing} }}\n",
@@ -1416,7 +1416,7 @@ mod tests {
         use crate::census::Census;
         use crate::deltaglider::savings::SavingsTotals;
         use crate::storage::{DynStorageBackend, FilesystemBackend};
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::storage::data_dir();
         let mut config = crate::config::Config::default();
         config.buckets.insert(
             "b".into(),
@@ -1426,7 +1426,7 @@ mod tests {
             },
         );
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            FilesystemBackend::new(tmp.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                 .await
                 .unwrap(),
         );
@@ -1488,9 +1488,9 @@ mod tests {
         use crate::deltaglider::{DeltaGliderEngine, DynEngine};
         use crate::storage::DynStorageBackend;
         use std::time::Duration;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let faulty = crate::storage::FaultyFs::new(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );

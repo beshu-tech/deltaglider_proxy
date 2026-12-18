@@ -19,8 +19,11 @@ use crate::storage::{DynStorageBackend, FilesystemBackend};
 use tokio::sync::Mutex;
 
 async fn fs_engine(dir: &std::path::Path) -> Arc<DynEngine> {
-    let backend: Box<DynStorageBackend<'static>> =
-        DynStorageBackend::new_box(FilesystemBackend::new(dir.to_path_buf()).await.unwrap());
+    let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
+        FilesystemBackend::new(crate::storage::marked_root(dir))
+            .await
+            .unwrap(),
+    );
     let engine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None);
     engine.create_bucket("b").await.ok();
     Arc::new(engine)

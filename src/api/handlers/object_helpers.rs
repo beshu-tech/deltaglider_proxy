@@ -780,7 +780,7 @@ mod write_path_tests {
             },
         );
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            FilesystemBackend::new(tmp.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                 .await
                 .unwrap(),
         );
@@ -797,7 +797,7 @@ mod write_path_tests {
         state.jobs_db = Some(Arc::new(tokio::sync::Mutex::new(
             crate::config_db::JobsDb::in_memory("pw").unwrap(),
         )));
-        let raw = FilesystemBackend::new(tmp.path().to_path_buf())
+        let raw = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         Fixture {

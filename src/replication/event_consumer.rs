@@ -2429,7 +2429,7 @@ mod per_rule_cursor_tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            FilesystemBackend::new(dir.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );

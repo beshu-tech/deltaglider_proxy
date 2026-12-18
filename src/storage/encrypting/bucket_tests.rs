@@ -47,7 +47,7 @@ struct Rig {
 
 async fn rig(cfg: EncryptionConfig) -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(dir.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
         .await
         .unwrap();
     let cfg = Arc::new(ArcSwap::new(Arc::new(cfg)));
@@ -326,7 +326,7 @@ async fn multipart_complete_follows_the_buckets_policy() {
 #[tokio::test]
 async fn a_witness_refusal_stops_every_write_also_a_folder_marker() {
     let dir = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(dir.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
         .await
         .unwrap();
     let gate = Arc::new(WitnessGate::default());
@@ -380,7 +380,7 @@ async fn a_witness_refusal_stops_every_write_also_a_folder_marker() {
 #[tokio::test]
 async fn a_refused_bucket_skips_an_object_that_needs_no_conversion() {
     let dir = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(dir.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
         .await
         .unwrap();
     let gate = Arc::new(WitnessGate::default());

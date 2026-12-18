@@ -57,6 +57,7 @@ e2e_start_proxy() {
     E2E_DIR="$(mktemp -d)"
   fi
   mkdir -p "$E2E_DIR/data"
+  : > "$E2E_DIR/data/.dg-root"
   local config="$E2E_DIR/e2e.yaml"
   case "$mode" in
     open)
@@ -85,6 +86,7 @@ YAML
       ;;
     qa-jobs)
       mkdir -p "$E2E_DIR/qa-target"
+      : > "$E2E_DIR/qa-target/.dg-root"
       cat > "$config" <<YAML
 access:
   access_key_id: "$E2E_ACCESS_KEY"
@@ -107,6 +109,7 @@ YAML
       ;;
     docs)
       mkdir -p "$E2E_DIR/local-disk"
+      : > "$E2E_DIR/local-disk/.dg-root"
       cat > "$config" <<YAML
 access:
   access_key_id: "$E2E_ACCESS_KEY"

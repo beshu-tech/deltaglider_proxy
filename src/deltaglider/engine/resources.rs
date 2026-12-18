@@ -540,7 +540,7 @@ mod spool_threshold_tests {
         use crate::storage::FilesystemBackend;
         let tmp = tempfile::tempdir().unwrap();
         let backend = Arc::new(
-            FilesystemBackend::new(tmp.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                 .await
                 .unwrap(),
         );

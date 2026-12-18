@@ -314,7 +314,7 @@ async fn first_backend_buckets_still_served(
 /// the persisted YAML and after a restart. With `set_default` the new
 /// backend takes the default, and the old buckets are still served.
 async fn second_backend_case(set_default: bool) {
-    let extra = tempfile::tempdir().unwrap();
+    let extra = crate::common::data_dir();
     let mut server = TestServer::builder().build().await;
     let ep = server.endpoint();
     let s3 = server.s3_client().await;
@@ -379,9 +379,9 @@ async fn a_second_default_backend_keeps_the_first_backends_buckets() {
 #[tokio::test]
 async fn backends_create_probe_route_and_delete() {
     let (a, b, extra) = (
-        tempfile::tempdir().unwrap(),
-        tempfile::tempdir().unwrap(),
-        tempfile::tempdir().unwrap(),
+        crate::common::data_dir(),
+        crate::common::data_dir(),
+        crate::common::data_dir(),
     );
     let server = TestServer::builder()
         .extra_yaml_storage_section(&two_backends(a.path(), b.path()))
@@ -592,9 +592,9 @@ async fn backends_create_probe_route_and_delete() {
 #[tokio::test]
 async fn backend_and_rule_writes_answer_as_the_golden_file() {
     let (a, b, c) = (
-        tempfile::tempdir().unwrap(),
-        tempfile::tempdir().unwrap(),
-        tempfile::tempdir().unwrap(),
+        crate::common::data_dir(),
+        crate::common::data_dir(),
+        crate::common::data_dir(),
     );
     let yaml = format!(
         "backends:\n  - name: hetzner-fsn1\n    type: filesystem\n    path: \"{}\"\n  - name: local-disk\n    type: filesystem\n    path: \"{}\"\ndefault_backend: hetzner-fsn1\nreplication:\n  enabled: true\n  tick_interval: \"1h\"\n  rules:\n    - name: releases-dr\n      enabled: true\n      source:\n        bucket: releases\n        prefix: \"\"\n      destination:\n        bucket: db-archive\n        prefix: \"\"\n      interval: \"1h\"\nlifecycle:\n  enabled: true\n  tick_interval: \"1h\"\n  rules:\n    - name: expire-downloads\n      enabled: true\n      bucket: downloads\n      prefix: \"\"\n      expire_after: \"30d\"\n",
@@ -2772,7 +2772,7 @@ async fn session_gate_error_bodies_keep_their_shape() {
 /// backend must not re-route it (its objects would vanish for clients).
 #[tokio::test]
 async fn creating_an_existing_bucket_on_another_backend_is_refused() {
-    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (crate::common::data_dir(), crate::common::data_dir());
     let yaml = format!(
         "backends:\n  - name: hetzner-fsn1\n    type: filesystem\n    path: \"{}\"\n  - name: local-disk\n    type: filesystem\n    path: \"{}\"\ndefault_backend: hetzner-fsn1\n",
         a.path().display(),

@@ -35,7 +35,7 @@ async fn stamp(engine: &DynEngine, bucket: &str, name: &str) -> Option<String> {
 
 #[tokio::test]
 async fn a_run_on_the_old_engine_writes_with_the_applied_bucket_policy() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::storage::data_dir();
     let old_cfg = config(dir.path(), "{}");
     let new_cfg = config(
         dir.path(),
@@ -102,7 +102,7 @@ async fn a_run_on_the_old_engine_writes_with_the_applied_bucket_policy() {
 async fn an_apply_that_changes_the_encryption_drops_the_kept_references() {
     const MIB: u64 = 1024 * 1024;
     let (endpoint, _fake) = crate::storage::fake_s3::start().await;
-    let spool_dir = tempfile::tempdir().unwrap();
+    let spool_dir = crate::storage::data_dir();
     let spool =
         crate::deltaglider::spool::SpoolDir::new(spool_dir.path().to_path_buf(), 64 * MIB).unwrap();
     let config = |db_archive: &str| {
@@ -238,7 +238,7 @@ fn reserved(r: &Result<(), crate::storage::StorageError>) -> bool {
 /// every backend that has a proxy key, not only where the listing bucket's own key is.
 #[tokio::test]
 async fn a_listed_name_is_reserved_on_every_backend_with_a_proxy_key() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::storage::data_dir();
     // The backend key of `other` is not the key of `new`, and it still opens a seal there.
     let shared = DynEngine::new(&listing_config(dir.path(), KC), None)
         .await
@@ -254,7 +254,7 @@ async fn a_listed_name_is_reserved_on_every_backend_with_a_proxy_key() {
 /// name, on its backend and on every other backend with a key.
 #[tokio::test]
 async fn a_listing_bucket_without_its_own_key_still_reserves_the_name() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::storage::data_dir();
     let engine = DynEngine::new(
         &shared_backend_key_config(
             dir.path(),
@@ -270,7 +270,7 @@ async fn a_listing_bucket_without_its_own_key_still_reserves_the_name() {
 /// A name is free on a backend with no proxy key: nothing seals there.
 #[tokio::test]
 async fn a_listed_name_is_free_on_a_backend_without_a_proxy_key() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::storage::data_dir();
     let d = dir.path().display();
     let cfg = Config::from_yaml_str(&format!(
         "storage:\n  default_backend: plain\n  backends:\n    \

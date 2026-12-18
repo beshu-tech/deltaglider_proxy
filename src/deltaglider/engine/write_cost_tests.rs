@@ -780,7 +780,7 @@ async fn a_kept_streaming_delta_commits_from_its_spool_file() {
     crate::deltaglider::spool::as_background(async {
         let dir = tempfile::tempdir().unwrap();
         let faulty = crate::storage::FaultyFs::new(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );

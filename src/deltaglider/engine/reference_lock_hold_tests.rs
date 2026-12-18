@@ -58,7 +58,7 @@ async fn engine_with(
     lock: Arc<ScriptedLock>,
 ) -> (tempfile::TempDir, DeltaGliderEngine<FilesystemBackend>) {
     let tmp = tempfile::tempdir().unwrap();
-    let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+    let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .unwrap();
     backend.create_bucket("releases").await.unwrap();
@@ -436,7 +436,7 @@ async fn review2_commit_racing_the_heartbeat_renew_keeps_the_lock() {
         interval: Duration::from_millis(100),
     });
     let tmp = tempfile::tempdir().unwrap();
-    let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+    let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .unwrap();
     let engine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
@@ -522,7 +522,7 @@ async fn release_does_not_race_a_heartbeat_renew() {
         interval: Duration::from_millis(20),
     });
     let tmp = tempfile::tempdir().unwrap();
-    let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+    let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .unwrap();
     let engine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
@@ -949,7 +949,7 @@ async fn fencing_engine(
     lock: Arc<ScriptedLock>,
 ) -> (tempfile::TempDir, DeltaGliderEngine<FencingFs>) {
     let tmp = tempfile::tempdir().unwrap();
-    let inner = FilesystemBackend::new(tmp.path().to_path_buf())
+    let inner = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .unwrap();
     inner.create_bucket("releases").await.unwrap();

@@ -36,7 +36,7 @@ sleep 1
 
 echo "==> Wiping ${DIR} for a clean restore"
 rm -rf "${DIR}"
-mkdir -p "${DIR}/data"
+mkdir -p "${DIR}/data" && : > "${DIR}/data/.dg-root"
 
 # Minimal seed config so the clean pre-restore boot has valid SigV4 auth
 # (the proxy refuses to start without it). These placeholder creds are

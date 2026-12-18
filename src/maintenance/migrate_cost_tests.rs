@@ -311,8 +311,8 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
     );
     let yaml = format!(
         "storage:\n  backends:\n  - name: src\n    type: filesystem\n    path: {}\n  - name: dst\n    type: filesystem\n    path: {}\n  default_backend: src\n  buckets:\n    b:\n      backend: src\n",
-        src.path().display(),
-        dst.path().display()
+        crate::storage::marked_root(src.path()).display(),
+        crate::storage::marked_root(dst.path()).display()
     );
     let mut cfg = crate::config::Config::from_yaml_str(&yaml).unwrap();
     let params = MigrateParams {

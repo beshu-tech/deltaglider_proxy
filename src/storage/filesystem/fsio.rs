@@ -65,11 +65,30 @@ pub(super) async fn missing_bucket(root: &Root, bucket: &str) -> StorageError {
 
 /// [`missing_bucket`] for a blocking task.
 pub(super) fn missing_bucket_blocking(bucket_dir: &Path, bucket: &str) -> StorageError {
-    match bucket_dir.parent().map(dir_exists_blocking) {
-        Some(Ok(false)) => root_missing(bucket_dir.parent().unwrap_or(bucket_dir)),
+    match bucket_dir.parent().map(root_live_blocking) {
         Some(Err(e)) => e,
         _ => StorageError::BucketNotFound(bucket.to_string()),
     }
+}
+
+/// The file that marks a directory as a backend's data directory. A root
+/// without it is not served: an unmounted volume leaves an empty mount point.
+pub(crate) const ROOT_MARKER: &str = ".dg-root";
+
+/// THE liveness rule of a data directory: its [`ROOT_MARKER`] is there.
+pub(super) async fn root_live(root: &Path) -> Result<(), StorageError> {
+    if exists(&root.join(ROOT_MARKER)).await? {
+        return Ok(());
+    }
+    Err(root_down(root, dir_exists(root).await?))
+}
+
+/// [`root_live`] for a blocking task.
+pub(super) fn root_live_blocking(root: &Path) -> Result<(), StorageError> {
+    if stat_blocking(&root.join(ROOT_MARKER))?.is_some() {
+        return Ok(());
+    }
+    Err(root_down(root, dir_exists_blocking(root)?))
 }
 
 /// THE start of every walk and listing: whether `dir` is there to walk. A
@@ -87,21 +106,28 @@ pub(super) async fn walk_dir(root: &Root, dir: &Path) -> Result<bool, StorageErr
 /// root check of the backend: a missing root is reported to the health
 /// state at once, so the backend is gated before the next health round.
 pub(super) async fn root_present(root: &Root) -> Result<(), StorageError> {
-    if dir_exists(root).await? {
+    let Err(down) = root_live(root).await else {
         return Ok(());
-    }
-    let down = root_missing(root);
+    };
     if let Some((name, fp)) = &root.health_key {
         crate::coordination::health::note_unavailable(name, fp, &down.to_string());
     }
     Err(down)
 }
 
-fn root_missing(root: &Path) -> StorageError {
-    StorageError::Unavailable(format!(
-        "the data directory '{}' of the backend is missing",
-        root.display()
-    ))
+/// Why `root` is not served: it is missing, or it has no [`ROOT_MARKER`].
+pub(super) fn root_down(root: &Path, dir_is_there: bool) -> StorageError {
+    StorageError::Unavailable(if dir_is_there {
+        format!(
+            "the data directory '{}' has no {ROOT_MARKER} file (an unmounted volume?)",
+            root.display()
+        )
+    } else {
+        format!(
+            "the data directory '{}' of the backend is missing",
+            root.display()
+        )
+    })
 }
 
 /// The storage error for `e` on the object `what`: an absence is NotFound.

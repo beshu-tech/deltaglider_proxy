@@ -2680,7 +2680,7 @@ mod tests {
             ..Default::default()
         };
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(data.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(data.path()))
                 .await
                 .unwrap(),
         );

@@ -48,7 +48,7 @@ storage:
       backend: local-disk
       compression: false
 "#,
-        tmp.path().display()
+        crate::storage::marked_root(tmp.path()).display()
     );
     let cfg = Config::from_yaml_str(&yaml).unwrap();
     let usage = Arc::new(Census::in_memory().unwrap());

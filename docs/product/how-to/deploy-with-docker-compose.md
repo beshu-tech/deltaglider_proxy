@@ -144,6 +144,8 @@ storage:
   filesystem: /data
 ```
 
+The image ships the empty file `/data/.dg-root`, and Docker copies it into a new named volume. The proxy serves a data directory only when it holds this file, so that a volume that is not mounted answers `503` and not `404`. If you mount an empty host folder at `/data` instead of a named volume, create the file in it first. See [The data directory marker](../reference/configuration.md#the-data-directory-marker).
+
 ## Managing users as code
 
 To manage IAM users and groups from the YAML instead of the admin GUI, set `access.iam_mode: declarative`. The YAML then becomes the source of truth, and the proxy reconciles it into the encrypted DB on every apply. See [How to manage IAM as code](manage-iam-as-code.md).

@@ -24,6 +24,7 @@ mod fsio;
 #[cfg(test)]
 mod list_memory_tests;
 mod ref_walk;
+mod root;
 mod scan;
 mod sweep;
 #[cfg(test)]
@@ -33,6 +34,10 @@ mod write;
 use scan::{join_key, FlatWalk, SortedDir, WalkEntry, WalkStep};
 use write::*;
 
+use root::adopt_root;
+pub use root::probe_root;
+#[cfg(test)]
+pub(crate) use root::{data_dir, marked_root};
 pub use sweep::{sweep_stale_temp_files, STALE_TEMP_MAX_AGE};
 
 /// Prefix of this backend's own temp files (atomic write-then-rename).
@@ -419,13 +424,20 @@ impl FilesystemBackend {
     ///
     /// Validates xattr support at startup.
     pub async fn new(root: PathBuf) -> Result<Self, StorageError> {
-        // Ensure root directory exists
-        fs::create_dir_all(&root).await.map_err(|e| {
-            std::io::Error::new(
-                e.kind(),
-                format!("cannot create the data directory '{}': {e}", root.display()),
-            )
-        })?;
+        // A root that the adoption rule refuses is built down: it answers 503
+        // until its marker is there; a failed probe counts as case-insensitive.
+        match adopt_root(&root).await {
+            Ok(()) => {}
+            Err(StorageError::Unavailable(_)) => {
+                return Ok(Self {
+                    root: fsio::Root::new(root),
+                    case_insensitive: treat_as_case_insensitive(&Err(std::io::Error::other(
+                        "the data directory is not served",
+                    ))),
+                });
+            }
+            Err(e) => return Err(e),
+        }
 
         // Validate that the filesystem supports xattrs
         xattr_meta::validate_xattr_support(&root).await?;
@@ -1630,6 +1642,7 @@ impl StorageBackend for FilesystemBackend {
 
     #[instrument(skip(self))]
     async fn create_bucket(&self, bucket: &str) -> Result<(), StorageError> {
+        fsio::root_present(&self.root).await?;
         let bucket_dir = self.bucket_dir(bucket);
         fs::create_dir_all(&bucket_dir).await?;
         debug!("Created bucket directory: {:?}", bucket_dir);
@@ -2925,7 +2938,7 @@ mod reserved_name_tests {
     #[tokio::test]
     async fn the_listing_follows_the_case_mode_of_the_root() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let mut backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         let space = tmp.path().join("bucket/deltaspaces");
@@ -3021,7 +3034,7 @@ mod paged_listing_tests {
 
     async fn engine() -> (tempfile::TempDir, Engine) {
         let tmp = tempfile::tempdir().unwrap();
-        let fs = FilesystemBackend::new(tmp.path().to_path_buf())
+        let fs = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         let engine: Engine = DeltaGliderEngine::new_with_backend(
@@ -3312,7 +3325,7 @@ mod paged_listing_tests {
                     .unwrap();
                 rt.block_on(async {
                     let tmp = tempfile::tempdir().unwrap();
-                    let fs = FilesystemBackend::new(tmp.path().to_path_buf()).await.unwrap();
+                    let fs = FilesystemBackend::new(crate::storage::marked_root(tmp.path())).await.unwrap();
                     fs.create_bucket("b").await.unwrap();
                     let ds = tmp.path().join("b").join("deltaspaces");
                     let mut keys = BTreeSet::new();

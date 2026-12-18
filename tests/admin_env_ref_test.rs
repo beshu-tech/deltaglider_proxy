@@ -682,8 +682,8 @@ async fn the_gui_flip_cannot_detach_a_provider_whose_secret_comes_from_the_envir
 /// name would come back with another definition.
 #[tokio::test]
 async fn a_backend_with_an_env_field_is_not_deleted_and_recreated() {
-    let dir_a = tempfile::tempdir().unwrap();
-    let dir_b = tempfile::tempdir().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let server = TestServer::builder()
         .env("AUDIT_BK_PATH", dir_b.path().to_str().unwrap())
         .extra_yaml_storage_section(&format!(
@@ -693,7 +693,7 @@ async fn a_backend_with_an_env_field_is_not_deleted_and_recreated() {
         .build()
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
-    let other = tempfile::tempdir().unwrap();
+    let other = crate::common::data_dir();
     let resp = admin
         .delete(url(&server, "backends/bk-b"))
         .send()
@@ -996,7 +996,7 @@ async fn job_is_active(admin: &Client, server: &TestServer, bucket: &str) -> boo
 /// key while the job runs, and no copy is left when it ends.
 #[tokio::test]
 async fn a_migrate_never_writes_a_bucket_key_from_the_environment_in_clear() {
-    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (dir_a, dir_b) = (crate::common::data_dir(), crate::common::data_dir());
     let bucket = "migenc";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -1114,7 +1114,7 @@ async fn one_backend_server(
     backend_yaml: &str,
     env: Vec<(String, String)>,
 ) -> (TestServer, tempfile::TempDir) {
-    let data = tempfile::TempDir::new().unwrap();
+    let data = crate::common::data_dir();
     let doc = format!(
         "access:\n  access_key_id: AKSINGLE\n  secret_access_key: single-secret-0001\n\
          storage:\n{backend_yaml}\
@@ -1122,7 +1122,7 @@ async fn one_backend_server(
         common::LISTEN_ADDR_PLACEHOLDER,
         common::TEST_BOOTSTRAP_PASSWORD_HASH
     );
-    let extra = tempfile::TempDir::new().unwrap();
+    let extra = crate::common::data_dir();
     let server =
         TestServer::from_config_document(&doc, data, ("AKSINGLE", "single-secret-0001"), "b", env)
             .await;
@@ -1181,7 +1181,7 @@ async fn adding_a_backend_keeps_the_env_secret_of_an_s3_default_as_a_reference()
 
 #[tokio::test]
 async fn adding_a_backend_keeps_the_env_path_of_a_filesystem_default() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::common::data_dir();
     let (server, extra) = one_backend_server(
         "  backends:\n    - name: default\n      type: filesystem\n      path: ${env:SINGLE_DATA}\n",
         vec![("SINGLE_DATA".into(), dir.path().display().to_string())],
@@ -1194,7 +1194,7 @@ async fn adding_a_backend_keeps_the_env_path_of_a_filesystem_default() {
 
 #[tokio::test]
 async fn adding_a_backend_keeps_the_env_key_of_the_default_encryption() {
-    let dir = tempfile::TempDir::new().unwrap();
+    let dir = crate::common::data_dir();
     let (server, extra) = one_backend_server(
         &format!(
             "  backends:\n    - name: default\n      type: filesystem\n      path: {}\n      encryption:\n        mode: aes256-gcm-proxy\n        key: ${{env:SINGLE_KEY}}\n        key_id: single\n",
@@ -1385,7 +1385,7 @@ async fn an_unrelated_bucket_policy_edit_is_accepted_while_a_bucket_key_is_froze
 
 #[tokio::test]
 async fn a_migrate_of_a_bucket_with_a_frozen_route_is_refused_before_any_copy() {
-    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (dir_a, dir_b) = (crate::common::data_dir(), crate::common::data_dir());
     let bucket = "migref";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -1470,7 +1470,7 @@ async fn one_secret_value_at_two_paths_blocks_no_save() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert!(body["persisted_path"].is_string(), "{body}");
 
-    let extra = tempfile::TempDir::new().unwrap();
+    let extra = crate::common::data_dir();
     let resp = admin
         .post(url(&server, "backends"))
         .json(&json!({ "name": "second", "type": "filesystem", "path": extra.path() }))

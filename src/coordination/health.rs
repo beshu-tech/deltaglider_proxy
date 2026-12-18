@@ -876,22 +876,10 @@ async fn probe_with(
 ) -> HealthVerdict {
     match config {
         BackendConfig::Filesystem { path, .. } => {
-            let checked = if create_root {
-                tokio::fs::create_dir_all(path).await
-            } else {
-                tokio::fs::metadata(path).await.and_then(|m| {
-                    if m.is_dir() {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::other("not a directory"))
-                    }
-                })
-            };
-            match checked {
+            // The engine's own rule: adoption before it goes live, the marker after.
+            match crate::storage::probe_root(path, create_root).await {
                 Ok(()) => HealthVerdict::Healthy,
-                Err(e) => HealthVerdict::Unreachable {
-                    detail: format!("{}: {e}", path.display()),
-                },
+                Err(detail) => HealthVerdict::Unreachable { detail },
             }
         }
         BackendConfig::S3 { .. } => {
@@ -1429,7 +1417,7 @@ mod tests {
             HealthVerdict::Healthy
         );
         assert!(root.is_dir());
-        std::fs::remove_dir(&root).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
         let v = probe_running_backend_health(&cfg, None).await;
         assert!(v.is_gating(), "{v:?}");
     }
@@ -1439,7 +1427,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_request_on_a_backend_that_answers_its_probe_stays_open() {
         let dir = tempfile::tempdir().unwrap();
-        let (config, cfg) = fs_backend("hetzner-fsn1", dir.path());
+        let (config, cfg) = fs_backend("hetzner-fsn1", &crate::storage::marked_root(dir.path()));
         let fp = fingerprint(&cfg);
         let cache = Arc::new(BackendHealthCache::default());
         cache.set("hetzner-fsn1", &cfg, HealthVerdict::Healthy);

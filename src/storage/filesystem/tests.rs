@@ -34,7 +34,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_require_bucket_exists_rejects_put_passthrough() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
 
@@ -66,7 +66,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_require_bucket_exists_rejects_put_delta() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
 
@@ -94,7 +94,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_ensure_declared_bucket_creates_dir_then_write_succeeds() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
 
@@ -141,7 +141,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_require_bucket_exists_rejects_put_reference() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
 
@@ -179,7 +179,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_ensure_dir_does_not_resurrect_deleted_bucket() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("racy").await.expect("create bucket");
@@ -217,7 +217,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_ensure_dir_refuses_when_bucket_missing() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
 
@@ -248,7 +248,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_require_bucket_exists_rejects_put_passthrough_chunked() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
 
@@ -272,7 +272,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_put_after_create_bucket_succeeds() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
 
@@ -301,7 +301,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_delete_delta_prunes_empty_nested_prefix_dirs() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -334,7 +334,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_delete_reference_prunes_reference_only_prefix_dirs() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -379,7 +379,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_bulk_list_matches_prefixes_that_end_inside_a_name() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -424,7 +424,7 @@ mod backend_tests {
     #[tokio::test]
     async fn bulk_listing_reports_baselines_with_the_object_prefix_rule() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -467,7 +467,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_delegated_list_hides_empty_and_reference_only_prefixes() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -517,7 +517,7 @@ mod backend_tests {
     #[tokio::test]
     async fn aliasing_key_segments_are_refused_on_every_path() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -600,7 +600,7 @@ mod backend_tests {
     #[tokio::test]
     async fn a_key_with_a_temp_file_name_is_refused() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -639,7 +639,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_delegated_list_shows_dot_dirs_hides_dg_and_temp_files() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -704,7 +704,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_delete_bucket_keeps_a_reference_and_removes_empty_dirs() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -818,7 +818,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_delete_bucket_removes_root_internal_residue() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -844,7 +844,7 @@ mod backend_tests {
     #[tokio::test]
     async fn test_delete_bucket_rejects_visible_data() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -896,7 +896,7 @@ mod backend_tests {
     #[tokio::test]
     async fn get_reference_to_file_is_byte_identical() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -975,7 +975,7 @@ mod backend_tests {
     #[tokio::test]
     async fn put_reference_from_file_failure_keeps_old_reference() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -1016,7 +1016,7 @@ mod backend_tests {
     #[tokio::test]
     async fn put_reference_from_file_does_not_share_the_source_inode() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -1056,7 +1056,7 @@ mod backend_tests {
     #[tokio::test]
     async fn dot_prefixed_user_objects_are_listed_and_block_delete_bucket() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -1146,7 +1146,7 @@ mod backend_tests {
     async fn only_scoped_object_writes_defer_their_fsync() {
         let _serial = PENDING_TESTS.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -1218,7 +1218,7 @@ mod backend_tests {
     async fn the_pending_fsync_set_is_bounded() {
         let _serial = PENDING_TESTS.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -1251,7 +1251,7 @@ mod backend_tests {
     async fn a_prune_never_fails_a_concurrent_put_in_another_deltaspace() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let backend = std::sync::Arc::new(
-            FilesystemBackend::new(tmp.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                 .await
                 .expect("new backend"),
         );
@@ -1315,6 +1315,7 @@ mod backend_tests {
         let prod = [
             crate::source_scan::prod_text(include_str!("mod.rs")),
             crate::source_scan::prod_text(include_str!("write.rs")),
+            crate::source_scan::prod_text(include_str!("root.rs")),
         ]
         .concat();
         let calls = prod
@@ -1335,7 +1336,7 @@ mod backend_tests {
     async fn range_reads_out_of_bounds_are_an_error_and_ends_are_clamped() {
         use futures::StreamExt;
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -1371,7 +1372,7 @@ mod backend_tests {
     #[tokio::test]
     async fn a_range_read_names_the_stored_total() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -1404,7 +1405,7 @@ mod backend_tests {
     async fn a_write_fsyncs_its_parent_directory() {
         let _serial = PENDING_TESTS.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .expect("new backend");
         backend.create_bucket("bucket").await.expect("create");
@@ -1553,7 +1554,7 @@ async fn every_walk_of_a_missing_data_directory_fails() {
 #[tokio::test]
 async fn a_stat_error_never_reads_as_absent() {
     let dir = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(dir.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
         .await
         .unwrap();
     fs.create_bucket("b").await.unwrap();
@@ -1604,7 +1605,7 @@ async fn a_stat_error_never_reads_as_absent() {
 /// `app-4.zip` whose xattr is not JSON, and the folder marker `x/`.
 async fn listing_fixture() -> (tempfile::TempDir, FilesystemBackend) {
     let dir = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(dir.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
         .await
         .unwrap();
     fs.create_bucket("b").await.unwrap();
@@ -1707,7 +1708,7 @@ async fn list_keeps_an_object_whose_metadata_cannot_be_read() {
 #[tokio::test]
 async fn a_flat_page_reports_the_keys_it_saw_in_both_forms() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+    let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .expect("new backend");
     backend.create_bucket("bucket").await.expect("bucket");
@@ -1758,7 +1759,7 @@ mod syscall_cost_tests {
 
     async fn backend() -> (tempfile::TempDir, FilesystemBackend) {
         let tmp = tempfile::tempdir().unwrap();
-        let b = FilesystemBackend::new(tmp.path().to_path_buf())
+        let b = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         b.create_bucket("releases").await.unwrap();
@@ -1984,7 +1985,7 @@ mod stored_last_modified_tests {
     #[tokio::test]
     async fn every_read_carries_the_file_mtime() {
         let tmp = tempfile::tempdir().unwrap();
-        let b = FilesystemBackend::new(tmp.path().to_path_buf())
+        let b = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         b.create_bucket("releases").await.unwrap();
@@ -2088,7 +2089,7 @@ mod put_if_unchanged_tests {
     #[tokio::test]
     async fn a_write_after_the_read_makes_the_rewrite_changed() {
         let tmp = tempfile::tempdir().unwrap();
-        let b = FilesystemBackend::new(tmp.path().to_path_buf())
+        let b = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         b.create_bucket("releases").await.unwrap();

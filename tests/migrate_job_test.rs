@@ -147,8 +147,8 @@ async fn transient_keys(admin: &reqwest::Client, endpoint: &str) -> Vec<String> 
 #[tokio::test]
 async fn test_migrate_full_cycle() {
     crate::common::expect_server_errors("a maintenance write gate answers 503 (asserted)");
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migbkt";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -239,8 +239,8 @@ async fn test_migrate_full_cycle() {
 
 #[tokio::test]
 async fn test_migrate_delete_source() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migdel";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -293,8 +293,8 @@ fn walkdir_files(root: &std::path::Path) -> Vec<String> {
 
 #[tokio::test]
 async fn test_migrate_validations() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migval";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -326,8 +326,8 @@ async fn test_migrate_validations() {
 /// source that cleanup deletes. The start is refused with 409.
 #[tokio::test]
 async fn test_migrate_refused_when_a_coordination_bucket_is_set() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migmulti";
     // config_sync on a filesystem backend degrades to a warning at boot.
     let server = TestServer::builder()
@@ -349,8 +349,8 @@ async fn test_migrate_refused_when_a_coordination_bucket_is_set() {
 
 #[tokio::test]
 async fn test_migrate_cancel_preflip_restores_source() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migcan";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -423,9 +423,9 @@ async fn test_migrate_cancel_preflip_restores_source() {
 #[tokio::test]
 async fn test_a_migrate_that_waits_for_disk_can_be_cancelled() {
     common::expect_server_errors("level critical refuses the write that this test tries");
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
-    let free = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
+    let free = crate::common::data_dir();
     let free_file = free.path().join("free-percent");
     let set_free = |percent: u8| std::fs::write(&free_file, percent.to_string()).unwrap();
     set_free(50);
@@ -518,8 +518,8 @@ async fn test_a_migrate_that_waits_for_disk_can_be_cancelled() {
 /// happened to carry the virtual name on the source backend.
 #[tokio::test]
 async fn test_migrate_honours_bucket_alias() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migalias";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -579,8 +579,8 @@ async fn test_migrate_honours_bucket_alias() {
 /// 409, and the refusal names the alias.
 #[tokio::test]
 async fn test_migrate_refuses_a_bucket_with_an_alias() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let server = TestServer::builder()
         .bucket("releases")
         .bucket_policy("releases", "backend: src")
@@ -637,8 +637,8 @@ async fn test_migrate_refuses_a_bucket_with_an_alias() {
 /// delete_source removes the only fresh one.
 #[tokio::test]
 async fn test_migrate_recopies_a_stale_target_object() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migstale";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -692,8 +692,8 @@ async fn test_migrate_recopies_a_stale_target_object() {
 /// Covers a small (buffered) object and a delta-eligible one.
 #[tokio::test]
 async fn test_migrate_keeps_created_at() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migtime";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -770,8 +770,8 @@ async fn listed_keys(
 /// count and the mirror option, at once in the start request's answer.
 #[tokio::test]
 async fn test_migrate_back_refuses_a_destination_with_an_old_copy() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migback";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -841,8 +841,8 @@ async fn test_migrate_back_refuses_a_destination_with_an_old_copy() {
 /// object that exists only on the destination is deleted before the flip.
 #[tokio::test]
 async fn test_migrate_mirror_deletes_destination_extras() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migmirror";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -923,8 +923,8 @@ async fn test_migrate_mirror_deletes_destination_extras() {
 /// those), and releases the write gate.
 #[tokio::test]
 async fn test_migrate_cancel_mid_copy_removes_its_staged_copies() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migcanmid";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -1018,8 +1018,8 @@ async fn test_migrate_cancel_mid_copy_removes_its_staged_copies() {
 /// the destination. Now the next worker claims the row and runs the cancel.
 #[tokio::test]
 async fn test_migrate_cancel_interrupted_by_shutdown_still_unwinds() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migcansig";
     let mut server = TestServer::builder()
         .bucket(bucket)
@@ -1126,8 +1126,8 @@ async fn test_migrate_cancel_interrupted_by_shutdown_still_unwinds() {
 /// and resume. Every object must still read back whole after the flip.
 #[tokio::test]
 async fn test_migrate_resume_recopies_possibly_torn_copies() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migtorn";
     let mut server = TestServer::builder()
         .bucket(bucket)
@@ -1193,8 +1193,8 @@ async fn test_migrate_resume_recopies_possibly_torn_copies() {
 #[tokio::test]
 #[ignore = "manual: DGP_BENCH_N=1000 cargo test --test all -- --ignored migrate_job_test::bench_migrate_small_objects --nocapture"]
 async fn bench_migrate_small_objects() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migbench";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -1227,8 +1227,8 @@ async fn bench_migrate_small_objects() {
 /// a cancelling migrate releases the source before its row settles.
 #[tokio::test]
 async fn test_migrate_row_reports_progress_and_status_follows_the_gate() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migprog";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -1324,8 +1324,8 @@ async fn test_migrate_moves_a_read_only_bucket_with_plaintext_history() {
     );
     const KEY_A: &str = "a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0";
     const KEY_B: &str = "b1b2b3b4b5b6b7b8b9babbbcbdbebfc0a1a2a3a4a5a6a7a8a9aaabacadaeafb0";
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migro";
     let mut server = TestServer::builder()
         .bucket(bucket)
@@ -1426,8 +1426,8 @@ async fn test_migrate_moves_a_read_only_bucket_with_plaintext_history() {
 /// leaves it on the source.
 #[tokio::test]
 async fn test_migrate_ignores_a_key_below_dg() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migbkt";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -1478,8 +1478,8 @@ async fn test_migrate_ignores_a_key_below_dg() {
 /// and the migrate completes.
 #[tokio::test]
 async fn test_migrate_skips_a_probe_key_in_the_source() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migbkt";
     let server = TestServer::builder()
         .bucket(bucket)
@@ -1541,9 +1541,9 @@ async fn test_migrate_skips_a_probe_key_in_the_source() {
 #[tokio::test]
 async fn test_a_migrate_that_waits_for_disk_lets_deletes_pass_and_the_flip_keeps_them() {
     common::expect_server_errors("level critical refuses the write that this test tries");
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
-    let free = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
+    let free = crate::common::data_dir();
     let free_file = free.path().join("free-percent");
     let set_free = |percent: u8| std::fs::write(&free_file, percent.to_string()).unwrap();
     set_free(50);
@@ -1763,9 +1763,9 @@ async fn test_a_migrate_that_waits_for_disk_lets_deletes_pass_and_the_flip_keeps
 #[tokio::test]
 async fn test_a_migrate_whose_copies_need_a_spool_waits_at_a_refusing_spool() {
     common::expect_server_errors("the spool disk refuses the writes that need spool space");
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
-    let free = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
+    let free = crate::common::data_dir();
     let free_file = free.path().join("free-percent");
     let set_free = |percent: u8| std::fs::write(&free_file, percent.to_string()).unwrap();
     set_free(50);
@@ -1887,8 +1887,8 @@ async fn newest_migrate_job(admin: &reqwest::Client, endpoint: &str) -> serde_js
 /// migration does not stop at the page that holds one.
 #[tokio::test]
 async fn test_migrate_copies_keys_with_a_legacy_reserved_name() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let probe = dir_b.path().join(".case-probe");
     std::fs::write(&probe, b"").unwrap();
     let insensitive = dir_b.path().join(".CASE-PROBE").exists();
@@ -1948,8 +1948,8 @@ async fn test_migrate_copies_keys_with_a_legacy_reserved_name() {
 /// names the keys: the bucket stays on its source.
 #[tokio::test]
 async fn test_migrate_stops_at_keys_whose_folder_collides_on_the_destination() {
-    let dir_a = tempfile::TempDir::new().unwrap();
-    let dir_b = tempfile::TempDir::new().unwrap();
+    let dir_a = crate::common::data_dir();
+    let dir_b = crate::common::data_dir();
     let bucket = "migcoll";
     let server = TestServer::builder()
         .bucket(bucket)

@@ -3822,7 +3822,7 @@ mod request_count_tests {
         db.parity_cache_put_many("r", ParitySide::Source, &entries, 1)
             .unwrap();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(data.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(data.path()))
                 .await
                 .unwrap(),
         );

@@ -736,7 +736,7 @@ mod large_copy_tests {
     /// whole.
     #[tokio::test]
     async fn a_large_passthrough_source_is_copied() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let root = dir.path().to_path_buf();
         let engine_with = |config: crate::config::Config| {
             let root = root.clone();
@@ -792,13 +792,13 @@ mod large_copy_tests {
     /// the limit and its setting: a bare one left the client no way to know.
     #[tokio::test]
     async fn a_source_above_the_copy_limit_says_which_limit() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let config = crate::config::Config {
             max_passthrough_object_size: (64 * 1024).into(),
             ..Default::default()
         };
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );

@@ -209,10 +209,10 @@ mod tests {
     /// `Unsupported`: the caller re-encrypts through the proxy.
     #[tokio::test]
     async fn the_encrypting_wrapper_copies_only_its_own_ciphertext() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let cfg = keyed("kid");
         let enc = EncryptingBackend::new(
-            FilesystemBackend::new(dir.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
             cfg.clone(),
@@ -240,7 +240,7 @@ mod tests {
         );
         cfg.store(keyed("rotated").load_full());
         assert_eq!(copy(source.clone()).await, CopyOutcome::Unsupported);
-        let plain = FilesystemBackend::new(dir.path().to_path_buf())
+        let plain = FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap();
         let plain_source = put(&plain, "p").await;
@@ -261,7 +261,7 @@ mod tests {
     /// Routing copies server-side only inside one backend instance.
     #[tokio::test]
     async fn routing_copies_only_inside_one_backend() {
-        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d1, d2) = (crate::storage::data_dir(), crate::storage::data_dir());
         let fs = |p: std::path::PathBuf| async move {
             Arc::new(DynStorageBackend::new_box(
                 FilesystemBackend::new(p).await.unwrap(),
@@ -306,8 +306,8 @@ mod tests {
     /// plaintext markers, the ciphertext was served as the object.
     #[tokio::test]
     async fn a_source_re_encrypted_after_its_head_is_not_copied() {
-        let dir = tempfile::tempdir().unwrap();
-        let fs = || FilesystemBackend::new(dir.path().to_path_buf());
+        let dir = crate::storage::data_dir();
+        let fs = || FilesystemBackend::new(crate::storage::marked_root(dir.path()));
         let plain = EncryptingBackend::new(
             fs().await.unwrap(),
             Arc::new(arc_swap::ArcSwap::new(

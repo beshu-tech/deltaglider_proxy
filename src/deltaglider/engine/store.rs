@@ -2489,7 +2489,7 @@ mod counter_tests {
 
     pub(super) async fn harness() -> Harness {
         let tmp = tempfile::tempdir().unwrap();
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         backend.create_bucket(BUCKET).await.unwrap();
@@ -2781,7 +2781,7 @@ mod stale_reference_cache_tests {
     async fn buffered_store_reloads_a_reseeded_reference() {
         let tmp = tempfile::tempdir().unwrap();
         let backend = Arc::new(
-            FilesystemBackend::new(tmp.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                 .await
                 .unwrap(),
         );
@@ -3189,7 +3189,7 @@ mod metadata_cache_ttl_tests {
     #[tokio::test]
     async fn cache_hits_do_not_restart_the_ttl() {
         let tmp = tempfile::tempdir().unwrap();
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         backend.create_bucket("b").await.unwrap();
@@ -3232,7 +3232,7 @@ mod prefix_lock_scope_tests {
     #[tokio::test]
     async fn same_prefix_in_two_buckets_does_not_contend() {
         let tmp = tempfile::tempdir().unwrap();
-        let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+        let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
             .await
             .unwrap();
         let engine =
@@ -3269,7 +3269,7 @@ mod prefix_lock_rebuild_tests {
     async fn rebuilt_engines_share_prefix_locks() {
         let tmp = tempfile::tempdir().unwrap();
         let backend = Arc::new(
-            FilesystemBackend::new(tmp.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                 .await
                 .unwrap(),
         );
@@ -3349,7 +3349,7 @@ mod spool_singleton_tests {
     async fn rebuilt_engines_share_one_spool_budget() {
         let tmp = tempfile::tempdir().unwrap();
         let backend = Arc::new(
-            FilesystemBackend::new(tmp.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                 .await
                 .unwrap(),
         );

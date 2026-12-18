@@ -2347,8 +2347,11 @@ mod tests {
     use std::sync::Arc;
 
     async fn fs_engine(dir: &std::path::Path) -> Arc<DynEngine> {
-        let backend: Box<DynStorageBackend<'static>> =
-            DynStorageBackend::new_box(FilesystemBackend::new(dir.to_path_buf()).await.unwrap());
+        let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
+            FilesystemBackend::new(crate::storage::marked_root(dir))
+                .await
+                .unwrap(),
+        );
         let engine =
             DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None);
         engine.create_bucket("b").await.ok();
@@ -2405,7 +2408,7 @@ mod tests {
     /// listing is a NEW object that the rule never judged; it must survive.
     #[tokio::test]
     async fn age_delete_spares_an_object_overwritten_after_listing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         let snapshot = stale_snapshot(&engine, "k.bin").await;
         let _ = execute_action(
@@ -2427,7 +2430,7 @@ mod tests {
     /// D6: the transition source delete must also spare a newer overwrite.
     #[tokio::test]
     async fn transition_source_delete_spares_an_overwrite() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         let snapshot = stale_snapshot(&engine, "t.bin").await;
         let _ = execute_action(
@@ -2646,7 +2649,7 @@ mod tests {
     #[tokio::test]
     async fn copy_mode_transition_does_not_recopy_an_up_to_date_destination() {
         use super::ActionOutcome;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         engine
             .store(
@@ -2686,7 +2689,7 @@ mod tests {
     #[tokio::test]
     async fn a_transition_reports_the_logical_bytes() {
         use super::ActionOutcome;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         engine
             .store(
@@ -2761,7 +2764,7 @@ mod tests {
     /// history keeps the split.
     #[tokio::test]
     async fn a_run_splits_its_skips_and_counts_its_deletes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         store_all(&engine, &["old/a.bin", "old/b.bin", "keep/c.bin"]).await;
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
@@ -2817,7 +2820,7 @@ mod tests {
         use crate::background::LeaseAlive;
         use crate::jobs::Control;
         for status in ["paused", "deferred", "cancelled", "failed"] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::storage::data_dir();
             let engine = fs_engine(dir.path()).await;
             store_all(&engine, &["x/1.bin", "x/2.bin"]).await;
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -2921,7 +2924,7 @@ mod tests {
     /// again on the next run, after the gate opens.
     #[tokio::test]
     async fn a_witness_refused_destination_defers_the_run() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let cfg = Config::from_yaml_str(&format!(
             "storage:\n  filesystem: {}\n",
             dir.path().display()
@@ -2990,7 +2993,7 @@ mod tests {
     #[tokio::test]
     async fn a_move_into_a_reserved_name_keeps_every_source() {
         const K: &str = "5555555555555555555555555555555555555555555555555555555555555555";
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let make = |listing: &str| {
             Config::from_yaml_str(&format!(
                 "storage:\n  filesystem: {}\n  buckets:\n    new:\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{K}\", key_id: new-k{listing} }}\n",
@@ -3074,7 +3077,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_that_maintenance_stops_is_deferred_and_due_soon() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         store_all(&engine, &["x/1.bin", "x/2.bin"]).await;
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -3135,7 +3138,7 @@ mod tests {
     /// third object on (a job armed in the middle of the page).
     #[tokio::test]
     async fn a_gate_armed_mid_page_stops_the_run_at_the_next_object() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         let keys = ["x/1.bin", "x/2.bin", "x/3.bin", "x/4.bin", "x/5.bin"];
         store_all(&engine, &keys).await;
@@ -3232,7 +3235,7 @@ mod tests {
     /// run is neither deferred nor refused.
     #[tokio::test]
     async fn an_expiry_run_deletes_at_a_full_disk() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         store_all(&engine, &["x/1.bin", "x/2.bin"]).await;
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -3272,7 +3275,7 @@ mod tests {
     /// space moves its objects.
     #[tokio::test]
     async fn a_transition_run_waits_at_a_full_disk() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         store_all(&engine, &["x/1.bin", "x/2.bin"]).await;
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -3315,7 +3318,7 @@ mod tests {
     /// run defers, and the next run copies it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_transition_copy_cut_by_a_job_defers_the_run() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         store_all(&engine, &["x/1.bin"]).await;
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -3376,7 +3379,7 @@ mod tests {
     /// second copy and sends no second event, and it deletes the source.
     #[tokio::test]
     async fn a_move_run_after_a_mid_page_deferral_copies_and_announces_once() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         let keys = ["x/1.bin", "x/2.bin", "x/3.bin", "x/4.bin", "x/5.bin"];
         store_all(&engine, &keys).await;
@@ -3523,7 +3526,7 @@ mod tests {
     /// since the plan keeps the source (the next run copies again).
     #[tokio::test]
     async fn a_skipped_copy_deletes_its_source_only_while_the_destination_holds_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         store_all(&engine, &["x/1.bin", "x/2.bin", "x/3.bin"]).await;
         let source = engine.head("b", "x/1.bin").await.unwrap();
@@ -3602,7 +3605,7 @@ mod tests {
     /// each).
     #[tokio::test]
     async fn the_delete_batch_of_a_page_is_admitted_again() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         let keys = ["x/1.bin", "x/2.bin", "x/3.bin"];
         store_all(&engine, &keys).await;
@@ -3657,7 +3660,7 @@ mod tests {
     /// An unchanged object is still deleted (the guard must not block the rule).
     #[tokio::test]
     async fn age_delete_removes_an_unchanged_object() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
         engine
             .store(
@@ -3705,9 +3708,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_page_of_deletes_appends_its_events_in_one_commit() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let engine = fs_engine(dir.path()).await;
-        let dbdir = tempfile::tempdir().unwrap();
+        let dbdir = crate::storage::data_dir();
         let db = Arc::new(tokio::sync::Mutex::new(
             crate::config_db::JobsDb::open_or_create(&dbdir.path().join("c.db"), "pw").unwrap(),
         ));
@@ -3885,9 +3888,9 @@ mod review3_tests {
     /// restart. The future drop stands in for the unwind here.
     #[tokio::test]
     async fn review3_an_aborted_run_does_not_keep_its_lease_alive() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::storage::data_dir();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            FilesystemBackend::new(dir.path().to_path_buf())
+            FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );

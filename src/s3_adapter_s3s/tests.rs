@@ -1276,7 +1276,7 @@ async fn copy_source_above_the_spool_threshold_streams_to_a_spool() {
         use crate::deltaglider::{DeltaGliderEngine, DynEngine};
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -1351,7 +1351,7 @@ async fn completion_assembles_only_a_delta_candidate() {
     use std::collections::HashMap;
     let dir = tempfile::tempdir().unwrap();
     let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-        crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap(),
     );

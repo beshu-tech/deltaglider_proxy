@@ -317,7 +317,7 @@ async fn deleting_a_folder_key_by_key_heads_each_object_a_bounded_number_of_time
 #[tokio::test]
 async fn a_subfolder_with_objects_does_not_keep_the_parent_reference() {
     let tmp = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(tmp.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .unwrap();
     let fs_engine = DeltaGliderEngine::new_with_backend(
@@ -412,7 +412,7 @@ async fn a_delete_cut_in_its_reclaim_check_is_still_counted() {
 #[tokio::test]
 async fn a_delete_that_finds_nothing_reclaims_a_reference_left_alone() {
     let tmp = tempfile::tempdir().unwrap();
-    let fs = FilesystemBackend::new(tmp.path().to_path_buf())
+    let fs = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
         .await
         .unwrap();
     let fs_engine = DeltaGliderEngine::new_with_backend(

@@ -218,7 +218,7 @@ if [[ -n "${BACKUP}" && -f "${BACKUP}" ]]; then
   echo "==> Source: backup zip ${BACKUP}"
   neutralize_backup "${BACKUP}" "${DIR}/backup-safe.zip"
   BACKUP="${DIR}/backup-safe.zip"
-  mkdir -p "${DIR}/data"
+  mkdir -p "${DIR}/data" && : > "${DIR}/data/.dg-root"
   IAM_MODE="$(unzip -p "${BACKUP}" config.yaml | python3 -c "
 import sys, yaml
 print(((yaml.safe_load(sys.stdin) or {}).get('access') or {}).get('iam_mode', 'gui'))")"
@@ -285,7 +285,7 @@ elif [[ -d ${TMP_ROOT}/dgp-prod-local ]]; then
   # proxy generates a fresh password and quarantines the cloned DB.
   cp "${TMP_ROOT}"/dgp-prod-local/.deltaglider_bootstrap_hash "${DIR}/" 2>/dev/null || true
   neutralize_yaml "${DIR}/deltaglider_proxy.yaml" "${DIR}/deltaglider_proxy.yaml"
-  mkdir -p "${DIR}/data"
+  mkdir -p "${DIR}/data" && : > "${DIR}/data/.dg-root"
 else
   echo "ERROR: no prod state found (no backup zip, no ${TMP_ROOT}/dgp-prod-local)" >&2
   exit 1

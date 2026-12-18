@@ -466,6 +466,20 @@ The shorthand is a short way to write one backend that is named `default`. You c
 
 The proxy rejects a path that contains `..` components at load time.
 
+#### The data directory marker
+
+The proxy serves a data directory only when the directory holds an empty file named `.dg-root`. The file shows that the directory is the data directory, and not the empty folder that stays where a volume is not mounted. When the file is not there, a request that finds a bucket or an object missing gets `503 ServiceUnavailable` and not `404`, and the backend shows as unreachable in `/_/ready`. A missing object on a volume that is not mounted thus never looks like a deleted object.
+
+At start, and when a config apply or **Test connection** adds a backend, the proxy checks the directory with these rules:
+
+- When the directory holds the `.dg-root` file, the proxy serves it.
+- When the directory does not exist, the proxy creates it and writes the file. It does this only the first time that it sees the path after a start. When the directory disappears later, the proxy does not create it again, and the backend answers `503` until the directory is back.
+- When the directory holds files or folders but no `.dg-root` file, the proxy writes the file. This is a data directory from an earlier release.
+- When the directory is empty and is a mount point (it is on another disk than its parent directory), the proxy writes the file. This is a new volume.
+- When the directory is empty and is on the same disk as its parent directory, the proxy refuses it. Such a directory is either new, or it is the folder of a volume that is not mounted, and the proxy cannot tell which. The backend answers `503`, and the log has one error line that names the file to create.
+
+To use a new empty directory on the same disk as its parent, create the file before you start the proxy, for example with `touch /var/lib/deltaglider/.dg-root`. When the log line names a directory where a volume belongs, mount the volume and do not create the file. Do not delete the file from a data directory that is in use. The Docker image ships the file `/data/.dg-root`.
+
 ### S3 backend
 
 AWS S3, MinIO, Hetzner, Backblaze, or any other S3-compatible service. A backend entry in `storage.backends` with `type: s3` uses it. When you set `DGP_S3_ENDPOINT` or `DGP_S3_REGION`, the proxy replaces the definition of the backend named `default` with an S3 backend built from the `DGP_S3_*` and `DGP_BE_AWS_*` variables, and a member without a variable takes its default. The encryption of that backend stays as the file writes it. When no backend is named `default`, the proxy ignores these variables and prints a warning at start. Without one of the two variables, the proxy ignores `DGP_S3_PATH_STYLE` and the `DGP_BE_AWS_*` keys. `DGP_BACKEND_ALLOW_LOCAL=true` applies to every S3 backend, named backends included, as if each one set `allow_local: true`.

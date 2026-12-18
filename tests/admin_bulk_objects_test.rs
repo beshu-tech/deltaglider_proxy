@@ -1172,7 +1172,7 @@ async fn zip_download_keeps_a_key_with_a_comma() {
 /// storage is a move onto itself: it must not delete the only copy.
 #[tokio::test]
 async fn move_between_two_aliases_of_one_bucket_keeps_the_object() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::data_dir();
     let server = TestServer::builder()
         .bucket("releases")
         .bucket_policy("releases", "backend: local-disk\nalias: shared-store")

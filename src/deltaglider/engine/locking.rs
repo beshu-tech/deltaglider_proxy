@@ -813,7 +813,7 @@ mod unavailable_tests {
     async fn a_dead_coordination_bucket_answers_503() {
         for dead in [Dead::Hangs, Dead::Refuses, Dead::ConfirmFails] {
             let tmp = tempfile::tempdir().unwrap();
-            let backend = FilesystemBackend::new(tmp.path().to_path_buf())
+            let backend = FilesystemBackend::new(crate::storage::marked_root(tmp.path()))
                 .await
                 .unwrap();
             backend.create_bucket("releases").await.unwrap();

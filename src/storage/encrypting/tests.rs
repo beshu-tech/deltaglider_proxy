@@ -3105,7 +3105,7 @@ mod range_matrix_tests {
         let mut backends = Vec::new();
         for _ in 0..6 {
             backends.push(
-                FilesystemBackend::new(dir.path().to_path_buf())
+                FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                     .await
                     .unwrap(),
             );

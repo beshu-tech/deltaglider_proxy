@@ -132,6 +132,7 @@ class Proxy:
         self.dir = tempfile.mkdtemp(prefix=f"perf-{side}-")
         self.data = os.path.join(self.dir, "data")
         os.makedirs(self.data)
+        open(os.path.join(self.data, ".dg-root"), "w").close()
         self.port = free_port()
         cfg = os.path.join(self.dir, "proxy.yaml")
         with open(cfg, "w") as f:

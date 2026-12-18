@@ -17,6 +17,7 @@ Read these before you start the new binary. The details of each break are in the
 9. **Change the scripts that trace requests or follow the log stream.** `authenticated` (trace body, query and `admission trace --authenticated`) is gone and an unknown trace field answers `400`; the stream event `lagged` is now `gap`; a validate of a change that leaves the proxy without authentication answers `422`.
 10. **Let the credentials of the `config_sync_bucket` list the bucket.** Pauses and kills of rules now travel through it below `_dgp/control/`. An instance that cannot list the bucket starts no replication or lifecycle rule.
 11. **After the upgrade of every instance, check the witness status of each one, then delete `_dgp/encryption/intent.json` in the sync bucket.** The encryption witness entries are signed now and live in `_dgp/encryption/intent-v2.json`. The new release never reads the old object: an instance with no saved state writes its own config as the entries. Before a rollback, delete the old object, and after the next upgrade run `witness publish` for each storage that changed. See [How to upgrade](docs/product/how-to/upgrade.md#the-encryption-witness-is-signed-next-release).
+12. **Check that every filesystem data directory holds files, or create an empty `.dg-root` file in it.** The new release refuses an empty data directory without that file when the directory is on the same disk as its parent directory. See [Configuration](docs/product/reference/configuration.md#the-data-directory-marker).
 
 ### Breaking changes
 
@@ -146,6 +147,7 @@ Each item names the replacement. The sections below have the details.
 - A positive `ForAllValues:` operator, and a text operator on `s3:max-keys`, are refused at save → the operator without `ForAllValues:`, and a `Numeric` operator; a stored rule with one is contained.
 - The encryption witness object `_dgp/encryption/intent.json` → `_dgp/encryption/intent-v2.json`, with a signature on each entry (key from `DGP_CONFIG_DB_KEY`), a counter `set_at` that only goes up, and a signed marker for a removed entry. An instance that has seen the new object never reads the old one again. An entry that was edited, moved, copied from another cluster or rolled back makes the instance refuse writes to that storage, as a mismatch does.
 - The `503 SlowDown` text of a refused write (encryption witness) is fixed; the details (storage, key ids, instances) are in the admin status and the log.
+- A filesystem data directory is served only when it holds an empty `.dg-root` file. The proxy writes the file into a data directory that it creates, into one that holds files or folders, and into an empty mount point. An empty directory on the same disk as its parent directory → refused: its backend answers `503`, and the log has one line that names the file to create. When the file disappears while the proxy runs, a request that finds a bucket or an object missing gets `503`, not `404`. The Docker image ships `/data/.dg-root`.
 
 ### Removed (breaking)
 

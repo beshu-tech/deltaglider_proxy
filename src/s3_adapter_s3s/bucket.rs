@@ -326,7 +326,7 @@ mod delete_bucket_usage_tests {
     async fn delete_bucket_forgets_the_usage_row() {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );
@@ -399,7 +399,7 @@ mod delete_bucket_usage_tests {
     async fn delete_bucket_forgets_the_bucket_check() {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-            crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+            crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
                 .await
                 .unwrap(),
         );

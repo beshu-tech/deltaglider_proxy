@@ -40,7 +40,11 @@ fn config(k: Option<u8>, ring: &[u8]) -> EncryptionConfig {
 /// A proxy with the sentinel over `dir`.
 async fn proxy(dir: &Path, k: Option<u8>, ring: &[u8]) -> (Proxy, Cfg) {
     let cfg = Arc::new(ArcSwap::new(Arc::new(config(k, ring))));
-    let fs = FaultyFs::new(FilesystemBackend::new(dir.to_path_buf()).await.unwrap());
+    let fs = FaultyFs::new(
+        FilesystemBackend::new(crate::storage::marked_root(dir))
+            .await
+            .unwrap(),
+    );
     let p = EncryptingBackend::new(fs, cfg.clone()).with_sentinel(Arc::new(KeySentinel::default()));
     (p, cfg)
 }

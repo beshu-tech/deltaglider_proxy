@@ -528,7 +528,7 @@ async fn a_dropped_body_leaks_no_permit() {
 async fn encrypted_filesystem_reads_in_one_open() {
     crate::deltaglider::spool::as_background(async {
         let dir = tempfile::tempdir().unwrap();
-        let fs = crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+        let fs = crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
             .await
             .unwrap();
         let cfg = Arc::new(arc_swap::ArcSwap::new(Arc::new(
@@ -1193,7 +1193,7 @@ async fn a_conditional_range_serves_the_version_it_judged() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_filesystem_range_reads_one_version() {
     let dir = tempfile::tempdir().unwrap();
-    let fs = crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
+    let fs = crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))
         .await
         .unwrap();
     let backend: Backend = Arc::new(DynStorageBackend::new_box(fs));
