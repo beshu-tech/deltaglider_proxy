@@ -769,3 +769,36 @@ async fn boot_adopts_a_data_directory_and_refuses_an_empty_one() {
     let tells = format!("create the empty file '{}/.dg-root'", empty.display());
     assert_eq!(output.matches(&tells).count(), 1, "{output}");
 }
+
+/// A backend that is down for a connection reason, and never listed its
+/// buckets, may hold any name: CreateBucket of a new name answers 503 and
+/// never makes the bucket on the default backend.
+#[tokio::test]
+async fn a_down_backend_that_never_listed_keeps_new_bucket_names() {
+    common::expect_server_errors("CreateBucket answers 503 while a backend is down");
+    let disk = common::data_dir();
+    let server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(&format!(
+            "\nbackends:\n  - name: local-disk\n    type: filesystem\n    path: {}\n  \
+             - name: deadb2\n    type: s3\n    endpoint: \"http://127.0.0.1:1\"\n    \
+             region: us-east-1\n    access_key_id: x\n    secret_access_key: y\n    \
+             allow_local: true\ndefault_backend: local-disk\n",
+            disk.path().display()
+        ))
+        .build()
+        .await;
+    let (ep, http) = (server.endpoint(), server.http());
+    let made = http.put(format!("{ep}/fresh")).send().await.unwrap();
+    assert_eq!(made.status().as_u16(), 503);
+    assert!(
+        !disk.path().join("fresh").exists(),
+        "not made on the default backend"
+    );
+    let other = http.put(format!("{ep}/other")).send().await.unwrap();
+    assert_eq!(
+        other.status().as_u16(),
+        503,
+        "every new name waits for the backend"
+    );
+}

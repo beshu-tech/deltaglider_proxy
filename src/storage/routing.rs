@@ -317,18 +317,10 @@ impl Resolver {
 
     /// The HeadBucket round: the default backend first, then every other
     /// backend in name order.
+    /// A backend whose HeadBucket fails takes the bucket, unless it
+    /// provably holds no bucket (`holds_no_buckets`): the round then goes on,
+    /// and its answer is not cached as a miss.
     async fn probe(&self, virtual_bucket: &str) -> (String, Probed) {
-        self.probe_with(virtual_bucket, &|_| true).await
-    }
-
-    /// [`Self::probe`], where a non-default backend whose HeadBucket fails
-    /// takes the bucket only when `may_hold` says it may hold it; else the
-    /// round goes on (the answer is then not cached as a miss).
-    async fn probe_with(
-        &self,
-        virtual_bucket: &str,
-        may_hold: &(dyn Fn(&str) -> bool + Sync),
-    ) -> (String, Probed) {
         let generation = self.generation();
         // A head_bucket ERROR (503/timeout) is NOT "bucket absent" — same
         // hazard as `resolve_existing`: collapsing the error to `false` with
@@ -347,7 +339,15 @@ impl Resolver {
             } else {
                 default.head_bucket(virtual_bucket).await
             };
+        let mut unanswered = false;
         match default_head {
+            Err(e) if default.holds_no_buckets().await => {
+                warn!(
+                    "default backend did not answer head_bucket({virtual_bucket}) ({e}), and \
+                     its refused data directory is empty: the probe goes on without it"
+                );
+                unanswered = true;
+            }
             Ok(true) => {
                 self.remember_resolution(virtual_bucket, &self.default_backend, generation);
                 return (self.default_backend.clone(), Probed::Found);
@@ -378,7 +378,6 @@ impl Resolver {
         }
         let mut names: Vec<&String> = self.backends.keys().collect();
         names.sort();
-        let mut unanswered = false;
         for name in names {
             if name == &self.default_backend {
                 continue;
@@ -393,19 +392,19 @@ impl Resolver {
                     self.remember_resolution(virtual_bucket, name, generation);
                     return (name.clone(), Probed::Found);
                 }
-                Err(e) if may_hold(name) => {
+                Err(e) if self.backend(name).holds_no_buckets().await => {
+                    warn!(
+                        "backend '{name}' did not answer head_bucket({virtual_bucket}) ({e}), and \
+                         its refused data directory is empty: the probe goes on without it"
+                    );
+                    unanswered = true;
+                }
+                Err(e) => {
                     warn!(
                         "resolve_existing_named: backend '{name}' head_bucket({virtual_bucket}) \
                          failed transiently ({e}); routing here rather than mis-routing to default"
                     );
                     return (name.clone(), Probed::Failed(Arc::new(e)));
-                }
-                Err(e) => {
-                    warn!(
-                        "backend '{name}' did not answer head_bucket({virtual_bucket}) ({e}), and \
-                         its last bucket listing does not hold it: the probe goes on without it"
-                    );
-                    unanswered = true;
                 }
                 Ok(false) => {}
             }
@@ -876,29 +875,6 @@ impl RoutingBackend {
         (backend, real)
     }
 
-    /// Where CreateBucket creates `bucket`: a backend that is down blocks
-    /// the name only when its last bucket listing holds it.
-    async fn resolve_for_create<'a>(
-        &'a self,
-        virtual_bucket: &'a str,
-    ) -> (&'a DynStorageBackend<'a>, Cow<'a, str>) {
-        if self.routes.contains_key(virtual_bucket) {
-            return self.resolve_existing_fresh(virtual_bucket).await;
-        }
-        let may_hold = |name: &str| {
-            self.health
-                .lock()
-                .last_known
-                .get(name)
-                .is_some_and(|(_, roster)| roster.iter().any(|(b, _)| b == virtual_bucket))
-        };
-        let (name, _) = self.resolver.probe_with(virtual_bucket, &may_hold).await;
-        (
-            self.backends[&name].as_ref().as_ref(),
-            Cow::Borrowed(virtual_bucket),
-        )
-    }
-
     async fn resolve_with<'a>(
         &'a self,
         virtual_bucket: &'a str,
@@ -1000,7 +976,7 @@ impl StorageBackend for RoutingBackend {
     // === Bucket operations ===
 
     async fn create_bucket(&self, bucket: &str) -> Result<(), StorageError> {
-        let (backend, real_bucket) = self.resolve_for_create(bucket).await;
+        let (backend, real_bucket) = self.resolve_existing_fresh(bucket).await;
         let res = backend.create_bucket(&real_bucket).await;
         if res.is_ok() {
             self.invalidate_listing_freshness();
@@ -1916,6 +1892,8 @@ mod tests {
         presents_stored: bool,
         /// The bucket name that `reserved_name` refuses (a listed old name).
         reserving: Option<String>,
+        /// What `holds_no_buckets` answers (a refused, empty filesystem root).
+        holds_none: bool,
     }
 
     impl TestBackend {
@@ -1932,6 +1910,7 @@ mod tests {
                 list_gate: Arc::new(StdMutex::new(None)),
                 presents_stored: false,
                 reserving: None,
+                holds_none: false,
             }
         }
 
@@ -1968,6 +1947,10 @@ mod tests {
     impl StorageBackend for TestBackend {
         fn presents_stored_etag(&self, _bucket: &str) -> bool {
             self.presents_stored
+        }
+
+        async fn holds_no_buckets(&self) -> bool {
+            self.holds_none
         }
 
         async fn reserved_name(&self, bucket: &str) -> Option<String> {
@@ -2689,12 +2672,12 @@ mod tests {
         );
     }
 
-    /// A backend that is down blocks a new bucket name only when its last
-    /// listing holds it: else CreateBucket creates it on the default backend.
-    #[tokio::test]
-    async fn a_down_backend_blocks_create_bucket_only_for_a_name_it_listed() {
+    /// Two backends: `primary` (default, empty) and `archive`, whose
+    /// HeadBucket fails; `archive_empty`: it is a refused, empty root.
+    fn primary_and_down_archive(archive_empty: bool) -> (RoutingBackend, TestBackend, TestBackend) {
         let primary = TestBackend::with_buckets(&[]);
-        let archive = TestBackend::with_buckets(&["listed"]);
+        let mut archive = TestBackend::failing_head();
+        archive.holds_none = archive_empty;
         let mut backends = HashMap::new();
         backends.insert(
             "primary".to_string(),
@@ -2706,17 +2689,30 @@ mod tests {
         );
         let routing = RoutingBackend::new(backends, HashMap::new(), "primary".to_string())
             .expect("routing backend");
-        routing.list_buckets().await.unwrap();
-        *archive.fail_head.lock().unwrap() = true;
+        (routing, primary, archive)
+    }
 
+    /// A refused, empty filesystem root holds no bucket: its failed HeadBucket
+    /// does not take a new name, which CreateBucket makes on the default.
+    #[tokio::test]
+    async fn a_refused_empty_backend_does_not_block_create_bucket() {
+        let (routing, primary, archive) = primary_and_down_archive(true);
         routing.create_bucket("fresh").await.unwrap();
         assert_eq!(primary.create_calls(), ["fresh"]);
-        routing.create_bucket("listed").await.unwrap_err();
-        assert_eq!(
-            primary.create_calls(),
-            ["fresh"],
-            "a listed name is not created"
+        assert!(archive.create_calls().is_empty());
+    }
+
+    /// A backend that is down for any other reason, and never listed, may
+    /// hold the name: CreateBucket goes to it (and gets its error).
+    #[tokio::test]
+    async fn a_down_backend_that_never_listed_keeps_the_name() {
+        let (routing, primary, archive) = primary_and_down_archive(false);
+        let _ = routing.create_bucket("fresh").await;
+        assert!(
+            primary.create_calls().is_empty(),
+            "never created on the default"
         );
+        assert_eq!(archive.create_calls(), ["fresh"]);
     }
 
     /// The default backend errors, but the bucket was last FOUND on another

@@ -28,34 +28,73 @@ static SEEN: std::sync::LazyLock<parking_lot::Mutex<HashSet<PathBuf>>> =
 static LOGGED: std::sync::LazyLock<parking_lot::Mutex<HashSet<PathBuf>>> =
     std::sync::LazyLock::new(Default::default);
 
-/// Apply the adoption rule to `root`. `Ok`: the root holds its marker now.
-/// `Unavailable`: it is not served (missing, or refused); any other error is
-/// an I/O failure.
-pub(super) async fn adopt_root(root: &Path) -> Result<(), StorageError> {
+/// Why the adoption rule did not serve a root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    /// Missing, and an earlier construction in this process saw it.
+    Missing,
+    NotADirectory,
+    /// Empty, unmarked, on its parent's device: it held no bucket then.
+    Empty,
+}
+
+impl Refusal {
+    fn error(self, root: &Path) -> StorageError {
+        match self {
+            Refusal::Missing => fsio::root_down(root, false),
+            Refusal::NotADirectory => StorageError::Unavailable(format!(
+                "the data directory '{}' is not a directory",
+                root.display()
+            )),
+            Refusal::Empty => StorageError::Unavailable(format!(
+                "the data directory '{}' is empty and has no {ROOT_MARKER} file, on the same \
+                 device as its parent: it is either new or an unmounted volume",
+                root.display()
+            )),
+        }
+    }
+}
+
+/// Apply the adoption rule to `root`. `Ok(Ok)`: the root holds its marker
+/// now. `Ok(Err)`: it is not served. `Err`: an I/O failure.
+pub(super) async fn adopt_root(root: &Path) -> Result<Result<(), Refusal>, StorageError> {
     let first = SEEN.lock().insert(root.to_path_buf());
     let path = root.to_path_buf();
     let adopted = tokio::task::spawn_blocking(move || adopt_blocking(&path, first))
         .await
-        .map_err(|e| StorageError::Other(format!("data directory check: {e}")))?;
-    if let Err(StorageError::Unavailable(why)) = &adopted {
+        .map_err(|e| StorageError::Other(format!("data directory check: {e}")))??;
+    if let Err(refusal) = adopted {
         if LOGGED.lock().insert(root.to_path_buf()) {
             tracing::error!(
-                "[storage] {why}: the backend answers 503. If this is the data directory, \
+                "[storage] {}: the backend answers 503. If this is the data directory, \
                  create the empty file '{}'; if a volume belongs here, mount it.",
+                refusal.error(root),
                 root.join(ROOT_MARKER).display()
             );
         }
     }
-    adopted
+    Ok(adopted)
 }
 
-fn adopt_blocking(root: &Path, first: bool) -> Result<(), StorageError> {
+/// A root refused as [`Refusal::Empty`] still holds no bucket: no marker,
+/// and nothing in it now. Any doubt (an I/O error) is `false`.
+pub(super) async fn still_empty(root: &Path) -> bool {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        matches!(fsio::stat_blocking(&root.join(ROOT_MARKER)), Ok(None))
+            && std::fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_none())
+    })
+    .await
+    .unwrap_or(false)
+}
+
+fn adopt_blocking(root: &Path, first: bool) -> Result<Result<(), Refusal>, StorageError> {
     if fsio::stat_blocking(&root.join(ROOT_MARKER))?.is_some() {
-        return Ok(());
+        return Ok(Ok(()));
     }
     let Some(meta) = fsio::stat_blocking(root)? else {
         if !first {
-            return Err(fsio::root_down(root, false));
+            return Ok(Err(Refusal::Missing));
         }
         std::fs::create_dir_all(root).map_err(|e| {
             std::io::Error::new(
@@ -63,13 +102,10 @@ fn adopt_blocking(root: &Path, first: bool) -> Result<(), StorageError> {
                 format!("cannot create the data directory '{}': {e}", root.display()),
             )
         })?;
-        return mark(root);
+        return mark(root).map(Ok);
     };
     if !meta.is_dir() {
-        return Err(StorageError::Unavailable(format!(
-            "the data directory '{}' is not a directory",
-            root.display()
-        )));
+        return Ok(Err(Refusal::NotADirectory));
     }
     let holds_entries = std::fs::read_dir(root)?.next().is_some();
     let parent_dev = match root.parent() {
@@ -77,19 +113,17 @@ fn adopt_blocking(root: &Path, first: bool) -> Result<(), StorageError> {
         None => None,
     };
     if adopts(holds_entries, meta.dev(), parent_dev) {
-        return mark(root);
+        return mark(root).map(Ok);
     }
-    Err(StorageError::Unavailable(format!(
-        "the data directory '{}' is empty and has no {ROOT_MARKER} file, on the same \
-         device as its parent: it is either new or an unmounted volume",
-        root.display()
-    )))
+    Ok(Err(Refusal::Empty))
 }
 
 /// The health probe: adoption before a backend goes live, the marker after.
 pub async fn probe_root(root: &Path, adopt: bool) -> Result<(), String> {
     let checked = if adopt {
-        adopt_root(root).await
+        adopt_root(root)
+            .await
+            .and_then(|adopted| adopted.map_err(|refusal| refusal.error(root)))
     } else {
         fsio::root_live(root).await
     };
@@ -162,6 +196,13 @@ mod tests {
             matches!(made, Err(StorageError::Unavailable(_))),
             "{made:?}"
         );
+        assert!(fs.holds_no_buckets().await, "refused as empty, still empty");
+        std::fs::create_dir(dir.path().join("b")).unwrap();
+        assert!(
+            !fs.holds_no_buckets().await,
+            "a filled directory may hold buckets"
+        );
+        std::fs::remove_dir(dir.path().join("b")).unwrap();
         marked_root(dir.path());
         assert!(!fs.head_bucket("b").await.unwrap(), "served once marked");
     }
@@ -175,6 +216,7 @@ mod tests {
             .unwrap();
         assert!(dir.path().join(ROOT_MARKER).exists());
         assert!(fs.head_bucket("releases").await.unwrap());
+        assert!(!fs.holds_no_buckets().await);
     }
 
     #[tokio::test]
@@ -191,6 +233,10 @@ mod tests {
         assert!(
             matches!(head, Err(StorageError::Unavailable(_))),
             "{head:?}"
+        );
+        assert!(
+            !again.holds_no_buckets().await,
+            "a missing root is not provably empty"
         );
     }
 
