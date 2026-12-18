@@ -84,3 +84,34 @@ fn iam_user_secret_rotation_surfaces_in_diff() {
         "no leak"
     );
 }
+
+/// A destination URL can hold its token in the path or query: the diff shows only fingerprints.
+#[test]
+fn a_destination_url_change_shows_only_fingerprints() {
+    let mk = |url: &str| {
+        let mut c = base_cfg();
+        c.event_delivery.enabled = true;
+        c.event_delivery.destinations = vec![crate::config_sections::EventDestination::webhook(
+            "ops", url,
+        )];
+        c
+    };
+    let old_cfg = mk("https://old-receiver.example.test/hook/OLDTOKEN0001?sig=OLDQ");
+    let new_cfg = mk("https://new-receiver.example.test/hook/NEWTOKEN0002?sig=NEWQ");
+    let diff = compute_section_diff(SectionName::Advanced, &old_cfg, &new_cfg);
+    let s = diff.to_string();
+    for part in [
+        "old-receiver",
+        "OLDTOKEN0001",
+        "OLDQ",
+        "new-receiver",
+        "NEWTOKEN0002",
+        "NEWQ",
+    ] {
+        assert!(!s.contains(part), "diff shows {part}: {s}");
+    }
+    assert!(
+        s.contains("fp:"),
+        "the change must show as fingerprints: {s}"
+    );
+}

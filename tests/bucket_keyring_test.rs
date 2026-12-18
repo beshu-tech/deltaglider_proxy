@@ -682,6 +682,38 @@ async fn the_key_gate_sees_a_bucket_restored_after_the_last_listing() {
     );
 }
 
+/// A backend that does not answer leaves the key gate no listing: every bucket
+/// counts as present, so dropping a bucket with its key needs the confirmation.
+#[tokio::test]
+async fn the_key_gate_counts_buckets_present_while_a_backend_does_not_answer() {
+    let env = spawn(
+        Shape::NamedFs,
+        None,
+        &format!(
+            "    releases: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b }} }}\n"
+        ),
+        "",
+        "releases",
+    )
+    .await;
+    env.put("releases", "photo.jpg", b"body").await;
+    let Store::Fs(root) = &env.store else {
+        unreachable!("NamedFs")
+    };
+    let aside = root.with_extension("gone");
+    std::fs::rename(root, &aside).unwrap();
+    let mut patch = json!({ "buckets": {} });
+    patch["buckets"]["releases"] = serde_json::Value::Null;
+    let (code, v) = env
+        .storage_patch_with(patch, &[("X-DGP-Confirm-Encryption-Downgrade", "releases")])
+        .await;
+    std::fs::rename(&aside, root).unwrap();
+    assert!(
+        code == 422 && v["error"].as_str().unwrap_or("").contains("releases-b"),
+        "{code} {v}"
+    );
+}
+
 #[tokio::test]
 async fn a_restored_bucket_reads_through_previous_locations() {
     let env = spawn(

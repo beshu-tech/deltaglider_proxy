@@ -1988,6 +1988,31 @@ mod tests {
         assert_eq!(retry, vec!["C2"], "C1 must not get the message twice");
     }
 
+    /// The warning of a failed `chat.postMessage` names the destination, never its channel or token.
+    #[tokio::test]
+    async fn a_failed_slack_channel_post_logs_the_destination_only() {
+        let log = crate::test_log_capture::capture("warn");
+        let client = HttpWebhookDeliveryClient {
+            client: Err("no client in this test".into()),
+            local_client: Err("no client in this test".into()),
+            ..HttpWebhookDeliveryClient::for_tests()
+        };
+        let req = PostRequest {
+            url: SLACK_POST_MESSAGE_URL.to_string(),
+            bearer: Some("xoxb-ZZTOKEN".into()),
+            headers: Vec::new(),
+            body: json!({ "channel": "#zz-private-room", "text": "x" }),
+        };
+        let out = client
+            .post_slack_channel(&cfg(), req, "releases", Duration::from_secs(1))
+            .await;
+        assert!(out.is_err());
+        let text = log.text();
+        assert!(text.contains("destination releases"), "{text}");
+        assert!(!text.contains("zz-private-room"), "{text}");
+        assert!(!text.contains("ZZTOKEN"), "{text}");
+    }
+
     #[test]
     fn endpoint_labels_name_every_target_without_secrets() {
         let config = EventDeliveryConfig {

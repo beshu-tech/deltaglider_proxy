@@ -2755,6 +2755,49 @@ mod tests {
         assert!(refused[0].contains("No setting allows"), "{refused:?}");
     }
 
+    /// The URL is a secret: a refusal names the YAML path and the reason, never the host, path or query.
+    #[test]
+    fn a_refused_url_message_names_no_part_of_the_url() {
+        let cfg = EventDeliveryConfig {
+            enabled: true,
+            destinations: vec![
+                webhook(
+                    "lan",
+                    "http://10.1.2.3:5056/hook/PATHTOKEN1?sig=QUERYTOKEN1",
+                ),
+                webhook(
+                    "named",
+                    "https://box.internal/hook/PATHTOKEN2?sig=QUERYTOKEN2",
+                ),
+                webhook(
+                    "imds",
+                    "http://169.254.169.254/latest/PATHTOKEN3?sig=QUERYTOKEN3",
+                ),
+            ],
+            ..Default::default()
+        };
+        let mut texts: Vec<String> = cfg
+            .refused_webhook_urls()
+            .into_iter()
+            .map(|(label, text)| format!("{label} {text}"))
+            .collect();
+        texts.extend(cfg.newly_refused_webhook_urls(&EventDeliveryConfig::default()));
+        assert_eq!(texts.len(), 6, "{texts:?}");
+        for text in &texts {
+            for part in [
+                "10.1.2.3",
+                "5056",
+                "box.internal",
+                "169.254.169.254",
+                "PATHTOKEN",
+                "QUERYTOKEN",
+            ] {
+                assert!(!text.contains(part), "names {part}: {text}");
+            }
+            assert!(text.contains("event_delivery.destinations["), "{text}");
+        }
+    }
+
     #[test]
     fn a_destination_is_on_unless_the_file_says_off() {
         let parse = |yaml: &str| serde_yaml::from_str::<EventDestination>(yaml).unwrap();
