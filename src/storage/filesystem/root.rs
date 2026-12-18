@@ -53,7 +53,11 @@ pub(super) enum Refusal {
 
 impl Refusal {
     pub(super) fn error(self, root: &Path) -> StorageError {
-        StorageError::Unavailable(match self {
+        StorageError::Unavailable(self.reason(root))
+    }
+
+    fn reason(self, root: &Path) -> String {
+        match self {
             Refusal::Missing => format!("the data directory '{}' is missing", root.display()),
             Refusal::NotADirectory => {
                 format!("the data directory '{}' is not a directory", root.display())
@@ -68,7 +72,7 @@ impl Refusal {
                  device as its parent: it is either new or an unmounted volume",
                 root.display()
             ),
-        })
+        }
     }
 }
 
@@ -94,7 +98,7 @@ pub(super) async fn adopt_root(root: &Path) -> Result<Result<(), Refusal>, Stora
                     "[storage] {}: the backend answers 503 until a config apply or a restart \
                      after the fix. If this is the data directory, create the empty file \
                      '{}'; if a volume belongs here, mount it.",
-                    refusal.error(root),
+                    refusal.reason(root),
                     root.join(ROOT_MARKER).display()
                 );
             }
