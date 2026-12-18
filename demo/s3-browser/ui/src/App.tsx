@@ -37,7 +37,8 @@ import { useColors } from './ThemeContext';
 import useComputeSize from './useComputeSize';
 import { NavigationContext } from './NavigationContext';
 import { canRequestPrefixUsageScan, canSeeBucket, canUse, writablePrefixesForBucket } from './permissions';
-import { askBeforeDroppingEdits, useUrlRouter } from './useUrlRouter';
+import { askBeforeDroppingEdits, hasEditsToDrop, useUrlRouter } from './useUrlRouter';
+import { requestRelogin } from './sessionRelogin';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
 import { arriveOnMigratedScreen, isNextSearch, settingsItemName, withNextFlag } from './nextUi';
@@ -427,6 +428,14 @@ export default function App() {
   // An admin request answered 401 (or "admin session required"): the session
   // is gone on the server, so go back to the sign-in screen and say why.
   const handleSessionExpired = async () => {
+    // Unsaved input: sign in again over the page, so the form stays (R3-03). A cancel falls through to the question.
+    const again = hasEditsToDrop() ? await requestRelogin({ background: true }) : false;
+    if (again) {
+      const back = again === 'other-user' ? 'You are signed in as another user. Check your changes before you save them.' : 'You are signed in again. Your changes are still here.';
+      if (nextFlag) setToastNotice({ id: Date.now(), title: back });
+      else message.success(back);
+      return;
+    }
     // The question comes first: the sign-in screen would drop a typed form (R3-03). "Keep editing" stays on the page.
     if (!(await askBeforeDroppingEdits())) {
       if (nextFlag) setToastNotice({ id: Date.now(), title: SESSION_EXPIRED_TEXT });

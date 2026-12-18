@@ -4,11 +4,13 @@
  * keep listing files (the S3 keys live in memory), but the bulk actions, the
  * folder sizes and the admin reads disappeared without a word.
  */
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { message } from 'antd';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
+import userEvent from '@testing-library/user-event';
+import { useLeaveGuard } from '../leaveGuard';
 
 vi.mock('../s3client', async (importOriginal) => {
   const real = await importOriginal<typeof import('../s3client')>();
@@ -62,4 +64,31 @@ test('a session found expired when the tab comes back sends the user to sign in,
   await waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringMatching(/Your session expired/)), SLOW);
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/logout')).toHaveLength(1), SLOW);
   expect(await screen.findByLabelText('Admin password', {}, SLOW)).toBeInTheDocument();
+});
+
+/** A page with typed input: it holds a leave guard that answers "keep editing". */
+function FormWithInput() {
+  useLeaveGuard(() => Promise.resolve(false));
+  return null;
+}
+
+test('a session that expires over unsaved input signs in again over the page and keeps the input (R3-03)', async () => {
+  http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', version: '2.3.3', user: { name: 'admin', is_admin: true, permissions: [] } }));
+  http.on('POST', '/_/api/admin/login', json({ ok: true }));
+  renderWithQuery(<ThemeProvider><Root /><FormWithInput /></ThemeProvider>);
+  await screen.findByRole('navigation', { name: 'Breadcrumb' }, SLOW);
+  const success = vi.spyOn(message, 'success').mockImplementation(() => (() => {}) as never);
+  sessionValid = false;
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const dialog = await screen.findByRole('dialog', { name: /Your session expired/ }, SLOW);
+  sessionValid = true;
+  await userEvent.type(within(dialog).getByLabelText('Admin password'), 'testpass');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Sign in' }));
+  await waitFor(() => expect(success).toHaveBeenCalledWith(expect.stringMatching(/Your changes are still here/)), SLOW);
+  // Still on the page: no sign-out, no sign-in screen.
+  expect(http.callsTo('POST', '/_/api/admin/logout')).toHaveLength(0);
+  expect(screen.queryByLabelText('Admin password')).toBeNull();
+  expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
 });

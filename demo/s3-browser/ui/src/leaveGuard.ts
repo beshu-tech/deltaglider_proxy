@@ -7,6 +7,11 @@ const guards: LeaveGuard[] = [];
 // Guards that only a session end reads: a dialog whose own request is pending still holds typed input.
 const dropGuards: LeaveGuard[] = [];
 
+/** True while a page or a dialog holds typed input that a session end would drop. */
+export function holdsUnsavedInput(): boolean {
+  return guards.length > 0 || dropGuards.length > 0;
+}
+
 /** The question of the newest mounted guard, or null when none holds the page. */
 export function pendingLeaveQuestion(): Promise<boolean> | null {
   const guard = guards[guards.length - 1];

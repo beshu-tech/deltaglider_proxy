@@ -1,7 +1,7 @@
 import { confirmDialog } from './confirmDialog';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDirtySections } from './useDirtySection';
-import { pendingDropQuestion, pendingLeaveQuestion } from './leaveGuard';
+import { holdsUnsavedInput, pendingDropQuestion, pendingLeaveQuestion } from './leaveGuard';
 import {
   BASE,
   isAdminPageLeave,
@@ -72,6 +72,11 @@ function dirtySectionsQuestion(): Promise<boolean> | null {
 }
 
 let askingDrop: Promise<boolean> | null = null;
+
+/** True when a session end would drop typed input or an unsaved section. */
+export function hasEditsToDrop(): boolean {
+  return holdsUnsavedInput() || getDirtySections().size > 0;
+}
 
 /**
  * THE question before the page itself goes away (sign out, an expired session): any open dialog or
