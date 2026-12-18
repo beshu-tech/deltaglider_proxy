@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { ConfigProvider } from 'antd';
 import App from './App';
 import { antdComponentConfig, antdTheme } from './theme';
+import { POPUP_CONFIG } from './popupRoot';
 import { useTheme } from './ThemeContext';
 
 export default function Root() {
@@ -13,11 +14,11 @@ export default function Root() {
   // they fall back to AntD's light default palette.
   useEffect(() => {
     ConfigProvider.config({
-      holderRender: (children) => <ConfigProvider theme={theme} {...components}>{children}</ConfigProvider>,
+      holderRender: (children) => <ConfigProvider theme={theme} {...components} {...POPUP_CONFIG}>{children}</ConfigProvider>,
     });
   }, [theme, components]);
   return (
-    <ConfigProvider theme={theme} {...components}>
+    <ConfigProvider theme={theme} {...components} {...POPUP_CONFIG}>
       <App />
     </ConfigProvider>
   );
