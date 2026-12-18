@@ -741,20 +741,16 @@ async fn boot_adopts_a_data_directory_and_refuses_an_empty_one() {
         assert_eq!(got.status().as_u16(), 503, "{url}");
     }
 
-    // The refused backend fails only its own buckets.
+    // The refused backend may be an unmounted volume: it keeps every new
+    // name (503), as any backend that does not answer does.
     let fresh = http.put(format!("{ep}/fresh")).send().await.unwrap();
-    assert_eq!(
-        fresh.status().as_u16(),
-        200,
-        "CreateBucket on the default backend"
-    );
+    assert_eq!(fresh.status().as_u16(), 503, "CreateBucket of a new name");
+    assert!(!data.join("fresh").exists() && !empty.join("fresh").exists());
+    assert!(server.data_dir().is_none_or(|d| !d.join("fresh").exists()));
     let listed = http.get(format!("{ep}/")).send().await.unwrap();
     assert_eq!(listed.status().as_u16(), 200, "ListBuckets");
     let names = listed.text().await.unwrap();
-    assert!(
-        names.contains("<Name>photos</Name>") && names.contains("<Name>fresh</Name>"),
-        "{names}"
-    );
+    assert!(names.contains("<Name>photos</Name>"), "{names}");
     assert_eq!(ready(&ep).await.0, 200, "ready while other backends serve");
     let admin = common::admin_http_client(&ep).await;
     let backends = admin

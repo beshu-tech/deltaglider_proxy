@@ -430,10 +430,6 @@ impl StorageBackend for FaultyFs {
         self.inner.confirm_reachable(bucket).await
     }
 
-    async fn holds_no_buckets(&self) -> bool {
-        self.inner.holds_no_buckets().await
-    }
-
     async fn get_reference_to_file(
         &self,
         bucket: &str,

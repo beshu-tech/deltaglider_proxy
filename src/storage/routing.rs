@@ -317,9 +317,6 @@ impl Resolver {
 
     /// The HeadBucket round: the default backend first, then every other
     /// backend in name order.
-    /// A backend whose HeadBucket fails takes the bucket, unless it
-    /// provably holds no bucket (`holds_no_buckets`): the round then goes on,
-    /// and its answer is not cached as a miss.
     async fn probe(&self, virtual_bucket: &str) -> (String, Probed) {
         let generation = self.generation();
         // A head_bucket ERROR (503/timeout) is NOT "bucket absent" — same
@@ -339,15 +336,7 @@ impl Resolver {
             } else {
                 default.head_bucket(virtual_bucket).await
             };
-        let mut unanswered = false;
         match default_head {
-            Err(e) if default.holds_no_buckets().await => {
-                warn!(
-                    "default backend did not answer head_bucket({virtual_bucket}) ({e}), and \
-                     its refused data directory is empty: the probe goes on without it"
-                );
-                unanswered = true;
-            }
             Ok(true) => {
                 self.remember_resolution(virtual_bucket, &self.default_backend, generation);
                 return (self.default_backend.clone(), Probed::Found);
@@ -392,13 +381,6 @@ impl Resolver {
                     self.remember_resolution(virtual_bucket, name, generation);
                     return (name.clone(), Probed::Found);
                 }
-                Err(e) if self.backend(name).holds_no_buckets().await => {
-                    warn!(
-                        "backend '{name}' did not answer head_bucket({virtual_bucket}) ({e}), and \
-                         its refused data directory is empty: the probe goes on without it"
-                    );
-                    unanswered = true;
-                }
                 Err(e) => {
                     warn!(
                         "resolve_existing_named: backend '{name}' head_bucket({virtual_bucket}) \
@@ -408,9 +390,6 @@ impl Resolver {
                 }
                 Ok(false) => {}
             }
-        }
-        if unanswered {
-            return (self.default_backend.clone(), Probed::No);
         }
         // Every backend answered "absent": remember it briefly.
         self.remember_miss(virtual_bucket, generation);
@@ -1892,8 +1871,6 @@ mod tests {
         presents_stored: bool,
         /// The bucket name that `reserved_name` refuses (a listed old name).
         reserving: Option<String>,
-        /// What `holds_no_buckets` answers (a refused, empty filesystem root).
-        holds_none: bool,
     }
 
     impl TestBackend {
@@ -1910,7 +1887,6 @@ mod tests {
                 list_gate: Arc::new(StdMutex::new(None)),
                 presents_stored: false,
                 reserving: None,
-                holds_none: false,
             }
         }
 
@@ -1947,10 +1923,6 @@ mod tests {
     impl StorageBackend for TestBackend {
         fn presents_stored_etag(&self, _bucket: &str) -> bool {
             self.presents_stored
-        }
-
-        async fn holds_no_buckets(&self) -> bool {
-            self.holds_none
         }
 
         async fn reserved_name(&self, bucket: &str) -> Option<String> {
@@ -2672,12 +2644,12 @@ mod tests {
         );
     }
 
-    /// Two backends: `primary` (default, empty) and `archive`, whose
-    /// HeadBucket fails; `archive_empty`: it is a refused, empty root.
-    fn primary_and_down_archive(archive_empty: bool) -> (RoutingBackend, TestBackend, TestBackend) {
+    /// A backend that is down and never listed may hold any name: CreateBucket
+    /// goes to it (and gets its error), never to the default backend.
+    #[tokio::test]
+    async fn a_down_backend_that_never_listed_keeps_the_name() {
         let primary = TestBackend::with_buckets(&[]);
-        let mut archive = TestBackend::failing_head();
-        archive.holds_none = archive_empty;
+        let archive = TestBackend::failing_head();
         let mut backends = HashMap::new();
         backends.insert(
             "primary".to_string(),
@@ -2689,24 +2661,6 @@ mod tests {
         );
         let routing = RoutingBackend::new(backends, HashMap::new(), "primary".to_string())
             .expect("routing backend");
-        (routing, primary, archive)
-    }
-
-    /// A refused, empty filesystem root holds no bucket: its failed HeadBucket
-    /// does not take a new name, which CreateBucket makes on the default.
-    #[tokio::test]
-    async fn a_refused_empty_backend_does_not_block_create_bucket() {
-        let (routing, primary, archive) = primary_and_down_archive(true);
-        routing.create_bucket("fresh").await.unwrap();
-        assert_eq!(primary.create_calls(), ["fresh"]);
-        assert!(archive.create_calls().is_empty());
-    }
-
-    /// A backend that is down for any other reason, and never listed, may
-    /// hold the name: CreateBucket goes to it (and gets its error).
-    #[tokio::test]
-    async fn a_down_backend_that_never_listed_keeps_the_name() {
-        let (routing, primary, archive) = primary_and_down_archive(false);
         let _ = routing.create_bucket("fresh").await;
         assert!(
             primary.create_calls().is_empty(),

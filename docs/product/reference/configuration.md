@@ -470,17 +470,22 @@ The proxy rejects a path that contains `..` components at load time.
 
 The proxy serves a data directory only when the directory holds an empty file named `.dg-root`. The file shows that the directory is the data directory, and not the empty folder that stays where a volume is not mounted. When the file is not there, a request that finds a bucket or an object missing gets `503 ServiceUnavailable` and not `404`, and the backend shows as unreachable in `/_/ready`. A missing object on a volume that is not mounted thus never looks like a deleted object.
 
-At start, and when a config apply or **Test connection** adds a backend, the proxy checks the directory with these rules:
+At start, at each config apply, and when you add a backend, the proxy checks the directory with these rules. **Test connection** only reads the directory and never writes the file.
 
 - When the directory holds the `.dg-root` file, the proxy serves it.
+- When this proxy process served the directory before and the file is gone, the proxy refuses it. It does not write the file again, and it does not create the directory again.
 - When the directory does not exist, the proxy creates it and writes the file. It does this only the first time that it sees the path after a start. When the directory disappears later, the proxy does not create it again, and the backend answers `503` until the directory is back.
 - When the directory holds files or folders but no `.dg-root` file, the proxy writes the file. This is a data directory from an earlier release.
 - When the directory is empty and is a mount point (it is on another disk than its parent directory), the proxy writes the file. This is a new volume.
-- When the directory is empty and is on the same disk as its parent directory, the proxy refuses it. Such a directory is either new, or it is the folder of a volume that is not mounted, and the proxy cannot tell which. The backend answers `503`, and the log has one error line that names the file to create. While the directory stays empty, the proxy knows that it holds no bucket, so a new bucket can still be created on the other backends. Any other backend that does not answer keeps every new bucket name until it answers, because it can hold a bucket of that name.
+- When the directory is empty and is on the same disk as its parent directory, the proxy refuses it. Such a directory is either new, or it is the folder of a volume that is not mounted, and the proxy cannot tell which. The backend answers `503`, and the log has one error line that names the file to create.
+
+A refused backend answers `503` to every request, also to a CreateBucket of a new bucket name that no backend holds, because a volume that is not mounted can hold a bucket of that name. It stays refused when you create the file or mount the volume, until the next config apply or restart, which runs the start-up checks of the directory again. When every backend is refused or unreachable at start, the proxy does not start under the default `DGP_BOOT_BACKEND_PROBE=enforce`: it exits with code 1, and the log line names the file to create. With `DGP_BOOT_BACKEND_PROBE=warn`, it starts, and every request answers `503`.
 
 To use a new empty directory on the same disk as its parent, create the file before you start the proxy, for example with `touch /var/lib/deltaglider/.dg-root`. When the log line names a directory where a volume belongs, mount the volume and do not create the file. Do not delete the file from a data directory that is in use.
 
 In Docker, a new volume needs no change. With the default data directory `./data` (`/data/data` in the container), the directory does not exist at the first start, so the proxy creates it on the volume and writes the file. When the data directory is itself the mount point of a volume, the empty volume is a mount point, so the proxy adopts it. When the volume disappears while the proxy runs, requests for its buckets get `503` until the volume is back.
+
+The marker does not cover two cases. When the data directory is a folder inside a mount point, for example `/mnt/volume/data`, and the volume is not mounted at start, the directory does not exist, so the proxy creates it on the disk below the mount point. Point the data directory at the mount point itself to avoid this. When a mount point that is not mounted holds a stray file, the proxy adopts it, because the directory is not empty.
 
 ### S3 backend
 

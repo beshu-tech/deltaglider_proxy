@@ -34,8 +34,8 @@ mod write;
 use scan::{join_key, FlatWalk, SortedDir, WalkEntry, WalkStep};
 use write::*;
 
+use root::adopt_root;
 pub use root::probe_root;
-use root::{adopt_root, Refusal};
 #[cfg(test)]
 pub(crate) use root::{data_dir, marked_root};
 pub use sweep::{sweep_stale_temp_files, STALE_TEMP_MAX_AGE};
@@ -417,8 +417,6 @@ pub struct FilesystemBackend {
     /// The data directory ignores letter case: a case variant of a reserved
     /// name is then the proxy's own file ([`check_path_segments`]).
     case_insensitive: bool,
-    /// Why construction did not serve the root (`None`: adopted).
-    refusal: Option<Refusal>,
 }
 
 impl FilesystemBackend {
@@ -428,13 +426,10 @@ impl FilesystemBackend {
     pub async fn new(root: PathBuf) -> Result<Self, StorageError> {
         // A root that the adoption rule refuses is built down: it answers 503
         // until its marker is there; a failed probe counts as case-insensitive.
-        if let Err(refusal) = adopt_root(&root).await? {
+        if adopt_root(&root).await?.is_err() {
             return Ok(Self {
-                root: fsio::Root::new(root),
-                case_insensitive: treat_as_case_insensitive(&Err(std::io::Error::other(
-                    "the data directory is not served",
-                ))),
-                refusal: Some(refusal),
+                root: fsio::Root::refused(&root),
+                case_insensitive: true,
             });
         }
 
@@ -450,7 +445,6 @@ impl FilesystemBackend {
         Ok(Self {
             root: fsio::Root::new(root),
             case_insensitive,
-            refusal: None,
         })
     }
 
@@ -1644,13 +1638,16 @@ impl StorageBackend for FilesystemBackend {
     async fn create_bucket(&self, bucket: &str) -> Result<(), StorageError> {
         fsio::root_present(&self.root).await?;
         let bucket_dir = self.bucket_dir(bucket);
-        fs::create_dir_all(&bucket_dir).await?;
+        match fs::create_dir(&bucket_dir).await {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+            _ => {}
+        }
         debug!("Created bucket directory: {:?}", bucket_dir);
         Ok(())
     }
 
     /// A declared filesystem bucket is just a directory — create it so its
-    /// first write doesn't 404 (#63). Idempotent (`create_dir_all`).
+    /// first write doesn't 404 (#63). Idempotent.
     async fn ensure_declared_bucket(&self, bucket: &str) -> Result<(), StorageError> {
         self.create_bucket(bucket).await
     }
@@ -1747,10 +1744,6 @@ impl StorageBackend for FilesystemBackend {
     /// A miss here is a local ENOENT, which a vanished root also gives.
     async fn confirm_reachable(&self, _bucket: &str) -> Result<(), StorageError> {
         fsio::root_present(&self.root).await
-    }
-
-    async fn holds_no_buckets(&self) -> bool {
-        self.refusal == Some(Refusal::Empty) && root::still_empty(&self.root).await
     }
 
     // === Reference operations ===

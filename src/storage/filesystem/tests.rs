@@ -1305,11 +1305,11 @@ mod backend_tests {
     /// `ensure_dir`, which never re-creates a deleted bucket. A
     /// `create_dir_all` in a write path (as `put_reference_from_file` had)
     /// brings back a bucket deleted after `require_bucket_exists`. Only the
-    /// backend root (`new`) and `create_bucket` may call it.
+    /// adoption of a new backend root may call it.
     #[test]
-    fn only_new_and_create_bucket_call_create_dir_all() {
+    fn only_root_adoption_calls_create_dir_all() {
         crate::source_scan::subject::require_defined(
-            "only_new_and_create_bucket_call_create_dir_all",
+            "only_root_adoption_calls_create_dir_all",
             &["ensure_dir"],
         );
         let prod = [
@@ -1323,7 +1323,7 @@ mod backend_tests {
             .filter(|l| !l.trim_start().starts_with("//") && l.contains("create_dir_all("))
             .count();
         assert_eq!(
-            calls, 2,
+            calls, 1,
             "a write path calls create_dir_all; use ensure_dir"
         );
     }

@@ -1072,13 +1072,6 @@ pub trait StorageBackend: Send + Sync {
         self.list_buckets()
     }
 
-    /// True only when the backend provably holds no bucket now (a filesystem
-    /// root refused as empty, still empty): a failed bucket probe on it never
-    /// claims a bucket name. Any other backend: `false`.
-    fn holds_no_buckets(&self) -> impl Future<Output = bool> + Send {
-        async { false }
-    }
-
     /// [`Self::list_buckets_live`] that fails when any backend does not
     /// answer: for a gate that must not read a silent backend as no buckets.
     fn list_buckets_complete(

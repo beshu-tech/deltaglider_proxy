@@ -3207,9 +3207,6 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     async fn confirm_reachable(&self, b: &str) -> Result<(), StorageError> {
         self.inner.confirm_reachable(b).await
     }
-    async fn holds_no_buckets(&self) -> bool {
-        self.inner.holds_no_buckets().await
-    }
     async fn has_reference(&self, b: &str, p: &str) -> Result<bool, StorageError> {
         self.inner.has_reference(b, p).await
     }

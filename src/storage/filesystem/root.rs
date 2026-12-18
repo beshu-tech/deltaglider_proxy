@@ -6,6 +6,8 @@
 //! [`adopt_root`], so they never disagree.
 //!
 //! - Marker there: served.
+//! - Served earlier in this process, marker gone: refused (a rebuild never
+//!   adopts or creates it again).
 //! - Root missing: created with its marker, but only by the first call for
 //!   that path in this process; later (an apply, a re-probe) it stays down.
 //! - Root holds entries: adopted (a data directory from an older release).
@@ -13,6 +15,9 @@
 //!   adopted (a fresh volume).
 //! - Root empty on its parent's device: refused. It is either a fresh
 //!   directory or an unmounted volume, and only the operator knows which.
+//!
+//! A refused backend stays down until a rebuild (config apply) or restart
+//! adopts its root and runs the full set-up.
 
 use super::fsio::{self, ROOT_MARKER};
 use crate::storage::StorageError;
@@ -20,13 +25,19 @@ use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+type PathSet = std::sync::LazyLock<parking_lot::Mutex<HashSet<PathBuf>>>;
+
 /// The roots that an earlier call in this process saw.
-static SEEN: std::sync::LazyLock<parking_lot::Mutex<HashSet<PathBuf>>> =
-    std::sync::LazyLock::new(Default::default);
+static SEEN: PathSet = std::sync::LazyLock::new(Default::default);
+
+/// The roots that this process served (adopted) at least once.
+static SERVED: PathSet = std::sync::LazyLock::new(Default::default);
+
+/// The roots whose last adoption was refused: down until one is adopted.
+static REFUSED: PathSet = std::sync::LazyLock::new(Default::default);
 
 /// The refused roots already logged, so a refusal logs one line.
-static LOGGED: std::sync::LazyLock<parking_lot::Mutex<HashSet<PathBuf>>> =
-    std::sync::LazyLock::new(Default::default);
+static LOGGED: PathSet = std::sync::LazyLock::new(Default::default);
 
 /// Why the adoption rule did not serve a root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,24 +45,30 @@ pub(super) enum Refusal {
     /// Missing, and an earlier construction in this process saw it.
     Missing,
     NotADirectory,
-    /// Empty, unmarked, on its parent's device: it held no bucket then.
+    /// Served earlier in this process; its marker is gone.
+    Lost,
+    /// Empty, unmarked, on its parent's device.
     Empty,
 }
 
 impl Refusal {
-    fn error(self, root: &Path) -> StorageError {
-        match self {
-            Refusal::Missing => fsio::root_down(root, false),
-            Refusal::NotADirectory => StorageError::Unavailable(format!(
-                "the data directory '{}' is not a directory",
+    pub(super) fn error(self, root: &Path) -> StorageError {
+        StorageError::Unavailable(match self {
+            Refusal::Missing => format!("the data directory '{}' is missing", root.display()),
+            Refusal::NotADirectory => {
+                format!("the data directory '{}' is not a directory", root.display())
+            }
+            Refusal::Lost => format!(
+                "the data directory '{}' lost its {ROOT_MARKER} file after this process \
+                 served it (an unmounted volume?)",
                 root.display()
-            )),
-            Refusal::Empty => StorageError::Unavailable(format!(
+            ),
+            Refusal::Empty => format!(
                 "the data directory '{}' is empty and has no {ROOT_MARKER} file, on the same \
                  device as its parent: it is either new or an unmounted volume",
                 root.display()
-            )),
-        }
+            ),
+        })
     }
 }
 
@@ -59,38 +76,43 @@ impl Refusal {
 /// now. `Ok(Err)`: it is not served. `Err`: an I/O failure.
 pub(super) async fn adopt_root(root: &Path) -> Result<Result<(), Refusal>, StorageError> {
     let first = SEEN.lock().insert(root.to_path_buf());
+    let served = SERVED.lock().contains(root);
     let path = root.to_path_buf();
-    let adopted = tokio::task::spawn_blocking(move || adopt_blocking(&path, first))
+    let adopted = tokio::task::spawn_blocking(move || adopt_blocking(&path, first, served))
         .await
         .map_err(|e| StorageError::Other(format!("data directory check: {e}")))??;
-    if let Err(refusal) = adopted {
-        if LOGGED.lock().insert(root.to_path_buf()) {
-            tracing::error!(
-                "[storage] {}: the backend answers 503. If this is the data directory, \
-                 create the empty file '{}'; if a volume belongs here, mount it.",
-                refusal.error(root),
-                root.join(ROOT_MARKER).display()
-            );
+    match adopted {
+        Ok(()) => {
+            SERVED.lock().insert(root.to_path_buf());
+            REFUSED.lock().remove(root);
+            LOGGED.lock().remove(root);
+        }
+        Err(refusal) => {
+            REFUSED.lock().insert(root.to_path_buf());
+            if LOGGED.lock().insert(root.to_path_buf()) {
+                tracing::error!(
+                    "[storage] {}: the backend answers 503 until a config apply or a restart \
+                     after the fix. If this is the data directory, create the empty file \
+                     '{}'; if a volume belongs here, mount it.",
+                    refusal.error(root),
+                    root.join(ROOT_MARKER).display()
+                );
+            }
         }
     }
     Ok(adopted)
 }
 
-/// A root refused as [`Refusal::Empty`] still holds no bucket: no marker,
-/// and nothing in it now. Any doubt (an I/O error) is `false`.
-pub(super) async fn still_empty(root: &Path) -> bool {
-    let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        matches!(fsio::stat_blocking(&root.join(ROOT_MARKER)), Ok(None))
-            && std::fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_none())
-    })
-    .await
-    .unwrap_or(false)
-}
-
-fn adopt_blocking(root: &Path, first: bool) -> Result<Result<(), Refusal>, StorageError> {
+fn adopt_blocking(
+    root: &Path,
+    first: bool,
+    served: bool,
+) -> Result<Result<(), Refusal>, StorageError> {
     if fsio::stat_blocking(&root.join(ROOT_MARKER))?.is_some() {
         return Ok(Ok(()));
+    }
+    if served {
+        return Ok(Err(Refusal::Lost));
     }
     let Some(meta) = fsio::stat_blocking(root)? else {
         if !first {
@@ -108,7 +130,7 @@ fn adopt_blocking(root: &Path, first: bool) -> Result<Result<(), Refusal>, Stora
         return Ok(Err(Refusal::NotADirectory));
     }
     let holds_entries = std::fs::read_dir(root)?.next().is_some();
-    let parent_dev = match root.parent() {
+    let parent_dev = match parent_of(root) {
         Some(parent) => fsio::stat_blocking(parent)?.map(|p| p.dev()),
         None => None,
     };
@@ -118,12 +140,23 @@ fn adopt_blocking(root: &Path, first: bool) -> Result<Result<(), Refusal>, Stora
     Ok(Err(Refusal::Empty))
 }
 
+/// The directory that holds `root`: `.` for a relative name of one part.
+fn parent_of(root: &Path) -> Option<&Path> {
+    match root.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => Some(Path::new(".")),
+        parent => parent,
+    }
+}
+
 /// The health probe: adoption before a backend goes live, the marker after.
+/// A root that this process refused stays down until one is adopted.
 pub async fn probe_root(root: &Path, adopt: bool) -> Result<(), String> {
     let checked = if adopt {
         adopt_root(root)
             .await
             .and_then(|adopted| adopted.map_err(|refusal| refusal.error(root)))
+    } else if REFUSED.lock().contains(root) {
+        Err(fsio::not_served(root))
     } else {
         fsio::root_live(root).await
     };
@@ -196,15 +229,56 @@ mod tests {
             matches!(made, Err(StorageError::Unavailable(_))),
             "{made:?}"
         );
-        assert!(fs.holds_no_buckets().await, "refused as empty, still empty");
-        std::fs::create_dir(dir.path().join("b")).unwrap();
-        assert!(
-            !fs.holds_no_buckets().await,
-            "a filled directory may hold buckets"
-        );
-        std::fs::remove_dir(dir.path().join("b")).unwrap();
+        // Down until a rebuild: the marker alone does not skip the set-up.
         marked_root(dir.path());
-        assert!(!fs.head_bucket("b").await.unwrap(), "served once marked");
+        std::fs::create_dir(dir.path().join("b")).unwrap();
+        let head = fs.head_bucket("b").await;
+        assert!(
+            matches!(head, Err(StorageError::Unavailable(_))),
+            "{head:?}"
+        );
+        let probe = probe_root(dir.path(), false).await;
+        assert!(probe.is_err(), "the running probe agrees: {probe:?}");
+        let rebuilt = FilesystemBackend::new(dir.path().to_path_buf())
+            .await
+            .unwrap();
+        assert!(rebuilt.head_bucket("b").await.unwrap());
+        assert!(
+            !rebuilt.case_insensitive,
+            "the set-up probed this directory"
+        );
+        probe_root(dir.path(), false).await.unwrap();
+    }
+
+    /// B1: a rebuild (config apply) re-runs adoption. A root that this
+    /// process served and whose marker is gone is down: it is neither
+    /// adopted again (it holds a bucket) nor made again when it is missing.
+    #[tokio::test]
+    async fn a_rebuild_never_adopts_or_creates_a_root_that_it_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let fs = FilesystemBackend::new(root.clone()).await.unwrap();
+        fs.create_bucket("b").await.unwrap();
+        std::fs::remove_file(root.join(ROOT_MARKER)).unwrap();
+        let rebuilt = FilesystemBackend::new(root.clone()).await.unwrap();
+        assert!(!root.join(ROOT_MARKER).exists(), "not adopted again");
+        let head = rebuilt.head_bucket("b").await;
+        assert!(
+            matches!(head, Err(StorageError::Unavailable(_))),
+            "{head:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+        let rebuilt = FilesystemBackend::new(root.clone()).await.unwrap();
+        assert!(!root.exists(), "not made again");
+        assert!(rebuilt.create_bucket("b").await.is_err());
+        assert!(!root.exists(), "CreateBucket does not make the root");
+    }
+
+    #[test]
+    fn the_parent_of_a_relative_root_is_the_working_directory() {
+        assert_eq!(parent_of(Path::new("data")), Some(Path::new(".")));
+        assert_eq!(parent_of(Path::new("/srv/data")), Some(Path::new("/srv")));
+        assert_eq!(parent_of(Path::new("/")), None);
     }
 
     #[tokio::test]
@@ -216,7 +290,6 @@ mod tests {
             .unwrap();
         assert!(dir.path().join(ROOT_MARKER).exists());
         assert!(fs.head_bucket("releases").await.unwrap());
-        assert!(!fs.holds_no_buckets().await);
     }
 
     #[tokio::test]
@@ -233,10 +306,6 @@ mod tests {
         assert!(
             matches!(head, Err(StorageError::Unavailable(_))),
             "{head:?}"
-        );
-        assert!(
-            !again.holds_no_buckets().await,
-            "a missing root is not provably empty"
         );
     }
 

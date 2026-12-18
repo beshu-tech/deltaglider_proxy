@@ -52,7 +52,7 @@ storage:
   default_backend: hetzner-fsn1
 ```
 
-If you use the filesystem backend, the data directory must support xattrs (ext4, XFS, Btrfs, ZFS, APFS). Otherwise, the proxy refuses to start. The data directory must also hold an empty file named `.dg-root`, unless the proxy creates the directory or the directory is the mount point of a volume. Without the file, the proxy refuses an empty directory, because it cannot tell it from a volume that is not mounted. See [The data directory marker](../reference/configuration.md#the-data-directory-marker). Backend options: [Configuration → Storage](../reference/configuration.md).
+If you use the filesystem backend, the data directory must support xattrs (ext4, XFS, Btrfs, ZFS, APFS). Otherwise, the proxy refuses to start. The data directory must also hold an empty file named `.dg-root`, unless the proxy creates the directory or the directory is the mount point of a volume. Without the file, the proxy refuses an empty directory, because it cannot tell it from a volume that is not mounted. When that directory is the only backend, the proxy does not start, and the log names the file to create. See [The data directory marker](../reference/configuration.md#the-data-directory-marker). Backend options: [Configuration → Storage](../reference/configuration.md).
 
 ### 3. Serve TLS
 
