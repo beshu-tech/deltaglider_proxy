@@ -42,10 +42,9 @@ test('classic: an open bucket menu and an open select list sit inside a landmark
   expect(await outsideLandmarks(page), 'open bucket menu').toEqual([]);
   await page.keyboard.press('Escape');
 
-  await page.goto('/_/admin/storage/buckets');
-  const select = page.locator('.ant-select').first();
-  await select.waitFor({ state: 'visible', timeout: 30_000 });
-  await select.click();
+  await page.goto('/_/admin/storage/backends');
+  await page.getByRole('button', { name: /New backend/i }).first().click();
+  await page.getByRole('combobox').first().click();
   await expect(page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').first()).toBeVisible();
   await page.waitForTimeout(500);
   expect(await outsideLandmarks(page), 'open select list').toEqual([]);
