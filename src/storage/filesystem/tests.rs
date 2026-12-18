@@ -229,6 +229,7 @@ mod backend_tests {
             .join("file.bin");
         // `ensure_dir` does no I/O; the write's temp file makes the folder.
         let err = backend
+            .served_now()
             .ensure_dir("phantom-bucket", &bogus_path)
             .expect("no I/O")
             .temp()
@@ -1153,7 +1154,12 @@ mod backend_tests {
         let meta = |n: &str| {
             FileMetadata::new_passthrough(n.into(), "0".repeat(64), "0".repeat(32), 1, None)
         };
-        let path = |n: &str| backend.passthrough_path("bucket", "d", n).unwrap();
+        let path = |n: &str| {
+            backend
+                .served_now()
+                .passthrough_path("bucket", "d", n)
+                .unwrap()
+        };
 
         backend
             .put_passthrough(
@@ -1202,7 +1208,7 @@ mod backend_tests {
         .await;
         assert!(pending_has(&path("copy.bin")));
         assert!(pending_has(&path("chunked.bin")));
-        let reference = backend.reference_path("bucket", "d").unwrap();
+        let reference = backend.served_now().reference_path("bucket", "d").unwrap();
         assert!(
             !pending_has(&reference),
             "a reference write keeps its fsync"
@@ -1328,6 +1334,36 @@ mod backend_tests {
         );
     }
 
+    /// The backend forwards every trait method that [`Served`] implements:
+    /// a method it left out would run the trait default, not the served root.
+    #[test]
+    fn the_backend_forwards_every_method_of_the_served_root() {
+        let prod = crate::source_scan::prod_text(include_str!("mod.rs"));
+        let methods = |head: &str| {
+            let at = prod.find(head).expect(head);
+            let mut depth = 0i32;
+            let mut names = std::collections::BTreeSet::new();
+            for line in prod[at..].lines() {
+                let fn_at = line.trim_start().trim_start_matches("async ");
+                if depth == 1 && line.starts_with("    ") && fn_at.starts_with("fn ") {
+                    let name = fn_at[3..].split(['(', '<']).next().unwrap();
+                    names.insert(name.to_string());
+                }
+                depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+                if depth == 0 && !names.is_empty() {
+                    break;
+                }
+            }
+            names
+        };
+        let served = methods("impl StorageBackend for Served {");
+        assert!(served.len() > 40, "{served:?}");
+        assert_eq!(
+            served,
+            methods("impl StorageBackend for FilesystemBackend {")
+        );
+    }
+
     /// storage-2: a range past the object's end (the caller's size can be
     /// stale) underflowed `end - start + 1` or declared more bytes than the
     /// body has. Out-of-range is `InvalidRange`; an end past the object is
@@ -1421,10 +1457,10 @@ mod backend_tests {
             )
             .await
             .unwrap();
-        let sync_dir = backend.deltaspace_dir("bucket", "s").unwrap();
+        let sync_dir = backend.served_now().deltaspace_dir("bucket", "s").unwrap();
         assert!(synced(&sync_dir), "the Sync path must fsync the parent dir");
 
-        let deferred_dir = backend.deltaspace_dir("bucket", "d").unwrap();
+        let deferred_dir = backend.served_now().deltaspace_dir("bucket", "d").unwrap();
         crate::storage::with_deferred_fsync(async {
             for name in ["a.bin", "b.bin"] {
                 backend
@@ -1994,7 +2030,10 @@ mod stored_last_modified_tests {
         b.put_passthrough("releases", "p", "a.txt", Bytes::from_static(b"x"), &meta)
             .await
             .unwrap();
-        let managed = b.passthrough_path("releases", "p", "a.txt").unwrap();
+        let managed = b
+            .served_now()
+            .passthrough_path("releases", "p", "a.txt")
+            .unwrap();
         set_mtime(&managed, OLD);
         let foreign = managed.with_file_name("foreign.bin");
         std::fs::write(&foreign, b"xyz").unwrap();

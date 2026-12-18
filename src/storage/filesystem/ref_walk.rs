@@ -53,18 +53,18 @@ impl Walk {
 
 /// [`StorageBackend::list_reference_prefix_stream`] of the filesystem backend.
 pub(super) async fn stream(
-    backend: &FilesystemBackend,
+    backend: &Served,
     bucket: &str,
     scope: &str,
 ) -> Result<BoxStream<'static, Result<String, StorageError>>, StorageError> {
     // A `.`, `..` or empty segment names no directory of this backend.
-    if check_path_segments(scope, "", backend.case_insensitive).is_err() {
+    if check_path_segments(scope, "", backend.case_insensitive()).is_err() {
         return Ok(futures::stream::empty().boxed());
     }
     let base = backend.bucket_dir(bucket).join("deltaspaces");
     let scope_dir = backend.deltaspace_dir(bucket, scope)?;
     // A stat error is an error (B11), never "no references".
-    if !fsio::walk_dir(&backend.root, &scope_dir).await? {
+    if !fsio::walk_dir(backend.root(), &scope_dir).await? {
         return Ok(futures::stream::empty().boxed());
     }
     let first = match fs::read_dir(&scope_dir).await {

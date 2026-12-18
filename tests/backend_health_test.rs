@@ -698,7 +698,7 @@ async fn an_unmounted_volume_answers_503_until_it_returns() {
 
 /// At boot, a directory that holds data is adopted (the proxy writes its
 /// `.dg-root` file); an empty one on its parent's device is refused with 503
-/// and one log line that names the file to create.
+/// and one log line that names the file to create, and serves once it is there.
 #[tokio::test]
 async fn boot_adopts_a_data_directory_and_refuses_an_empty_one() {
     common::expect_server_errors("the empty directory's bucket answers 503");
@@ -762,8 +762,26 @@ async fn boot_adopts_a_data_directory_and_refuses_an_empty_one() {
 
     server.kill();
     let (_, output) = server.spawn_expect_exit(&[], 5).await;
-    let tells = format!("create the empty file '{}/.dg-root'", empty.display());
+    let tells = format!("until the file '{}/.dg-root' exists", empty.display());
     assert_eq!(output.matches(&tells).count(), 1, "{output}");
+
+    // The file alone brings the refused backend up: no restart, no apply.
+    server.respawn_with_env(&[]).await;
+    let (ep, http) = (server.endpoint(), server.http());
+    let down = http
+        .get(format!("{ep}/scans?list-type=2"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(down.status().as_u16(), 503, "refused again after the start");
+    std::fs::write(empty.join(".dg-root"), b"").unwrap();
+    std::fs::create_dir(empty.join("scans")).unwrap();
+    let up = http
+        .get(format!("{ep}/scans?list-type=2"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(up.status().as_u16(), 200, "served once the file is there");
 }
 
 /// A backend that is down for a connection reason, and never listed its

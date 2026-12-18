@@ -26,6 +26,7 @@ mod list_memory_tests;
 mod ref_walk;
 mod root;
 mod scan;
+mod served;
 mod sweep;
 #[cfg(test)]
 mod tests;
@@ -34,10 +35,10 @@ mod write;
 use scan::{join_key, FlatWalk, SortedDir, WalkEntry, WalkStep};
 use write::*;
 
-use root::adopt_root;
 pub use root::probe_root;
 #[cfg(test)]
 pub(crate) use root::{data_dir, marked_root};
+use served::{Gate, Served};
 pub use sweep::{sweep_stale_temp_files, STALE_TEMP_MAX_AGE};
 
 /// Prefix of this backend's own temp files (atomic write-then-rename).
@@ -161,7 +162,7 @@ fn stamp_stored(meta: &mut FileMetadata, stat: Option<&std::fs::Metadata>) {
     meta.backend_version = stat.and_then(version_of);
 }
 
-/// Metadata read by [`FilesystemBackend::object_metadata`], named for the
+/// Metadata read by [`Served::object_metadata`], named for the
 /// key: the key's file name wins over what the xattr says (review D4); an
 /// unmanaged file's stat metadata is named already.
 fn keyed((meta, from_xattr): (FileMetadata, bool), filename: &str) -> FileMetadata {
@@ -223,11 +224,11 @@ fn flat_subtree_may_match(below: &str, prefix: &str, token: &str) -> bool {
 
 #[cfg(test)]
 thread_local! {
-    /// Metadata reads of listed files ([`FilesystemBackend::listed_entry`])
+    /// Metadata reads of listed files ([`Served::listed_entry`])
     /// on this thread, for the listing cost tests (a `#[tokio::test]` runs
     /// on one thread).
     static LISTED_ENTRY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Directory reads of [`FilesystemBackend::dir_has_visible_data_recursive`]
+    /// Directory reads of [`Served::dir_has_visible_data_recursive`]
     /// on this thread.
     static VISIBILITY_DIR_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The most directory entries (or listed objects) that one listing
@@ -399,6 +400,22 @@ pub(crate) fn synthesise_unmanaged_etag(
     hex
 }
 
+/// The refusal of a key whose folder collides with a file of the backend.
+fn key_folder_refusal(prefix: &str, names: Names) -> Option<String> {
+    let segment = colliding_folder(prefix, names)?;
+    Some(format!(
+        "Key folder name '{segment}' collides with a file that the filesystem backend keeps in \
+         its parent folder, so no key can be stored below it"
+    ))
+}
+
+/// Fsyncs every deferred write of the process.
+async fn flush_pending_all() -> Result<(), StorageError> {
+    tokio::task::spawn_blocking(flush_pending_fsync)
+        .await
+        .map_err(super::join_error)?
+}
+
 /// Storage layout:
 /// ```text
 /// {root}/{bucket}/deltaspaces/{prefix}/
@@ -412,60 +429,54 @@ pub(crate) fn synthesise_unmanaged_etag(
 ///
 /// Each bucket is a real subdirectory under the root.
 pub struct FilesystemBackend {
-    /// Root directory for all data
-    root: fsio::Root,
-    /// The data directory ignores letter case: a case variant of a reserved
-    /// name is then the proxy's own file ([`check_path_segments`]).
-    case_insensitive: bool,
+    /// THE only way to the data directory: [`Gate::served`].
+    gate: Gate,
 }
 
 impl FilesystemBackend {
-    /// Create a new filesystem backend with the given root directory.
-    ///
-    /// Validates xattr support at startup.
+    /// A backend for `root`. An adopted root is set up here (xattr check, case
+    /// probe); a refused one by the first request that finds its marker.
     pub async fn new(root: PathBuf) -> Result<Self, StorageError> {
-        // A root that the adoption rule refuses is built down: it answers 503
-        // until its marker is there; a failed probe counts as case-insensitive.
-        if adopt_root(&root).await?.is_err() {
-            return Ok(Self {
-                root: fsio::Root::refused(&root),
-                case_insensitive: true,
-            });
-        }
-
-        // Validate that the filesystem supports xattrs
-        xattr_meta::validate_xattr_support(&root).await?;
-
-        let probe = probe_case_insensitive(&root);
-        if let Some(warning) = case_insensitive_warning(&root, &probe) {
-            tracing::warn!("{warning}");
-        }
-        let case_insensitive = treat_as_case_insensitive(&probe);
-
         Ok(Self {
-            root: fsio::Root::new(root),
-            case_insensitive,
+            gate: Gate::new(root).await?,
         })
     }
 
     /// Report a missing data directory as backend `name` to the health
     /// state, as `S3Backend::with_health_name` does for S3 errors.
     pub fn with_health_name(mut self, name: &str, config: &crate::config::BackendConfig) -> Self {
-        self.root.report_as(
+        self.gate.report_as(
             name.to_string(),
             crate::coordination::capability::fingerprint(config),
         );
         self
     }
 
+    async fn served(&self) -> Result<&Served, StorageError> {
+        self.gate.served().await
+    }
+
+    /// The served state of a test backend (set up already).
+    #[cfg(test)]
+    fn served_now(&self) -> &Served {
+        self.gate.get().expect("the backend serves its root")
+    }
+
+    #[cfg(test)]
+    fn served_mut(&mut self) -> &mut Served {
+        self.gate.get_mut().expect("the backend serves its root")
+    }
+}
+
+impl Served {
     /// How this root names the proxy's own files (its case mode).
     fn names(&self) -> Names {
-        Names::new(self.case_insensitive)
+        Names::new(self.case_insensitive())
     }
 
     /// Get the bucket directory
     fn bucket_dir(&self, bucket: &str) -> PathBuf {
-        self.root.join(bucket)
+        self.root().join(bucket)
     }
 
     /// Get the full path for a deltaspace directory within a bucket.
@@ -474,7 +485,7 @@ impl FilesystemBackend {
     /// listing join that calls [`check_path_segments`]), so no caller can
     /// reach a file through a key that names another key.
     fn deltaspace_dir(&self, bucket: &str, prefix: &str) -> Result<PathBuf, StorageError> {
-        check_path_segments(prefix, "", self.case_insensitive)?;
+        check_path_segments(prefix, "", self.case_insensitive())?;
         Ok(if prefix.is_empty() {
             self.bucket_dir(bucket).join("deltaspaces")
         } else {
@@ -616,7 +627,7 @@ impl FilesystemBackend {
         prefix: &str,
         filename: &str,
     ) -> Result<PathBuf, StorageError> {
-        check_path_segments("", filename, self.case_insensitive)?;
+        check_path_segments("", filename, self.case_insensitive())?;
         Ok(self
             .deltaspace_dir(bucket, prefix)?
             .join(format!("{}.delta", filename)))
@@ -630,7 +641,7 @@ impl FilesystemBackend {
         prefix: &str,
         filename: &str,
     ) -> Result<PathBuf, StorageError> {
-        check_path_segments("", filename, self.case_insensitive)?;
+        check_path_segments("", filename, self.case_insensitive())?;
         if filename.is_empty() {
             if prefix.is_empty() {
                 return Err(StorageError::InvalidKey(
@@ -914,7 +925,7 @@ impl FilesystemBackend {
     async fn require_bucket_exists(&self, bucket: &str) -> Result<(), StorageError> {
         let dir = self.bucket_dir(bucket);
         if !fsio::dir_exists(&dir).await? {
-            return Err(fsio::missing_bucket(&self.root, bucket).await);
+            return Err(fsio::missing_bucket(self.root(), bucket).await);
         }
         Ok(())
     }
@@ -1285,7 +1296,7 @@ impl FilesystemBackend {
         // As `bulk_list_objects_with_baselines`: walk the deepest directory
         // the prefix names completely, keep the keys that start with it.
         let dir_part = prefix.rfind('/').map_or("", |i| &prefix[..i]);
-        check_path_segments(dir_part, "", self.case_insensitive)?;
+        check_path_segments(dir_part, "", self.case_insensitive())?;
         if prefix_is_below_internal_dir(dir_part) {
             return Ok(empty);
         }
@@ -1500,7 +1511,7 @@ async fn bucket_file_temp(dir: &Path, name: &str, body: &[u8]) -> std::io::Resul
     Ok(tmp)
 }
 
-impl FilesystemBackend {
+impl Served {
     /// The bucket-level file `name` (key claim, conversion marker) in the
     /// bucket's directory, beside `deltaspaces/`: listings do not see it,
     /// and DeleteBucket prunes it with the other residue. `None`: absent.
@@ -1535,7 +1546,7 @@ impl FilesystemBackend {
         use crate::storage::{ClaimOutcome, MarkerWrite};
         let dir = self.bucket_dir(bucket);
         if !fsio::exists(&dir).await? {
-            return Err(fsio::missing_bucket(&self.root, bucket).await);
+            return Err(fsio::missing_bucket(self.root(), bucket).await);
         }
         let path = dir.join(name);
         // A Replace or Remove compares the version and then writes: one at
@@ -1589,10 +1600,10 @@ impl FilesystemBackend {
     }
 }
 
-impl StorageBackend for FilesystemBackend {
+impl StorageBackend for Served {
     /// Two roots are two storages: they share no object or deltaspace lock.
     fn storage_identity(&self, bucket: &str) -> String {
-        format!("{}\0{bucket}", self.root.display())
+        format!("{}\0{bucket}", self.root().display())
     }
 
     fn presents_stored_etag(&self, _bucket: &str) -> bool {
@@ -1619,24 +1630,18 @@ impl StorageBackend for FilesystemBackend {
         Ok(None)
     }
     fn new_key_refusal(&self, _bucket: &str, prefix: &str, _filename: &str) -> Option<String> {
-        let segment = colliding_folder(prefix, Names::new(self.case_insensitive))?;
-        Some(format!(
-            "Key folder name '{segment}' collides with a file that the filesystem backend keeps in \
-             its parent folder, so no key can be stored below it"
-        ))
+        key_folder_refusal(prefix, self.names())
     }
 
     async fn flush_pending(&self) -> Result<(), StorageError> {
-        tokio::task::spawn_blocking(flush_pending_fsync)
-            .await
-            .map_err(super::join_error)?
+        flush_pending_all().await
     }
 
     // === Bucket operations ===
 
     #[instrument(skip(self))]
     async fn create_bucket(&self, bucket: &str) -> Result<(), StorageError> {
-        fsio::root_present(&self.root).await?;
+        fsio::root_present(self.root()).await?;
         let bucket_dir = self.bucket_dir(bucket);
         match fs::create_dir(&bucket_dir).await {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
@@ -1656,7 +1661,7 @@ impl StorageBackend for FilesystemBackend {
     async fn delete_bucket(&self, bucket: &str) -> Result<(), StorageError> {
         let bucket_dir = self.bucket_dir(bucket);
         if !fsio::exists(&bucket_dir).await? {
-            return Err(fsio::missing_bucket(&self.root, bucket).await);
+            return Err(fsio::missing_bucket(self.root(), bucket).await);
         }
         // Check if bucket has any user-visible object content.
         let deltaspaces_dir = bucket_dir.join("deltaspaces");
@@ -1683,7 +1688,7 @@ impl StorageBackend for FilesystemBackend {
         match fs::remove_dir(&bucket_dir).await {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(fsio::missing_bucket(&self.root, bucket).await);
+                return Err(fsio::missing_bucket(self.root(), bucket).await);
             }
             Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
                 return Err(StorageError::BucketNotEmpty(bucket.to_string()));
@@ -1706,8 +1711,8 @@ impl StorageBackend for FilesystemBackend {
     ) -> Result<Vec<(String, chrono::DateTime<chrono::Utc>)>, StorageError> {
         let mut buckets = Vec::new();
         // No root: the backend is down, not empty (R3-09).
-        fsio::root_present(&self.root).await?;
-        let mut entries = fs::read_dir(&self.root).await?;
+        fsio::root_present(self.root()).await?;
+        let mut entries = fs::read_dir(self.root()).await?;
         while let Some(entry) = entries.next_entry().await? {
             let ft = entry.file_type().await?;
             if ft.is_dir() {
@@ -1735,7 +1740,7 @@ impl StorageBackend for FilesystemBackend {
         if fsio::dir_exists(&dir).await? {
             return Ok(true);
         }
-        match fsio::missing_bucket(&self.root, bucket).await {
+        match fsio::missing_bucket(self.root(), bucket).await {
             StorageError::BucketNotFound(_) => Ok(false),
             down => Err(down),
         }
@@ -1743,7 +1748,7 @@ impl StorageBackend for FilesystemBackend {
 
     /// A miss here is a local ENOENT, which a vanished root also gives.
     async fn confirm_reachable(&self, _bucket: &str) -> Result<(), StorageError> {
-        fsio::root_present(&self.root).await
+        fsio::root_present(self.root()).await
     }
 
     // === Reference operations ===
@@ -2197,7 +2202,7 @@ impl StorageBackend for FilesystemBackend {
         let dir = self.deltaspace_dir(bucket, prefix)?;
         // A stat error is an error (B11): an empty scan let a delete
         // reclaim reference.bin under live deltas.
-        if !fsio::walk_dir(&self.root, &dir).await? {
+        if !fsio::walk_dir(self.root(), &dir).await? {
             return Ok(Vec::new());
         }
 
@@ -2248,7 +2253,7 @@ impl StorageBackend for FilesystemBackend {
     #[instrument(skip(self))]
     async fn holds_only_reference(&self, bucket: &str, prefix: &str) -> Result<bool, StorageError> {
         let dir = self.deltaspace_dir(bucket, prefix)?;
-        if !fsio::walk_dir(&self.root, &dir).await? {
+        if !fsio::walk_dir(self.root(), &dir).await? {
             return Ok(false);
         }
         let mut reference = false;
@@ -2278,7 +2283,7 @@ impl StorageBackend for FilesystemBackend {
     #[instrument(skip(self))]
     async fn list_deltaspaces(&self, bucket: &str) -> Result<Vec<String>, StorageError> {
         let deltaspaces_dir = self.bucket_dir(bucket).join("deltaspaces");
-        if !fsio::walk_dir(&self.root, &deltaspaces_dir).await? {
+        if !fsio::walk_dir(self.root(), &deltaspaces_dir).await? {
             return Ok(Vec::new());
         }
 
@@ -2302,13 +2307,13 @@ impl StorageBackend for FilesystemBackend {
     ) -> Result<Vec<String>, StorageError> {
         // A `.`, `..` or empty segment names no directory of this backend:
         // no key is stored under one.
-        if check_path_segments(scope, "", self.case_insensitive).is_err() {
+        if check_path_segments(scope, "", self.case_insensitive()).is_err() {
             return Ok(Vec::new());
         }
         let deltaspaces_dir = self.bucket_dir(bucket).join("deltaspaces");
         let scope_dir = self.deltaspace_dir(bucket, scope)?;
         // A stat error is an error (B11), never "no references".
-        if !fsio::walk_dir(&self.root, &scope_dir).await? {
+        if !fsio::walk_dir(self.root(), &scope_dir).await? {
             return Ok(Vec::new());
         }
         let mut prefixes = Vec::new();
@@ -2425,11 +2430,11 @@ impl StorageBackend for FilesystemBackend {
 
     async fn total_size(&self, bucket: Option<&str>) -> Result<u64, StorageError> {
         // A sum over a dead root is no data, not 0 bytes.
-        fsio::root_present(&self.root).await?;
+        fsio::root_present(self.root()).await?;
         if let Some(b) = bucket {
             self.dir_size(&self.bucket_dir(b)).await
         } else {
-            self.dir_size(&self.root).await
+            self.dir_size(self.root()).await
         }
     }
 
@@ -2461,7 +2466,7 @@ impl StorageBackend for FilesystemBackend {
         let dir_part = prefix.rfind('/').map_or("", |i| &prefix[..i]);
         // A `.`/empty segment would walk another directory and report its
         // keys under the alias.
-        check_path_segments(dir_part, "", self.case_insensitive)?;
+        check_path_segments(dir_part, "", self.case_insensitive())?;
         if prefix_is_below_internal_dir(dir_part) {
             return Ok(BulkListing::default());
         }
@@ -2471,7 +2476,7 @@ impl StorageBackend for FilesystemBackend {
             deltaspaces_dir.join(dir_part)
         };
 
-        if !fsio::walk_dir(&self.root, &walk_root).await? {
+        if !fsio::walk_dir(self.root(), &walk_root).await? {
             return Ok(BulkListing::default());
         }
 
@@ -2528,13 +2533,13 @@ impl StorageBackend for FilesystemBackend {
             .as_ref()
             .is_none_or(|p| p.objects.is_empty() && p.common_prefixes.is_empty());
         if empty {
-            fsio::root_present(&self.root).await?;
+            fsio::root_present(self.root()).await?;
         }
         Ok(page)
     }
 }
 
-impl FilesystemBackend {
+impl Served {
     /// The page of [`StorageBackend::list_objects_delegated`], before its root check.
     #[instrument(skip(self))]
     async fn list_page(
@@ -2578,7 +2583,7 @@ impl FilesystemBackend {
 
         // A `.`/empty segment would read another directory and list its keys
         // under the alias text, past a policy on the real prefix.
-        check_path_segments(dir_part, "", self.case_insensitive)?;
+        check_path_segments(dir_part, "", self.case_insensitive())?;
         let read_dir_path = if dir_part.is_empty() {
             deltaspaces_dir.clone()
         } else {
@@ -2712,7 +2717,7 @@ fn level_keep(name_filter: &str, token: &str, dir_key: &str, e: &WalkEntry) -> b
     entry.as_str() > token
 }
 
-impl FilesystemBackend {
+impl Served {
     /// A listing with a delimiter other than `/`: the sorted walk of the
     /// prefix, each key collapsed into its common prefix as it passes. It
     /// holds the page (plus one entry) and one chunk per open directory,
@@ -2727,7 +2732,7 @@ impl FilesystemBackend {
         continuation_token: Option<&str>,
     ) -> Result<DelegatedListResult, StorageError> {
         let dir_part = prefix.rfind('/').map_or("", |i| &prefix[..i]);
-        check_path_segments(dir_part, "", self.case_insensitive)?;
+        check_path_segments(dir_part, "", self.case_insensitive())?;
         let deltaspaces_dir = self.bucket_dir(bucket).join("deltaspaces");
         let walk_root = if dir_part.is_empty() {
             deltaspaces_dir
@@ -2793,6 +2798,432 @@ impl FilesystemBackend {
             forms: super::traits::ListedForms::Unreported,
             reference_prefixes: None,
         })
+    }
+}
+
+/// Every request reaches the data directory through [`Gate::served`].
+impl StorageBackend for FilesystemBackend {
+    /// Two roots are two storages: they share no object or deltaspace lock.
+    fn storage_identity(&self, bucket: &str) -> String {
+        format!("{}\0{bucket}", self.gate.root().display())
+    }
+
+    fn presents_stored_etag(&self, _bucket: &str) -> bool {
+        false
+    }
+
+    async fn needs_legacy_ref_key_conversion(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        filename: &str,
+    ) -> Result<bool, StorageError> {
+        self.served()
+            .await?
+            .needs_legacy_ref_key_conversion(bucket, prefix, filename)
+            .await
+    }
+
+    async fn convert_legacy_ref_key(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        filename: &str,
+    ) -> Result<Option<crate::types::FileMetadata>, StorageError> {
+        self.served()
+            .await?
+            .convert_legacy_ref_key(bucket, prefix, filename)
+            .await
+    }
+
+    /// Before the set-up, the strictest (case-insensitive) rule; the write
+    /// itself then answers 503.
+    fn new_key_refusal(&self, _bucket: &str, prefix: &str, _filename: &str) -> Option<String> {
+        let names = Names::new(self.gate.get().is_none_or(Served::case_insensitive));
+        key_folder_refusal(prefix, names)
+    }
+
+    async fn flush_pending(&self) -> Result<(), StorageError> {
+        flush_pending_all().await
+    }
+
+    async fn create_bucket(&self, bucket: &str) -> Result<(), StorageError> {
+        self.served().await?.create_bucket(bucket).await
+    }
+
+    async fn ensure_declared_bucket(&self, bucket: &str) -> Result<(), StorageError> {
+        self.served().await?.ensure_declared_bucket(bucket).await
+    }
+
+    async fn delete_bucket(&self, bucket: &str) -> Result<(), StorageError> {
+        self.served().await?.delete_bucket(bucket).await
+    }
+
+    async fn list_buckets(&self) -> Result<Vec<String>, StorageError> {
+        self.served().await?.list_buckets().await
+    }
+
+    async fn list_buckets_with_dates(
+        &self,
+    ) -> Result<Vec<(String, chrono::DateTime<chrono::Utc>)>, StorageError> {
+        self.served().await?.list_buckets_with_dates().await
+    }
+
+    async fn head_bucket(&self, bucket: &str) -> Result<bool, StorageError> {
+        self.served().await?.head_bucket(bucket).await
+    }
+
+    async fn confirm_reachable(&self, bucket: &str) -> Result<(), StorageError> {
+        self.served().await?.confirm_reachable(bucket).await
+    }
+
+    async fn get_object(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        object: StoredObject<'_>,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.served()
+            .await?
+            .get_object(bucket, prefix, object)
+            .await
+    }
+
+    async fn get_reference_to_file(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        dest: &Path,
+    ) -> Result<u64, StorageError> {
+        self.served()
+            .await?
+            .get_reference_to_file(bucket, prefix, dest)
+            .await
+    }
+
+    async fn open_reference_source(
+        &self,
+        bucket: &str,
+        prefix: &str,
+    ) -> Result<super::ReferenceSource, StorageError> {
+        self.served()
+            .await?
+            .open_reference_source(bucket, prefix)
+            .await
+    }
+
+    async fn get_passthrough_metadata_for_rewrite(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        filename: &str,
+    ) -> Result<(FileMetadata, crate::storage::RewriteBasis), StorageError> {
+        self.served()
+            .await?
+            .get_passthrough_metadata_for_rewrite(bucket, prefix, filename)
+            .await
+    }
+
+    async fn put_passthrough_metadata(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        filename: &str,
+        metadata: &FileMetadata,
+        basis: &crate::storage::RewriteBasis,
+    ) -> Result<(), StorageError> {
+        self.served()
+            .await?
+            .put_passthrough_metadata(bucket, prefix, filename, metadata, basis)
+            .await
+    }
+
+    async fn head_object(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        object: StoredObject<'_>,
+    ) -> Result<FileMetadata, StorageError> {
+        self.served()
+            .await?
+            .head_object(bucket, prefix, object)
+            .await
+    }
+
+    async fn reference_fence(&self, bucket: &str, prefix: &str) -> Result<RefFence, StorageError> {
+        self.served().await?.reference_fence(bucket, prefix).await
+    }
+
+    async fn reference_fence_with_metadata(
+        &self,
+        bucket: &str,
+        prefix: &str,
+    ) -> Result<(RefFence, Option<FileMetadata>), StorageError> {
+        self.served()
+            .await?
+            .reference_fence_with_metadata(bucket, prefix)
+            .await
+    }
+
+    async fn write_reference(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        op: RefWrite<'_>,
+        proof: &crate::deltaglider::RefWriteProof,
+    ) -> Result<(), StorageError> {
+        self.served()
+            .await?
+            .write_reference(bucket, prefix, op, proof)
+            .await
+    }
+
+    async fn write_reference_fenced(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        op: RefWrite<'_>,
+        fence: &RefFence,
+        proof: &crate::deltaglider::RefWriteProof,
+    ) -> Result<RefFence, StorageError> {
+        self.served()
+            .await?
+            .write_reference_fenced(bucket, prefix, op, fence, proof)
+            .await
+    }
+
+    async fn has_reference(&self, bucket: &str, prefix: &str) -> Result<bool, StorageError> {
+        self.served().await?.has_reference(bucket, prefix).await
+    }
+
+    async fn copy_within(
+        &self,
+        variant: ObjectVariant,
+        src: ObjectAt<'_>,
+        dst: ObjectAt<'_>,
+        source: &FileMetadata,
+        metadata: &FileMetadata,
+    ) -> Result<CopyOutcome, StorageError> {
+        self.served()
+            .await?
+            .copy_within(variant, src, dst, source, metadata)
+            .await
+    }
+
+    async fn put_object(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        target: StoredWrite<'_>,
+        body: PutBody<'_>,
+        metadata: &FileMetadata,
+    ) -> Result<(), StorageError> {
+        self.served()
+            .await?
+            .put_object(bucket, prefix, target, body, metadata)
+            .await
+    }
+
+    async fn put_if_unchanged(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        target: crate::storage::RewriteTarget<'_>,
+        body: PutBody<'_>,
+        metadata: &FileMetadata,
+        version: &str,
+    ) -> Result<crate::storage::WriteIf, StorageError> {
+        self.served()
+            .await?
+            .put_if_unchanged(bucket, prefix, target, body, metadata, version)
+            .await
+    }
+
+    async fn delete_object(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        filename: &str,
+        variant: ObjectVariant,
+    ) -> Result<(), StorageError> {
+        self.served()
+            .await?
+            .delete_object(bucket, prefix, filename, variant)
+            .await
+    }
+
+    async fn open_object(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        object: StoredObject<'_>,
+    ) -> Result<super::ObjectRead, StorageError> {
+        self.served()
+            .await?
+            .open_object(bucket, prefix, object)
+            .await
+    }
+
+    async fn open_passthrough_range(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        filename: &str,
+        start: u64,
+        end: u64,
+    ) -> Result<super::RangeRead, StorageError> {
+        self.served()
+            .await?
+            .open_passthrough_range(bucket, prefix, filename, start, end)
+            .await
+    }
+
+    async fn listing_tokens(
+        &self,
+        _bucket: &str,
+        objects: &[(String, FileMetadata)],
+    ) -> Vec<Option<crate::storage::ListedToken>> {
+        vec![None; objects.len()]
+    }
+
+    async fn keep_listing_token(&self, _bucket: &str, _token: &crate::storage::ListedToken) {}
+
+    async fn scan_deltaspace(
+        &self,
+        bucket: &str,
+        prefix: &str,
+    ) -> Result<Vec<FileMetadata>, StorageError> {
+        self.served().await?.scan_deltaspace(bucket, prefix).await
+    }
+
+    async fn holds_only_reference(&self, bucket: &str, prefix: &str) -> Result<bool, StorageError> {
+        self.served()
+            .await?
+            .holds_only_reference(bucket, prefix)
+            .await
+    }
+
+    async fn list_deltaspaces(&self, bucket: &str) -> Result<Vec<String>, StorageError> {
+        self.served().await?.list_deltaspaces(bucket).await
+    }
+
+    async fn list_reference_prefixes(
+        &self,
+        bucket: &str,
+        scope: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        self.served()
+            .await?
+            .list_reference_prefixes(bucket, scope)
+            .await
+    }
+
+    async fn list_reference_prefix_stream(
+        &self,
+        bucket: &str,
+        scope: &str,
+    ) -> Result<futures::stream::BoxStream<'static, Result<String, StorageError>>, StorageError>
+    {
+        self.served()
+            .await?
+            .list_reference_prefix_stream(bucket, scope)
+            .await
+    }
+
+    async fn put_directory_marker(&self, bucket: &str, key: &str) -> Result<(), StorageError> {
+        self.served().await?.put_directory_marker(bucket, key).await
+    }
+
+    async fn read_key_claim(
+        &self,
+        bucket: &str,
+    ) -> Result<Option<crate::storage::KeyClaim>, StorageError> {
+        self.served().await?.read_key_claim(bucket).await
+    }
+
+    async fn write_key_claim(
+        &self,
+        bucket: &str,
+        op: crate::storage::ClaimWrite<'_>,
+    ) -> Result<crate::storage::ClaimOutcome, StorageError> {
+        self.served().await?.write_key_claim(bucket, op).await
+    }
+
+    async fn read_conversion_marker(
+        &self,
+        bucket: &str,
+    ) -> Result<crate::storage::MarkerRead, StorageError> {
+        self.served().await?.read_conversion_marker(bucket).await
+    }
+
+    async fn write_conversion_marker(
+        &self,
+        bucket: &str,
+        op: crate::storage::MarkerWrite<'_>,
+    ) -> Result<crate::storage::ClaimOutcome, StorageError> {
+        self.served()
+            .await?
+            .write_conversion_marker(bucket, op)
+            .await
+    }
+
+    async fn conversion(
+        &self,
+        bucket: &str,
+        op: crate::storage::encrypting::conversion::ConversionOp,
+    ) -> Result<crate::storage::encrypting::conversion::ConversionReply, crate::storage::StorageError>
+    {
+        self.served().await?.conversion(bucket, op).await
+    }
+
+    async fn purge_plaintext_versions(
+        &self,
+        bucket: &str,
+        cursor: Option<&str>,
+    ) -> Result<crate::storage::VersionPurgePage, crate::storage::StorageError> {
+        self.served()
+            .await?
+            .purge_plaintext_versions(bucket, cursor)
+            .await
+    }
+
+    async fn total_size(&self, bucket: Option<&str>) -> Result<u64, StorageError> {
+        self.served().await?.total_size(bucket).await
+    }
+
+    async fn bulk_list_objects(
+        &self,
+        bucket: &str,
+        prefix: &str,
+    ) -> Result<Vec<(String, FileMetadata)>, StorageError> {
+        self.served().await?.bulk_list_objects(bucket, prefix).await
+    }
+
+    async fn bulk_list_objects_with_baselines(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_listed: Option<usize>,
+    ) -> Result<BulkListing, StorageError> {
+        self.served()
+            .await?
+            .bulk_list_objects_with_baselines(bucket, prefix, start_after, max_listed)
+            .await
+    }
+
+    async fn list_objects_delegated(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        delimiter: Option<&str>,
+        max_keys: u32,
+        continuation_token: Option<&str>,
+    ) -> Result<Option<DelegatedListResult>, StorageError> {
+        self.served()
+            .await?
+            .list_objects_delegated(bucket, prefix, delimiter, max_keys, continuation_token)
+            .await
     }
 }
 
@@ -2964,7 +3395,7 @@ mod reserved_name_tests {
             ),
             (true, vec!["a/fine.txt", "ok.txt"]),
         ] {
-            backend.case_insensitive = insensitive;
+            backend.served_mut().set_case_insensitive(insensitive);
             let flat = backend
                 .list_objects_delegated("bucket", "", None, 100, None)
                 .await

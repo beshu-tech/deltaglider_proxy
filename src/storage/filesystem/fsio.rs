@@ -21,6 +21,7 @@ pub(super) fn absent(e: &io::Error) -> bool {
 
 /// The data directory of a backend, and the backend that a missing one
 /// reports to the health state (`coordination::health::note_unavailable`).
+#[derive(Clone)]
 pub(crate) struct Root {
     path: std::path::PathBuf,
     health_key: Option<(String, String)>,
@@ -32,13 +33,6 @@ impl Root {
             path,
             health_key: None,
         }
-    }
-
-    /// A root that adoption refused: every path of the backend lies below
-    /// [`NOT_SERVED`], which the proxy never creates, so every request meets
-    /// a missing root and answers 503 (R3-09) until a rebuild adopts it.
-    pub(super) fn refused(path: &Path) -> Self {
-        Self::new(path.join(NOT_SERVED))
     }
 
     /// `(backend name, definition fingerprint)` of the passive health signal.
@@ -82,19 +76,6 @@ pub(super) fn missing_bucket_blocking(bucket_dir: &Path, bucket: &str) -> Storag
 /// without it is not served: an unmounted volume leaves an empty mount point.
 pub(crate) const ROOT_MARKER: &str = ".dg-root";
 
-/// The folder below a refused root that the backend reads instead of the
-/// root; nothing creates it (a bucket name never starts with `.`).
-const NOT_SERVED: &str = ".dg-not-served";
-
-/// Why a root that this process refused answers 503.
-pub(super) fn not_served(root: &Path) -> StorageError {
-    StorageError::Unavailable(format!(
-        "the data directory '{}' was refused when the backend started; it is served after \
-         a config apply or a restart",
-        root.display()
-    ))
-}
-
 /// THE liveness rule of a data directory: its [`ROOT_MARKER`] is there.
 pub(super) async fn root_live(root: &Path) -> Result<(), StorageError> {
     if exists(&root.join(ROOT_MARKER)).await? {
@@ -137,9 +118,6 @@ pub(super) async fn root_present(root: &Root) -> Result<(), StorageError> {
 
 /// Why `root` is not served: it is missing, or it has no [`ROOT_MARKER`].
 pub(super) fn root_down(root: &Path, dir_is_there: bool) -> StorageError {
-    if root.file_name() == Some(std::ffi::OsStr::new(NOT_SERVED)) {
-        return not_served(root.parent().unwrap_or(root));
-    }
     StorageError::Unavailable(if dir_is_there {
         format!(
             "the data directory '{}' has no {ROOT_MARKER} file (an unmounted volume?)",

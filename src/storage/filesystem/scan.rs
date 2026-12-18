@@ -28,9 +28,7 @@
 //! `SCAN_CHUNK_MAX + depth x SCAN_CHUNK` entries, however deep and wide
 //! the tree is (`a_nested_wide_tree_holds_one_budget_and_lists_in_order`).
 
-use super::{
-    fsio, io_to_storage_error, note_held, stored_name, FilesystemBackend, StorageError, StoredName,
-};
+use super::{fsio, io_to_storage_error, note_held, stored_name, Served, StorageError, StoredName};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::path::{Path, PathBuf};
@@ -468,7 +466,7 @@ impl<'a> FlatWalk<'a> {
             if let Some(cp) = delimiter.and_then(|d| collapse_key(&below, prefix, d)) {
                 // Every key below collapses to `cp`: no need to read them,
                 // only to know that one is there.
-                if FilesystemBackend::dir_has_visible_data_recursive(&path, self.names).await? {
+                if Served::dir_has_visible_data_recursive(&path, self.names).await? {
                     self.skip = Some(cp.clone());
                     return Ok(Some(WalkStep::Collapsed(cp)));
                 }

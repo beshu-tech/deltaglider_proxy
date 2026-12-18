@@ -16,28 +16,49 @@
 //! - Root empty on its parent's device: refused. It is either a fresh
 //!   directory or an unmounted volume, and only the operator knows which.
 //!
-//! A refused backend stays down until a rebuild (config apply) or restart
-//! adopts its root and runs the full set-up.
+//! A refused backend serves as soon as its root holds the marker
+//! (`served::Gate::served`).
 
 use super::fsio::{self, ROOT_MARKER};
 use crate::storage::StorageError;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-type PathSet = std::sync::LazyLock<parking_lot::Mutex<HashSet<PathBuf>>>;
+/// What this process knows of a root it saw.
+#[derive(Default)]
+struct Seen {
+    /// Served (adopted or set up) at least once.
+    served: bool,
+    /// Its refusal is logged; cleared when it is served.
+    logged: bool,
+}
 
-/// The roots that an earlier call in this process saw.
-static SEEN: PathSet = std::sync::LazyLock::new(Default::default);
+/// Every root this process saw, by [`normal`] path. One lock: a call reads
+/// and writes its entry in one hold.
+static ROOTS: std::sync::LazyLock<parking_lot::Mutex<HashMap<PathBuf, Seen>>> =
+    std::sync::LazyLock::new(Default::default);
 
-/// The roots that this process served (adopted) at least once.
-static SERVED: PathSet = std::sync::LazyLock::new(Default::default);
+/// The index of a root: absolute, with no `.` parts (`./data` == `data`).
+fn normal(root: &Path) -> PathBuf {
+    let absolute = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    absolute
+        .components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect()
+}
 
-/// The roots whose last adoption was refused: down until one is adopted.
-static REFUSED: PathSet = std::sync::LazyLock::new(Default::default);
-
-/// The refused roots already logged, so a refusal logs one line.
-static LOGGED: PathSet = std::sync::LazyLock::new(Default::default);
+/// Records that `root` is served: a rebuild never adopts or creates it again.
+pub(super) fn note_served(root: &Path) {
+    let mut roots = ROOTS.lock();
+    let seen = roots.entry(normal(root)).or_default();
+    seen.served = true;
+    seen.logged = false;
+    tracing::info!(
+        "[storage] the data directory '{}' holds its {ROOT_MARKER} file: the backend serves it",
+        root.display()
+    );
+}
 
 /// Why the adoption rule did not serve a root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,32 +100,35 @@ impl Refusal {
 /// Apply the adoption rule to `root`. `Ok(Ok)`: the root holds its marker
 /// now. `Ok(Err)`: it is not served. `Err`: an I/O failure.
 pub(super) async fn adopt_root(root: &Path) -> Result<Result<(), Refusal>, StorageError> {
-    let first = SEEN.lock().insert(root.to_path_buf());
-    let served = SERVED.lock().contains(root);
     let path = root.to_path_buf();
-    let adopted = tokio::task::spawn_blocking(move || adopt_blocking(&path, first, served))
-        .await
-        .map_err(|e| StorageError::Other(format!("data directory check: {e}")))??;
-    match adopted {
-        Ok(()) => {
-            SERVED.lock().insert(root.to_path_buf());
-            REFUSED.lock().remove(root);
-            LOGGED.lock().remove(root);
-        }
-        Err(refusal) => {
-            REFUSED.lock().insert(root.to_path_buf());
-            if LOGGED.lock().insert(root.to_path_buf()) {
+    tokio::task::spawn_blocking(move || {
+        let mut roots = ROOTS.lock();
+        let (first, seen) = match roots.entry(normal(&path)) {
+            std::collections::hash_map::Entry::Occupied(e) => (false, e.into_mut()),
+            std::collections::hash_map::Entry::Vacant(e) => (true, e.insert(Seen::default())),
+        };
+        let adopted = adopt_blocking(&path, first, seen.served)?;
+        match adopted {
+            Ok(()) => {
+                seen.served = true;
+                seen.logged = false;
+            }
+            Err(refusal) if !seen.logged => {
+                seen.logged = true;
                 tracing::error!(
-                    "[storage] {}: the backend answers 503 until a config apply or a restart \
-                     after the fix. If this is the data directory, create the empty file \
-                     '{}'; if a volume belongs here, mount it.",
-                    refusal.reason(root),
-                    root.join(ROOT_MARKER).display()
+                    "[storage] {}: the backend answers 503 until the file '{}' exists. If this \
+                     is the data directory, create that empty file; if a volume belongs here, \
+                     mount it.",
+                    refusal.reason(&path),
+                    path.join(ROOT_MARKER).display()
                 );
             }
+            Err(_) => {}
         }
-    }
-    Ok(adopted)
+        Ok(adopted)
+    })
+    .await
+    .map_err(|e| StorageError::Other(format!("data directory check: {e}")))?
 }
 
 fn adopt_blocking(
@@ -152,15 +176,13 @@ fn parent_of(root: &Path) -> Option<&Path> {
     }
 }
 
-/// The health probe: adoption before a backend goes live, the marker after.
-/// A root that this process refused stays down until one is adopted.
+/// The health probe: adoption before a backend goes live, the marker after
+/// (the backend serves exactly while it is there).
 pub async fn probe_root(root: &Path, adopt: bool) -> Result<(), String> {
     let checked = if adopt {
         adopt_root(root)
             .await
             .and_then(|adopted| adopted.map_err(|refusal| refusal.error(root)))
-    } else if REFUSED.lock().contains(root) {
-        Err(fsio::not_served(root))
     } else {
         fsio::root_live(root).await
     };
@@ -233,25 +255,61 @@ mod tests {
             matches!(made, Err(StorageError::Unavailable(_))),
             "{made:?}"
         );
-        // Down until a rebuild: the marker alone does not skip the set-up.
+        // B3: the marker alone brings it up, with no restart and no apply.
         marked_root(dir.path());
         std::fs::create_dir(dir.path().join("b")).unwrap();
-        let head = fs.head_bucket("b").await;
+        probe_root(dir.path(), false).await.unwrap();
+        assert!(fs.head_bucket("b").await.unwrap());
+        assert!(
+            !fs.served_now().case_insensitive(),
+            "the set-up probed this directory"
+        );
+    }
+
+    /// B3: a backend built while its marker was gone (a volume blip during
+    /// an apply) serves again when the marker returns.
+    #[tokio::test]
+    async fn a_lost_backend_serves_again_when_its_marker_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let fs = FilesystemBackend::new(root.clone()).await.unwrap();
+        fs.create_bucket("b").await.unwrap();
+        std::fs::remove_file(root.join(ROOT_MARKER)).unwrap();
+        let rebuilt = FilesystemBackend::new(root.clone()).await.unwrap();
+        let head = rebuilt.head_bucket("b").await;
         assert!(
             matches!(head, Err(StorageError::Unavailable(_))),
             "{head:?}"
         );
-        let probe = probe_root(dir.path(), false).await;
-        assert!(probe.is_err(), "the running probe agrees: {probe:?}");
-        let rebuilt = FilesystemBackend::new(dir.path().to_path_buf())
-            .await
-            .unwrap();
+        marked_root(&root);
         assert!(rebuilt.head_bucket("b").await.unwrap());
-        assert!(
-            !rebuilt.case_insensitive,
-            "the set-up probed this directory"
-        );
-        probe_root(dir.path(), false).await.unwrap();
+        rebuilt.put_directory_marker("b", "k/").await.unwrap();
+    }
+
+    /// B4: an adoption that refuses (a gate probe, a rejected apply) leaves
+    /// the running backend and its health as the marker says.
+    #[tokio::test]
+    async fn a_refused_adoption_leaves_the_running_backend_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let fs = FilesystemBackend::new(root.clone()).await.unwrap();
+        fs.create_bucket("b").await.unwrap();
+        std::fs::remove_file(root.join(ROOT_MARKER)).unwrap();
+        let gate = probe_root(&root, true).await;
+        assert!(gate.is_err(), "the gate probe refuses: {gate:?}");
+        marked_root(&root);
+        probe_root(&root, false).await.unwrap();
+        assert!(fs.head_bucket("b").await.unwrap());
+    }
+
+    /// `./data`, `data` and its absolute path are one root, so a root served
+    /// under one spelling is never adopted or created under another.
+    #[test]
+    fn a_root_has_one_index_under_every_spelling() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(normal(Path::new("./data")), normal(Path::new("data")));
+        assert_eq!(normal(Path::new("data")), cwd.join("data"));
+        assert_eq!(normal(Path::new("/srv/./data")), Path::new("/srv/data"));
     }
 
     /// B1: a rebuild (config apply) re-runs adoption. A root that this
