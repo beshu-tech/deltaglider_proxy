@@ -429,7 +429,7 @@ async fn flush_pending_all() -> Result<(), StorageError> {
 ///
 /// Each bucket is a real subdirectory under the root.
 pub struct FilesystemBackend {
-    /// THE only way to the data directory: [`Gate::served`].
+    /// THE only way to the data directory: `Gate::served`.
     gate: Gate,
 }
 
@@ -2807,7 +2807,7 @@ impl Served {
     }
 }
 
-/// Every request reaches the data directory through [`Gate::served`].
+/// Every request reaches the data directory through `Gate::served`.
 impl StorageBackend for FilesystemBackend {
     /// Two roots are two storages: they share no object or deltaspace lock.
     fn storage_identity(&self, bucket: &str) -> String {
