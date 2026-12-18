@@ -548,7 +548,22 @@ async fn restore_under_another_name(env: Env, old: &str, new: &str) {
     env.put(old, "photo.jpg", b"old passthrough body").await;
     env.put(old, "app.zip", &v1).await;
     env.put(old, "app2.zip", &v2).await;
+    // A roster listed now stays fresh for 5 s and still names `old`: the move must wait it out.
+    let s3 = env.server.s3_client().await;
+    s3.list_buckets().send().await.unwrap();
     env.move_bucket_files(old, new).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let listed = s3.list_buckets().send().await.unwrap();
+        if !listed.buckets().iter().any(|b| b.name() == Some(old)) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{old} is still listed"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
     let mut patch = json!({ "buckets": {} });
     patch["buckets"][old] = serde_json::Value::Null;
     patch["buckets"][new] = json!({
