@@ -77,6 +77,8 @@ test('R2-18: with no row open the list is not capped at 390px, and the empty det
 });
 
 test('R2-19: no page title of the new interface breaks inside a word at 390px', async ({ page, baseURL }) => {
+  // One load per Settings page: 24 s on a quiet host, so the 30 s default fails under load.
+  test.setTimeout(120_000);
   await signIn(page, baseURL, 'next');
   await page.setViewportSize({ width: 390, height: 844 });
   const broken: string[] = [];
