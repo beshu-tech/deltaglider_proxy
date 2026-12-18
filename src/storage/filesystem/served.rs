@@ -7,13 +7,14 @@
 
 use super::{
     case_insensitive_warning, fsio, probe_case_insensitive, root, treat_as_case_insensitive,
-    xattr_meta,
 };
 use crate::storage::StorageError;
 use std::path::PathBuf;
 
 /// A data directory that this backend serves: its marker was there and its
-/// set-up ran.
+/// set-up ran. After the set-up nothing checks the marker again except the
+/// missing-bucket and empty-walk checks (`fsio::missing_bucket`,
+/// `fsio::walk_dir`, `fsio::root_present`).
 pub(super) struct Served {
     root: fsio::Root,
     /// The data directory ignores letter case: a case variant of a reserved
@@ -22,9 +23,16 @@ pub(super) struct Served {
 }
 
 impl Served {
+    /// A failed set-up is `Unavailable` (503) with its reason, and the
+    /// running health probe checks it again until it passes.
     async fn set_up(root: fsio::Root) -> Result<Self, StorageError> {
-        xattr_meta::validate_xattr_support(&root).await?;
-        let probe = probe_case_insensitive(&root);
+        let checked = fsio::xattr_supported(&root).await;
+        root::note_set_up(&root, checked.as_ref().err().map(ToString::to_string));
+        checked.map_err(|e| root::set_up_refusal(&root, &e))?;
+        let dir = root.to_path_buf();
+        let probe = tokio::task::spawn_blocking(move || probe_case_insensitive(&dir))
+            .await
+            .map_err(crate::storage::join_error)?;
         if let Some(warning) = case_insensitive_warning(&root, &probe) {
             tracing::warn!("{warning}");
         }
@@ -91,7 +99,8 @@ impl Gate {
     }
 
     /// The served state; the first call that finds the marker sets it up.
-    /// No marker yet: `Unavailable` (503), reported to the health state.
+    /// No marker yet, or a failed set-up: `Unavailable` (503), reported to
+    /// the health state.
     pub(super) async fn served(&self) -> Result<&Served, StorageError> {
         if let Some(served) = self.served.get() {
             return Ok(served);
@@ -99,7 +108,9 @@ impl Gate {
         self.served
             .get_or_try_init(|| async {
                 fsio::root_present(&self.root).await?;
-                let served = Served::set_up(self.root.clone()).await?;
+                let served = Served::set_up(self.root.clone()).await.inspect_err(|e| {
+                    fsio::report_down(&self.root, e);
+                })?;
                 root::note_served(&self.root);
                 Ok(served)
             })

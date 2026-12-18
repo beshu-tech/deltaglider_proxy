@@ -1644,8 +1644,14 @@ impl StorageBackend for Served {
         fsio::root_present(self.root()).await?;
         let bucket_dir = self.bucket_dir(bucket);
         match fs::create_dir(&bucket_dir).await {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
-            _ => {}
+            // A file at the bucket's path is an error, as with `create_dir_all`.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !fsio::stat(&bucket_dir).await?.is_some_and(|m| m.is_dir()) {
+                    return Err(e.into());
+                }
+            }
+            Err(e) => return Err(e.into()),
+            Ok(()) => {}
         }
         debug!("Created bucket directory: {:?}", bucket_dir);
         Ok(())

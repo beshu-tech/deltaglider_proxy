@@ -32,6 +32,8 @@ struct Seen {
     served: bool,
     /// Its refusal is logged; cleared when it is served.
     logged: bool,
+    /// Why its last set-up failed; the running probe checks it again.
+    set_up_failed: Option<String>,
 }
 
 /// Every root this process saw, by [`normal`] path. One lock: a call reads
@@ -46,6 +48,26 @@ fn normal(root: &Path) -> PathBuf {
         .components()
         .filter(|c| !matches!(c, Component::CurDir))
         .collect()
+}
+
+/// Records the outcome of a set-up of `root` (`None`: it passed).
+pub(super) fn note_set_up(root: &Path, failed: Option<String>) {
+    ROOTS.lock().entry(normal(root)).or_default().set_up_failed = failed;
+}
+
+fn set_up_failed(root: &Path) -> bool {
+    ROOTS
+        .lock()
+        .get(&normal(root))
+        .is_some_and(|seen| seen.set_up_failed.is_some())
+}
+
+/// Why a root with its marker is not served: its set-up failed.
+pub(super) fn set_up_refusal(root: &Path, e: &StorageError) -> StorageError {
+    StorageError::Unavailable(format!(
+        "the data directory '{}' holds its {ROOT_MARKER} file, but its set-up failed: {e}",
+        root.display()
+    ))
 }
 
 /// Records that `root` is served: a rebuild never adopts or creates it again.
@@ -184,12 +206,23 @@ pub async fn probe_root(root: &Path, adopt: bool) -> Result<(), String> {
             .await
             .and_then(|adopted| adopted.map_err(|refusal| refusal.error(root)))
     } else {
-        fsio::root_live(root).await
+        running_check(root).await
     };
     checked.map_err(|e| match e {
         StorageError::Unavailable(why) => why,
         e => format!("{}: {e}", root.display()),
     })
+}
+
+/// The marker, and the xattr check again while the last set-up failed.
+async fn running_check(root: &Path) -> Result<(), StorageError> {
+    fsio::root_live(root).await?;
+    if !set_up_failed(root) {
+        return Ok(());
+    }
+    let checked = fsio::xattr_supported(root).await;
+    note_set_up(root, checked.as_ref().err().map(ToString::to_string));
+    checked.map_err(|e| set_up_refusal(root, &e))
 }
 
 /// Pure: an existing root with no marker is adopted when it holds entries or
@@ -284,6 +317,49 @@ mod tests {
         marked_root(&root);
         assert!(rebuilt.head_bucket("b").await.unwrap());
         rebuilt.put_directory_marker("b", "k/").await.unwrap();
+    }
+
+    /// A set-up that fails answers 503 with its reason, reported to health;
+    /// the running probe shows it down until the check passes.
+    #[tokio::test]
+    async fn a_failed_set_up_is_unavailable_until_its_check_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = FilesystemBackend::new(dir.path().to_path_buf())
+            .await
+            .unwrap();
+        marked_root(dir.path());
+        std::fs::create_dir(dir.path().join("b")).unwrap();
+        let probe_file = dir.path().join(crate::storage::xattr_meta::XATTR_PROBE);
+        let fault = crate::storage::fail_io(&probe_file, libc::EOPNOTSUPP);
+        let head = fs.head_bucket("b").await;
+        assert!(
+            matches!(&head, Err(StorageError::Unavailable(why)) if why.contains("set-up failed")),
+            "{head:?}"
+        );
+        let probe = probe_root(dir.path(), false).await;
+        assert!(
+            probe
+                .as_ref()
+                .is_err_and(|why| why.contains("set-up failed")),
+            "{probe:?}"
+        );
+        drop(fault);
+        probe_root(dir.path(), false).await.unwrap();
+        assert!(fs.head_bucket("b").await.unwrap());
+    }
+
+    /// A file at a bucket's path is no bucket: CreateBucket fails; an
+    /// existing bucket directory is created again with no error.
+    #[tokio::test]
+    async fn create_bucket_fails_over_a_file_and_passes_over_a_bucket() {
+        let dir = data_dir();
+        let fs = FilesystemBackend::new(dir.path().to_path_buf())
+            .await
+            .unwrap();
+        std::fs::write(dir.path().join("file"), b"x").unwrap();
+        assert!(fs.create_bucket("file").await.is_err());
+        fs.create_bucket("b").await.unwrap();
+        fs.create_bucket("b").await.unwrap();
     }
 
     /// B4: an adoption that refuses (a gate probe, a rejected apply) leaves

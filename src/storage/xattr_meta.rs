@@ -80,8 +80,11 @@ pub async fn write_metadata(path: &Path, metadata: &FileMetadata) -> Result<(), 
 ///
 /// Creates a probe file, writes a test xattr, reads it back, then cleans up.
 /// On failure, returns a descriptive error listing compatible filesystems.
+/// The file that [`validate_xattr_support`] writes and removes.
+pub(crate) const XATTR_PROBE: &str = ".dg_xattr_probe";
+
 pub async fn validate_xattr_support(root: &Path) -> Result<(), StorageError> {
-    let probe_path = root.join(".dg_xattr_probe");
+    let probe_path = root.join(XATTR_PROBE);
     let probe = probe_path.clone();
 
     tokio::task::spawn_blocking(move || {

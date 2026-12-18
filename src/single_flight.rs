@@ -196,7 +196,12 @@ mod tests {
             "single_flights_use_the_shared_primitive",
             &["SingleFlight"],
         );
-        const ONCE_CELL_ALLOWED: &[&str] = &["src/single_flight.rs", "src/lifecycle/worker.rs"];
+        // served.rs keeps its answer for the backend's life; a flight keeps none.
+        const ONCE_CELL_ALLOWED: &[&str] = &[
+            "src/single_flight.rs",
+            "src/lifecycle/worker.rs",
+            "src/storage/filesystem/served.rs",
+        ];
         const MUTEX_MAP_ALLOWED: &[&str] = &["src/deltaglider/engine/locking.rs"];
         let mut offenders = Vec::new();
         for (rel, text) in crate::source_scan::prod_sources("src") {

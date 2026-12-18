@@ -110,10 +110,23 @@ pub(super) async fn root_present(root: &Root) -> Result<(), StorageError> {
     let Err(down) = root_live(root).await else {
         return Ok(());
     };
+    report_down(root, &down);
+    Err(down)
+}
+
+/// Reports the backend of `root` down to the health state at once.
+pub(super) fn report_down(root: &Root, down: &StorageError) {
     if let Some((name, fp)) = &root.health_key {
         crate::coordination::health::note_unavailable(name, fp, &down.to_string());
     }
-    Err(down)
+}
+
+/// The xattr check of the set-up (a test's `fail_io` on its probe file).
+pub(super) async fn xattr_supported(root: &Path) -> Result<(), StorageError> {
+    if let Some(e) = injected(&root.join(crate::storage::xattr_meta::XATTR_PROBE)) {
+        return Err(io_to_storage_error(e));
+    }
+    crate::storage::xattr_meta::validate_xattr_support(root).await
 }
 
 /// Why `root` is not served: it is missing, or it has no [`ROOT_MARKER`].
