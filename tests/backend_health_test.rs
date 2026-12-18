@@ -741,6 +741,29 @@ async fn boot_adopts_a_data_directory_and_refuses_an_empty_one() {
         assert_eq!(got.status().as_u16(), 503, "{url}");
     }
 
+    // The refused backend fails only its own buckets.
+    let fresh = http.put(format!("{ep}/fresh")).send().await.unwrap();
+    assert_eq!(
+        fresh.status().as_u16(),
+        200,
+        "CreateBucket on the default backend"
+    );
+    let listed = http.get(format!("{ep}/")).send().await.unwrap();
+    assert_eq!(listed.status().as_u16(), 200, "ListBuckets");
+    let names = listed.text().await.unwrap();
+    assert!(
+        names.contains("<Name>photos</Name>") && names.contains("<Name>fresh</Name>"),
+        "{names}"
+    );
+    assert_eq!(ready(&ep).await.0, 200, "ready while other backends serve");
+    let admin = common::admin_http_client(&ep).await;
+    let backends = admin
+        .get(format!("{ep}/_/api/admin/backends"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(backends.status().as_u16(), 200, "admin backends list");
+
     server.kill();
     let (_, output) = server.spawn_expect_exit(&[], 5).await;
     let tells = format!("create the empty file '{}/.dg-root'", empty.display());

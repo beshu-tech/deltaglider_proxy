@@ -144,7 +144,7 @@ storage:
   filesystem: /data
 ```
 
-The image ships the empty file `/data/.dg-root`, and Docker copies it into a new named volume. The proxy serves a data directory only when it holds this file, so that a volume that is not mounted answers `503` and not `404`. If you mount an empty host folder at `/data` instead of a named volume, create the file in it first. See [The data directory marker](../reference/configuration.md#the-data-directory-marker).
+The proxy serves a data directory only when it holds an empty file named `.dg-root`. Here `/data` is the mount point of the `dgp-data` volume, so at the first start the proxy finds an empty mount point and writes the file. If the volume disappears while the proxy runs, requests for its buckets get `503` and not `404`. See [The data directory marker](../reference/configuration.md#the-data-directory-marker).
 
 ## Managing users as code
 

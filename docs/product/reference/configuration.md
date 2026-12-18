@@ -478,7 +478,9 @@ At start, and when a config apply or **Test connection** adds a backend, the pro
 - When the directory is empty and is a mount point (it is on another disk than its parent directory), the proxy writes the file. This is a new volume.
 - When the directory is empty and is on the same disk as its parent directory, the proxy refuses it. Such a directory is either new, or it is the folder of a volume that is not mounted, and the proxy cannot tell which. The backend answers `503`, and the log has one error line that names the file to create.
 
-To use a new empty directory on the same disk as its parent, create the file before you start the proxy, for example with `touch /var/lib/deltaglider/.dg-root`. When the log line names a directory where a volume belongs, mount the volume and do not create the file. Do not delete the file from a data directory that is in use. The Docker image ships the file `/data/.dg-root`.
+To use a new empty directory on the same disk as its parent, create the file before you start the proxy, for example with `touch /var/lib/deltaglider/.dg-root`. When the log line names a directory where a volume belongs, mount the volume and do not create the file. Do not delete the file from a data directory that is in use.
+
+In Docker, a new volume needs no change. With the default data directory `./data` (`/data/data` in the container), the directory does not exist at the first start, so the proxy creates it on the volume and writes the file. When the data directory is itself the mount point of a volume, the empty volume is a mount point, so the proxy adopts it. When the volume disappears while the proxy runs, requests for its buckets get `503` until the volume is back.
 
 ### S3 backend
 

@@ -14,7 +14,7 @@
  * after a failed check, into the test output; set RENDER_CHECK_SHOTS=<dir> to shoot
  * every state and copy the shots there too.
  */
-import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
@@ -36,6 +36,13 @@ const KEYS = [
   'a-very-long-object-name-that-has-to-truncate-in-the-table-and-never-overflow-the-page.bin',
 ];
 const WIDTHS = [390, 730, 1280];
+
+/** A new data directory for a filesystem backend: the proxy serves an empty one only with `.dg-root`. */
+function dataDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  writeFileSync(join(dir, '.dg-root'), '');
+  return dir;
+}
 const THEMES = ['light', 'dark'] as const;
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
@@ -1877,7 +1884,7 @@ test.describe('Settings', () => {
       const dialog = p.getByRole('dialog', { name: 'Add Backend' });
       const field = dialog.getByRole('textbox', { name: 'Name' });
       await field.fill(`rc-w-${run}-${Date.now().toString(36)}`);
-      await dialog.getByRole('textbox', { name: 'Data Directory' }).fill(mkdtempSync(join(tmpdir(), 'rc-fs-')));
+      await dialog.getByRole('textbox', { name: 'Data Directory' }).fill(dataDir('rc-fs-'));
       return { dialog, press: dialog.getByRole('button', { name: 'Add Backend' }), field };
     };
     await writeChecks(page, { name: 'Add Backend', path: /\/api\/admin\/backends$/, open: addFs });
@@ -1915,7 +1922,7 @@ test.describe('Settings', () => {
     await page.getByRole('button', { name: 'Add Backend…' }).click();
     const add = page.getByRole('dialog', { name: 'Add Backend' });
     await add.getByRole('textbox', { name: 'Name' }).fill(name);
-    await add.getByRole('textbox', { name: 'Data Directory' }).fill(mkdtempSync(join(tmpdir(), 'rc-fs-')));
+    await add.getByRole('textbox', { name: 'Data Directory' }).fill(dataDir('rc-fs-'));
     await add.getByRole('button', { name: 'Add Backend' }).click();
     await expect(page.getByText(`Backend ${name} added`)).toBeVisible({ timeout: 30_000 });
     await page.goto(`/_/admin/storage/backends/${name}?ui=next`);
@@ -3061,7 +3068,7 @@ test.describe('Migrate', () => {
 
   test.beforeAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
-    const res = await ctx.post('/_/api/admin/backends', { data: { name: FS, type: 'filesystem', path: mkdtempSync(join(tmpdir(), 'rc-mg-')), set_default: false } });
+    const res = await ctx.post('/_/api/admin/backends', { data: { name: FS, type: 'filesystem', path: dataDir('rc-mg-'), set_default: false } });
     expect(res.ok(), await res.text()).toBe(true);
     await ctx.dispose();
     const api = await request.newContext({ baseURL });
