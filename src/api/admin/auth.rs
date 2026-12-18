@@ -1790,7 +1790,9 @@ fn iam_declarative_refusal() -> axum::response::Response {
 // ── S3 Session Credentials ──
 
 /// GET /api/admin/session/s3-credentials — retrieve stored S3 credentials.
-/// Returns 404 if no credentials are stored in this session.
+/// Returns 204 if no credentials are stored in this session: an expected
+/// answer (a password sign-in that the S3 API refuses holds none), so no 4xx
+/// that the browser logs as an error.
 ///
 /// The response body contains live access keys; explicit `no-store`
 /// (paired with `Pragma: no-cache`) prevents intermediary caches and
@@ -1803,10 +1805,9 @@ pub async fn get_s3_session_creds(
     let token = extract_session_token(&state.sessions, &headers)
         .ok_or_else(|| AdminError::status(StatusCode::UNAUTHORIZED, "no session"))?;
     let client_ip = request_client_ip(&headers, connect_info.as_ref());
-    let creds = state
-        .sessions
-        .get_s3_creds(&token, client_ip)
-        .ok_or_else(|| AdminError::not_found("no S3 credentials in this session"))?;
+    let Some(creds) = state.sessions.get_s3_creds(&token, client_ip) else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
     Ok((
         StatusCode::OK,
         [

@@ -12,11 +12,11 @@ interface SessionS3Credentials {
   secret_access_key: string;
 }
 
-/** Fetch S3 credentials stored in the current server-side session. */
+/** Fetch S3 credentials stored in the current server-side session; null when it holds none (204). */
 export async function fetchSessionCredentials(): Promise<SessionS3Credentials | null> {
   try {
     const res = await adminFetch('/api/admin/session/s3-credentials');
-    if (!res.ok) return null;
+    if (!res.ok || res.status === 204) return null;
     return await res.json();
   } catch {
     return null;

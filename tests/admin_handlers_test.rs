@@ -2758,23 +2758,14 @@ async fn session_gate_error_bodies_keep_their_shape() {
         .await
         .unwrap();
     assert_eq!(cleared.status(), StatusCode::OK);
-    let got = error_body(
-        lift.get(api("/session/s3-credentials"))
-            .send()
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(
-        got,
-        (
-            StatusCode::NOT_FOUND,
-            ErrorBody::Json(json!({
-                "error": "not_found",
-                "message": "no S3 credentials in this session",
-            }))
-        )
-    );
+    // No stored keys is an expected answer, not an error: 204, no body.
+    let none = lift
+        .get(api("/session/s3-credentials"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(none.status(), StatusCode::NO_CONTENT);
+    assert!(none.bytes().await.unwrap().is_empty());
 }
 
 /// B042: "create bucket here" on a bucket that already exists on another
