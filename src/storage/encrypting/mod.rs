@@ -3204,6 +3204,9 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     async fn head_bucket(&self, b: &str) -> Result<bool, StorageError> {
         self.inner.head_bucket(b).await
     }
+    async fn confirm_reachable(&self, b: &str) -> Result<(), StorageError> {
+        self.inner.confirm_reachable(b).await
+    }
     async fn has_reference(&self, b: &str, p: &str) -> Result<bool, StorageError> {
         self.inner.has_reference(b, p).await
     }

@@ -798,6 +798,9 @@ mod wrapper_tests {
         async fn head_bucket(&self, _: &str) -> Result<bool, StorageError> {
             Err(cb_err())
         }
+        async fn confirm_reachable(&self, _: &str) -> Result<(), StorageError> {
+            Err(cb_err())
+        }
         async fn get_object(
             &self,
             _: &str,

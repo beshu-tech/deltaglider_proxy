@@ -3886,6 +3886,9 @@ mod multipart_abort_tests {
         async fn head_bucket(&self, _: &str) -> Result<bool, StorageError> {
             Err(nope())
         }
+        async fn confirm_reachable(&self, _: &str) -> Result<(), StorageError> {
+            Err(nope())
+        }
         async fn get_object(
             &self,
             _: &str,
@@ -4218,6 +4221,9 @@ mod multipart_abort_tests {
         }
         async fn head_bucket(&self, b: &str) -> Result<bool, StorageError> {
             self.0.head_bucket(b).await
+        }
+        async fn confirm_reachable(&self, b: &str) -> Result<(), StorageError> {
+            self.0.confirm_reachable(b).await
         }
         async fn get_object(
             &self,

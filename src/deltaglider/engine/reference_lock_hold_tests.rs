@@ -670,6 +670,9 @@ impl crate::storage::StorageBackend for FencingFs {
     async fn head_bucket(&self, b: &str) -> Result<bool, StorageError> {
         self.inner.head_bucket(b).await
     }
+    async fn confirm_reachable(&self, b: &str) -> Result<(), StorageError> {
+        self.inner.confirm_reachable(b).await
+    }
     async fn get_object(
         &self,
         b: &str,

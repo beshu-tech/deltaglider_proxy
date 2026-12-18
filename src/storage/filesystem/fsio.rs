@@ -19,6 +19,44 @@ pub(super) fn absent(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || io_error_is_path_type_conflict(e)
 }
 
+/// THE verdict of a bucket directory that is not there: a missing bucket
+/// while the backend's root exists, else the backend is down (R3-09). Every
+/// `BucketNotFound` of this backend comes from here.
+pub(super) async fn missing_bucket(bucket_dir: &Path, bucket: &str) -> StorageError {
+    match bucket_dir.parent() {
+        Some(root) => match root_present(root).await {
+            Ok(()) => StorageError::BucketNotFound(bucket.to_string()),
+            Err(e) => e,
+        },
+        None => StorageError::BucketNotFound(bucket.to_string()),
+    }
+}
+
+/// [`missing_bucket`] for a blocking task.
+pub(super) fn missing_bucket_blocking(bucket_dir: &Path, bucket: &str) -> StorageError {
+    match bucket_dir.parent().map(dir_exists_blocking) {
+        Some(Ok(false)) => root_missing(bucket_dir.parent().unwrap_or(bucket_dir)),
+        Some(Err(e)) => e,
+        _ => StorageError::BucketNotFound(bucket.to_string()),
+    }
+}
+
+/// `Unavailable` unless the backend's root directory is there.
+pub(super) async fn root_present(root: &Path) -> Result<(), StorageError> {
+    if dir_exists(root).await? {
+        Ok(())
+    } else {
+        Err(root_missing(root))
+    }
+}
+
+fn root_missing(root: &Path) -> StorageError {
+    StorageError::Unavailable(format!(
+        "the data directory '{}' of the backend is missing",
+        root.display()
+    ))
+}
+
 /// The storage error for `e` on the object `what`: an absence is NotFound.
 pub(super) fn storage_error(e: io::Error, what: impl FnOnce() -> String) -> StorageError {
     if absent(&e) {
@@ -206,6 +244,32 @@ mod tests {
             }
         }
         assert!(offenders.is_empty(), "probe through fsio: {offenders:#?}");
+    }
+
+    /// R3-09: a missing bucket directory is "no such bucket" only while the
+    /// root exists, so only [`missing_bucket`] makes a `BucketNotFound`.
+    #[test]
+    fn only_fsio_says_a_bucket_is_missing() {
+        let test_module = regex_lite::Regex::new(r"\n#\[cfg\(test\)\]\nmod \w+ \{").unwrap();
+        let mut offenders = Vec::new();
+        for entry in std::fs::read_dir("src/storage/filesystem").unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if name == "fsio.rs" || name.ends_with("tests.rs") || !name.ends_with(".rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let body = test_module.split(&src).next().unwrap();
+            for (n, line) in body.lines().enumerate() {
+                if line.contains("BucketNotFound(") && !line.contains("BucketNotFound(_)") {
+                    offenders.push(format!("{}:{}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "use fsio::missing_bucket: {offenders:#?}"
+        );
     }
 
     #[test]

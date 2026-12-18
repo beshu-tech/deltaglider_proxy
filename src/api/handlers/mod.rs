@@ -146,8 +146,11 @@ pub struct AppState {
 /// underlying backend surfaces as a meaningful error instead of a
 /// mysterious 500.
 ///
-/// A bucket found is trusted for [`BUCKET_SEEN_TTL`] per engine, so a
-/// 1,000-part upload sends one HeadBucket, not 1,000, and concurrent first
+/// A bucket found is trusted for [`BUCKET_SEEN_TTL`] per engine, but its
+/// backend is not: a cache hit still asks `confirm_reachable` (no I/O on S3,
+/// one stat of the root on a filesystem), so a "missing" answer never comes
+/// from the cache while the backend is down (R3-09). A 1,000-part upload
+/// sends one HeadBucket, not 1,000, and concurrent first
 /// checks of one bucket send one HeadBucket between them. Every S3 verb
 /// but HeadBucket itself checks its bucket here: the write paths, the
 /// multipart verbs, the bucket sub-resource verbs, DeleteObject(s), the
@@ -183,7 +186,15 @@ pub(crate) async fn ensure_bucket_exists_on(
     bucket: &str,
 ) -> Result<(), S3Error> {
     if bucket_seen(engine, bucket) {
-        return Ok(());
+        // The cache knows the bucket, never that its backend is up (R3-09).
+        use crate::storage::StorageBackend;
+        return match engine.storage().confirm_reachable(bucket).await {
+            Ok(()) => Ok(()),
+            Err(down) => {
+                forget_bucket_on(engine, bucket);
+                Err(S3Error::from(down))
+            }
+        };
     }
     // Single flight: N first requests to a bucket send one HeadBucket and
     // share its answer: found, missing, or the error.
@@ -242,6 +253,11 @@ fn bucket_seen(engine: &Arc<DynEngine>, bucket: &str) -> bool {
 /// so the next check asks the backend again.
 pub(crate) fn forget_bucket(bucket: &str) {
     BUCKETS_SEEN.lock().retain(|(_, b), _| b != bucket);
+}
+
+fn forget_bucket_on(engine: &Arc<DynEngine>, bucket: &str) {
+    let key = (Arc::as_ptr(engine) as usize, bucket.to_string());
+    BUCKETS_SEEN.lock().remove(&key);
 }
 
 fn remember_bucket(engine: &Arc<DynEngine>, bucket: &str) {
@@ -348,6 +364,33 @@ mod bucket_exists_tests {
             assert!(matches!(err, S3Error::NoSuchBucket(_)), "{err:?}");
         }
         assert_eq!(head_buckets(&fake, "nope"), 2);
+    }
+
+    /// R3-09: a cached bucket never answers for a backend that is down. A
+    /// filesystem whose data directory vanished answers 503 at once, and the
+    /// cache entry goes, so the return is checked with a live HeadBucket.
+    #[tokio::test]
+    async fn a_cached_bucket_on_a_vanished_root_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let cfg = crate::config::Config::from_yaml_str(&format!(
+            "storage:\n  filesystem: {}\n",
+            root.display()
+        ))
+        .unwrap();
+        let engine = crate::deltaglider::DynEngine::new(&cfg, None)
+            .await
+            .unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        let state = AppState::for_tests(engine);
+        ensure_bucket_exists(&state, "b").await.unwrap();
+        let aside = dir.path().join("aside");
+        std::fs::rename(&root, &aside).unwrap();
+        let err = ensure_bucket_exists(&state, "b").await.unwrap_err();
+        assert!(matches!(err, S3Error::ServiceUnavailable(_)), "{err:?}");
+        assert!(!bucket_seen(&state.engine.load_full(), "b"));
+        std::fs::rename(&aside, &root).unwrap();
+        ensure_bucket_exists(&state, "b").await.unwrap();
     }
 }
 

@@ -523,3 +523,77 @@ async fn health_loop_finds_a_hang_and_the_recovery() {
     hang.store(false, std::sync::atomic::Ordering::SeqCst);
     wait_for("healthy").await;
 }
+
+/// A filesystem backend whose data directory vanishes answers 503 at once
+/// on every verb, never a "missing" answer from the bucket cache or from
+/// the local absence (R3-09), and serves again as soon as it returns.
+#[tokio::test]
+async fn a_vanished_data_dir_answers_503_at_once_and_recovers() {
+    common::expect_server_errors("every verb answers 503 while the data dir is gone");
+    let server = TestServer::filesystem().await;
+    let http = server.http();
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let obj = format!("{ep}/{bucket}/dir/obj.txt");
+    let ghost = format!("{ep}/{bucket}/dir/ghost.txt");
+    let list = format!("{ep}/{bucket}?list-type=2");
+    let empty = format!("{ep}/{bucket}?list-type=2&prefix=nothing-here/");
+    let status = |r: reqwest::Response| r.status().as_u16();
+    // Warm every cache: the PUT, the read miss and the empty LIST each find the bucket.
+    assert_eq!(
+        status(http.put(&obj).body(b"hello".to_vec()).send().await.unwrap()),
+        200
+    );
+    assert_eq!(status(http.get(&obj).send().await.unwrap()), 200);
+    assert_eq!(status(http.get(&ghost).send().await.unwrap()), 404);
+    assert_eq!(status(http.get(&empty).send().await.unwrap()), 200);
+
+    let root = server.data_dir().expect("fs data dir").to_path_buf();
+    let aside = root.with_extension("aside");
+    std::fs::rename(&root, &aside).unwrap();
+    let started = std::time::Instant::now();
+    let mut wrong = Vec::new();
+    for (what, resp) in [
+        ("GET", http.get(&obj).send().await.unwrap()),
+        (
+            "HEAD",
+            http.request(reqwest::Method::HEAD, &obj)
+                .send()
+                .await
+                .unwrap(),
+        ),
+        ("GET miss", http.get(&ghost).send().await.unwrap()),
+        ("LIST", http.get(&list).send().await.unwrap()),
+        ("empty LIST", http.get(&empty).send().await.unwrap()),
+        (
+            "PUT",
+            http.put(&ghost).body(b"x".to_vec()).send().await.unwrap(),
+        ),
+        (
+            "DELETE",
+            http.request(reqwest::Method::DELETE, &obj)
+                .send()
+                .await
+                .unwrap(),
+        ),
+    ] {
+        let code = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        if code != 503 {
+            wrong.push(format!("{what}: {code} {body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "with no data dir: {wrong:#?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+
+    std::fs::rename(&aside, &root).unwrap();
+    assert_eq!(
+        status(http.get(&obj).send().await.unwrap()),
+        200,
+        "GET after the return"
+    );
+    let listed = http.get(&list).send().await.unwrap();
+    assert_eq!(listed.status().as_u16(), 200);
+    assert!(listed.text().await.unwrap().contains("dir/obj.txt"));
+    assert_eq!(status(http.get(&ghost).send().await.unwrap()), 404);
+}

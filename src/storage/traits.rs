@@ -1111,6 +1111,15 @@ pub trait StorageBackend: Send + Sync {
     /// Check if a bucket exists
     fn head_bucket(&self, bucket: &str) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
+    /// Prove, with no cache, that a miss this backend reports for `bucket`
+    /// is a real miss: `Unavailable` when the backend is down. A remote
+    /// backend answers every request live, so its misses are already proof;
+    /// a local one must check its root. No default: each backend decides.
+    fn confirm_reachable(
+        &self,
+        bucket: &str,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
     // === Object reads ===
 
     /// The bytes of one stored object, whole in memory. A missing object

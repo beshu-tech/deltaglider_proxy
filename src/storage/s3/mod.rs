@@ -683,6 +683,11 @@ impl StorageBackend for S3Backend {
     }
 
     #[instrument(skip(self))]
+    /// Every S3 answer is live: a miss is the backend's own answer.
+    async fn confirm_reachable(&self, _bucket: &str) -> Result<(), StorageError> {
+        Ok(())
+    }
+
     async fn head_bucket(&self, bucket: &str) -> Result<bool, StorageError> {
         match self.client.head_bucket().bucket(bucket).send().await {
             Ok(_) => Ok(true),

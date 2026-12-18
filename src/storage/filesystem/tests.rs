@@ -1463,6 +1463,7 @@ async fn a_missing_data_directory_is_unavailable_not_a_missing_bucket() {
     fs.create_bucket("b").await.unwrap();
     assert!(fs.head_bucket("b").await.unwrap());
     assert!(!fs.head_bucket("nope").await.unwrap());
+    fs.confirm_reachable("b").await.unwrap();
     std::fs::remove_dir_all(&root).unwrap();
     for bucket in ["b", "nope"] {
         assert!(
@@ -1472,7 +1473,42 @@ async fn a_missing_data_directory_is_unavailable_not_a_missing_bucket() {
             ),
             "{bucket}"
         );
+        let down = fs.confirm_reachable(bucket).await;
+        assert!(
+            matches!(down, Err(StorageError::Unavailable(_))),
+            "{down:?}"
+        );
+        let listed = fs
+            .list_objects_delegated(bucket, "", Some("/"), 100, None)
+            .await;
+        let listed = listed.map(|_| "a listing");
+        assert!(
+            matches!(listed, Err(StorageError::Unavailable(_))),
+            "{listed:?}"
+        );
+        let deleted = fs.delete_bucket(bucket).await;
+        assert!(
+            matches!(deleted, Err(StorageError::Unavailable(_))),
+            "{deleted:?}"
+        );
+        let put = fs.put_directory_marker(bucket, "d/").await;
+        assert!(matches!(put, Err(StorageError::Unavailable(_))), "{put:?}");
+        let spaces = fs.list_deltaspaces(bucket).await;
+        assert!(
+            matches!(spaces, Err(StorageError::Unavailable(_))),
+            "{spaces:?}"
+        );
+        let refs = fs.list_reference_prefixes(bucket, "").await;
+        assert!(
+            matches!(refs, Err(StorageError::Unavailable(_))),
+            "{refs:?}"
+        );
     }
+    let buckets = fs.list_buckets().await;
+    assert!(
+        matches!(buckets, Err(StorageError::Unavailable(_))),
+        "{buckets:?}"
+    );
 }
 
 /// Review B11: a stat error on a bucket or listing directory is an error,

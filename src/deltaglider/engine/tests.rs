@@ -106,6 +106,9 @@ impl crate::storage::StorageBackend for NullInner {
     async fn head_bucket(&self, _: &str) -> Result<bool, crate::storage::StorageError> {
         Ok(true)
     }
+    async fn confirm_reachable(&self, _: &str) -> Result<(), crate::storage::StorageError> {
+        Ok(())
+    }
     async fn get_object(
         &self,
         _: &str,

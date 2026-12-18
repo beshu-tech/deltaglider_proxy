@@ -1169,6 +1169,10 @@ impl StorageBackend for RoutingBackend {
         }
     }
 
+    async fn confirm_reachable(&self, bucket: &str) -> Result<(), StorageError> {
+        route_existing!(self, bucket, confirm_reachable)
+    }
+
     // === Reference file operations ===
 
     async fn get_object(
@@ -2000,6 +2004,10 @@ mod tests {
                 gate.notified().await;
             }
             Ok(snapshot)
+        }
+
+        async fn confirm_reachable(&self, _: &str) -> Result<(), StorageError> {
+            Ok(())
         }
 
         async fn head_bucket(&self, bucket: &str) -> Result<bool, StorageError> {

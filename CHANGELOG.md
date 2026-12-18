@@ -319,6 +319,7 @@ Each item names the replacement. The sections below have the details.
 
 ### Fixed
 
+- **A filesystem backend whose data directory is gone answers `503` at once, never "no such key", "no such bucket" or an empty list.** Before, a GET of an existing object answered `404 NoSuchKey` and a LIST answered `200` with no objects for up to 5 seconds, because a cached bucket check answered for the backend. A sync tool can read such an answer as a delete. The bucket check now asks the backend whether it can answer on every request, and requests work again as soon as the directory returns.
 - **Both interfaces say that a backend does not answer, and never call its bucket missing.** A bucket that the bucket list does not show is now asked for by name. A `404` or `403` still reads "No bucket named …", but a `503` or no answer reads "Backend does not answer" with **Try Again**.
 - **One rule decides when a dialog, a form or the setup wizard asks "Discard your input?", in both interfaces.** A changed radio button, checkbox, switch or select now counts like a text field, and a dialog that you only opened, or only moved the focus in, never asks. Cancel asks too, not only Esc. The classic **New backend** form, the **Change admin password** card and the setup wizard keep their input when you use the sidebar or reload the page.
 - **A session that ends while a form is open asks before it drops the form.** The question comes before the sign-in screen, and **Keep Editing** keeps the form, also when the form's own request waits for a new sign-in.

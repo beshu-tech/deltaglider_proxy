@@ -896,8 +896,9 @@ impl FilesystemBackend {
     /// catches the common case with a clean HTTP error; this guard is belt-
     /// and-braces for any future internal caller that forgets the precheck.
     async fn require_bucket_exists(&self, bucket: &str) -> Result<(), StorageError> {
-        if !fsio::dir_exists(&self.bucket_dir(bucket)).await? {
-            return Err(StorageError::BucketNotFound(bucket.to_string()));
+        let dir = self.bucket_dir(bucket);
+        if !fsio::dir_exists(&dir).await? {
+            return Err(fsio::missing_bucket(&dir, bucket).await);
         }
         Ok(())
     }
@@ -1517,7 +1518,7 @@ impl FilesystemBackend {
         use crate::storage::{ClaimOutcome, MarkerWrite};
         let dir = self.bucket_dir(bucket);
         if !fsio::exists(&dir).await? {
-            return Err(StorageError::BucketNotFound(bucket.to_string()));
+            return Err(fsio::missing_bucket(&dir, bucket).await);
         }
         let path = dir.join(name);
         // A Replace or Remove compares the version and then writes: one at
@@ -1634,7 +1635,7 @@ impl StorageBackend for FilesystemBackend {
     async fn delete_bucket(&self, bucket: &str) -> Result<(), StorageError> {
         let bucket_dir = self.bucket_dir(bucket);
         if !fsio::exists(&bucket_dir).await? {
-            return Err(StorageError::BucketNotFound(bucket.to_string()));
+            return Err(fsio::missing_bucket(&bucket_dir, bucket).await);
         }
         // Check if bucket has any user-visible object content.
         let deltaspaces_dir = bucket_dir.join("deltaspaces");
@@ -1661,7 +1662,7 @@ impl StorageBackend for FilesystemBackend {
         match fs::remove_dir(&bucket_dir).await {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(StorageError::BucketNotFound(bucket.to_string()));
+                return Err(fsio::missing_bucket(&bucket_dir, bucket).await);
             }
             Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
                 return Err(StorageError::BucketNotEmpty(bucket.to_string()));
@@ -1683,9 +1684,8 @@ impl StorageBackend for FilesystemBackend {
         &self,
     ) -> Result<Vec<(String, chrono::DateTime<chrono::Utc>)>, StorageError> {
         let mut buckets = Vec::new();
-        if !fsio::exists(&self.root).await? {
-            return Ok(buckets);
-        }
+        // No root: the backend is down, not empty (R3-09).
+        fsio::root_present(&self.root).await?;
         let mut entries = fs::read_dir(&self.root).await?;
         while let Some(entry) = entries.next_entry().await? {
             let ft = entry.file_type().await?;
@@ -1710,17 +1710,19 @@ impl StorageBackend for FilesystemBackend {
 
     #[instrument(skip(self))]
     async fn head_bucket(&self, bucket: &str) -> Result<bool, StorageError> {
-        if fsio::dir_exists(&self.bucket_dir(bucket)).await? {
+        let dir = self.bucket_dir(bucket);
+        if fsio::dir_exists(&dir).await? {
             return Ok(true);
         }
-        // A bucket is a directory of the root: with no root the backend is gone, not the bucket.
-        if fsio::dir_exists(&self.root).await? {
-            return Ok(false);
+        match fsio::missing_bucket(&dir, bucket).await {
+            StorageError::BucketNotFound(_) => Ok(false),
+            down => Err(down),
         }
-        Err(StorageError::Unavailable(format!(
-            "the data directory '{}' of the backend is missing",
-            self.root.display()
-        )))
+    }
+
+    /// A miss here is a local ENOENT, which a vanished root also gives.
+    async fn confirm_reachable(&self, _bucket: &str) -> Result<(), StorageError> {
+        fsio::root_present(&self.root).await
     }
 
     // === Reference operations ===
@@ -2256,6 +2258,7 @@ impl StorageBackend for FilesystemBackend {
     async fn list_deltaspaces(&self, bucket: &str) -> Result<Vec<String>, StorageError> {
         let deltaspaces_dir = self.bucket_dir(bucket).join("deltaspaces");
         if !fsio::exists(&deltaspaces_dir).await? {
+            fsio::root_present(&self.root).await?;
             return Ok(Vec::new());
         }
 
@@ -2286,6 +2289,7 @@ impl StorageBackend for FilesystemBackend {
         let scope_dir = self.deltaspace_dir(bucket, scope)?;
         // A stat error is an error (B11), never "no references".
         if !fsio::dir_exists(&scope_dir).await? {
+            fsio::root_present(&self.root).await?;
             return Ok(Vec::new());
         }
         let mut prefixes = Vec::new();
@@ -2488,6 +2492,31 @@ impl StorageBackend for FilesystemBackend {
     /// common-prefixes.
     #[instrument(skip(self))]
     async fn list_objects_delegated(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        delimiter: Option<&str>,
+        max_keys: u32,
+        continuation_token: Option<&str>,
+    ) -> Result<Option<DelegatedListResult>, StorageError> {
+        let page = self
+            .list_page(bucket, prefix, delimiter, max_keys, continuation_token)
+            .await?;
+        // An empty page is "no objects" only while the root exists (R3-09).
+        let empty = page
+            .as_ref()
+            .is_none_or(|p| p.objects.is_empty() && p.common_prefixes.is_empty());
+        if empty {
+            fsio::root_present(&self.root).await?;
+        }
+        Ok(page)
+    }
+}
+
+impl FilesystemBackend {
+    /// The page of [`StorageBackend::list_objects_delegated`], before its root check.
+    #[instrument(skip(self))]
+    async fn list_page(
         &self,
         bucket: &str,
         prefix: &str,

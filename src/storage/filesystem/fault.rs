@@ -426,6 +426,10 @@ impl StorageBackend for FaultyFs {
         self.inner.head_bucket(bucket).await
     }
 
+    async fn confirm_reachable(&self, bucket: &str) -> Result<(), StorageError> {
+        self.inner.confirm_reachable(bucket).await
+    }
+
     async fn get_reference_to_file(
         &self,
         bucket: &str,

@@ -48,7 +48,7 @@ pub(super) fn mkdir_within(
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     if !super::fsio::dir_exists_blocking(bucket_dir)? {
-                        return Err(StorageError::BucketNotFound(bucket.to_string()));
+                        return Err(super::fsio::missing_bucket_blocking(bucket_dir, bucket));
                     }
                     continue 'walk;
                 }
