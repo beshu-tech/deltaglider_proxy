@@ -5,6 +5,7 @@
 ### Changed
 
 - A browser that opens the bare address of the proxy (`https://<proxy>/`) now gets a `302` redirect to the admin UI at `/_/`. Before, the request reached the S3 API as an unsigned ListBuckets request, which answered `403` and wrote a `login_failed` (`missing_header`) entry to the audit log. The proxy redirects only a `GET /` request with no query string, no `Authorization` header and no `x-amz-*` header that a browser sends to open a page (`Sec-Fetch-Mode: navigate`, or an `Accept` header that lists `text/html`). Every other request to `/` is an S3 request as before: an unsigned `GET /` from an S3 client still answers `403` and is still in the audit log. The request trace (**Diagnostics → Trace**) shows the redirect.
+- A row with a title and a body in the new interface (switches, selects, links, properties, the System page) now reads as two levels. The title is semibold, there are 4 px between the title and the body, and the pair has 8 px above and below it in the row.
 
 ### Fixed
 

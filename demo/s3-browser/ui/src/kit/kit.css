@@ -982,12 +982,20 @@
 .kit-row__text {
   display: flex;
   flex-direction: column;
+  gap: 4px;
   flex: 1;
   min-width: 96px;
 }
 .kit-row__label {
   color: var(--kit-text);
   overflow-wrap: anywhere;
+}
+/* A title over a body: the title is semibold and the row has room above and below the pair. */
+.kit-row__text:has(> .kit-row__sub, > .kit-row__below) > .kit-row__label {
+  font-weight: 600;
+}
+.kit-row:has(> .kit-row__text > .kit-row__sub, > .kit-row__text > .kit-row__below) {
+  padding-block: 8px;
 }
 .kit-row__below {
   color: var(--kit-text-muted);
