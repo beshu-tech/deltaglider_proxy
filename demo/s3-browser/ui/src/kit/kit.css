@@ -186,6 +186,7 @@
   gap: 4px;
 }
 .kit-switcher__link {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -201,8 +202,18 @@
   background: var(--kit-hover);
 }
 .kit-switcher__link[aria-current='page'] {
-  background: var(--kit-active);
-  color: var(--kit-text);
+  background: var(--kit-accent-soft);
+  color: var(--kit-accent);
+}
+/* A 2px accent bar under the active tab: the state is not colour alone. */
+.kit-switcher__link[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--kit-radius-pill);
+  background: var(--kit-accent);
 }
 .kit-switcher--bottom {
   justify-content: space-around;

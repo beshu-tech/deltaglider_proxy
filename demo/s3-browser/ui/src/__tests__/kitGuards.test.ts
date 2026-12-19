@@ -93,6 +93,7 @@ const SMALL_HEIGHT_EXEMPT: Record<string, string> = {
   '.kit-menu__sep': 'a rule line, not a control',
   '.kit-palette__input': 'fills .kit-palette__field, which is the 44 px target on touch',
   '.kit-spinner__ring': 'an animation, not a control',
+  ".kit-switcher__link[aria-current='page']::after": 'the indicator bar inside the link, which is the 44 px target on touch',
   '.kit-switch': 'the track inside a .kit-row, which is 44 px',
   '.kit-switch__knob': 'the knob inside the track',
   '.kit-radio__dot': 'the dot inside its row',

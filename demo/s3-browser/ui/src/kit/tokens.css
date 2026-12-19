@@ -62,6 +62,8 @@
   --kit-hover-strong: color-mix(in srgb, var(--kit-text) 16%, transparent);
   --kit-track: color-mix(in srgb, var(--kit-text) 24%, transparent);
   --kit-selected: color-mix(in srgb, var(--kit-accent) 16%, transparent);
+  /* The tint behind accent ink (the active tab): weaker than --kit-selected so the accent stays 4.5:1 on it (kitSwitcherAccent.test.ts). */
+  --kit-accent-soft: color-mix(in srgb, var(--kit-accent) 10%, transparent);
   --kit-focus-ring: var(--kit-accent);
   /* A hint, not a value: weaker than text, 4.5:1 on a field in every theme (kitPlaceholder.test.ts). */
   --kit-placeholder: color-mix(in srgb, var(--kit-text) 63%, var(--kit-surface));
