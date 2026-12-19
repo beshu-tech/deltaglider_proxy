@@ -27,6 +27,7 @@ pub(crate) const EXTERNAL: &[&str] = &[
     "copy_source_if_match",    // aws-sdk-s3 fluent builder
     "as_etag",                 // s3s ETagCondition
     "into_etag",               // s3s ETagCondition
+    "set_host",                // s3s::service::S3ServiceBuilder::set_host
 ];
 
 /// What `src/` defines: item names (functions, methods, types, traits,

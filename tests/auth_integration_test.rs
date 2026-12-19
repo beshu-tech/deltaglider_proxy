@@ -4754,3 +4754,64 @@ async fn a_full_address_still_serves_a_right_secret_and_answers_a_wrong_one_at_o
     assert!(slept <= 32, "{slept} failures slept; the cap is 32");
     assert!(at_once >= 20, "60 failures, 32 places: {at_once} at once");
 }
+
+/// A browser that opens the bare host gets 302 to the admin UI and leaves no
+/// `login_failed` audit row; an unsigned `GET /` from an S3 client (`Accept: */*`)
+/// is still ListBuckets: 403 and one `missing_header` row.
+#[tokio::test]
+async fn a_browser_opening_the_root_is_redirected_to_the_ui_without_an_audit_failure() {
+    let server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let missing_header_rows = || async {
+        let body: serde_json::Value = admin
+            .get(format!("{endpoint}/_/api/admin/audit?limit=500"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        body["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .filter(|e| e["action"] == "login_failed" && e["target"] == "missing_header")
+            .count()
+    };
+    let before = missing_header_rows().await;
+
+    let nav = http
+        .get(format!("{endpoint}/"))
+        .header(
+            "accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        .header("sec-fetch-mode", "navigate")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nav.status(), StatusCode::FOUND);
+    assert_eq!(nav.headers()["location"], "/_/");
+    assert_eq!(
+        missing_header_rows().await,
+        before,
+        "a redirect is no login failure"
+    );
+
+    let s3 = http
+        .get(format!("{endpoint}/"))
+        .header("accept", "*/*")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(s3.status(), StatusCode::FORBIDDEN);
+    assert_eq!(missing_header_rows().await, before + 1);
+}

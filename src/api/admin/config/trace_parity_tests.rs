@@ -160,6 +160,7 @@ async fn both(
     path_and_query: &str,
     signed: Signed,
     from: From,
+    extra: &[(&str, &str)],
 ) -> Option<(TraceOutcome, Live)> {
     let iam_state = IamState::Iam(IamIndex::from_users_and_groups(users, groups));
     let iam: crate::iam::SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(iam_state));
@@ -179,10 +180,11 @@ async fn both(
         Signed::Presigned => Auth::V4Presigned(SIGNER),
         Signed::Unsigned => Auth::None,
     };
-    let headers = from
+    let mut headers: Vec<(String, String)> = from
         .forwarded_for()
         .map(|ip| vec![("x-forwarded-for".to_string(), ip.to_string())])
         .unwrap_or_default();
+    headers.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     let mut request = contract::build(&RawRequest {
         method: method.clone(),
         path_and_query: path_and_query.to_string(),
@@ -247,7 +249,15 @@ fn run_both(
         .enable_all()
         .build()
         .unwrap();
-    rt.block_on(both(users, groups, method, path_and_query, signed, from))
+    rt.block_on(both(
+        users,
+        groups,
+        method,
+        path_and_query,
+        signed,
+        from,
+        &[],
+    ))
 }
 
 /// A named case: user, method, path and query, signature, client, live status
@@ -449,6 +459,31 @@ fn trace_matches_live_on_the_named_cases() {
             None => assert!(live.reached_operation, "{name}: {live:?}"),
         }
     }
+}
+
+/// A browser opening the bare host: the trace and the live router both
+/// answer the 302 to the UI before the signature check.
+#[tokio::test]
+async fn a_browser_navigation_to_the_root_is_traced_as_the_redirect() {
+    let browser = [
+        ("accept", "text/html,*/*;q=0.8"),
+        ("sec-fetch-mode", "navigate"),
+    ];
+    let (trace, live) = both(
+        vec![user(true, vec![], vec![])],
+        vec![],
+        Method::GET,
+        "/",
+        Signed::Unsigned,
+        From::Direct(OFFICE),
+        &browser,
+    )
+    .await
+    .unwrap();
+    assert_eq!(live.status, 302, "{live:?}");
+    assert_eq!(trace.stage, TraceStage::Router, "{trace:?}");
+    assert_eq!(trace.reason, "browser-root", "{trace:?}");
+    assert!(agrees(&trace, &live), "trace {trace:?}, live {live:?}");
 }
 
 /// A rule from a group decides, and the trace names the group.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- A browser that opens the bare address of the proxy (`https://<proxy>/`) now gets a `302` redirect to the admin UI at `/_/`. Before, the request reached the S3 API as an unsigned ListBuckets request, which answered `403` and wrote a `login_failed` (`missing_header`) entry to the audit log. The proxy redirects only a `GET /` request with no query string, no `Authorization` header and no `x-amz-*` header that a browser sends to open a page (`Sec-Fetch-Mode: navigate`, or an `Accept` header that lists `text/html`). Every other request to `/` is an S3 request as before: an unsigned `GET /` from an S3 client still answers `403` and is still in the audit log. The request trace (**Diagnostics → Trace**) shows the redirect.
+
 ### Fixed
 
 - The Audit Log no longer shows a lone dash in the User column of a refused request. An entry with no user reads "Not signed in". The reason of a refused request (`missing_header`, `invalid_presigned`, `invalid_access_key`, `user_disabled`, `signature_rejected`, `replay`) shows in plain words, and the raw reason stays in the cell title and in the filter.

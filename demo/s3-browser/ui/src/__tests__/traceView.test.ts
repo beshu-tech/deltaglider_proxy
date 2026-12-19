@@ -67,6 +67,7 @@ describe('outcomeLine: the verdict is the server’s outcome', () => {
     ['a rule that denies: the block name', outcome({ stage: 'admission', status: 403, reason: 'block-lan' }), 'Answers 403', 'bad', ['the request rules', 'block-lan']],
     ['a preflight: 200', outcome({ stage: 'cors', status: 200, reason: 'preflight' }), 'Answers 200', 'ok', ['preflight (CORS)', 'answers every OPTIONS']],
     ['the probe: 200', outcome({ stage: 'head_probe', status: 200, reason: 'probe' }), 'Answers 200', 'ok', ['connection probe']],
+    ['a browser at the root: 302', outcome({ stage: 'router', status: 302, reason: 'browser-root' }), 'Answers 302', 'ok', ['the request router', 'goes to the admin UI']],
     ['a user’s rules refuse', outcome({ stage: 'policy', status: 403, reason: 'AccessDenied' }), 'Answers 403', 'bad', ['the user rules']],
   ] as const)('%s', (_n, o, title, tone, has) => {
     const l = outcomeLine(o);

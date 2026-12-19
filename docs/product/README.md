@@ -82,7 +82,7 @@ From source: the UI is embedded in the binary, so build the UI first (this needs
 **Shape**
 
 - Single-process Rust binary, single port.
-- S3 API on `/`; admin UI, admin APIs, and these docs embedded on `/_/`.
+- S3 API on `/`; admin UI, admin APIs, and these docs embedded on `/_/`. A browser that opens the bare address (`/`) is redirected to `/_/`.
 - Backend can be filesystem, AWS S3, or any S3-compatible provider: Hetzner, Backblaze, Wasabi, R2, MinIO.
 
 **Storage path**

@@ -253,6 +253,11 @@ fn live_answer(
     if crate::cors::cors_answers(method) {
         return TraceOutcome::answer(S::Cors, 200, "preflight");
     }
+    if crate::api::s3_router::interception(method, uri, headers)
+        == Some(crate::api::s3_router::Interception::BrowserRoot)
+    {
+        return TraceOutcome::answer(S::Router, 302, "browser-root");
+    }
     if let Err(e) = crate::api::input_limits::check_request(headers, uri) {
         return TraceOutcome::refused(S::InputLimits, &e);
     }
@@ -354,7 +359,8 @@ fn live_answer(
         Some(crate::api::s3_router::Interception::HeadProbe) => {
             return TraceOutcome::answer(S::HeadProbe, 200, "probe");
         }
-        None => {}
+        // Answered before admission, above.
+        Some(crate::api::s3_router::Interception::BrowserRoot) | None => {}
     }
     let Ok(target) = target else {
         return TraceOutcome::answer(S::Router, 400, "InvalidURI");

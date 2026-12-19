@@ -168,6 +168,7 @@ const STAGE_TEXT: Record<TraceStage, string> = {
 const REASON_TEXT: Record<string, string> = {
   preflight: 'the proxy answers every OPTIONS request itself',
   probe: 'HEAD / is a connection probe',
+  'browser-root': 'a browser that opens the bare host goes to the admin UI (/_/)',
 };
 
 /** What an allow-without-authentication rule grants this request (grant.rs anonymous_grant). */

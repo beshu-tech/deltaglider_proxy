@@ -154,6 +154,26 @@ fn s3s_is_built_without_its_minio_feature() {
     );
 }
 
+/// The proxy has no virtual-hosted-style addressing: s3s gets no `S3Host`,
+/// so `GET /` is ListBuckets whatever the Host. The browser redirect of `/`
+/// (`api::s3_router::is_browser_root_navigation`) relies on it; a host parser
+/// would make `bucket.domain/` a ListObjects that the redirect hijacks.
+#[test]
+fn s3s_has_no_virtual_host_parser() {
+    let mut offenders = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        for c in src.prod.calls_named("set_host") {
+            offenders.push(format!("{}:{}", src.rel, c.line));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "an S3Host parser makes `bucket.domain/` a bucket request; exclude it \
+         in is_browser_root_navigation first:\n{}",
+        offenders.join("\n")
+    );
+}
+
 /// The refusal texts that name a path and free-space figures
 /// (`spool_refusal_message`, `backend_refusal_message`) are log lines.
 /// A client text is the fixed `UPLOADS_PAUSED_MESSAGE`; only

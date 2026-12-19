@@ -408,6 +408,65 @@ pub(crate) enum Interception {
     MultipartRefused,
     /// `HEAD /`: the connection probe, 200.
     HeadProbe,
+    /// A browser opening the bare host: 302 to the admin UI.
+    BrowserRoot,
+}
+
+/// Where a browser that opens the bare host goes: the embedded UI (a fixed path).
+pub(crate) const BROWSER_ROOT_LOCATION: &str = "/_/";
+
+/// `302 Found` to [`BROWSER_ROOT_LOCATION`], with no body.
+pub(crate) fn browser_root_redirect() -> axum::response::Response {
+    axum::http::Response::builder()
+        .status(axum::http::StatusCode::FOUND)
+        .header(axum::http::header::LOCATION, BROWSER_ROOT_LOCATION)
+        .body(axum::body::Body::empty())
+        .expect("static response")
+}
+
+/// Pure: a browser opening the bare host, not an S3 request. All must hold:
+/// `GET`, path exactly `/` with no query string at all, no `Authorization`
+/// and no `x-amz-*` header, and a navigation (`Sec-Fetch-Mode: navigate` or
+/// an `Accept` that lists `text/html`). The proxy has no virtual-hosted-style
+/// addressing (no `S3Host` in s3s), so `GET /` is always ListBuckets; guard
+/// `s3s_has_no_virtual_host_parser` keeps it so.
+pub(crate) fn is_browser_root_navigation(
+    method: &axum::http::Method,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+) -> bool {
+    use axum::http::header::{ACCEPT, AUTHORIZATION};
+    let navigation = headers
+        .get_all("sec-fetch-mode")
+        .iter()
+        .any(|v| v.as_bytes().eq_ignore_ascii_case(b"navigate"))
+        || headers.get_all(ACCEPT).iter().any(accepts_html);
+    method == axum::http::Method::GET
+        && uri.path() == "/"
+        && uri.query().is_none()
+        && !headers.contains_key(AUTHORIZATION)
+        && !headers.keys().any(|k| k.as_str().starts_with("x-amz-"))
+        && navigation
+}
+
+/// Pure: an `Accept` value lists `text/html` with a non-zero quality.
+fn accepts_html(value: &axum::http::HeaderValue) -> bool {
+    let Ok(text) = value.to_str() else {
+        return false;
+    };
+    text.split(',').any(|range| {
+        let mut parts = range.split(';').map(str::trim);
+        let html = parts
+            .next()
+            .is_some_and(|t| t.eq_ignore_ascii_case("text/html"));
+        let refused = parts.any(|p| {
+            p.split_once('=').is_some_and(|(k, v)| {
+                k.trim().eq_ignore_ascii_case("q")
+                    && v.trim().parse::<f32>().is_ok_and(|q| q <= 0.0)
+            })
+        });
+        html && !refused
+    })
 }
 
 /// Pure: the interception of a request, in the router's layer order.
@@ -422,6 +481,9 @@ pub(crate) fn interception(
     }
     if is_multipart_post(method, headers) {
         return Some(Interception::MultipartRefused);
+    }
+    if is_browser_root_navigation(method, uri, headers) {
+        return Some(Interception::BrowserRoot);
     }
     // Wider than the SigV4 probe pass (`is_head_probe`): an empty path is the root too.
     let root = uri.path() == "/" || uri.path().is_empty();
@@ -585,7 +647,9 @@ where
             // Any other multipart/form-data POST would reach s3s, which
             // buffers its file in memory before it refuses it.
             Some(Interception::MultipartRefused) => return multipart_refusal().into_response(),
-            Some(Interception::HeadProbe) | None => return next.run(request).await,
+            Some(Interception::HeadProbe | Interception::BrowserRoot) | None => {
+                return next.run(request).await
+            }
         };
 
         // Pull iam_state from extensions (inserted as a layer below).
@@ -708,6 +772,19 @@ where
         next.run(request).await
     }
 
+    // Outside admission and SigV4: a browser navigation is no S3 request, so it leaves no audit row.
+    async fn redirect_browser_root(
+        request: axum::http::Request<axum::body::Body>,
+        next: axum::middleware::Next,
+    ) -> axum::response::Response {
+        if interception(request.method(), request.uri(), request.headers())
+            == Some(Interception::BrowserRoot)
+        {
+            return browser_root_redirect();
+        }
+        next.run(request).await
+    }
+
     let mut router = Router::new()
         .fallback_service(s3_service)
         .layer(middleware::from_fn(intercept_head_root))
@@ -744,6 +821,7 @@ where
         ))
         // Outside admission and SigV4: reads the body of a refused signed request.
         .layer(middleware::from_fn(crate::api::drain::drain_after_refusal))
+        .layer(middleware::from_fn(redirect_browser_root))
         .layer(axum::Extension(iam_state.clone()))
         .layer(axum::Extension(public_prefix_snapshot.clone()))
         .layer(axum::Extension(admission_chain.clone()))
@@ -905,6 +983,23 @@ mod backend_share_tests {
         drop(tx);
         let _ = put.await.unwrap();
         crate::test_wait::until("the count ended", || gate.inflight_writes("downloads") == 0).await;
+    }
+
+    /// The browser redirect sits in the production stack: a navigation to `/`
+    /// gets 302 to the UI, the same `GET /` from an S3 client stays ListBuckets.
+    #[tokio::test]
+    async fn a_browser_navigation_to_the_root_is_redirected_through_the_router() {
+        let app = router(&Config::default()).await;
+        let mut nav = request("GET", "/");
+        nav.headers_mut().insert(
+            "accept",
+            "text/html,application/xhtml+xml,*/*;q=0.8".parse().unwrap(),
+        );
+        let resp = app.clone().oneshot(nav).await.unwrap();
+        assert_eq!(resp.status(), 302);
+        assert_eq!(resp.headers()["location"], "/_/");
+        let list = app.oneshot(request("GET", "/")).await.unwrap();
+        assert_eq!(list.status(), 200, "an S3 ListBuckets is untouched");
     }
 
     fn request(method: &str, path: &str) -> axum::http::Request<axum::body::Body> {
@@ -1325,6 +1420,183 @@ mod tests {
         assert!(acl("versionId=v&acl"));
         assert!(!acl("aclx"));
         assert!(!acl("x=acl"));
+    }
+}
+
+#[cfg(test)]
+mod browser_root_tests {
+    use super::{interception, is_browser_root_navigation, Interception};
+    use axum::http::{HeaderMap, Method, Uri};
+
+    const BROWSER_ACCEPT: &str =
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,*/*;q=0.8";
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.append(
+                axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                v.parse().unwrap(),
+            );
+        }
+        h
+    }
+
+    fn redirects(method: Method, uri: &str, pairs: &[(&str, &str)]) -> bool {
+        is_browser_root_navigation(&method, &uri.parse::<Uri>().unwrap(), &headers(pairs))
+    }
+
+    #[test]
+    fn a_browser_navigation_to_the_bare_root_redirects() {
+        assert!(redirects(Method::GET, "/", &[("accept", BROWSER_ACCEPT)]));
+        assert!(redirects(
+            Method::GET,
+            "/",
+            &[("sec-fetch-mode", "navigate")]
+        ));
+        assert!(redirects(Method::GET, "/", &[("accept", "TEXT/HTML")]));
+        assert!(redirects(
+            Method::GET,
+            "/",
+            &[
+                ("accept", "application/json"),
+                ("accept", "text/html; charset=utf-8")
+            ]
+        ));
+        assert!(redirects(
+            Method::GET,
+            "http://dgp.example/",
+            &[("accept", BROWSER_ACCEPT)]
+        ));
+        assert_eq!(
+            interception(
+                &Method::GET,
+                &"/".parse().unwrap(),
+                &headers(&[("accept", BROWSER_ACCEPT)])
+            ),
+            Some(Interception::BrowserRoot)
+        );
+    }
+
+    #[test]
+    fn s3_clients_and_other_shapes_never_redirect() {
+        type Case<'a> = (&'a str, Method, &'a str, &'a [(&'a str, &'a str)]);
+        let cases: &[Case] = &[
+            ("curl default", Method::GET, "/", &[("accept", "*/*")]),
+            ("no accept (aws-cli/boto unsigned)", Method::GET, "/", &[]),
+            (
+                "xml client",
+                Method::GET,
+                "/",
+                &[("accept", "application/xml")],
+            ),
+            (
+                "html refused by q=0",
+                Method::GET,
+                "/",
+                &[("accept", "text/html;q=0, */*")],
+            ),
+            (
+                "html-ish type",
+                Method::GET,
+                "/",
+                &[("accept", "text/htmlx")],
+            ),
+            (
+                "signed",
+                Method::GET,
+                "/",
+                &[
+                    ("accept", BROWSER_ACCEPT),
+                    ("authorization", "AWS4-HMAC-SHA256 Credential=AK/x"),
+                ],
+            ),
+            (
+                "sdk header",
+                Method::GET,
+                "/",
+                &[
+                    ("accept", BROWSER_ACCEPT),
+                    ("x-amz-date", "20261219T000000Z"),
+                ],
+            ),
+            (
+                "presigned",
+                Method::GET,
+                "/?X-Amz-Signature=ab&X-Amz-Credential=AK",
+                &[("accept", BROWSER_ACCEPT)],
+            ),
+            (
+                "sigv2 presigned",
+                Method::GET,
+                "/?AWSAccessKeyId=AK&Signature=ab",
+                &[("sec-fetch-mode", "navigate")],
+            ),
+            (
+                "any query",
+                Method::GET,
+                "/?x-id=ListBuckets",
+                &[("accept", BROWSER_ACCEPT)],
+            ),
+            (
+                "empty query",
+                Method::GET,
+                "/?",
+                &[("accept", BROWSER_ACCEPT)],
+            ),
+            (
+                "HEAD probe",
+                Method::HEAD,
+                "/",
+                &[("accept", BROWSER_ACCEPT)],
+            ),
+            ("POST", Method::POST, "/", &[("sec-fetch-mode", "navigate")]),
+            (
+                "bucket",
+                Method::GET,
+                "/releases",
+                &[("accept", BROWSER_ACCEPT)],
+            ),
+            (
+                "bucket slash",
+                Method::GET,
+                "/releases/",
+                &[("accept", BROWSER_ACCEPT)],
+            ),
+            (
+                "double slash",
+                Method::GET,
+                "//",
+                &[("accept", BROWSER_ACCEPT)],
+            ),
+            (
+                "fetch, not navigation",
+                Method::GET,
+                "/",
+                &[("sec-fetch-mode", "cors")],
+            ),
+            // No S3Host: the Host never names a bucket, so `bucket.domain` + `/` is ListBuckets.
+            (
+                "vhost-style signed",
+                Method::GET,
+                "/",
+                &[
+                    ("host", "releases.dgp.example"),
+                    ("authorization", "AWS4-HMAC-SHA256 Credential=AK/x"),
+                ],
+            ),
+        ];
+        for (name, method, uri, pairs) in cases {
+            assert!(!redirects(method.clone(), uri, pairs), "{name}");
+        }
+        assert_eq!(
+            interception(
+                &Method::HEAD,
+                &"/".parse().unwrap(),
+                &headers(&[("accept", BROWSER_ACCEPT)])
+            ),
+            Some(Interception::HeadProbe)
+        );
     }
 }
 
