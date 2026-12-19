@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v2.4.0 — 2026-12-19
+
 ### Upgrade notes
 
 Read these before you start the new binary. The details of each break are in the sections below.

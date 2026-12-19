@@ -1283,7 +1283,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "deltaglider_proxy"
-version = "2.3.3"
+version = "2.4.0"
 dependencies = [
  "aes",
  "aes-gcm",
