@@ -1,6 +1,7 @@
 // Pure logic of Settings › Audit Log on the new interface: no React, no I/O.
 import type { AuditEntry } from '../adminApi/audit';
 import type { TableSort } from '../kit/logic';
+import { auditTargetWords, auditUser } from '../auditWords';
 import { filterItems } from '../masterDetailFilter';
 import { listSort, listSortValue } from './listQuery';
 
@@ -33,7 +34,7 @@ export const auditExtra = (e: AuditEntry): string[] => Object.entries(e.extra ??
 
 /** The rows to show: filtered on every field an operator pastes (action, user, address, bucket, target, path, further fields), then sorted. */
 export function visibleAudit(entries: AuditEntry[], q: string, sort: TableSort<AuditColumn>, kind: AuditKind): AuditEntry[] {
-  const shown = filterItems(kind === 'all' ? entries : entries.filter((e) => e.class === kind), q.trim(), (e) => [e.action, e.user, e.ip, e.bucket, e.target, e.path, ...auditExtra(e)]);
+  const shown = filterItems(kind === 'all' ? entries : entries.filter((e) => e.class === kind), q.trim(), (e) => [e.action, auditUser(e), e.ip, e.bucket, e.target, auditTargetWords(e)?.text ?? '', e.path, ...auditExtra(e)]);
   const byTime = (a: AuditEntry, b: AuditEntry) => time(a) - time(b);
   const cmp =
     sort.column === 'action'
@@ -48,8 +49,12 @@ export function visibleAudit(entries: AuditEntry[], q: string, sort: TableSort<A
 /** A refused sign-in or request: the one kind of entry that stands out. */
 export const isRefusal = (action: string) => action.startsWith('login_fail') || action.endsWith('_denied');
 
-/** What the entry acted on: the path when there is one, else the target. */
-export const auditWhat = (e: AuditEntry) => e.path || e.target;
+/** What the entry acted on: the path when there is one, else the target (a refusal reason in words). */
+export const auditWhat = (e: AuditEntry) => e.path || auditTargetWords(e)?.text || e.target;
 
 /** The full text of the What cell, for its title: the target and path, then the further fields. */
-export const auditWhatTitle = (e: AuditEntry) => [e.path && e.target ? `${e.target} · ${e.path}` : e.path || e.target, ...auditExtra(e)].filter(Boolean).join(' · ');
+export const auditWhatTitle = (e: AuditEntry) => {
+  const words = auditTargetWords(e);
+  const head = words ? `${words.text} (${words.raw})` : e.path && e.target ? `${e.target} · ${e.path}` : e.path || e.target;
+  return [head, ...auditExtra(e)].filter(Boolean).join(' · ');
+};

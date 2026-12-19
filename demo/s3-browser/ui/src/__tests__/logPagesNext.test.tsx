@@ -128,6 +128,19 @@ describe('Audit log', () => {
     expect(auto).toBeChecked();
   });
 
+  test('a refused request with no user shows "Not signed in" over the address and the reason in words, with no lone dash', async () => {
+    const e = { ...entry('2026-12-14T11:00:00Z', 'login_failed', '', '', 'traffic'), target: 'missing_header', ip: '88.198.43.77' };
+    http.on('GET', '/_/api/admin/audit', json({ limit: 1000, entries: [e] }));
+    screenOf(page(''));
+    const table = await screen.findByRole('table', { name: 'Audit entries' });
+    const row = within(table).getAllByRole('row')[1];
+    expect(row).toHaveTextContent('Not signed in');
+    expect(row).toHaveTextContent('88.198.43.77');
+    expect(row).toHaveTextContent('No credentials sent');
+    expect(row).not.toHaveTextContent('missing_header');
+    expect(row).not.toHaveTextContent('—');
+  });
+
   test('the class filter shows records or traffic from the URL; the request asks for both rings', async () => {
     http.on('GET', '/_/api/admin/audit', json({ limit: 1000, entries: [entry('2026-12-14T10:00:00Z', 'delete_user', 'root'), entry('2026-12-14T11:00:00Z', 'login_failed', 'anonymous', '', 'traffic')] }));
     screenOf(page('?class=traffic'));

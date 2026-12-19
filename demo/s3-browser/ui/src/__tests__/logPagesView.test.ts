@@ -105,6 +105,16 @@ describe('Audit log', () => {
     expect(auditWhatTitle(entries[2])).toBe('releases · releases/a.zip');
   });
 
+  test('a refused request with no user: the User cell says so, the What cell gives the reason in words (the raw reason stays in the title and the filter)', () => {
+    const e = entry('2026-12-14T15:00:00Z', { class: 'traffic', action: 'login_failed', user: '', target: 'missing_header', ip: '88.198.43.77' });
+    expect(auditWhat(e)).toBe('No credentials sent');
+    expect(auditWhatTitle(e)).toBe('No credentials sent (missing_header)');
+    const sort = parseAuditQuery('').sort;
+    expect(visibleAudit([e], 'missing_header', sort, 'all')).toHaveLength(1);
+    expect(visibleAudit([e], 'No credentials', sort, 'all')).toHaveLength(1);
+    expect(visibleAudit([e], 'Not signed in', sort, 'all')).toHaveLength(1);
+  });
+
   test('further fields of an entry (extra) show in the title, are listed in name order and can be searched', () => {
     const e = entry('2026-12-14T13:00:00Z', { action: 'public_read', target: 'b', extra: { method: 'GET', matched_block: 'pub-rule' } });
     expect(auditExtra(e)).toEqual(['matched_block=pub-rule', 'method=GET']);

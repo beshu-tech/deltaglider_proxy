@@ -5,6 +5,7 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useAuditLog } from '../queries/audit';
 import { useIsNarrow } from '../useIsNarrow';
+import { auditUser } from '../auditWords';
 import { relativeTime } from '../utils';
 import { BoxedGroup, SelectRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
@@ -69,8 +70,8 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
           render: (e) => (
             <span className="next-lines">
               <span className="kit-truncate" data-truncate="" title={e.action}>{action(e)}</span>
-              <span className="next-quiet kit-truncate" data-truncate="" title={[e.user, auditWhatTitle(e)].filter(Boolean).join(' · ') || NO_VALUE}>
-                {[e.user, auditWhat(e)].filter(Boolean).join(' · ') || NO_VALUE}
+              <span className="next-quiet kit-truncate" data-truncate="" title={[auditUser(e), auditWhatTitle(e)].filter(Boolean).join(' · ')}>
+                {[auditUser(e), auditWhat(e)].filter(Boolean).join(' · ')}
               </span>
             </span>
           ),
@@ -86,7 +87,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
           sortable: true,
           render: (e) => (
             <span className="next-lines">
-              <span className="kit-truncate next-cell-text" data-truncate="" title={e.user || NO_VALUE}>{e.user || NO_VALUE}</span>
+              <span className={`kit-truncate next-cell-text${e.user ? '' : ' next-quiet'}`} data-truncate="" title={auditUser(e)}>{auditUser(e)}</span>
               <span className="next-quiet kit-mono kit-truncate next-cell-text" data-truncate="" title={e.ua ? `${e.ip} · ${e.ua}` : e.ip || NO_VALUE}>{e.ip || NO_VALUE}</span>
             </span>
           ),

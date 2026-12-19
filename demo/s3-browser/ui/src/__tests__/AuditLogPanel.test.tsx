@@ -82,3 +82,11 @@ test('auto-refresh polls every 3 s only while switched on', async () => {
   await act(() => vi.advanceTimersByTimeAsync(3100));
   await waitFor(() => expect(http.callsTo('GET', AUDIT)).toHaveLength(2));
 });
+
+test('an entry with no user reads "Not signed in" and its reason in words, not a bare dash', async () => {
+  http.on('GET', AUDIT, json({ entries: [{ ...entry('login_failed', ''), target: 'missing_header' }] }));
+  renderWithQuery(<AuditLogPanel />);
+  expect(await screen.findByText('Not signed in')).toBeInTheDocument();
+  expect(screen.getByText('No credentials sent')).toBeInTheDocument();
+  expect(screen.queryByText('missing_header')).toBeNull();
+});

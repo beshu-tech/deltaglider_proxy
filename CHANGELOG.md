@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- The Audit Log no longer shows a lone dash in the User column of a refused request. An entry with no user reads "Not signed in". The reason of a refused request (`missing_header`, `invalid_presigned`, `invalid_access_key`, `user_disabled`, `signature_rejected`, `replay`) shows in plain words, and the raw reason stays in the cell title and in the filter.
+
 ## v2.4.0 — 2026-12-19
 
 ### Upgrade notes

@@ -41,6 +41,7 @@ import { useIsNarrow } from '../useIsNarrow';
 import TruncatedName from './TruncatedName';
 import { formatDateTime } from '../dateTime';
 import { identifierWords } from '../words';
+import { auditTargetWords, auditUser } from '../auditWords';
 
 const { Text } = Typography;
 
@@ -125,7 +126,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
     if (!q) return entries;
     return entries.filter((e) => {
       const blob =
-        `${e.action} ${e.user} ${e.target} ${e.ip} ${e.bucket} ${e.path}`.toLowerCase();
+        `${e.action} ${auditUser(e)} ${e.target} ${auditTargetWords(e)?.text ?? ''} ${e.ip} ${e.bucket} ${e.path}`.toLowerCase();
       return blob.includes(q);
     });
   }, [entries, filter]);
@@ -170,7 +171,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
             {time(e)}
           </div>
           <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: colors.TEXT_SECONDARY, overflowWrap: 'anywhere' }}>
-            {[e.user, e.ip, e.bucket, e.path || e.target].filter(Boolean).join(' · ') || '—'}
+            {[auditUser(e), e.ip, e.bucket, e.path || auditTargetWords(e)?.text || e.target].filter(Boolean).join(' · ')}
           </div>
         </div>
       ))}
@@ -225,7 +226,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
             <div>{time(e)}</div>
             <div>{actionTag(e)}</div>
             <div style={{ minWidth: 0, color: e.user ? colors.TEXT_PRIMARY : colors.TEXT_MUTED }}>
-              <TruncatedName text={e.user || '—'} title={e.user || false} />
+              <TruncatedName text={auditUser(e)} title={e.user || false} />
             </div>
             <div style={{ ...CELL_TRUNCATE_STYLE, color: colors.TEXT_SECONDARY }} title={e.ua ? `${e.ip} · ${e.ua}` : e.ip}>
               {e.ip || '—'}
@@ -235,7 +236,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
             </div>
             <div style={{ minWidth: 0, color: colors.TEXT_SECONDARY }}>
               <TruncatedName
-                text={e.path || e.target || '—'}
+                text={e.path || auditTargetWords(e)?.text || e.target || '—'}
                 title={e.path ? `${e.target} · ${e.path}` : e.target || false}
               />
             </div>
