@@ -1175,13 +1175,15 @@
 }
 
 /* ── Switch ── */
+/* Border-box on the track itself, so the 16 px travel (48 - 2 x 8 - 16) holds in any page box model. */
 .kit-switch {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   flex: none;
-  width: 40px;
-  height: 24px;
-  padding: 4px;
+  width: 48px;
+  height: 32px;
+  padding: 8px;
   border-radius: var(--kit-radius-pill);
   background: var(--kit-track);
 }

@@ -5,6 +5,7 @@
 ### Fixed
 
 - The Audit Log no longer shows a lone dash in the User column of a refused request. An entry with no user reads "Not signed in". The reason of a refused request (`missing_header`, `invalid_presigned`, `invalid_access_key`, `user_disabled`, `signature_rejected`, `replay`) shows in plain words, and the raw reason stays in the cell title and in the filter.
+- The knob of a switch in the new interface now stops at the right edge of its track when the switch is on. It stopped 4 px short because the track did not count its padding in its size, so the knob moved less than the free space. The track keeps its size, and the knob now moves by the free space of the track.
 
 ## v2.4.0 — 2026-12-19
 
