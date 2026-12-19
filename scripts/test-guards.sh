@@ -5,8 +5,8 @@
 # known-good input must exit zero.
 #
 # Guards under test: require-green-ci.sh (stub curl), check-integration-tests-in-ci.sh, check-workflows.sh,
-# check-no-committed-secrets.sh, check-e2e-specs-run.sh; change-scope.sh (a table of
-# sample diffs).
+# check-no-committed-secrets.sh, check-e2e-specs-run.sh; check-bundle-fingerprints.sh;
+# change-scope.sh (a table of sample diffs).
 #
 # GUARD_SCRIPTS_DIR (default: scripts/ next to this file) names the directory
 # that holds the guards: point it at an older copy to see a fixture go red.
@@ -354,6 +354,32 @@ if [[ -x "$GUARDS/change-scope.sh" ]]; then
   scope_case all "a script with a UI file" "scripts/e2e-smoke.sh"$'\n'"demo/s3-browser/ui/e2e/x.spec.ts"
   scope_case all "the Dockerfile" "Dockerfile"
   scope_case all "no change" ""
+fi
+
+# ── check-bundle-fingerprints.sh ─────────────────────────────────────────
+# fp_case <name> <js>: a dist/ whose one chunk holds <js>; crate version 2.4.0.
+fp_case() {
+  local d="$T/fp-$1"
+  mkdir -p "$d/dist/assets"
+  printf 'version = "2.4.0"\n' > "$d/Cargo.toml"
+  printf '%s\n' "$2" > "$d/dist/assets/a.js"
+  echo "$d"
+}
+fp_run() { (cd "$1" && "$GUARDS/check-bundle-fingerprints.sh" dist Cargo.toml 2>&1); }
+fp_expect() {
+  local want="$1" name="$2" dir="$3" out rc=0
+  n=$((n + 1)); out="$(fp_run "$dir")" || rc=$?
+  if [[ "$want" == pass && "$rc" -eq 0 ]]; then echo "ok   fingerprint: $name"
+  elif [[ "$want" == fail && "$rc" -eq 1 && "$out" == *"crate version 2.4.0 baked into"* ]]; then echo "ok   fingerprint: $name"
+  else echo "FAIL fingerprint: $name: want $want, exit $rc: $out" >&2; fail=1; fi
+}
+if [[ -x "$GUARDS/check-bundle-fingerprints.sh" ]]; then
+  fp_expect pass "no version at all" "$(fp_case clean 'const a=1;')"
+  fp_expect pass "third-party devDependencies range ^2.4.0" "$(fp_case dev 'x={devDependencies:{"@smithy/snapshot-testing":`^2.4.0`,tslib:`^2.6.2`}}')"
+  fp_expect pass "third-party quoted dependencies pin 2.4.0" "$(fp_case dep 'x={"dependencies":{"a":"2.4.0","b":"^1.0.0"}}')"
+  fp_expect fail "version literal in our code" "$(fp_case lit 'const v="2.4.0";')"
+  fp_expect fail "version in a chip string" "$(fp_case chip 'x=`DeltaGlider v2.4.0`')"
+  fp_expect fail "version next to a dependencies map" "$(fp_case near 'x={dependencies:{a:`1.0.0`}};const v="2.4.0";')"
 fi
 
 if ((fail != 0)); then

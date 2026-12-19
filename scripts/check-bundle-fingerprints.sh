@@ -15,7 +15,7 @@
 #
 # Library code can legitimately contain a dotted number equal to our version
 # (a dependency at the same version). Match 1 is boundary-aware and prints the
-# file; if that ever collides, widen the check rather than drop it.
+# file; it ignores embedded package.json dependency maps (see below).
 # =============================================================================
 set -euo pipefail
 
@@ -48,10 +48,13 @@ hits_of() {
 #    two numbers (`1.5.3-2.2.4-.2` in an icon). `name-2.2.4` still matches.
 #    A run of 40+ characters of path data (command letters, digits, spaces,
 #    dots, commas, minus) is removed first: `0 2.3.1h.6` in an icon is no version.
+#    Embedded package.json `dependencies`/`devDependencies`/`peerDependencies`
+#    maps are removed too: the aws-sdk chunk lists `"@smithy/x":"^2.4.0"`.
 escaped=$(printf '%s' "$version" | sed 's/\./\\./g')
 hits=$(find "$dist" -type f \( -name '*.js' -o -name '*.html' -o -name '*.css' -o -name '*.json' \) -print0 |
   while IFS= read -r -d '' f; do
-    if sed -E 's/[MmLlHhVvCcSsQqTtAaZz0-9 .,-]{40,}//g' "$f" |
+    if sed -E -e 's/[MmLlHhVvCcSsQqTtAaZz0-9 .,-]{40,}//g' \
+      -e 's/[Dd]ependencies"?:\{[^}]*\}//g' "$f" |
       grep -qE "(^|[^0-9.-]|(^|[^0-9.])-)${escaped}([^0-9.]|$)"; then echo "$f"; fi
   done)
 [ -z "$hits" ] || report "crate version ${version} baked into: $(echo "$hits" | tr '\n' ' ')"
