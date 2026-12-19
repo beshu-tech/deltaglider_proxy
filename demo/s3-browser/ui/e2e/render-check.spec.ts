@@ -2682,6 +2682,9 @@ test.describe('Replication and Lifecycle', () => {
         await page.getByRole('button', { name: 'Add Rule…' }).click();
         const add = page.getByRole('dialog', { name: 'Add Rule' });
         await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        // An empty field shows the classic example, and its title stays above it.
+        await expect(add.getByRole('combobox', { name: 'Bucket' }).first()).toHaveAttribute('placeholder', 'prod-artifacts');
+        await expect(add.getByRole('textbox', { name: 'Include' })).toHaveAttribute('placeholder', '*.zip');
         await check(page, testInfo, `add-replication-rule-${tag}`);
         await page.keyboard.press('Escape');
         await expect(add).toBeHidden();
@@ -2721,7 +2724,7 @@ test.describe('Replication and Lifecycle', () => {
         expect.soft(await keyboardDefects(page), `${tag}: lifecycle tab stops`).toEqual([]);
         await page.getByRole('button', { name: 'Add Rule…' }).click();
         const lc = page.getByRole('dialog', { name: 'Add Rule' });
-        await lc.getByRole('textbox', { name: 'Bucket' }).fill('rc-lc-none');
+        await lc.getByRole('combobox', { name: 'Bucket' }).fill('rc-lc-none');
         // A new rule is off, as on the server: it asks nothing until it is turned on.
         await expect(lc.getByText(/A deleted object cannot be restored/)).toHaveCount(0);
         await lc.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Enabled' }) }).click();
@@ -2766,8 +2769,8 @@ test.describe('Replication and Lifecycle', () => {
         const field = dialog.getByRole('textbox', { name: 'Name' });
         await field.fill(`rc-w-${run}`);
         await dialog.locator('label.kit-row').filter({ has: p.getByRole('switch', { name: 'Enabled' }) }).click();
-        await dialog.getByRole('textbox', { name: 'Bucket' }).first().fill('rc-repl-src');
-        await dialog.getByRole('textbox', { name: 'Bucket' }).last().fill('rc-repl-dst');
+        await dialog.getByRole('combobox', { name: 'Bucket' }).first().fill('rc-repl-src');
+        await dialog.getByRole('combobox', { name: 'Bucket' }).last().fill('rc-repl-dst');
         return { dialog, press: dialog.getByRole('button', { name: 'Add Rule' }), field };
       },
     });

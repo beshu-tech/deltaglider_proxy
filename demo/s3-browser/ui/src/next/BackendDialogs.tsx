@@ -44,11 +44,11 @@ function S3Rows({ value, onChange, errors, shown, touch, secretHelp, secretRequi
     <>
       <BoxedGroup title="Connection" captionId={connNote} caption={caption(err('endpoint') ?? err('region'), 'An empty endpoint is Amazon S3')}>
         <EntryRow label="Endpoint" mono autoFocus={autoFocus} placeholder="https://s3.example.com" value={value.endpoint} onChange={set('endpoint')} onBlur={() => touch('endpoint')} describedBy={connNote} isInvalid={Boolean(err('endpoint'))} />
-        <EntryRow label="Region" mono isRequired value={value.region} onChange={set('region')} onBlur={() => touch('region')} describedBy={connNote} isInvalid={Boolean(err('region'))} />
+        <EntryRow label="Region" mono isRequired placeholder="us-east-1" value={value.region} onChange={set('region')} onBlur={() => touch('region')} describedBy={connNote} isInvalid={Boolean(err('region'))} />
         <SwitchRow title="Path-Style URLs" subtitle="On for MinIO, Ceph and Hetzner; off for Amazon S3" isSelected={value.forcePathStyle} onChange={set('forcePathStyle')} />
       </BoxedGroup>
       <BoxedGroup title="Credentials" captionId={keyNote} caption={caption(err('accessKeyId') ?? err('secretAccessKey'), secretHelp)}>
-        <EntryRow label="Access Key ID" mono isRequired value={value.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(err('accessKeyId'))} />
+        <EntryRow label="Access Key ID" mono isRequired placeholder="AKIAIOSFODNN7EXAMPLE" value={value.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(err('accessKeyId'))} />
         <EntryRow
           label="Secret Access Key"
           mono
@@ -212,7 +212,7 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
       action={{ label: 'Add Backend', onPress: () => void add(), isDisabled: !valid, isPending: busy }}
     >
       <BoxedGroup captionId={nameNote} caption={caption(nameShown, 'Letters, digits, dots, hyphens and underscores')}>
-        <EntryRow label="Name" mono autoFocus isRequired value={name} onChange={edited(setName, 'name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameShown)} />
+        <EntryRow label="Name" mono autoFocus isRequired placeholder="hetzner" value={name} onChange={edited(setName, 'name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameShown)} />
       </BoxedGroup>
       <section className="kit-group">
         <h3 className="kit-group__title">Type</h3>

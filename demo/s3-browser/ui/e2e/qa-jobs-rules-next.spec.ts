@@ -89,7 +89,7 @@ test('lifecycle: the Run Now question counts the due objects, and the run delete
   await expect(page.getByRole('heading', { level: 1, name: 'Lifecycle' })).toBeVisible({ timeout: 30_000 });
   await addRule(page, async (d) => {
     await d.getByRole('textbox', { name: 'Name' }).fill(rule);
-    await d.getByRole('textbox', { name: 'Bucket' }).fill(bucket);
+    await d.getByRole('combobox', { name: 'Bucket' }).fill(bucket);
     await d.getByRole('textbox', { name: 'Prefix' }).fill('logs/');
     // A new rule is off, as on the server: turn it on.
     await d.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Enabled' }) }).click();
@@ -130,8 +130,8 @@ test('replication: Run Now copies, the row shows the stored count, and Delete Ru
     await d.getByRole('textbox', { name: 'Name' }).fill(rule);
     // Off: only Run Once runs it, so the scheduler does not race the test.
     await d.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Enabled' }) }).click();
-    await d.getByRole('textbox', { name: 'Bucket' }).first().fill(src);
-    await d.getByRole('textbox', { name: 'Bucket' }).last().fill(dst);
+    await d.getByRole('combobox', { name: 'Bucket' }).first().fill(src);
+    await d.getByRole('combobox', { name: 'Bucket' }).last().fill(dst);
   });
   await page.getByRole('button', { name: `${rule} Menu` }).click();
   // Copy only, newer-wins: no question.
@@ -177,8 +177,8 @@ async function mirrorSteps(page: Page, { src, dst, rule, id }: { src: string; ds
   await page.getByRole('button', { name: 'Add Rule…' }).click();
   const add = page.getByRole('dialog', { name: 'Add Rule' });
   await add.getByRole('textbox', { name: 'Name' }).fill(rule);
-  await add.getByRole('textbox', { name: 'Bucket' }).first().fill(src);
-  await add.getByRole('textbox', { name: 'Bucket' }).last().fill(dst);
+  await add.getByRole('combobox', { name: 'Bucket' }).first().fill(src);
+  await add.getByRole('combobox', { name: 'Bucket' }).last().fill(dst);
   await add.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Delete on Destination' }) }).click();
   await expect(add.getByText(/also objects that other tools wrote there.*not known: the proxy has no dry run/)).toBeVisible();
   await add.getByRole('button', { name: 'Add Rule' }).click();

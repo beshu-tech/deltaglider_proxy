@@ -95,6 +95,7 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
           mono
           autoFocus
           isRequired
+          placeholder="releases"
           value={name}
           onChange={(v) => {
             setName(v);

@@ -298,7 +298,7 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
           )
         }
       >
-        <EntryRow label="Name" mono autoFocus isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameError)} />
+        <EntryRow label="Name" mono autoFocus isRequired placeholder="ci-bot" value={form.name} onChange={set('name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameError)} />
       </BoxedGroup>
 
       <section className="kit-group">
@@ -310,7 +310,7 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
           captionId={keyNote}
           caption={keyError ? <StatusText tone="bad">{keyError}</StatusText> : 'The keys the client already uses'}
         >
-          <EntryRow label="Access Key ID" mono isRequired value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
+          <EntryRow label="Access Key ID" mono isRequired placeholder="AKCIUPLOADER01" value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
           <EntryRow
             label="Secret Access Key"
             mono

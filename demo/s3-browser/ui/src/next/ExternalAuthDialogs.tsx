@@ -110,7 +110,7 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
       <BoxedGroup captionId={note} caption={caption}>
         <EntryRow label="Display Name" autoFocus value={form.displayName} onChange={set('displayName')} placeholder="Google Workspace" />
         <EntryRow label="Provider Name" mono isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} placeholder="google-corp" describedBy={note} isInvalid={Boolean(shown('name', errors.name))} />
-        <EntryRow label="Issuer URL" mono isRequired value={form.issuerUrl} onChange={set('issuerUrl')} onBlur={() => touch('issuerUrl')} describedBy={note} isInvalid={Boolean(shown('issuerUrl', errors.issuerUrl))} />
+        <EntryRow label="Issuer URL" mono isRequired placeholder="https://accounts.google.com" value={form.issuerUrl} onChange={set('issuerUrl')} onBlur={() => touch('issuerUrl')} describedBy={note} isInvalid={Boolean(shown('issuerUrl', errors.issuerUrl))} />
         <EntryRow label="Client ID" mono isRequired value={form.clientId} onChange={set('clientId')} onBlur={() => touch('clientId')} placeholder="123456.apps.googleusercontent.com" describedBy={note} isInvalid={Boolean(shown('clientId', errors.clientId))} />
         <EntryRow
           label="Client Secret"

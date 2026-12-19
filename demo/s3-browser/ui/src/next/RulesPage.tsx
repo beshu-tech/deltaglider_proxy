@@ -213,7 +213,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const exists = (bucket: string) => (origins.data ? origins.data.buckets.some((b) => b.name === bucket) : null);
   const ctxOf = (name: string | null): RuleContext => {
     const row = name ? rows.get(name) : undefined;
-    return { on, tick, now, encrypts, exists, row: row ? { next_due_at: row.next_due_at, status: row.status, paused: row.paused } : null };
+    return { on, tick, now, encrypts, exists, buckets: origins.data?.buckets.map((b) => b.name) ?? [], row: row ? { next_due_at: row.next_due_at, status: row.status, paused: row.paused } : null };
   };
 
   const target = sectionListTarget<Rule[], StorageSectionBody | null>(qc, 'storage', (body) => stored((body?.[kind] as Section | undefined)?.rules), (list) => ({ [kind]: { rules: list } }) as StorageSectionBody);

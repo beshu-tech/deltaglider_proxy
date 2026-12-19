@@ -62,6 +62,7 @@ export default function NewFolderDialog({ bucket, prefix, folders, onClose, onCr
           mono
           autoFocus
           isRequired
+          placeholder="my-folder"
           value={name}
           onChange={(v) => {
             setName(v);

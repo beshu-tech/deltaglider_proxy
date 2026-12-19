@@ -191,7 +191,7 @@ export function ButtonRow({ leading, title, subtitle, onPress, isDisabled }: {
  * the box (validation, help) names its id in `describedBy`. `reveal` gives a
  * password field a Show button.
  */
-export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, describedBy, isInvalid, isRequired, autoFocus, initialSelection, password, isDisabled, placeholder, end }: {
+export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, describedBy, isInvalid, isRequired, autoFocus, initialSelection, password, isDisabled, placeholder, suggestions, end }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -210,11 +210,15 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
   /** A secret: masked, with a Show button. `current`: the password in use (autocomplete current-password). */
   password?: { showLabel: string; hideLabel: string; current?: boolean };
   isDisabled?: boolean;
+  /** An example of the value, shown while the field is empty; the title stays above it (never replaces the title). */
   placeholder?: string;
+  /** Values to pick from while typing (a native list; the field is a combobox even when the list is empty); any text is still allowed. */
+  suggestions?: readonly string[];
   /** A control at the end of the row (a Remove button). */
   end?: ReactNode;
 }) {
   const id = useId();
+  const listId = useId();
   const caption = useContext(CaptionIdContext);
   const [shown, setShown] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -244,7 +248,15 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
           autoFocus={autoFocus}
           disabled={isDisabled}
           placeholder={placeholder}
+          list={suggestions ? listId : undefined}
         />
+        {suggestions ? (
+          <datalist id={listId}>
+            {suggestions.map((v) => (
+              <option key={v} value={v} />
+            ))}
+          </datalist>
+        ) : null}
       </span>
       {password && (
         <IconButton

@@ -282,6 +282,8 @@ export interface RuleContext {
   encrypts: (bucket: string) => boolean | null;
   /** True: the proxy has this bucket; false: it has not; null (or absent): not known. */
   exists?: (bucket: string) => boolean | null;
+  /** The buckets of the proxy: the Bucket fields offer them. */
+  buckets?: readonly string[];
 }
 
 /** One sentence for the named buckets that the proxy does not have; none when all exist or none is known. */

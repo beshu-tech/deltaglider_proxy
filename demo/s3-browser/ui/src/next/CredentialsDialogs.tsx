@@ -144,7 +144,7 @@ export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpir
         captionId={note}
         caption={shownError ? <StatusText tone="bad">{shownError}</StatusText> : sameKey ? 'The stored secret is never shown. Leave it empty to keep it, or enter a new one' : 'S3 clients sign their requests with this pair'}
       >
-        <EntryRow label="Access Key ID" mono autoFocus isRequired value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={note} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
+        <EntryRow label="Access Key ID" mono autoFocus isRequired placeholder="AKIAIOSFODNN7EXAMPLE" value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={note} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
         <EntryRow
           label="Secret Access Key"
           mono

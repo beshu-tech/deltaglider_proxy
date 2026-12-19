@@ -121,12 +121,12 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
         <SwitchRow title="Enabled" subtitle="Off: the rule does not run on schedule nor copy new writes; Run Once still runs it" isSelected={form.enabled} onChange={set('enabled')} />
       </BoxedGroup>
       <BoxedGroup title="Source" caption={bad(shown('source', errors.source)) ?? 'The objects under the prefix are copied. An empty prefix is the whole bucket'}>
-        <EntryRow label="Bucket" mono isRequired value={form.srcBucket} onChange={set('srcBucket', 'source')} onBlur={() => touch('source')} isInvalid={Boolean(shown('source', errors.source))} />
-        <EntryRow label="Prefix" mono value={form.srcPrefix} onChange={set('srcPrefix')} placeholder="The whole bucket" />
+        <EntryRow label="Bucket" mono isRequired value={form.srcBucket} onChange={set('srcBucket', 'source')} onBlur={() => touch('source')} isInvalid={Boolean(shown('source', errors.source))} placeholder="prod-artifacts" suggestions={ctx.buckets} />
+        <EntryRow label="Prefix" mono value={form.srcPrefix} onChange={set('srcPrefix')} placeholder="builds/releases/" />
       </BoxedGroup>
       <BoxedGroup title="Destination" caption={bad(shown('destination', errors.destination)) ?? 'A key keeps its path below the source prefix, under the destination prefix'}>
-        <EntryRow label="Bucket" mono isRequired value={form.dstBucket} onChange={set('dstBucket', 'destination')} onBlur={() => touch('destination')} isInvalid={Boolean(shown('destination', errors.destination))} />
-        <EntryRow label="Prefix" mono value={form.dstPrefix} onChange={set('dstPrefix')} placeholder="The top of the bucket" />
+        <EntryRow label="Bucket" mono isRequired value={form.dstBucket} onChange={set('dstBucket', 'destination')} onBlur={() => touch('destination')} isInvalid={Boolean(shown('destination', errors.destination))} placeholder="backup-artifacts" suggestions={ctx.buckets} />
+        <EntryRow label="Prefix" mono value={form.dstPrefix} onChange={set('dstPrefix')} placeholder="mirror/releases/" />
       </BoxedGroup>
       <BoxedGroup title="When the Destination Holds the Key">
         <RadioRows label="When the Destination Holds the Key" value={form.conflict} onChange={set('conflict')} options={CONFLICTS} />
@@ -135,8 +135,8 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
         <SwitchRow title="Delete on Destination" isSelected={form.deletes} onChange={set('deletes')} />
       </BoxedGroup>
       <BoxedGroup title="Filters" caption={bad(shown('include', errors.include) ?? shown('exclude', errors.exclude)) ?? 'One pattern per line, such as **/*.log. With no include pattern, every key is in scope'}>
-        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} isInvalid={Boolean(shown('include', errors.include))} />
-        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(shown('exclude', errors.exclude))} />
+        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} isInvalid={Boolean(shown('include', errors.include))} placeholder="*.zip" />
+        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(shown('exclude', errors.exclude))} placeholder="*.tmp" />
       </BoxedGroup>
       <BoxedGroup title="Schedule" caption={bad(shown('interval', errors.interval) ?? shown('batch_size', errors.batch_size)) ?? 'A full pass runs this long after the last one. New writes through this proxy are copied at each check'}>
         <EntryRow label="Interval" mono isRequired value={form.interval} onChange={set('interval', 'interval')} onBlur={() => touch('interval')} isInvalid={Boolean(shown('interval', errors.interval))} placeholder="24h" />
@@ -180,8 +180,8 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
         <SwitchRow title="Enabled" subtitle="Off: the rule does not run, and Run Now is refused" isSelected={form.enabled} onChange={set('enabled')} />
       </BoxedGroup>
       <BoxedGroup title="Scope" caption={bad(err('bucket')) ?? 'The objects under the prefix. An empty prefix is the whole bucket'}>
-        <EntryRow label="Bucket" mono isRequired value={form.bucket} onChange={set('bucket', 'bucket')} onBlur={() => touch('bucket')} isInvalid={Boolean(err('bucket'))} />
-        <EntryRow label="Prefix" mono value={form.prefix} onChange={set('prefix')} placeholder="The whole bucket" />
+        <EntryRow label="Bucket" mono isRequired value={form.bucket} onChange={set('bucket', 'bucket')} onBlur={() => touch('bucket')} isInvalid={Boolean(err('bucket'))} placeholder="prod-artifacts" suggestions={ctx.buckets} />
+        <EntryRow label="Prefix" mono value={form.prefix} onChange={set('prefix')} placeholder="builds/releases/" />
       </BoxedGroup>
       <BoxedGroup title="Action">
         <RadioRows label="Action" value={form.action} onChange={set('action')} options={ACTIONS} />
@@ -193,22 +193,22 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
       )}
       {form.action === 'transition' && (
         <BoxedGroup title="Destination" caption={bad(err('destination')) ?? 'A copy replaces an object with the same key there, unless it holds the same content'}>
-          <EntryRow label="Bucket" mono isRequired value={form.dstBucket} onChange={set('dstBucket', 'destination')} onBlur={() => touch('destination')} isInvalid={Boolean(err('destination'))} />
-          <EntryRow label="Prefix" mono value={form.dstPrefix} onChange={set('dstPrefix')} />
+          <EntryRow label="Bucket" mono isRequired value={form.dstBucket} onChange={set('dstBucket', 'destination')} onBlur={() => touch('destination')} isInvalid={Boolean(err('destination'))} placeholder="archive-artifacts" suggestions={ctx.buckets} />
+          <EntryRow label="Prefix" mono value={form.dstPrefix} onChange={set('dstPrefix')} placeholder="archive/releases/" />
           <SwitchRow title="Delete Original" subtitle="After its copy succeeded" isSelected={form.deleteSource} onChange={set('deleteSource')} />
         </BoxedGroup>
       )}
       {form.action === 'retain-newest' && (
         <BoxedGroup caption={bad(err('count') ?? err('min_size_bytes') ?? err('min_age') ?? err('protect_younger_than')) ?? 'An ignored object is never kept nor deleted; empty is no limit. A protected object counts, but this rule does not delete it'}>
           <EntryRow label="Keep" mono isRequired value={form.count} onChange={set('count', 'count')} onBlur={() => touch('count')} isInvalid={Boolean(err('count'))} placeholder="2" />
-          <EntryRow label="Ignore Smaller Than (Bytes)" mono value={form.minSize} onChange={set('minSize', 'min_size_bytes')} onBlur={() => touch('min_size_bytes')} isInvalid={Boolean(err('min_size_bytes'))} />
-          <EntryRow label="Ignore Younger Than" mono value={form.minAge} onChange={set('minAge', 'min_age')} onBlur={() => touch('min_age')} isInvalid={Boolean(err('min_age'))} />
-          <EntryRow label="Protect Younger Than" mono value={form.protect} onChange={set('protect', 'protect_younger_than')} onBlur={() => touch('protect_younger_than')} isInvalid={Boolean(err('protect_younger_than'))} />
+          <EntryRow label="Ignore Smaller Than (Bytes)" mono value={form.minSize} onChange={set('minSize', 'min_size_bytes')} onBlur={() => touch('min_size_bytes')} isInvalid={Boolean(err('min_size_bytes'))} placeholder="0" />
+          <EntryRow label="Ignore Younger Than" mono value={form.minAge} onChange={set('minAge', 'min_age')} onBlur={() => touch('min_age')} isInvalid={Boolean(err('min_age'))} placeholder="1h" />
+          <EntryRow label="Protect Younger Than" mono value={form.protect} onChange={set('protect', 'protect_younger_than')} onBlur={() => touch('protect_younger_than')} isInvalid={Boolean(err('protect_younger_than'))} placeholder="7d" />
         </BoxedGroup>
       )}
       <BoxedGroup title="Filters" caption={bad(err('include') ?? err('exclude')) ?? 'One pattern per line, such as **/*.log. With no include pattern, every key is in scope'}>
-        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} isInvalid={Boolean(err('include'))} />
-        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(err('exclude'))} />
+        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} isInvalid={Boolean(err('include'))} placeholder="*.zip" />
+        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(err('exclude'))} placeholder="*.tmp" />
       </BoxedGroup>
       <BoxedGroup caption={bad(err('batch_size')) ?? 'Objects per request'}>
         <EntryRow label="Batch Size" mono isRequired value={form.batch} onChange={set('batch', 'batch_size')} onBlur={() => touch('batch_size')} isInvalid={Boolean(err('batch_size'))} placeholder="100" />
@@ -219,9 +219,9 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
   );
 }
 
-const TICK_TEXT: Record<RuleKind, { title: string; caption: string }> = {
-  replication: { title: 'Check Every', caption: 'How often the proxy looks for due rules and copies new writes. A duration such as 30s. Below 5s the proxy uses 5s' },
-  lifecycle: { title: 'Run Each Rule Every', caption: 'A rule runs again this long after its last run ended. A duration such as 1h or 1d. Below 1m the proxy uses 1m' },
+const TICK_TEXT: Record<RuleKind, { title: string; caption: string; example: string }> = {
+  replication: { title: 'Check Every', caption: 'How often the proxy looks for due rules and copies new writes. A duration such as 30s. Below 5s the proxy uses 5s', example: '30s' },
+  lifecycle: { title: 'Run Each Rule Every', caption: 'A rule runs again this long after its last run ended. A duration such as 1h or 1d. Below 1m the proxy uses 1m', example: '1h' },
 };
 
 /** The tick of a kind: a duration, sent alone. */
@@ -241,7 +241,7 @@ export function TickDialog({ kind, value, save, onClose, onSessionExpired }: { k
       action={{ label: 'Save', onPress: () => void s.submit(), isDisabled: Boolean(error) || t === value, isPending: s.busy }}
     >
       <BoxedGroup captionId={note} caption={bad(shown('tick', error)) ?? TICK_TEXT[kind].caption}>
-        <EntryRow label="Interval" mono isRequired autoFocus value={text} onChange={(v) => { setText(v); touch('tick'); s.setError(null); }} describedBy={note} isInvalid={Boolean(shown('tick', error))} />
+        <EntryRow label="Interval" mono isRequired autoFocus value={text} onChange={(v) => { setText(v); touch('tick'); s.setError(null); }} describedBy={note} isInvalid={Boolean(shown('tick', error))} placeholder={TICK_TEXT[kind].example} />
       </BoxedGroup>
       <DialogStatus busy={s.busy} busyText="Saving…" error={s.error} />
     </ActionDialog>
