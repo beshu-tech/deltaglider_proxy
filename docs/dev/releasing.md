@@ -309,6 +309,11 @@ If the fix is not in the Debian security repository yet, the scan passes, becaus
 it ignores findings without a fix. To waive a finding that the proxy cannot reach,
 add a line with the id and the reason to `.trivyignore`.
 
+The script runs a pinned trivy binary (version and sha256 inside the script), not the trivy
+container: the homelab runners cannot unpack the container image. To update trivy, change the
+version and both sums together. The binary and the vulnerability DB are cached in
+`~/.cache/dgp-trivy` on the runner.
+
 ### Docker build times out
 
 The multi-arch Docker build can take 30–55 minutes. This is normal. If it
