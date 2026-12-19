@@ -1,0 +1,135 @@
+name: Edge image
+
+# Builds the linux/amd64 image of every green main commit and pushes ONLY the
+# `edge` and `edge-<shortsha>` tags. The beta host pulls `edge`; no deploy secret lives here.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: ["main"]
+
+# One edge build at a time; a newer green commit cancels the older build.
+concurrency:
+  group: edge-image
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  DOCKERHUB_REPO: beshultd/deltaglider_proxy
+
+jobs:
+  edge-image:
+    name: Edge image (amd64)
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ${{ vars.HOMELAB_RUNS_ON || 'homelab' }}
+    permissions:
+      contents: read
+      packages: write  # BuildKit layer cache in GHCR
+    env:
+      RUSTC_WRAPPER: ""  # Docker build has its own caching
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      BUILDCACHE_REF: ghcr.io/${{ github.repository }}/buildcache:edge-amd64
+      RELEASE_CACHE_REF: ghcr.io/${{ github.repository }}/buildcache:release-amd64
+    steps:
+      # Log in before any pull: anonymous pulls hit the Docker Hub rate limit.
+      - name: Log in to DockerHub
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Container jobs leave root-owned files in the reused homelab workspace.
+      - name: Remove root-owned files left by container jobs
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/w" alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc \
+            sh -c 'find /w -mindepth 1 -maxdepth 1 -exec rm -rf {} +'
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      # CI runs can finish out of order: never push an older commit over a newer edge.
+      - name: Skip when main moved on
+        id: tip
+        run: |
+          tip=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)
+          if [ "$tip" = "$HEAD_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::main is at ${tip:0:12}, not ${HEAD_SHA:0:12}; the run of the newer commit builds edge"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.tip.outputs.current == 'true'
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+
+      - name: Log in to GHCR (build cache)
+        if: steps.tip.outputs.current == 'true'
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags and labels
+        id: meta
+        if: steps.tip.outputs.current == 'true'
+        run: |
+          short=${HEAD_SHA:0:12}
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          {
+            echo "labels<<EOF"
+            echo "org.opencontainers.image.title=deltaglider_proxy"
+            echo "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
+            echo "org.opencontainers.image.revision=${HEAD_SHA}"
+            echo "org.opencontainers.image.version=edge-${short}"
+            echo "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # Same build as release.yml: fresh base, fresh apt layer, UI built inside the Dockerfile.
+      - name: Build image
+        if: steps.tip.outputs.current == 'true'
+        uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: dgp-edge:scan
+          labels: ${{ steps.meta.outputs.labels }}
+          pull: true
+          build-args: APT_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          cache-from: |
+            type=registry,ref=${{ env.BUILDCACHE_REF }}
+            type=registry,ref=${{ env.RELEASE_CACHE_REF }}
+          cache-to: type=registry,ref=${{ env.BUILDCACHE_REF }},mode=max,image-manifest=true,oci-mediatypes=true
+          provenance: false
+          sbom: false
+
+      - name: Scan the image (fixable HIGH and CRITICAL stop the push)
+        if: steps.tip.outputs.current == 'true'
+        run: scripts/scan-image.sh dgp-edge:scan
+
+      # Push the exact image that was scanned, never latest or a version tag.
+      - name: Push edge tags
+        if: steps.tip.outputs.current == 'true'
+        env:
+          SHORT: ${{ steps.meta.outputs.short }}
+        run: |
+          set -euo pipefail
+          for tag in "edge-${SHORT}" edge; do
+            docker tag dgp-edge:scan "${DOCKERHUB_REPO}:${tag}"
+            for attempt in 1 2 3; do
+              docker push "${DOCKERHUB_REPO}:${tag}" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep 20
+            done
+          done

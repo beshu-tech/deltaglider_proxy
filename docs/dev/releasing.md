@@ -241,6 +241,25 @@ You do NOT need to do any of this manually:
 | GitHub Release creation | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — with auto-generated release notes |
 | DockerHub repo description | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — PATCH `DOCKERHUB.md` via the v2 API |
 
+## Edge image (beta only)
+
+`edge.yml` builds an image of every `main` commit whose `CI` run passed. It builds the
+`linux/amd64` image the same way as `release.yml`, scans it with `scripts/scan-image.sh`, and
+pushes the scanned image as `beshultd/deltaglider_proxy:edge` and
+`beshultd/deltaglider_proxy:edge-<12-char sha>`. It never pushes `latest` or a version tag. The
+OCI label `org.opencontainers.image.revision` holds the full commit sha. When a newer commit
+exists on `main`, the run of an older commit skips the push.
+
+The edge image is for the beta app (`dgp-beta.serve.beshu.tech`) only. Do not run it in
+production. A systemd timer on the coolify24 host (`dgp-beta-edge.timer`, every 5 minutes) reads
+the digest of the `edge` tag from Docker Hub. When the digest changed, it sets the image tag of
+the beta app in Coolify to `edge`, forces a deploy, and waits for `/_/ready`. No Coolify secret
+is stored in GitHub. The script refuses every Coolify app except the beta app, and it does not
+retry a failed digest within one hour.
+
+To stop the beta from following `main`, run `systemctl disable --now dgp-beta-edge.timer` on
+coolify24. To stop the image builds, disable the `Edge image` workflow in GitHub.
+
 ## Version numbering
 
 We use [semver](https://semver.org/):
