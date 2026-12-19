@@ -154,3 +154,18 @@ test('a kit rule with a height under 44 px has a coarse-pointer rule or an exemp
     expect(styleRules(css).some((r) => r.selector.split(',').some((s) => s.trim() === selector)), `${selector} is no longer in kit.css: drop the exemption`).toBe(true);
   }
 });
+
+// A visually hidden input is absolute: on an unpositioned root it sits at the page's edge, and focusing it scrolls the whole page.
+test('the root of every kit switch, checkbox and radio is positioned', () => {
+  const dir = join(__dirname, '..');
+  const roots = new Set<string>();
+  for (const rel of ['kit/BoxedList.tsx', 'kit/Checkbox.tsx', 'kit/Field.tsx']) {
+    for (const m of readFileSync(join(dir, rel), 'utf8').matchAll(/<(?:RacSwitch|RacCheckbox|Radio)\b[^\n]*?className="([^"]+)"/g)) {
+      for (const cls of m[1].split(/\s+/)) if (cls.startsWith('kit-') && !cls.startsWith('kit-row')) roots.add(`.${cls}`);
+      if (m[1].includes('kit-row--')) roots.add(`.${m[1].split(/\s+/).find((c) => c.startsWith('kit-row--'))}`);
+    }
+  }
+  expect([...roots].length).toBeGreaterThanOrEqual(4);
+  const positioned = new Set(styleRules(SHEETS[0][1]).filter((r) => r.at.length === 0 && /(?:^|;)\s*position\s*:\s*relative\b/.test(r.body)).flatMap((r) => r.selector.split(',').map((x) => x.trim())));
+  expect([...roots].filter((r) => !positioned.has(r))).toEqual([]);
+});

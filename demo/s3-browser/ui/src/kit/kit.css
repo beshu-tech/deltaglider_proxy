@@ -20,6 +20,13 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* The hidden input of a switch, checkbox or radio is absolute: a positioned root keeps it there, so a focus never scrolls the page. */
+.kit-checkbox,
+.kit-row--switch,
+.kit-row--choice,
+.kit-seg__item {
+  position: relative;
+}
 .kit-truncate {
   overflow: hidden;
   text-overflow: ellipsis;

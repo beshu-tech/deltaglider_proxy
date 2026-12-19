@@ -2,13 +2,15 @@
  * The knob of a kit switch (?ui=next) sits flush left when the switch is off and flush right when
  * it is on: the gap between the knob and the track edge on the side it moved to equals the gap at
  * the top and at the bottom. The knob once stopped 8 px short of the right edge, because the track
- * was laid out in content-box.
+ * was laid out in content-box. A click also never scrolls the page: the hidden input of a switch
+ * that is not positioned sat at the page's edge, so focusing it scrolled the page and the next
+ * click (Dashboard, Refresh Automatically) landed on another element.
  */
 import { test, expect, type Locator, type Page } from './fixtures';
 
 const PASSWORD = 'testpass';
 const TOLERANCE = 1;
-const PAGES = ['/_/admin/diagnostics/logs?ui=next', '/_/admin/diagnostics/audit?ui=next'];
+const PAGES = ['/_/admin/dashboard?ui=next', '/_/admin/diagnostics/logs?ui=next', '/_/admin/diagnostics/audit?ui=next'];
 
 async function gaps(row: Locator) {
   const track = (await row.locator('.kit-switch').boundingBox())!;
@@ -30,6 +32,11 @@ async function expectFlush(row: Locator, on: boolean) {
       return Math.max(Math.abs(side - g.top), Math.abs(side - g.bottom));
     }, { message: `knob is flush ${on ? 'right' : 'left'}` })
     .toBeLessThanOrEqual(TOLERANCE);
+}
+
+/** The page itself never scrolls: the app scrolls inside its panes. */
+async function expectPageStill(page: Page) {
+  expect(await page.evaluate(() => document.scrollingElement?.scrollTop ?? 0)).toBe(0);
 }
 
 async function expectState(row: Locator, on: boolean) {
@@ -57,9 +64,11 @@ for (const path of PAGES) {
       await row.click();
       await expectState(row, !startsOn);
       await expectFlush(row, !startsOn);
+      await expectPageStill(page);
       await row.click();
       await expectState(row, startsOn);
       await expectFlush(row, startsOn);
+      await expectPageStill(page);
     }
   });
 }
