@@ -1283,12 +1283,19 @@ test.describe('Objects states', () => {
     await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
     await expect(main.getByRole('link', { name: 'readme.md' })).toBeVisible({ timeout: 30_000 });
 
-    // Upload… uploads here: the file picker, then the row in the listing.
+    // Upload… uploads here: the file picker, then the row in the listing. The name check is a listing, so no 404 shows in the console.
+    const notFound: string[] = [];
+    page.on('response', (r) => {
+      if (r.status() === 404) notFound.push(`${r.request().method()} ${r.url()}`);
+    });
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Upload…', exact: true }).click();
     await (await chooser).setFiles({ name: 'überblick 概要.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
     await expect(page.getByText('“überblick 概要.txt” uploaded')).toBeVisible({ timeout: 30_000 });
     await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toBeVisible({ timeout: 30_000 });
+    // The folder is on screen: the toast has no Open Folder.
+    await expect(page.getByRole('button', { name: 'Open Folder' })).toHaveCount(0);
+    expect(notFound, 'an upload to a new name answers no 404').toEqual([]);
     await page.getByRole('button', { name: 'Clear Finished' }).click();
     const s3 = await request.newContext({ baseURL: new URL(page.url()).origin });
     expect(await (await s3.get(`/${BUCKET}/docs/${encodeURIComponent('überblick 概要.txt')}`)).text()).toBe('hello');
@@ -4382,21 +4389,21 @@ test.describe('Search Bucket', () => {
         await page.getByRole('button', { name: 'Folder Menu', exact: true }).click({ timeout: 30_000 });
         await page.getByRole('menuitem', { name: 'Search Bucket…' }).click();
         await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/\\?ui=next&view=search$`));
-        const field = page.getByRole('searchbox', { name: `Search keys in ${BUCKET}/app/, including subfolders` });
+        const field = page.getByRole('searchbox', { name: `Search objects in ${BUCKET}/app/, including subfolders` });
         // 1. Idle: the scope is stated and the field has focus.
         await expect(field).toBeFocused();
-        await expect(page.getByText(`Every key in ${BUCKET}/app/, including subfolders`)).toBeVisible();
+        await expect(page.getByText(`Every object in ${BUCKET}/app/, including subfolders`)).toBeVisible();
         await check(page, testInfo, `search-idle-${tag}`);
 
         // 2. Complete with results: Enter starts it; the full path shows.
         await page.keyboard.type('LINUX');
         await page.keyboard.press('Enter');
-        const results = page.getByRole('table', { name: `Keys in ${BUCKET}/app/, including subfolders that hold “LINUX”` });
+        const results = page.getByRole('table', { name: `Objects in ${BUCKET}/app/, including subfolders that hold “LINUX”` });
         // A cut name keeps a hidden whole copy: a link is named by its full path, once.
         await expect(results.getByRole('link')).toHaveCount(2, { timeout: 30_000 });
         await expect(results.getByRole('link').nth(0)).toHaveAccessibleName('app/v1.0.0/app-linux-x86_64.tar.gz');
         await expect(results.getByRole('link').nth(1)).toHaveAccessibleName('app/v1.0.1/app-linux-x86_64.tar.gz');
-        await expect(page.getByRole('status').filter({ hasText: 'Search complete' })).toHaveText('Search complete: 2 matches in 2 keys');
+        await expect(page.getByRole('status').filter({ hasText: 'Search complete' })).toHaveText('Search complete: 2 matches in 2 objects');
         await expect(page).toHaveURL(/view=search&find=LINUX$/);
         await expect(field).toBeFocused();
         await check(page, testInfo, `search-results-${tag}`);
@@ -4406,7 +4413,7 @@ test.describe('Search Bucket', () => {
         const before = searches.length;
         await page.reload();
         await expect(field).toHaveValue('LINUX', { timeout: 30_000 });
-        await expect(page.getByRole('heading', { name: 'Search Keys' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Search Objects' })).toBeVisible();
         await page.waitForTimeout(500);
         expect(searches.length, 'a reload starts no scan').toBe(before);
 
@@ -4422,11 +4429,11 @@ test.describe('Search Bucket', () => {
         await field.fill('beta');
         await page.keyboard.press('Enter');
         await expect(page.getByRole('heading', { name: 'Searching…' })).toBeVisible();
-        await expect(page.getByText('Searching… 20,000 keys scanned, 0 matches')).toBeVisible();
+        await expect(page.getByText('Searching… 20,000 objects scanned, 0 matches')).toBeVisible();
         await page.getByRole('button', { name: 'Stop' }).click();
         release();
         await expect(page.getByRole('heading', { name: 'No Match Yet' })).toBeVisible();
-        await expect(page.getByText(/^Partial: stopped after 20,000 keys/)).toBeVisible();
+        await expect(page.getByText(/^Partial: stopped after 20,000 objects/)).toBeVisible();
         await expect(page.getByRole('heading', { name: 'No Results Found' })).toHaveCount(0);
         await expect(field).toBeFocused();
         // The click after Stop starts no new scan.
@@ -4482,8 +4489,8 @@ test.describe('Search Bucket', () => {
       w.said = [];
       new MutationObserver(() => w.said.push([performance.now(), el.textContent ?? ''])).observe(el, { childList: true, characterData: true, subtree: true });
     });
-    await page.getByRole('searchbox', { name: /^Search keys in/ }).press('Enter');
-    await expect(status).toHaveText(/^Search complete: 0 matches in 60,000 keys$/, { timeout: 30_000 });
+    await page.getByRole('searchbox', { name: /^Search objects in/ }).press('Enter');
+    await expect(status).toHaveText(/^Search complete: 0 matches in 60,000 objects$/, { timeout: 30_000 });
     const said = await page.evaluate(() => (window as unknown as { said: [number, string][] }).said.filter(([, t]) => t !== ''));
     const progress = said.filter(([, t]) => t.startsWith('Searching…'));
     expect(progress.length, JSON.stringify(said)).toBeGreaterThan(0);
@@ -4496,7 +4503,7 @@ test.describe('Search Bucket', () => {
     const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();
     await page.goto(`/_/browse/${BUCKET}/?ui=next&view=search`);
-    const field = page.getByRole('searchbox', { name: /^Search keys in/ });
+    const field = page.getByRole('searchbox', { name: /^Search objects in/ });
     await expect(field).toBeVisible({ timeout: 30_000 });
     expect.soft(await smallTouchTargets(page), 'search idle').toEqual([]);
     await field.fill('linux');

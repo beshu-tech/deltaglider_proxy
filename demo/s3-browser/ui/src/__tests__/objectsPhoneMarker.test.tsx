@@ -48,5 +48,5 @@ test('on a wide screen the marker is the Stored As column, not a second line und
   showObjects(DELETER, { s3: { objects, folders: [] } });
   await screen.findByRole('table');
   expect(screen.getByRole('columnheader', { name: 'Stored As' })).toBeInTheDocument();
-  expect(document.querySelector('.next-lines')).toBeNull();
+  expect(document.querySelector('.next-marked')).toBeNull();
 });

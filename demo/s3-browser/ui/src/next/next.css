@@ -131,9 +131,15 @@
   flex-direction: column;
   min-width: 0;
 }
-/* The line under a file name starts under the name, not under its 16 px icon and 8 px gap. */
-.next-name + .next-caption {
+/* A name with a marker under it keeps the one row height: an 18 px name and a 14 px line fit the 32 px of the cell. */
+.next-marked {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.next-marked > .next-caption {
   padding-inline-start: 24px;
+  line-height: 14px;
 }
 /* On touch the name link of a stacked cell is a full target: the lines under it would leave it 18 px high. */
 @media (pointer: coarse) {

@@ -134,8 +134,9 @@ test('replication: Run Now copies, the row shows the stored count, and Delete Ru
     await d.getByRole('combobox', { name: 'Bucket' }).last().fill(dst);
   });
   await page.getByRole('button', { name: `${rule} Menu` }).click();
-  // Copy only, newer-wins: no question.
-  await page.getByRole('menuitem', { name: 'Run Once' }).click();
+  // Copy only, newer-wins: it still asks, with what the run does.
+  await page.getByRole('menuitem', { name: 'Run Once…' }).click();
+  await page.getByRole('alertdialog', { name: `Run Once ${rule}?` }).getByRole('button', { name: 'Run Once' }).click();
   await expect(page.getByText('Finished: 3 copied')).toBeVisible({ timeout: 60_000 });
   expect(await count(dst, 'a/')).toBe(3);
 

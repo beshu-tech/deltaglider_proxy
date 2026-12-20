@@ -508,7 +508,7 @@ export default function ObjectsPage({
   const withStoredMarker = (name: ReactNode, r: BrowserRow) => {
     const marker = phone && !r._isFolder && r.storageType ? storageChip(r.storageType, Boolean(r.isBaseline)).label : null;
     return marker ? (
-      <span className="next-lines">
+      <span className="next-marked">
         {name}
         <span className="next-quiet next-caption">{marker}</span>
       </span>
