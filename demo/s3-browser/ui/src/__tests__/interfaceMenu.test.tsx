@@ -4,7 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import AccountMenu from '../components/AccountMenu';
 import { MenuButton } from '../kit/Menu';
-import { useInterfaceMenu } from '../next/interfaceMenu';
+import { useMainMenu } from '../next/interfaceMenu';
+import { FrameContext } from '../next/frameContext';
+import { identitySummary } from '../identitySummary';
+import type { WhoamiResponse } from '../adminApi';
 import { switchToNextInterface } from '../nextSwitch';
 import { prefersNextUi, rememberInterface } from '../nextUi';
 import { THEME_STYLES } from '../ThemeContext';
@@ -33,9 +36,18 @@ test('classic: with no switch given (no page there) the menu lists only the styl
 });
 
 /** A main menu of the new interface, built the way every page builds it. */
-function MainMenu({ toClassic }: { toClassic: () => void }) {
-  return <MenuButton label="Main Menu" icon="menu" sections={useInterfaceMenu(toClassic)} />;
+function MainMenu({ toClassic, onLogout }: { toClassic: () => void; onLogout?: () => void }) {
+  return <MenuButton label="Main Menu" icon="menu" sections={useMainMenu({ items: [{ id: 'goto', label: 'Go To…' }], toClassic, onLogout })} />;
 }
+
+const NO_FRAME = { onArrived: () => () => {}, openGoTo: () => {}, claimGoToKey: () => () => {} };
+
+/** What App tells the frame about the session. */
+function inFrame(who: WhoamiResponse | null, ui: React.ReactElement) {
+  return render(<FrameContext.Provider value={{ ...NO_FRAME, who: who ? identitySummary(who, undefined) : null }}>{ui}</FrameContext.Provider>);
+}
+
+const IAM_USER: WhoamiResponse = { mode: 'iam', auth_method: 'iam_browser', user: { name: 'dana', access_key_id: 'AKDANA', is_admin: false } };
 
 test('new: the main menu shows the new interface as selected; Classic interface remembers the choice and goes back', async () => {
   rememberInterface('next');
@@ -73,8 +85,38 @@ test('new: the main menu has a theme control next to the interface choice; it fl
   await user.click(screen.getByRole('button', { name: 'Main Menu' }));
   const menu = await screen.findByRole('menu', { name: 'Main Menu' });
   const labels = within(menu).getAllByRole('menuitem').concat(within(menu).getAllByRole('menuitemcheckbox')).map((i) => i.textContent);
-  expect(labels).toEqual(['Use Dark Theme', 'New Interface (Adwaita)', 'Classic Interface']);
+  expect(labels).toEqual(['Go To…', 'Use Dark Theme', 'New Interface (Adwaita)', 'Classic Interface']);
   await user.click(within(menu).getByRole('menuitem', { name: 'Use Dark Theme' }));
   expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
   expect(localStorage.getItem('dg-theme')).toBe('dark');
+});
+
+test('new: the main menu names who is signed in at its head, and Sign Out ends the menu (UX r5 #5)', async () => {
+  const onLogout = vi.fn();
+  inFrame(IAM_USER, <MainMenu toClassic={vi.fn()} onLogout={onLogout} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Main Menu' }));
+  const menu = await screen.findByRole('menu', { name: 'Main Menu' });
+  const who = within(menu).getByText('dana');
+  expect(who.closest('header, [role="presentation"], div')).toHaveTextContent('User (IAM) · key AKDANA');
+  // The name is the first thing in the menu, before any item, and it is not an item.
+  expect(menu.firstElementChild).toContainElement(who);
+  expect(within(menu).queryByRole('menuitem', { name: /dana/ })).toBeNull();
+  await user.click(within(menu).getByRole('menuitem', { name: 'Sign Out' }));
+  expect(onLogout).toHaveBeenCalledTimes(1);
+});
+
+test('new: a proxy with no authentication says so in the menu', async () => {
+  inFrame({ mode: 'open', user: null }, <MainMenu toClassic={vi.fn()} />);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Main Menu' }));
+  const menu = await screen.findByRole('menu', { name: 'Main Menu' });
+  expect(within(menu).getByText('Open access')).toBeInTheDocument();
+});
+
+test('new: with no frame to tell who is signed in, the menu has no header and no empty section', async () => {
+  render(<MainMenu toClassic={vi.fn()} />);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Main Menu' }));
+  const menu = await screen.findByRole('menu', { name: 'Main Menu' });
+  expect(within(menu).queryByRole('heading')).toBeNull();
+  expect(within(menu).getByRole('menuitem', { name: 'Go To…' })).toBeInTheDocument();
 });

@@ -56,7 +56,7 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
         level={1}
         icon="warning"
         title="Access Settings Cannot Be Loaded"
-        description={fieldSentence(failureText(facts.error ?? config.error ?? users.error, 'The proxy did not answer'))}
+        description={fieldSentence(failureText(facts.error ?? config.error ?? users.error, 'The access settings did not load'))}
         action={<Button variant="pill" onPress={() => void Promise.all([facts.refetch(), config.refetch(), users.refetch()])}>Retry</Button>}
       />
     );

@@ -67,7 +67,7 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
         level={1}
         icon="warning"
         title="Request Rules Cannot Be Loaded"
-        description={fieldSentence(failureText(rules.error ?? config.error, 'The proxy did not answer'))}
+        description={fieldSentence(failureText(rules.error ?? config.error, 'The admission rules did not load'))}
         action={<Button variant="pill" onPress={() => void Promise.all([rules, config].filter((q) => q.error).map((q) => q.refetch()))}>Retry</Button>}
       />
     );

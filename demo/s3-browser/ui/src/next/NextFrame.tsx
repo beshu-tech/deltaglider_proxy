@@ -11,6 +11,7 @@ import { isApplePlatform } from '../platform';
 import { isTextEntry, useRevealFocus } from '../kit/focus';
 import { isGoToKey } from './shortcuts';
 import { uploadBatchToast } from './uploadsView';
+import type { IdentitySummary } from '../identitySummary';
 import { FrameContext } from './frameContext';
 import GoToPalette from './GoToPalette';
 import type { NextUploads } from './useNextUploads';
@@ -19,7 +20,7 @@ import type { NextUploads } from './useNextUploads';
  * What every screen of the new interface shares, mounted once around them: the toast
  * region, so a result that ends on any screen shows once, and Go To… with its keys.
  */
-export default function NextFrame({ uploads, navigate, canAdmin = false, adminSession = false, includeOrigins = false, notice, children }: {
+export default function NextFrame({ uploads, navigate, canAdmin = false, adminSession = false, includeOrigins = false, who = null, notice, children }: {
   /** The upload queue App owns. */
   uploads?: NextUploads;
   /** The app router's navigate (full URLs). */
@@ -30,6 +31,8 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
   adminSession?: boolean;
   /** The bucket listing asks for origins (the same request as the sidebar's). */
   includeOrigins?: boolean;
+  /** Who is signed in: the main menu of every screen names them. */
+  who?: IdentitySummary | null;
   /** A message from App (a sign-in that could not save its keys): one toast for each new `id`. */
   notice?: { id: number; title: string };
   children: ReactNode;
@@ -61,7 +64,7 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
     listeners.current.add(l);
     return () => void listeners.current.delete(l);
   }, []);
-  const frame = useMemo(() => ({ onArrived, openGoTo, claimGoToKey }), [onArrived, openGoTo, claimGoToKey]);
+  const frame = useMemo(() => ({ onArrived, openGoTo, claimGoToKey, who }), [onArrived, openGoTo, claimGoToKey, who]);
   const arrived = useCallback((b: string, p: string) => listeners.current.forEach((l) => l(b, p)), []);
   return (
     <ToastProvider>

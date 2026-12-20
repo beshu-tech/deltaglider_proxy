@@ -64,7 +64,7 @@ const CLASSIC_EXITS = /classicAdminHref\(|rememberInterface\('classic'\)|without
 function classicLeaks(files: Array<{ name: string; source: string }>): string[] {
   return files
     .filter((f) => {
-      const exits = CLASSIC_EXITS.test(f.source) && f.name !== 'settingsNav.ts' && !f.source.includes("label: 'Classic Interface'") && !f.source.includes('useInterfaceMenu(');
+      const exits = CLASSIC_EXITS.test(f.source) && f.name !== 'settingsNav.ts' && !f.source.includes("label: 'Classic Interface'") && !f.source.includes('useMainMenu(');
       const unflagged = f.source
         .split('\n')
         .some((line) => line.includes("buildViewUrl('admin'") && !line.includes('withNextFlag(') && !/return buildViewUrl\('admin', classicAdminPath\(place\)\)/.test(line));
@@ -78,7 +78,7 @@ test('the leak rule catches a classic exit with no menu item, an admin URL with 
   expect(classicLeaks([{ name: 'X.tsx', source: 'navigate(classicAdminHref(place));' }])).toEqual(['X.tsx']);
   expect(classicLeaks([{ name: 'X.tsx', source: "const u = buildViewUrl('admin', 'jobs');" }])).toEqual(['X.tsx']);
   expect(classicLeaks([{ name: 'X.tsx', source: 'const u = buildBrowserUrl({});' }])).toEqual(['X.tsx']);
-  expect(classicLeaks([{ name: 'X.tsx', source: 'useInterfaceMenu(() => navigate(classicAdminHref(place)))' }])).toEqual([]);
+  expect(classicLeaks([{ name: 'X.tsx', source: 'useMainMenu({ toClassic: () => navigate(classicAdminHref(place)) })' }])).toEqual([]);
   expect(classicLeaks([{ name: 'X.tsx', source: "withNextFlag(buildViewUrl('admin', e.path)); toObjectsUrl(buildBrowserUrl({}))" }])).toEqual([]);
 });
 
@@ -300,4 +300,12 @@ test('every src/next dialog with a review step runs on reviewedWrite.ts', () => 
     .filter((f) => /\.tsx?$/.test(f))
     .map((name) => ({ name, source: readFileSync(join(NEXT, name), 'utf8') }));
   expect(reviewRuleBreaks(files)).toEqual([]);
+});
+
+// A fallback is reached only when the proxy answered (a refusal or a 5xx with no text) or the cause is unknown; "no answer" has its own sentence.
+test('no page names "did not answer" as the fallback of a failure it shows', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f))
+    .filter((f) => /failureText\([^\n]*'The proxy did not answer'/.test(readFileSync(join(NEXT, f), 'utf8')));
+  expect(off).toEqual([]);
 });

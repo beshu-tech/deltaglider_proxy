@@ -740,6 +740,22 @@
   font-size: 14px;
   font-weight: 400;
 }
+/* A phone: the ring is centred above the figures; the contents line takes its own row. */
+/* The column must not wrap: a wrapping column sizes the figures too tall. */
+@media (max-width: 599px) {
+  .next-hero__body {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .next-hero__figures {
+    flex: none;
+    align-self: stretch;
+  }
+  .next-figure--wide {
+    grid-column: 1 / -1;
+  }
+}
 .next-hero__none {
   max-width: 96px;
   color: var(--kit-text-secondary);

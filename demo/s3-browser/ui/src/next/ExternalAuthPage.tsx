@@ -117,7 +117,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
         level={1}
         icon="warning"
         title="External Authentication Cannot Be Loaded"
-        description={fieldSentence(failureText(loadFailure, 'The proxy did not answer'))}
+        description={fieldSentence(failureText(loadFailure, 'The providers did not load'))}
         action={<Button variant="pill" onPress={() => void Promise.all([providers, rules, identities, groups].filter((q) => q.error).map((q) => q.refetch()))}>Retry</Button>}
       />
     );

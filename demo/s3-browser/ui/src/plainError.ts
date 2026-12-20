@@ -157,6 +157,9 @@ function errorFacts(err: unknown): ErrorFacts {
 const GENERIC_DETAIL =
   /^(UnknownError|Unknown|Server internal error\.?|internal|Access denied.*|Bad request.*|Requested resource was not found\.?|Rate limited.*|Payload too large.*|Gateway .*|Service unavailable.*|Please reduce your request rate\.?|HTTP \d+)$/i;
 
+/** The text of every scrubbed admin 5xx (`INTERNAL_MESSAGE` in src/api/admin/error.rs). */
+const SCRUBBED_DETAIL = /^internal server error; the server log has the details$/i;
+
 /** The sentence of an HTTP status that says it all, whatever the body. */
 const STATUS_SENTENCE: Record<number, string> = {
   401: 'Your session ended. Sign in again.',
@@ -244,9 +247,9 @@ export function plainError(err: unknown, fallback: string): PlainError {
   }
   const request = knownRequestSentence(facts);
   if (request) return withDetails(request);
-  // An internal server error's text is for the log, not for the user.
-  const internal = facts.code === 'internal' || facts.code === 'InternalError';
-  if (facts.detail && !internal && !GENERIC_DETAIL.test(facts.detail)) return withDetails(asSentence(facts.detail));
+  // The admin API sends a 5xx text only when it wrote it for the client (the rest is its generic text); an S3 InternalError's text is for the log.
+  if (facts.code === 'internal' && facts.detail && SCRUBBED_DETAIL.test(facts.detail)) return withDetails('The proxy hit an internal error. The proxy log has the details.');
+  if (facts.detail && facts.code !== 'InternalError' && !GENERIC_DETAIL.test(facts.detail)) return withDetails(asSentence(facts.detail));
   if (facts.status !== undefined || facts.code) return withDetails(asSentence(fallback));
   return { text: asSentence(raw) };
 }

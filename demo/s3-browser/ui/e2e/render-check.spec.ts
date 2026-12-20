@@ -3314,10 +3314,9 @@ test.describe('Dashboard', () => {
     await expect(title).toBeVisible({ timeout: 30_000 });
 
     // The keyboard turns automatic refresh off and loads once with Refresh.
-    const auto = page.getByRole('switch', { name: 'Refresh Automatically' });
-    await auto.focus();
-    await page.keyboard.press('Space');
-    await expect(auto).not.toBeChecked();
+    const auto = page.getByRole('combobox', { name: 'Refresh automatically' });
+    await auto.selectOption('off');
+    await expect(auto).toHaveValue('off');
     const refresh = page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true });
     await refresh.focus();
     await page.keyboard.press('Enter');
@@ -3337,6 +3336,47 @@ test.describe('Dashboard', () => {
     await page.goto('/_/admin/dashboard');
     await expect(page).toHaveURL(/\?ui=next$/);
     await expect(title).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('Dashboard: a stale scan never overrides the counter, and the hero lines up on a phone', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await growingMetrics(page);
+    // Every bucket: a counter of 305 objects (66% saved) and a scan from 22 minutes ago that saw one object.
+    await page.route('**/_/api/admin/usage', async (route) => {
+      const real = (await (await route.fetch()).json()) as { buckets: Array<Record<string, unknown>> };
+      const scan = {
+        prefix: '', object_count: 1, logical_bytes: 2958, stored_bytes: 3072, reference_bytes: 0, savings_percentage: null, estimated: false,
+        started_at: new Date(Date.now() - 23 * 60_000).toISOString(), scanned_at: new Date(Date.now() - 22 * 60_000).toISOString(), age_seconds: 1320, job_id: 1,
+        totals: { original_bytes: 2958, stored_bytes: 3072, reference_bytes: 0, delta_stored_bytes: 0, passthrough_bytes: 3072, reference_count: 0, delta_count: 0, passthrough_count: 1 },
+      };
+      const buckets = real.buckets.map((b) => ({ ...b, object_count: 305, logical_bytes: 1_000_000, stored_bytes: 340_000, savings_percentage: 66, last_scan_at: 1, never_scanned: false, scan, running: null }));
+      return route.fulfill({ json: { ...real, buckets } });
+    });
+    await signIn(page, DASHBOARD);
+    const hero = page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'Storage Savings' }) });
+    await expect(hero.getByText('66.0%')).toBeVisible({ timeout: 30_000 });
+    await expect(hero).toContainText('Newest scan 22m ago');
+    await expect(page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'Savings by Bucket' }) })).not.toContainText('None saved');
+    // The ring is centred in its card, and the figures are two by two with the contents line across both.
+    const card = (await hero.boundingBox())!;
+    const ring = (await hero.locator('.kit-ring').boundingBox())!;
+    expect(Math.abs(ring.x + ring.width / 2 - (card.x + card.width / 2)), 'the ring is centred').toBeLessThan(2);
+    const figures = await hero.locator('.next-figure').evaluateAll((els) => els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), text: el.textContent ?? '' };
+    }));
+    const numeric = figures.filter((f) => !/Contents/.test(f.text));
+    expect(new Set(numeric.map((f) => f.x)).size, 'two columns').toBe(2);
+    expect(new Set(numeric.map((f) => f.y)).size, 'two rows of numbers').toBe(Math.ceil(numeric.length / 2));
+    const contents = figures.find((f) => /Contents/.test(f.text))!;
+    expect(contents.width, 'the contents line spans both columns').toBeGreaterThan(numeric[0].width * 1.8);
+    expect(contents.height, 'the contents line is one line of text and a caption').toBeLessThan(48);
+    // The main menu says who is signed in.
+    await page.getByRole('button', { name: 'Main Menu' }).click();
+    await expect(page.getByRole('menu', { name: 'Main Menu' })).toContainText('Open access');
+    await expect(page.getByRole('menu', { name: 'Main Menu' })).toContainText('Authentication is off');
+    await ctx.close();
   });
 
   test('Dashboard: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {

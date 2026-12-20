@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { indexUsage } from '../adminApi';
+import { bucketPolicyFor } from '../bucketPolicyLookup';
+import { COST_PRESETS, COST_RATE_STORAGE_KEY, parseCostRate } from '../savings';
+import { readStorage, writeStorage } from '../safeStorage';
 import { useBucketScanQueue } from '../hooks/useBucketScanQueue';
 import { fmtNum } from '../components/dashboard/chartDefaults';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useBackends } from '../queries/backends';
+import { useAdminConfig } from '../queries/config';
 import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries/bucketScans';
 import { useRunList } from '../queries/jobs';
 import { usePrometheusMetrics } from '../queries/metrics';
-import { BoxedGroup, EmptyRow, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
+import { BoxedGroup, EmptyRow, LinkRow, PropertyRow, SelectRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { useToast } from '../kit/toastContext';
 import { AreaChart, Card, CardGrid, ChartLegend, Columns, MeterRows, Ring, Sparkline, SplitBarRows, StatTile, StatusChips, type Meter } from '../kit/Chart';
@@ -16,15 +20,15 @@ import { StatusText, type StatusTone } from '../kit/Status';
 import { withParams } from '../nextUi';
 import { noun } from '../utils';
 import { reachability } from './backendsView';
-import { dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, usageFigures, MAX_HISTORY, SAMPLE_SECONDS, WARM_UP_POINTS, type HistoryPoint, type Totals } from './dashboardView';
+import { CADENCES, dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, usageFigures, MAX_HISTORY, WARM_UP_POINTS, type Cadence, type HistoryPoint, type Totals } from './dashboardView';
 import { failureText } from './errorText';
 import { runHeading, runStatusWord, runTimeText } from './jobRunsView';
 import { ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import { formatClockShort } from '../dateTime';
 
-/** The classic dashboard's cadence; React Query does not poll a hidden tab. */
-const POLL_MS = SAMPLE_SECONDS * 1000;
+/** The seconds between two scrapes for a cadence choice (React Query does not poll a hidden tab). */
+const pollMs = (c: Cadence) => (CADENCES[c] ?? 0) * 1000;
 /** The cadence until the first trend points exist, so the charts start in seconds. */
 const WARM_UP_MS = 1000;
 /** The newest runs the Recent Jobs card lists. */
@@ -65,10 +69,11 @@ function Quiet({ children }: { children: string }) {
 }
 
 /** The buckets that no scan has measured yet and the scans that run: the figures of `GET /usage` and the scan queue. */
-function useSavings() {
+function useSavings(costRate: number) {
   const toast = useToast();
   const usage = useAllUsage();
   const buckets = useScannableBuckets();
+  const config = useAdminConfig();
   const scan = useBucketScanQueue(useInvalidateUsage(), (text) => toast({ title: text }));
   const { seed } = scan;
   // Scans run on the server and go on when this page is gone: the first read joins them again.
@@ -81,7 +86,11 @@ function useSavings() {
   }, [usage.isFetchedAfterMount, usage.data, seed]);
   const names = buckets.data;
   const running = useMemo(() => new Set([...Object.keys(indexUsage(usage.data).running), ...scan.queue.slice(0, 1)]), [usage.data, scan.queue]);
-  const figures = useMemo(() => usageFigures(names ?? [], usage.data ?? [], running), [names, usage.data, running]);
+  const policies = config.data;
+  const compressionOff = useMemo(() => new Set((names ?? []).filter((n) => bucketPolicyFor(policies, n)?.compression === false)), [names, policies]);
+  // The scan ages count from the last read of the usage figures.
+  const now = usage.dataUpdatedAt || Date.now();
+  const figures = useMemo(() => usageFigures(names ?? [], usage.data ?? [], running, { now, costRate, compressionOff }), [names, usage.data, running, now, costRate, compressionOff]);
   const problem = usage.isError
     ? failureText(usage.error, 'The usage figures did not load')
     : buckets.isError
@@ -122,8 +131,11 @@ function SavingsHero({ savings }: { savings: Savings }) {
   const caption = [
     figures.estimate
       ? `${figures.unscanned} of ${figures.buckets} ${noun(figures.buckets, 'bucket')} ${figures.unscanned === 1 ? 'is' : 'are'} not scanned. Their sizes come from the running counters, so these figures are an estimate. A scan gives the exact figures`
-      : 'From the latest scan of each bucket',
+      : 'The running counter of each bucket, which every write updates and a scan checks against the backend',
+    figures.scans,
     figures.reason ? null : figures.note,
+    figures.biggest,
+    `The monthly figure counts the saved size ${figures.rate}`,
   ].filter(Boolean).join('. ');
   return (
     <section className="kit-card next-hero" aria-labelledby="next-hero-title">
@@ -165,6 +177,10 @@ function SavingsHero({ savings }: { savings: Savings }) {
                 <dd>{figures.total.original}</dd>
               </div>
               <div className="next-figure">
+                <dt>Est. Monthly Savings</dt>
+                <dd>{figures.total.monthly}</dd>
+              </div>
+              <div className="next-figure next-figure--wide">
                 <dt>Contents</dt>
                 <dd className="next-figure__small">{figures.total.contents}</dd>
               </div>
@@ -191,6 +207,31 @@ function BucketBars({ savings }: { savings: Savings }) {
     >
       <ChartLegend items={[{ name: 'Stored', tone: 'accent' }, { name: 'Saved', tone: 'soft' }]} />
       <SplitBarRows rows={figures.bars} />
+    </Card>
+  );
+}
+
+/** The buckets with compression off, and what the fleet's own ratio would save on them; with no figures the hero card says why, so this card is left out. */
+function OpportunityCard({ savings }: { savings: Savings }) {
+  const { pending, problem, figures } = savings;
+  if (pending || problem || figures.phase !== 'measured') return null;
+  const { opportunity } = figures;
+  return (
+    <Card
+      title="Left on the Table"
+      list
+      caption={opportunity ? `${opportunity.rows.length} ${noun(opportunity.rows.length, 'bucket')} with compression off. The estimate applies the saving of all buckets to their sizes. Compression is a bucket setting` : 'Every bucket is compressing, or holds under 1 MiB'}
+    >
+      {opportunity ? (
+        <>
+          <PropertyRow label="Estimated" value={opportunity.monthly} />
+          {opportunity.rows.map((r) => (
+            <PropertyRow key={r.name} label={r.name} value={r.text} mono />
+          ))}
+        </>
+      ) : (
+        <EmptyRow>Nothing left to compress</EmptyRow>
+      )}
     </Card>
   );
 }
@@ -250,19 +291,37 @@ function RecentJobsCard() {
   );
 }
 
+const CUSTOM = 'custom';
+
+/** The preset that holds `rate`; a rate none holds (another dashboard saved it) is "custom". */
+function priceChoice(rate: number): string {
+  return COST_PRESETS.some((p) => p.rate === rate) ? String(rate) : CUSTOM;
+}
+
+function priceOptions(rate: number) {
+  const presets = COST_PRESETS.map((p) => ({ value: String(p.rate), label: `${p.label}: $${p.rate}` }));
+  return priceChoice(rate) === CUSTOM ? [...presets, { value: CUSTOM, label: `Other: $${rate}` }] : presets;
+}
+
 /** The Dashboard: storage savings, live traffic, disks and backends at a glance; the exact figures below. */
 export function DashboardView({ version, onSessionExpired }: { version?: string; onSessionExpired: () => void }) {
-  const [auto, setAuto] = useState(true);
+  const [cadence, setCadence] = useState<Cadence>('5s');
+  const [costRate, setCostRate] = useState(() => parseCostRate(readStorage(COST_RATE_STORAGE_KEY)));
+  const chooseRate = (rate: number) => {
+    setCostRate(rate);
+    writeStorage(COST_RATE_STORAGE_KEY, String(rate));
+  };
+  const auto = cadence !== 'off';
   const [historySize, setHistorySize] = useState(0);
   // The history only grows, so the fast cadence ends once.
-  const metrics = usePrometheusMetrics(auto ? (historySize >= WARM_UP_POINTS ? POLL_MS : WARM_UP_MS) : false);
+  const metrics = usePrometheusMetrics(auto ? (historySize >= WARM_UP_POINTS ? pollMs(cadence) : WARM_UP_MS) : false);
   useSessionExpiredOn(metrics.error, onSessionExpired);
   const history = useHistory(metrics.data, metrics.dataUpdatedAt);
   if (historySize !== history.length) setHistorySize(history.length);
-  const savings = useSavings();
+  const savings = useSavings(costRate);
   // The uptime follows the last scrape, not a ticking clock.
   const f = useMemo(() => dashboardFigures(parsePrometheus(metrics.data ?? ''), { now: metrics.dataUpdatedAt, version }), [metrics.data, metrics.dataUpdatedAt, version]);
-  const live = useMemo(() => liveFigures(parsePrometheus(metrics.data ?? ''), history, metrics.dataUpdatedAt, auto), [metrics.data, metrics.dataUpdatedAt, history, auto]);
+  const live = useMemo(() => liveFigures(parsePrometheus(metrics.data ?? ''), history, metrics.dataUpdatedAt, CADENCES[cadence]), [metrics.data, metrics.dataUpdatedAt, history, cadence]);
   const refetch = () => void metrics.refetch();
 
   const head = (
@@ -314,6 +373,7 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
 
         <CardGrid>
           <BucketBars savings={savings} />
+          <OpportunityCard savings={savings} />
           <MeterCard title="Disks" wide rows={f.disks} max={1} mono={false} empty="Not measured yet: the disk monitor measures every 30 seconds" caption="Used space; Low, High and Critical are the proxy's disk levels" />
           {!idle && (
             <>
@@ -399,8 +459,20 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
               <MeterRows rows={f.auth.reasons} mono />
             </BoxedGroup>
           )}
-          <BoxedGroup level={2} title="Updates" caption={auto ? 'Every 5 seconds, while this tab is in view' : undefined}>
-            <SwitchRow title="Refresh Automatically" isSelected={auto} onChange={setAuto} />
+          <BoxedGroup level={2} title="Updates" caption={auto ? `Every ${CADENCES[cadence]} seconds, while this tab is in view` : undefined}>
+            <SelectRow
+              title="Refresh automatically"
+              value={cadence}
+              onChange={setCadence}
+              options={[
+                { value: '5s', label: 'Every 5 seconds' },
+                { value: '30s', label: 'Every 30 seconds' },
+                { value: 'off', label: 'Off' },
+              ]}
+            />
+          </BoxedGroup>
+          <BoxedGroup level={2} title="Storage Cost" caption="The price that turns the saved size into a monthly figure">
+            <SelectRow title="Price per GiB and month" value={priceChoice(costRate)} onChange={(v) => chooseRate(v === CUSTOM ? costRate : Number(v))} options={priceOptions(costRate)} />
           </BoxedGroup>
         </div>
       </div>

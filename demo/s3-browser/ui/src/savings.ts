@@ -174,6 +174,18 @@ export function monthlyCost(bytes: number, ratePerGbMonth: number): number {
 /** Default storage price in $/GiB/mo when none is persisted. */
 export const DEFAULT_COST_RATE = 0.00524;
 
+/** The storage prices both dashboards offer, in $/GiB/mo. */
+export const COST_PRESETS = [
+  { label: 'AWS S3', rate: 0.023 },
+  { label: 'AWS S3 IA', rate: 0.0125 },
+  { label: 'Hetzner', rate: 0.00524 },
+  { label: 'Backblaze', rate: 0.006 },
+  { label: 'Cloudflare R2', rate: 0 },
+] as const;
+
+/** The localStorage key of the chosen price (both dashboards). */
+export const COST_RATE_STORAGE_KEY = 'dg-cost-per-gb';
+
 /** Parse a persisted cost rate. Missing, non-numeric, non-finite or negative
  *  → `DEFAULT_COST_RATE`, so a corrupt stored value never yields NaN costs. */
 export function parseCostRate(raw: string | null | undefined): number {

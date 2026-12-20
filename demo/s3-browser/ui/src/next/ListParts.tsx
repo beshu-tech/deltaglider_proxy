@@ -23,7 +23,7 @@ export function LoadFailed({ title, error, onRetry }: { title: string; error: un
     <Placeholder
       icon="warning"
       title={title}
-      description={fieldSentence(failureText(error, 'The proxy did not answer'))}
+      description={fieldSentence(failureText(error, 'The list did not load'))}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );

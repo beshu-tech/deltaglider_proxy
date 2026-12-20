@@ -95,7 +95,7 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
       level={level}
       icon="warning"
       title="Users Cannot Be Loaded"
-      description={fieldSentence(failureText(error, 'The proxy did not answer'))}
+      description={fieldSentence(failureText(error, 'The users did not load'))}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );

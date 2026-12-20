@@ -1,6 +1,7 @@
 import { Fragment, useContext, type ReactNode } from 'react';
 import {
   Button as RacButton,
+  Header,
   Menu,
   MenuItem,
   MenuSection,
@@ -30,7 +31,9 @@ function MenuPopover({ placement, children }: { placement: 'bottom end' | 'botto
   );
 }
 
-function Section({ entries }: { entries: MenuEntry[] }) {
+function Section({ entries: all }: { entries: MenuEntry[] }) {
+  const head = all.find((e) => e.header);
+  const entries = all.filter((e) => !e.header);
   const isCheckSection = entries.some((e) => e.checked !== undefined);
   const onSelectionChange = (next: Selection) => {
     if (next === 'all') return;
@@ -44,6 +47,12 @@ function Section({ entries }: { entries: MenuEntry[] }) {
       selectedKeys={isCheckSection ? checkedKeys(entries) : undefined}
       onSelectionChange={isCheckSection ? onSelectionChange : undefined}
     >
+      {head && (
+        <Header className="kit-menu__who">
+          <span className="kit-menu__who-name">{head.label}</span>
+          {head.header?.detail && <span className="kit-menu__who-detail">{head.header.detail}</span>}
+        </Header>
+      )}
       {entries.map((e) => (
         <MenuItem
           key={e.id}

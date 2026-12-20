@@ -154,7 +154,7 @@ export function VerifyPage({ rule, onSessionExpired }: Props) {
         level={1}
         icon="warning"
         title="The Verification Cannot Be Loaded"
-        description={fieldSentence(failureText(status.error, 'The proxy did not answer'))}
+        description={fieldSentence(failureText(status.error, 'The verify status did not load'))}
         action={<Button variant="pill" onPress={() => void status.refetch()}>Retry</Button>}
       />
     );

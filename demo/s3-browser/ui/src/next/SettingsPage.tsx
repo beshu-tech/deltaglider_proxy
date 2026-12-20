@@ -6,14 +6,13 @@ import { BREAKPOINT } from '../components/shared-styles';
 import { useIsNarrow } from '../useIsNarrow';
 import { buildBrowserUrl } from '../urlState';
 import { toObjectsUrl } from '../objectsUrl';
-import { useInterfaceMenu } from './interfaceMenu';
+import { useMainMenu } from './interfaceMenu';
 import { settingsLeaf, settingsPath, type SettingsRoute } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { useFocusKeeper } from '../kit/focus';
-import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { TopBar, ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
@@ -104,17 +103,16 @@ export default function SettingsPage({ route, search = '', version, navigate, on
   const sidebar = <SidebarTree label="Settings sections" groups={groups} current={settingsLeaf(route)} />;
   const views = switcherViews(toObjectsUrl(buildBrowserUrl({})), board ? SETTINGS_HOME : settingsHref(route));
   const openGoTo = useOpenGoTo();
-  const interfaceMenu = useInterfaceMenu(() => navigate(classicAdminHref(place)));
-  const mainMenu: MenuEntry[][] = [
-    [
+  const mainMenu = useMainMenu({
+    toClassic: () => navigate(classicAdminHref(place)),
+    onLogout,
+    items: [
       { id: 'goto', label: 'Go To…', onAction: openGoTo },
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
       { id: 'help', label: 'Help', href: docHref() },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
     ],
-    ...interfaceMenu,
-    [{ id: 'signout', label: 'Sign Out', onAction: onLogout }],
-  ];
+  });
 
   return (
     <RouterProvider navigate={(to: string) => navigate(to)}>

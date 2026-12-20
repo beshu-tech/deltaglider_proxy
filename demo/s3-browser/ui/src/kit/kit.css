@@ -621,6 +621,24 @@
   color: var(--kit-text-muted);
   cursor: default;
 }
+.kit-menu__who {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 280px;
+  padding: 8px 12px;
+}
+.kit-menu__who-name {
+  color: var(--kit-text);
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.kit-menu__who-detail {
+  color: var(--kit-text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .kit-menu__check {
   display: inline-flex;
   width: 16px;

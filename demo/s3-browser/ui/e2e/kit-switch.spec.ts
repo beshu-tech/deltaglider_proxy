@@ -4,13 +4,13 @@
  * the top and at the bottom. The knob once stopped 8 px short of the right edge, because the track
  * was laid out in content-box. A click also never scrolls the page: the hidden input of a switch
  * that is not positioned sat at the page's edge, so focusing it scrolled the page and the next
- * click (Dashboard, Refresh Automatically) landed on another element.
+ * click (Audit log, Refresh Automatically) landed on another element.
  */
 import { test, expect, type Locator, type Page } from './fixtures';
 
 const PASSWORD = 'testpass';
 const TOLERANCE = 1;
-const PAGES = ['/_/admin/dashboard?ui=next', '/_/admin/diagnostics/logs?ui=next', '/_/admin/diagnostics/audit?ui=next'];
+const PAGES = ['/_/admin/diagnostics/logs?ui=next', '/_/admin/diagnostics/audit?ui=next'];
 
 async function gaps(row: Locator) {
   const track = (await row.locator('.kit-switch').boundingBox())!;

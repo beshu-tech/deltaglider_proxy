@@ -66,7 +66,7 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
       level={level}
       icon="warning"
       title="Groups Cannot Be Loaded"
-      description={fieldSentence(failureText(error, 'The proxy did not answer'))}
+      description={fieldSentence(failureText(error, 'The groups did not load'))}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );

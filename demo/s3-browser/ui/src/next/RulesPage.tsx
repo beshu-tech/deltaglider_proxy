@@ -197,7 +197,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         level={1}
         icon="warning"
         title={`${t.title} Cannot Be Loaded`}
-        description={fieldSentence(failureText(storage.error ?? jobs.error, 'The proxy did not answer'))}
+        description={fieldSentence(failureText(storage.error ?? jobs.error, 'The rules did not load'))}
         action={<Button variant="pill" onPress={() => void Promise.all([storage, jobs].filter((q) => q.error).map((q) => q.refetch()))}>Retry</Button>}
       />
     );

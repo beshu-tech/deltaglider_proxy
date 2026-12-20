@@ -115,7 +115,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
         level={1}
         icon="warning"
         title="System Settings Cannot Be Loaded"
-        description={fieldSentence(failureText(advanced.error ?? config.error, 'The proxy did not answer'))}
+        description={fieldSentence(failureText(advanced.error ?? config.error, 'The system settings did not load'))}
         action={<Button variant="pill" onPress={() => void Promise.all([advanced.refetch(), config.refetch()])}>Retry</Button>}
       />
     );

@@ -37,7 +37,7 @@ import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries
 import { indexUsage, type AdminConfig, type BucketUsage } from '../adminApi';
 import { useBucketScanQueue, type QueueProgress } from '../hooks/useBucketScanQueue';
 import { formatBytes, relativeTime } from '../utils';
-import { monthlyCost, parseCostRate, summarizeScopeSavings } from '../savings';
+import { COST_RATE_STORAGE_KEY, monthlyCost, parseCostRate, summarizeScopeSavings } from '../savings';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
 import DashboardGrid from './dashboard/DashboardGrid';
 import Panel from './dashboard/Panel';
@@ -71,8 +71,6 @@ export interface BucketRow {
 interface Props {
   config: AdminConfig | null;
 }
-
-// COST_PRESETS now lives in HeroSavingsPanel.tsx (sole consumer).
 
 const NO_BUCKETS: string[] = [];
 
@@ -117,7 +115,7 @@ export default function AnalyticsSection({ config }: Props) {
   useEffect(() => {
     writeStorage('dgp-top-sort', topBucketsSort);
   }, [topBucketsSort]);
-  const [costRate, setCostRate] = useState(() => parseCostRate(readStorage('dg-cost-per-gb')));
+  const [costRate, setCostRate] = useState(() => parseCostRate(readStorage(COST_RATE_STORAGE_KEY)));
   // The cost-rate cog popover (and the COST_PRESETS list, and the
   // localStorage setter) all live inside HeroSavingsPanel now —
   // AnalyticsSection just owns the rate value + the save callback so
@@ -125,7 +123,7 @@ export default function AnalyticsSection({ config }: Props) {
 
   const saveCostRate = (rate: number) => {
     setCostRate(rate);
-    writeStorage('dg-cost-per-gb', String(rate));
+    writeStorage(COST_RATE_STORAGE_KEY, String(rate));
   };
 
   // The fan-out queue and the live progress of its head (shared with the

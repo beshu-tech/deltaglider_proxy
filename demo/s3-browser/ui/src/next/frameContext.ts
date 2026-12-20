@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
+import type { IdentitySummary } from '../identitySummary';
 
 type Arrived = (bucket: string, prefix: string) => void;
 
@@ -7,7 +8,14 @@ export const FrameContext = createContext<{
   onArrived: (listener: Arrived) => () => void;
   openGoTo: () => void;
   claimGoToKey: (handler: () => void) => () => void;
-}>({ onArrived: () => () => {}, openGoTo: () => {}, claimGoToKey: () => () => {} });
+  /** Who is signed in (App reads it once; null: no frame told). */
+  who: IdentitySummary | null;
+}>({ onArrived: () => () => {}, openGoTo: () => {}, claimGoToKey: () => () => {}, who: null });
+
+/** Who is signed in, for the main menu. */
+export function useSignedInAs(): IdentitySummary | null {
+  return useContext(FrameContext).who;
+}
 
 /** While mounted, the Go To key (Ctrl+K) runs `handler` instead of opening Go To… (the docs use it for their own search). */
 export function useClaimGoToKey(handler: () => void) {

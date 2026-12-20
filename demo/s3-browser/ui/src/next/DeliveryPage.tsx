@@ -142,7 +142,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
         level={1}
         icon="warning"
         title="Event Delivery Cannot Be Loaded"
-        description={fieldSentence(failureText(advanced.error, 'The proxy did not answer'))}
+        description={fieldSentence(failureText(advanced.error, 'The delivery settings did not load'))}
         action={<Button variant="pill" onPress={() => void advanced.refetch()}>Retry</Button>}
       />
     );

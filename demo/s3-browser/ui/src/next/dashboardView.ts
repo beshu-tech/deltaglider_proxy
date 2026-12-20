@@ -8,11 +8,11 @@ import { fmtDuration, fmtNum, fmtPct } from '../components/dashboard/chartDefaul
 import { fmtLatencyBound, fmtRatioBound, histogramBars, histStats, nonZeroByLabel, val, type ParsedMetric } from '../components/dashboard/prometheus';
 import { backendTypeWords } from '../backendTypeWords';
 import { operationWords } from '../words';
-import { storedAboveOriginalNote, summarizeScopeSavings } from '../savings';
+import { biggestSaveSentence, monthlyCost, storedAboveOriginalNote, summarizeScopeSavings } from '../savings';
 import { scanCallToAction } from '../scanQueue';
 import { counterOf, NOT_SCANNED } from '../usageCounter';
 import { cacheMissSeverity, serverErrorSeverity } from '../statusTone';
-import { cacheEntrySubtitle, formatBytes, noun } from '../utils';
+import { cacheEntrySubtitle, formatBytes, noun, relativeTime } from '../utils';
 import type { Column, Meter, SplitBar } from '../kit/Chart';
 import { NO_VALUE } from '../kit/logic';
 import type { StatusTone } from '../kit/Status';
@@ -219,33 +219,59 @@ function noSavingsReason(original: number, stored: number, savedBytes: number): 
   return `Nothing saved yet: savings start when a bucket stores similar versions of a file, such as the releases of one build.${stored > original ? ' Until then the stored size can be a little above the original size.' : ''}`;
 }
 
-/** The footing of one bucket's figures: its newest scan, else its counter (an estimate), else nothing. */
+/** The footing of one bucket's figures: its running counter, else its newest scan, else nothing. */
 interface Measure {
   logical: number;
   stored: number;
   objects: number;
 }
 
+/** What the savings figures need besides the usage rows. */
+export interface UsageOptions {
+  /** The time "scanned 22m ago" counts from. */
+  now: number;
+  /** The storage price in $ per GiB and month. */
+  costRate: number;
+  /** The buckets with compression off (their policy). */
+  compressionOff: ReadonlySet<string>;
+}
+
+/** A bucket under this size is left out of "Left on the table": its estimate is noise. */
+const OPPORTUNITY_MIN_BYTES = 1024 * 1024;
+
+/** "$1.50", "<$0.01" (a sub-cent amount is not zero); the classic Analytics rule. */
+function dollars(v: number): string {
+  return v > 0 && v < 0.01 ? '<$0.01' : `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** "at $0.00524/GiB". */
+function rateWords(rate: number): string {
+  return `at $${Number(rate.toFixed(5))}/GiB`;
+}
+
 /**
  * The savings of all buckets (the ring and its figures) and one split bar per
  * bucket, largest original first. Each bar is its bucket's original size:
- * stored, then saved. A bucket counts as scanned when it has a scan; its
- * figures are the scan's. Until a bucket is scanned, the figures are its
- * running counter, an estimate, and a counter that knows nothing adds
- * nothing. `names` are the buckets that exist (the S3 list, as the classic
- * dashboard has them): a bucket with no usage row is a bucket that is not
- * scanned, not a bucket that is not there. `scanning`: the buckets a scan runs on.
+ * stored, then saved. The figures of a bucket are its running counter, the
+ * one reading the Buckets page has: a scan reconciles the counter, and the
+ * writes since keep it current, so an older scan never overrides it. The
+ * scan only says when the counter was last checked. A counter no scan
+ * reconciled is an estimate, and one that knows nothing adds nothing. `names`
+ * are the buckets that exist (the S3 list, as the classic dashboard has
+ * them): a bucket with no usage row is a bucket that is not scanned, not a
+ * bucket that is not there. `scanning`: the buckets a scan runs on.
  */
-export function usageFigures(names: readonly string[], list: readonly BucketUsage[], scanning: ReadonlySet<string>) {
+export function usageFigures(names: readonly string[], list: readonly BucketUsage[], scanning: ReadonlySet<string>, { now, costRate, compressionOff }: UsageOptions) {
   const byName = new Map(list.map((b) => [b.bucket, b]));
   const rows = names.map((name) => {
     const u = byName.get(name);
     const counter = counterOf(u);
     const scan = u?.scan ?? null;
-    const measure: Measure | null = scan
-      ? { logical: scan.logical_bytes, stored: scan.stored_bytes, objects: scan.object_count }
-      : counter && { logical: counter.logical_bytes, stored: counter.stored_bytes, objects: counter.object_count };
-    return { name, scanned: scan !== null, estimated: Boolean(scan?.estimated), measure, scanning: scanning.has(name) };
+    const measure: Measure | null = counter
+      ? { logical: counter.logical_bytes, stored: counter.stored_bytes, objects: counter.object_count }
+      : scan && { logical: scan.logical_bytes, stored: scan.stored_bytes, objects: scan.object_count };
+    const scannedAt = scan ? Date.parse(scan.scanned_at) : u?.last_scan_at ? u.last_scan_at * 1000 : NaN;
+    return { name, scanned: scan !== null, measure, scannedAt: Number.isNaN(scannedAt) ? null : scannedAt, scanning: scanning.has(name) };
   });
   const measured = rows.flatMap((r) => (r.measure ? [r.measure] : []));
   const original = measured.reduce((a, m) => a + m.logical, 0);
@@ -254,6 +280,7 @@ export function usageFigures(names: readonly string[], list: readonly BucketUsag
   const all = summarizeScopeSavings(original, stored);
   const unscanned = rows.filter((r) => !r.scanned).length;
   const phase = rows.length === 0 ? ('none' as const) : unscanned === rows.length ? ('ready' as const) : ('measured' as const);
+  const ago = (at: number) => relativeTime(at, { now });
   const bars: SplitBar[] = [...rows]
     .sort((a, b) => (b.measure?.logical ?? 0) - (a.measure?.logical ?? 0) || a.name.localeCompare(b.name))
     .map((r) => {
@@ -272,9 +299,22 @@ export function usageFigures(names: readonly string[], list: readonly BucketUsag
         // Stored above the original fills the whole bar: nothing saved.
         parts: m ? [Math.min(m.stored, m.logical), Math.max(0, m.logical - m.stored)] : [0, 0],
         text: r.scanning ? 'Scanning…' : m ? savedWords(m.logical, m.stored) : 'Empty',
-        detail: empty ? undefined : `${formatBytes(m.stored)} stored of ${formatBytes(m.logical)}`,
+        detail: empty ? undefined : `${formatBytes(m.stored)} stored of ${formatBytes(m.logical)}${r.scannedAt === null ? '' : ` · scanned ${ago(r.scannedAt)}`}`,
       } satisfies SplitBar;
     });
+  const scanTimes = rows.flatMap((r) => (r.scannedAt === null ? [] : [r.scannedAt]));
+  const newest = scanTimes.length > 0 ? Math.max(...scanTimes) : null;
+  const oldest = scanTimes.length > 0 ? Math.min(...scanTimes) : null;
+  const best = rows.reduce<{ name: string; saved: number } | null>((top, r) => {
+    const saved = r.measure ? summarizeScopeSavings(r.measure.logical, r.measure.stored).savedBytes : 0;
+    return saved > (top?.saved ?? 0) ? { name: r.name, saved } : top;
+  }, null);
+  // The fleet's own ratio, applied to the buckets that do not compress.
+  const fleetRatio = all.pctOneDecimal / 100;
+  const off = rows
+    .filter((r) => r.measure && compressionOff.has(r.name) && r.measure.logical > OPPORTUNITY_MIN_BYTES)
+    .sort((a, b) => b.measure!.logical - a.measure!.logical)
+    .map((r) => ({ name: r.name, logical: r.measure!.logical, monthly: monthlyCost(r.measure!.logical * fleetRatio, costRate) }));
   const reason = noSavingsReason(original, stored, all.savedBytes);
   return {
     phase,
@@ -282,8 +322,10 @@ export function usageFigures(names: readonly string[], list: readonly BucketUsag
     buckets: rows.length,
     /** The buckets with no scan. */
     unscanned,
-    /** The figures count a bucket by its counter: an estimate. */
+    /** The figures count a bucket by its counter that no scan reconciled: an estimate. */
     estimate: phase === 'measured' && unscanned > 0,
+    /** When the buckets were last scanned; null when none was. */
+    scans: newest === null ? null : `Newest scan ${ago(newest)}${oldest !== null && oldest !== newest ? `, oldest ${ago(oldest)}` : ''}`,
     /** The words of the button that scans the buckets with no scan; "Rescan all" once every bucket has one. */
     cta: unscanned > 0 ? scanCallToAction(unscanned, rows.length) : 'Rescan all',
     /** What the call to action scans: the buckets with no scan, else every bucket. */
@@ -299,7 +341,15 @@ export function usageFigures(names: readonly string[], list: readonly BucketUsag
       saved: formatBytes(all.savedBytes),
       share: reason ? NO_VALUE : all.pctOneDecimal > 0 ? `${all.pctOneDecimal.toFixed(1)}%` : '<0.1%',
       contents: `${fmtNum(objects)} ${noun(objects, 'object')} in ${fmtNum(rows.length)} ${noun(rows.length, 'bucket')}`,
+      /** The saved bytes at the storage price. */
+      monthly: `${dollars(monthlyCost(all.savedBytes, costRate))}/mo`,
     },
+    /** The price the monthly figure counts at. */
+    rate: rateWords(costRate),
+    /** "releases saves the most: 1.9 MiB"; null when no bucket saves. */
+    biggest: best ? biggestSaveSentence(best.name, formatBytes(best.saved)) : null,
+    /** What the buckets with compression off would save at the fleet's ratio; null when none is worth a line. */
+    opportunity: off.length > 0 ? { monthly: `+$${off.reduce((a, r) => a + r.monthly, 0).toFixed(2)}/mo`, rows: off.map((r) => ({ name: r.name, text: `${formatBytes(r.logical)} · est. +$${r.monthly.toFixed(2)}/mo` })) } : null,
     bars: bars.slice(0, MAX_BUCKET_BARS),
     more: Math.max(0, bars.length - MAX_BUCKET_BARS),
   };
@@ -364,9 +414,11 @@ export function diskMeters(m: Metrics): Meter[] {
 
 /** History points before the trend lines start. */
 export const WARM_UP_POINTS = 2;
-/** The newest points the charts keep, and the seconds between two of them once the trend lines run. */
+/** The newest points the charts keep. */
 export const MAX_HISTORY = 60;
-export const SAMPLE_SECONDS = 5;
+/** The automatic refresh choices: the seconds between two scrapes, null = off. */
+export const CADENCES = { '5s': 5, '30s': 30, off: null } as const;
+export type Cadence = keyof typeof CADENCES;
 
 /** "0.4/s", "12/s"; a rate that rounds to 0.0 but is not zero reads "<0.1/s". */
 export function rateText(n: number): string {
@@ -380,11 +432,11 @@ function rateTileValue(n: number): string {
 }
 
 /** The note under "Recent Activity" for the trend lines: how much history exists, never a window the data does not fill. */
-function historyNote(window: string, points: number, auto: boolean): string {
-  if (!auto) return `${window} of data so far. Automatic refresh is off: each Refresh adds a sample`;
-  const cadence = `sample every ${SAMPLE_SECONDS} seconds while this tab is in view`;
+function historyNote(window: string, points: number, sampleSeconds: number | null): string {
+  if (sampleSeconds === null) return `${window} of data so far. Automatic refresh is off: each Refresh adds a sample`;
+  const cadence = `sample every ${sampleSeconds} seconds while this tab is in view`;
   if (points >= MAX_HISTORY) return `The last ${window}, a ${cadence}`;
-  return `${window} of data so far; the charts keep the last ${(MAX_HISTORY * SAMPLE_SECONDS) / 60} min. A ${cadence}`;
+  return `${window} of data so far; the charts keep the last ${(MAX_HISTORY * sampleSeconds) / 60} min. A ${cadence}`;
 }
 
 /** Requests per second of one history point. */
@@ -400,11 +452,11 @@ interface LiveTile {
 }
 
 /**
- * The live tiles. `idle`: no request since the proxy started, so no tile.
+ * The live tiles. `sampleSeconds`: the seconds between two scrapes (null: automatic refresh is off). `idle`: no request since the proxy started, so no tile.
  * `warming`: too few samples for a trend, so the tiles show the figures since
  * the proxy started. `live`: the figures of the kept window, with trend lines.
  */
-export function liveFigures(m: Metrics, history: HistoryPoint[], now: number, auto: boolean) {
+export function liveFigures(m: Metrics, history: HistoryPoint[], now: number, sampleSeconds: number | null) {
   const requests = sumOf(m, 'deltaglider_http_requests_total');
   const start = val(m, 'process_start_time_seconds');
   const uptime = uptimeText(start, now);
@@ -476,8 +528,8 @@ export function liveFigures(m: Metrics, history: HistoryPoint[], now: number, au
   return {
     state: live ? ('live' as const) : ('warming' as const),
     note: live
-      ? historyNote(window, history.length, auto)
-      : auto
+      ? historyNote(window, history.length, sampleSeconds)
+      : sampleSeconds !== null
         ? 'Collecting data: the trend lines start in a few seconds. Until then each tile shows the figure since the proxy started.'
         : 'Automatic refresh is off: each Refresh adds a sample. Until there are two, each tile shows the figure since the proxy started.',
     window,

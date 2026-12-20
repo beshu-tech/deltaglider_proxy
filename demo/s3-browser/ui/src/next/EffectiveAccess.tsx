@@ -56,7 +56,7 @@ type TraceAnswer = { iam: IamTrace; resolved: { source_ip?: string | null } };
 
 function AccessAnswer({ pending, answer }: { pending: string | null; answer: { data?: TraceAnswer; error: unknown; isFetching: boolean } }) {
   if (pending) return <EmptyRow>{pending}</EmptyRow>;
-  if (answer.error) return <EmptyRow>{failureText(answer.error, 'The proxy did not answer')}</EmptyRow>;
+  if (answer.error) return <EmptyRow>{failureText(answer.error, 'The effective access did not load')}</EmptyRow>;
   const iam = answer.data?.iam;
   if (!iam) return <EmptyRow>Checking…</EmptyRow>;
   const verdict = accessVerdict(iam);

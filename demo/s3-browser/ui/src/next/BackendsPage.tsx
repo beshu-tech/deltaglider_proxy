@@ -77,7 +77,7 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
       level={level}
       icon="warning"
       title="Backends Cannot Be Loaded"
-      description={failureText(error, 'The proxy did not answer')}
+      description={failureText(error, 'The backends did not load')}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );

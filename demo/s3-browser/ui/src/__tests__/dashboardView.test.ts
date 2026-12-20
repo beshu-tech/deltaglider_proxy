@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'vitest';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { NO_VALUE } from '../kit/logic';
-import { dashboardFigures, diskMeters, MAX_BUCKET_BARS, MAX_HISTORY, liveFigures, nextSnapshot, rateText, uptimeText, usageFigures, type HistoryPoint } from '../next/dashboardView';
+import { dashboardFigures, diskMeters, MAX_BUCKET_BARS, MAX_HISTORY, liveFigures, nextSnapshot, rateText, uptimeText, usageFigures, type HistoryPoint, type UsageOptions } from '../next/dashboardView';
+import { bucketRows, savingsOf, sizeText } from '../next/bucketsView';
+import { DEFAULT_COST_RATE } from '../savings';
 import { ringShare, stackSeries } from '../kit/chartLogic';
 import { METRICS_FIXTURE } from '../test/metrics';
 import { usageScan } from '../test/usage';
 import type { BucketUsage } from '../adminApi';
 
 const m = parsePrometheus(METRICS_FIXTURE);
+const OPTS: UsageOptions = { now: Date.parse('2026-12-01T01:00:00Z'), costRate: DEFAULT_COST_RATE, compressionOff: new Set() };
 
 describe('dashboard figures', () => {
   test('requests: total, average latency, the 5xx share with its tone, and 4xx apart', () => {
@@ -87,15 +90,16 @@ describe('storage savings from the scans and the usage counters', () => {
   });
   /** A bucket with a running counter and no scan. */
   const counted = (name: string, logical: number, stored: number): BucketUsage => ({ ...bucket(name, logical, stored), last_scan_at: null, never_scanned: true, scan: null });
-  const figures = (list: BucketUsage[], scanning: string[] = []) => usageFigures(list.map((b) => b.bucket), list, new Set(scanning));
+  const NOW = Date.parse('2026-12-01T01:00:00Z');
+  const figures = (list: BucketUsage[], scanning: string[] = [], over: Partial<UsageOptions> = {}) => usageFigures(list.map((b) => b.bucket), list, new Set(scanning), { now: NOW, costRate: DEFAULT_COST_RATE, compressionOff: new Set(), ...over });
 
   test('the ring share, the totals and one split bar per bucket, largest original first', () => {
     const f = figures([bucket('small', 1024, 512), bucket('big', 4096, 1024), bucket('empty', 0, 0)]);
     expect(f.share).toBeCloseTo(0.7);
-    expect(f.total).toEqual({ stored: '1.5 KiB', original: '5.0 KiB', saved: '3.5 KiB', share: '70.0%', contents: '3 objects in 3 buckets' });
+    expect(f.total).toEqual({ stored: '1.5 KiB', original: '5.0 KiB', saved: '3.5 KiB', share: '70.0%', contents: '3 objects in 3 buckets', monthly: '<$0.01/mo' });
     expect(f.bars.map((b) => [b.name, b.parts, b.text, b.detail])).toEqual([
-      ['big', [1024, 3072], '75.0% saved', '1.0 KiB stored of 4.0 KiB'],
-      ['small', [512, 512], '50.0% saved', '512 B stored of 1.0 KiB'],
+      ['big', [1024, 3072], '75.0% saved', '1.0 KiB stored of 4.0 KiB · scanned 59m ago'],
+      ['small', [512, 512], '50.0% saved', '512 B stored of 1.0 KiB · scanned 59m ago'],
       ['empty', [0, 0], 'Empty', undefined],
     ]);
     expect([f.more, f.reason, f.phase, f.unscanned, f.estimate]).toEqual([0, null, 'measured', 0, false]);
@@ -136,7 +140,7 @@ describe('storage savings from the scans and the usage counters', () => {
 
   test('buckets with no scan: ready to measure, one "not scanned" row per bucket, never "no buckets" or "empty"', () => {
     // `releases` has a counter that reads zero (never scanned): unknown, not empty. `db-archive` has no row at all.
-    const f = usageFigures(['releases', 'db-archive'], [counted('releases', 0, 0)], new Set());
+    const f = usageFigures(['releases', 'db-archive'], [counted('releases', 0, 0)], new Set(), OPTS);
     expect([f.phase, f.unscanned, f.cta, f.estimate]).toEqual(['ready', 2, 'Scan all buckets', false]);
     expect(f.bars.map((b) => [b.name, b.text, b.detail])).toEqual([
       ['db-archive', 'Not scanned', undefined],
@@ -145,27 +149,75 @@ describe('storage savings from the scans and the usage counters', () => {
   });
 
   test('one bucket: the call to action names the bucket', () => {
-    expect(usageFigures(['releases'], [], new Set()).cta).toBe('Scan the bucket');
+    expect(usageFigures(['releases'], [], new Set(), OPTS).cta).toBe('Scan the bucket');
   });
 
   test('some buckets scanned: the figures count, the rest are an estimate from their counters, and the call to action counts them', () => {
-    const f = usageFigures(['a', 'b', 'c'], [bucket('a', 1000, 250), counted('b', 2000, 1000)], new Set());
+    const f = usageFigures(['a', 'b', 'c'], [bucket('a', 1000, 250), counted('b', 2000, 1000)], new Set(), OPTS);
     expect([f.phase, f.unscanned, f.cta, f.estimate, f.toScan]).toEqual(['measured', 2, 'Scan 2 more buckets', true, ['b', 'c']]);
     expect(f.total).toMatchObject({ original: '2.9 KiB', stored: '1.2 KiB' });
     expect(f.bars.map((b) => [b.name, b.text, b.detail])).toEqual([
       ['b', 'Not scanned', '≈ 1000 B stored of 2.0 KiB'],
-      ['a', '75.0% saved', '250 B stored of 1000 B'],
+      ['a', '75.0% saved', '250 B stored of 1000 B · scanned 59m ago'],
       ['c', 'Not scanned', undefined],
     ]);
   });
 
+  /** The counter of db-archive after 305 writes since its scan found one object. */
+  const stale = (): BucketUsage => ({
+    ...bucket('db-archive', 3072, 2958), object_count: 305, logical_bytes: 1_000_000, stored_bytes: 340_000,
+    scan: usageScan({ object_count: 1, logical_bytes: 2958, stored_bytes: 3072, scanned_at: '2026-12-01T00:38:00Z' }),
+  });
+
+  test('the figures are the running counter, never an older scan: the bucket page and the Dashboard agree (UX r5 #1)', () => {
+    const list = [stale(), bucket('releases', 6000, 2000)];
+    const f = figures(list);
+    expect(f.bars.map((b) => [b.name, b.text, b.detail])).toEqual([
+      ['db-archive', '66.0% saved', '332.0 KiB stored of 976.6 KiB · scanned 22m ago'],
+      ['releases', '66.6% saved', '2.0 KiB stored of 5.9 KiB · scanned 59m ago'],
+    ]);
+    expect(f.total.contents).toBe('306 objects in 2 buckets');
+    // One reading: each bar says what the bucket page says for the same row.
+    for (const row of bucketRows(list.map((b) => ({ name: b.bucket })), undefined, list)) {
+      const bar = f.bars.find((b) => b.name === row.name)!;
+      expect(savingsOf(row)).not.toBeNull();
+      // The page rounds to a whole percent, the bar keeps one decimal: the same figure.
+      expect(Math.abs(parseFloat(bar.text) - parseFloat(savingsOf(row)!))).toBeLessThan(1);
+      expect(bar.detail).toContain(sizeText(row.usage).replace('≈ ', ''));
+    }
+  });
+
+  test('the scan age is said once for the whole: the newest, and the oldest when they differ', () => {
+    expect(figures([stale(), bucket('releases', 6000, 2000)]).scans).toBe('Newest scan 22m ago, oldest 59m ago');
+    expect(figures([stale()]).scans).toBe('Newest scan 22m ago');
+    expect(figures([counted('a', 10, 5)]).scans).toBeNull();
+  });
+
+  test('cost, the bucket that saves the most, and the buckets with compression off (UX r5 #11)', () => {
+    const gib = 1024 ** 3;
+    const list = [bucket('big', 100 * gib, 25 * gib), bucket('plain', 20 * gib, 20 * gib), bucket('tiny', 1000, 1000)];
+    const f = figures(list, [], { costRate: 0.02, compressionOff: new Set(['plain', 'tiny']) });
+    expect(f.total.monthly).toBe('$1.50/mo');
+    expect(f.rate).toBe('at $0.02/GiB');
+    expect(f.biggest).toBe('big saves the most: 75.0 GiB');
+    // plain holds 20 GiB at the fleet ratio of 75/120: 12.5 GiB at $0.02; tiny is under 1 MiB.
+    expect(f.opportunity).toEqual({ monthly: '+$0.25/mo', rows: [{ name: 'plain', text: '20.0 GiB · est. +$0.25/mo' }] });
+    expect(figures(list, [], { costRate: 0 }).total.monthly).toBe('$0.00/mo');
+    expect(figures([bucket('a', 1, 1)], [], {}).biggest).toBeNull();
+    expect(figures(list).opportunity).toBeNull();
+  });
+
+  test('a cost under one cent reads "<$0.01/mo", never $0.00', () => {
+    expect(figures([bucket('a', 3_000_000, 1_000_000)]).total.monthly).toBe('<$0.01/mo');
+  });
+
   test('a bucket that a scan runs on says so', () => {
-    const f = usageFigures(['a', 'b'], [bucket('a', 1000, 250)], new Set(['b']));
+    const f = usageFigures(['a', 'b'], [bucket('a', 1000, 250)], new Set(['b']), OPTS);
     expect(f.bars.find((b) => b.name === 'b')?.text).toBe('Scanning…');
   });
 
   test('every bucket scanned: the call to action is Rescan all', () => {
-    const f = usageFigures(['a'], [bucket('a', 1000, 250)], new Set());
+    const f = usageFigures(['a'], [bucket('a', 1000, 250)], new Set(), OPTS);
     expect([f.unscanned, f.cta, f.toScan]).toEqual([0, 'Rescan all', ['a']]);
   });
 });
@@ -238,7 +290,7 @@ describe('disks and live tiles', () => {
   const START = 'process_start_time_seconds 1000\n';
 
   test('live: the newest rate per second, the window figures and trend lines', () => {
-    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10, 3, 1), point(5000, 50, 1, 0, 2), point(65_000, 25, 0, 0)], 1_100_000, true);
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10, 3, 1), point(5000, 50, 1, 0, 2), point(65_000, 25, 0, 0)], 1_100_000, 5);
     expect([l.state, l.window]).toEqual(['live', '1 min']);
     expect(l.tiles.map((t) => [t.title, t.value, t.detail])).toEqual([
       ['Requests', '5.0/s', '500 since the proxy started'],
@@ -250,7 +302,7 @@ describe('disks and live tiles', () => {
   });
 
   test('warming: the figures since the start, no trend line yet', () => {
-    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10)], 1_100_000, true);
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10)], 1_100_000, 5);
     expect(l.state).toBe('warming');
     expect(l.note).toMatch(/^Collecting data/);
     expect(l.tiles.map((t) => [t.value, t.detail, t.spark])).toEqual([
@@ -262,33 +314,36 @@ describe('disks and live tiles', () => {
   });
 
   test('a window with no requests falls back to the figures since the start', () => {
-    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 0), point(5000, 0)], 1_100_000, true);
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 0), point(5000, 0)], 1_100_000, 5);
     expect(l.state).toBe('live');
     expect(l.tiles.slice(1).map((t) => t.detail)).toEqual(['Of the requests since the proxy started', '10 of 500 requests since the proxy started', '75 hits of 100 lookups since the proxy started']);
   });
 
   test('the note says how much history exists, never a window longer or shorter than the data', () => {
     const m = parsePrometheus(METRICS_FIXTURE + START);
-    const short = liveFigures(m, [point(0, 10), point(1000, 10)], 1_100_000, true).note;
+    const short = liveFigures(m, [point(0, 10), point(1000, 10)], 1_100_000, 5).note;
     expect(short).toBe('1 s of data so far; the charts keep the last 5 min. A sample every 5 seconds while this tab is in view');
-    const some = liveFigures(m, [point(0, 10), point(65_000, 10)], 1_100_000, true).note;
+    const some = liveFigures(m, [point(0, 10), point(65_000, 10)], 1_100_000, 5).note;
     expect(some).toMatch(/^1 min of data so far; the charts keep the last 5 min/);
     const full = Array.from({ length: MAX_HISTORY }, (_, i) => point(i * 5000, 1));
-    expect(liveFigures(m, full, 1_100_000, true).note).toBe('The last 5 min, a sample every 5 seconds while this tab is in view');
-    expect(liveFigures(m, [point(0, 10), point(5000, 10)], 1_100_000, false).note).toBe('5 s of data so far. Automatic refresh is off: each Refresh adds a sample');
+    expect(liveFigures(m, full, 1_100_000, 5).note).toBe('The last 5 min, a sample every 5 seconds while this tab is in view');
+    expect(liveFigures(m, [point(0, 10), point(5000, 10)], 1_100_000, null).note).toBe('5 s of data so far. Automatic refresh is off: each Refresh adds a sample');
+    // The 30-second choice: the note names its cadence and the charts keep 30 minutes.
+    expect(liveFigures(m, [point(0, 10), point(30_000, 10)], 1_100_000, 30).note).toBe('30 s of data so far; the charts keep the last 30 min. A sample every 30 seconds while this tab is in view');
+    expect(liveFigures(m, Array.from({ length: MAX_HISTORY }, (_, i) => point(i * 30_000, 10)), 1_100_000, 30).note).toBe('The last 30 min, a sample every 30 seconds while this tab is in view');
   });
 
   test('a rate of zero is said in words and keeps the total since the start; a tiny rate is never 0.0/s', () => {
-    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10), point(5000, 0)], 1_100_000, true);
+    const l = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10), point(5000, 0)], 1_100_000, 5);
     expect(l.tiles[0]).toMatchObject({ title: 'Requests', value: 'None now', detail: '500 since the proxy started' });
-    const slow = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10)], 100_000_000, true);
+    const slow = liveFigures(parsePrometheus(METRICS_FIXTURE + START), [point(0, 10)], 100_000_000, 5);
     expect(slow.tiles[0].value).toBe('<0.1/s');
     expect(rateText(0)).toBe('0.0/s');
     expect(rateText(0.03)).toBe('<0.1/s');
   });
 
   test('idle: no request since the start is one note and no tile', () => {
-    const l = liveFigures(parsePrometheus(START), [], 6_400_000, true);
+    const l = liveFigures(parsePrometheus(START), [], 6_400_000, 5);
     expect([l.state, l.tiles]).toEqual(['idle', []]);
     expect(l.note).toBe('No requests since the proxy started 1h 30m ago. The live figures start with the first request.');
   });

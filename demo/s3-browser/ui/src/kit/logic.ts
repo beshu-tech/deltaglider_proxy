@@ -26,6 +26,8 @@ export interface MenuEntry {
   isDisabled?: boolean;
   /** A checkbox item (a setting); `onAction` toggles it. */
   checked?: boolean;
+  /** Not an item: the header of its section (`label` is its title). Who is signed in. */
+  header?: { detail?: string };
 }
 
 /** The keys of a section's checked items. Pure. */

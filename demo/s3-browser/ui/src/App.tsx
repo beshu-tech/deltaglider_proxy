@@ -579,7 +579,7 @@ export default function App() {
   if (nextScreen) {
     return (
       <NavigationContext.Provider value={navValue}>
-        <NextFrameScreen uploads={nextUploads} navigate={navigate} canAdmin={canAdmin} adminSession={hasAdminSession} includeOrigins={sessionCaps.canLoadBucketOrigins} notice={toastNotice ?? undefined}>
+        <NextFrameScreen uploads={nextUploads} navigate={navigate} canAdmin={canAdmin} adminSession={hasAdminSession} includeOrigins={sessionCaps.canLoadBucketOrigins} who={who} notice={toastNotice ?? undefined}>
           {nextScreen === 'objects' && (
             <ObjectsScreen
               bucket={browser.bucket}

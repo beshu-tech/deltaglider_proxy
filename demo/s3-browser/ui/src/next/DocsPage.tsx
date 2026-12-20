@@ -12,7 +12,6 @@ import { BoxedGroup, LinkRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
-import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { Palette } from '../kit/Palette';
 import { TopBar } from '../kit/Shell';
@@ -20,7 +19,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { SidebarTree } from '../kit/SidebarTree';
 import { toObjectsUrl } from '../objectsUrl';
 import { withoutNextFlag } from '../nextUi';
-import { useInterfaceMenu } from './interfaceMenu';
+import { useMainMenu } from './interfaceMenu';
 import { themedShotSrc } from '../docsMarkdown';
 import { useIsNarrow } from '../useIsNarrow';
 import { useTheme } from '../ThemeContext';
@@ -123,9 +122,10 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
   const current = v.showLanding || v.unknownDocId ? null : v.selectedId;
   const objects = toObjectsUrl(buildBrowserUrl({}));
   const sidebar = <SidebarTree label="Documentation pages" groups={groups} current={current} wrap />;
-  const interfaceMenu = useInterfaceMenu(() => navigate(withoutNextFlag(window.location.pathname + window.location.search)));
-  const mainMenu: MenuEntry[][] = [
-    [
+  const mainMenu = useMainMenu({
+    toClassic: () => navigate(withoutNextFlag(window.location.pathname + window.location.search)),
+    onLogout,
+    items: [
       { id: 'objects', label: 'Objects', href: objects },
       ...(canAdmin ? [{ id: 'settings', label: 'Settings', href: SETTINGS_HOME }] : []),
       { id: 'search', label: 'Search the Docs…', onAction: () => setSearching(true) },
@@ -133,9 +133,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
     ],
-    ...interfaceMenu,
-    onLogout ? [{ id: 'signout', label: 'Sign Out', onAction: onLogout }] : [],
-  ];
+  });
 
   let body;
   if (!bundle) {

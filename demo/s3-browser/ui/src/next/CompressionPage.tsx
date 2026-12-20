@@ -144,7 +144,7 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
         <Placeholder
           icon="warning"
           title="The Scan Result Cannot Be Loaded"
-          description={fieldSentence(failureText(rawError, 'The proxy did not answer'))}
+          description={fieldSentence(failureText(rawError, 'The scan result did not load'))}
           action={<Button variant="pill" onPress={() => runScan(true)}>Retry</Button>}
         />
       )}

@@ -44,22 +44,13 @@ import { SettingOutlined } from '@ant-design/icons';
 import { useColors, useTheme } from '../ThemeContext';
 import { formatBytes, clamp, noun } from '../utils';
 import { HERO_DIGIT_EM, heroFontPx } from '../heroNumberSize';
-import { biggestSaveSentence, heroPresentation, monthlyCost, savingsColors, storedAboveOriginalNote } from '../savings';
+import { biggestSaveSentence, COST_PRESETS, heroPresentation, monthlyCost, savingsColors, storedAboveOriginalNote } from '../savings';
 import { useFixedOverlayPosition } from '../useFixedOverlayPosition';
 import { readStorage, writeStorage } from '../safeStorage';
 import { activateOnKey } from '../keyboard';
 import { scanCallToAction } from '../scanQueue';
 import { tint } from '../themeVars';
 import { Z } from '../theme';
-
-/** Cost rate presets. */
-const COST_PRESETS = [
-  { label: 'AWS S3', rate: 0.023 },
-  { label: 'AWS S3 IA', rate: 0.0125 },
-  { label: 'Hetzner', rate: 0.00524 },
-  { label: 'Backblaze', rate: 0.006 },
-  { label: 'Cloudflare R2', rate: 0 },
-] as const;
 
 const SESSION_GATE_KEY = 'dgp-hero-animated';
 /** Under this hero width the two zones stack (phone, narrow panel). */

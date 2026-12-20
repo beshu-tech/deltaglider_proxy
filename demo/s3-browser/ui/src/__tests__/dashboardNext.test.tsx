@@ -28,6 +28,7 @@ const RUN: RunEntry = {
 const DOWN = { status: 'unreachable', checked_at: 0, detail: 'connection refused' };
 
 beforeEach(() => {
+  localStorage.clear();
   http = mockFetch();
   s3.buckets = [{ name: 'photos' }];
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
@@ -136,6 +137,66 @@ describe('Dashboard', () => {
     expect(bars).toHaveTextContent('rawNot scanned');
   });
 
+  test('a stale scan never overrides the counter: the hero, the bar and the bucket page read one figure (UX r5 #1)', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    // The scan found one 2.9 KiB object; 305 writes since then moved the counter on.
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [{ bucket: 'photos', object_count: 305, logical_bytes: 1_000_000, stored_bytes: 340_000, savings_percentage: 66, last_scan_at: 1, never_scanned: false, scan: usageScan({ object_count: 1, logical_bytes: 2958, stored_bytes: 3072, scanned_at: new Date(Date.now() - 22 * 60_000).toISOString() }), running: null }] }));
+    board();
+    const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
+    expect(await within(hero).findByText('66.0%')).toBeInTheDocument();
+    expect(hero).toHaveTextContent('305 objects in 1 bucket');
+    expect(hero).toHaveTextContent('Newest scan 22m ago');
+    const bars = screen.getByRole('heading', { level: 2, name: 'Savings by Bucket' }).closest('section')!;
+    expect(bars).toHaveTextContent('photos66.0% saved332.0 KiB stored of 976.6 KiB · scanned 22m ago');
+    expect(bars).not.toHaveTextContent('None saved');
+  });
+
+  test('the cost, the bucket that saves the most and the buckets with compression off come back (UX r5 #11)', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    s3.buckets = [{ name: 'photos' }, { name: 'raw' }];
+    const gib = 1024 ** 3;
+    http.on('GET', '/_/api/admin/config', json({ env_overrides: [], bucket_policies: { raw: { compression: false } } }));
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [
+      { bucket: 'photos', object_count: 3, logical_bytes: 100 * gib, stored_bytes: 25 * gib, savings_percentage: 75, last_scan_at: 1, never_scanned: false, scan: usageScan({ logical_bytes: 100 * gib, stored_bytes: 25 * gib }), running: null },
+      { bucket: 'raw', object_count: 2, logical_bytes: 20 * gib, stored_bytes: 20 * gib, savings_percentage: 0, last_scan_at: 1, never_scanned: false, scan: usageScan({ logical_bytes: 20 * gib, stored_bytes: 20 * gib }), running: null },
+    ] }));
+    const user = userEvent.setup();
+    board();
+    const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
+    expect(await within(hero).findByText('Est. Monthly Savings')).toBeInTheDocument();
+    // 75 GiB saved at the default Hetzner price.
+    expect(hero).toHaveTextContent('Est. Monthly Savings$0.39/mo');
+    expect(hero).toHaveTextContent('photos saves the most: 75.0 GiB');
+    expect(hero).toHaveTextContent('at $0.00524/GiB');
+    const left = screen.getByRole('heading', { level: 2, name: 'Left on the Table' }).closest('section')!;
+    expect(left).toHaveTextContent('1 bucket with compression off');
+    expect(left).toHaveTextContent('raw20.0 GiB · est. +$0.07/mo');
+    // The price is a choice, kept for both dashboards.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Price per GiB and month' }), 'AWS S3: $0.023');
+    expect(hero).toHaveTextContent('Est. Monthly Savings$1.72/mo');
+    expect(hero).toHaveTextContent('at $0.023/GiB');
+    expect(localStorage.getItem('dg-cost-per-gb')).toBe('0.023');
+  });
+
+  test('Refresh Automatically offers 5 seconds, 30 seconds and Off; 30 seconds scrapes every 30 seconds (UX r5 #11)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    board();
+    await screen.findByRole('heading', { level: 2, name: 'Requests' });
+    const choice = screen.getByRole('combobox', { name: 'Refresh automatically' });
+    expect([...choice.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Every 5 seconds', 'Every 30 seconds', 'Off']);
+    await user.selectOptions(choice, 'Every 30 seconds');
+    // Past the warm-up, the scrape follows the choice.
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    const seen = scrapes().length;
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(scrapes()).toHaveLength(seen);
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(scrapes().length).toBeGreaterThan(seen);
+    expect(screen.getByText('Every 30 seconds, while this tab is in view')).toBeInTheDocument();
+  });
+
   test('the charts draw after three scrapes a second apart, each with a hidden table of its rates', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let n = 0;
@@ -179,7 +240,7 @@ describe('Dashboard', () => {
     act(() => focusManager.setFocused(true));
     await waitFor(() => expect(scrapes().length).toBeGreaterThan(1));
     const seen = scrapes().length;
-    await user.click(screen.getByRole('switch', { name: 'Refresh Automatically' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Refresh automatically' }), 'Off');
     await act(() => vi.advanceTimersByTimeAsync(20_000));
     expect(scrapes()).toHaveLength(seen);
     await user.click(screen.getByRole('button', { name: 'Refresh' }));

@@ -7,6 +7,7 @@
 import { describe, expect, test } from 'vitest';
 import { backendHealthSentence, plainError } from '../adminApi';
 import { ApiError } from '../errorHandling';
+import { failureText } from '../next/errorText';
 
 const probeError = (cause: string) =>
   new ApiError(
@@ -53,7 +54,7 @@ describe('plainError: other errors', () => {
     expect(plainError(e, 'x')).toEqual({ text: 'Name already taken.', details: e.message });
   });
   test('an ApiError without server text falls back', () => {
-    const e = new ApiError('API /_/api/admin/backends failed (500): Server internal error.', 500);
+    const e = new ApiError('API /_/api/admin/backends failed (409)', 409);
     expect(plainError(e, 'The proxy did not create the backend.').text).toBe('The proxy did not create the backend.');
   });
   test('an identifier keeps its case', () => {
@@ -112,16 +113,28 @@ describe('plainError: S3 requests', () => {
       'The proxy does not answer. Check the network connection and try again.',
     );
   });
-  test('an internal server error shows the fallback, never "boom"', () => {
-    const e = new ApiError('Section fetch (storage) failed (500) [internal]: boom', 500, 'internal', 'boom');
-    const out = plainError(e, 'The proxy could not load the bucket settings.');
-    expect(out.text).toBe('The proxy could not load the bucket settings.');
-    expect(out.details).toContain('boom');
+  // The server sends a 5xx text only when it wrote it for the client (error.rs: unavailable, internal_explained); the rest is the generic one.
+  test('a server error with its own message shows that message (UX r5 #10)', () => {
+    const e = new ApiError('API /_/api/admin/users failed (500) [internal]: db locked', 500, 'internal', 'db locked');
+    const out = plainError(e, 'The proxy did not answer');
+    expect(out.text).toBe('Db locked.');
+    expect(out.text).not.toMatch(/did not answer/);
+    expect(out.details).toContain('(500)');
+  });
+  test('the generic server error says the proxy answered, and where the cause is', () => {
+    const generic = 'internal server error; the server log has the details';
+    const e = new ApiError(`API /_/api/admin/users failed (500) [internal]: ${generic}`, 500, 'internal', generic);
+    expect(plainError(e, 'The proxy did not answer').text).toBe('The proxy hit an internal error. The proxy log has the details.');
+    expect(failureText(e, 'The proxy did not answer')).toBe('The proxy hit an internal error. The proxy log has the details.');
+  });
+  test("an S3 InternalError keeps its text out of the sentence: that text is for the log", () => {
+    const e = Object.assign(new Error('disk I/O at /var/x'), { name: 'InternalError', $metadata: { httpStatusCode: 500 } });
+    expect(plainError(e, 'The listing failed').text).toBe('The listing failed.');
   });
   test('a wrapped string with a status and code never shows them in the sentence', () => {
     const out = plainError('Failed to load: Runs failed (500) [internal]: boom', 'The proxy could not load the runs.');
-    expect(out.text).toBe('The proxy could not load the runs.');
-    expect(out.text).not.toMatch(/500|internal|boom/);
+    expect(out.text).toBe('Boom.');
+    expect(out.text).not.toMatch(/500|internal/);
   });
 });
 
