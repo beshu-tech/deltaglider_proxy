@@ -7,10 +7,10 @@ import { useNextUploads } from '../next/useNextUploads';
 import { invalidateListBucketsCache } from '../s3client';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
-import { DELETER, READER, showObjects } from '../test/objectsPage';
+import { DELETER, NO_LIST, READER, showObjects } from '../test/objectsPage';
 
 type Upload = { key: string; options: { bucket?: string; signal?: AbortSignal; ifNoneMatch?: boolean }; resolve: () => void; reject: (e: unknown) => void };
-const { uploads, uploadObject, firstKeyFrom } = vi.hoisted(() => {
+const { uploads, uploadObject, firstKeyFrom, headObject } = vi.hoisted(() => {
   const uploads: Upload[] = [];
   return {
     uploads,
@@ -20,9 +20,12 @@ const { uploads, uploadObject, firstKeyFrom } = vi.hoisted(() => {
         uploads.push({ key, options, resolve: () => resolve({}), reject });
       })),
     firstKeyFrom: vi.fn(async (_bucket: string, _prefix: string): Promise<string | null> => null),
+    headObject: vi.fn(async (key: string): Promise<{ headers: Record<string, string> }> => {
+      throw new ApiError(`Not Found ${key}`, 404, 'NotFound');
+    }),
   };
 });
-vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, firstKeyFrom }));
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, firstKeyFrom, headObject }));
 
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
@@ -109,6 +112,27 @@ test('an existing key asks first: Skip Existing leaves it, Replace Existing send
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Replace Existing' }));
   await vi.waitFor(() => expect(uploads.map((u) => u.key)).toContain('taken.txt'));
   expect(uploads.find((u) => u.key === 'taken.txt')!.options.ifNoneMatch).toBe(false);
+});
+
+test('an account that may not list still gets the question for an existing name: its listing is empty, so the HEAD decides', async () => {
+  // The server filters a listing for an account without list: the name looks missing there.
+  firstKeyFrom.mockResolvedValue(null);
+  headObject.mockImplementation(async (key: string) => {
+    if (key === 'taken.txt') return { headers: {} };
+    throw new ApiError('Not Found', 404, 'NotFound');
+  });
+  showObjects(NO_LIST, { uploads: true });
+  const user = await pick(file('taken.txt'), file('new.txt'));
+  const ask = await screen.findByRole('alertdialog', { name: '“taken.txt” already exists here' });
+  expect(firstKeyFrom).not.toHaveBeenCalled();
+  await user.click(within(ask).getByRole('button', { name: 'Replace Existing' }));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  const first = uploads[0];
+  act(() => first.resolve());
+  await vi.waitFor(() => expect(uploads).toHaveLength(2));
+  const byKey = (k: string) => uploads.find((u) => u.key === k)!;
+  expect(byKey('taken.txt').options.ifNoneMatch).toBe(false);
+  expect(byKey('new.txt').options.ifNoneMatch).toBe(true);
 });
 
 test('a file over the limit is refused before any byte goes out, and says why', async () => {

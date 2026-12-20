@@ -33,6 +33,8 @@ export interface BrowserCapabilities {
   canReadFolder: boolean;
   /** List the current folder: an empty listing of a folder that is not listable is no proof that it is empty. */
   canListFolder: boolean;
+  /** List this exact name: a listing of a name that the account may not list is empty, so it proves nothing. */
+  canListObject: (key: string) => boolean;
   /** Write into the current folder (drop zone). */
   canWriteFolder: boolean;
   /** Open the upload page: the current folder or any writable prefix. */
@@ -87,6 +89,7 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
     canCreateBucket: canUse(identity, 'admin'),
     canReadFolder: !hasBucket || canUse(identity, 'read', bucket, prefix) || canUse(identity, 'list', bucket, prefix),
     canListFolder: !hasBucket || canUse(identity, 'list', bucket, prefix),
+    canListObject: (key) => !hasBucket || canUse(identity, 'list', bucket, key),
     canWriteFolder,
     canUpload,
     canReadInspected: inspected && canUse(identity, 'read', bucket, inspectedKey ?? ''),

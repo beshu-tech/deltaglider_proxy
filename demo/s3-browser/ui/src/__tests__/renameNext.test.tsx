@@ -5,10 +5,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { invalidateListBucketsCache } from '../s3client';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
-import { DELETER, READER, showObjects } from '../test/objectsPage';
+import { DELETER, NO_LIST_DELETER, READER, showObjects } from '../test/objectsPage';
 
-const { firstKeyFrom } = vi.hoisted(() => ({ firstKeyFrom: vi.fn<(bucket: string, prefix: string) => Promise<string | null>>() }));
-vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), firstKeyFrom }));
+const { firstKeyFrom, headObject } = vi.hoisted(() => ({ firstKeyFrom: vi.fn<(bucket: string, prefix: string) => Promise<string | null>>(), headObject: vi.fn() }));
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), firstKeyFrom, headObject }));
 // No pause between two reads of the job.
 vi.mock('../browser/transferJobs', async (orig) => {
   const real = await orig<typeof import('../browser/transferJobs')>();
@@ -83,6 +83,20 @@ test('a name that exists asks first; Replace sends the item with replace', async
   expect(await screen.findByText('Renamed to “other.md”')).toBeInTheDocument();
   const start = http.calls.find((c) => c.method === 'POST')!;
   expect((start.body as { params: { items: unknown[] } }).params.items).toEqual([{ source_key: 'docs/readme.md', relative: 'other.md', replace: true }]);
+});
+
+test('an account that may not list still hears that the name is taken: its listing is empty, so the HEAD decides', async () => {
+  firstKeyFrom.mockResolvedValue(null);
+  headObject.mockResolvedValueOnce({ headers: {} });
+  showObjects(NO_LIST_DELETER, { s3: { prefix: 'docs/', objects: [OBJ] } });
+  const { user, dialog } = await openRename();
+  const name = within(dialog).getByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'other.md{Enter}');
+  expect(await within(dialog).findByText('An object named “other.md” already exists here. Rename replaces it')).toBeInTheDocument();
+  expect(firstKeyFrom).not.toHaveBeenCalled();
+  expect(headObject).toHaveBeenCalledWith('docs/other.md', 'releases');
+  expect(http.calls.some((c) => c.method === 'POST')).toBe(false);
 });
 
 test('a case-only rename onto a name the storage already finds never replaces', async () => {

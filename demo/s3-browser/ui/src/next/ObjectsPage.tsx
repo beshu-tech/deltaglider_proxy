@@ -273,6 +273,7 @@ export default function ObjectsPage({
     bucket,
     prefix,
     limits: uploadLimits,
+    canList: caps.canListObject,
     question,
     failed,
   });
@@ -1092,6 +1093,7 @@ export default function ObjectsPage({
         <RenameDialog
           bucket={bucket}
           objectKey={rename}
+          canList={caps.canListObject}
           onClose={() => setRename(null)}
           onFailure={(e) => {
             if (!isSessionExpired(e) && !needsSignIn(e)) return false;

@@ -163,3 +163,12 @@ test('Upload is offered in the browser only for a writable folder, and on the up
   expect(uploadEntryOffered('upload', { canUpload: true, canWriteFolder: false })).toBe(true);
   expect(uploadEntryOffered('upload', { canUpload: false, canWriteFolder: false })).toBe(false);
 });
+
+test('canListObject: a Deny of list or a missing list permission makes a listing of one name no proof', () => {
+  const denied = iam([{ actions: ['read', 'write'], resources: ['releases/*'] }, { effect: 'Deny', actions: ['list'], resources: ['releases/*'] }]);
+  const blind = iam([{ actions: ['read', 'write'], resources: ['releases/*'] }]);
+  expect(deriveBrowserCapabilities(input({ identity: READER })).canListObject('a/b.zip')).toBe(true);
+  expect(deriveBrowserCapabilities(input({ identity: denied })).canListObject('a/b.zip')).toBe(false);
+  expect(deriveBrowserCapabilities(input({ identity: blind })).canListObject('a/b.zip')).toBe(false);
+  expect(deriveBrowserCapabilities(input({ identity: BOOTSTRAP })).canListObject('a/b.zip')).toBe(true);
+});

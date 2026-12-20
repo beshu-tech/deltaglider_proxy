@@ -17,13 +17,13 @@ function relativePath(file: File): string {
 }
 
 /** HEAD each key, at most `limit` at a time: the keys that exist. */
-async function existingKeys(keys: string[], bucket: string, limit = 4): Promise<string[]> {
+async function existingKeys(keys: string[], bucket: string, canList: (key: string) => boolean, limit = 4): Promise<string[]> {
   const found: string[] = [];
   let next = 0;
   const worker = async () => {
     while (next < keys.length) {
       const key = keys[next++];
-      if (await objectExists(key, bucket)) found.push(key);
+      if (await objectExists(key, bucket, canList(key))) found.push(key);
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, keys.length) }, worker));
@@ -35,12 +35,14 @@ async function existingKeys(keys: string[], bucket: string, limit = 4): Promise<
  * would, an existing key asks Skip or Replace, and the rest go out with
  * `If-None-Match: *` unless the user chose Replace. NextFrame shows one toast per batch.
  */
-export function useUploadFlow({ uploads, bucket, prefix, limits, question, failed }: {
+export function useUploadFlow({ uploads, bucket, prefix, limits, canList, question, failed }: {
   uploads: NextUploads | undefined;
   bucket: string;
   /** The folder on screen: '' or ends with '/'. */
   prefix: string;
   limits: UploadLimits;
+  /** Whether the account may list this exact name (else the check asks the object itself). */
+  canList: (key: string) => boolean;
   question: Question;
   failed: (e: unknown, fallback: string) => void;
 }) {
@@ -52,7 +54,7 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, question, faile
     const keyOf = (f: File) => `${prefix}${relativePath(f)}`;
     let existing: string[];
     try {
-      existing = await existingKeys(accepted.map(keyOf), bucket);
+      existing = await existingKeys(accepted.map(keyOf), bucket, canList);
     } catch (e) {
       failed(e, 'The upload cannot check the folder');
       return;
@@ -69,7 +71,7 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, question, faile
     if (send.length === 0) return;
     const ids = uploads.addFiles(send, { bucket, destination: prefix, ifNoneMatch: (key) => !replace.has(key) });
     uploads.track({ ids, bucket, prefix });
-  }, [uploads, limits, prefix, bucket, question, failed]);
+  }, [uploads, limits, prefix, bucket, canList, question, failed]);
 
   const retry = useCallback((id: string) => {
     const item = uploads?.queue.find((i) => i.id === id);
