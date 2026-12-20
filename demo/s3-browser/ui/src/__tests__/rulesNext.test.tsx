@@ -140,11 +140,29 @@ test('Delete Rule of a rule that changed elsewhere sends no delete', async () =>
   expect(http.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/delete'))).toHaveLength(0);
 });
 
+/** Run Now of the replication rule r1: the menu item opens a confirmation; the request goes out only after it. */
+async function runNowConfirmed(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Now…' }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Run Now' }));
+}
+
+test('replication Run Now confirms like lifecycle: nothing is sent before the answer, and Cancel sends nothing', async () => {
+  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', json({ run_id: 0 }, 202));
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Now…' }));
+  const dialog = await screen.findByRole('alertdialog');
+  expect(within(dialog).getByText(/It copies the objects in/)).toBeInTheDocument();
+  expect(http.callsTo('POST', '/_/api/admin/jobs/replication%3Ar1/run-now')).toHaveLength(0);
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(http.callsTo('POST', '/_/api/admin/jobs/replication%3Ar1/run-now')).toHaveLength(0);
+});
+
 test('Run Now: started, then the counts of the run the server shows; never before', async () => {
   http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', json({ run_id: 0 }, 202));
   const user = userEvent.setup();
   view('replication');
-  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Now' }));
+  await runNowConfirmed(user);
   expect(await screen.findByText('The proxy started the run')).toBeInTheDocument();
   runs = [run(8, 'completed', { objects_processed: 3 }), ...runs];
   expect(await screen.findByText('Finished: 3 copied', {}, { timeout: 5000 })).toBeInTheDocument();
@@ -154,11 +172,11 @@ test('Run Now refused: the reason; no answer: the outcome is not known, and Chec
   http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', json({ error: 'rule is already running' }, 409));
   const user = userEvent.setup();
   view('replication');
-  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Now' }));
+  await runNowConfirmed(user);
   expect(await screen.findByText(/The run did not start\. .*already running/i)).toBeInTheDocument();
 
   http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', () => Promise.reject(new TypeError('Failed to fetch')));
-  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Now' }));
+  await runNowConfirmed(user);
   expect(await screen.findByText(/not known whether the run started/)).toBeInTheDocument();
   runs = [run(8, 'running'), ...runs];
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Check Again' }));
@@ -226,7 +244,8 @@ test('Run Now of a rule that changed elsewhere sends nothing and says so', async
   view('replication');
   const menu = await openMenu('r1');
   stored = { body: { ...stored.body, replication: { enabled: true, tick_interval: '30s', rules: [{ ...R1, replicate_deletes: true }] } }, version: 2 };
-  await user.click(within(menu).getByRole('menuitem', { name: 'Run Now' }));
+  await user.click(within(menu).getByRole('menuitem', { name: 'Run Now…' }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Run Now' }));
   expect(await screen.findByText(/The rule changed in another tab/)).toBeInTheDocument();
   expect(http.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/run-now'))).toHaveLength(0);
 });

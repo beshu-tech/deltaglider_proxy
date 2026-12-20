@@ -417,6 +417,19 @@ export async function listCommonPrefixes(bucket: string, prefix = ''): Promise<s
   return folders;
 }
 
+/**
+ * The first key at or under `prefix` (null when none). A key sorts before every longer key that
+ * starts with it, so `firstKeyFrom(bucket, key) === key` tells that the object exists, and a
+ * missing object answers 200, not the 404 of a HEAD that the browser logs as an error.
+ */
+export async function firstKeyFrom(bucket: string, prefix: string): Promise<string | null> {
+  const resp = await sendCommand<ListObjectsV2CommandOutput>(
+    new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, MaxKeys: 1 }),
+    `Look for ${prefix}`,
+  );
+  return resp.Contents?.[0]?.Key ?? null;
+}
+
 /** Entries per page of `listDirectKeys`. */
 const DIRECT_KEYS_PAGE = 1000;
 

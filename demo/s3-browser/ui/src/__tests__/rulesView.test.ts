@@ -318,8 +318,10 @@ describe('rulesView: actions on a saved rule', () => {
     expect(runLabel('lifecycle', { enabled: false })).toBe('Run Now');
   });
 
-  test(`[${uses('replRunNow', 'lcRunNow', 'lcPreview', 'noDryRun')}] Run Now of a copy-only replication rule asks nothing; with deletes it asks with an unknown count`, () => {
-    expect(replicationRunAsk(repl(), row, () => null)).toBeNull();
+  test(`[${uses('replRunNow', 'lcRunNow', 'lcPreview', 'noDryRun')}] Run Now of a replication rule always asks (the proxy has no dry run); with deletes it asks with an unknown count`, () => {
+    const plain = replicationRunAsk(repl(), row, () => null);
+    expect(plain?.destructive).toBe(false);
+    expect(text(plain?.lines ?? [])).toContain('It copies the objects in');
     const ask = replicationRunAsk(repl({ replicate_deletes: true }), { ...row, paused: true }, () => null);
     expect(ask?.destructive).toBe(true);
     expect(text(ask?.lines ?? [])).toContain('not known');

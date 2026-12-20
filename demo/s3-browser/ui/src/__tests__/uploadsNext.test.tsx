@@ -10,7 +10,7 @@ import { json, mockFetch } from '../test/fetchMock';
 import { DELETER, READER, showObjects } from '../test/objectsPage';
 
 type Upload = { key: string; options: { bucket?: string; signal?: AbortSignal; ifNoneMatch?: boolean }; resolve: () => void; reject: (e: unknown) => void };
-const { uploads, uploadObject, headObject } = vi.hoisted(() => {
+const { uploads, uploadObject, firstKeyFrom } = vi.hoisted(() => {
   const uploads: Upload[] = [];
   return {
     uploads,
@@ -19,12 +19,10 @@ const { uploads, uploadObject, headObject } = vi.hoisted(() => {
         options.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
         uploads.push({ key, options, resolve: () => resolve({}), reject });
       })),
-    headObject: vi.fn(async (key: string): Promise<{ headers: Record<string, string> }> => {
-      throw new ApiError(`Not Found ${key}`, 404, 'NotFound');
-    }),
+    firstKeyFrom: vi.fn(async (_bucket: string, _prefix: string): Promise<string | null> => null),
   };
 });
-vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, headObject }));
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, firstKeyFrom }));
 
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
@@ -95,10 +93,7 @@ test('a failed upload says why and Retry sends it again; the result toast opens 
 });
 
 test('an existing key asks first: Skip Existing leaves it, Replace Existing sends it without If-None-Match', async () => {
-  headObject.mockImplementation(async (key: string) => {
-    if (key === 'taken.txt') return { headers: {} };
-    throw new ApiError('Not Found', 404, 'NotFound');
-  });
+  firstKeyFrom.mockImplementation(async (_bucket: string, prefix: string) => (prefix === 'taken.txt' ? 'taken.txt' : null));
   showObjects(DELETER, { uploads: true });
   const user = await pick(file('taken.txt'), file('new.txt'));
   const ask = await screen.findByRole('alertdialog', { name: '“taken.txt” already exists here' });
@@ -124,7 +119,7 @@ test('a file over the limit is refused before any byte goes out, and says why', 
   expect(await within(await findRow('huge.bin')).findByText(/This file is too large\. The limit is/)).toBeInTheDocument();
   await vi.waitFor(() => expect(uploads).toHaveLength(1));
   expect(uploads[0].key).toBe('small.txt');
-  expect(headObject).not.toHaveBeenCalledWith('huge.bin', expect.anything());
+  expect(firstKeyFrom).not.toHaveBeenCalledWith(expect.anything(), 'huge.bin');
 });
 
 test('the page asks before it closes while an upload runs, and not after', async () => {

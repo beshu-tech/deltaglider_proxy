@@ -9,6 +9,7 @@
  */
 import type { SortColumn, SortState } from './browserNav';
 import { withNextFlag, withoutNextFlag, withParams } from './nextUi';
+import { parseBrowserLocation, parseViewLocation } from './urlState';
 
 const SORT_PARAM = 'sort';
 const SORT_COLUMNS: readonly SortColumn[] = ['name', 'size', 'modified'];
@@ -50,4 +51,11 @@ export function withObjectsSort(url: string, sort: SortState): string {
 /** An Objects-screen URL as the classic browser URL of the same place. */
 export function toBrowseUrl(url: string): string {
   return withoutNextFlag(withParams(url, { [SORT_PARAM]: null }));
+}
+
+/** Whether the Objects screen shows exactly this folder now: a toast offers "Open Folder" only when it does not. */
+export function isFolderOnScreen(pathname: string, bucket: string, prefix: string): boolean {
+  if (parseViewLocation(pathname).view !== 'browser') return false;
+  const here = parseBrowserLocation(pathname, '');
+  return here.bucket === bucket && here.prefix === prefix;
 }

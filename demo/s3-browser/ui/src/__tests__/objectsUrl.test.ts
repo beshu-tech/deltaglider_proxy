@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { DEFAULT_SORT, parseSort, sortValue, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
+import { DEFAULT_SORT, isFolderOnScreen, parseSort, sortValue, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 
 describe('objectsUrl', () => {
   test('sort round-trips through the query; unknown values read as the default', () => {
@@ -26,5 +26,16 @@ describe('objectsUrl', () => {
   test('the classic URL of the same place drops the flag and the sort only', () => {
     expect(toBrowseUrl('/_/browse/b/d/?q=x&ui=next&sort=size-desc&object=k')).toBe('/_/browse/b/d/?q=x&object=k');
     expect(toBrowseUrl('/_/browse/b/?ui=next')).toBe('/_/browse/b/');
+  });
+});
+
+describe('isFolderOnScreen', () => {
+  test('true only on the Objects screen of that bucket and folder', () => {
+    expect(isFolderOnScreen('/_/browse/releases/docs/', 'releases', 'docs/')).toBe(true);
+    expect(isFolderOnScreen('/_/browse/releases/', 'releases', '')).toBe(true);
+    expect(isFolderOnScreen('/_/browse/releases/docs/sub/', 'releases', 'docs/')).toBe(false);
+    expect(isFolderOnScreen('/_/browse/other/docs/', 'releases', 'docs/')).toBe(false);
+    expect(isFolderOnScreen('/_/admin/storage', 'releases', '')).toBe(false);
+    expect(isFolderOnScreen('/', 'releases', 'docs/')).toBe(false);
   });
 });

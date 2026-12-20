@@ -1,13 +1,6 @@
-import { isNotFoundError } from '../errorHandling';
-import { headObject } from '../s3client';
+import { firstKeyFrom } from '../s3client';
 
-/** True when the object is there; false on 404; any other failure throws. */
+/** True when the object is there; any failure throws. A listing answers 200 for a missing object, where a HEAD answers a 404 that the console logs as an error. */
 export async function objectExists(key: string, bucket: string): Promise<boolean> {
-  try {
-    await headObject(key, bucket);
-    return true;
-  } catch (e) {
-    if (isNotFoundError(e)) return false;
-    throw e;
-  }
+  return (await firstKeyFrom(bucket, key)) === key;
 }

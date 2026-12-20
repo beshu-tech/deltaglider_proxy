@@ -73,10 +73,10 @@ export function uploadsSummary(items: Row[], refused: number): string {
   return parts.join(', ');
 }
 
-/** The toast when a batch settles; null when the user cancelled it all. */
-export function uploadBatchToast(items: Row[], openFolder: () => void): ToastMessage | null {
+/** The toast when a batch settles; null when the user cancelled it all. `openFolder` is null while the folder is on screen. */
+export function uploadBatchToast(items: Row[], openFolder: (() => void) | null): ToastMessage | null {
   const o = queueOutcome(items);
   if (o.tone === 'cancelled' || o.total === 0) return null;
   const title = o.total === 1 && o.done === 1 ? `“${getFileName(items[0].key)}” uploaded` : counts(items);
-  return o.done > 0 ? { title, action: { label: 'Open Folder', onAction: openFolder } } : { title };
+  return o.done > 0 && openFolder ? { title, action: { label: 'Open Folder', onAction: openFolder } } : { title };
 }

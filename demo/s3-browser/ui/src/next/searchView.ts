@@ -97,22 +97,22 @@ export function searchReducer(s: SearchState, e: SearchEvent): SearchState {
 
 /** The line under the search field. */
 export function searchCaption(s: SearchState): string {
-  const keys = `${count(s.scanned)} ${noun(s.scanned, 'key')}`;
+  const scanned = `${count(s.scanned)} ${noun(s.scanned, 'object')}`;
   const found = `${count(s.matches.length)} ${noun(s.matches.length, 'match', 'matches')}`;
   switch (s.status) {
     case 'idle':
       return '';
     case 'running':
       return s.waiting
-        ? `Waiting: this session runs two searches already, so this one retries in a moment. ${keys} scanned, ${found}`
-        : `Searching… ${keys} scanned, ${found}`;
+        ? `Waiting: this session runs two searches already, so this one retries in a moment. ${scanned} scanned, ${found}`
+        : `Searching… ${scanned} scanned, ${found}`;
     case 'complete':
-      return `${found} in ${keys}`;
+      return `${found} in ${scanned}`;
     case 'stopped':
     case 'failed':
       return s.limited
-        ? `Partial: stopped after ${keys} at ${count(MAX_SHOWN)} matches. Use a longer text to narrow the search`
-        : `Partial: stopped after ${keys}, ${found}`;
+        ? `Partial: stopped after ${scanned} at ${count(MAX_SHOWN)} matches. Use a longer text to narrow the search`
+        : `Partial: stopped after ${scanned}, ${found}`;
   }
 }
 
@@ -121,13 +121,13 @@ export function searchPlaceholder(s: SearchState, q: string, scope: string): { t
   if (s.matches.length > 0 || s.status === 'failed') return null;
   switch (s.status) {
     case 'idle':
-      return { title: 'Search Keys', text: `Type part of a name and press Enter to search ${scope}` };
+      return { title: 'Search Objects', text: `Type part of a name and press Enter to search ${scope}` };
     case 'running':
       return { title: 'Searching…', text: searchCaption(s) };
     case 'stopped':
       return { title: 'No Match Yet', text: `${searchCaption(s)}. Continue to search the rest` };
     case 'complete':
-      return { title: 'No Results Found', text: `No key ${scope} holds “${q}”` };
+      return { title: 'No Results Found', text: `No object ${scope} holds “${q}”` };
   }
 }
 

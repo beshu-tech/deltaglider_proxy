@@ -108,10 +108,10 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, on
 
       <BoxedGroup title="Object">
         <PropertyRow
-          label="Key"
+          label="Path"
           below={<Breakable text={key} />}
           mono
-          action={<IconButton label="Copy Key" icon="copy" onPress={() => void copy(key, 'Key copied')} />}
+          action={<IconButton label="Copy Path" icon="copy" onPress={() => void copy(key, 'Path copied')} />}
         />
         <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? formatDateTime(modified) : NO_VALUE} />
         <PropertyRow label="Content Type" below={headers['content-type'] ?? (head ? NO_VALUE : '…')} mono />

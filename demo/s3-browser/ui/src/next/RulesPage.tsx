@@ -291,8 +291,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
     }
     const e = replicationRunAsk(rule as ReplicationRuleConfig, row, encrypts);
     const verb = runLabel(kind, row);
-    if (!e) void startRun(rule);
-    else setAsk({ title: `${verb} ${rule.name}?`, verb, busy: 'Starting…', target: { kind: 'Rule', name: rule.name }, text: e.lines, destructive: e.destructive, work: async () => { await startRun(rule); return null; } });
+    setAsk({ title: `${verb} ${rule.name}?`, verb, busy: 'Starting…', target: { kind: 'Rule', name: rule.name }, text: e.lines, destructive: e.destructive, work: async () => { await startRun(rule); return null; } });
   };
 
   const action = (name: string, a: 'pause' | 'resume', saved: string) =>
@@ -374,7 +373,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         { id: 'duplicate', label: 'Duplicate Rule…', onAction: () => setEdit({ held: null, start: duplicateOf(rule, rules) }) },
       ],
       [
-        { id: 'run', label: `${runLabel(kind, row)}${kind === 'lifecycle' || replicationRunAsk(rule as ReplicationRuleConfig, row, encrypts) ? '…' : ''}`, isDisabled: block !== null, onAction: () => askRun(rule, row) },
+        { id: 'run', label: `${runLabel(kind, row)}…`, isDisabled: block !== null, onAction: () => askRun(rule, row) },
         ...(kind === 'lifecycle' ? [{ id: 'preview', label: 'Preview…', isDisabled: !row, onAction: () => setPreview({ id, name: rule.name, run: false, rule }) }] : []),
         ...(state && (state.phase === 'unknown' || state.phase === 'lost') ? [{ id: 'check', label: 'Check Again', onAction: () => void checkAgain(rule.name) }] : []),
         { id: 'runs', label: 'Runs…', onAction: () => setHistory({ id, name: rule.name }) },

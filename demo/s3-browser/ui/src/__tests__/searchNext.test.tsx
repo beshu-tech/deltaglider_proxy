@@ -46,10 +46,10 @@ function show(search: string, navigate = vi.fn()) {
 test('a reload restores the text but sends nothing until the user presses Enter', async () => {
   answers(reply(['v1/a/linux.tar'], { complete: true, cursor: null }));
   show('?ui=next&view=search&find=linux');
-  const field = await screen.findByRole('searchbox', { name: 'Search keys in releases/v1/, including subfolders' });
+  const field = await screen.findByRole('searchbox', { name: 'Search objects in releases/v1/, including subfolders' });
   expect(field).toHaveValue('linux');
   expect(field).toHaveFocus();
-  expect(screen.getByRole('heading', { name: 'Search Keys' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Search Objects' })).toBeInTheDocument();
   expect(http.callsTo('GET', SEARCH)).toHaveLength(0);
   await userEvent.setup().keyboard('{Enter}');
   expect(await screen.findByRole('link', { name: 'v1/a/linux.tar' })).toBeInTheDocument();
@@ -65,9 +65,9 @@ test('Enter scans through empty truncated answers to the end; a result opens the
   const calls = http.callsTo('GET', SEARCH);
   expect(calls.map((c) => param(c, 'cursor'))).toEqual([null, 'c1', 'c2']);
   expect(calls.map((c) => [param(c, 'bucket'), param(c, 'prefix'), param(c, 'q')])).toEqual(Array(3).fill(['releases', 'v1/', 'linux']));
-  expect(screen.getByText('1 match in 40,012 keys')).toBeInTheDocument();
+  expect(screen.getByText('1 match in 40,012 objects')).toBeInTheDocument();
   expect(screen.queryByText('No Results Found')).toBeNull();
-  await waitFor(() => expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Search complete: 1 match in 40,012 keys'));
+  await waitFor(() => expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Search complete: 1 match in 40,012 objects'));
 });
 
 test('“No Results Found” only when the scan is complete', async () => {
@@ -75,7 +75,7 @@ test('“No Results Found” only when the scan is complete', async () => {
   show('?ui=next&view=search&find=zzz');
   await userEvent.setup().type(await screen.findByRole('searchbox'), '{Enter}');
   expect(await screen.findByRole('heading', { name: 'No Results Found' })).toBeInTheDocument();
-  expect(screen.getByText('No key in releases/v1/, including subfolders holds “zzz”')).toBeInTheDocument();
+  expect(screen.getByText('No object in releases/v1/, including subfolders holds “zzz”')).toBeInTheDocument();
 });
 
 test('Stop ends the scan as partial, focus goes to the field, and Continue resumes from the last cursor', async () => {
@@ -88,7 +88,7 @@ test('Stop ends the scan as partial, focus goes to the field, and Continue resum
   await waitFor(() => expect(http.callsTo('GET', SEARCH)).toHaveLength(2));
   await user.click(stop);
   expect(await screen.findByRole('heading', { name: 'No Match Yet' })).toBeInTheDocument();
-  expect(screen.getByText(/^Partial: stopped after 20,000 keys/)).toBeInTheDocument();
+  expect(screen.getByText(/^Partial: stopped after 20,000 objects/)).toBeInTheDocument();
   expect(screen.getByRole('searchbox')).toHaveFocus();
   expect(http.callsTo('GET', SEARCH)[1].signal?.aborted).toBe(true);
   release(json(reply(['v1/late'])));
@@ -155,7 +155,7 @@ test('a session that runs two searches already waits and retries from the same c
 test('every search landmark has its own name (R1-37)', async () => {
   answers(reply([], { complete: true, cursor: null }));
   show('?ui=next&view=search');
-  await screen.findByRole('searchbox', { name: /Search keys/ });
+  await screen.findByRole('searchbox', { name: /Search objects/ });
   const names = screen.getAllByRole('search').map((s) => s.getAttribute('aria-label'));
   expect(names.every(Boolean)).toBe(true);
   expect(new Set(names).size).toBe(names.length);

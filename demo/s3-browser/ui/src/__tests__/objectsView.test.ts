@@ -52,6 +52,7 @@ describe('objectsView', () => {
     const open = () => {};
     expect(transferToast(base, open)).toEqual({ title: '2 objects copied', action: { label: 'Open Folder', onAction: open } });
     expect(transferToast({ ...base, succeeded: 0, failed: 2 }, open).action).toBeUndefined();
+    expect(transferToast(base, null)).toEqual({ title: '2 objects copied' });
   });
 
   test('bytes on disk: a whole object is its size; a delta needs its stored size; unknown is null', () => {

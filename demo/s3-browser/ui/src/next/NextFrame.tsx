@@ -4,7 +4,7 @@ import '../kit/kit.css';
 import './next.css';
 import { ToastProvider } from '../kit/Toast';
 import { useToast } from '../kit/toastContext';
-import { parseSort, toObjectsUrl } from '../objectsUrl';
+import { isFolderOnScreen, parseSort, toObjectsUrl } from '../objectsUrl';
 import { buildBrowserUrl } from '../urlState';
 import { anyOverlayOpen } from '../keyboard';
 import { isApplePlatform } from '../platform';
@@ -94,7 +94,7 @@ function BatchToasts({ uploads, navigate, arrived }: { uploads?: NextUploads; na
       if (items.some((i) => i.status === 'queued' || i.status === 'uploading' || i.status === 'completing')) return true;
       const { toast: show, navigate: go, arrived: refresh } = latest.current;
       const open = () => go(toObjectsUrl(buildBrowserUrl({ bucket: b.bucket, prefix: b.prefix }), parseSort(window.location.search)));
-      const t = uploadBatchToast(items, open);
+      const t = uploadBatchToast(items, isFolderOnScreen(window.location.pathname, b.bucket, b.prefix) ? null : open);
       if (t) show(t);
       if (items.some((i) => i.status === 'success')) refresh(b.bucket, b.prefix);
       return false;

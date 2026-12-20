@@ -45,6 +45,8 @@ test('the toast after a batch opens the folder when something arrived', () => {
   expect(partial.action?.label).toBe('Open Folder');
   expect(uploadBatchToast([item('error'), item('error')], open)).toEqual({ title: 'No files were uploaded, 2 failed' });
   expect(uploadBatchToast([item('cancelled')], open)).toBeNull();
+  // The folder is on screen already: no Open Folder.
+  expect(uploadBatchToast([item('success')], null)).toEqual({ title: '“success.txt” uploaded' });
 });
 
 test('a paused upload row says it in words: no status code, no error code (#204)', () => {

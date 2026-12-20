@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Link, RouterProvider } from 'react-aria-components';
 import '../kit/kit.css';
 import './next.css';
@@ -361,7 +361,7 @@ export default function ObjectsPage({
     try {
       const outcome = await (action === 'copy' ? s3.bulkCopy : s3.bulkMove)(destBucket, destPrefix, resolveConflicts);
       setTransfer(null);
-      toast(transferToast(outcome, () => navigate(href({ bucket: destBucket, prefix: destPrefix }))));
+      toast(transferToast(outcome, destBucket === bucket && destPrefix === prefix ? null : () => navigate(href({ bucket: destBucket, prefix: destPrefix }))));
       return null;
     } catch (e) {
       if (!isSessionExpired(e) && !needsSignIn(e)) return failureText(e, `The ${action} failed`);
@@ -504,6 +504,18 @@ export default function ObjectsPage({
 
   // ── Table ──
   const nameOf = (r: BrowserRow) => (r._isFolder ? r.name.replace(/\/$/, '') : r.name);
+  // A phone drops the Stored As column: the marker (Baseline, Delta, Original) moves under the name.
+  const withStoredMarker = (name: ReactNode, r: BrowserRow) => {
+    const marker = phone && !r._isFolder && r.storageType ? storageChip(r.storageType, Boolean(r.isBaseline)).label : null;
+    return marker ? (
+      <span className="next-lines">
+        {name}
+        <span className="next-quiet next-caption">{marker}</span>
+      </span>
+    ) : (
+      name
+    );
+  };
   const transferEntries = (row: RowKey): MenuEntry[] => {
     const can = caps.transferOne(row);
     return [
@@ -558,20 +570,26 @@ export default function ObjectsPage({
       grow: true,
       render: (r) =>
         selectionMode ? (
-          <span className="next-name">
-            <Icon name={r._isFolder ? 'folder' : 'file'} />
-            <TruncatedName text={nameOf(r)} />
-          </span>
+          withStoredMarker(
+            <span className="next-name">
+              <Icon name={r._isFolder ? 'folder' : 'file'} />
+              <TruncatedName text={nameOf(r)} />
+            </span>,
+            r,
+          )
         ) : (
-          <Link
-            className="next-name"
-            href={r._isFolder ? folderHref(r.prefix) : objectHref(r.key)}
-            routerOptions={r._isFolder ? undefined : { inspect: r.key }}
-            aria-current={!r._isFolder && r.key === openKey ? 'true' : undefined}
-          >
-            <Icon name={r._isFolder ? 'folder' : 'file'} />
-            <TruncatedName text={nameOf(r)} />
-          </Link>
+          withStoredMarker(
+            <Link
+              className="next-name"
+              href={r._isFolder ? folderHref(r.prefix) : objectHref(r.key)}
+              routerOptions={r._isFolder ? undefined : { inspect: r.key }}
+              aria-current={!r._isFolder && r.key === openKey ? 'true' : undefined}
+            >
+              <Icon name={r._isFolder ? 'folder' : 'file'} />
+              <TruncatedName text={nameOf(r)} />
+            </Link>,
+            r,
+          )
         ),
     },
     {

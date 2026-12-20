@@ -49,7 +49,7 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Search Bucket…: a budgeted server scan of the keys under the folder, started only by the user. */
+/** Search Bucket…: a budgeted server scan of the objects under the folder, started only by the user. */
 export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHref, onClose, onSessionExpired }: SearchPanelProps) {
   const [text, setText] = useState(q);
   const [state, dispatch] = useReducer(searchReducer, null, () => recallSearch(bucket, prefix, q) ?? IDLE);
@@ -195,7 +195,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
             ref={input}
             type="search"
             data-focus-ring="parent"
-            aria-label={`Search keys ${scope}`}
+            aria-label={`Search objects ${scope}`}
             aria-describedby="next-search-scope"
             placeholder="Part of a name…"
             value={text}
@@ -216,7 +216,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
           <Button key="search" type="submit" variant="suggested" isDisabled={text.trim() === ''}>Search</Button>
         )}
       </form>
-      <p id="next-search-scope" className="next-caption">{`Every key ${scope} whose name holds the text, case ignored`}</p>
+      <p id="next-search-scope" className="next-caption">{`Every object ${scope} whose name holds the text, case ignored`}</p>
       <p className="kit-sr-only" role="status">{announced}</p>
       {caption && state.matches.length > 0 && <p className="next-caption" aria-hidden="true">{caption}</p>}
       {state.status === 'failed' && (
@@ -242,7 +242,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
       )}
       {state.matches.length > 0 && (
         <DataTable
-          label={`Keys ${scope} that hold “${q}”`}
+          label={`Objects ${scope} that hold “${q}”`}
           columns={columns}
           rows={ordered}
           rowKey={(m) => m.key}

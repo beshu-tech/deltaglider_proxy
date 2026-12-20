@@ -101,10 +101,10 @@ export function signInText(error: unknown, signedWith: string): string {
   return failureText(error, 'The access key or the secret key is wrong.');
 }
 
-/** The toast after a copy or move: it opens the destination when something arrived. */
-export function transferToast(outcome: BulkTransferOutcome, openDestination: () => void): ToastMessage {
+/** The toast after a copy or move: it opens the destination when something arrived, unless it is on screen (`openDestination` null). */
+export function transferToast(outcome: BulkTransferOutcome, openDestination: (() => void) | null): ToastMessage {
   const title = bulkTransferOutcomeMessage(outcome).text;
-  return outcome.succeeded > 0 ? { title, action: { label: 'Open Folder', onAction: openDestination } } : { title };
+  return outcome.succeeded > 0 && openDestination ? { title, action: { label: 'Open Folder', onAction: openDestination } } : { title };
 }
 
 /** The objects of a folder listing without the folder's own marker (key = the prefix): it is not a row. Pure. */

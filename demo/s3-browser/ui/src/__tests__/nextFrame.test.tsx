@@ -5,7 +5,6 @@ import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { ApiError } from '../errorHandling';
 import NextFrame from '../next/NextFrame';
 import { useNextUploads } from '../next/useNextUploads';
 import { invalidateListBucketsCache } from '../s3client';
@@ -14,17 +13,15 @@ import { json, mockFetch } from '../test/fetchMock';
 import { DELETER, showObjectsElement } from '../test/objectsPage';
 import { renderWithQuery } from '../test/render';
 
-const { uploads, uploadObject, headObject } = vi.hoisted(() => {
+const { uploads, uploadObject, firstKeyFrom } = vi.hoisted(() => {
   const uploads: { key: string; resolve: () => void }[] = [];
   return {
     uploads,
     uploadObject: vi.fn((key: string) => new Promise<Record<string, string>>((resolve) => uploads.push({ key, resolve: () => resolve({}) }))),
-    headObject: vi.fn(async (key: string): Promise<{ headers: Record<string, string> }> => {
-      throw new ApiError(`Not Found ${key}`, 404, 'NotFound');
-    }),
+    firstKeyFrom: vi.fn(async (_bucket: string, _prefix: string): Promise<string | null> => null),
   };
 });
-vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, headObject }));
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, firstKeyFrom }));
 
 beforeEach(() => {
   uploads.length = 0;
@@ -61,6 +58,22 @@ test('an upload batch that ends while Settings is open shows its toast once, and
   expect(document.querySelectorAll('.kit-toast-region')).toHaveLength(1);
   await user.click(within(title.closest('.kit-toast') as HTMLElement).getByRole('button', { name: 'Open Folder' }));
   expect(navigate).toHaveBeenCalledWith(expect.stringMatching(/^\/_\/browse\/releases\/docs\/\?(.*&)?ui=next/));
+});
+
+test('a batch that ends in the folder on screen offers no Open Folder', async () => {
+  window.history.pushState({}, '', '/_/browse/releases/docs/?ui=next');
+  try {
+    renderWithQuery(<Harness navigate={vi.fn()} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Upload…' }));
+    await user.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, [new File(['x'], 'two.txt')]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    act(() => uploads[0].resolve());
+    const title = await screen.findByText('“two.txt” uploaded');
+    expect(within(title.closest('.kit-toast') as HTMLElement).queryByRole('button', { name: 'Open Folder' })).toBeNull();
+  } finally {
+    window.history.pushState({}, '', '/');
+  }
 });
 
 // Fix the class: a second provider in a screen would split the region again.

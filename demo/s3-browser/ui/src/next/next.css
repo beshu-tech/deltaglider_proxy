@@ -131,6 +131,10 @@
   flex-direction: column;
   min-width: 0;
 }
+/* The line under a file name starts under the name, not under its 16 px icon and 8 px gap. */
+.next-name + .next-caption {
+  padding-inline-start: 24px;
+}
 /* On touch the name link of a stacked cell is a full target: the lines under it would leave it 18 px high. */
 @media (pointer: coarse) {
   .next-lines > .next-name {

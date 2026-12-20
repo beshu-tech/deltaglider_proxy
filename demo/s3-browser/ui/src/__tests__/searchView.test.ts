@@ -57,13 +57,13 @@ describe('the state of a scan', () => {
     s = searchReducer(s, { type: 'page', page: page(['b/x2'], { cursor: null, complete: true, scanned: 5 }) });
     expect(s).toMatchObject({ status: 'complete', scanned: 2005, cursor: null });
     expect(s.matches.map((m) => m.key)).toEqual(['a/x1', 'b/x2']);
-    expect(searchCaption(s)).toBe('2 matches in 2,005 keys');
+    expect(searchCaption(s)).toBe('2 matches in 2,005 objects');
   });
 
   test('“No Results Found” only for a complete scan', () => {
     const scope = 'in releases/, including subfolders';
     const states: Array<[SearchState, string | undefined]> = [
-      [IDLE, 'Search Keys'],
+      [IDLE, 'Search Objects'],
       [run({ type: 'start' }), 'Searching…'],
       [run({ type: 'start' }, { type: 'page', page: page([]) }, { type: 'stop' }), 'No Match Yet'],
       [run({ type: 'start' }, { type: 'page', page: page([], { complete: true, cursor: null }) }), 'No Results Found'],
@@ -71,8 +71,8 @@ describe('the state of a scan', () => {
     ];
     for (const [s, title] of states) expect(searchPlaceholder(s, 'x', scope)?.title).toBe(title);
     const stopped = states[2][0];
-    expect(searchCaption(stopped)).toBe('Partial: stopped after 1,000 keys, 0 matches');
-    expect(searchPlaceholder(states[3][0], 'x', scope)?.text).toBe('No key in releases/, including subfolders holds “x”');
+    expect(searchCaption(stopped)).toBe('Partial: stopped after 1,000 objects, 0 matches');
+    expect(searchPlaceholder(states[3][0], 'x', scope)?.text).toBe('No object in releases/, including subfolders holds “x”');
   });
 
   test('Stop keeps the cursor; a late page is dropped; Retry and Continue resume from the cursor', () => {
@@ -85,7 +85,7 @@ describe('the state of a scan', () => {
     expect(s).toMatchObject({ status: 'running', cursor: 'c1' });
     s = searchReducer(s, { type: 'fail', error: 'The proxy is not reachable' });
     expect(s).toMatchObject({ status: 'failed', cursor: 'c1', error: 'The proxy is not reachable' });
-    expect(searchCaption(s)).toMatch(/^Partial: stopped after 1,000 keys/);
+    expect(searchCaption(s)).toMatch(/^Partial: stopped after 1,000 objects/);
     s = searchReducer(s, { type: 'resume' });
     expect(s).toMatchObject({ status: 'running', cursor: 'c1', error: null });
     expect(searchReducer(IDLE, { type: 'resume' })).toBe(IDLE);
@@ -106,9 +106,9 @@ describe('the live announcement', () => {
     const running = run({ type: 'start' }, { type: 'page', page: page(['a']) });
     expect(nextAnnouncement(running, null, 0)).toBe('Searching');
     expect(nextAnnouncement(running, { status: 'running', at: 0 }, 2999)).toBeNull();
-    expect(nextAnnouncement(running, { status: 'running', at: 0 }, 3000)).toBe('Searching… 1,000 keys scanned, 1 match');
+    expect(nextAnnouncement(running, { status: 'running', at: 0 }, 3000)).toBe('Searching… 1,000 objects scanned, 1 match');
     const done = searchReducer(running, { type: 'page', page: page([], { complete: true, cursor: null, scanned: 0 }) });
-    expect(nextAnnouncement(done, { status: 'running', at: 2999 }, 3000)).toBe('Search complete: 1 match in 1,000 keys');
+    expect(nextAnnouncement(done, { status: 'running', at: 2999 }, 3000)).toBe('Search complete: 1 match in 1,000 objects');
     expect(nextAnnouncement(done, { status: 'complete', at: 3000 }, 9000)).toBeNull();
     expect(nextAnnouncement(IDLE, null, 0)).toBeNull();
   });

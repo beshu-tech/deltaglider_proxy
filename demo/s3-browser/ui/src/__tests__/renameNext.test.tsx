@@ -7,8 +7,8 @@ import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { DELETER, READER, showObjects } from '../test/objectsPage';
 
-const { headObject } = vi.hoisted(() => ({ headObject: vi.fn() }));
-vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), headObject }));
+const { firstKeyFrom } = vi.hoisted(() => ({ firstKeyFrom: vi.fn<(bucket: string, prefix: string) => Promise<string | null>>() }));
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), firstKeyFrom }));
 // No pause between two reads of the job.
 vi.mock('../browser/transferJobs', async (orig) => {
   const real = await orig<typeof import('../browser/transferJobs')>();
@@ -16,7 +16,6 @@ vi.mock('../browser/transferJobs', async (orig) => {
 });
 
 const OBJ = { key: 'docs/readme.md', size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: '', headers: {} };
-const notFound = () => Object.assign(new Error('NotFound'), { name: 'NotFound', status: 404, $metadata: { httpStatusCode: 404 } });
 
 /** The job of one move: it ends with `job` (objects_done, objects_deleted…) and `failures`. */
 function jobRoutes(http: ReturnType<typeof mockFetch>, job: Record<string, unknown>, failures: unknown[] = []) {
@@ -29,7 +28,7 @@ beforeEach(() => {
   invalidateListBucketsCache();
   http = mockFetch();
   mockBucketList(http, ['releases']);
-  headObject.mockRejectedValue(notFound());
+  firstKeyFrom.mockResolvedValue(null);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -65,13 +64,13 @@ test('Rename sends one move item with no_overwrite into the same folder, then sa
     via: 'file-browser',
     params: { source_bucket: 'releases', dest_bucket: 'releases', dest_prefix: 'docs/', items: [{ source_key: 'docs/readme.md', relative: 'README.md' }], no_overwrite: true },
   });
-  expect(headObject).toHaveBeenCalledWith('docs/README.md', 'releases');
+  expect(firstKeyFrom).toHaveBeenCalledWith('releases', 'docs/README.md');
   expect(mutate).toHaveBeenCalled();
   expect(screen.queryByRole('dialog', { name: 'Rename' })).toBeNull();
 });
 
 test('a name that exists asks first; Replace sends the item with replace', async () => {
-  headObject.mockResolvedValueOnce({ headers: {} });
+  firstKeyFrom.mockResolvedValueOnce('docs/other.md');
   jobRoutes(http, { objects_done: 1, objects_deleted: 1 });
   showObjects(DELETER, { s3: { prefix: 'docs/', objects: [OBJ] } });
   const { user, dialog } = await openRename();
@@ -87,7 +86,7 @@ test('a name that exists asks first; Replace sends the item with replace', async
 });
 
 test('a case-only rename onto a name the storage already finds never replaces', async () => {
-  headObject.mockResolvedValueOnce({ headers: {} });
+  firstKeyFrom.mockResolvedValueOnce('docs/README.MD');
   showObjects(DELETER, { s3: { prefix: 'docs/', objects: [OBJ] } });
   const { user, dialog } = await openRename();
   const name = within(dialog).getByRole('textbox', { name: 'Name' });

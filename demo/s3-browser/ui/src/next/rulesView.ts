@@ -536,18 +536,15 @@ export function runBlock(kind: RuleKind, on: boolean, row: Pick<JobRow, 'enabled
 export const runLabel = (kind: RuleKind, row: Pick<JobRow, 'enabled' | 'paused'> | undefined) =>
   kind === 'replication' && (row?.enabled === false || row?.paused) ? 'Run Once' : 'Run Now';
 
-/** What Run Now of a replication rule asks; null: nothing to ask (it only copies new or changed objects). */
-export function replicationRunAsk(r: ReplicationRuleConfig, row: Pick<JobRow, 'enabled' | 'paused'> | undefined, encrypts: RuleContext['encrypts']): Effect | null {
-  const lines: string[] = [];
+/** What Run Now of a replication rule asks. It always asks, as lifecycle does: the proxy has no dry run for replication, so the words are the only preview. */
+export function replicationRunAsk(r: ReplicationRuleConfig, row: Pick<JobRow, 'enabled' | 'paused'> | undefined, encrypts: RuleContext['encrypts']): Effect {
   const does = replicationDoes(r);
-  if (r.replicate_deletes) lines.push(does[2], 'How many objects it deletes is not known: the proxy has no dry run for replication. A deleted object cannot be restored');
-  if (r.conflict === 'content-diff') lines.push(does[1]);
+  const lines = [...does];
+  if (r.replicate_deletes) lines.push('How many objects it deletes is not known: the proxy has no dry run for replication. A deleted object cannot be restored');
   const plain = plaintextLine(r.source.bucket, r.destination.bucket, encrypts);
   if (plain) lines.push(plain);
-  if (lines.length === 0) return null;
-  lines.unshift(does[0]);
   if (row?.enabled === false || row?.paused) lines.push(`It runs once. The rule stays ${row.paused ? 'paused' : 'off'}`);
-  return { lines, destructive: true };
+  return { lines, destructive: r.replicate_deletes || r.conflict === 'content-diff' || plain !== null };
 }
 
 const plural = (v: number, one: string, many = `${one}s`) => `${n(v)} ${v === 1 ? one : many}`;
