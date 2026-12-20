@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Button, IconButton } from './Button';
 import { isUndoKey, secondsLeft, toastLift, toastTimeout, type ToastMessage } from './logic';
 import { ToastContext } from './toastContext';
+import { useKeyboardHints } from './useKeyboardHints';
 import { focusAfterRemoval, focusOpener, focusWhenBack, takeRemoved } from './focus';
 
 
@@ -18,6 +19,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const hints = useKeyboardHints();
   const seq = useRef(0);
   const current = useRef<ToastMessage | null>(null);
   // Replaced toasts that asked to come back (`resume`), newest last.
@@ -131,7 +133,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <span className="kit-toast__title">{toast.title}</span>
             {/* Hidden from the live region: a ticking count would be read every second. */}
             {left > 0 && <span className="kit-toast__meta" aria-hidden="true">{left} s</span>}
-            {toast.action?.hint && <span className="kit-toast__meta">{toast.action.hint}</span>}
+            {hints && toast.action?.hint && <span className="kit-toast__meta">{toast.action.hint}</span>}
             {toast.action && (
               <Button
                 variant="flat"

@@ -31,6 +31,14 @@ export function uploadQuestion(existing: string[], bucket: string, prefix: strin
   };
 }
 
+/** The words of the toast when every file of a batch was skipped (each exists already). */
+export function allSkippedTitle(n: number): string {
+  return `No files were uploaded, ${n.toLocaleString()} skipped`;
+}
+
+/** The Uploads list row of a skipped file. */
+export const SKIPPED_REASON = 'Not uploaded: an object with this name already exists';
+
 /** The folder that the upload dialog's text names ('' or ends with '/'), or why it cannot take files. */
 export function uploadFolder(input: string, bucket: string, canWriteAt: (folder: string) => boolean): { folder: string; error: string | null } {
   const path = normalizeDestPrefix(input);
@@ -50,7 +58,7 @@ export function uploadActionLabel(ready: number): string {
 }
 
 /** A write refused by `If-None-Match: *`: another object took the key during the upload. */
-function lostRace(e: unknown): boolean {
+export function lostRace(e: unknown): boolean {
   return e instanceof ApiError && e.status === 412;
 }
 
@@ -77,25 +85,25 @@ export function uploadCanRetry(item: Row): boolean {
   return canRetry(item) && !lostRace(item.error);
 }
 
-function counts(items: Row[]): string {
+function counts(items: Row[], skipped = 0): string {
   const o = queueOutcome(items);
-  const tail = o.failed > 0 ? `${o.failed.toLocaleString()} failed` : '';
-  if (o.total > 0 && o.done === o.total) return `${files(o.total)} uploaded`;
+  const tail = [o.failed > 0 ? `${o.failed.toLocaleString()} failed` : '', skipped > 0 ? `${skipped.toLocaleString()} skipped` : ''].filter(Boolean).join(', ');
+  if (o.total > 0 && o.done === o.total) return `${files(o.total)} uploaded${tail ? `, ${tail}` : ''}`;
   if (o.done === 0 && o.tone !== 'running') return `No files were uploaded${tail ? `, ${tail}` : ''}`;
   return `${o.done.toLocaleString()} of ${files(o.total)} uploaded${tail ? `, ${tail}` : ''}`;
 }
 
 /** The live line under the Uploads list. */
-export function uploadsSummary(items: Row[], refused: number): string {
-  const parts = items.length > 0 ? [counts(items)] : [];
-  if (refused > 0) parts.push(items.length > 0 ? `${refused.toLocaleString()} refused` : `${files(refused)} refused`);
+export function uploadsSummary(items: Row[], refused: number, skipped = 0): string {
+  const parts = items.length > 0 ? [counts(items, skipped)] : skipped > 0 ? [`No files were uploaded, ${skipped.toLocaleString()} skipped`] : [];
+  if (refused > 0) parts.push(items.length > 0 || skipped > 0 ? `${refused.toLocaleString()} refused` : `${files(refused)} refused`);
   return parts.join(', ');
 }
 
 /** The toast when a batch settles; null when the user cancelled it all. `openFolder` is null while the folder is on screen. */
-export function uploadBatchToast(items: Row[], openFolder: (() => void) | null): ToastMessage | null {
+export function uploadBatchToast(items: Row[], openFolder: (() => void) | null, skipped = 0): ToastMessage | null {
   const o = queueOutcome(items);
   if (o.tone === 'cancelled' || o.total === 0) return null;
-  const title = o.total === 1 && o.done === 1 ? `“${getFileName(items[0].key)}” uploaded` : counts(items);
+  const title = o.total === 1 && o.done === 1 && skipped === 0 ? `“${getFileName(items[0].key)}” uploaded` : counts(items, skipped);
   return o.done > 0 && openFolder ? { title, action: { label: 'Open Folder', onAction: openFolder } } : { title };
 }

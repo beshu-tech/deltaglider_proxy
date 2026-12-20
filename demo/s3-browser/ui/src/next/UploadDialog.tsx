@@ -20,11 +20,12 @@ export default function UploadDialog({ bucket, folder, limits, canWriteAt, onClo
   limits: UploadLimits;
   canWriteAt: (folder: string) => boolean;
   onClose: () => void;
-  /** Every staged file (the pre-check refuses its share) and the destination folder. */
-  onUpload: (files: File[], folder: string) => void;
+  /** Every staged file (the pre-check refuses its share) and the destination folder; the page closes the dialog, or keeps it with its list when the user goes back. */
+  onUpload: (files: File[], folder: string) => Promise<void>;
 }) {
   const note = useId();
   const [text, setText] = useState(folder);
+  const [busy, setBusy] = useState(false);
   const [staged, setStaged] = useState<Staged>(NOTHING_STAGED);
   const files = useRef<HTMLInputElement>(null);
   const tree = useRef<HTMLInputElement>(null);
@@ -35,6 +36,14 @@ export default function UploadDialog({ bucket, folder, limits, canWriteAt, onClo
   const ready = check.accepted.length;
   const stage = (added: File[]) => setStaged((prev) => withStaged(prev, added));
   const unstage = (file: File) => setStaged((prev) => ({ ...prev, files: prev.files.filter((f) => f !== file) }));
+  const upload = async () => {
+    setBusy(true);
+    try {
+      await onUpload(staged.files, destination.folder);
+    } finally {
+      setBusy(false);
+    }
+  };
   const pick = (input: HTMLInputElement) => {
     if (input.files?.length) stage(Array.from(input.files));
     input.value = '';
@@ -45,7 +54,7 @@ export default function UploadDialog({ bucket, folder, limits, canWriteAt, onClo
       title="Upload Files"
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: uploadActionLabel(ready), onPress: () => onUpload(staged.files, destination.folder), isDisabled: ready === 0 || destination.error !== null }}
+      action={{ label: uploadActionLabel(ready), onPress: () => void upload(), isDisabled: ready === 0 || destination.error !== null, isPending: busy }}
     >
       <BoxedGroup
         title="Destination"

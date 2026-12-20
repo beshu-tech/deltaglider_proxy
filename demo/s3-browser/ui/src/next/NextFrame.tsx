@@ -89,20 +89,23 @@ function BatchToasts({ uploads, navigate, arrived }: { uploads?: NextUploads; na
   });
   const queue = uploads?.queue;
   const batches = uploads?.batches;
+  const tracked = uploads?.tracked;
   useEffect(() => {
     if (!queue || !batches) return;
     const byId = new Map(queue.map((i) => [i.id, i]));
     batches.current = batches.current.filter((b) => {
       const items = b.ids.flatMap((id) => byId.get(id) ?? []);
+      // The queue reaches React in batches: a file it does not show yet has not ended.
+      if (items.length < b.ids.length) return true;
       if (items.some((i) => i.status === 'queued' || i.status === 'uploading' || i.status === 'completing')) return true;
       const { toast: show, navigate: go, arrived: refresh } = latest.current;
       const open = () => go(toObjectsUrl(buildBrowserUrl({ bucket: b.bucket, prefix: b.prefix }), parseSort(window.location.search)));
-      const t = uploadBatchToast(items, isFolderOnScreen(window.location.pathname, b.bucket, b.prefix) ? null : open);
+      const t = uploadBatchToast(items, isFolderOnScreen(window.location.pathname, b.bucket, b.prefix) ? null : open, b.skipped);
       if (t) show(t);
       if (items.some((i) => i.status === 'success')) refresh(b.bucket, b.prefix);
       return false;
     });
-  }, [queue, batches]);
+  }, [queue, batches, tracked]);
   return null;
 }
 

@@ -27,6 +27,19 @@ export async function objectExists(key: string, bucket: string, canList: boolean
   }
 }
 
+/** What a name check learns: taken, free, or unknown (the account may not look: the write decides). */
+export type NameState = 'taken' | 'free' | 'unknown';
+
+/** `objectExists`, but a refusal is "unknown", not an error: an account that may only write cannot look. */
+export async function nameState(key: string, bucket: string, canList: boolean): Promise<NameState> {
+  try {
+    return (await objectExists(key, bucket, canList)) ? 'taken' : 'free';
+  } catch (e) {
+    if (isDenied(e)) return 'unknown';
+    throw e;
+  }
+}
+
 /** What a HEAD of an object answers. */
 export type ObjectHead = Awaited<ReturnType<typeof headObject>>;
 

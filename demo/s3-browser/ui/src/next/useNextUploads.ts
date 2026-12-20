@@ -15,6 +15,8 @@ export interface UploadBatch {
   bucket: string;
   /** '' or ends with '/'. */
   prefix: string;
+  /** Files of the same request that were left out because the object exists. */
+  skipped: number;
 }
 
 /**
@@ -25,6 +27,8 @@ export interface UploadBatch {
 export function useNextUploads() {
   const queue = useUploadQueue('');
   const [refused, setRefused] = useState<RefusedUpload[]>([]);
+  // Files the user chose to leave out (Skip Existing): listed like the refused ones, never queued.
+  const [skipped, setSkipped] = useState<RefusedUpload[]>([]);
   const { pendingCount, clearCompleted } = queue;
 
   useEffect(() => {
@@ -39,15 +43,27 @@ export function useNextUploads() {
   const track = useCallback((b: UploadBatch) => {
     batches.current.push(b);
   }, []);
+  // A batch whose files all ended before it was tracked: no queue change follows, so `tracked` makes the reader look again.
+  const [tracked, setTracked] = useState(0);
+  const trackSettled = useCallback((b: UploadBatch) => {
+    batches.current.push(b);
+    setTracked((n) => n + 1);
+  }, []);
 
   const refuse = useCallback((rows: RefusedUpload[]) => setRefused((r) => [...r, ...rows]), []);
   const removeRefused = useCallback((id: string) => setRefused((r) => r.filter((x) => x.id !== id)), []);
+  const skip = useCallback((rows: RefusedUpload[]) => setSkipped((r) => [...r, ...rows]), []);
+  const removeSkipped = useCallback((id: string) => setSkipped((r) => r.filter((x) => x.id !== id)), []);
   const clearFinished = useCallback(() => {
     clearCompleted();
     setRefused([]);
+    setSkipped([]);
   }, [clearCompleted]);
 
-  return useMemo(() => ({ ...queue, refused, refuse, removeRefused, clearFinished, batches, track }), [queue, refused, refuse, removeRefused, clearFinished, track]);
+  return useMemo(
+    () => ({ ...queue, refused, refuse, removeRefused, skipped, skip, removeSkipped, clearFinished, batches, track, trackSettled, tracked }),
+    [queue, refused, refuse, removeRefused, skipped, skip, removeSkipped, clearFinished, track, trackSettled, tracked],
+  );
 }
 
 export type NextUploads = ReturnType<typeof useNextUploads>;

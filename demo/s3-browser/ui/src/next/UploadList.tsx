@@ -28,18 +28,26 @@ function UploadRow({ item, uploads, onRetry }: { item: UploadQueueItem; uploads:
 
 /** The uploads of this visit: a row per file with its state, Cancel, Retry and Remove. */
 export function UploadList({ uploads, onRetry }: { uploads: NextUploads; onRetry: (id: string) => void }) {
-  const { queue, refused } = uploads;
-  if (queue.length === 0 && refused.length === 0) return null;
-  const settled = refused.length > 0 || queue.some((i) => !RUNNING.has(i.status));
+  const { queue, refused, skipped } = uploads;
+  if (queue.length === 0 && refused.length === 0 && skipped.length === 0) return null;
+  const settled = refused.length > 0 || skipped.length > 0 || queue.some((i) => !RUNNING.has(i.status));
   return (
     <div className="next-uploads">
-      <BoxedGroup title="Uploads" level={2} caption={<span role="status">{uploadsSummary(queue, refused.length)}</span>}>
+      <BoxedGroup title="Uploads" level={2} caption={<span role="status">{uploadsSummary(queue, refused.length, skipped.length)}</span>}>
         {refused.map((r) => (
           <PropertyRow
             key={r.id}
             label={r.path}
             below={r.reason}
             action={<Button aria-label={`Remove ${r.path}`} onPress={() => uploads.removeRefused(r.id)}>Remove</Button>}
+          />
+        ))}
+        {skipped.map((r) => (
+          <PropertyRow
+            key={r.id}
+            label={r.path}
+            below={r.reason}
+            action={<Button aria-label={`Remove ${r.path}`} onPress={() => uploads.removeSkipped(r.id)}>Remove</Button>}
           />
         ))}
         {queue.map((item) => <UploadRow key={item.id} item={item} uploads={uploads} onRetry={onRetry} />)}

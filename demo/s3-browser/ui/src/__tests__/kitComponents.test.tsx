@@ -227,6 +227,26 @@ describe('Toast', () => {
     vi.useRealTimers();
   });
 
+  test('a touch screen (coarse primary pointer) shows no keyboard hint; the Undo button stays', () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q === '(pointer: coarse)', media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    function Touch() {
+      const toast = useToast();
+      return <button onClick={() => toast({ title: '1 object deleted', action: { label: 'Undo', onAction: () => {}, undo: true, hint: 'Ctrl+Z' } })}>show</button>;
+    }
+    render(
+      <ToastProvider>
+        <Touch />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByText('show'));
+    const region = screen.getByRole('status');
+    expect(region).toHaveTextContent('1 object deleted');
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(region).not.toHaveTextContent('Ctrl+Z');
+    window.matchMedia = real;
+  });
+
   test('a toast that another replaced resumes when that one leaves, before its deadline only', () => {
     vi.useFakeTimers();
     const resume = vi.fn();

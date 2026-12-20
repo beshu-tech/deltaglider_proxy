@@ -283,9 +283,11 @@ export default function useUploadQueue(destination: string) {
     );
   }, [patch]);
 
-  const retryUpload = useCallback((id: string) => {
+  /** Send a failed or cancelled file again; `replace` drops `If-None-Match` (the user agreed to replace the object). */
+  const retryUpload = useCallback((id: string, { replace = false }: { replace?: boolean } = {}) => {
     patch(id, (item) => ({
       ...item,
+      ...(replace ? { ifNoneMatch: false } : {}),
       status: 'queued',
       transferredBytes: 0,
       percent: 0,

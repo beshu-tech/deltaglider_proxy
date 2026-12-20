@@ -7,7 +7,7 @@ import { useNextUploads } from '../next/useNextUploads';
 import { invalidateListBucketsCache } from '../s3client';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
-import { DELETER, DOCS_WRITER, NO_LIST, READER, showObjects } from '../test/objectsPage';
+import { DELETER, DOCS_WRITER, NO_LIST, READER, WRITE_ONLY, showObjects } from '../test/objectsPage';
 
 type Upload = { key: string; options: { bucket?: string; signal?: AbortSignal; ifNoneMatch?: boolean }; resolve: () => void; reject: (e: unknown) => void };
 const { uploads, uploadObject, firstKeyFrom, headObject, listCommonPrefixes } = vi.hoisted(() => {
@@ -113,7 +113,9 @@ test('an existing key asks first: Skip Existing leaves it, Replace Existing send
   await vi.waitFor(() => expect(uploads).toHaveLength(1));
   expect(uploads[0].key).toBe('new.txt');
   await findRow('new.txt');
-  expect(within(uploadsGroup()).queryByText('taken.txt')).toBeNull();
+  // The skipped file is listed as skipped, never as an upload row.
+  expect(row('taken.txt')).toHaveTextContent('Not uploaded');
+  expect(within(uploadsGroup()).queryByRole('button', { name: 'Cancel taken.txt' })).toBeNull();
   act(() => uploads[0].resolve());
 
   await pick(file('taken.txt'));
@@ -301,5 +303,88 @@ test.each([
   await user.type(folder, typed);
   expect(dialog()).toHaveTextContent(why);
   expect(sendButton()).toBeDisabled();
+  expect(uploads).toHaveLength(0);
+});
+
+const forbidden = () => new ApiError('Forbidden', 403, 'AccessDenied');
+const exists412 = () => new ApiError('Precondition Failed', 412, 'PreconditionFailed');
+
+test('a write-only account uploads: a refused name check means "unknown", and the write carries If-None-Match', async () => {
+  headObject.mockRejectedValue(forbidden());
+  showObjects(WRITE_ONLY, { uploads: true, s3: { prefix: 'uploads/' } });
+  await pick(file('new1.txt'));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  expect(uploads[0]).toMatchObject({ key: 'uploads/new1.txt', options: { ifNoneMatch: true } });
+  expect(screen.queryByText(/do not have permission/i)).toBeNull();
+  expect(screen.queryByRole('dialog', { name: 'Upload Files' })).toBeNull();
+  act(() => uploads[0].resolve());
+  expect(await screen.findByText('“new1.txt” uploaded', { selector: '.kit-toast__title' })).toBeInTheDocument();
+});
+
+test('a write-only upload that the server answers with 412 asks the overwrite question; Replace sends it again without If-None-Match', async () => {
+  headObject.mockRejectedValue(forbidden());
+  showObjects(WRITE_ONLY, { uploads: true, s3: { prefix: 'uploads/' } });
+  const user = await pick(file('taken.txt'));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  act(() => uploads[0].reject(exists412()));
+  const ask = await screen.findByRole('alertdialog', { name: '“taken.txt” already exists here' });
+  expect(uploads).toHaveLength(1);
+  await user.click(within(ask).getByRole('button', { name: 'Replace Existing' }));
+  await vi.waitFor(() => expect(uploads).toHaveLength(2));
+  expect(uploads[1]).toMatchObject({ key: 'uploads/taken.txt', options: { ifNoneMatch: false } });
+  act(() => uploads[1].resolve());
+  expect(await screen.findByText('“taken.txt” uploaded')).toBeInTheDocument();
+});
+
+test('a write-only upload that is skipped after the 412 stays unreplaced and the result says so', async () => {
+  headObject.mockRejectedValue(forbidden());
+  showObjects(WRITE_ONLY, { uploads: true, s3: { prefix: 'uploads/' } });
+  const user = await pick(file('taken.txt'), file('new.txt'));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  act(() => uploads[0].reject(exists412()));
+  await vi.waitFor(() => expect(uploads).toHaveLength(2));
+  act(() => uploads[1].resolve());
+  const ask = await screen.findByRole('alertdialog', { name: '“taken.txt” already exists here' });
+  await user.click(within(ask).getByRole('button', { name: 'Skip Existing' }));
+  expect(await screen.findByText('1 file uploaded, 1 skipped', { selector: '.kit-toast__title' })).toBeInTheDocument();
+  expect(uploads).toHaveLength(2);
+  expect(within(uploadsGroup()).getByText('taken.txt')).toBeInTheDocument();
+});
+
+test('Cancel in the overwrite question returns to the Upload dialog with the list intact', async () => {
+  firstKeyFrom.mockImplementation(async (_bucket: string, key: string) => (key === 'taken.txt' ? key : null));
+  showObjects(DELETER, { uploads: true });
+  const user = await pick(file('taken.txt'), file('new.txt'));
+  const ask = await screen.findByRole('alertdialog', { name: '“taken.txt” already exists here' });
+  await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(dialog()).toHaveTextContent('2 files ready to upload');
+  expect(within(dialog()).getByText('taken.txt')).toBeInTheDocument();
+  expect(within(dialog()).getByText('new.txt')).toBeInTheDocument();
+  expect(uploads).toHaveLength(0);
+  await user.click(sendButton());
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Skip Existing' }));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  expect(screen.queryByRole('dialog', { name: 'Upload Files' })).toBeNull();
+});
+
+test('Skip Existing reports the skipped file next to the uploaded one, in the toast and in the Uploads list', async () => {
+  firstKeyFrom.mockImplementation(async (_bucket: string, key: string) => (key === 'taken.txt' ? key : null));
+  showObjects(DELETER, { uploads: true });
+  const user = await pick(file('taken.txt'), file('new.txt'));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Skip Existing' }));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  act(() => uploads[0].resolve());
+  expect(await screen.findByText('1 file uploaded, 1 skipped', { selector: '.kit-toast__title' })).toBeInTheDocument();
+  expect(within(uploadsGroup()).getByText('taken.txt').closest('.kit-row')).toHaveTextContent('already exists');
+  expect(within(uploadsGroup()).getByText('1 file uploaded, 1 skipped', { selector: '[role=status]' })).toBeInTheDocument();
+});
+
+test('Skip Existing for every file uploads nothing and says so', async () => {
+  firstKeyFrom.mockImplementation(async (_bucket: string, key: string) => key);
+  showObjects(DELETER, { uploads: true });
+  const user = await pick(file('a.txt'), file('b.txt'));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Skip Existing' }));
+  expect(await screen.findByText('No files were uploaded, 2 skipped', { selector: '.kit-toast__title' })).toBeInTheDocument();
   expect(uploads).toHaveLength(0);
 });

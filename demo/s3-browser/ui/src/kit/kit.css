@@ -775,19 +775,15 @@
 .kit-dialog__content p {
   margin: 0;
 }
+/* A label keeps one line: when the buttons do not fit side by side, the last ones go to the next row. */
 .kit-dialog__buttons {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
-.kit-dialog__buttons--1 {
-  grid-template-columns: 1fr;
-}
-.kit-dialog__buttons--3 {
-  grid-template-columns: 1fr 1fr 1fr;
-}
 .kit-dialog__buttons .kit-btn {
-  white-space: normal;
+  flex: 1 1 auto;
+  white-space: nowrap;
 }
 .kit-erow__input::placeholder {
   color: var(--kit-placeholder);
@@ -1412,21 +1408,25 @@
   opacity: 0.6;
 }
 @media (max-width: 599px) {
-  /* The title takes a row of its own, so a long name wraps and is read in full. */
+  /* A short title stays between the buttons. */
   .kit-adialog__head {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+  /* A long one takes a row of its own, so it wraps and is read in full. */
+  .kit-adialog__head--long {
     grid-template-columns: 1fr auto;
     grid-template-areas:
       'start end'
       'title title';
     row-gap: 4px;
   }
-  .kit-adialog__start {
+  .kit-adialog__head--long .kit-adialog__start {
     grid-area: start;
   }
-  .kit-adialog__end {
+  .kit-adialog__head--long .kit-adialog__end {
     grid-area: end;
   }
-  .kit-adialog__title {
+  .kit-adialog__head--long .kit-adialog__title {
     grid-area: title;
   }
   .kit-scrim--sheet {

@@ -31,6 +31,9 @@ test('the summary counts the batch for the live region', () => {
   expect(uploadsSummary([item('success'), item('success')], 0)).toBe('2 files uploaded');
   expect(uploadsSummary([item('success'), item('error')], 1)).toBe('1 of 2 files uploaded, 1 failed, 1 refused');
   expect(uploadsSummary([], 1)).toBe('1 file refused');
+  expect(uploadsSummary([item('success')], 0, 1)).toBe('1 file uploaded, 1 skipped');
+  expect(uploadsSummary([], 0, 2)).toBe('No files were uploaded, 2 skipped');
+  expect(uploadsSummary([item('success')], 1, 1)).toBe('1 file uploaded, 1 skipped, 1 refused');
 });
 
 test('the toast after a batch opens the folder when something arrived', () => {
@@ -45,6 +48,9 @@ test('the toast after a batch opens the folder when something arrived', () => {
   expect(partial.action?.label).toBe('Open Folder');
   expect(uploadBatchToast([item('error'), item('error')], open)).toEqual({ title: 'No files were uploaded, 2 failed' });
   expect(uploadBatchToast([item('cancelled')], open)).toBeNull();
+  // A skipped file is named in the result; a lone upload then drops the quoted name for the counts.
+  expect(uploadBatchToast([item('success')], null, 1)).toEqual({ title: '1 file uploaded, 1 skipped' });
+  expect(uploadBatchToast([item('success'), item('error')], null, 2)!.title).toBe('1 of 2 files uploaded, 1 failed, 2 skipped');
   // The folder is on screen already: no Open Folder.
   expect(uploadBatchToast([item('success')], null)).toEqual({ title: '“success.txt” uploaded' });
 });

@@ -8,7 +8,7 @@ import { useTouched } from '../kit/useTouched';
 import { getFileName } from '../utils';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
-import { objectExists } from '../objectExists';
+import { nameState } from '../objectExists';
 import { caseOnlyRename, folderOf, renameNameError, renameResult, stemEnd } from './rename';
 import { fieldSentence } from './usersView';
 
@@ -49,7 +49,8 @@ export default function RenameDialog({ bucket, objectKey, canList, onClose, onRe
     setBusy(true);
     setError(null);
     try {
-      if (!replace && (await objectExists(newKey, bucket, canList(newKey)))) {
+      // A refused check is "unknown": the move job (no_overwrite) decides.
+      if (!replace && (await nameState(newKey, bucket, canList(newKey))) === 'taken') {
         setBusy(false);
         // On a case-insensitive storage the "other" object is this one: a replace would delete it.
         if (caseOnlyRename(objectKey, newKey)) setError(`“${name}” already exists, or this storage does not tell names apart by case. Rename the object to another name first`);

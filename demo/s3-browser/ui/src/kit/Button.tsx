@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { Button as RacButton, type ButtonProps as RacButtonProps, Tooltip as RacTooltip, TooltipTrigger } from 'react-aria-components';
 import { Icon, type IconName } from './Icon';
+import { useKeyboardHints } from './useKeyboardHints';
 
 /** flat: top bar and rows; suggested / destructive: at most one per view; pill: the button of an empty state. */
 type ButtonVariant = 'flat' | 'normal' | 'suggested' | 'destructive' | 'pill';
@@ -57,12 +58,13 @@ export function DrawerToggle({ label, isOpen, onPress }: { label: string; isOpen
 
 /** A tooltip on hover and focus; Esc hides it. `shortcut` is shown after the label. */
 export function Tooltip({ label, shortcut, children }: { label: string; shortcut?: string; children: ReactNode }) {
+  const hints = useKeyboardHints();
   return (
     <TooltipTrigger delay={600} closeDelay={0}>
       {children}
       <RacTooltip className="kit-tooltip" offset={6}>
         {label}
-        {shortcut && <kbd className="kit-tooltip__key">{shortcut}</kbd>}
+        {hints && shortcut && <kbd className="kit-tooltip__key">{shortcut}</kbd>}
       </RacTooltip>
     </TooltipTrigger>
   );

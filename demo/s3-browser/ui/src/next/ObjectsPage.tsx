@@ -283,6 +283,7 @@ export default function ObjectsPage({
     canList: caps.canListObject,
     question,
     failed,
+    told: (title) => toast({ title }),
   });
   useUploadsArrived((b, p) => {
     if (b === bucket && p === prefix) s3.mutate();
@@ -1065,9 +1066,8 @@ export default function ObjectsPage({
           limits={uploadLimits}
           canWriteAt={caps.canWriteAt}
           onClose={() => setUploadOpen(false)}
-          onUpload={(files, folder) => {
-            setUploadOpen(false);
-            void uploadFlow.start(files, folder);
+          onUpload={async (files, folder) => {
+            if (await uploadFlow.start(files, folder)) setUploadOpen(false);
           }}
         />
       )}

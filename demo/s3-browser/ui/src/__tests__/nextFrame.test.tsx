@@ -51,7 +51,8 @@ test('an upload batch that ends while Settings is open shows its toast once, and
   await user.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, [new File(['x'], 'one.txt')]);
   await user.click(await screen.findByRole('button', { name: 'Upload 1 File' }));
   await vi.waitFor(() => expect(uploads).toHaveLength(1));
-  await user.click(screen.getByRole('button', { name: 'Open Settings' }));
+  // The dialog stays until the name check and its question are answered; the page is inert until then.
+  await user.click(await screen.findByRole('button', { name: 'Open Settings' }));
   expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
   act(() => uploads[0].resolve());
   const title = await screen.findByText('“one.txt” uploaded');

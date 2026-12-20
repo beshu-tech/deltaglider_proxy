@@ -16,6 +16,8 @@ const iam = (rules: Omit<IamPermission, 'id'>[]): WhoamiResponse => ({
 export const READER = iam([{ effect: 'Allow', actions: ['read', 'list'], resources: ['releases/*'] }]);
 /** May read and write, but not list: a listing is empty for it, so it proves nothing about a name. */
 export const NO_LIST = iam([{ effect: 'Allow', actions: ['read', 'write'], resources: ['releases/*'] }, { effect: 'Deny', actions: ['list'], resources: ['releases/*'] }]);
+/** May only write under releases/uploads/: no read, no list, so the server refuses every HEAD. */
+export const WRITE_ONLY = iam([{ effect: 'Allow', actions: ['write'], resources: ['releases/uploads/*'] }]);
 export const NO_LIST_DELETER = iam([{ effect: 'Allow', actions: ['read', 'write', 'delete'], resources: ['releases/*'] }, { effect: 'Deny', actions: ['list'], resources: ['releases/*'] }]);
 /** May write and delete only under releases/docs/. */
 export const DOCS_WRITER = iam([{ effect: 'Allow', actions: ['read', 'list', 'write', 'delete'], resources: ['releases/docs/*'] }]);

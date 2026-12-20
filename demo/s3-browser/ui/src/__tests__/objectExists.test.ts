@@ -3,7 +3,7 @@ import { ApiError } from '../errorHandling';
 
 const { firstKeyFrom, headObject } = vi.hoisted(() => ({ firstKeyFrom: vi.fn<(bucket: string, prefix: string) => Promise<string | null>>(), headObject: vi.fn() }));
 vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), firstKeyFrom, headObject }));
-import { objectExists } from '../objectExists';
+import { nameState, objectExists } from '../objectExists';
 
 beforeEach(() => {
   firstKeyFrom.mockReset();
@@ -53,4 +53,24 @@ test('an account that may not list asks the object itself: its listing is empty 
   expect(await objectExists('b.zip', 'releases', false)).toBe(false);
   headObject.mockRejectedValueOnce(new ApiError('Forbidden', 403, 'AccessDenied'));
   await expect(objectExists('c.zip', 'releases', false)).rejects.toMatchObject({ status: 403 });
+});
+
+test.each([
+  ['a listing that finds it', true, 'taken'],
+  ['a listing that does not', true, 'free'],
+])('nameState: %s', async (_c, list, want) => {
+  firstKeyFrom.mockResolvedValue(want === 'taken' ? 'a.zip' : null);
+  expect(await nameState('a.zip', 'releases', list)).toBe(want);
+});
+
+test('nameState: a refused HEAD is unknown, not denied (an account that may only write cannot look)', async () => {
+  headObject.mockRejectedValue(new ApiError('Forbidden', 403, 'AccessDenied'));
+  expect(await nameState('a.zip', 'releases', false)).toBe('unknown');
+  firstKeyFrom.mockRejectedValue(new ApiError('Forbidden', 403, 'AccessDenied'));
+  expect(await nameState('a.zip', 'releases', true)).toBe('unknown');
+});
+
+test('nameState: any other failure still throws', async () => {
+  headObject.mockRejectedValue(new ApiError('Boom', 500, 'InternalError'));
+  await expect(nameState('a.zip', 'releases', false)).rejects.toMatchObject({ status: 500 });
 });

@@ -8,15 +8,21 @@ import { Dialog } from '../kit/Dialog';
 
 const LONG = 'a-very-long-bucket-name-that-a-phone-would-cut-with-an-ellipsis-releases-eu-central-1';
 
-test('an action dialog title is no truncated text: it wraps, and its rule gives the title a row of its own on a phone', () => {
+test('an action dialog title is no truncated text: it wraps, and a long one gets a row of its own on a phone', () => {
   render(<ActionDialog title={`Review the Encryption of ${LONG}`} onEscape={vi.fn()}>body</ActionDialog>);
   const title = screen.getByRole('heading', { name: `Review the Encryption of ${LONG}` });
   expect(title).not.toHaveClass('kit-truncate');
   expect(title).not.toHaveAttribute('data-truncate');
   const css = readFileSync(join(__dirname, '..', 'kit', 'kit.css'), 'utf8');
-  const phone = css.slice(css.indexOf('@media (max-width: 599px) {\n  /* The title takes a row of its own'));
-  expect(phone).toMatch(/\.kit-adialog__head \{[^}]*grid-template-areas:\s*'start end'\s*'title title'/);
+  expect(screen.getByRole('heading', { name: `Review the Encryption of ${LONG}` }).parentElement).toHaveClass('kit-adialog__head--long');
+  const phone = css.slice(css.indexOf('@media (max-width: 599px) {\n  /* A short title stays between'));
+  expect(phone).toMatch(/\.kit-adialog__head--long \{[^}]*grid-template-areas:\s*'start end'\s*'title title'/);
   expect(css).toMatch(/\.kit-adialog__title \{[^}]*overflow-wrap: anywhere/);
+});
+
+test('a short action dialog title stays between the buttons on a phone', () => {
+  render(<ActionDialog title="Upload Files" onEscape={vi.fn()}>body</ActionDialog>);
+  expect(screen.getByRole('heading', { name: 'Upload Files' }).parentElement).not.toHaveClass('kit-adialog__head--long');
 });
 
 test('a destructive dialog starts its body with the kind and the name of its target', () => {

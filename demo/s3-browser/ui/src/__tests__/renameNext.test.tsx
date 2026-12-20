@@ -2,6 +2,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { ApiError } from '../errorHandling';
 import { invalidateListBucketsCache } from '../s3client';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
@@ -97,6 +98,19 @@ test('an account that may not list still hears that the name is taken: its listi
   expect(firstKeyFrom).not.toHaveBeenCalled();
   expect(headObject).toHaveBeenCalledWith('docs/other.md', 'releases');
   expect(http.calls.some((c) => c.method === 'POST')).toBe(false);
+});
+
+test('a refused name check is "unknown": the no_overwrite move decides, and a taken name then asks', async () => {
+  headObject.mockRejectedValue(new ApiError('Forbidden', 403, 'AccessDenied'));
+  jobRoutes(http, { objects_skipped: 1 }, [{ key: 'docs/readme.md', detail: 'docs/other.md', error: 'exists' }]);
+  showObjects(NO_LIST_DELETER, { s3: { prefix: 'docs/', objects: [OBJ] } });
+  const { user, dialog } = await openRename();
+  const name = within(dialog).getByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'other.md{Enter}');
+  expect(await within(dialog).findByText('An object named “other.md” already exists here. Rename replaces it')).toBeInTheDocument();
+  expect(http.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  expect(within(dialog).queryByRole('alert')).toBeNull();
 });
 
 test('a case-only rename onto a name the storage already finds never replaces', async () => {
