@@ -309,3 +309,11 @@ test('no page names "did not answer" as the fallback of a failure it shows', () 
     .filter((f) => /failureText\([^\n]*'The proxy did not answer'/.test(readFileSync(join(NEXT, f), 'utf8')));
   expect(off).toEqual([]);
 });
+
+// Selecting rows must not move a column: a column that depends on selection keeps its cell (MenuGap), it is never dropped.
+test('no table of src/next drops a column while rows are selected', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx$/.test(f))
+    .filter((f) => /\.\.\.\((selecting|selectionMode)\s*\?\s*\[\]/.test(readFileSync(join(NEXT, f), 'utf8')));
+  expect(off).toEqual([]);
+});

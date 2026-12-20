@@ -43,3 +43,9 @@ test('the folder list keeps its identity across renders (no /usage loop)', () =>
   rerender();
   expect(result.current.folders).toBe(first);
 });
+
+test('the rows before the filter stay available (system folders still hidden): what "N of M" counts against', () => {
+  const { result } = renderHookWithQuery(() => useVisibleEntries(OBJECTS, FOLDERS, VIRTUAL, 'APP'));
+  expect(result.current.unfiltered.objects).toBe(OBJECTS);
+  expect(result.current.unfiltered.folders).toEqual(['builds/nightly/', 'builds/ci/']);
+});

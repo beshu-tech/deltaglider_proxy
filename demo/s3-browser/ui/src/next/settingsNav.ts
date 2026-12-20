@@ -16,6 +16,24 @@ export function ruleHref(kind: 'replication' | 'lifecycle', name: string): strin
   return withParams(settingsHref({ page: kind }), { rule: name });
 }
 
+/** The query parameter that opens the New Bucket dialog on Settings › Buckets. */
+const NEW_PARAM = 'new';
+
+/** The link of the Objects sidebar's New Bucket…: Settings › Buckets with its dialog open. */
+export function newBucketHref(): string {
+  return withParams(settingsHref({ page: 'buckets' }), { [NEW_PARAM]: 'bucket' });
+}
+
+/** True when `search` asks for the New Bucket dialog. */
+export function wantsNewBucket(search: string): boolean {
+  return new URLSearchParams(search).get(NEW_PARAM) === 'bucket';
+}
+
+/** `url` without the request for the New Bucket dialog (the dialog closed). */
+export function withoutNewBucket(url: string): string {
+  return withParams(url, { [NEW_PARAM]: null });
+}
+
 /** The URL of the Verify view of one replication rule. */
 export function verifyHref(name: string): string {
   return withParams(settingsHref({ page: 'replication' }), { verify: name });

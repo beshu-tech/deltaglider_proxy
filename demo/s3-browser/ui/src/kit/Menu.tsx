@@ -79,6 +79,11 @@ function Section({ entries: all }: { entries: MenuEntry[] }) {
   );
 }
 
+/** What a row's menu column holds while its rows are selected: an invisible button of the same size, so no column moves. */
+export function MenuGap() {
+  return <span className="kit-btn kit-btn--icon kit-menu-gap" aria-hidden="true" />;
+}
+
 /**
  * An icon button that opens a menu of 3–12 items in groups. Arrow keys move,
  * Esc closes, focus returns to the button.

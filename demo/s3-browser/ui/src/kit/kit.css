@@ -159,7 +159,8 @@
 /* ── Top bar and view switcher ── */
 .kit-topbar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  /* The sides never shrink below their controls and the title takes what is left (a long name is cut, never run under the icons). */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
   gap: 8px;
   min-height: 48px;
@@ -393,6 +394,18 @@
 .kit-path__item {
   display: flex;
   min-width: 0;
+}
+/* A narrow bar cuts the first crumb before the others, and the current place always keeps a readable stub. */
+.kit-path__item:first-child:not(:last-child) {
+  flex-shrink: 4;
+  min-width: min(100%, 9ch);
+}
+.kit-path__item--menu {
+  flex: none;
+}
+.kit-path__item:last-child {
+  flex-shrink: 0;
+  min-width: min(100%, 10ch);
 }
 .kit-path__sep {
   display: flex;
@@ -1993,6 +2006,28 @@ a.kit-chip:focus-visible {
   .kit-chart__line {
     stroke: CanvasText;
   }
+}
+
+/* ── A phone is touched: a checkbox is a 44 px target there even when the pointer reports fine (after the base rules) ── */
+@media (max-width: 599px) {
+  .kit-checkbox {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .kit-table__cell--control > .kit-checkbox {
+    width: 100%;
+  }
+  .kit-table tbody .kit-table__row {
+    height: 61px;
+  }
+}
+
+/* The menu column of a selected table keeps its width: the gap is the button, unseen. */
+.kit-menu-gap {
+  /* A <button> is border-box by default, a <span> is not (2 px wider); an inline box adds a line strut to the row (3 px taller). */
+  box-sizing: border-box;
+  display: flex;
+  visibility: hidden;
 }
 
 /* ── Touch: every kit control is a 44 px target (after the base rules, so it wins) ── */

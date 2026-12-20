@@ -37,13 +37,29 @@ export function orderedRows(folders: string[], objects: S3Object[], prefix: stri
   ];
 }
 
-/** "2 folders · 5 objects · 15.0 MiB" for the shown rows. */
-export function listingCaption(folders: number, objects: S3Object[], truncated: boolean): string {
+/**
+ * "2 folders · 5 objects · 15.0 MiB" for the shown rows. With `of` (a filter hides some rows) it says so:
+ * "Filtered · 1 of 2 folders · 3 of 5 objects · 1.1 MiB", `of` being the counts before the filter.
+ */
+export function listingCaption(folders: number, objects: S3Object[], truncated: boolean, of?: { folders: number; objects: number }): string {
   const parts: string[] = [];
-  if (folders > 0) parts.push(`${count(folders)} ${noun(folders, 'folder')}`);
   const more = truncated ? '+' : '';
-  parts.push(`${count(objects.length)}${more} ${noun(objects.length, 'object')}`);
+  if (of) parts.push('Filtered');
+  if (of ? of.folders > 0 : folders > 0) parts.push(`${of ? `${count(folders)} of ${count(of.folders)}` : count(folders)} ${noun(of ? of.folders : folders, 'folder')}`);
+  parts.push(`${of ? `${count(objects.length)} of ${count(of.objects)}${more}` : `${count(objects.length)}${more}`} ${noun(of ? of.objects : objects.length, 'object')}`);
   if (objects.length > 0) parts.push(formatBytes(objects.reduce((sum, o) => sum + (o.size || 0), 0)));
+  return parts.join(' · ');
+}
+
+/**
+ * The line of a bucket's whole size: "Bucket total 5.6 KiB · 301 objects · 0% of 1.0 GiB quota". The quota
+ * compares with the bytes stored; a quota of 0 freezes the bucket. No counter: null. Pure.
+ */
+export function bucketTotalCaption(counter: Counter | null, quotaBytes: number | null | undefined): string | null {
+  if (!counter) return null;
+  const parts = [`Bucket total ${about(counter)}${formatBytes(counter.logical_bytes)}`, `${count(counter.object_count)} ${noun(counter.object_count, 'object')}`];
+  if (quotaBytes === 0) parts.push('Frozen (quota 0)');
+  else if (quotaBytes != null) parts.push(`${about(counter)}${Math.min(999, Math.round((counter.stored_bytes / quotaBytes) * 100))}% of ${formatBytes(quotaBytes)} quota`);
   return parts.join(' · ');
 }
 

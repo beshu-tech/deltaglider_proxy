@@ -102,6 +102,7 @@ export default function useS3Browser(options: UseS3BrowserOptions) {
     // Data
     objects: visible.objects,
     folders: visible.folders,
+    unfiltered: visible.unfiltered,
     virtualFolders: visible.virtualFolders,
     allFolders: listing.folders,
     prefix,

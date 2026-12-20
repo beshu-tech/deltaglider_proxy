@@ -35,7 +35,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 /** The fields of the browser hook the screen reads, for one object at the bucket root. */
 function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
-  return {
+  const browser = {
     objects: [
       { key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: '"e-a"' },
       { key: 'b.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: '"e-b"' },
@@ -64,6 +64,8 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
     setShowHidden: vi.fn(),
     ...over,
   } as unknown as S3Browser;
+  // The hook's rows before the filter: the listed rows, unless a test says otherwise.
+  return { ...browser, unfiltered: over.unfiltered ?? { objects: browser.objects, folders: browser.folders } };
 }
 
 function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Browser> = {}, onSignIn = vi.fn(), canUpload = false) {

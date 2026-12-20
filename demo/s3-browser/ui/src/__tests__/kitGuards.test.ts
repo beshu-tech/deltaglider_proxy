@@ -172,3 +172,20 @@ test('the root of every kit switch, checkbox and radio is positioned', () => {
   const positioned = new Set(styleRules(SHEETS[0][1]).filter((r) => r.at.length === 0 && /(?:^|;)\s*position\s*:\s*relative\b/.test(r.body)).flatMap((r) => r.selector.split(',').map((x) => x.trim())));
   expect([...roots].filter((r) => !positioned.has(r))).toEqual([]);
 });
+
+// A phone is touched even when the pointer reports fine (a narrow desktop window, a headless run): the checkbox target is 44 px there.
+test('a checkbox is a 44 px target at phone width, in a table cell too', () => {
+  const rules = styleRules(SHEETS[0][1]).filter((r) => r.at.some((a) => /max-width:\s*599px/.test(a)));
+  const body = (selector: string) => rules.filter((r) => r.selector.split(',').some((x) => x.trim() === selector)).map((r) => r.body).join(';');
+  expect(body('.kit-checkbox')).toMatch(/min-width:\s*44px/);
+  expect(body('.kit-checkbox')).toMatch(/min-height:\s*44px/);
+  expect(body('.kit-table__cell--control > .kit-checkbox')).toMatch(/width:\s*100%/);
+  // The row grows with the target: 44 px + 2 × 8 px padding + the 1 px rule.
+  expect(body('.kit-table tbody .kit-table__row')).toMatch(/height:\s*61px/);
+});
+
+// The grid gives the title what the sides leave: a side that may shrink to nothing lets a long name run under the icons.
+test('the top bar sides never shrink below their controls', () => {
+  const bar = styleRules(SHEETS[0][1]).find((r) => r.selector === '.kit-topbar' && r.at.length === 0);
+  expect(bar?.body).toMatch(/grid-template-columns:\s*minmax\(max-content,\s*1fr\)\s+minmax\(0,\s*auto\)\s+minmax\(max-content,\s*1fr\)/);
+});

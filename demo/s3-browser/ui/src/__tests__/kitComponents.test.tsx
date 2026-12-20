@@ -287,6 +287,14 @@ describe('navigation', () => {
     expect(within(nav).getByRole('button', { name: 'Show 3 Hidden Folders' })).toBeInTheDocument();
   });
 
+  test('PathBar with keepEnd 1 (a phone) shows the first crumb, the menu and the current page only', () => {
+    const crumbs = ['bucket', 'a', 'b', 'c'].map((label) => ({ label, href: `/x/${label}` }));
+    render(<PathBar crumbs={crumbs} max={2} keepEnd={1} />);
+    const nav = screen.getByRole('navigation', { name: 'Location' });
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['bucket', 'c']);
+    expect(within(nav).getByRole('button', { name: 'Show 2 Hidden Folders' })).toBeInTheDocument();
+  });
+
   test('ViewSwitcher marks the current view; SidebarTree marks the current row', () => {
     render(
       <>

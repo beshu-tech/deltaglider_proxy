@@ -26,7 +26,7 @@ import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
 import { focusOpener, returnFocus } from '../kit/focus';
 import { NO_VALUE, type MenuEntry } from '../kit/logic';
-import { MenuButton } from '../kit/Menu';
+import { MenuButton, MenuGap } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
 import { ActionBar, TopBar } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
@@ -269,15 +269,14 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         ]),
     // On a phone the status goes under the name too: a third column left the name "D… …ak".
     ...(phone ? [] : [{ id: 'status' as const, label: 'Status', sortable: true, render: userStatus }]),
-    ...(selecting
-      ? []
-      : [
     {
       id: 'menu' as const,
       label: 'Actions',
       labelHidden: true,
       control: true,
+      // Selecting must not move the columns: the cell keeps the button's size.
       render: (u: IamUser) => {
+        if (selecting) return <MenuGap />;
         const sections: MenuEntry[][] = [
           [
             { id: 'copy', label: 'Copy Access Key ID', onAction: () => void copy(u.access_key_id, 'Access key ID copied') },
@@ -292,7 +291,6 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         return <MenuButton label={`${u.name} Menu`} icon="more" sections={sections} />;
       },
     },
-        ]),
   ];
 
   let content;

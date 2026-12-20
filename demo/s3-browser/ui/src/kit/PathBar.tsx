@@ -12,9 +12,9 @@ export interface Crumb {
 
 
 /** The location of the view: every crumb is a link, the last one is the current place. No crumbs: the captions alone. */
-export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: number; caption?: ReactNode | ReactNode[] }) {
+export function PathBar({ crumbs, max = 4, keepEnd = 2, caption }: { crumbs: Crumb[]; max?: number; /** The last crumbs that stay when the middle collapses. */ keepEnd?: number; caption?: ReactNode | ReactNode[] }) {
   const captions = (Array.isArray(caption) ? caption : [caption]).filter((c) => c !== undefined && c !== null && c !== false);
-  const { head, hidden, tail } = collapseCrumbs(crumbs, max);
+  const { head, hidden, tail } = collapseCrumbs(crumbs, max, keepEnd);
   const last = crumbs[crumbs.length - 1];
   const item = (c: Crumb) => (
     <li className="kit-path__item">
@@ -38,7 +38,7 @@ export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: n
             {hidden.length > 0 && (
               <>
                 {sep}
-                <li className="kit-path__item">
+                <li className="kit-path__item kit-path__item--menu">
                   <MenuButton
                     label={hidden.length === 1 ? 'Show 1 Hidden Folder' : `Show ${hidden.length} Hidden Folders`}
                     icon="more"

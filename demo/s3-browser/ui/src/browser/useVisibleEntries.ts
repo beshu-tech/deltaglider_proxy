@@ -23,18 +23,24 @@ export function useVisibleEntries(
 
   // Memoized: ObjectTable's folder-size effect depends on this array, and a
   // fresh array per render made that effect send GET /usage in a loop.
-  const visibleFolders = useMemo(() => {
-    const shown = showHidden ? folders : folders.filter((d) => {
-      const name = d.replace(/\/$/, '').split('/').pop() ?? '';
-      return name !== '.deltaglider' && name !== '.dg';
-    });
-    return query ? shown.filter((f) => f.toLowerCase().includes(query)) : shown;
-  }, [folders, showHidden, query]);
+  const unfilteredFolders = useMemo(
+    () =>
+      showHidden
+        ? folders
+        : folders.filter((d) => {
+            const name = d.replace(/\/$/, '').split('/').pop() ?? '';
+            return name !== '.deltaglider' && name !== '.dg';
+          }),
+    [folders, showHidden],
+  );
+  const visibleFolders = useMemo(() => (query ? unfilteredFolders.filter((f) => f.toLowerCase().includes(query)) : unfilteredFolders), [unfilteredFolders, query]);
   const visibleVirtualFolders = visibleFolders.filter((folder) => virtualFolders.includes(folder));
 
   return {
     objects: visibleObjects,
     folders: visibleFolders,
+    /** The rows before the search filter (system folders still hidden): what "N of M" counts against. */
+    unfiltered: { objects, folders: unfilteredFolders },
     virtualFolders: visibleVirtualFolders,
     showHidden,
     setShowHidden,

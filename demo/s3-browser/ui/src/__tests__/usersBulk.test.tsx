@@ -162,3 +162,17 @@ test('the Enabled switch of the user page shows the same refusal and stays on', 
   expect(await screen.findByText(/You cannot disable eve: you are signed in as this user/)).toBeInTheDocument();
   await waitFor(() => expect(sw).toBeChecked());
 });
+
+test('selecting a user keeps every column: headers and cells stay as many, the row menu becomes a gap', async () => {
+  const u = userEvent.setup();
+  open();
+  const table = await screen.findByRole('table');
+  const headers = within(table).getAllByRole('columnheader').length;
+  const cells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell').length;
+  expect(within(table).getAllByRole('button', { name: /Menu$/ })).toHaveLength(3);
+  await select(u, 'ci-uploader');
+  await screen.findByText('1 Selected');
+  expect(within(table).getAllByRole('columnheader')).toHaveLength(headers);
+  expect(within(within(table).getAllByRole('row')[1]).getAllByRole('cell')).toHaveLength(cells);
+  expect(within(table).queryByRole('button', { name: /Menu$/ })).toBeNull();
+});

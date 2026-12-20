@@ -111,6 +111,11 @@
   color: var(--kit-text-secondary);
   font-size: 12px;
 }
+/* New Bucket… under the bucket list: a quiet button at the list's start edge. */
+.next-side-new {
+  align-self: flex-start;
+  margin: 4px 8px;
+}
 .next-name {
   display: flex;
   align-items: center;

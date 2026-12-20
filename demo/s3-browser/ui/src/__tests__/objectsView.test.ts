@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { bulkDeleteDialog, bytesOnDisk, listingCaption, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
+import { bucketTotalCaption, bulkDeleteDialog, bytesOnDisk, listingCaption, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
 import { folderRowKey, objectRowKey } from '../rowKey';
 import type { S3Object } from '../types';
 
@@ -16,6 +16,22 @@ describe('objectsView', () => {
     expect(listingCaption(2, [obj('a', 1024), obj('b', 1024)], false)).toBe('2 folders · 2 objects · 2.0 KiB');
     expect(listingCaption(0, [], false)).toBe('0 objects');
     expect(listingCaption(1, [obj('a', 1)], true)).toMatch(/^1 folder · 1\+ object · /);
+  });
+
+  test('a filtered caption says it is filtered and counts the shown rows of the rows before the filter', () => {
+    expect(listingCaption(0, [obj('a', 1024)], false, { folders: 0, objects: 3 })).toBe('Filtered · 1 of 3 objects · 1.0 KiB');
+    expect(listingCaption(1, [obj('a', 1)], false, { folders: 2, objects: 5 })).toMatch(/^Filtered · 1 of 2 folders · 1 of 5 objects · /);
+    // A cut listing: the rows before the filter are only the first ones.
+    expect(listingCaption(0, [obj('a', 1)], true, { folders: 0, objects: 1000 })).toMatch(/^Filtered · 1 of 1,000\+ objects/);
+  });
+
+  test('the bucket total names the whole bucket and the share of its quota; a quota of 0 is frozen', () => {
+    const counter = { object_count: 301, logical_bytes: 5734, stored_bytes: 1024 ** 2, approximate: false };
+    expect(bucketTotalCaption(counter, null)).toBe('Bucket total 5.6 KiB · 301 objects');
+    expect(bucketTotalCaption(counter, 4 * 1024 ** 2)).toBe('Bucket total 5.6 KiB · 301 objects · 25% of 4.0 MiB quota');
+    expect(bucketTotalCaption(counter, 0)).toBe('Bucket total 5.6 KiB · 301 objects · Frozen (quota 0)');
+    expect(bucketTotalCaption({ ...counter, approximate: true }, 4 * 1024 ** 2)).toBe('Bucket total ≈ 5.6 KiB · 301 objects · ≈ 25% of 4.0 MiB quota');
+    expect(bucketTotalCaption(null, 1024)).toBeNull();
   });
 
   test('selection title and the transfer verb', () => {

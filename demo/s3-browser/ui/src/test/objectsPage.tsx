@@ -23,7 +23,7 @@ export const DELETER = iam([{ effect: 'Allow', actions: ['read', 'list', 'write'
 
 /** The fields of the browser hook the screen reads, for one object at the bucket root. */
 function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
-  return {
+  const browser = {
     objects: [{ key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' }],
     folders: [],
     allFolders: [],
@@ -49,6 +49,8 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
     setShowHidden: vi.fn(),
     ...over,
   } as unknown as S3Browser;
+  // The hook's rows before the filter: the listed rows, unless a test says otherwise.
+  return { ...browser, unfiltered: over.unfiltered ?? { objects: browser.objects, folders: browser.folders } };
 }
 
 /** The screen in its frame, as App shows it. */

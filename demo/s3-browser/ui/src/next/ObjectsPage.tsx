@@ -10,7 +10,7 @@ import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { useMainMenu } from './interfaceMenu';
-import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
+import { SETTINGS_HOME, newBucketHref, settingsHref, switcherViews } from './settingsNav';
 import { docHref } from './docsView';
 import { useDemoData } from '../hooks/useDemoData';
 import { useBucketAvailability } from '../hooks/useBucketAvailability';
@@ -40,7 +40,7 @@ import { Dialog, type DialogTarget } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { focusOpener, isTextEntry, returnFocus, useFocusKeeper } from '../kit/focus';
 import { Icon } from '../kit/Icon';
-import { MenuButton } from '../kit/Menu';
+import { MenuButton, MenuGap } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
 import { ActionBar, Banner, TopBar, ViewSwitcher, type SwitcherView } from '../kit/Shell';
 import { SidebarTree, type TreeGroup } from '../kit/SidebarTree';
@@ -64,13 +64,16 @@ import { useUploadLimits } from '../queries/uploadLimits';
 import { useAllUsage } from '../queries/bucketScans';
 import { counterOf } from '../usageCounter';
 import { useBackends } from '../queries/backends';
+import { useAdminConfig } from '../queries/config';
+import { bucketPolicyFor } from '../bucketPolicyLookup';
+import { publicScope, publicScopeText, type PublicScope } from '../bucketPublic';
 import { useStorageStatus } from '../queries/storageStatus';
 import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
 import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
 import { useBannerDismissal } from '../bannerDismissal';
-import { ROWS_PER_PAGE, bucketSavingsText, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
+import { ROWS_PER_PAGE, bucketSavingsText, bucketTotalCaption, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
@@ -193,6 +196,8 @@ export default function ObjectsPage({
   const usage = useAllUsage(adminSession);
   const counters = useMemo(() => indexUsage(usage.data).counters, [usage.data]);
   const backends = useBackends({ enabled: adminSession });
+  // The admin config says which buckets anonymous clients read and what each quota is.
+  const adminConfig = useAdminConfig({ enabled: adminSession });
   const storageStatus = useStorageStatus(adminSession);
   // Upload, Filter and the Folder Menu act on a folder: none without a sign-in or a bucket.
   const folderActions = !signInNeeded && !bucketMissing;
@@ -207,13 +212,13 @@ export default function ObjectsPage({
         id: b.name,
         label: b.name,
         href: href({ bucket: b.name }),
-        meta: b.unavailable ? 'Unavailable' : bucketMeta(bucketSavingsText(counterOf(counters[b.name])), Boolean(b.backend?.encryptedAtRest)),
+        meta: b.unavailable ? 'Unavailable' : bucketMeta(bucketSavingsText(counterOf(counters[b.name])), Boolean(b.backend?.encryptedAtRest), adminSession ? publicScope(adminConfig.data, b.name) : null),
       }));
     const byBackend = groupBucketsByBackend(shown);
     return byBackend
       ? byBackend.map((g) => ({ parent: g.backend ?? 'Other', rows: toRows(g.buckets) }))
       : [{ parent: null, rows: toRows(shown) }];
-  }, [buckets, bucketFilter, href, counters]);
+  }, [buckets, bucketFilter, href, counters, adminSession, adminConfig.data]);
 
   // ── Rows ──
   // A delete with Undo takes its rows out of the list at once; Undo brings them back.
@@ -227,11 +232,11 @@ export default function ObjectsPage({
   // A folder's own marker (New Folder) is not a row.
   // The hook filters by full key (classic); the name filter keeps only names that hold the query.
   // Rows of a delete that waits for its Undo leave the list at once.
-  const named = useMemo(
-    () => filterByName(s3.folders, withoutMarker(s3.objects, prefix).filter((o) => !isHidden(bucket, o.key)), prefix, q),
-    [s3.folders, s3.objects, prefix, q, isHidden, bucket],
-  );
+  const listed = useMemo(() => withoutMarker(s3.objects, prefix).filter((o) => !isHidden(bucket, o.key)), [s3.objects, prefix, isHidden, bucket]);
+  const named = useMemo(() => filterByName(s3.folders, listed, prefix, q), [s3.folders, listed, prefix, q]);
   const objects = named.objects;
+  // What "N of M" counts against while a filter is set: the rows before it.
+  const filteredOf = q ? { folders: s3.unfiltered.folders.length, objects: withoutMarker(s3.unfiltered.objects, prefix).filter((o) => !isHidden(bucket, o.key)).length } : undefined;
   const rows = useMemo(() => orderedRows(named.folders, objects, prefix, sort), [named.folders, objects, prefix, sort]);
   const note = filterNote({ q, truncated: s3.isTruncated, shown: rows.length });
   const selectionMode = s3.selectedKeys.size > 0 || s3.bulkRunning;
@@ -617,17 +622,15 @@ export default function ObjectsPage({
             render: (r: BrowserRow) => (r._isFolder ? NO_VALUE : <span className="next-quiet">{storageChip(r.storageType, Boolean(r.isBaseline)).label}</span>),
           },
         ]),
-    ...(selectionMode
-      ? []
-      : [
-          {
-            id: 'menu' as const,
-            label: 'Actions',
-            labelHidden: true,
-            control: true,
-            render: (r: BrowserRow) => <MenuButton label={`${nameOf(r)} Menu`} icon="more" sections={rowMenu(r)} />,
-          },
-        ]),
+    {
+      id: 'menu' as const,
+      label: 'Actions',
+      labelHidden: true,
+      control: true,
+      // Selection mode must not move the columns: the cell keeps the button's size.
+      render: (r: BrowserRow) =>
+        selectionMode ? <MenuGap /> : <MenuButton label={`${nameOf(r)} Menu`} icon="more" sections={rowMenu(r)} />,
+    },
   ];
 
   const onSort = (next: TableSort<SortColumn | 'select' | 'stored' | 'menu'>) => {
@@ -832,12 +835,20 @@ export default function ObjectsPage({
         ) : undefined
       }
       after={
-        bucketsError && !signInNeeded ? (
-          <div className="next-side-error" role="alert">
-            <span>{bucketsError}</span>
-            <Button variant="flat" onPress={reloadBuckets}>Retry</Button>
-          </div>
-        ) : undefined
+        <>
+          {bucketsError && !signInNeeded && (
+            <div className="next-side-error" role="alert">
+              <span>{bucketsError}</span>
+              <Button variant="flat" onPress={reloadBuckets}>Retry</Button>
+            </div>
+          )}
+          {caps.canCreateBucket && (
+            <Link className="kit-btn kit-btn--flat next-side-new" href={newBucketHref()}>
+              <Icon name="add" />
+              New Bucket…
+            </Link>
+          )}
+        </>
       }
     />
   );
@@ -855,6 +866,8 @@ export default function ObjectsPage({
   const bannerDismissal = useBannerDismissal();
   const bannerShown = banner && !(banner.dismissible && bannerDismissal.dismissed === banner.text);
   const savings = signInNeeded || s3.error ? null : savingsCaption(s3.deltaSummary ?? null);
+  // The whole bucket, from its running counter (admin sessions): the folder lines above count one folder.
+  const bucketTotal = adminSession && bucket && !signInNeeded && !s3.error ? bucketTotalCaption(counterOf(counters[bucket]), bucketPolicyFor(adminConfig.data, bucket)?.quota_bytes) : null;
 
   const progress = s3.bulkProgress && s3.bulkProgress.phase !== 'confirming' ? s3.bulkProgress : null;
   const percent = progress ? bulkProgressPercent(progress) : null;
@@ -951,8 +964,9 @@ export default function ObjectsPage({
             {crumbs.length > 0 && !bucketMissing && (
               <PathBar
                 crumbs={titleIsBucket && !prefix ? [] : crumbs}
-                max={phone ? 3 : 5}
-                caption={searchOpen ? [] : [(s3.loading && rows.length === 0) || s3.error || signInNeeded || !caps.canListFolder ? null : listingCaption(named.folders.length, objects, s3.isTruncated && !q), savings]}
+                max={phone ? 2 : 5}
+                keepEnd={phone ? 1 : 2}
+                caption={searchOpen ? [] : [(s3.loading && rows.length === 0) || s3.error || signInNeeded || !caps.canListFolder ? null : listingCaption(named.folders.length, objects, s3.isTruncated, filteredOf), savings, bucketTotal]}
               />
             )}
             {uploads && !searchOpen && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}
@@ -1117,12 +1131,18 @@ export default function ObjectsPage({
   );
 }
 
-/** The quiet end of a bucket row: its saving and a padlock when it encrypts. */
-function bucketMeta(saving: string | null, encrypted: boolean) {
-  if (!saving && !encrypted) return undefined;
+/** The quiet end of a bucket row: its saving, a globe when anonymous clients read it and a padlock when it encrypts. */
+function bucketMeta(saving: string | null, encrypted: boolean, anonymous: PublicScope | null) {
+  if (!saving && !encrypted && !anonymous) return undefined;
   return (
     <>
       {saving}
+      {anonymous && (
+        <>
+          <Icon name="globe" />
+          <span className="kit-sr-only" title={publicScopeText(anonymous)}>{anonymous.whole ? 'Public' : 'Partly public'}</span>
+        </>
+      )}
       {encrypted && (
         <>
           <Icon name="lock" />
