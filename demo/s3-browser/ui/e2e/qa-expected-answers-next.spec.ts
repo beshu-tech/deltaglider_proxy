@@ -60,6 +60,8 @@ for (const ui of UIS) {
     await page.getByLabel(/^admin password$/i).fill(PASSWORD);
     await page.getByRole('button', { name: /^sign in$/i }).click();
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({ timeout: 30_000 });
+    // The sign-in's own restore read may still be in flight: let it end, or its 200 lands after the delete below.
+    await page.waitForLoadState('networkidle');
     // The state of a password sign-in that the S3 API refuses (deny-all, an IAM-only proxy): no keys in the session.
     expect((await page.request.delete('/_/api/admin/session/s3-credentials')).ok()).toBe(true);
     const asked: string[] = [];
