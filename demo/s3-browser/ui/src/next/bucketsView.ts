@@ -4,6 +4,7 @@ import { buildBucketPayload, DEFAULT_ROW_FIELDS, parseDeltaRatio, parseQuotaGib,
 import type { TableSort } from '../kit/logic';
 import type { StatusTone } from '../kit/Status';
 import { filterItems } from '../masterDetailFilter';
+import { about, counterOf, NOT_SCANNED, type Counter } from '../usageCounter';
 import { formatBytes } from '../utils';
 import { listSort, listSortValue } from './listQuery';
 import { bucketSavingsText } from './objectsView';
@@ -25,8 +26,10 @@ export interface BucketRow {
   effective: EffectiveEncryption | null;
   /** The stored settings as the edit model; defaults when the bucket has none. */
   settings: BucketPolicyRow;
-  /** The usage counter (null: no counter for this session or bucket). */
-  usage: Pick<BucketUsage, 'logical_bytes' | 'stored_bytes' | 'object_count'> | null;
+  /** The usage counter (null: unknown: no counter for this session or bucket, or one that no scan reconciled and that reads zero). */
+  usage: Counter | null;
+  /** A scan of the whole bucket runs now. */
+  scanning: boolean;
   /** Settings for a name with no bucket: they apply when it is created. */
   missing: boolean;
 }
@@ -45,7 +48,8 @@ function bucketRow(origin: Origin, policy: Policy | undefined, usage: BucketUsag
     readOnly: origin.read_only ?? null,
     effective: origin.effective_encryption ?? null,
     settings: policy ? policyToRow(origin.name, policy) : defaultSettings(origin.name),
-    usage: usage ? { logical_bytes: usage.logical_bytes, stored_bytes: usage.stored_bytes, object_count: usage.object_count } : null,
+    usage: counterOf(usage),
+    scanning: Boolean(usage?.running),
     missing: false,
   };
 }
@@ -80,6 +84,11 @@ export function bucketMarks(row: Pick<BucketRow, 'unavailable' | 'readOnly' | 'e
   if (row.effective?.encrypts) out.push({ tone: 'neutral', label: 'Encrypted' });
   if (s.quota_bytes !== null) out.push({ tone: 'neutral', label: `Quota ${formatBytes(s.quota_bytes)}` });
   return out;
+}
+
+/** The size of a bucket as a list shows it: "4.0 GiB", "≈ 4.0 GiB" for an estimate, "Not scanned" for none. */
+export function sizeText(usage: Counter | null): string {
+  return usage ? `${about(usage)}${formatBytes(usage.logical_bytes)}` : NOT_SCANNED;
 }
 
 /** The savings of a bucket's counter ("37% saved"), or null. */
@@ -206,7 +215,8 @@ export function quotaText(bytes: number | null): string {
 
 /** How much of the quota the counter says is used, or null. */
 export function quotaUseText(quota: number | null, usage: BucketRow['usage']): string | null {
-  if (quota === null || !usage) return null;
+  // An estimate can be short: it never says how much of the quota is used.
+  if (quota === null || !usage || usage.approximate) return null;
   const pct = Math.min(999, Math.round((usage.logical_bytes / quota) * 100));
   return `${formatBytes(usage.logical_bytes)} of ${formatBytes(quota)} used (${pct}%)`;
 }

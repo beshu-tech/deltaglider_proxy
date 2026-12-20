@@ -46,11 +46,15 @@ describe('savings caption of a folder', () => {
 
 describe('savings of a bucket in the sidebar', () => {
   test('from the counter; nothing when nothing is saved or nothing is counted', () => {
-    expect(bucketSavingsText({ logical_bytes: 1000, stored_bytes: 200 })).toBe('80% saved');
-    expect(bucketSavingsText({ logical_bytes: 1000, stored_bytes: 1 })).toBe('99% saved');
-    expect(bucketSavingsText({ logical_bytes: 1000, stored_bytes: 1200 })).toBeNull();
-    expect(bucketSavingsText({ logical_bytes: 0, stored_bytes: 0 })).toBeNull();
+    const counter = (logical_bytes: number, stored_bytes: number, approximate = false) => ({ logical_bytes, stored_bytes, object_count: 1, approximate });
+    expect(bucketSavingsText(counter(1000, 200))).toBe('80% saved');
+    expect(bucketSavingsText(counter(1000, 1))).toBe('99% saved');
+    expect(bucketSavingsText(counter(1000, 1200))).toBeNull();
+    expect(bucketSavingsText(counter(0, 0))).toBeNull();
     expect(bucketSavingsText(undefined)).toBeNull();
+    expect(bucketSavingsText(null)).toBeNull();
+    // A counter that no scan reconciled can be short: its saving is an estimate.
+    expect(bucketSavingsText(counter(1000, 200, true))).toBe('≈ 80% saved');
   });
 });
 

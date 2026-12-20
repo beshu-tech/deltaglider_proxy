@@ -68,6 +68,33 @@ const list = (search = '', creating = false, onCreatingChange = vi.fn()) => (
 const detail = (name = 'releases') => <BucketDetail name={name} navigate={navigate} onSessionExpired={vi.fn()} />;
 const puts = () => http.callsTo('PUT', SECTION);
 
+const NEVER_SCANNED_ZEROS = { bucket: 'releases', logical_bytes: 0, stored_bytes: 0, object_count: 0, savings_percentage: null, last_scan_at: null, never_scanned: true, scan: null, running: null };
+
+test('a counter that no scan reconciled and reads zero says Not scanned, never "0 B", and Scan Bucket starts the scan', async () => {
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/usage', json({ buckets: [NEVER_SCANNED_ZEROS] }));
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 9, id: 'maintenance:9' }));
+  const { unmount } = screenOf(list());
+  const row = (await screen.findByRole('link', { name: 'releases' })).closest('tr') as HTMLElement;
+  expect(row).toHaveTextContent('Not scanned');
+  expect(row).not.toHaveTextContent('0 B');
+  unmount();
+  screenOf(detail());
+  const size = (await screen.findByText('Size')).closest('.kit-row') as HTMLElement;
+  expect(size).toHaveTextContent('Not scanned');
+  expect(size).not.toHaveTextContent(/0 B stored|0 objects/);
+  await user.click(screen.getByRole('button', { name: 'Scan Bucket' }));
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs')[0].body).toMatchObject({ kind: 'scan', params: { bucket: 'releases' } }));
+});
+
+test('an unreconciled counter with figures shows them as an estimate (≈) with the way to scan', async () => {
+  screenOf(detail());
+  const size = (await screen.findByText('Size')).closest('.kit-row') as HTMLElement;
+  expect(size).toHaveTextContent('≈ 4.0 GiB');
+  expect(size).toHaveTextContent('12 objects');
+  expect(screen.getByRole('button', { name: 'Scan Bucket' })).toBeInTheDocument();
+});
+
 test('the list: a row per bucket and per stored settings of a missing bucket, with size, savings and marks', async () => {
   screenOf(list());
   const link = await screen.findByRole('link', { name: 'releases' });

@@ -3244,6 +3244,9 @@ test.describe('Dashboard', () => {
         const tag = `${theme}-${width}`;
         await page.clock.install();
         await growingMetrics(page);
+        // A bucket that holds an object and has no scan: the card asks for a scan and never says "No buckets".
+        expect([200, 409]).toContain((await page.request.put('/dash-unscanned')).status());
+        expect((await page.request.put('/dash-unscanned/a.txt', { data: 'a' })).ok()).toBe(true);
         await signIn(page, DASHBOARD);
         await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible({ timeout: 30_000 });
         // A view of its own: the switcher marks it, and no Settings sidebar or drawer button.
@@ -3252,6 +3255,10 @@ test.describe('Dashboard', () => {
         await expect(page.getByRole('button', { name: 'Settings Sections' })).toHaveCount(0);
         await expect(page.getByText(/^Collecting data: the trend lines start in a few seconds/)).toBeVisible();
         await expect(page.getByRole('heading', { level: 2, name: 'Savings by Bucket' }).or(page.getByText(/Usage figures need|^No buckets$/))).toBeVisible({ timeout: 30_000 });
+        // Not scanned, not absent: the bucket's row, and the button that scans.
+        await expect(page.getByText(/^No buckets$/)).toHaveCount(0);
+        await expect(page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'Savings by Bucket' }) })).toContainText(/dash-unscanned\s*Not scanned/);
+        await expect(page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'Storage Savings' }) }).getByRole('button', { name: /^(Scan all buckets|Scan the bucket|Scan \d+ more buckets?)$/ })).toBeVisible();
         await check(page, testInfo, `dashboard-waiting-${tag}`);
         // Three scrapes a second apart (the warm-up): the charts and their hidden tables. Page time moves 1 s per step.
         await expect(async () => {

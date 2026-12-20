@@ -30,7 +30,7 @@
  * staleness is never invisible.
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Button } from 'antd';
+import { Button, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries/bucketScans';
@@ -130,7 +130,7 @@ export default function AnalyticsSection({ config }: Props) {
 
   // The fan-out queue and the live progress of its head (shared with the
   // dashboard card). A finished scan refreshes the persisted map.
-  const scan = useBucketScanQueue(useInvalidateUsage());
+  const scan = useBucketScanQueue(useInvalidateUsage(), (text) => void message.warning(text));
   const { live: liveProgress, queue, seed: seedQueue } = scan;
 
   // RE-ATTACH on mount: scans run server-side and keep going even if the

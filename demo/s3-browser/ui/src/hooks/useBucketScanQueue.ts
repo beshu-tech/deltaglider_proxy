@@ -5,7 +5,6 @@
  * a late answer for a previous bucket never touches the next one.
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { message } from 'antd';
 import { startBucketScan, stopBucketScan } from '../adminApi/bucketScan';
 import { getUsage, type ScanProgress } from '../adminApi/scanner';
 import { initialScanQueue, scanQueueReducer, scanRunEnd } from '../scanQueue';
@@ -16,7 +15,8 @@ export type QueueProgress = ScanProgress & { bucket: string };
 /** How often the head's usage is read while its scan runs. */
 const SCAN_POLL_MS = 1000;
 
-export function useBucketScanQueue(onSettled: () => void) {
+/** `onNotice`: shows why the last scan did not complete (the classic page: a message; the new one: a toast). */
+export function useBucketScanQueue(onSettled: () => void, onNotice: (text: string) => void) {
   const [state, dispatch] = useReducer(scanQueueReducer, initialScanQueue);
   const [progress, setProgress] = useState<QueueProgress | null>(null);
   const onSettledRef = useRef(onSettled);
@@ -81,8 +81,12 @@ export function useBucketScanQueue(onSettled: () => void) {
     };
   }, [head]);
 
+  const onNoticeRef = useRef(onNotice);
   useEffect(() => {
-    if (state.notice) message.warning(state.notice);
+    onNoticeRef.current = onNotice;
+  }, [onNotice]);
+  useEffect(() => {
+    if (state.notice) onNoticeRef.current(state.notice);
   }, [state.notice]);
 
   const cancelHead = useCallback((bucket: string) => {

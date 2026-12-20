@@ -741,3 +741,23 @@
   color: var(--kit-text);
   font-size: 14px;
 }
+.next-hero__lead {
+  margin: 0;
+  color: var(--kit-text);
+  font-family: var(--kit-font-display);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.next-hero__scan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 16px 0 0;
+}
+.next-hero__scanning {
+  margin: 0;
+  color: var(--kit-text-secondary);
+  font-size: 14px;
+}

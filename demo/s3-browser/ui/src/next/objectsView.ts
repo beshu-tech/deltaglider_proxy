@@ -13,6 +13,7 @@ import { bulkTransferOutcomeMessage, type BulkTransferOutcome } from '../bulkTra
 import type { ToastMessage } from '../kit/logic';
 import type { DeltaSummary } from '../deltaSummary';
 import { summarizeScopeSavings } from '../savings';
+import { about, type Counter } from '../usageCounter';
 import { relativeTime } from '../utils';
 import { MAX_LIST_PAGES } from '../s3client';
 
@@ -141,10 +142,10 @@ export function savingsCaption(summary: DeltaSummary | null, now = Date.now()): 
 }
 
 /** The saving of a bucket from its running counter (`GET /usage`), or null when it saves nothing. Pure. */
-export function bucketSavingsText(counter: { logical_bytes: number; stored_bytes: number } | undefined): string | null {
+export function bucketSavingsText(counter: Counter | null | undefined): string | null {
   if (!counter) return null;
   const view = summarizeScopeSavings(counter.logical_bytes, counter.stored_bytes);
-  return view.empty || view.pct <= 0 ? null : `${view.pct}% saved`;
+  return view.empty || view.pct <= 0 ? null : `${about(counter)}${view.pct}% saved`;
 }
 
 /** What the one banner of the Objects screen can say. */

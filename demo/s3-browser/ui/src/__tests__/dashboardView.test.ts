@@ -79,13 +79,18 @@ describe('the in-memory history', () => {
   });
 });
 
-describe('storage savings from the usage counters', () => {
+describe('storage savings from the scans and the usage counters', () => {
+  /** A scanned bucket: its newest scan holds the figures. */
   const bucket = (name: string, logical: number, stored: number): BucketUsage => ({
-    bucket: name, object_count: 1, logical_bytes: logical, stored_bytes: stored, savings_percentage: null, last_scan_at: null, never_scanned: true, scan: usageScan(), running: null,
+    bucket: name, object_count: 1, logical_bytes: logical, stored_bytes: stored, savings_percentage: null, last_scan_at: 1, never_scanned: false,
+    scan: usageScan({ object_count: 1, logical_bytes: logical, stored_bytes: stored }), running: null,
   });
+  /** A bucket with a running counter and no scan. */
+  const counted = (name: string, logical: number, stored: number): BucketUsage => ({ ...bucket(name, logical, stored), last_scan_at: null, never_scanned: true, scan: null });
+  const figures = (list: BucketUsage[], scanning: string[] = []) => usageFigures(list.map((b) => b.bucket), list, new Set(scanning));
 
   test('the ring share, the totals and one split bar per bucket, largest original first', () => {
-    const f = usageFigures([bucket('small', 1024, 512), bucket('big', 4096, 1024), bucket('empty', 0, 0)]);
+    const f = figures([bucket('small', 1024, 512), bucket('big', 4096, 1024), bucket('empty', 0, 0)]);
     expect(f.share).toBeCloseTo(0.7);
     expect(f.total).toEqual({ stored: '1.5 KiB', original: '5.0 KiB', saved: '3.5 KiB', share: '70.0%', contents: '3 objects in 3 buckets' });
     expect(f.bars.map((b) => [b.name, b.parts, b.text, b.detail])).toEqual([
@@ -93,40 +98,75 @@ describe('storage savings from the usage counters', () => {
       ['small', [512, 512], '50.0% saved', '512 B stored of 1.0 KiB'],
       ['empty', [0, 0], 'Empty', undefined],
     ]);
-    expect([f.more, f.reason]).toEqual([0, null]);
+    expect([f.more, f.reason, f.phase, f.unscanned, f.estimate]).toEqual([0, null, 'measured', 0, false]);
   });
 
   test('stored above original: the bar is all stored, the saved part zero, never negative', () => {
-    const f = usageFigures([bucket('refs', 1000, 1300)]);
+    const f = figures([bucket('refs', 1000, 1300)]);
     expect([f.bars[0].parts, f.bars[0].text]).toEqual([[1000, 0], 'None saved']);
     expect([f.share, f.total.share]).toEqual([0, NO_VALUE]);
     expect(f.reason).toMatch(/a little above the original size\.$/);
   });
 
   test('no savings: the ring has no share and says why; a tiny one is not 0.0%', () => {
-    expect(usageFigures([bucket('plain', 1000, 1000)]).reason).toBe('Nothing saved yet: savings start when a bucket stores similar versions of a file, such as the releases of one build.');
-    expect(usageFigures([bucket('none', 0, 0)]).reason).toMatch(/no objects yet/);
-    const tiny = usageFigures([bucket('tiny', 100_000, 99_990)]);
+    expect(figures([bucket('plain', 1000, 1000)]).reason).toBe('Nothing saved yet: savings start when a bucket stores similar versions of a file, such as the releases of one build.');
+    expect(figures([bucket('none', 0, 0)]).reason).toMatch(/no objects yet/);
+    const tiny = figures([bucket('tiny', 100_000, 99_990)]);
     expect([tiny.reason, tiny.total.share, tiny.bars[0].text]).toEqual([null, '<0.1%', '<0.1% saved']);
   });
 
   test('the bars stop at MAX_BUCKET_BARS and count the rest', () => {
     const many = Array.from({ length: MAX_BUCKET_BARS + 3 }, (_, i) => bucket(`b${String(i).padStart(2, '0')}`, 100 * (i + 1), 10));
-    const f = usageFigures(many);
+    const f = figures(many);
     expect(f.bars).toHaveLength(MAX_BUCKET_BARS);
     expect(f.bars[0].name).toBe(`b${MAX_BUCKET_BARS + 2}`);
     expect(f.more).toBe(3);
   });
 
   test('Stored above Original says why: the reference files count in Stored (R2-32)', () => {
-    expect(usageFigures([bucket('refs', 1000, 1300)]).note).toMatch(/reference files/);
-    expect(usageFigures([bucket('plain', 1000, 800)]).note).toBeNull();
-    expect(usageFigures([bucket('empty', 0, 0)]).note).toBeNull();
+    expect(figures([bucket('refs', 1000, 1300)]).note).toMatch(/reference files/);
+    expect(figures([bucket('plain', 1000, 800)]).note).toBeNull();
+    expect(figures([bucket('empty', 0, 0)]).note).toBeNull();
   });
 
-  test('no buckets: no share', () => {
-    const f = usageFigures([]);
-    expect([f.total.share, f.share, f.bars, f.reason]).toEqual([NO_VALUE, 0, [], 'The buckets hold no objects yet.']);
+  test('no buckets: no share, nothing to scan', () => {
+    const f = figures([]);
+    expect([f.total.share, f.share, f.bars, f.reason, f.phase, f.total.contents]).toEqual([NO_VALUE, 0, [], 'The buckets hold no objects yet.', 'none', '0 objects in 0 buckets']);
+  });
+
+  test('buckets with no scan: ready to measure, one "not scanned" row per bucket, never "no buckets" or "empty"', () => {
+    // `releases` has a counter that reads zero (never scanned): unknown, not empty. `db-archive` has no row at all.
+    const f = usageFigures(['releases', 'db-archive'], [counted('releases', 0, 0)], new Set());
+    expect([f.phase, f.unscanned, f.cta, f.estimate]).toEqual(['ready', 2, 'Scan all buckets', false]);
+    expect(f.bars.map((b) => [b.name, b.text, b.detail])).toEqual([
+      ['db-archive', 'Not scanned', undefined],
+      ['releases', 'Not scanned', undefined],
+    ]);
+  });
+
+  test('one bucket: the call to action names the bucket', () => {
+    expect(usageFigures(['releases'], [], new Set()).cta).toBe('Scan the bucket');
+  });
+
+  test('some buckets scanned: the figures count, the rest are an estimate from their counters, and the call to action counts them', () => {
+    const f = usageFigures(['a', 'b', 'c'], [bucket('a', 1000, 250), counted('b', 2000, 1000)], new Set());
+    expect([f.phase, f.unscanned, f.cta, f.estimate, f.toScan]).toEqual(['measured', 2, 'Scan 2 more buckets', true, ['b', 'c']]);
+    expect(f.total).toMatchObject({ original: '2.9 KiB', stored: '1.2 KiB' });
+    expect(f.bars.map((b) => [b.name, b.text, b.detail])).toEqual([
+      ['b', 'Not scanned', '≈ 1000 B stored of 2.0 KiB'],
+      ['a', '75.0% saved', '250 B stored of 1000 B'],
+      ['c', 'Not scanned', undefined],
+    ]);
+  });
+
+  test('a bucket that a scan runs on says so', () => {
+    const f = usageFigures(['a', 'b'], [bucket('a', 1000, 250)], new Set(['b']));
+    expect(f.bars.find((b) => b.name === 'b')?.text).toBe('Scanning…');
+  });
+
+  test('every bucket scanned: the call to action is Rescan all', () => {
+    const f = usageFigures(['a'], [bucket('a', 1000, 250)], new Set());
+    expect([f.unscanned, f.cta, f.toScan]).toEqual([0, 'Rescan all', ['a']]);
   });
 });
 

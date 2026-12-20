@@ -5,6 +5,7 @@ import { getUsage, startBucketScan } from '../adminApi';
 import { useBucketOrigins } from '../queries/backends';
 import { qk } from '../queries/keys';
 import { useColors } from '../ThemeContext';
+import { about, counterOf, NOT_SCANNED } from '../usageCounter';
 import { formatBytes, noun } from '../utils';
 import { useAdminConfig } from '../queries/config';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
@@ -102,8 +103,11 @@ export default function BucketUsageChip({
         `; the scan estimated about ${formatBytes(estimate.logical_bytes)} in ${estimate.object_count.toLocaleString()} ${noun(estimate.object_count, 'object')}`
       : '');
 
+  // No counter figures (never scanned, reads zero): say so, never "0 B".
+  const counter = counterOf({ object_count: data.object_count, logical_bytes: data.logical_bytes, stored_bytes: data.stored_bytes, never_scanned: data.never_scanned ?? true, scan: data.scan });
+
   // Quota: share of it used, amber from 90 %. A quota of 0 freezes the bucket.
-  const quotaShare = quota != null && quota > 0 ? data.stored_bytes / quota : null;
+  const quotaShare = counter && quota != null && quota > 0 ? data.stored_bytes / quota : null;
   const quotaTone = quota === 0 || (quotaShare != null && quotaShare >= 0.9) ? c.ACCENT_AMBER : c.TEXT_MUTED;
   const quotaTitle = quota == null
     ? ''
@@ -130,25 +134,31 @@ export default function BucketUsageChip({
       }}
     >
       {inFolder && <span style={{ color: c.TEXT_MUTED }}>Bucket total</span>}
-      {estimate && (
-        <span style={{ color: c.ACCENT_AMBER }} aria-label="estimated">
-          ≈
-        </span>
+      {counter ? (
+        <>
+          {(estimate || counter.approximate) && (
+            <span style={{ color: c.ACCENT_AMBER }} aria-label="estimated">
+              ≈
+            </span>
+          )}
+          <strong style={{ color: c.TEXT_PRIMARY, fontVariantNumeric: 'tabular-nums' }}>
+            {formatBytes(counter.logical_bytes)}
+          </strong>
+          <span style={{ color: c.TEXT_MUTED }}>·</span>
+          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {counter.object_count.toLocaleString()} {noun(counter.object_count, 'object')}
+          </span>
+        </>
+      ) : (
+        <strong style={{ color: c.ACCENT_AMBER }}>{NOT_SCANNED}</strong>
       )}
-      <strong style={{ color: c.TEXT_PRIMARY, fontVariantNumeric: 'tabular-nums' }}>
-        {formatBytes(data.logical_bytes)}
-      </strong>
-      <span style={{ color: c.TEXT_MUTED }}>·</span>
-      <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-        {data.object_count.toLocaleString()} {noun(data.object_count, 'object')}
-      </span>
-      {quota != null && (
+      {counter && quota != null && (
         <>
           <span style={{ color: c.TEXT_MUTED }}>·</span>
           <span data-testid="bucket-quota" style={{ color: quotaTone, fontVariantNumeric: 'tabular-nums' }}>
             {quota === 0
               ? 'Frozen (quota 0)'
-              : `${Math.min(999, Math.round((quotaShare ?? 0) * 100))}% of ${formatBytes(quota)} quota`}
+              : `${about(counter)}${Math.min(999, Math.round((quotaShare ?? 0) * 100))}% of ${formatBytes(quota)} quota`}
           </span>
         </>
       )}
@@ -156,8 +166,8 @@ export default function BucketUsageChip({
         type="button"
         onClick={() => !scanning && rescan.mutate()}
         disabled={scanning}
-        title={scanning ? 'Scanning the bucket' : 'Rescan (full scan)'}
-        aria-label={`Rescan bucket ${bucket} (full scan)`}
+        title={scanning ? 'Scanning the bucket' : counter ? 'Rescan (full scan)' : 'Scan the bucket'}
+        aria-label={`${counter ? 'Rescan' : 'Scan'} bucket ${bucket} (full scan)`}
         style={{
           display: 'inline-flex', padding: 0, border: 'none', background: 'none',
           cursor: scanning ? 'default' : 'pointer',

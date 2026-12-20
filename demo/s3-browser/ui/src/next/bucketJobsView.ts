@@ -5,16 +5,17 @@ import { REENCRYPT_CHANGE } from '../reencryptWords';
 import { MIRROR_OPTION_LABEL, migrateErrorInModalWords } from '../backendFacts';
 import { busyJobForBucket, isActiveJobStatus, jobStatusLabel, kindLabel, phaseWord, progressLabel, type JobRow } from '../jobsView';
 import type { MigrateTarget } from '../migratePlan';
+import { about } from '../usageCounter';
 import { formatBytes } from '../utils';
 import type { BucketRow } from './bucketsView';
 import { fieldSentence } from './usersView';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What moves, from the usage counter: "4.0 GiB in 12 objects", or null with no counter. */
+/** What moves, from the usage counter: "4.0 GiB in 12 objects" ("≈ " before an estimate), or null when unknown. */
 export function movesText(usage: BucketRow['usage']): string | null {
   if (!usage) return null;
-  return `${formatBytes(usage.logical_bytes)} in ${plural(usage.object_count, 'object')}`;
+  return `${about(usage)}${formatBytes(usage.logical_bytes)} in ${plural(usage.object_count, 'object')}`;
 }
 
 /** The subtitle of a target: type, encryption and health; a gated one says why it cannot be chosen. */

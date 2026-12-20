@@ -44,7 +44,7 @@ test('a name with spaces is refused on the field and nothing is sent', async () 
   const user = userEvent.setup();
   renderWithQuery(<UsersPanel />);
   await user.click(await screen.findByTestId('md-new-users'));
-  const name = screen.getByRole('textbox', { name: 'Name' });
+  const name = (await screen.findByRole('textbox', { name: 'Name' }));
   await user.type(name, 'bad name with spaces!!');
   await user.click(screen.getByRole('button', { name: 'Create user' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(/Remove the spaces/);
@@ -64,7 +64,7 @@ test('an empty name is marked on the field, not in a banner', async () => {
   await user.click(await screen.findByTestId('md-new-users'));
   await user.click(screen.getByRole('button', { name: 'Create user' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Enter a name.');
-  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAttribute('aria-invalid', 'true');
+  expect((await screen.findByRole('textbox', { name: 'Name' }))).toHaveAttribute('aria-invalid', 'true');
 });
 
 test('the server refusal of a name shows on the field', async () => {
@@ -73,11 +73,11 @@ test('the server refusal of a name shows on the field', async () => {
   renderWithQuery(<UsersPanel />);
   await user.click(await screen.findByTestId('md-new-users'));
   // Only the server knows this one: a name the GUI rule passes.
-  await user.type(screen.getByRole('textbox', { name: 'Name' }), 'ok-name');
+  await user.type((await screen.findByRole('textbox', { name: 'Name' })), 'ok-name');
   await user.click(screen.getByRole('button', { name: 'Create user' }));
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/users')).toHaveLength(1));
   expect(await screen.findByRole('alert')).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAttribute('aria-invalid', 'true');
+  expect((await screen.findByRole('textbox', { name: 'Name' }))).toHaveAttribute('aria-invalid', 'true');
 });
 
 test('the first user asks before it switches sign-in, and the credentials dialog says so', async () => {
@@ -85,7 +85,7 @@ test('the first user asks before it switches sign-in, and the credentials dialog
   const user = userEvent.setup();
   renderWithQuery(<UsersPanel />);
   await user.click(await screen.findByTestId('md-new-users'));
-  await user.type(screen.getByRole('textbox', { name: 'Name' }), 'ci-uploader');
+  await user.type((await screen.findByRole('textbox', { name: 'Name' })), 'ci-uploader');
   await user.click(screen.getByRole('button', { name: 'Create user' }));
   const confirm = await lastDialog();
   expect(within(confirm).getAllByText('Switch sign-in to IAM users?').length).toBeGreaterThan(0);
@@ -102,7 +102,7 @@ test('a later user does not ask about the switch', async () => {
   const user = userEvent.setup();
   renderWithQuery(<UsersPanel />);
   await user.click(await screen.findByTestId('md-new-users'));
-  await user.type(screen.getByRole('textbox', { name: 'Name' }), 'ci-uploader');
+  await user.type((await screen.findByRole('textbox', { name: 'Name' })), 'ci-uploader');
   await user.click(screen.getByRole('button', { name: 'Create user' }));
   const creds = await screen.findByRole('dialog', { name: /save these credentials/i });
   expect(creds).not.toHaveTextContent(/legacy-admin|You now sign in/);

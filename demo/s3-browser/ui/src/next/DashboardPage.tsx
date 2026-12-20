@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { indexUsage } from '../adminApi';
+import { useBucketScanQueue } from '../hooks/useBucketScanQueue';
 import { fmtNum } from '../components/dashboard/chartDefaults';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useBackends } from '../queries/backends';
-import { useAllUsage } from '../queries/bucketScans';
+import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries/bucketScans';
 import { useRunList } from '../queries/jobs';
 import { usePrometheusMetrics } from '../queries/metrics';
 import { BoxedGroup, EmptyRow, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
+import { Button } from '../kit/Button';
+import { useToast } from '../kit/toastContext';
 import { AreaChart, Card, CardGrid, ChartLegend, Columns, MeterRows, Ring, Sparkline, SplitBarRows, StatTile, StatusChips, type Meter } from '../kit/Chart';
 import { StatusText, type StatusTone } from '../kit/Status';
 import { withParams } from '../nextUi';
@@ -60,24 +64,67 @@ function Quiet({ children }: { children: string }) {
   return <p className="next-board__quiet">{children}</p>;
 }
 
-/** Storage savings from the running counters of `GET /usage`: the ring, its figures, and the bars by bucket. */
+/** The buckets that no scan has measured yet and the scans that run: the figures of `GET /usage` and the scan queue. */
 function useSavings() {
+  const toast = useToast();
   const usage = useAllUsage();
-  const figures = useMemo(() => usageFigures(usage.data ?? []), [usage.data]);
+  const buckets = useScannableBuckets();
+  const scan = useBucketScanQueue(useInvalidateUsage(), (text) => toast({ title: text }));
+  const { seed } = scan;
+  // Scans run on the server and go on when this page is gone: the first read joins them again.
+  const joined = useRef(false);
+  useEffect(() => {
+    if (joined.current || !usage.isFetchedAfterMount) return;
+    joined.current = true;
+    const running = Object.keys(indexUsage(usage.data).running);
+    if (running.length > 0) seed(running);
+  }, [usage.isFetchedAfterMount, usage.data, seed]);
+  const names = buckets.data;
+  const running = useMemo(() => new Set([...Object.keys(indexUsage(usage.data).running), ...scan.queue.slice(0, 1)]), [usage.data, scan.queue]);
+  const figures = useMemo(() => usageFigures(names ?? [], usage.data ?? [], running), [names, usage.data, running]);
   const problem = usage.isError
     ? failureText(usage.error, 'The usage figures did not load')
-    : usage.data === null
-      ? 'Usage figures need the jobs database'
-      : !usage.isPending && figures.bars.length === 0
-        ? 'No buckets'
-        : null;
-  return { pending: usage.isPending, problem, figures };
+    : buckets.isError
+      ? failureText(buckets.error, 'The buckets did not load')
+      : usage.data === null
+        ? 'Usage figures need the jobs database'
+        : figures.phase === 'none' && names !== undefined && !usage.isPending
+          ? 'No buckets'
+          : null;
+  return { pending: usage.isPending || buckets.isPending, problem, figures, scan };
 }
 
-function SavingsHero({ savings }: { savings: ReturnType<typeof useSavings> }) {
+type Savings = ReturnType<typeof useSavings>;
+
+/** The button that scans the buckets with no scan (or all of them), or, while a scan runs, what runs and Stop. */
+function ScanControl({ savings }: { savings: Savings }) {
+  const { figures, scan } = savings;
+  const [head, ...rest] = scan.queue;
+  if (head !== undefined)
+    return (
+      <div className="next-hero__scan">
+        <p role="status" className="next-hero__scanning">{`Scanning ${head}${rest.length > 0 ? `. ${rest.length} more ${noun(rest.length, 'bucket')} wait` : ''}`}</p>
+        <Button onPress={scan.stop}>Stop Scan</Button>
+      </div>
+    );
+  return (
+    <div className="next-hero__scan">
+      <Button variant={figures.unscanned > 0 ? 'suggested' : 'normal'} onPress={() => scan.replace(figures.toScan)}>
+        {figures.cta}
+      </Button>
+    </div>
+  );
+}
+
+function SavingsHero({ savings }: { savings: Savings }) {
   const { pending, problem, figures } = savings;
   // The reason says why nothing is saved, so the note on stored above the original is left out then.
-  const caption = ['From the running counters; a usage scan corrects them', figures.reason ? null : figures.note].filter(Boolean).join('. ');
+  const caption = [
+    figures.estimate
+      ? `${figures.unscanned} of ${figures.buckets} ${noun(figures.buckets, 'bucket')} ${figures.unscanned === 1 ? 'is' : 'are'} not scanned. Their sizes come from the running counters, so these figures are an estimate. A scan gives the exact figures`
+      : 'From the latest scan of each bucket',
+    figures.reason ? null : figures.note,
+  ].filter(Boolean).join('. ');
   return (
     <section className="kit-card next-hero" aria-labelledby="next-hero-title">
       <h2 id="next-hero-title" className="kit-card__title">Storage Savings</h2>
@@ -85,6 +132,12 @@ function SavingsHero({ savings }: { savings: ReturnType<typeof useSavings> }) {
         <Quiet>Loading the storage savings</Quiet>
       ) : problem ? (
         <Quiet>{problem}</Quiet>
+      ) : figures.phase === 'ready' ? (
+        <div className="next-hero__ready">
+          <p className="next-hero__lead">Ready to measure your savings</p>
+          <p className="next-hero__reason">{`DeltaGlider stores versioned artifacts as binary deltas. Scan your ${figures.buckets} ${noun(figures.buckets, 'bucket')} to see how much you're really storing.`}</p>
+          <ScanControl savings={savings} />
+        </div>
       ) : (
         <>
           <div className="next-hero__body">
@@ -119,6 +172,7 @@ function SavingsHero({ savings }: { savings: ReturnType<typeof useSavings> }) {
           </div>
           {figures.reason && <p className="next-hero__reason">{figures.reason}</p>}
           <p className="kit-card__caption">{caption}</p>
+          <ScanControl savings={savings} />
         </>
       )}
     </section>
@@ -126,7 +180,7 @@ function SavingsHero({ savings }: { savings: ReturnType<typeof useSavings> }) {
 }
 
 /** The bars by bucket; with no figures the hero card says why, so this card is left out. */
-function BucketBars({ savings }: { savings: ReturnType<typeof useSavings> }) {
+function BucketBars({ savings }: { savings: Savings }) {
   const { pending, problem, figures } = savings;
   if (pending || problem) return null;
   return (

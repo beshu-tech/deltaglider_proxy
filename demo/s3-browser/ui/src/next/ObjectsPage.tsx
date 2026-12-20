@@ -61,6 +61,7 @@ import { useOpenGoTo, useUploadsArrived } from './frameContext';
 import type { NextUploads } from './useNextUploads';
 import { useUploadLimits } from '../queries/uploadLimits';
 import { useAllUsage } from '../queries/bucketScans';
+import { counterOf } from '../usageCounter';
 import { useBackends } from '../queries/backends';
 import { useStorageStatus } from '../queries/storageStatus';
 import { indexUsage, isAdminStatus } from '../adminApi';
@@ -205,7 +206,7 @@ export default function ObjectsPage({
         id: b.name,
         label: b.name,
         href: href({ bucket: b.name }),
-        meta: b.unavailable ? 'Unavailable' : bucketMeta(bucketSavingsText(counters[b.name]), Boolean(b.backend?.encryptedAtRest)),
+        meta: b.unavailable ? 'Unavailable' : bucketMeta(bucketSavingsText(counterOf(counters[b.name])), Boolean(b.backend?.encryptedAtRest)),
       }));
     const byBackend = groupBucketsByBackend(shown);
     return byBackend

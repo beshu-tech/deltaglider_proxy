@@ -15,7 +15,8 @@ export function useAllUsage(enabled = true) {
     queryKey: qk.bucketScans.usage(),
     queryFn: getAllUsage,
     enabled,
-    refetchInterval: 30_000,
+    // A scan runs: read it every 2 s until it ends.
+    refetchInterval: (q) => (q.state.data?.some((b) => b.running) ? 2_000 : 30_000),
     // Each mount reads the active scans fresh: the dashboard re-attaches to
     // scans that kept running while it was unmounted.
     refetchOnMount: 'always',

@@ -131,7 +131,9 @@ test('quota and cutoff: the typed text as a value, or the reason in a field sent
   // R2-08: a stored small quota is not shown as 0.
   expect(quotaText(107374)).toBe('0.0001');
   expect(quotaInput(quotaText(107374))).toMatchObject({ ok: true });
-  expect(quotaUseText(GIB * 2, { logical_bytes: GIB, stored_bytes: 1, object_count: 1 })).toBe('1.0 GiB of 2.0 GiB used (50%)');
+  expect(quotaUseText(GIB * 2, { logical_bytes: GIB, stored_bytes: 1, object_count: 1, approximate: false })).toBe('1.0 GiB of 2.0 GiB used (50%)');
+  // An estimate can be short: it never says how much of the quota is used.
+  expect(quotaUseText(GIB * 2, { logical_bytes: GIB, stored_bytes: 1, object_count: 1, approximate: true })).toBeNull();
   expect(quotaUseText(null, null)).toBeNull();
 });
 

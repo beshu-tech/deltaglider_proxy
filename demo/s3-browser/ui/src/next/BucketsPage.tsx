@@ -18,6 +18,7 @@ import { useEncryptionWitness } from '../queries/encryptionWitness';
 import { qk } from '../queries/keys';
 import { createBucket, deleteBucket } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
+import { about, ESTIMATE_NOTE, NOT_SCANNED } from '../usageCounter';
 import { formatBytes } from '../utils';
 import { ActionRow, BoxedGroup, EmptyRow, EntryRow, PropertyRow, RadioRows, SelectRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
@@ -40,6 +41,7 @@ import { ReencryptProposalDialog } from './JobStartDialogs';
 import { MigrateDialog } from './MigrateDialog';
 import { ReencryptDialog } from './ReencryptDialog';
 import { useBucketJob } from './useBucketJob';
+import { useScanBucket } from './useScanBucket';
 import {
   bucketChangeBody,
   bucketMarks,
@@ -56,6 +58,7 @@ import {
   quotaUseText,
   ratioInput,
   savingsOf,
+  sizeText,
   visibleBuckets,
   type BucketChange,
   type BucketRow,
@@ -81,6 +84,9 @@ type StorageWire = { buckets?: Record<string, Policy | null> };
 
 const LIST_HREF = settingsHref({ page: 'buckets' });
 const bucketHref = (name: string) => settingsHref({ page: 'bucket', name });
+
+/** The object count when a scan reconciled the counter: an estimate is never a count. */
+const exactCount = (usage: BucketRow['usage'] | undefined) => (usage && !usage.approximate ? usage.object_count : undefined);
 
 /** The reads of both pages: settings, buckets, counters; refetched after every write. */
 function useBucketData(onSessionExpired: () => void) {
@@ -223,7 +229,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
           { id: 'backend' as const, label: 'Backend', sortable: true, render: (r: BucketRow) => <span className="next-quiet kit-mono">{r.backend ?? NO_VALUE}</span> },
           { id: 'marks' as const, label: 'Status', render: (r: BucketRow) => <Marks row={r} /> },
         ]),
-    { id: 'size', label: 'Size', sortable: true, align: 'end', render: (r) => (r.usage ? formatBytes(r.usage.logical_bytes) : NO_VALUE) },
+    { id: 'size', label: 'Size', sortable: true, align: 'end', render: (r) => (r.missing ? NO_VALUE : sizeText(r.usage)) },
     ...(phone ? [] : [{ id: 'saved' as const, label: 'Saved', align: 'end' as const, render: (r: BucketRow) => savingsOf(r) ?? NO_VALUE }]),
     {
       id: 'menu',
@@ -304,7 +310,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
       <DeleteBucketDialog
         bucket={deleting}
         hasSettings={Boolean(deleting) && hasStoredSettings(config.data?.bucket_policies, deleting ?? '')}
-        counted={all?.find((r) => r.name === deleting)?.usage?.object_count}
+        counted={exactCount(all?.find((r) => r.name === deleting)?.usage)}
         onCancel={() => setDeleting(null)}
         remove={remove}
         onSessionExpired={onSessionExpired}
@@ -405,6 +411,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   const [proposal, setProposal] = useState<{ transition: ReencryptTransition } | null>(null);
   const backends = useBackends();
   const job = useBucketJob(name, () => void refetchBuckets(qc));
+  const scan = useScanBucket(onSessionExpired);
   const [problems, setProblems] = useState<Record<string, string | undefined>>({});
   const notes = { pub: useId(), quota: useId(), ratio: useId(), alias: useId(), migrate: useId(), reencrypt: useId(), enc: useId(), rotate: useId() };
   const report = useMemo(() => {
@@ -550,7 +557,10 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   const canMigrate = !row.missing && Boolean(row.backend) && (backends.data?.backends.length ?? 0) > 1 && job.loaded;
   // The server says when a re-encrypt has objects to change (classic: the same flag, and no job on the bucket).
   const reencryptable = row.effective?.reencrypt && job.loaded ? row.effective : null;
-  const sizeBelow = row.usage ? [`${formatBytes(row.usage.stored_bytes)} stored`, savings, `${row.usage.object_count} ${row.usage.object_count === 1 ? 'object' : 'objects'}`].filter(Boolean).join(' · ') : undefined;
+  const sizeBelow = row.usage
+    ? [`${about(row.usage)}${formatBytes(row.usage.stored_bytes)} stored`, savings, `${row.usage.object_count} ${row.usage.object_count === 1 ? 'object' : 'objects'}`, row.usage.approximate ? NOT_SCANNED : null].filter(Boolean).join(' · ') + (row.usage.approximate ? `. ${ESTIMATE_NOTE}` : '')
+    : 'A scan measures the size and the objects of the bucket';
+  const scanning = scan.isPending || row.scanning;
 
   return (
     <>
@@ -589,7 +599,20 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
 
       <BoxedGroup level={2} title="Storage" captionId={notes.quota} caption={<Caption problem={problems.quota} note={quotaUseText(s.quota_bytes, row.usage) ?? 'With a quota, an upload that goes past it is refused'} />}>
         <PropertyRow label="Backend" mono value={row.backend ?? NO_VALUE} />
-        {!row.missing && <PropertyRow label="Size" value={row.usage ? formatBytes(row.usage.logical_bytes) : NO_VALUE} below={sizeBelow} />}
+        {!row.missing && (
+          <PropertyRow
+            label="Size"
+            value={sizeText(row.usage)}
+            below={sizeBelow}
+            action={
+              !row.unavailable && (!row.usage || row.usage.approximate) ? (
+                <Button onPress={() => scan.mutate(name)} isPending={scanning}>
+                  {scanning ? 'Scanning…' : 'Scan Bucket'}
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
         {s.replication_target_only && <PropertyRow label="Replication Target Only" below="Only replication writes here; a client write is refused. Set it in the YAML configuration" />}
         <TextSettingRow label="Quota in GiB" stored={quotaText(s.quota_bytes)} setting={quota} check={(t) => (quotaInput(t).ok ? undefined : (quotaInput(t) as { error: string }).error)} placeholder="No quota" mono noteId={notes.quota} onProblem={report.quota} />
       </BoxedGroup>
@@ -714,7 +737,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
       <DeleteBucketDialog
         bucket={deleting ? name : null}
         hasSettings={hasStoredSettings(config.data?.bucket_policies, name)}
-        counted={row.usage?.object_count}
+        counted={exactCount(row.usage)}
         onCancel={() => setDeleting(false)}
         remove={remove}
         onSessionExpired={onSessionExpired}

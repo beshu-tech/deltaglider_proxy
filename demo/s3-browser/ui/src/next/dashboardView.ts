@@ -9,6 +9,8 @@ import { fmtLatencyBound, fmtRatioBound, histogramBars, histStats, nonZeroByLabe
 import { backendTypeWords } from '../backendTypeWords';
 import { operationWords } from '../words';
 import { storedAboveOriginalNote, summarizeScopeSavings } from '../savings';
+import { scanCallToAction } from '../scanQueue';
+import { counterOf, NOT_SCANNED } from '../usageCounter';
 import { cacheMissSeverity, serverErrorSeverity } from '../statusTone';
 import { cacheEntrySubtitle, formatBytes, noun } from '../utils';
 import type { Column, Meter, SplitBar } from '../kit/Chart';
@@ -217,30 +219,75 @@ function noSavingsReason(original: number, stored: number, savedBytes: number): 
   return `Nothing saved yet: savings start when a bucket stores similar versions of a file, such as the releases of one build.${stored > original ? ' Until then the stored size can be a little above the original size.' : ''}`;
 }
 
+/** The footing of one bucket's figures: its newest scan, else its counter (an estimate), else nothing. */
+interface Measure {
+  logical: number;
+  stored: number;
+  objects: number;
+}
+
 /**
  * The savings of all buckets (the ring and its figures) and one split bar per
  * bucket, largest original first. Each bar is its bucket's original size:
- * stored, then saved. From the running counters.
+ * stored, then saved. A bucket counts as scanned when it has a scan; its
+ * figures are the scan's. Until a bucket is scanned, the figures are its
+ * running counter, an estimate, and a counter that knows nothing adds
+ * nothing. `names` are the buckets that exist (the S3 list, as the classic
+ * dashboard has them): a bucket with no usage row is a bucket that is not
+ * scanned, not a bucket that is not there. `scanning`: the buckets a scan runs on.
  */
-export function usageFigures(list: BucketUsage[]) {
-  const original = list.reduce((a, b) => a + b.logical_bytes, 0);
-  const stored = list.reduce((a, b) => a + b.stored_bytes, 0);
-  const objects = list.reduce((a, b) => a + b.object_count, 0);
+export function usageFigures(names: readonly string[], list: readonly BucketUsage[], scanning: ReadonlySet<string>) {
+  const byName = new Map(list.map((b) => [b.bucket, b]));
+  const rows = names.map((name) => {
+    const u = byName.get(name);
+    const counter = counterOf(u);
+    const scan = u?.scan ?? null;
+    const measure: Measure | null = scan
+      ? { logical: scan.logical_bytes, stored: scan.stored_bytes, objects: scan.object_count }
+      : counter && { logical: counter.logical_bytes, stored: counter.stored_bytes, objects: counter.object_count };
+    return { name, scanned: scan !== null, estimated: Boolean(scan?.estimated), measure, scanning: scanning.has(name) };
+  });
+  const measured = rows.flatMap((r) => (r.measure ? [r.measure] : []));
+  const original = measured.reduce((a, m) => a + m.logical, 0);
+  const stored = measured.reduce((a, m) => a + m.stored, 0);
+  const objects = measured.reduce((a, m) => a + m.objects, 0);
   const all = summarizeScopeSavings(original, stored);
-  const bars: SplitBar[] = [...list]
-    .sort((a, b) => b.logical_bytes - a.logical_bytes || a.bucket.localeCompare(b.bucket))
-    .map((b) => {
-      const empty = b.logical_bytes <= 0;
+  const unscanned = rows.filter((r) => !r.scanned).length;
+  const phase = rows.length === 0 ? ('none' as const) : unscanned === rows.length ? ('ready' as const) : ('measured' as const);
+  const bars: SplitBar[] = [...rows]
+    .sort((a, b) => (b.measure?.logical ?? 0) - (a.measure?.logical ?? 0) || a.name.localeCompare(b.name))
+    .map((r) => {
+      const m = r.measure;
+      if (!r.scanned) {
+        return {
+          name: r.name,
+          parts: m ? [Math.min(m.stored, m.logical), Math.max(0, m.logical - m.stored)] : [0, 0],
+          text: r.scanning ? 'Scanning…' : NOT_SCANNED,
+          detail: m && m.logical > 0 ? `≈ ${formatBytes(m.stored)} stored of ${formatBytes(m.logical)}` : undefined,
+        } satisfies SplitBar;
+      }
+      const empty = !m || m.logical <= 0;
       return {
-        name: b.bucket,
+        name: r.name,
         // Stored above the original fills the whole bar: nothing saved.
-        parts: [Math.min(b.stored_bytes, b.logical_bytes), Math.max(0, b.logical_bytes - b.stored_bytes)],
-        text: savedWords(b.logical_bytes, b.stored_bytes),
-        detail: empty ? undefined : `${formatBytes(b.stored_bytes)} stored of ${formatBytes(b.logical_bytes)}`,
+        parts: m ? [Math.min(m.stored, m.logical), Math.max(0, m.logical - m.stored)] : [0, 0],
+        text: r.scanning ? 'Scanning…' : m ? savedWords(m.logical, m.stored) : 'Empty',
+        detail: empty ? undefined : `${formatBytes(m.stored)} stored of ${formatBytes(m.logical)}`,
       } satisfies SplitBar;
     });
   const reason = noSavingsReason(original, stored, all.savedBytes);
   return {
+    phase,
+    /** The buckets that exist. */
+    buckets: rows.length,
+    /** The buckets with no scan. */
+    unscanned,
+    /** The figures count a bucket by its counter: an estimate. */
+    estimate: phase === 'measured' && unscanned > 0,
+    /** The words of the button that scans the buckets with no scan; "Rescan all" once every bucket has one. */
+    cta: unscanned > 0 ? scanCallToAction(unscanned, rows.length) : 'Rescan all',
+    /** What the call to action scans: the buckets with no scan, else every bucket. */
+    toScan: (unscanned > 0 ? rows.filter((r) => !r.scanned) : rows).map((r) => r.name),
     note: storedAboveOriginalNote(original, stored),
     /** The saved share, 0–1, for the ring. */
     share: reason ? 0 : all.pctOneDecimal / 100,
@@ -251,7 +298,7 @@ export function usageFigures(list: BucketUsage[]) {
       original: formatBytes(original),
       saved: formatBytes(all.savedBytes),
       share: reason ? NO_VALUE : all.pctOneDecimal > 0 ? `${all.pctOneDecimal.toFixed(1)}%` : '<0.1%',
-      contents: `${fmtNum(objects)} ${noun(objects, 'object')} in ${fmtNum(list.length)} ${noun(list.length, 'bucket')}`,
+      contents: `${fmtNum(objects)} ${noun(objects, 'object')} in ${fmtNum(rows.length)} ${noun(rows.length, 'bucket')}`,
     },
     bars: bars.slice(0, MAX_BUCKET_BARS),
     more: Math.max(0, bars.length - MAX_BUCKET_BARS),

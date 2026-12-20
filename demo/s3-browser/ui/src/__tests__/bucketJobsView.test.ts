@@ -12,7 +12,8 @@ function row(over: Partial<JobRow>): JobRow {
 
 describe('the dialog words', () => {
   test('what moves comes from the counter', () => {
-    expect(movesText({ logical_bytes: 4 * 1024 ** 3, stored_bytes: 1, object_count: 1 })).toBe('4.0 GiB in 1 object');
+    expect(movesText({ logical_bytes: 4 * 1024 ** 3, stored_bytes: 1, object_count: 1, approximate: false })).toBe('4.0 GiB in 1 object');
+    expect(movesText({ logical_bytes: 4 * 1024 ** 3, stored_bytes: 1, object_count: 1, approximate: true })).toBe('≈ 4.0 GiB in 1 object');
     expect(movesText(null)).toBeNull();
   });
 

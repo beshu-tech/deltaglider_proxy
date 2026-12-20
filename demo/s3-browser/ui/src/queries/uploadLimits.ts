@@ -3,6 +3,7 @@ import { getUsage } from '../adminApi';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
 import type { UploadLimits } from '../uploadPrecheck';
 import { useAdminConfig } from './config';
+import { counterOf } from '../usageCounter';
 import { qk } from './keys';
 import { useStorageStatus } from './storageStatus';
 
@@ -26,8 +27,6 @@ export function useUploadLimits(bucket: string, enabled: boolean, statusEnabled 
   return {
     maxObjectSize: status?.largest_file ?? null,
     quotaBytes: quota,
-    // No counter row reads as zeros + never_scanned: unknown, not empty.
-    usedBytes:
-      usage?.stored_bytes != null && !(usage.never_scanned && usage.object_count === 0) ? usage.stored_bytes : null,
+    usedBytes: usage ? (counterOf({ object_count: usage.object_count ?? 0, logical_bytes: usage.logical_bytes ?? 0, stored_bytes: usage.stored_bytes ?? 0, never_scanned: usage.never_scanned ?? true, scan: usage.scan })?.stored_bytes ?? null) : null,
   };
 }

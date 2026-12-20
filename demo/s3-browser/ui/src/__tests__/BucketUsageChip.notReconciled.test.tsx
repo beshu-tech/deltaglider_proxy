@@ -35,3 +35,30 @@ test('a bucket with a quota shows the share of it that is stored (B54)', async (
   renderWithQuery(<BucketUsageChip bucket="terraform-state" canAdmin />);
   expect(await screen.findByTestId('bucket-quota')).toHaveTextContent('93% of 1.0 GiB quota');
 });
+
+test('a counter that no scan reconciled and reads zero says Not scanned, not "0 B", and offers the scan', async () => {
+  const http = mockFetch();
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases' }] }));
+  http.on('GET', '/_/api/admin/config', json({ bucket_policies: {} }));
+  http.on('GET', '/_/api/admin/usage/releases', json({
+    bucket: 'releases', prefix: '', object_count: 0, logical_bytes: 0, stored_bytes: 0,
+    savings_percentage: null, last_scan_at: null, never_scanned: true, scan: null, children: [], running: null, last_run: null,
+  }));
+  renderWithQuery(<BucketUsageChip bucket="releases" canAdmin />);
+  expect(await screen.findByText('Not scanned')).toBeInTheDocument();
+  expect(screen.queryByText(/0 B|0 objects/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Scan bucket releases (full scan)' })).toBeInTheDocument();
+});
+
+test('a counter that no scan reconciled shows its figures as an estimate (≈)', async () => {
+  const http = mockFetch();
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases' }] }));
+  http.on('GET', '/_/api/admin/config', json({ bucket_policies: {} }));
+  http.on('GET', '/_/api/admin/usage/releases', json({
+    bucket: 'releases', prefix: '', object_count: 2, logical_bytes: 2048, stored_bytes: 100,
+    savings_percentage: 95, last_scan_at: null, never_scanned: true, scan: null, children: [], running: null, last_run: null,
+  }));
+  renderWithQuery(<BucketUsageChip bucket="releases" canAdmin />);
+  expect(await screen.findByText('2 objects')).toBeInTheDocument();
+  expect(screen.getByLabelText('estimated')).toBeInTheDocument();
+});

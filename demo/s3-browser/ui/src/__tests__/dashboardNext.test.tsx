@@ -8,7 +8,8 @@ import { renderWithQuery } from '../test/render';
 import { FIXTURE_TEXTS, METRICS_FIXTURE } from '../test/metrics';
 import type { RunEntry } from '../adminApi';
 
-vi.mock('../s3client', () => ({ listBuckets: async () => [] }));
+const s3 = vi.hoisted(() => ({ buckets: [] as Array<{ name: string }> }));
+vi.mock('../s3client', () => ({ listBuckets: async () => s3.buckets }));
 
 import MetricsPage from '../components/MetricsPage';
 import { DashboardView } from '../next/DashboardPage';
@@ -17,7 +18,7 @@ let http: ReturnType<typeof mockFetch>;
 const scrapes = () => http.callsTo('GET', '/_/metrics');
 const text = (body: string, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/plain' } });
 const BUCKETS = [
-  { bucket: 'photos', object_count: 3, logical_bytes: 4096, stored_bytes: 1024, savings_percentage: 75, last_scan_at: null, never_scanned: false, scan: usageScan(), running: null },
+  { bucket: 'photos', object_count: 3, logical_bytes: 4096, stored_bytes: 1024, savings_percentage: 75, last_scan_at: 1, never_scanned: false, scan: usageScan({ object_count: 3, logical_bytes: 4096, stored_bytes: 1024 }), running: null },
 ];
 
 const RUN: RunEntry = {
@@ -28,6 +29,7 @@ const DOWN = { status: 'unreachable', checked_at: 0, detail: 'connection refused
 
 beforeEach(() => {
   http = mockFetch();
+  s3.buckets = [{ name: 'photos' }];
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
   http.on('GET', '/_/api/admin/usage', json({ buckets: BUCKETS }));
   http.on('GET', '/_/api/admin/backends', json({ default_backend: 'local', backends: [
@@ -84,6 +86,54 @@ describe('Dashboard', () => {
     expect(screen.getByText(/^Collecting data: the trend lines start in a few seconds/)).toBeInTheDocument();
     const tile = screen.getByRole('heading', { level: 3, name: 'Server Errors' }).closest('section')!;
     expect(tile).toHaveTextContent('2.0%10 of 500 requests since the proxy started');
+  });
+
+  test('buckets that hold objects but have no scan: Ready to measure, a Scan all buckets button and a "Not scanned" row per bucket (never "No buckets", "Empty" or 0 B)', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    s3.buckets = [{ name: 'releases' }, { name: 'db-archive' }];
+    // `releases` has a counter row that reads zero (older objects were deleted); `db-archive` has no row at all.
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [{ bucket: 'releases', object_count: 0, logical_bytes: 0, stored_bytes: 0, savings_percentage: null, last_scan_at: null, never_scanned: true, scan: null, running: null }] }));
+    board();
+    const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
+    expect(await within(hero).findByText('Ready to measure your savings')).toBeInTheDocument();
+    expect(hero).toHaveTextContent("Scan your 2 buckets to see how much you're really storing.");
+    expect(within(hero).getByRole('button', { name: 'Scan all buckets' })).toBeInTheDocument();
+    expect(screen.queryByText('No buckets')).toBeNull();
+    expect(screen.queryByText(/hold no objects yet/)).toBeNull();
+    const bars = screen.getByRole('heading', { level: 2, name: 'Savings by Bucket' }).closest('section')!;
+    expect(bars).toHaveTextContent('db-archiveNot scanned');
+    expect(bars).toHaveTextContent('releasesNot scanned');
+    expect(bars).not.toHaveTextContent('Empty');
+    expect(bars).not.toHaveTextContent('0 B');
+  });
+
+  test('Scan all buckets scans the buckets one after another, says what runs, and Stop Scan ends it', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    s3.buckets = [{ name: 'releases' }, { name: 'db-archive' }];
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
+    http.on('POST', '/_/api/admin/jobs', json({ job_id: 5, id: 'maintenance:5' }));
+    http.on('GET', /^\/_\/api\/admin\/usage\/releases/, json({ bucket: 'releases', prefix: '', scan: null, children: [], running: { job_id: 5, status: 'running', objects: 4, original_bytes: 40, stored_bytes: 10, pages_done: 1, started_at: '2026-12-01T00:00:00Z' }, last_run: { job_id: 5, status: 'running' } }));
+    http.on('POST', '/_/api/admin/jobs/maintenance%3A5/cancel', json({ ok: true }));
+    const user = userEvent.setup();
+    board();
+    await user.click(await screen.findByRole('button', { name: 'Scan all buckets' }));
+    await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs')[0]?.body).toMatchObject({ kind: 'scan', params: { bucket: 'releases' } }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Scanning releases. 1 more bucket wait');
+    await user.click(screen.getByRole('button', { name: 'Stop Scan' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Scan all buckets' })).toBeInTheDocument());
+  });
+
+  test('some buckets scanned: the figures count, the caption says the rest is an estimate, and the button scans the rest', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    s3.buckets = [{ name: 'photos' }, { name: 'raw' }];
+    board();
+    const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
+    expect(await within(hero).findByRole('button', { name: 'Scan 1 more bucket' })).toBeInTheDocument();
+    expect(hero).toHaveTextContent('1 of 2 buckets is not scanned');
+    expect(hero).toHaveTextContent('75.0%saved');
+    const bars = screen.getByRole('heading', { level: 2, name: 'Savings by Bucket' }).closest('section')!;
+    expect(bars).toHaveTextContent('photos75.0% saved');
+    expect(bars).toHaveTextContent('rawNot scanned');
   });
 
   test('the charts draw after three scrapes a second apart, each with a hidden table of its rates', async () => {
@@ -211,7 +261,7 @@ describe('Dashboard', () => {
 
   test('no savings: a quiet ring with the reason, never a grey 0.0%', async () => {
     http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
-    http.on('GET', '/_/api/admin/usage', json({ buckets: [{ ...BUCKETS[0], logical_bytes: 1000, stored_bytes: 1000 }] }));
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [{ ...BUCKETS[0], logical_bytes: 1000, stored_bytes: 1000, scan: usageScan({ object_count: 3, logical_bytes: 1000, stored_bytes: 1000 }) }] }));
     board();
     const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
     await within(hero).findByText('Nothing saved yet');
