@@ -21,7 +21,7 @@ const { uploads, uploadObject, firstKeyFrom } = vi.hoisted(() => {
     firstKeyFrom: vi.fn(async (_bucket: string, _prefix: string): Promise<string | null> => null),
   };
 });
-vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, firstKeyFrom }));
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, firstKeyFrom, listCommonPrefixes: async () => [] }));
 
 beforeEach(() => {
   uploads.length = 0;
@@ -49,6 +49,7 @@ test('an upload batch that ends while Settings is open shows its toast once, and
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Upload…' }));
   await user.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, [new File(['x'], 'one.txt')]);
+  await user.click(await screen.findByRole('button', { name: 'Upload 1 File' }));
   await vi.waitFor(() => expect(uploads).toHaveLength(1));
   await user.click(screen.getByRole('button', { name: 'Open Settings' }));
   expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
@@ -67,6 +68,7 @@ test('a batch that ends in the folder on screen offers no Open Folder', async ()
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Upload…' }));
     await user.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, [new File(['x'], 'two.txt')]);
+    await user.click(await screen.findByRole('button', { name: 'Upload 1 File' }));
     await vi.waitFor(() => expect(uploads).toHaveLength(1));
     act(() => uploads[0].resolve());
     const title = await screen.findByText('“two.txt” uploaded');

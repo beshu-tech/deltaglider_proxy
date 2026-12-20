@@ -35,7 +35,7 @@ test('Download streams through a presigned URL, not a Blob', async () => {
   });
   const user = userEvent.setup();
   const obj = { key: 'builds/app.zip', size: 5, lastModified: '2026-01-01T00:00:00Z' } as S3Object;
-  renderWithQuery(<InspectorPanel bucket="releases" object={obj} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
+  renderWithQuery(<InspectorPanel canList={false} bucket="releases" object={obj} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
   await user.click(await screen.findByRole('button', { name: /^(download )?Download$/ }));
   await waitFor(() => expect(clicked).toHaveLength(1));
   expect(clicked[0]).toEqual({ href: 'http://proxy/releases/builds/app.zip?X-Amz-Signature=abc', download: 'app.zip' });

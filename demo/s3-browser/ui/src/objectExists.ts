@@ -1,0 +1,46 @@
+import { ApiError, isNotFoundError } from './errorHandling';
+import { firstKeyFrom, headObject } from './s3client';
+import type { S3Object } from './types';
+
+const isDenied = (e: unknown) => (e instanceof ApiError ? e.status === 403 : (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 403);
+
+/**
+ * True when the object is there; any other failure throws. For an account that may list the name,
+ * a listing answers 200 for a missing object, where a HEAD answers a 404 that the console logs.
+ * Any other account (`canList` false) gets an empty listing for a name that exists, so the HEAD
+ * decides, as does a refused listing. A refused HEAD throws.
+ */
+export async function objectExists(key: string, bucket: string, canList: boolean): Promise<boolean> {
+  if (canList) {
+    try {
+      return (await firstKeyFrom(bucket, key)) === key;
+    } catch (e) {
+      if (!isDenied(e)) throw e;
+    }
+  }
+  try {
+    await headObject(key, bucket);
+    return true;
+  } catch (e) {
+    if (isNotFoundError(e)) return false;
+    throw e;
+  }
+}
+
+/** What a HEAD of an object answers. */
+export type ObjectHead = Awaited<ReturnType<typeof headObject>>;
+
+/**
+ * The HEAD of the object that a details view opens, or null when it is not there. A deep link has no
+ * listing row (no modified time): its name is looked up by a listing first (`objectExists`), so a name
+ * that is gone sends no HEAD whose 404 the console logs. A row of the listing is read by one HEAD.
+ */
+export async function headOpened(object: Pick<S3Object, 'key' | 'lastModified'>, bucket: string, canList: boolean, signal?: AbortSignal): Promise<ObjectHead | null> {
+  if (!object.lastModified && !(await objectExists(object.key, bucket, canList))) return null;
+  try {
+    return await headObject(object.key, bucket, signal);
+  } catch (e) {
+    if (isNotFoundError(e)) return null;
+    throw e;
+  }
+}

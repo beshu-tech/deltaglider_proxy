@@ -795,6 +795,7 @@ export default function App() {
         isMobile={isMobile}
         canDelete={caps.canDeleteInspected}
         canRead={caps.canReadInspected}
+        canList={identity === null ? null : s3.inspectorObject !== null && caps.canListObject(s3.inspectorObject.key)}
         hasAdminSession={sessionCaps.canFetchFullAdminConfig}
         bucket={browser.bucket}
       />

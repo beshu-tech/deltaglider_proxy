@@ -914,6 +914,38 @@ test('Objects screen: delete with Undo: a double press starts one job; a slow st
   await fakeJob.stop();
 });
 
+/** Upload… opens the dialog, Select Files… the chooser; the dialog lists the files, Upload sends them. */
+async function uploadViaDialog(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[], opts: { keyboard?: boolean; checkDialog?: () => Promise<void> } = {}) {
+  const upload = page.getByRole('button', { name: /^Upload/ }).first();
+  if (opts.keyboard) {
+    await upload.focus();
+    await page.keyboard.press('Enter');
+  } else {
+    await upload.click({ timeout: 30_000 });
+  }
+  const dialog = page.getByRole('dialog', { name: 'Upload Files' });
+  await expect(dialog).toBeVisible();
+  const select = dialog.getByRole('button', { name: 'Select Files…' });
+  if (opts.keyboard) {
+    for (let i = 0; i < 6 && !(await select.evaluate((b) => b === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(select).toBeFocused();
+  }
+  const chooser = page.waitForEvent('filechooser');
+  if (opts.keyboard) await page.keyboard.press('Enter');
+  else await select.click();
+  await (await chooser).setFiles(files);
+  const send = dialog.getByRole('button', { name: /^Upload \d/ });
+  await expect(send).toBeEnabled();
+  await opts.checkDialog?.();
+  if (opts.keyboard) {
+    await send.focus();
+    await page.keyboard.press('Enter');
+  } else {
+    await send.click();
+  }
+  await expect(dialog).toHaveCount(0);
+}
+
 /** Controls whose hit area is under 44 px on a side: a press 21 px from the centre misses them. */
 async function smallTouchTargets(page: Page, within?: string): Promise<string[]> {
   return page.evaluate((within) => {
@@ -984,9 +1016,7 @@ test('Objects screen: with a touch screen every control has a 44 px target', asy
   // Its own bucket: the upload changes no listing another test reads.
   expect([200, 409]).toContain((await page.request.put(`/${BUCKET}-touch`)).status());
   await page.goto(`/_/browse/${BUCKET}-touch/?ui=next`);
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: /^Upload/ }).first().click({ timeout: 30_000 });
-  await (await chooser).setFiles({ name: 'touch-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('t') });
+  await uploadViaDialog(page, [{ name: 'touch-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('t') }], { checkDialog: async () => expect.soft(await smallTouchTargets(page), 'upload dialog').toEqual([]) });
   await expect(page.getByRole('button', { name: 'Remove touch-upload.txt' })).toBeVisible({ timeout: 30_000 });
   // The toast of the finished upload covers the top of a short list: its buttons are checked on their own, then it closes.
   expect.soft(await smallTouchTargets(page, '.kit-toast'), 'upload toast').toEqual([]);
@@ -1288,9 +1318,7 @@ test.describe('Objects states', () => {
     page.on('response', (r) => {
       if (r.status() === 404) notFound.push(`${r.request().method()} ${r.url()}`);
     });
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Upload…', exact: true }).click();
-    await (await chooser).setFiles({ name: 'überblick 概要.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    await uploadViaDialog(page, [{ name: 'überblick 概要.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }]);
     await expect(page.getByText('“überblick 概要.txt” uploaded')).toBeVisible({ timeout: 30_000 });
     await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toBeVisible({ timeout: 30_000 });
     // The folder is on screen: the toast has no Open Folder.
@@ -1461,14 +1489,16 @@ test.describe('Objects workflow', () => {
         // Upload: an existing key asks first; a file over the limit is refused; the list; the drop target.
         await page.route('**/_/api/admin/storage/status', (r) => r.fulfill({ json: { state: 'healthy', largest_file: 1000 } }));
         await page.goto(`/_/browse/${WF}/?ui=next`);
-        const chooser = page.waitForEvent('filechooser');
-        await page.getByRole('button', { name: /^Upload/ }).first().click({ timeout: 30_000 });
-        await (await chooser).setFiles([
-          { name: `up-${tag}-1.txt`, mimeType: 'text/plain', buffer: Buffer.from('one') },
-          { name: `up-${tag}-2.txt`, mimeType: 'text/plain', buffer: Buffer.from('two') },
-          { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not this') },
-          { name: `up-${tag}-big.bin`, mimeType: 'application/octet-stream', buffer: Buffer.alloc(2000) },
-        ]);
+        await uploadViaDialog(
+          page,
+          [
+            { name: `up-${tag}-1.txt`, mimeType: 'text/plain', buffer: Buffer.from('one') },
+            { name: `up-${tag}-2.txt`, mimeType: 'text/plain', buffer: Buffer.from('two') },
+            { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not this') },
+            { name: `up-${tag}-big.bin`, mimeType: 'application/octet-stream', buffer: Buffer.alloc(2000) },
+          ],
+          { checkDialog: () => check(page, testInfo, `objects-upload-dialog-${tag}`) },
+        );
         const ask = page.getByRole('alertdialog', { name: '“notes.txt” already exists here' });
         await expect(ask).toBeVisible();
         await check(page, testInfo, `objects-upload-ask-${tag}`);
@@ -1617,14 +1647,14 @@ test.describe('Objects workflow', () => {
     await expect(main.getByRole('link', { name: 'other.txt' })).toBeVisible({ timeout: 30_000 });
 
     // Keyboard only: Upload… by Enter, the question by Tab and Enter, the row by Tab.
-    const upload = page.getByRole('button', { name: 'Upload…', exact: true });
-    await upload.focus();
-    const chooser = page.waitForEvent('filechooser');
-    await page.keyboard.press('Enter');
-    await (await chooser).setFiles([
-      { name: 'other.txt', mimeType: 'text/plain', buffer: Buffer.from('replaced by upload') },
-      { name: 'kb-new.txt', mimeType: 'text/plain', buffer: Buffer.from('new') },
-    ]);
+    await uploadViaDialog(
+      page,
+      [
+        { name: 'other.txt', mimeType: 'text/plain', buffer: Buffer.from('replaced by upload') },
+        { name: 'kb-new.txt', mimeType: 'text/plain', buffer: Buffer.from('new') },
+      ],
+      { keyboard: true },
+    );
     const ask = page.getByRole('alertdialog', { name: '“other.txt” already exists here' });
     await expect(ask).toBeVisible();
     for (let i = 0; i < 5 && !(await ask.getByRole('button', { name: 'Replace Existing' }).evaluate((b) => b === document.activeElement)); i++) await page.keyboard.press('Tab');
@@ -1652,9 +1682,7 @@ test.describe('Objects workflow', () => {
 
     // A slow upload: the page asks before it closes; Settings and back keeps the row.
     const slow = await holdWrites(page, new RegExp(`^/${WF}/slow\\.txt$`), 'slow');
-    const chooser2 = page.waitForEvent('filechooser');
-    await upload.click();
-    await (await chooser2).setFiles({ name: 'slow.txt', mimeType: 'text/plain', buffer: Buffer.from('slow') });
+    await uploadViaDialog(page, [{ name: 'slow.txt', mimeType: 'text/plain', buffer: Buffer.from('slow') }]);
     await expect(page.getByRole('button', { name: 'Cancel slow.txt' })).toBeVisible({ timeout: 30_000 });
     expect(await page.evaluate(() => {
       const e = new Event('beforeunload', { cancelable: true });

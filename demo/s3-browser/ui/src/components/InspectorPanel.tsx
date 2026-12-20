@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Drawer, Button, Modal, message, Skeleton, Space, Spin } from 'antd';
 import { CaretDownOutlined, DownloadOutlined, DeleteOutlined, LinkOutlined, FileOutlined, CloseOutlined, CheckCircleFilled, CheckOutlined, CopyOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons';
-import { isNotFoundError } from '../errorHandling';
-import { deleteObject, getDownloadUrl, getPresignedUrl, headObject } from '../s3client';
+import { deleteObject, getDownloadUrl, getPresignedUrl } from '../s3client';
+import { headOpened } from '../objectExists';
 import { GlobalOutlined } from '@ant-design/icons';
 import { formatBytes, getFileName, downloadFromUrl, relativeTime } from '../utils';
 import { plainError } from '../plainError';
@@ -71,6 +71,8 @@ interface Props {
   isMobile?: boolean;
   canDelete?: boolean;
   canRead?: boolean;
+  /** The account may list this name: a link to a name that is gone is then told by a listing, with no 404 in the console. Null until the account is known: the panel waits. */
+  canList: boolean | null;
   /** When false, skip loading full bucket policy from Settings; public-prefix hint stays hidden. */
   hasAdminSession?: boolean;
   /** The bucket of the page URL: every request names it, never the module's active bucket. */
@@ -194,6 +196,7 @@ export default function InspectorPanel({
   isMobile,
   canDelete = true,
   canRead = true,
+  canList,
   hasAdminSession = true,
   bucket,
 }: Props) {
@@ -228,6 +231,10 @@ export default function InspectorPanel({
   // hands over a new row object for the same key.
   const listedFacts = useRef<{ storageType?: string; storedSize?: number }>({});
   listedFacts.current = { storageType: object?.storageType, storedSize: object?.storedSize };
+  // A deep link has no listing row (no modified time); the HEAD effect reads this through a ref too.
+  const opened = useRef({ lastModified: '', canList: false });
+  opened.current = { lastModified: object?.lastModified ?? '', canList: canList === true };
+  const accountKnown = canList !== null;
   // Bumps when the listing shows a new ETag for the open key (an overwrite):
   // the HEAD runs again, or the stored size and storage type stay the old
   // object's. A stub row (deep link) that gains its first ETag is no change.
@@ -282,6 +289,8 @@ export default function InspectorPanel({
 
   useEffect(() => {
     if (!objectKey) { setHeadData(null); setHeadReadable(false); setMissing(false); return; }
+    // How to look (a listing or a HEAD) depends on the account: wait until it is known.
+    if (!accountKnown) return;
     // Cancellation guard: rapid object switching previously let an older
     // headObject() resolve into the newer object's drawer, showing stale
     // metadata for the wrong file. Capture a flag, only commit when alive.
@@ -293,23 +302,27 @@ export default function InspectorPanel({
     const seed = listedFacts.current;
     setHeadData(seed.storageType ? { headers: {}, ...seed } : null);
     setHeadLoading(true);
-    headObject(objectKey, currentBucket)
+    headOpened({ key: objectKey, lastModified: opened.current.lastModified }, currentBucket, opened.current.canList)
       .then((data) => {
-        if (!cancelled) {
+        if (cancelled) return;
+        if (data) {
           setHeadData(data);
           setHeadReadable(true);
+        } else {
+          setMissing(true);
+          setHeadReadable(false);
+          setHeadData((prev) => prev ?? { headers: {} });
         }
       })
-      .catch((e: unknown) => {
+      .catch(() => {
         if (!cancelled) {
-          setMissing(isNotFoundError(e));
           setHeadReadable(false);
           setHeadData((prev) => prev ?? { headers: {} });
         }
       })
       .finally(() => { if (!cancelled) setHeadLoading(false); });
     return () => { cancelled = true; };
-  }, [objectKey, overwriteRev, currentBucket]);
+  }, [objectKey, overwriteRev, currentBucket, accountKnown]);
 
   const closeModal = useCallback(() => {
     setModalState(null);
@@ -501,9 +514,10 @@ export default function InspectorPanel({
           {/* Content */}
           <div style={{ flex: 1, overflow: 'auto', padding: `${SPACE.md}px ${SPACE.lg}px` }}>
             {missing ? (
-              <p role="status" style={{ fontSize: 13, color: TEXT_MUTED, fontFamily: 'var(--font-ui)', margin: 0 }}>
-                This object does not exist. It may have been deleted or moved.
-              </p>
+              <div role="status" style={{ fontFamily: 'var(--font-ui)' }}>
+                <div style={{ fontSize: 16, fontWeight: 600, color: TEXT_PRIMARY, marginBottom: SPACE.xs }}>Object not found</div>
+                <p style={{ fontSize: 13, color: TEXT_MUTED, margin: 0 }}>This object does not exist. It may have been deleted or moved.</p>
+              </div>
             ) : (
               <>
             {/* Preview button (only for previewable files) */}

@@ -1,7 +1,7 @@
 // The words of native uploads on the Objects screen: the question for existing keys, the rows and the result toast.
 import { expect, test, vi } from 'vitest';
 import { ApiError } from '../errorHandling';
-import { uploadBatchToast, uploadQuestion, uploadRowStatus, uploadsSummary } from '../next/uploadsView';
+import { uploadActionLabel, uploadBatchToast, uploadFolder, uploadFolderCaption, uploadQuestion, uploadRowStatus, uploadsSummary } from '../next/uploadsView';
 
 const item = (status: string, over: Record<string, unknown> = {}) => ({ key: `docs/${status}.txt`, status, percent: 0, transferredBytes: 0, totalBytes: 2048, ...over }) as never;
 
@@ -54,4 +54,25 @@ test('a paused upload row says it in words: no status code, no error code (#204)
   const text = uploadRowStatus(item('error', { error: paused }));
   expect(text).toBe("Uploads are paused. The server's disk is full. Try again later.");
   expect(text).not.toMatch(/503|SlowDown|uploads-paused/);
+});
+
+test('the destination text becomes a folder: slashes cleaned, the root is empty', () => {
+  const any = () => true;
+  expect(uploadFolder('/a//b/', 'releases', any)).toEqual({ folder: 'a/b/', error: null });
+  expect(uploadFolder('', 'releases', any)).toEqual({ folder: '', error: null });
+  expect(uploadFolder('///', 'releases', any)).toEqual({ folder: '', error: null });
+});
+
+test('a destination with a dot folder or without write access has a reason', () => {
+  expect(uploadFolder('a/../b', 'releases', () => true).error).toMatch(/cannot be "\." or "\.\."/);
+  const onlyDocs = (f: string) => f.startsWith('docs/');
+  expect(uploadFolder('docs/x', 'releases', onlyDocs).error).toBeNull();
+  expect(uploadFolder('other', 'releases', onlyDocs).error).toBe('This account cannot upload to releases/other/');
+  expect(uploadFolder('', 'releases', onlyDocs).error).toBe('This account cannot upload to releases/');
+});
+
+test('the dialog words: the folder caption and the Upload button', () => {
+  expect(uploadFolderCaption('releases', 'docs/')).toBe('Files go in releases/docs/. A folder that does not exist is created.');
+  expect(uploadFolderCaption('releases', '')).toBe('Files go in the root of releases.');
+  expect([0, 1, 3, 1200].map(uploadActionLabel)).toEqual(['Upload', 'Upload 1 File', 'Upload 3 Files', 'Upload 1,200 Files']);
 });

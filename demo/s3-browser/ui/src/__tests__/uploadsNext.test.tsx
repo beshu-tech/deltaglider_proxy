@@ -7,10 +7,10 @@ import { useNextUploads } from '../next/useNextUploads';
 import { invalidateListBucketsCache } from '../s3client';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
-import { DELETER, NO_LIST, READER, showObjects } from '../test/objectsPage';
+import { DELETER, DOCS_WRITER, NO_LIST, READER, showObjects } from '../test/objectsPage';
 
 type Upload = { key: string; options: { bucket?: string; signal?: AbortSignal; ifNoneMatch?: boolean }; resolve: () => void; reject: (e: unknown) => void };
-const { uploads, uploadObject, firstKeyFrom, headObject } = vi.hoisted(() => {
+const { uploads, uploadObject, firstKeyFrom, headObject, listCommonPrefixes } = vi.hoisted(() => {
   const uploads: Upload[] = [];
   return {
     uploads,
@@ -20,12 +20,13 @@ const { uploads, uploadObject, firstKeyFrom, headObject } = vi.hoisted(() => {
         uploads.push({ key, options, resolve: () => resolve({}), reject });
       })),
     firstKeyFrom: vi.fn(async (_bucket: string, _prefix: string): Promise<string | null> => null),
+    listCommonPrefixes: vi.fn(async (): Promise<string[]> => []),
     headObject: vi.fn(async (key: string): Promise<{ headers: Record<string, string> }> => {
       throw new ApiError(`Not Found ${key}`, 404, 'NotFound');
     }),
   };
 });
-vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, firstKeyFrom, headObject }));
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, firstKeyFrom, headObject, listCommonPrefixes }));
 
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
@@ -46,10 +47,20 @@ async function findRow(path: string) {
   return vi.waitFor(() => row(path));
 }
 
-async function pick(...files: File[]) {
+/** Upload… opens the dialog; the files picked in it are listed for review. */
+async function stage(...files: File[]) {
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Upload…' }));
   await user.upload(picker(), files);
+  return user;
+}
+const dialog = () => screen.getByRole('dialog', { name: 'Upload Files' });
+const sendButton = () => within(dialog()).getByRole('button', { name: /^Upload \d/ });
+
+/** Stage the files, then press the dialog's Upload button. */
+async function pick(...files: File[]) {
+  const user = await stage(...files);
+  await user.click(await within(await screen.findByRole('dialog', { name: 'Upload Files' })).findByRole('button', { name: /^Upload \d/ }));
   return user;
 }
 
@@ -61,9 +72,7 @@ test('a reader has no Upload…', async () => {
 
 test('three picked files show a row each with Cancel; they upload one by one with If-None-Match', async () => {
   showObjects(DELETER, { uploads: true, s3: { prefix: 'docs/' } });
-  const click = vi.spyOn(HTMLInputElement.prototype, 'click');
   const user = await pick(file('one.txt'), file('two.txt'), file('three.txt'));
-  expect(click).toHaveBeenCalled();
   for (const name of ['one.txt', 'two.txt', 'three.txt']) expect(within(await findRow(name)).getByRole('button', { name: `Cancel ${name}` })).toBeInTheDocument();
   await vi.waitFor(() => expect(uploads).toHaveLength(1));
   expect(uploads[0]).toMatchObject({ key: 'docs/one.txt', options: { bucket: 'releases', ifNoneMatch: true } });
@@ -107,8 +116,7 @@ test('an existing key asks first: Skip Existing leaves it, Replace Existing send
   expect(within(uploadsGroup()).queryByText('taken.txt')).toBeNull();
   act(() => uploads[0].resolve());
 
-  await user.click(screen.getByRole('button', { name: 'Upload…' }));
-  await user.upload(picker(), [file('taken.txt')]);
+  await pick(file('taken.txt'));
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Replace Existing' }));
   await vi.waitFor(() => expect(uploads.map((u) => u.key)).toContain('taken.txt'));
   expect(uploads.find((u) => u.key === 'taken.txt')!.options.ifNoneMatch).toBe(false);
@@ -139,7 +147,12 @@ test('a file over the limit is refused before any byte goes out, and says why', 
   showObjects(DELETER, { uploads: true });
   await screen.findByRole('button', { name: 'Upload…' });
   await vi.waitFor(() => expect(http.calls.some((c) => c.path === '/_/api/admin/storage/status')).toBe(true));
-  await pick(file('huge.bin', 2000), file('small.txt'));
+  const user = await stage(file('huge.bin', 2000), file('small.txt'));
+  // The review names the refused file and counts only the one that can go out.
+  const refused = await within(dialog()).findByText(/This file is too large\. The limit is/);
+  expect(refused.closest('.kit-row')).toHaveTextContent('huge.bin');
+  expect(dialog()).toHaveTextContent(/1 can be uploaded/);
+  await user.click(sendButton());
   expect(await within(await findRow('huge.bin')).findByText(/This file is too large\. The limit is/)).toBeInTheDocument();
   await vi.waitFor(() => expect(uploads).toHaveLength(1));
   expect(uploads[0].key).toBe('small.txt');
@@ -203,4 +216,90 @@ test('a drop outside the folder list, or with no write access, uploads nothing a
   await new Promise((r) => setTimeout(r, 50));
   expect(uploads).toHaveLength(0);
   expect(screen.queryByRole('heading', { name: 'Uploads' })).toBeNull();
+});
+
+const rowOf = (path: string) => within(dialog()).getByText(path).closest('.kit-row') as HTMLElement;
+
+test('Upload… opens a review: nothing goes out until Upload is pressed, and Remove drops a row', async () => {
+  showObjects(DELETER, { uploads: true, s3: { prefix: 'docs/' } });
+  const user = await stage(file('one.txt'), file('two.txt', 500));
+  expect(dialog()).toHaveTextContent('2 files ready to upload · 510 B');
+  expect(within(rowOf('two.txt')).getByText('500 B')).toBeInTheDocument();
+  await user.click(within(rowOf('one.txt')).getByRole('button', { name: 'Remove one.txt from the list' }));
+  await user.click(sendButton());
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  expect(uploads[0].key).toBe('docs/two.txt');
+  expect(uploadObject).toHaveBeenCalledTimes(1);
+});
+
+test('Select Files… and Select Folder… open the two pickers; the folder one takes a whole directory', async () => {
+  showObjects(DELETER, { uploads: true });
+  const click = vi.spyOn(HTMLInputElement.prototype, 'click');
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Upload…' }));
+  await user.click(within(dialog()).getByRole('button', { name: 'Select Files…' }));
+  await user.click(within(dialog()).getByRole('button', { name: 'Select Folder…' }));
+  const inputs = click.mock.contexts.map((i) => i as HTMLInputElement);
+  expect(inputs).toHaveLength(2);
+  expect(inputs.map((i) => i.hasAttribute('webkitdirectory'))).toEqual([false, true]);
+  click.mockRestore();
+});
+
+test('a picked folder keeps its relative paths under the destination', async () => {
+  showObjects(DELETER, { uploads: true, s3: { prefix: 'docs/' } });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Upload…' }));
+  const inFolder = (rel: string) => Object.defineProperty(file(rel.split('/').pop()!), 'webkitRelativePath', { value: rel });
+  await user.upload(document.querySelector<HTMLInputElement>('input[webkitdirectory]')!, [inFolder('proj/a.txt'), inFolder('proj/sub/b.txt')]);
+  expect(within(dialog()).getByText('proj/sub/b.txt')).toBeInTheDocument();
+  await user.click(sendButton());
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  act(() => uploads[0].resolve());
+  await vi.waitFor(() => expect(uploads).toHaveLength(2));
+  expect(uploads.map((u) => u.key)).toEqual(['docs/proj/a.txt', 'docs/proj/sub/b.txt']);
+});
+
+test('the destination folder is editable: the files, the name check and the toast use it', async () => {
+  const navigate = vi.fn();
+  showObjects(DELETER, { uploads: true, s3: { prefix: 'docs/' }, props: { navigate } });
+  const user = await stage(file('x.txt'));
+  const folder = within(dialog()).getByRole('combobox', { name: 'Folder' });
+  expect(folder).toHaveValue('docs/');
+  await user.clear(folder);
+  await user.type(folder, '/other//deep');
+  expect(dialog()).toHaveTextContent('Files go in releases/other/deep/. A folder that does not exist is created.');
+  await user.click(sendButton());
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  expect(uploads[0].key).toBe('other/deep/x.txt');
+  expect(firstKeyFrom).toHaveBeenCalledWith('releases', 'other/deep/x.txt');
+  act(() => uploads[0].resolve());
+  const toast = (await screen.findByText('“x.txt” uploaded')).closest('.kit-toast') as HTMLElement;
+  await user.click(within(toast).getByRole('button', { name: 'Open Folder' }));
+  expect(navigate).toHaveBeenCalledWith(expect.stringMatching(/^\/_\/browse\/releases\/other\/deep\/\?/));
+});
+
+test('the existing-name question names the destination folder, not the folder on screen', async () => {
+  firstKeyFrom.mockImplementation(async (_bucket: string, key: string) => (key === 'other/x.txt' ? key : null));
+  showObjects(DELETER, { uploads: true, s3: { prefix: 'docs/' } });
+  const user = await stage(file('x.txt'));
+  const folder = within(dialog()).getByRole('combobox', { name: 'Folder' });
+  await user.clear(folder);
+  await user.type(folder, 'other');
+  await user.click(sendButton());
+  const ask = await screen.findByRole('alertdialog', { name: '“x.txt” already exists here' });
+  expect(ask).toHaveTextContent('In releases/other/.');
+});
+
+test.each([
+  ['a folder named ..', 'a/../b', /cannot be "\." or "\.\."/],
+  ['a folder the account may not write', 'other', /This account cannot upload to releases\/other\//],
+])('%s blocks Upload and says why', async (_name, typed, why) => {
+  showObjects(DOCS_WRITER, { uploads: true, s3: { prefix: 'docs/' } });
+  const user = await stage(file('x.txt'));
+  const folder = within(dialog()).getByRole('combobox', { name: 'Folder' });
+  await user.clear(folder);
+  await user.type(folder, typed);
+  expect(dialog()).toHaveTextContent(why);
+  expect(sendButton()).toBeDisabled();
+  expect(uploads).toHaveLength(0);
 });

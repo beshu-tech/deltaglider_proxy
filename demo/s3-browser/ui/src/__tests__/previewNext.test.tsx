@@ -28,7 +28,7 @@ function previewGroup(): HTMLElement {
 }
 
 function pane(o: S3Object) {
-  return render(<DetailsPane bucket="releases" object={o} mode="beside" onClose={vi.fn()} canRead onShare={vi.fn()} />);
+  return render(<DetailsPane bucket="releases" object={o} mode="beside" onClose={vi.fn()} canRead canList={false} onShare={vi.fn()} canDelete onDelete={vi.fn()} />);
 }
 
 test('a text file loads only on request, and shows markup as text', async () => {

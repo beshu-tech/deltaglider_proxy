@@ -30,7 +30,7 @@ function setup() {
   const onClose = vi.fn();
   const onPreview = vi.fn();
   renderWithQuery(
-    <InspectorPanel bucket="releases" object={OBJ} onClose={onClose} onDeleted={() => {}} onPreview={onPreview} hasAdminSession={false} />,
+    <InspectorPanel canList={false} bucket="releases" object={OBJ} onClose={onClose} onDeleted={() => {}} onPreview={onPreview} hasAdminSession={false} />,
   );
   const mask = document.querySelector('.ant-drawer-mask');
   if (!mask) throw new Error('no drawer mask');
@@ -69,7 +69,7 @@ test('the second click of a double-click keeps the drawer open for an object wit
   const onPreview = vi.fn();
   const zip = { key: 'builds/app-v1.zip', size: 5, lastModified: '2026-01-01T00:00:00Z' } as S3Object;
   renderWithQuery(
-    <InspectorPanel bucket="releases" object={zip} onClose={onClose} onDeleted={() => {}} onPreview={onPreview} hasAdminSession={false} />,
+    <InspectorPanel canList={false} bucket="releases" object={zip} onClose={onClose} onDeleted={() => {}} onPreview={onPreview} hasAdminSession={false} />,
   );
   await screen.findByText('app-v1.zip');
   fireEvent.click(document.querySelector('.ant-drawer-mask')!, { detail: 2 });

@@ -3,7 +3,7 @@ import { ApiError } from '../errorHandling';
 
 const { firstKeyFrom, headObject } = vi.hoisted(() => ({ firstKeyFrom: vi.fn<(bucket: string, prefix: string) => Promise<string | null>>(), headObject: vi.fn() }));
 vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), firstKeyFrom, headObject }));
-import { objectExists } from '../next/objectExists';
+import { objectExists } from '../objectExists';
 
 beforeEach(() => {
   firstKeyFrom.mockReset();

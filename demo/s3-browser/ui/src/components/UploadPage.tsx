@@ -24,20 +24,23 @@ import { useFolderSuggestions } from '../useFolderSuggestions';
 import useUploadQueue from '../useUploadQueue';
 import { useColors } from '../ThemeContext';
 import UploadProgressList from './UploadProgressList';
-import { keyPathError } from './destPrefix';
+import { keyPathError, normalizeDestPrefix } from './destPrefix';
 import { precheckUpload } from '../uploadPrecheck';
 import { useUploadLimits } from '../queries/uploadLimits';
 import { qk } from '../queries/keys';
 import { savingsColors } from '../savings';
 import {
   canRetry,
-  mergeStaged,
+  NOTHING_STAGED,
   outcomeHeadline,
   queueOutcome,
   stagedHeadline,
   stagedId,
+  STAGED_ROWS_SHOWN,
   stagedRows,
   uploadButtonLabel,
+  withStaged,
+  type Staged,
 } from '../uploadOutcome';
 import TruncatedName from './TruncatedName';
 import { CARD_RADIUS, SPACE } from './shared-styles';
@@ -63,36 +66,14 @@ interface Props {
   checkLimits?: boolean;
 }
 
-/** Normalize a destination prefix: strip leading/trailing/duplicate slashes. */
-function normalizeDestination(dest: string): string {
-  return dest.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\/{2,}/g, '/');
-}
-
 const ALWAYS = () => true;
 const NO_PREFIXES: string[] = [];
 
-/** The staged list shows this many rows; the rest are counted. */
-const STAGED_ROWS_SHOWN = 200;
 /** About this many staged rows fit the list box before it scrolls. */
 const STAGED_ROWS_VISIBLE = 8;
 
 /** The header counts and quota refresh this long after the last file settles (D7). */
 const USAGE_REFRESH_MS = 400;
-
-/** The staged files, and the paths a later pick or drop replaced (D27). */
-interface Staged {
-  files: File[];
-  replaced: ReadonlySet<string>;
-}
-const NOTHING_STAGED: Staged = { files: [], replaced: new Set() };
-
-/** Pure: stage `added`. A file already staged is ignored; a file with a
- *  staged path replaces that entry and is marked. */
-function withStaged(prev: Staged, added: File[]): Staged {
-  if (added.length === 0) return prev;
-  const { files, replaced } = mergeStaged(prev.files, added);
-  return { files, replaced: replaced.length > 0 ? new Set([...prev.replaced, ...replaced]) : prev.replaced };
-}
 
 export default function UploadPage({
   prefix, onBack, onDone, initialFiles, onConsumeInitialFiles, onFinish,
@@ -159,7 +140,7 @@ export default function UploadPage({
     }
   }, [initialFiles, onConsumeInitialFiles]);
 
-  const normalizedDest = normalizeDestination(destination);
+  const normalizedDest = normalizeDestPrefix(destination);
   // The destination is never moved behind the user's back: a read-only one
   // blocks the upload and the page offers the writable prefixes instead.
   const pathError = keyPathError(normalizedDest);

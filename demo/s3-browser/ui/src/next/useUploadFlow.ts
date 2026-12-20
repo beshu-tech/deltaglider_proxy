@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import type { DialogTarget } from '../kit/Dialog';
 import { precheckUpload, type UploadLimits } from '../uploadPrecheck';
-import { objectExists } from './objectExists';
+import { objectExists } from '../objectExists';
 import { uploadQuestion } from './uploadsView';
 import type { NextUploads } from './useNextUploads';
 
@@ -31,8 +31,8 @@ async function existingKeys(keys: string[], bucket: string, canList: (key: strin
 }
 
 /**
- * Uploads into the folder on screen: the pre-check refuses what the server
- * would, an existing key asks Skip or Replace, and the rest go out with
+ * Uploads into a folder (the one on screen unless the dialog names another): the pre-check refuses
+ * what the server would, an existing key asks Skip or Replace, and the rest go out with
  * `If-None-Match: *` unless the user chose Replace. NextFrame shows one toast per batch.
  */
 export function useUploadFlow({ uploads, bucket, prefix, limits, canList, question, failed }: {
@@ -46,12 +46,12 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
   question: Question;
   failed: (e: unknown, fallback: string) => void;
 }) {
-  const start = useCallback(async (files: File[]) => {
+  const start = useCallback(async (files: File[], folder: string = prefix) => {
     if (!uploads || files.length === 0) return;
     const { accepted, refused } = precheckUpload(files, limits);
     uploads.refuse(refused.map((r) => ({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, path: relativePath(r.file), reason: r.reason })));
     if (accepted.length === 0) return;
-    const keyOf = (f: File) => `${prefix}${relativePath(f)}`;
+    const keyOf = (f: File) => `${folder}${relativePath(f)}`;
     let existing: string[];
     try {
       existing = await existingKeys(accepted.map(keyOf), bucket, canList);
@@ -62,15 +62,15 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
     let send = accepted;
     let replace = new Set<string>();
     if (existing.length > 0) {
-      const words = uploadQuestion(existing, bucket, prefix, accepted.length);
-      const choice = await question({ ...words, actionLabel: 'Replace Existing', destructive: true, target: { kind: 'Folder', name: `${bucket}/${prefix}` }, extraLabel: 'Skip Existing' });
+      const words = uploadQuestion(existing, bucket, folder, accepted.length);
+      const choice = await question({ ...words, actionLabel: 'Replace Existing', destructive: true, target: { kind: 'Folder', name: `${bucket}/${folder}` }, extraLabel: 'Skip Existing' });
       if (choice === 'cancel') return;
       if (choice === 'action') replace = new Set(existing);
       else send = accepted.filter((f) => !existing.includes(keyOf(f)));
     }
     if (send.length === 0) return;
-    const ids = uploads.addFiles(send, { bucket, destination: prefix, ifNoneMatch: (key) => !replace.has(key) });
-    uploads.track({ ids, bucket, prefix });
+    const ids = uploads.addFiles(send, { bucket, destination: folder, ifNoneMatch: (key) => !replace.has(key) });
+    uploads.track({ ids, bucket, prefix: folder });
   }, [uploads, limits, prefix, bucket, canList, question, failed]);
 
   const retry = useCallback((id: string) => {

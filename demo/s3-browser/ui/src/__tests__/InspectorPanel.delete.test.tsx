@@ -32,7 +32,7 @@ function inspector(props: Partial<Parameters<typeof InspectorPanel>[0]> = {}) {
   const onClose = vi.fn();
   const onDeleted = vi.fn();
   renderWithQuery(
-    <InspectorPanel bucket="releases" object={OBJ} onClose={onClose} onDeleted={onDeleted} hasAdminSession={false} {...props} />,
+    <InspectorPanel canList={false} bucket="releases" object={OBJ} onClose={onClose} onDeleted={onDeleted} hasAdminSession={false} {...props} />,
   );
   return { onClose, onDeleted };
 }

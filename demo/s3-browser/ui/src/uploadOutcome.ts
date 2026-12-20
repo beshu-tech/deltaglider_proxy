@@ -52,6 +52,23 @@ export function mergeStaged(prev: File[], added: File[]): { files: File[]; repla
   return { files: next, replaced };
 }
 
+/** The staged files, and the paths a later pick or drop replaced (D27). */
+export interface Staged {
+  files: File[];
+  replaced: ReadonlySet<string>;
+}
+export const NOTHING_STAGED: Staged = { files: [], replaced: new Set() };
+
+/** The staged list shows this many rows; the rest are counted. */
+export const STAGED_ROWS_SHOWN = 200;
+
+/** Pure: stage `added`. A file already staged is ignored; a file with a staged path replaces that entry and is marked. */
+export function withStaged(prev: Staged, added: File[]): Staged {
+  if (added.length === 0) return prev;
+  const { files, replaced } = mergeStaged(prev.files, added);
+  return { files, replaced: replaced.length > 0 ? new Set([...prev.replaced, ...replaced]) : prev.replaced };
+}
+
 /** A staged file, with the pre-check's verdict on it. */
 export interface StagedRow {
   file: File;

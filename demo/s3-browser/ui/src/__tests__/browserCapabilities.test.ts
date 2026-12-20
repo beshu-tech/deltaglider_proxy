@@ -172,3 +172,21 @@ test('canListObject: a Deny of list or a missing list permission makes a listing
   expect(deriveBrowserCapabilities(input({ identity: blind })).canListObject('a/b.zip')).toBe(false);
   expect(deriveBrowserCapabilities(input({ identity: BOOTSTRAP })).canListObject('a/b.zip')).toBe(true);
 });
+
+describe('canWriteAt: the upload dialog\'s destination', () => {
+  test('answers per folder, whatever folder is on screen', () => {
+    const caps = deriveBrowserCapabilities(input({ identity: CI_UPLOADER, session: ADMIN_SESSION, prefix: '' }));
+    expect(caps.canWriteFolder).toBe(false);
+    expect(caps.canWriteAt('ci/')).toBe(true);
+    expect(caps.canWriteAt('ci/nightly/')).toBe(true);
+    expect(caps.canWriteAt('')).toBe(false);
+    expect(caps.canWriteAt('other/')).toBe(false);
+  });
+
+  test('agrees with canWriteFolder for the folder on screen, and no folder while a job holds the bucket', () => {
+    const on = deriveBrowserCapabilities(input({ identity: CI_UPLOADER, prefix: 'ci/' }));
+    expect(on.canWriteAt('ci/')).toBe(on.canWriteFolder);
+    const busy = deriveBrowserCapabilities(input({ identity: CI_UPLOADER, prefix: 'ci/', bucketBusy: true }));
+    expect(busy.canWriteAt('ci/')).toBe(false);
+  });
+});

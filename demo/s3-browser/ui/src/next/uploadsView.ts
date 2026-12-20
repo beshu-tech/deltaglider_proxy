@@ -2,6 +2,7 @@
  * The words of native uploads on the Objects screen: the question for keys
  * that exist, each row's state, the live summary and the result toast. Pure.
  */
+import { keyPathError, normalizeDestPrefix } from '../components/destPrefix';
 import { ApiError } from '../errorHandling';
 import type { ToastMessage } from '../kit/logic';
 import { canRetry, queueOutcome } from '../uploadOutcome';
@@ -28,6 +29,24 @@ export function uploadQuestion(existing: string[], bucket: string, prefix: strin
       `Replace existing: the ${n === 1 ? 'object is' : `${n.toLocaleString()} objects are`} replaced and cannot be restored.`,
     ],
   };
+}
+
+/** The folder that the upload dialog's text names ('' or ends with '/'), or why it cannot take files. */
+export function uploadFolder(input: string, bucket: string, canWriteAt: (folder: string) => boolean): { folder: string; error: string | null } {
+  const path = normalizeDestPrefix(input);
+  const folder = path ? `${path}/` : '';
+  const error = keyPathError(path) ?? (canWriteAt(folder) ? null : `This account cannot upload to ${bucket}/${folder}`);
+  return { folder, error };
+}
+
+/** What the dialog says under its folder field. */
+export function uploadFolderCaption(bucket: string, folder: string): string {
+  return folder ? `Files go in ${bucket}/${folder}. A folder that does not exist is created.` : `Files go in the root of ${bucket}.`;
+}
+
+/** The dialog's end button: the count of files that can go out. */
+export function uploadActionLabel(ready: number): string {
+  return ready === 0 ? 'Upload' : `Upload ${files(ready).replace(/file/, 'File')}`;
 }
 
 /** A write refused by `If-None-Match: *`: another object took the key during the upload. */

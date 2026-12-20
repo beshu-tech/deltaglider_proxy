@@ -17,6 +17,8 @@ export const READER = iam([{ effect: 'Allow', actions: ['read', 'list'], resourc
 /** May read and write, but not list: a listing is empty for it, so it proves nothing about a name. */
 export const NO_LIST = iam([{ effect: 'Allow', actions: ['read', 'write'], resources: ['releases/*'] }, { effect: 'Deny', actions: ['list'], resources: ['releases/*'] }]);
 export const NO_LIST_DELETER = iam([{ effect: 'Allow', actions: ['read', 'write', 'delete'], resources: ['releases/*'] }, { effect: 'Deny', actions: ['list'], resources: ['releases/*'] }]);
+/** May write and delete only under releases/docs/. */
+export const DOCS_WRITER = iam([{ effect: 'Allow', actions: ['read', 'list', 'write', 'delete'], resources: ['releases/docs/*'] }]);
 export const DELETER = iam([{ effect: 'Allow', actions: ['read', 'list', 'write', 'delete'], resources: ['releases/*'] }]);
 
 /** The fields of the browser hook the screen reads, for one object at the bucket root. */

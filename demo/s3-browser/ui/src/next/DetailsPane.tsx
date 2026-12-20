@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { headObject } from '../s3client';
+import { headOpened, type ObjectHead } from '../objectExists';
 import { formatBytes, getFileName, relativeTime } from '../utils';
 import { failureText } from './errorText';
-import { isNotFoundError } from '../errorHandling';
 import { storageChip } from '../deltaSummary';
 import { isBaselineObject, summarizeObjectSavings } from '../savings';
 import type { S3Object } from '../types';
@@ -12,11 +11,9 @@ import { UtilityPane } from '../kit/UtilityPane';
 import { NO_VALUE, type PaneMode } from '../kit/logic';
 import { bytesOnDisk } from './objectsView';
 import { useCopy, useDownload } from './useObjectActions';
-import { LoadingState } from '../kit/StatePage';
+import { LoadingState, Placeholder } from '../kit/StatePage';
 import { PreviewGroup } from './PreviewGroup';
 import { formatDateTime } from '../dateTime';
-
-type Head = Awaited<ReturnType<typeof headObject>>;
 
 function metaPairs(headers: Record<string, string>, own: boolean): [string, string][] {
   return Object.entries(headers)
@@ -29,16 +26,22 @@ function metaPairs(headers: Record<string, string>, own: boolean): [string, stri
  * The details of one object (`?object=`): what the proxy stored, the key and
  * the metadata. One HEAD per opened object; the listing's facts show first.
  */
-export default function DetailsPane({ bucket, object, mode, onClose, canRead, onShare }: {
+export default function DetailsPane({ bucket, object, mode, onClose, canRead, canList, onShare, canDelete, onDelete }: {
   bucket: string;
   object: S3Object;
   mode: PaneMode;
   onClose: () => void;
   canRead: boolean;
+  /** The account may list this name: a link to a name that is gone is then told by a listing, with no 404 in the console. */
+  canList: boolean;
   /** Opens Share Link for this object. */
   onShare: () => void;
+  /** The account may delete this object and no job holds the bucket (the row menu's rule). */
+  canDelete: boolean;
+  /** Starts the delete with Undo (the row menu's flow). */
+  onDelete: () => void;
 }) {
-  const [head, setHead] = useState<Head | null>(null);
+  const [head, setHead] = useState<ObjectHead | null>(null);
   const [headError, setHeadError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   const copy = useCopy();
@@ -50,14 +53,19 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, on
     setHead(null);
     setHeadError(null);
     setMissing(false);
-    headObject(key, bucket, ctl.signal)
-      .then((h) => setHead(h))
+    headOpened(object, bucket, canList, ctl.signal)
+      .then((h) => {
+        if (ctl.signal.aborted) return;
+        if (h) setHead(h);
+        else setMissing(true);
+      })
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
-        setMissing(isNotFoundError(e));
         setHeadError(failureText(e, 'The details cannot be read.'));
       });
     return () => ctl.abort();
+    // One look per opened object: the pane is keyed by the object, so a new row of the same key is no new look.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, bucket]);
 
   const headers = head?.headers ?? {};
@@ -76,7 +84,9 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, on
   if (missing) {
     return (
       <UtilityPane title={<Breakable text={name} />} mode={mode} onClose={onClose} closeLabel="Close Details">
-        <p className="next-pane-note" role="status">This object does not exist. It may have been deleted or moved.</p>
+        <div role="status">
+          <Placeholder icon="warning" title="Object Not Found" description="This object does not exist. It may have been deleted or moved." />
+        </div>
       </UtilityPane>
     );
   }
@@ -115,6 +125,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, on
         />
         <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? formatDateTime(modified) : NO_VALUE} />
         <PropertyRow label="Content Type" below={headers['content-type'] ?? (head ? NO_VALUE : '…')} mono />
+        <PropertyRow label="Tags" value="Not supported" />
       </BoxedGroup>
 
       <BoxedGroup title="Metadata" caption={headError ?? undefined}>
@@ -135,6 +146,12 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, on
           </>
         )}
       </BoxedGroup>
+
+      <div className="next-pane-actions">
+        <Button variant="destructive" isDisabled={!canDelete} onPress={onDelete}>
+          Delete
+        </Button>
+      </div>
     </UtilityPane>
   );
 }

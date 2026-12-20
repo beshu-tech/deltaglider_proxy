@@ -27,7 +27,7 @@ const OBJ = { key: 'docs/app.log', size: 5, lastModified: '2026-01-01T00:00:00Z'
 test('HEAD, share and delete name the bucket of the URL', async () => {
   s3.heads = []; s3.signed = []; s3.deleted = [];
   renderWithQuery(
-    <InspectorPanel object={OBJ} bucket="debug" onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />,
+    <InspectorPanel canList={false} object={OBJ} bucket="debug" onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />,
   );
   await waitFor(() => expect(s3.heads).toEqual(['debug']));
   await userEvent.click(await screen.findByRole('button', { name: /share/i }));

@@ -37,6 +37,8 @@ export interface BrowserCapabilities {
   canListObject: (key: string) => boolean;
   /** Write into the current folder (drop zone). */
   canWriteFolder: boolean;
+  /** Write into any folder of the bucket (the upload dialog's destination): the permission, and no job holds the bucket. */
+  canWriteAt: (prefix: string) => boolean;
   /** Open the upload page: the current folder or any writable prefix. */
   canUpload: boolean;
   /** The inspector's download and delete. */
@@ -73,7 +75,8 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
 
   const canAdmin =
     identity?.mode === 'bootstrap' || identity?.mode === 'open' || identity?.user?.is_admin === true;
-  const canWriteFolder = hasBucket && !bucketBusy && canUse(identity, 'write', bucket, prefix);
+  const canWriteAt = (folder: string) => hasBucket && !bucketBusy && canUse(identity, 'write', bucket, folder);
+  const canWriteFolder = canWriteAt(prefix);
   // The upload page opens at the folder the user is in, even a read-only
   // one: it says so there and offers the writable prefixes.
   const canUpload = hasBucket && !bucketBusy && (canWriteFolder || writablePrefixes.length > 0);
@@ -91,6 +94,7 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
     canListFolder: !hasBucket || canUse(identity, 'list', bucket, prefix),
     canListObject: (key) => !hasBucket || canUse(identity, 'list', bucket, key),
     canWriteFolder,
+    canWriteAt,
     canUpload,
     canReadInspected: inspected && canUse(identity, 'read', bucket, inspectedKey ?? ''),
     canDeleteInspected: inspected && canUse(identity, 'delete', bucket, inspectedKey ?? ''),

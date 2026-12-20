@@ -248,6 +248,13 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.next-upload-list {
+  max-height: min(320px, 40vh);
+  overflow-y: auto;
+}
+.next-upload-list > .kit-row:last-child {
+  border-bottom: 0;
+}
 .next-pane-note {
   margin: 0;
   color: var(--kit-text-secondary);

@@ -8,7 +8,7 @@ import { useTouched } from '../kit/useTouched';
 import { getFileName } from '../utils';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
-import { objectExists } from './objectExists';
+import { objectExists } from '../objectExists';
 import { caseOnlyRename, folderOf, renameNameError, renameResult, stemEnd } from './rename';
 import { fieldSentence } from './usersView';
 

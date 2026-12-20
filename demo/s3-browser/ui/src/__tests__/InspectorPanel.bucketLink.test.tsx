@@ -19,7 +19,7 @@ import InspectorPanel from '../components/InspectorPanel';
 test('the Bucket settings link is inside a paragraph', async () => {
   mockFetch().on('GET', '/_/api/admin/config', json({ delta_extensions_default: ['zip'], bucket_policies: {} }));
   const obj = { key: 'docs/README.txt', size: 5, lastModified: '2026-01-01T00:00:00Z' } as S3Object;
-  renderWithQuery(<InspectorPanel bucket="releases" object={obj} onClose={() => {}} onDeleted={() => {}} hasAdminSession />);
+  renderWithQuery(<InspectorPanel canList={false} bucket="releases" object={obj} onClose={() => {}} onDeleted={() => {}} hasAdminSession />);
   const link = await screen.findByRole('link', { name: 'Bucket settings' });
   expect(link.closest('p')).not.toBeNull();
 });

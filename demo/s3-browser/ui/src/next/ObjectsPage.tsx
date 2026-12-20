@@ -47,6 +47,7 @@ import { SidebarTree, type TreeGroup } from '../kit/SidebarTree';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
 import DetailsPane from './DetailsPane';
+import UploadDialog from './UploadDialog';
 import { useCopy, useDownload } from './useObjectActions';
 import TransferDialog from './TransferDialog';
 import ShareDialog from './ShareDialog';
@@ -259,7 +260,8 @@ export default function ObjectsPage({
   const filterInput = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const dialogOpen = ask !== null || transfer !== null || about || share !== null || newFolder || rename !== null;
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const dialogOpen = ask !== null || transfer !== null || about || share !== null || newFolder || rename !== null || uploadOpen;
 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
@@ -280,8 +282,7 @@ export default function ObjectsPage({
   useUploadsArrived((b, p) => {
     if (b === bucket && p === prefix) s3.mutate();
   });
-  const picker = useRef<HTMLInputElement>(null);
-  const pickFiles = () => picker.current?.click();
+  const pickFiles = () => setUploadOpen(true);
   const demo = useDemoData(bucket, () => s3.mutate());
   // Files dragged over the window: the content area takes the drop; anywhere else the browser must not open the file.
   const [dragging, setDragging] = useState(false);
@@ -955,20 +956,6 @@ export default function ObjectsPage({
               />
             )}
             {uploads && !searchOpen && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}
-            {uploadHere && (
-              <input
-                ref={picker}
-                type="file"
-                multiple
-                hidden
-                data-focus-ring="parent"
-                onChange={(e) => {
-                  const files = Array.from(e.target.files ?? []);
-                  e.target.value = '';
-                  void uploadFlow.start(files);
-                }}
-              />
-            )}
             {searchOpen ? (
               <SearchPanel
                 key={`${bucket}\u0000${prefix}\u0000${find.q}`}
@@ -991,7 +978,7 @@ export default function ObjectsPage({
             )}
           </main>
           {s3.inspectorObject && !selectionMode && (
-            <DetailsPane bucket={bucket} key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} onShare={() => setShare(s3.inspectorObject!.key)} />
+            <DetailsPane bucket={bucket} key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} canList={caps.canListObject(s3.inspectorObject.key)} onShare={() => setShare(s3.inspectorObject!.key)} canDelete={caps.canDeleteObject(s3.inspectorObject.key)} onDelete={() => deleteOne(s3.inspectorObject!.key)} />
           )}
           {dragging && (
             <div className="next-drop" aria-hidden="true">
@@ -1055,6 +1042,19 @@ export default function ObjectsPage({
           onCancel={cancelTransfer}
           onStop={() => s3.cancelBulk()}
           onConfirm={confirmTransfer}
+        />
+      )}
+      {uploadOpen && uploadHere && (
+        <UploadDialog
+          bucket={bucket}
+          folder={prefix}
+          limits={uploadLimits}
+          canWriteAt={caps.canWriteAt}
+          onClose={() => setUploadOpen(false)}
+          onUpload={(files, folder) => {
+            setUploadOpen(false);
+            void uploadFlow.start(files, folder);
+          }}
         />
       )}
       {share !== null && (

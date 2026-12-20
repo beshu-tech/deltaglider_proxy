@@ -36,16 +36,16 @@ const props = { onClose: () => {}, onDeleted: () => {}, hasAdminSession: false }
 
 test('one HEAD per opened object; a refreshed row for the same key sends none', async () => {
   s3.heads = [];
-  const view = renderWithQuery(<InspectorPanel bucket="releases" {...props} object={row('builds/app.zip')} />);
+  const view = renderWithQuery(<InspectorPanel canList={false} bucket="releases" {...props} object={row('builds/app.zip')} />);
   await waitFor(() => expect(s3.heads).toEqual(['builds/app.zip']));
   // Seeded from the listing while the HEAD is still in flight.
   expect(await screen.findByText(/93(\.0)?%/)).toBeInTheDocument();
 
-  view.rerender(<InspectorPanel bucket="releases" {...props} object={row('builds/app.zip')} />);
+  view.rerender(<InspectorPanel canList={false} bucket="releases" {...props} object={row('builds/app.zip')} />);
   await new Promise((r) => setTimeout(r, 50));
   expect(s3.heads).toHaveLength(1);
 
-  view.rerender(<InspectorPanel bucket="releases" {...props} object={row('builds/other.zip')} />);
+  view.rerender(<InspectorPanel canList={false} bucket="releases" {...props} object={row('builds/other.zip')} />);
   await waitFor(() => expect(s3.heads).toEqual(['builds/app.zip', 'builds/other.zip']));
 });
 
@@ -53,13 +53,13 @@ test('an overwrite (same key, new ETag) sends a new HEAD; a stub that gains its 
   s3.heads = [];
   // A deep link opens a stub without an ETag; the listing then gives the row.
   const stub = { key: 'builds/app.zip', size: 0, lastModified: '' } as S3Object;
-  const view = renderWithQuery(<InspectorPanel bucket="releases" {...props} object={stub} />);
+  const view = renderWithQuery(<InspectorPanel canList={false} bucket="releases" {...props} object={stub} />);
   await waitFor(() => expect(s3.heads).toEqual(['builds/app.zip']));
-  view.rerender(<InspectorPanel bucket="releases" {...props} object={row('builds/app.zip')} />);
+  view.rerender(<InspectorPanel canList={false} bucket="releases" {...props} object={row('builds/app.zip')} />);
   await new Promise((r) => setTimeout(r, 50));
   expect(s3.heads).toHaveLength(1);
 
   // Someone overwrites the object: the listing shows a new ETag.
-  view.rerender(<InspectorPanel bucket="releases" {...props} object={{ ...row('builds/app.zip'), etag: '"e2"' }} />);
+  view.rerender(<InspectorPanel canList={false} bucket="releases" {...props} object={{ ...row('builds/app.zip'), etag: '"e2"' }} />);
   await waitFor(() => expect(s3.heads).toEqual(['builds/app.zip', 'builds/app.zip']));
 });

@@ -22,6 +22,8 @@ const READER = iam([{ effect: 'Allow', actions: ['read', 'list'], resources: ['r
 const DELETER = iam([{ effect: 'Allow', actions: ['read', 'list', 'write', 'delete'], resources: ['releases/*'] }]);
 const BOOTSTRAP: WhoamiResponse = { mode: 'bootstrap', user: { name: 'admin', access_key_id: 'AK', is_admin: true } };
 
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), listCommonPrefixes: async () => [] }));
+
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   invalidateListBucketsCache();
@@ -149,14 +151,16 @@ test('a refused bucket list shows its message once and hides the actions that ne
   expect(screen.queryByRole('button', { name: 'Folder Menu' })).toBeNull();
 });
 
-test('Upload… and Upload Files… upload here: no leave mark, they open the file picker', async () => {
+test('Upload… and Upload Files… upload here: no leave mark, both open the upload dialog', async () => {
   show(DELETER, false, { objects: [] }, vi.fn(), true);
-  const click = vi.spyOn(HTMLInputElement.prototype, 'click');
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Upload…' }));
+  const first = await screen.findByRole('dialog', { name: 'Upload Files' });
+  expect(within(first).getByRole('button', { name: 'Select Files…' })).toBeInTheDocument();
+  expect(within(first).getByRole('button', { name: 'Select Folder…' })).toBeInTheDocument();
+  await user.click(within(first).getByRole('button', { name: 'Cancel' }));
   await user.click(await screen.findByRole('button', { name: 'Upload Files…' }));
-  expect(click).toHaveBeenCalledTimes(2);
-  expect(click.mock.contexts.every((input) => (input as HTMLInputElement).type === 'file')).toBe(true);
+  expect(await screen.findByRole('dialog', { name: 'Upload Files' })).toBeInTheDocument();
 });
 
 test('R2-01: an unlisted bucket whose backend answers 503 is not called missing, and Try Again asks again', async () => {
@@ -279,6 +283,30 @@ test('a row delete starts a delayed job with the ETag; the row goes at once and 
   await vi.waitFor(() => expect(cancels()).toHaveLength(1));
   expect(await screen.findByRole('button', { name: 'a.txt Menu' })).toBeInTheDocument();
   await vi.waitFor(() => expect(status).toHaveTextContent('Delete undone'));
+});
+
+const pane = (key = 'a.txt') => ({ key, size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: '"e-a"', headers: {} });
+
+test('Delete in the details pane takes the row menu path: the ETag job with Undo, and the pane closes', async () => {
+  http.on('POST', '/_/api/admin/jobs', started());
+  http.on('HEAD', '/releases/a.txt', () => new Response(null, { status: 200 }));
+  const closeInspector = vi.fn();
+  show(DELETER, false, { inspectorObject: pane(), closeInspector });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Delete' }));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  await vi.waitFor(() => expect(deleteStarts()).toHaveLength(1));
+  expect(deleteStarts()[0].body).toMatchObject({ kind: 'delete', via: 'file-browser', params: { bucket: 'releases', keys: ['a.txt'], etags: { 'a.txt': '"e-a"' } } });
+  expect(closeInspector).toHaveBeenCalled();
+  expect(await within(screen.getByRole('status')).findByRole('button', { name: 'Undo' })).toBeInTheDocument();
+});
+
+test.each([
+  ['a reader', READER, false],
+  ['a deleter while a job holds the bucket', DELETER, true],
+])('Delete in the details pane is disabled for %s, as in the row menu', async (_name, identity, blocked) => {
+  show(identity, blocked, { inspectorObject: pane() });
+  expect(await screen.findByRole('button', { name: 'Delete' })).toBeDisabled();
 });
 
 test('Undo after the session expired says that the delete was not undone and when it runs', async () => {
