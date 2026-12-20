@@ -50,7 +50,24 @@ export interface BrowserCapabilities {
   bulk: { delete: boolean; copy: boolean; move: boolean; zip: boolean };
   /** Copy To and Move To of one row (its row menu): the bulk rules for that row alone. */
   transferOne: (rowKey: RowKey) => { copy: boolean; move: boolean };
+  /** Why each action above is off, in words for the user (null: it is on). The flags are these reasons being null. */
+  why: {
+    deleteObject: (key: string) => string | null;
+    bulk: { delete: string | null; copy: string | null; move: string | null; zip: string | null };
+    transferOne: (rowKey: RowKey) => { copy: string | null; move: string | null };
+  };
 }
+
+const NO_BUCKET = 'Open a bucket first';
+const NO_SELECTION = 'Select an object first';
+const NO_READ = 'This account cannot read here';
+const NO_WRITE = 'This account cannot write to this folder';
+const NO_DELETE = 'This account cannot delete here';
+const BUSY = 'A job holds this bucket until it ends';
+const NO_BULK = 'Sign in again to use this';
+
+/** The first reason that applies; null when none does. */
+const first = (...reasons: (string | null)[]): string | null => reasons.find((r) => r !== null) ?? null;
 
 /** A checked row as a permission key: a folder row → its prefix, an object row → its key. */
 function permissionKey(rowKey: RowKey): string {
@@ -70,22 +87,38 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
   const { identity, session, bucket, prefix, bucketBusy, writablePrefixes, inspectedKey } = input;
   const selected = Array.from(input.selectedKeys, permissionKey);
   const hasBucket = Boolean(bucket);
-  const every = (action: 'read' | 'delete') =>
-    hasBucket && selected.length > 0 && selected.every((key) => canUse(identity, action, bucket, key));
+  const may = (action: 'read' | 'write' | 'delete', key: string) => canUse(identity, action, bucket, key);
+  const bulkOk = session.canUseBulkActions;
+
+  // Each rule is written once, as its reason; every flag below is "no reason".
+  const readBlock = (key: string) => (!hasBucket ? NO_BUCKET : may('read', key) ? null : NO_READ);
+  const writeBlockAt = (folder: string) => (!hasBucket ? NO_BUCKET : !may('write', folder) ? NO_WRITE : bucketBusy ? BUSY : null);
+  const deleteBlock = (key: string) => (!hasBucket ? NO_BUCKET : !may('delete', key) ? NO_DELETE : bucketBusy ? BUSY : null);
+  const bulkBlock = bulkOk ? null : NO_BULK;
+  const everyBlock = (block: (key: string) => string | null) => (selected.length === 0 ? NO_SELECTION : first(...selected.map(block)));
+  const selectedRead = everyBlock(readBlock);
+  const selectedDelete = everyBlock(deleteBlock);
+  const writeFolder = writeBlockAt(prefix);
+  const copySelected = first(selectedRead, writeFolder);
+  const bulkWhy = {
+    delete: first(selectedDelete, bulkBlock),
+    copy: first(copySelected, bulkBlock),
+    move: first(copySelected, selectedDelete, bulkBlock),
+    zip: first(selectedRead, bulkBlock),
+  };
+  const transferWhy = (rowKey: RowKey) => {
+    const key = permissionKey(rowKey);
+    const copy = first(readBlock(key), writeFolder, bulkBlock);
+    return { copy, move: first(copy, deleteBlock(key)) };
+  };
 
   const canAdmin =
     identity?.mode === 'bootstrap' || identity?.mode === 'open' || identity?.user?.is_admin === true;
-  const canWriteAt = (folder: string) => hasBucket && !bucketBusy && canUse(identity, 'write', bucket, folder);
-  const canWriteFolder = canWriteAt(prefix);
+  const canWriteFolder = writeFolder === null;
   // The upload page opens at the folder the user is in, even a read-only
   // one: it says so there and offers the writable prefixes.
   const canUpload = hasBucket && !bucketBusy && (canWriteFolder || writablePrefixes.length > 0);
-  const canReadSelected = every('read');
-  const canDeleteSelected = !bucketBusy && every('delete');
-  const canCopySelected = canReadSelected && canWriteFolder;
-  const canMoveSelected = canCopySelected && canDeleteSelected;
   const inspected = hasBucket && inspectedKey !== null;
-  const bulkOk = session.canUseBulkActions;
 
   return {
     canAdmin,
@@ -94,21 +127,21 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
     canListFolder: !hasBucket || canUse(identity, 'list', bucket, prefix),
     canListObject: (key) => !hasBucket || canUse(identity, 'list', bucket, key),
     canWriteFolder,
-    canWriteAt,
+    canWriteAt: (folder) => writeBlockAt(folder) === null,
     canUpload,
-    canReadInspected: inspected && canUse(identity, 'read', bucket, inspectedKey ?? ''),
-    canDeleteInspected: inspected && canUse(identity, 'delete', bucket, inspectedKey ?? ''),
-    canDeleteObject: (key) => hasBucket && !bucketBusy && canUse(identity, 'delete', bucket, key),
+    canReadInspected: inspected && may('read', inspectedKey ?? ''),
+    canDeleteInspected: inspected && may('delete', inspectedKey ?? ''),
+    canDeleteObject: (key) => deleteBlock(key) === null,
     bulk: {
-      delete: canDeleteSelected && bulkOk,
-      copy: canCopySelected && bulkOk,
-      move: canMoveSelected && bulkOk,
-      zip: canReadSelected && bulkOk,
+      delete: bulkWhy.delete === null,
+      copy: bulkWhy.copy === null,
+      move: bulkWhy.move === null,
+      zip: bulkWhy.zip === null,
     },
     transferOne: (rowKey) => {
-      const key = permissionKey(rowKey);
-      const copy = hasBucket && canUse(identity, 'read', bucket, key) && canWriteFolder && bulkOk;
-      return { copy, move: copy && !bucketBusy && canUse(identity, 'delete', bucket, key) };
+      const why = transferWhy(rowKey);
+      return { copy: why.copy === null, move: why.move === null };
     },
+    why: { deleteObject: deleteBlock, bulk: bulkWhy, transferOne: transferWhy },
   };
 }

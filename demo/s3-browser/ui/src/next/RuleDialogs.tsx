@@ -118,7 +118,9 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
     >
       <BoxedGroup caption={bad(shown('name', errors.name)) ?? 'Letters, digits and - _ . only. The runs of the rule carry it'}>
         <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(shown('name', errors.name))} />
-        <SwitchRow title="Enabled" subtitle="Off: the rule does not run on schedule nor copy new writes; Run Once still runs it" isSelected={form.enabled} onChange={set('enabled')} />
+      </BoxedGroup>
+      <BoxedGroup>
+        <SwitchRow title="Enabled" subtitle="Off: the rule does not run on schedule nor copy new writes; Run Now still runs it" isSelected={form.enabled} onChange={set('enabled')} />
       </BoxedGroup>
       <BoxedGroup title="Source" caption={bad(shown('source', errors.source)) ?? 'The objects under the prefix are copied. An empty prefix is the whole bucket'}>
         <EntryRow label="Bucket" mono isRequired value={form.srcBucket} onChange={set('srcBucket', 'source')} onBlur={() => touch('source')} isInvalid={Boolean(shown('source', errors.source))} placeholder="prod-artifacts" suggestions={ctx.buckets} />
@@ -177,6 +179,8 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
     >
       <BoxedGroup caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The runs of the rule carry it'}>
         <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(err('name'))} />
+      </BoxedGroup>
+      <BoxedGroup>
         <SwitchRow title="Enabled" subtitle="Off: the rule does not run, and Run Now is refused" isSelected={form.enabled} onChange={set('enabled')} />
       </BoxedGroup>
       <BoxedGroup title="Scope" caption={bad(err('bucket')) ?? 'The objects under the prefix. An empty prefix is the whole bucket'}>

@@ -27,7 +27,6 @@ import {
   missingRuleText,
   ruleState,
   runBlock,
-  runLabel,
   stopText,
   switchOnEffect,
   withRule,
@@ -125,7 +124,7 @@ describe('rulesView: replication effects (server facts in each row)', () => {
     [uses('conflict'), 'a new source with content-diff asks', repl({ conflict: 'content-diff' }), repl({ conflict: 'content-diff', source: { bucket: 'src', prefix: 'x/' } }), ctx(), true, ['whenever the content differs'], []],
     [uses('conflict'), 'a new source that never replaces asks nothing', repl({ conflict: 'skip-if-dest-exists' }), repl({ conflict: 'skip-if-dest-exists', source: { bucket: 'other', prefix: '' } }), ctx(), false, ['It never replaces'], []],
     [uses('replRunNow'), 'replication off: no run until on', null, repl({ replicate_deletes: true }), ctx({ on: false }), true, ['Replication is off'], ['within']],
-    [uses('replRunNow'), 'a rule saved off runs only by Run Once', null, repl({ enabled: false, replicate_deletes: true }), ctx(), true, ['runs only when you press Run Once'], []],
+    [uses('replRunNow'), 'a rule saved off runs only by Run Now', null, repl({ enabled: false, replicate_deletes: true }), ctx(), true, ['runs only when you press Run Now'], []],
     [uses('inFlight'), 'turning deletes off during a run stops the run', repl({ replicate_deletes: true }), repl(), ctx({ row: { next_due_at: null, status: 'running' } }), false, ['The run in progress stops at its next check'], []],
   ];
   test.each(table)('[%s] %s', (_f, _n, held, next, c, destructive, has, hasNot) => {
@@ -311,11 +310,6 @@ describe('rulesView: actions on a saved rule', () => {
     ['lifecycle', true, { ...row, status: 'running' as const }, 'A run is in progress'],
   ] as const)('%s run block %#', (kind, on, r, block) => {
     expect(runBlock(kind, on, r)).toBe(block);
-  });
-
-  test('a replication rule that is off runs once', () => {
-    expect(runLabel('replication', { enabled: false })).toBe('Run Once');
-    expect(runLabel('lifecycle', { enabled: false })).toBe('Run Now');
   });
 
   test(`[${uses('replRunNow', 'lcRunNow', 'lcPreview', 'noDryRun')}] Run Now of a replication rule always asks (the proxy has no dry run); with deletes it asks with an unknown count`, () => {

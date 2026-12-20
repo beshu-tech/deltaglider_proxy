@@ -236,3 +236,14 @@ export function drawnRows(total: number, pages: number, cursorIndex: number): nu
 export function pagingNote(drawn: number, total: number): string | null {
   return drawn < total ? `Showing ${count(drawn)} of ${count(total)} entries` : null;
 }
+
+/**
+ * The line under the selection bar that names why actions are off: one clause for each reason, with the
+ * actions that share it ("Copy To, Move To: …"). A touch screen has no tooltip, so the words are always on screen. Null: all are on.
+ */
+export function barReasons(actions: readonly (readonly [label: string, reason: string | null])[]): string | null {
+  const byReason = new Map<string, string[]>();
+  for (const [label, reason] of actions) if (reason !== null) byReason.set(reason, [...(byReason.get(reason) ?? []), label]);
+  if (byReason.size === 0) return null;
+  return [...byReason].map(([reason, labels]) => `${labels.join(', ')}: ${reason}`).join(' · ');
+}

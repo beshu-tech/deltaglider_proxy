@@ -9,7 +9,7 @@ import { toObjectsUrl } from '../objectsUrl';
 import { useMainMenu } from './interfaceMenu';
 import { settingsLeaf, settingsPath, type SettingsRoute } from '../nextUi';
 import { useIamMode } from '../queries/config';
-import { IconButton } from '../kit/Button';
+import { DrawerToggle, IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { useFocusKeeper } from '../kit/focus';
@@ -129,7 +129,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
           <TopBar
             start={
               <>
-                {narrow && !board && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
+                {narrow && !board && <DrawerToggle label="Settings Sections" isOpen={drawerOpen} onPress={() => setDrawerOpen(true)} />}
                 {route.page === 'users' && <NewIamButton what="User" textHidden={phone} onPress={() => setCreatingUser(true)} />}
                 {route.page === 'groups' && <NewIamButton what="Group" textHidden={phone} onPress={() => setCreatingGroup(true)} />}
                 {route.page === 'buckets' && <IconButton label="New Bucket" icon="add" text="New Bucket…" textHidden={phone} onPress={() => setCreatingBucket(true)} />}

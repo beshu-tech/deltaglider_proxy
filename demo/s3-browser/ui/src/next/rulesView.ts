@@ -342,7 +342,7 @@ function dueIn(ctx: RuleContext, check: string): string {
 /** When the saved replication rule first acts. Server: replication/scheduler.rs:47-98, job_store/rules.rs:109-120. */
 function replicationWhen(held: ReplicationRuleConfig | null, next: ReplicationRuleConfig, ctx: RuleContext): string {
   if (!ctx.on) return 'Replication is off, so the rule does not run until you turn it on';
-  if (!next.enabled) return 'The rule is off, so it runs only when you press Run Once';
+  if (!next.enabled) return 'The rule is off, so it runs only when you press Run Now';
   const fresh = held === null || (held.name !== next.name && !sameRule(held, next));
   return fresh ? `It runs at the next check, within ${ctx.tick}` : `Saving does not start a run: ${dueIn(ctx, ctx.tick)}`;
 }
@@ -532,9 +532,8 @@ export function runBlock(kind: RuleKind, on: boolean, row: Pick<JobRow, 'enabled
   return null;
 }
 
-/** Run Now of a replication rule runs a rule that is off or paused once, and leaves it so (replication.rs:62-66). */
-export const runLabel = (kind: RuleKind, row: Pick<JobRow, 'enabled' | 'paused'> | undefined) =>
-  kind === 'replication' && (row?.enabled === false || row?.paused) ? 'Run Once' : 'Run Now';
+/** The one name of the action that starts a rule at once: a replication rule that is off or paused runs once and stays so (replication.rs:62-66). */
+export const RUN_NOW = 'Run Now';
 
 /** What Run Now of a replication rule asks. It always asks, as lifecycle does: the proxy has no dry run for replication, so the words are the only preview. */
 export function replicationRunAsk(r: ReplicationRuleConfig, row: Pick<JobRow, 'enabled' | 'paused'> | undefined, encrypts: RuleContext['encrypts']): Effect {
@@ -599,7 +598,7 @@ const PAUSE_REACH = 'With a coordination bucket the other proxy instances pause 
 export function pauseText(kind: RuleKind, running: boolean): string {
   const run = running ? 'The run in progress stops at its next check. ' : '';
   return kind === 'replication'
-    ? `${run}The rule does not run on schedule and does not copy new writes until Resume. Run Once still runs it. ${PAUSE_REACH}`
+    ? `${run}The rule does not run on schedule and does not copy new writes until Resume. Run Now still runs it. ${PAUSE_REACH}`
     : `${run}The rule does not run until Resume, and Run Now is refused. ${PAUSE_REACH}`;
 }
 

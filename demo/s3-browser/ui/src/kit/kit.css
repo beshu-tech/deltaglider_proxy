@@ -369,6 +369,11 @@
   font-weight: 400;
 }
 
+/* A disabled button that names its reason: the wrapper holds the tooltip, because a disabled button gets no pointer events. */
+.kit-reason {
+  display: inline-flex;
+}
+
 /* ── Path bar ── */
 .kit-path {
   display: flex;
@@ -404,7 +409,7 @@
   flex: none;
 }
 .kit-path__item:last-child {
-  flex-shrink: 0;
+  flex-shrink: 1;
   min-width: min(100%, 10ch);
 }
 .kit-path__sep {
@@ -633,6 +638,15 @@
 .kit-menu__item[data-disabled] {
   color: var(--kit-text-muted);
   cursor: default;
+}
+.kit-menu__text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kit-menu__reason {
+  color: var(--kit-text-secondary);
+  font-size: 12px;
 }
 .kit-menu__who {
   display: flex;

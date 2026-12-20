@@ -9,6 +9,7 @@ import {
   OverlayTriggerStateContext,
   Popover,
   Separator,
+  Text,
   type Selection,
 } from 'react-aria-components';
 import { Tooltip } from './Button';
@@ -70,7 +71,14 @@ function Section({ entries: all }: { entries: MenuEntry[] }) {
                   {isSelected && <Icon name="check" />}
                 </span>
               )}
-              <span>{e.label}</span>
+              {e.isDisabled && e.reason ? (
+                <span className="kit-menu__text">
+                  <Text slot="label">{e.label}</Text>
+                  <Text slot="description" className="kit-menu__reason">{e.reason}</Text>
+                </span>
+              ) : (
+                <span>{e.label}</span>
+              )}
             </>
           )}
         </MenuItem>

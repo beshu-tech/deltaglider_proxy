@@ -9,7 +9,7 @@ import { buildDocIndex, searchDocs } from '../docSearchIndex';
 import { DOCS_TEXT, groupStart, hitsStatus } from '../docsView';
 import { useDocsViewer } from '../hooks/useDocsViewer';
 import { BoxedGroup, LinkRow } from '../kit/BoxedList';
-import { Button, IconButton } from '../kit/Button';
+import { Button, DrawerToggle, IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { MenuButton } from '../kit/Menu';
@@ -186,7 +186,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
         <TopBar
           start={
             <>
-              {narrow && <IconButton label="Documentation Pages" icon="side" onPress={() => setDrawerOpen(true)} />}
+              {narrow && <DrawerToggle label="Documentation Pages" isOpen={drawerOpen} onPress={() => setDrawerOpen(true)} />}
               <Link className="kit-btn kit-btn--flat" href={objects}>Objects</Link>
             </>
           }

@@ -418,3 +418,27 @@ test('the open editor keeps its fields when another admin removes the rule from 
   expect(name).toBeInTheDocument();
   expect(name).toHaveValue('r1-new');
 });
+
+// A help line belongs to the box it sits under: the Name help is not the Enabled switch's help.
+test.each(['replication', 'lifecycle'] as const)('the Name help of a %s rule sits under Name, and the Enabled switch is in its own box', async (kind) => {
+  const user = userEvent.setup();
+  view(kind);
+  await user.click(within(await openMenu(kind === 'replication' ? 'r1' : 'l1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  const nameBox = within(dialog).getByRole('textbox', { name: 'Name' }).closest('section') as HTMLElement;
+  expect(within(nameBox).getByText(/Letters, digits and - _ \. only/)).toBeInTheDocument();
+  expect(within(nameBox).queryByRole('switch', { name: /^Enabled/ })).toBeNull();
+  expect(within(dialog).getByRole('switch', { name: /^Enabled/ })).toBeInTheDocument();
+});
+
+test('one term, Run Now, in the menu, in the dialog and in the help of a replication rule that is off', async () => {
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { enabled: false }), row('lifecycle', 'l1')] }));
+  const user = userEvent.setup();
+  view('replication');
+  const menu = await openMenu('r1');
+  expect(within(menu).getByRole('menuitem', { name: 'Run Now…' })).toBeInTheDocument();
+  await user.click(within(menu).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByRole('switch', { name: /Run Now still runs it/ })).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/Run Once/i);
+});

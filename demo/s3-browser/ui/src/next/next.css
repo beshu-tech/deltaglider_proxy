@@ -31,6 +31,7 @@
   display: flex;
   flex: 1;
   min-height: 0;
+  container-type: inline-size;
 }
 .next-side {
   width: 264px;
@@ -50,6 +51,13 @@
 }
 .next-main:focus {
   outline: none;
+}
+/* A pane over the view covers the end of the main column: the path bar ends where the pane starts (its width: kit.css .kit-pane--overlay, plus 25px of padding and border; the sidebar's: .next-side). */
+.next-main[data-pane='overlay'] .kit-path {
+  max-width: calc(100cqw - min(360px, 100cqw - 48px) - 69px);
+}
+.next-body:has(> .next-side) > .next-main[data-pane='overlay'] .kit-path {
+  max-width: calc(100cqw - 264px - min(360px, 100cqw - 48px) - 69px);
 }
 .next-filter {
   display: flex;

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Button as RacButton, type ButtonProps as RacButtonProps, Tooltip as RacTooltip, TooltipTrigger } from 'react-aria-components';
 import { Icon, type IconName } from './Icon';
 
@@ -16,22 +16,43 @@ const VARIANT_CLASS: Record<ButtonVariant, string> = {
 export interface ButtonProps extends Omit<RacButtonProps, 'className' | 'children'> {
   variant?: ButtonVariant;
   children: ReactNode;
+  /** Why the button is disabled: read by a screen reader (its description) and shown to the mouse (a tooltip). Ignored while it is enabled. */
+  reason?: string | null;
 }
 
-export function Button({ variant = 'normal', children, isPending, onPress, type, ...props }: ButtonProps) {
+export function Button({ variant = 'normal', children, isPending, onPress, type, reason, ...props }: ButtonProps) {
+  const reasonId = useId();
+  const why = props.isDisabled && reason ? reason : undefined;
   // Pending: focus stays, presses do nothing. Not RAC's isPending: its announcement points at the button by id and outlives a dialog.
-  return (
+  const button = (
     <RacButton
       {...props}
       type={isPending && type === 'submit' ? 'button' : type}
       onPress={isPending ? undefined : onPress}
       aria-disabled={isPending || props['aria-disabled'] || undefined}
+      aria-describedby={why ? [reasonId, props['aria-describedby']].filter(Boolean).join(' ') : props['aria-describedby']}
       data-pending={isPending || undefined}
       className={VARIANT_CLASS[variant]}
     >
       {children}
     </RacButton>
   );
+  if (!why) return button;
+  // A disabled button gets no pointer events: the title sits on the wrapper.
+  return (
+    <span className="kit-reason" title={why}>
+      {button}
+      <span id={reasonId} className="kit-sr-only">{why}</span>
+    </span>
+  );
+}
+
+/**
+ * The toggle of a sidebar drawer (a bucket list, a page list): it says whether its drawer is open, so every such
+ * toggle gets `aria-expanded` from here.
+ */
+export function DrawerToggle({ label, isOpen, onPress }: { label: string; isOpen: boolean; onPress: () => void }) {
+  return <IconButton label={label} icon="side" aria-expanded={isOpen} onPress={onPress} />;
 }
 
 /** A tooltip on hover and focus; Esc hides it. `shortcut` is shown after the label. */

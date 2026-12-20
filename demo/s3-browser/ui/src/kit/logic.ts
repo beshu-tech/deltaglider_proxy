@@ -24,6 +24,8 @@ export interface MenuEntry {
   href?: string;
   onAction?: () => void;
   isDisabled?: boolean;
+  /** Why the item is disabled, shown under its label (from the capability reasons). */
+  reason?: string;
   /** A checkbox item (a setting); `onAction` toggles it. */
   checked?: boolean;
   /** Not an item: the header of its section (`label` is its title). Who is signed in. */

@@ -32,7 +32,7 @@ const STUB = { key: 'docs/gone.log', size: 0, lastModified: '', headers: {} } as
 /** A row of the listing. */
 const LISTED = { ...STUB, size: 3, lastModified: '2026-12-01T10:00:00.000Z' } as S3Object;
 
-const pane = (object: S3Object, canList = true) => render(<DetailsPane bucket="releases" object={object} mode="beside" onClose={vi.fn()} canRead canList={canList} onShare={vi.fn()} canDelete onDelete={vi.fn()} />);
+const pane = (object: S3Object, canList = true) => render(<DetailsPane bucket="releases" object={object} mode="beside" onClose={vi.fn()} canRead canList={canList} onShare={vi.fn()} deleteBlock={null} onDelete={vi.fn()} />);
 const classicPanel = (object: S3Object, canList: boolean | null) => <InspectorPanel object={object} bucket="debug" onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} canDelete canList={canList} />;
 const classic = (object: S3Object, canList: boolean | null = true) => renderWithQuery(classicPanel(object, canList));
 

@@ -5,6 +5,9 @@
  * built-in list plus `delta_extensions.add`, minus `.remove`).
  */
 
+import type { AdminConfig } from './adminApi';
+import { bucketPolicyFor } from './bucketPolicyLookup';
+
 export interface BucketDeltaPolicy {
   compression?: boolean | null;
   delta_extensions?: { add?: string[]; remove?: string[] };
@@ -59,4 +62,18 @@ export function passthroughSentence(r: PassthroughReason): string {
     case 'unknown':
       return 'Stored whole, without a delta.';
   }
+}
+
+/**
+ * The reason for one object of `bucket`, or null when it is not stored whole. THE derivation that both
+ * inspectors use: `config` is the admin config (undefined for a session that has none).
+ */
+export function storedWholeReason(
+  storageType: string | undefined,
+  key: string,
+  config: Pick<AdminConfig, 'bucket_policies' | 'delta_extensions_default'> | undefined,
+  bucket: string,
+): PassthroughReason | null {
+  if (storageType !== 'passthrough') return null;
+  return passthroughReason(key, config?.delta_extensions_default, config && bucket ? bucketPolicyFor(config, bucket) : null);
 }

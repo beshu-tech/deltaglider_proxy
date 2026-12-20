@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { bucketTotalCaption, bulkDeleteDialog, bytesOnDisk, listingCaption, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
+import { barReasons, bucketTotalCaption, bulkDeleteDialog, bytesOnDisk, listingCaption, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
 import { folderRowKey, objectRowKey } from '../rowKey';
 import type { S3Object } from '../types';
 
@@ -78,5 +78,14 @@ describe('objectsView', () => {
     expect(bytesOnDisk('delta', 40_000, 43, true)).toBe(40_043);
     expect(bytesOnDisk('delta', 40_000, undefined, false)).toBeNull();
     expect(bytesOnDisk(undefined, 40_000, undefined, false)).toBeNull();
+  });
+});
+
+describe('barReasons', () => {
+  test('actions that share a reason share a clause; an enabled action is left out', () => {
+    expect(barReasons([['Download', null], ['Copy To', 'No write'], ['Move To', 'No write'], ['Delete', 'No delete']])).toBe('Copy To, Move To: No write · Delete: No delete');
+  });
+  test('nothing is off: no line', () => {
+    expect(barReasons([['Download', null], ['Delete', null]])).toBeNull();
   });
 });

@@ -31,7 +31,7 @@ import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
 import { useIsNarrow } from '../useIsNarrow';
 import { BREAKPOINT } from '../components/shared-styles';
 import { BUCKET_FILTER_MIN, filterBuckets, groupBucketsByBackend } from '../sidebarLayout';
-import { Button, IconButton } from '../kit/Button';
+import { Button, DrawerToggle, IconButton } from '../kit/Button';
 import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE, paneMode, type MenuEntry, type TableSort } from '../kit/logic';
@@ -73,7 +73,7 @@ import { storageBannerCopy } from '../storageStatusView';
 import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
 import { useBannerDismissal } from '../bannerDismissal';
-import { ROWS_PER_PAGE, bucketSavingsText, bucketTotalCaption, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
+import { ROWS_PER_PAGE, barReasons, bucketSavingsText, bucketTotalCaption, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
@@ -524,10 +524,10 @@ export default function ObjectsPage({
     );
   };
   const transferEntries = (row: RowKey): MenuEntry[] => {
-    const can = caps.transferOne(row);
+    const can = caps.why.transferOne(row);
     return [
-      { id: 'copy-to', label: 'Copy To…', isDisabled: !can.copy, onAction: () => setTransfer({ action: 'copy', row }) },
-      { id: 'move-to', label: 'Move To…', isDisabled: !can.move, onAction: () => setTransfer({ action: 'move', row }) },
+      { id: 'copy-to', label: 'Copy To…', isDisabled: can.copy !== null, reason: can.copy ?? undefined, onAction: () => setTransfer({ action: 'copy', row }) },
+      { id: 'move-to', label: 'Move To…', isDisabled: can.move !== null, reason: can.move ?? undefined, onAction: () => setTransfer({ action: 'move', row }) },
     ];
   };
   const rowMenu = (r: BrowserRow): MenuEntry[][] =>
@@ -548,8 +548,8 @@ export default function ObjectsPage({
             { id: 'path', label: 'Copy Path', onAction: () => void copy(r.key, 'Path copied') },
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
           ],
-          [{ id: 'rename', label: 'Rename…', isDisabled: !caps.transferOne(r.rowKey).move, onAction: () => setRename(r.key) }, ...transferEntries(r.rowKey)],
-          [{ id: 'delete', label: 'Delete', isDisabled: !caps.canDeleteObject(r.key), onAction: () => deleteOne(r.key) }],
+          [{ id: 'rename', label: 'Rename…', isDisabled: !caps.transferOne(r.rowKey).move, reason: caps.why.transferOne(r.rowKey).move ?? undefined, onAction: () => setRename(r.key) }, ...transferEntries(r.rowKey)],
+          [{ id: 'delete', label: 'Delete', isDisabled: !caps.canDeleteObject(r.key), reason: caps.why.deleteObject(r.key) ?? undefined, onAction: () => deleteOne(r.key) }],
         ];
 
   const columns: Column<BrowserRow, SortColumn | 'select' | 'stored' | 'menu'>[] = [
@@ -871,7 +871,7 @@ export default function ObjectsPage({
 
   const progress = s3.bulkProgress && s3.bulkProgress.phase !== 'confirming' ? s3.bulkProgress : null;
   const percent = progress ? bulkProgressPercent(progress) : null;
-  const bulkAllowed = caps.bulk.zip || caps.bulk.copy || caps.bulk.move || caps.bulk.delete;
+  const barNote = barReasons([['Download', caps.why.bulk.zip], ['Copy To', caps.why.bulk.copy], ['Move To', caps.why.bulk.move], ['Delete', caps.why.bulk.delete]]);
 
   return (
     <RouterProvider navigate={routerNavigate}>
@@ -892,7 +892,7 @@ export default function ObjectsPage({
           <TopBar
             start={
               <>
-                {narrowShell && <IconButton label="Buckets" icon="side" onPress={() => setDrawerOpen(true)} />}
+                {narrowShell && <DrawerToggle label="Buckets" isOpen={drawerOpen} onPress={() => setDrawerOpen(true)} />}
                 {uploadHere && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={pickFiles} />}
               </>
             }
@@ -932,7 +932,7 @@ export default function ObjectsPage({
         <div className="next-body" ref={bodyRef}>
           {!narrowShell && <div className="next-side">{sidebar}</div>}
           {narrowShell && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
-          <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main">
+          <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main" data-pane={s3.inspectorObject && !selectionMode && mode === 'overlay' ? 'overlay' : undefined}>
             <h1 className="kit-sr-only">{pageHeading('browser', bucket, { folder: prefix })}</h1>
             {(filterOpen || q) && !searchOpen && (
               <div className="next-filter" role="search" aria-label="Filter this folder">
@@ -992,7 +992,7 @@ export default function ObjectsPage({
             )}
           </main>
           {s3.inspectorObject && !selectionMode && (
-            <DetailsPane bucket={bucket} key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} canList={caps.canListObject(s3.inspectorObject.key)} onShare={() => setShare(s3.inspectorObject!.key)} canDelete={caps.canDeleteObject(s3.inspectorObject.key)} onDelete={() => deleteOne(s3.inspectorObject!.key)} />
+            <DetailsPane bucket={bucket} key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} canList={caps.canListObject(s3.inspectorObject.key)} onShare={() => setShare(s3.inspectorObject!.key)} deleteBlock={caps.why.deleteObject(s3.inspectorObject.key)} config={adminConfig.data} onDelete={() => deleteOne(s3.inspectorObject!.key)} />
           )}
           {dragging && (
             <div className="next-drop" aria-hidden="true">
@@ -1011,15 +1011,15 @@ export default function ObjectsPage({
               </>
             ) : (
               <>
-                <Button isDisabled={!caps.bulk.zip} onPress={() => void runZip()}>Download</Button>
-                <Button isDisabled={!caps.bulk.copy} onPress={() => setTransfer({ action: 'copy' })}>Copy To…</Button>
-                <Button isDisabled={!caps.bulk.move} onPress={() => setTransfer({ action: 'move' })}>Move To…</Button>
-                <Button variant="destructive" isDisabled={!caps.bulk.delete} onPress={() => void runDelete()}>{deleteWithUndo ? 'Delete' : 'Delete…'}</Button>
+                <Button isDisabled={!caps.bulk.zip} reason={caps.why.bulk.zip} onPress={() => void runZip()}>Download</Button>
+                <Button isDisabled={!caps.bulk.copy} reason={caps.why.bulk.copy} onPress={() => setTransfer({ action: 'copy' })}>Copy To…</Button>
+                <Button isDisabled={!caps.bulk.move} reason={caps.why.bulk.move} onPress={() => setTransfer({ action: 'move' })}>Move To…</Button>
+                <Button variant="destructive" isDisabled={!caps.bulk.delete} reason={caps.why.bulk.delete} onPress={() => void runDelete()}>{deleteWithUndo ? 'Delete' : 'Delete…'}</Button>
               </>
             )}
           </ActionBar>
         )}
-        {selectionMode && !bulkAllowed && <p className="next-caption next-caption--bar">This sign-in cannot change the selected objects</p>}
+        {selectionMode && !progress && barNote && <p className="next-caption next-caption--bar">{barNote}</p>}
         {phone && switcher && !selectionMode && <ViewSwitcher views={views} current="objects" placement="bottom" />}
       </div>
 

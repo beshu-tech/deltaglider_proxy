@@ -317,3 +317,19 @@ test('no table of src/next drops a column while rows are selected', () => {
     .filter((f) => /\.\.\.\((selecting|selectionMode)\s*\?\s*\[\]/.test(readFileSync(join(NEXT, f), 'utf8')));
   expect(off).toEqual([]);
 });
+
+// One term for starting a rule: the action is Run Now whatever the state of the rule (the proxy runs an off rule once, and the button still says Run Now).
+test('src/next never calls Run Now "Run Once"', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f))
+    .filter((f) => /Run Once/i.test(readFileSync(join(NEXT, f), 'utf8')));
+  expect(off).toEqual([]);
+});
+
+// Every toggle that opens the sidebar drawer is the kit's DrawerToggle, which carries aria-expanded.
+test('the sidebar drawer is opened only by the kit DrawerToggle', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx$/.test(f))
+    .filter((f) => /icon="side"/.test(readFileSync(join(NEXT, f), 'utf8')));
+  expect(off).toEqual([]);
+});

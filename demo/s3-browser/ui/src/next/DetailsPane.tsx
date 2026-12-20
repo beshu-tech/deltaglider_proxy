@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { headOpened, type ObjectHead } from '../objectExists';
 import { formatBytes, getFileName, relativeTime } from '../utils';
 import { failureText } from './errorText';
 import { storageChip } from '../deltaSummary';
+import type { AdminConfig } from '../adminApi';
+import { passthroughSentence, storedWholeReason } from '../passthroughReason';
+import { settingsHref } from './settingsNav';
 import { isBaselineObject, summarizeObjectSavings } from '../savings';
 import type { S3Object } from '../types';
 import { Button, IconButton } from '../kit/Button';
 import { BoxedGroup, ExpanderRow, PropertyRow, Breakable } from '../kit/BoxedList';
+import { Link } from 'react-aria-components';
 import { UtilityPane } from '../kit/UtilityPane';
 import { NO_VALUE, type PaneMode } from '../kit/logic';
 import { bytesOnDisk } from './objectsView';
@@ -26,7 +30,7 @@ function metaPairs(headers: Record<string, string>, own: boolean): [string, stri
  * The details of one object (`?object=`): what the proxy stored, the key and
  * the metadata. One HEAD per opened object; the listing's facts show first.
  */
-export default function DetailsPane({ bucket, object, mode, onClose, canRead, canList, onShare, canDelete, onDelete }: {
+export default function DetailsPane({ bucket, object, mode, onClose, canRead, canList, onShare, deleteBlock, onDelete, config }: {
   bucket: string;
   object: S3Object;
   mode: PaneMode;
@@ -36,8 +40,10 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
   canList: boolean;
   /** Opens Share Link for this object. */
   onShare: () => void;
-  /** The account may delete this object and no job holds the bucket (the row menu's rule). */
-  canDelete: boolean;
+  /** Why this account may not delete this object (the row menu's rule and words); null: it may. */
+  deleteBlock: string | null;
+  /** The admin config, when the session has one: it says why an object is stored whole. */
+  config?: Pick<AdminConfig, 'bucket_policies' | 'delta_extensions_default'>;
   /** Starts the delete with Undo (the row menu's flow). */
   onDelete: () => void;
 }) {
@@ -46,6 +52,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
   const [missing, setMissing] = useState(false);
   const copy = useCopy();
   const download = useDownload();
+  const deleteWhy = useId();
   const key = object.key;
 
   useEffect(() => {
@@ -78,6 +85,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
   const savings = summarizeObjectSavings(original, onDisk);
   const userMeta = metaPairs(headers, false);
   const ownMeta = metaPairs(headers, true);
+  const whole = storedWholeReason(storageType, key, config, bucket);
   const modified = object.lastModified || headers['last-modified'] || '';
   const name = getFileName(key);
 
@@ -106,7 +114,19 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
 
       <BoxedGroup
         title="Storage"
-        caption={baseline ? 'Later versions in this folder are stored as deltas against this file' : storageType === 'delta' ? 'Stored as a delta against this folder’s baseline' : undefined}
+        caption={
+          baseline ? 'Later versions in this folder are stored as deltas against this file' : storageType === 'delta' ? 'Stored as a delta against this folder’s baseline' : whole ? (
+            <>
+              {passthroughSentence(whole)}
+              {config && whole.kind !== 'unknown' && (
+                <>
+                  {' '}
+                  <Link href={settingsHref({ page: 'bucket', name: bucket })}>Bucket settings</Link>
+                </>
+              )}
+            </>
+          ) : undefined
+        }
       >
         <PropertyRow label="Stored As" value={chip.label} />
         <PropertyRow label="Size" value={formatBytes(original)} />
@@ -148,10 +168,11 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
       </BoxedGroup>
 
       <div className="next-pane-actions">
-        <Button variant="destructive" isDisabled={!canDelete} onPress={onDelete}>
+        <Button variant="destructive" isDisabled={deleteBlock !== null} aria-describedby={deleteBlock ? deleteWhy : undefined} onPress={onDelete}>
           Delete
         </Button>
       </div>
+      {deleteBlock && <p id={deleteWhy} className="next-pane-note">{deleteBlock}</p>}
     </UtilityPane>
   );
 }

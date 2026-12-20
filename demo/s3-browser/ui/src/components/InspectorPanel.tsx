@@ -21,7 +21,7 @@ import { useOnClickOutside } from '../useDocumentEvent';
 import { useBackClosesModal } from '../hooks/useOverlayClose';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import { activateOnKey } from '../keyboard';
-import { passthroughReason, passthroughSentence } from '../passthroughReason';
+import { passthroughSentence, storedWholeReason } from '../passthroughReason';
 import { useNavigation } from '../NavigationContext';
 import { bucketSettingsUrl } from '../urlState';
 import { objectStorageHeadline } from '../deltaSummary';
@@ -396,13 +396,7 @@ export default function InspectorPanel({
   // size view instead. Until the HEAD resolves (storageType still undefined),
   // keep the bucket-policy default so we don't flicker.
   const isPassthroughObject = storageType === 'passthrough';
-  const storedWhole = isPassthroughObject
-    ? passthroughReason(
-        object.key,
-        adminConfig?.delta_extensions_default,
-        adminConfig && currentBucket ? bucketPolicyFor(adminConfig, currentBucket) : null,
-      )
-    : null;
+  const storedWhole = storedWholeReason(storageType, object.key, adminConfig, currentBucket);
   const compressionEnabled = (bucketPolicy?.compressionEnabled ?? true) && !isPassthroughObject;
   /** When policy is still loading or unavailable, never show a false "public" badge. */
   const isPublic =

@@ -190,3 +190,53 @@ describe('canWriteAt: the upload dialog\'s destination', () => {
     expect(busy.canWriteAt('ci/')).toBe(false);
   });
 });
+
+// The words of a refused action come from the rule that refuses it: a flag and its reason never disagree.
+describe('why: the reason of every action that is off', () => {
+  const SEL = [objectRowKey('a.zip'), folderRowKey('docs/')];
+  test('a reader may do nothing that changes an object, and each refusal says why', () => {
+    const caps = deriveBrowserCapabilities(input({ identity: READER, selectedKeys: SEL }));
+    expect(caps.why.deleteObject('a.zip')).toMatch(/cannot delete/);
+    expect(caps.why.transferOne(objectRowKey('a.zip')).copy).toMatch(/cannot write/);
+    expect(caps.why.transferOne(objectRowKey('a.zip')).move).toMatch(/cannot write/);
+    expect(caps.why.bulk.delete).toMatch(/cannot delete/);
+    expect(caps.why.bulk.copy).toMatch(/cannot write/);
+    expect(caps.why.bulk.move).toMatch(/cannot write/);
+    expect(caps.why.bulk.zip).toBeNull();
+  });
+  test('a busy bucket is the reason for a writer who may delete', () => {
+    const caps = deriveBrowserCapabilities(input({ identity: DELETER, bucketBusy: true, selectedKeys: SEL }));
+    expect(caps.why.deleteObject('a.zip')).toMatch(/job/);
+    expect(caps.why.bulk.delete).toMatch(/job/);
+    expect(caps.why.transferOne(objectRowKey('a.zip')).move).toMatch(/job/);
+  });
+  test('a session that ended cannot use bulk actions, and says so', () => {
+    const caps = deriveBrowserCapabilities(input({ identity: DELETER, session: NO_SESSION, selectedKeys: SEL }));
+    expect(caps.why.bulk.zip).toMatch(/sign in/i);
+  });
+  test('an allowed action has no reason', () => {
+    const caps = deriveBrowserCapabilities(input({ identity: DELETER, selectedKeys: SEL }));
+    expect(caps.why.deleteObject('a.zip')).toBeNull();
+    expect(caps.why.transferOne(objectRowKey('a.zip'))).toEqual({ copy: null, move: null });
+    expect(caps.why.bulk).toEqual({ delete: null, copy: null, move: null, zip: null });
+  });
+  test.each([
+    ['reader', READER, false],
+    ['deleter', DELETER, false],
+    ['busy deleter', DELETER, true],
+    ['uploader', CI_UPLOADER, false],
+    ['deny archive', DENY_DELETE_ARCHIVE, false],
+    ['bootstrap', BOOTSTRAP, false],
+    ['no identity', null, false],
+  ] as const)('flag and reason agree for every action (%s)', (_n, identity, bucketBusy) => {
+    const caps = deriveBrowserCapabilities(input({ identity, bucketBusy, selectedKeys: SEL, prefix: 'ci/' }));
+    for (const key of ['a.zip', 'archive/old.zip', 'ci/x.zip']) {
+      expect(caps.why.deleteObject(key) === null, key).toBe(caps.canDeleteObject(key));
+      const one = caps.transferOne(objectRowKey(key));
+      const why = caps.why.transferOne(objectRowKey(key));
+      expect(why.copy === null, key).toBe(one.copy);
+      expect(why.move === null, key).toBe(one.move);
+    }
+    for (const a of ['delete', 'copy', 'move', 'zip'] as const) expect(caps.why.bulk[a] === null, a).toBe(caps.bulk[a]);
+  });
+});
