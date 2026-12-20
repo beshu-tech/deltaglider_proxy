@@ -128,15 +128,15 @@ test('replication: Run Now copies, the row shows the stored count, and Delete Ru
   await expect(page.getByRole('heading', { level: 1, name: 'Replication' })).toBeVisible({ timeout: 30_000 });
   await addRule(page, async (d) => {
     await d.getByRole('textbox', { name: 'Name' }).fill(rule);
-    // Off: only Run Once runs it, so the scheduler does not race the test.
+    // Off: only Run Now runs it, so the scheduler does not race the test.
     await d.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Enabled' }) }).click();
     await d.getByRole('combobox', { name: 'Bucket' }).first().fill(src);
     await d.getByRole('combobox', { name: 'Bucket' }).last().fill(dst);
   });
   await page.getByRole('button', { name: `${rule} Menu` }).click();
   // Copy only, newer-wins: it still asks, with what the run does.
-  await page.getByRole('menuitem', { name: 'Run Once…' }).click();
-  await page.getByRole('alertdialog', { name: `Run Once ${rule}?` }).getByRole('button', { name: 'Run Once' }).click();
+  await page.getByRole('menuitem', { name: 'Run Now…' }).click();
+  await page.getByRole('alertdialog', { name: `Run Now ${rule}?` }).getByRole('button', { name: 'Run Now' }).click();
   await expect(page.getByText('Finished: 3 copied')).toBeVisible({ timeout: 60_000 });
   expect(await count(dst, 'a/')).toBe(3);
 
