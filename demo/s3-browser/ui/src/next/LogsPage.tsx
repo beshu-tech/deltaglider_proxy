@@ -54,8 +54,8 @@ export function LogsView({ onSessionExpired }: { onSessionExpired: () => void })
       <div className="next-stack">
         <BoxedGroup caption={LOGS_CAPTION}>
           <SelectRow title="Level" subtitle="The lowest level shown" value={level} onChange={setLevel} options={LEVELS} />
-          <EntryRow label="Module" mono value={module} onChange={setModule} placeholder="Part of the module name, case as written" />
-          <EntryRow label="Search" value={search} onChange={setSearch} placeholder="Words in the message or the fields, any case" />
+          <EntryRow label="Module" mono value={module} onChange={setModule} placeholder="Part of the name, case as written" />
+          <EntryRow label="Search" value={search} onChange={setSearch} placeholder="Words in a message or field, any case" />
           <SwitchRow title="Follow" subtitle="Add lines as the proxy writes them, while this tab is in view" isSelected={follow} onChange={tail.setFollow} />
           <SwitchRow title="Wrap Lines" subtitle="Show every line in full, with its fields" isSelected={wrap} onChange={setWrap} />
         </BoxedGroup>

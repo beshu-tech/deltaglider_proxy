@@ -2401,3 +2401,7 @@ code, kbd, pre, samp, .ant-typography code,
   box-shadow: inset 0 0 0 2px var(--xp-hot);
 }
 
+/* Dark ink holds 4.5:1 with less of the text colour than light ink: a lighter placeholder there (kitPlaceholder.test.ts). */
+:root[data-theme="dark"] {
+  --kit-placeholder: color-mix(in srgb, var(--kit-text) 55%, var(--kit-surface));
+}

@@ -1,4 +1,4 @@
-import { type FormEvent } from 'react';
+import { useEffect, useRef, type FormEvent } from 'react';
 import '../kit/kit.css';
 import './next.css';
 import { CodeTokenText } from '../components/CodeTokenText';
@@ -18,6 +18,15 @@ const SECRET = { showLabel: 'Show the secret access key', hideLabel: 'Hide the s
 
 /** The way an SSO button returns: the page that asked, with its interface flag. */
 const here = () => window.location.pathname + window.location.search;
+
+/** The product name over the sign-in title, as on the classic screen; the title says it again for a screen reader. */
+function Wordmark() {
+  return (
+    <p className="next-wordmark" aria-hidden="true">
+      DeltaGlider <span className="next-wordmark__product">Proxy</span>
+    </p>
+  );
+}
 
 /** The error of a failed sign-in: one sentence, the raw text behind Details; the request id is the hover text. */
 function Failure({ error }: { error: ConnectError | PlainError }) {
@@ -48,6 +57,11 @@ export default function SignInPage({ onConnect, showError, notice }: {
   const { isDark, toggleTheme } = useTheme();
   const c = useConnect({ onConnect, usersUrl: USERS });
   const { form, error, recovery } = c;
+  const card = useRef<HTMLFormElement>(null);
+  // A refused sign-in hands focus back to the last credential field (the button that had it is disabled while it works).
+  useEffect(() => {
+    if (error) Array.from(card.current?.querySelectorAll<HTMLInputElement>('input') ?? []).pop()?.focus();
+  }, [error]);
   const themeButton = (
     <Button variant="flat" onPress={toggleTheme}>
       {isDark ? 'Use Light Theme' : 'Use Dark Theme'}
@@ -68,6 +82,7 @@ export default function SignInPage({ onConnect, showError, notice }: {
         <div className="next-gate__card">
           {recovery.keyFound ? (
             <>
+              <Wordmark />
               <h1 className="next-title" tabIndex={-1}>{SIGN_IN_TEXT.recoveryFoundTitle}</h1>
               <p className="next-caption"><CodeTokenText text={SIGN_IN_TEXT.recoveryFoundText} /></p>
             </>
@@ -79,13 +94,14 @@ export default function SignInPage({ onConnect, showError, notice }: {
                 void recovery.submit();
               }}
             >
+              <Wordmark />
               <h1 className="next-title" tabIndex={-1}>{SIGN_IN_TEXT.recoveryTitle}</h1>
               <p className="next-caption"><CodeTokenText text={SIGN_IN_TEXT.recoveryText} /></p>
               <p className="next-caption"><CodeTokenText text={SIGN_IN_TEXT.recoveryAsk} /></p>
-              {recovery.error && <Failure error={recovery.error} />}
               <BoxedGroup caption={SIGN_IN_TEXT.recoveryLost}>
                 <TextAreaRow label="Config DB Key" value={recovery.key} onChange={recovery.setKey} mono rows={2} />
               </BoxedGroup>
+              {recovery.error && <Failure error={recovery.error} />}
               <Button variant="suggested" type="submit" isPending={recovery.loading} isDisabled={!recovery.key.trim()}>Try Key</Button>
             </form>
           )}
@@ -98,9 +114,10 @@ export default function SignInPage({ onConnect, showError, notice }: {
     return (
       <main className="next-gate">
         <div className="next-gate__card">
+          <Wordmark />
           <h1 className="next-title" tabIndex={-1}>{SIGN_IN_TEXT.signedOutTitle}</h1>
-          {error && <Failure error={error} />}
           <p className="next-caption">{SIGN_IN_TEXT.signedOutText}</p>
+          {error && <Failure error={error} />}
           <Button variant="suggested" isPending={c.loading} onPress={() => void c.reconnectOpen()}>Connect Again</Button>
           {themeButton}
         </div>
@@ -112,16 +129,17 @@ export default function SignInPage({ onConnect, showError, notice }: {
   return (
     <main className="next-gate">
       <form
+        ref={card}
         className="next-gate__card"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
           void c.connect();
         }}
       >
+        <Wordmark />
         <h1 className="next-title" tabIndex={-1}>Sign In to DeltaGlider Proxy</h1>
-        {notice && !error && <Banner>{notice}</Banner>}
-        {showError && !error && !notice && <Banner>{SIGN_IN_TEXT.storedInvalid}</Banner>}
-        {error && <Failure error={error} />}
+        {notice && <Banner>{notice}</Banner>}
+        {showError && !notice && <Banner>{SIGN_IN_TEXT.storedInvalid}</Banner>}
         {c.externalProviders.length > 0 && (
           <BoxedGroup>
             {c.externalProviders.map((p) => (
@@ -143,6 +161,7 @@ export default function SignInPage({ onConnect, showError, notice }: {
                 <EntryRow label="Secret Access Key" value={form.secretKey} onChange={form.setSecretKey} mono password={SECRET} />
               </BoxedGroup>
             )}
+            {error && <Failure error={error} />}
             <Button variant="suggested" type="submit" isPending={c.loading}>Sign In</Button>
           </>
         )}

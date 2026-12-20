@@ -43,6 +43,29 @@ test('a refused password shows one sentence and no session starts', async () => 
   expect(onConnect).not.toHaveBeenCalled();
 });
 
+test('a refused password: the message sits below the field, the field keeps focus, nothing above it moves', async () => {
+  const user = userEvent.setup();
+  http.on('POST', '/_/api/admin/login', json({ error: 'Invalid password' }, 401));
+  renderWithQuery(<ThemeProvider><SignInPage onConnect={vi.fn()} /></ThemeProvider>);
+  const field = await screen.findByLabelText('Admin Password');
+  const heading = screen.getByRole('heading', { level: 1 });
+  await user.type(field, 'wrong');
+  await user.click(screen.getByRole('button', { name: 'Sign In' }));
+  const banner = await screen.findByRole('alert');
+  // The message comes after the field in the page, so it moves only the button below it.
+  expect(field.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(heading.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(() => expect(field).toHaveFocus());
+});
+
+test('the sign-in shows the DELTAGLIDER wordmark above its title', async () => {
+  renderWithQuery(<ThemeProvider><SignInPage onConnect={vi.fn()} /></ThemeProvider>);
+  await screen.findByLabelText('Admin Password');
+  const mark = document.querySelector('.next-wordmark');
+  expect(mark?.textContent).toMatch(/^DeltaGlider\s+Proxy$/);
+  expect(mark?.compareDocumentPosition(screen.getByRole('heading', { level: 1 }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
 test('the notice of an ended session shows on the sign-in screen', async () => {
   renderWithQuery(<ThemeProvider><SignInPage onConnect={vi.fn()} notice="Your session expired. Sign in again to continue." /></ThemeProvider>);
   expect(await screen.findByText('Your session expired. Sign in again to continue.')).toBeInTheDocument();

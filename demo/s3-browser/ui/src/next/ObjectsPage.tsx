@@ -9,7 +9,7 @@ import type { WhoamiResponse } from '../adminApi/whoami';
 import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
-import { interfaceSection } from './interfaceMenu';
+import { useInterfaceMenu } from './interfaceMenu';
 import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { docHref } from './docsView';
 import { useDemoData } from '../hooks/useDemoData';
@@ -769,6 +769,7 @@ export default function ObjectsPage({
   // With no view switcher the title names the bucket: at its root the path bar would only repeat it.
   const titleIsBucket = phone || !switcher;
   const openGoTo = useOpenGoTo();
+  const interfaceMenu = useInterfaceMenu(() => navigate(toBrowseUrl(window.location.pathname + window.location.search)));
   const mainMenu: MenuEntry[][] = [
     [
       ...(caps.canAdmin ? [{ id: 'settings', label: 'Settings', href: SETTINGS_HOME }] : []),
@@ -777,7 +778,7 @@ export default function ObjectsPage({
       { id: 'help', label: 'Help', href: docHref() },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
     ],
-    interfaceSection(() => navigate(toBrowseUrl(window.location.pathname + window.location.search))),
+    ...interfaceMenu,
     onLogout ? [{ id: 'signout', label: 'Sign Out', onAction: onLogout }] : [],
   ];
   const folderMenu: MenuEntry[][] = [

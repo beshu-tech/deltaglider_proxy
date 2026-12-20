@@ -162,7 +162,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
           <EntryRow
             label="Identity"
             mono
-            placeholder="AKIAIOSFODNN7EXAMPLE or google-corp:alice"
+            placeholder="AKIA…EXAMPLE or google:alice"
             value={identity}
             onChange={setIdentity}
             describedBy={identityNote}

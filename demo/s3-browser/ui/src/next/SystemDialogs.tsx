@@ -237,7 +237,7 @@ export function LogLevelDialog({ stored, ...base }: Base & { stored: string | un
           captionId={note}
           caption={shown('filter', error) ? <StatusText tone="bad">{error}</StatusText> : 'Comma-separated tracing directives, such as deltaglider_proxy=debug,tower_http=info'}
         >
-          <EntryRow label="Filter" mono placeholder="deltaglider_proxy=debug,tower_http=info" value={level} onChange={(t) => { setLevel(t); touch('filter'); }} onBlur={() => touch('filter')} describedBy={note} isInvalid={Boolean(shown('filter', error))} />
+          <EntryRow label="Filter" mono placeholder="deltaglider_proxy=debug,h2=info" value={level} onChange={(t) => { setLevel(t); touch('filter'); }} onBlur={() => touch('filter')} describedBy={note} isInvalid={Boolean(shown('filter', error))} />
         </BoxedGroup>
       )}
     </SectionChangeDialog>

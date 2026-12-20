@@ -746,6 +746,7 @@
 }
 .kit-erow__input::placeholder {
   color: var(--kit-placeholder);
+  font-style: italic;
   opacity: 1;
 }
 
@@ -1455,6 +1456,15 @@
 }
 .kit-select:focus-visible {
   outline: none;
+}
+/* A phone: a long choice never clips; the dropdown drops to its own line, the full row wide. */
+@media (max-width: 599px) {
+  .kit-srow {
+    flex-wrap: wrap;
+  }
+  .kit-select {
+    max-width: 100%;
+  }
 }
 .kit-srow:has(.kit-select:focus-visible) {
   outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);

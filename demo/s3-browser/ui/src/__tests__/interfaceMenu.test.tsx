@@ -4,10 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import AccountMenu from '../components/AccountMenu';
 import { MenuButton } from '../kit/Menu';
-import { interfaceSection } from '../next/interfaceMenu';
+import { useInterfaceMenu } from '../next/interfaceMenu';
 import { switchToNextInterface } from '../nextSwitch';
 import { prefersNextUi, rememberInterface } from '../nextUi';
 import { THEME_STYLES } from '../ThemeContext';
+import ThemeProvider from '../ThemeProvider';
 import { parseBrowserLocation } from '../urlState';
 
 beforeEach(() => localStorage.clear());
@@ -31,10 +32,15 @@ test('classic: with no switch given (no page there) the menu lists only the styl
   expect(screen.queryByRole('menuitemradio', { name: /New interface/ })).toBeNull();
 });
 
+/** A main menu of the new interface, built the way every page builds it. */
+function MainMenu({ toClassic }: { toClassic: () => void }) {
+  return <MenuButton label="Main Menu" icon="menu" sections={useInterfaceMenu(toClassic)} />;
+}
+
 test('new: the main menu shows the new interface as selected; Classic interface remembers the choice and goes back', async () => {
   rememberInterface('next');
   const toClassic = vi.fn();
-  render(<MenuButton label="Main Menu" icon="menu" sections={[interfaceSection(toClassic)]} />);
+  render(<MainMenu toClassic={toClassic} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Main Menu' }));
   const menu = await screen.findByRole('menu', { name: 'Main Menu' });
@@ -54,4 +60,21 @@ test('classic: the switch remembers the new interface and opens the same place t
   switchToNextInterface({ view: 'browser', browser, target: null, search: '', here: '/_/browse/releases/nightly/' }, navigate);
   expect(prefersNextUi()).toBe(true);
   expect(navigate).toHaveBeenCalledWith('/_/browse/releases/nightly/?ui=next');
+});
+
+test('new: the main menu has a theme control next to the interface choice; it flips the theme', async () => {
+  localStorage.setItem('dg-theme', 'light');
+  render(
+    <ThemeProvider>
+      <MainMenu toClassic={vi.fn()} />
+    </ThemeProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Main Menu' }));
+  const menu = await screen.findByRole('menu', { name: 'Main Menu' });
+  const labels = within(menu).getAllByRole('menuitem').concat(within(menu).getAllByRole('menuitemcheckbox')).map((i) => i.textContent);
+  expect(labels).toEqual(['Use Dark Theme', 'New Interface (Adwaita)', 'Classic Interface']);
+  await user.click(within(menu).getByRole('menuitem', { name: 'Use Dark Theme' }));
+  expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  expect(localStorage.getItem('dg-theme')).toBe('dark');
 });

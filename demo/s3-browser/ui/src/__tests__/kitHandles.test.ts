@@ -67,8 +67,8 @@ test('the base handles of tokens.css are KIT_HANDLES, and only theme.css re-maps
   const others = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
     .filter((f) => f.endsWith('.css') && !f.endsWith('tokens.css'))
     .flatMap((f) => declaredProps(read(f)).filter((n) => n.startsWith('--kit-')).map((n) => `${f}: ${n}`));
-  // xp and editorial dark draw their own focus colour (theme.css).
-  expect(others).toEqual(['theme.css: --kit-focus-ring']);
+  // xp and editorial dark draw their own focus colour, and dark ink a lighter placeholder (theme.css).
+  expect(others).toEqual(['theme.css: --kit-focus-ring', 'theme.css: --kit-placeholder']);
 });
 
 // The app-wide :focus-visible rule (theme.css) wins with !important, so it reads the kit ring on every kit surface.

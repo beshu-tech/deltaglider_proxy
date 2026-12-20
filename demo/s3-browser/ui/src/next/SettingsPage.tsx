@@ -6,7 +6,7 @@ import { BREAKPOINT } from '../components/shared-styles';
 import { useIsNarrow } from '../useIsNarrow';
 import { buildBrowserUrl } from '../urlState';
 import { toObjectsUrl } from '../objectsUrl';
-import { interfaceSection } from './interfaceMenu';
+import { useInterfaceMenu } from './interfaceMenu';
 import { settingsLeaf, settingsPath, type SettingsRoute } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { IconButton } from '../kit/Button';
@@ -104,6 +104,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
   const sidebar = <SidebarTree label="Settings sections" groups={groups} current={settingsLeaf(route)} />;
   const views = switcherViews(toObjectsUrl(buildBrowserUrl({})), board ? SETTINGS_HOME : settingsHref(route));
   const openGoTo = useOpenGoTo();
+  const interfaceMenu = useInterfaceMenu(() => navigate(classicAdminHref(place)));
   const mainMenu: MenuEntry[][] = [
     [
       { id: 'goto', label: 'Go To…', onAction: openGoTo },
@@ -111,7 +112,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
       { id: 'help', label: 'Help', href: docHref() },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
     ],
-    interfaceSection(() => navigate(classicAdminHref(place))),
+    ...interfaceMenu,
     [{ id: 'signout', label: 'Sign Out', onAction: onLogout }],
   ];
 

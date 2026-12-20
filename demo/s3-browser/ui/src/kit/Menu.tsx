@@ -1,10 +1,11 @@
-import { Fragment } from 'react';
+import { Fragment, useContext, type ReactNode } from 'react';
 import {
   Button as RacButton,
   Menu,
   MenuItem,
   MenuSection,
   MenuTrigger,
+  OverlayTriggerStateContext,
   Popover,
   Separator,
   type Selection,
@@ -13,6 +14,21 @@ import { Tooltip } from './Button';
 import { checkedKeys, type MenuEntry } from './logic';
 import { Icon, type IconName } from './Icon';
 
+
+/** The room a menu keeps from the viewport's edge (react-aria's default). */
+const EDGE = 12;
+
+/** The popover of every kit menu: it opens in the room the bottom tab bar of a phone leaves (measured when it opens, not on every render of a row). */
+function MenuPopover({ placement, children }: { placement: 'bottom end' | 'bottom start' | 'top end'; children: ReactNode }) {
+  const open = useContext(OverlayTriggerStateContext)?.isOpen;
+  if (!open) return null;
+  const bar = document.querySelector('.kit-switcher--bottom')?.getBoundingClientRect().height ?? 0;
+  return (
+    <Popover placement={placement} containerPadding={EDGE + bar} className="kit-popover kit-overlay">
+      {children}
+    </Popover>
+  );
+}
 
 function Section({ entries }: { entries: MenuEntry[] }) {
   const isCheckSection = entries.some((e) => e.checked !== undefined);
@@ -82,7 +98,7 @@ export function MenuButton({ label, icon, text, sections, placement = 'bottom en
           </RacButton>
         </Tooltip>
       )}
-      <Popover placement={placement} className="kit-popover kit-overlay">
+      <MenuPopover placement={placement}>
         <Menu className="kit-menu" aria-label={label}>
           {shown.map((s, i) => (
             <Fragment key={s[0].id}>
@@ -91,7 +107,7 @@ export function MenuButton({ label, icon, text, sections, placement = 'bottom en
             </Fragment>
           ))}
         </Menu>
-      </Popover>
+      </MenuPopover>
     </MenuTrigger>
   );
 }

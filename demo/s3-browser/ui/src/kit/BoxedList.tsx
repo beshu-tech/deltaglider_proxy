@@ -13,6 +13,7 @@ import {
 } from 'react-aria-components';
 import { IconButton } from './Button';
 import { Icon, LeaveMark, type IconName } from './Icon';
+import { breakable } from './Breakable';
 import { FIELD, focusWhenPresent } from './focus';
 
 /**
@@ -40,7 +41,7 @@ export function BoxedGroup({ title, caption, captionId, level = 3, children }: {
       <CaptionIdContext.Provider value={caption !== undefined ? id : undefined}>
         <div className="kit-box">{children}</div>
       </CaptionIdContext.Provider>
-      {caption !== undefined && <p id={id} className="kit-group__caption">{caption}</p>}
+      {caption !== undefined && <p id={id} className="kit-group__caption">{breakable(caption)}</p>}
     </section>
   );
 }
@@ -50,7 +51,7 @@ function RowText({ title, subtitle }: { title: ReactNode; subtitle?: ReactNode }
   return (
     <span className="kit-row__text">
       <span className="kit-row__label">{title}</span>
-      {subtitle !== undefined && <span className="kit-row__sub">{subtitle}</span>}
+      {subtitle !== undefined && <span className="kit-row__sub">{breakable(subtitle)}</span>}
     </span>
   );
 }
@@ -147,7 +148,7 @@ export function PropertyRow({ label, value, below, mono, action }: {
     <div className={action !== undefined && value !== undefined ? 'kit-row kit-row--acted' : 'kit-row'}>
       <div className="kit-row__text">
         <span className="kit-row__label">{label}</span>
-        {below !== undefined && <span className={mono ? 'kit-row__below kit-mono' : 'kit-row__below'}>{below}</span>}
+        {below !== undefined && <span className={mono ? 'kit-row__below kit-mono' : 'kit-row__below'}>{breakable(below)}</span>}
       </div>
       {value !== undefined && <span className={mono ? 'kit-row__value kit-mono' : 'kit-row__value'}>{value}</span>}
       {action !== undefined && <span className="kit-row__action">{action}</span>}
@@ -324,7 +325,7 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
     <div className="kit-row kit-srow">
       <span className="kit-row__text">
         <label htmlFor={id} className="kit-row__label">{title}</label>
-        {subtitle !== undefined && <span className="kit-row__sub">{subtitle}</span>}
+        {subtitle !== undefined && <span className="kit-row__sub">{breakable(subtitle)}</span>}
       </span>
       {status !== undefined && <span className="kit-row__status">{status}</span>}
       <select id={id} className="kit-select" data-focus-ring="parent" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled} autoFocus={autoFocus}>

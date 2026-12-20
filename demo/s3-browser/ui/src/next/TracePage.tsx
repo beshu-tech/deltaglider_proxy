@@ -104,10 +104,10 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
         >
           <SelectRow title="Method" value={form.method} onChange={(method) => set({ method })} options={TRACE_METHODS} />
           <EntryRow label="Bucket" mono value={form.bucket} onChange={(bucket) => set({ bucket }, 'bucket')} onBlur={() => touch('bucket')} isInvalid={Boolean(shown('bucket', errors.bucket))} describedBy="trace-request-note" placeholder="Empty: the service root" />
-          <EntryRow label="Key" mono value={form.key} onChange={(key) => set({ key }, 'key')} onBlur={() => touch('key')} isInvalid={Boolean(shown('key', errors.key))} describedBy="trace-request-note" placeholder="Empty: a request on the bucket, such as a listing" />
+          <EntryRow label="Key" mono value={form.key} onChange={(key) => set({ key }, 'key')} onBlur={() => touch('key')} isInvalid={Boolean(shown('key', errors.key))} describedBy="trace-request-note" placeholder="Empty: a request on the bucket" />
           <EntryRow label="Query String" mono value={form.query} onChange={(query) => set({ query }, 'query')} onBlur={() => touch('query')} isInvalid={Boolean(shown('query', errors.query))} describedBy="trace-request-note" placeholder="Optional, for example prefix=logs/" />
           {form.method === 'POST' && (
-            <EntryRow label="Form Key" mono value={form.formKey} onChange={(formKey) => set({ formKey }, 'formKey')} onBlur={() => touch('formKey')} isInvalid={Boolean(shown('formKey', errors.formKey) ?? formKeyRefusal)} describedBy="trace-request-note" placeholder="Optional: the key field of a browser form upload" />
+            <EntryRow label="Form Key" mono value={form.formKey} onChange={(formKey) => set({ formKey }, 'formKey')} onBlur={() => touch('formKey')} isInvalid={Boolean(shown('formKey', errors.formKey) ?? formKeyRefusal)} describedBy="trace-request-note" placeholder="Optional: the form key field" />
           )}
         </BoxedGroup>
         <BoxedGroup level={2} title="Sender" captionId="trace-sender-note" caption={ipError ? <StatusText tone="bad">{ipError}</StatusText> : ipHint()}>

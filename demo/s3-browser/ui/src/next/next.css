@@ -244,22 +244,23 @@
   font-size: 12px;
   line-height: 1.4;
 }
-/* ── Settings (SettingsPage): one column of boxed groups with a maximum width ── */
+/* ── Settings (SettingsPage): one column of boxed groups; every Settings page starts on the same left edge ──
+   The left edge is where a 720 px column would start, centred; a wider page grows to the right. */
 .next-clamp {
   display: flex;
   flex-direction: column;
   gap: 24px;
-  width: 100%;
-  max-width: 720px;
-  margin-inline: auto;
+  width: min(720px, calc(100% - max(0px, calc((100% - 720px) / 2))));
+  margin-inline: max(0px, calc((100% - 720px) / 2)) 0;
 }
-/* A table of several columns (users, groups) gets room, so a name is not cut while the page has free space. */
+/* A table of several columns (users, groups) gets room to the right, so a name is not cut while the page has free space. */
 .next-clamp--table {
-  max-width: 960px;
+  width: min(960px, calc(100% - max(0px, calc((100% - 720px) / 2))));
 }
-/* The Dashboard is a grid of cards: the wide content width. */
+/* The Dashboard is a grid of cards, a view of its own with no sidebar: centred at the wide content width. */
 .next-clamp--board {
-  max-width: 1140px;
+  width: min(1140px, calc(100% - max(0px, calc((100% - 1140px) / 2))));
+  margin-inline: max(0px, calc((100% - 1140px) / 2)) 0;
 }
 /* The head starts on the row text's edge (the box padding), like the group titles. */
 .next-pagehead {
@@ -521,17 +522,31 @@
 }
 
 /* A screen with no frame (sign-in, Settings gates, a missing page): one column in the middle of the window. */
+/* The card starts at a fixed height: a message that appears in it moves nothing above it. */
 .next-gate {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   min-height: 100dvh;
-  padding: 24px 16px;
+  padding: max(24px, 18dvh) 16px 24px;
   box-sizing: border-box;
   background: var(--kit-bg);
   color: var(--kit-text);
   font-family: var(--kit-font);
+}
+/* The wordmark of the classic sign-in: capitals, wide tracking, the product in the accent. */
+.next-wordmark {
+  margin: 0;
+  color: var(--kit-text);
+  font: 800 20px/1 var(--kit-font-display);
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+}
+.next-wordmark__product {
+  color: var(--kit-accent);
+  font-family: var(--kit-font-mono);
+  letter-spacing: 0.34em;
 }
 .next-gate__card {
   display: flex;

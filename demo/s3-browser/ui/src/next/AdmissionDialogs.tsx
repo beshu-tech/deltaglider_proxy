@@ -83,7 +83,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
 
       <BoxedGroup title="When a Request Matches" caption="Every condition must match. An empty condition matches any value. The bucket is an exact name: * is a bucket named *">
         <EntryRow label="Bucket" mono value={form.bucket} onChange={set('bucket')} placeholder="Any bucket" />
-        <EntryRow label="Key Pattern" mono value={form.glob} onChange={set('glob')} placeholder="Any key, or a pattern such as builds/**" />
+        <EntryRow label="Key Pattern" mono value={form.glob} onChange={set('glob')} placeholder="Any key, or a pattern: builds/**" />
       </BoxedGroup>
       <section className="kit-group">
         <h3 id={methodsLabel} className="kit-group__title">Methods</h3>

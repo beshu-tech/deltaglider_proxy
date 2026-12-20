@@ -292,7 +292,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
       {choice === 'aes256-gcm-proxy' && key && <p className="next-dialog-note">{keyFileNote(encryptionKeyEnvVar(backend.name))}</p>}
       {choice === 'sse-kms' && (
         <BoxedGroup title="KMS Key" captionId={kmsNote} caption="An ARN or an alias of a key in AWS KMS">
-          <EntryRow label="KMS Key ARN or Alias" mono isRequired value={kmsId} onChange={setKmsId} describedBy={kmsNote} placeholder="arn:aws:kms:us-east-1:123456789012:key/abcd-efgh" />
+          <EntryRow label="KMS Key ARN or Alias" mono isRequired value={kmsId} onChange={setKmsId} describedBy={kmsNote} placeholder="arn:aws:kms:us-east-1:…:key/abcd" />
           <CheckRow title="Enable S3 bucket keys" subtitle="Fewer KMS requests on bursty traffic" isSelected={bucketKey} onChange={setBucketKey} />
         </BoxedGroup>
       )}
@@ -361,7 +361,7 @@ function BucketKeyRows({ bucket, backend, input, onChange, usedKeyIds, downloade
             value={tail}
             onChange={(v) => onChange({ ...input, tail: v.slice(0, 6) })}
             isInvalid={typed && Boolean(problems.tail)}
-            placeholder="Type them to confirm that you stored the key"
+            placeholder="Type them to confirm you stored it"
           />
         </BoxedGroup>
       ) : (
@@ -501,7 +501,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
       )}
       {editing && selected === 'sse-kms' && !rotating && (
         <BoxedGroup title="KMS Key" captionId={kmsNote} caption="An ARN or an alias of a key in AWS KMS">
-          <EntryRow label="KMS Key ARN or Alias" mono isRequired value={kms.id} onChange={(id) => setKms({ ...kms, id })} describedBy={kmsNote} placeholder="arn:aws:kms:eu-central-1:123456789012:key/abcd-efgh" />
+          <EntryRow label="KMS Key ARN or Alias" mono isRequired value={kms.id} onChange={(id) => setKms({ ...kms, id })} describedBy={kmsNote} placeholder="arn:aws:kms:eu-central-1:…:key/ab" />
           <CheckRow title="Enable S3 bucket keys" subtitle="Fewer KMS requests" isSelected={kms.bucketKey} onChange={(bucketKey) => setKms({ ...kms, bucketKey })} />
         </BoxedGroup>
       )}

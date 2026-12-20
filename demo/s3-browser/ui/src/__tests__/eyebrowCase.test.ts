@@ -17,7 +17,7 @@ const SRC = join(__dirname, '..');
  *  the table headers and the brand wordmark (login, admin header lockup, sidebar footer). */
 const EYEBROW_SELECTORS = [
   '.dg-eyebrow', '.account-menu-section-label', '.ant-table-thead', '.dg-record-hcell',
-  '.dg-wordmark', '.dg-login-brand', '.dg-login-product', '.kit-tree__category',
+  '.dg-wordmark', '.dg-login-brand', '.dg-login-product', '.next-wordmark', '.kit-tree__category',
 ];
 
 function files(dir: string, ext: RegExp): string[] {

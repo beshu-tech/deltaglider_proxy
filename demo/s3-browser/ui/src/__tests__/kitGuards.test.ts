@@ -15,6 +15,9 @@ const SHEETS = ['kit/kit.css', 'next/next.css'].map((rel) => [rel, readFileSync(
 const EXCEPTIONS = new Set([
   // A bucket row's name starts under its backend's label: 12 padding + 16 icon + 8 gap.
   'kit/kit.css: padding-inline-start: 36px',
+  // The left edge of a Settings column: where a 720 px (or 1140 px) column starts when centred; these are widths, not spacing.
+  'next/next.css: margin-inline: max(0px, calc((100% - 720px) / 2)) 0',
+  'next/next.css: margin-inline: max(0px, calc((100% - 1140px) / 2)) 0',
 ]);
 
 test('kit spacing (padding, margin, gap) is on the SPACE scale', () => {

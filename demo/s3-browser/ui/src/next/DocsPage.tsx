@@ -20,7 +20,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { SidebarTree } from '../kit/SidebarTree';
 import { toObjectsUrl } from '../objectsUrl';
 import { withoutNextFlag } from '../nextUi';
-import { interfaceSection } from './interfaceMenu';
+import { useInterfaceMenu } from './interfaceMenu';
 import { themedShotSrc } from '../docsMarkdown';
 import { useIsNarrow } from '../useIsNarrow';
 import { useTheme } from '../ThemeContext';
@@ -123,6 +123,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
   const current = v.showLanding || v.unknownDocId ? null : v.selectedId;
   const objects = toObjectsUrl(buildBrowserUrl({}));
   const sidebar = <SidebarTree label="Documentation pages" groups={groups} current={current} wrap />;
+  const interfaceMenu = useInterfaceMenu(() => navigate(withoutNextFlag(window.location.pathname + window.location.search)));
   const mainMenu: MenuEntry[][] = [
     [
       { id: 'objects', label: 'Objects', href: objects },
@@ -132,7 +133,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
     ],
-    interfaceSection(() => navigate(withoutNextFlag(window.location.pathname + window.location.search))),
+    ...interfaceMenu,
     onLogout ? [{ id: 'signout', label: 'Sign Out', onAction: onLogout }] : [],
   ];
 
