@@ -118,7 +118,7 @@ test('a search link says which text Enter searches for, and starts no scan by it
   let scans = 0;
   page.on('request', (r) => { if (r.url().includes('/api/admin/objects/search')) scans += 1; });
   await page.goto(`/_/browse/${BUCKET}/?ui=next&view=search&find=file`);
-  await expect(page.getByRole('searchbox')).toHaveValue('file', { timeout: 30_000 });
+  await expect(page.getByRole('searchbox', { name: /^Search objects in / })).toHaveValue('file', { timeout: 30_000 });
   await expect(page.getByText('Press Enter to search')).toContainText('“file”');
   expect(scans).toBe(0);
   await page.keyboard.press('Enter');
