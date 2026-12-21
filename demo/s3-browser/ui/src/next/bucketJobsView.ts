@@ -3,6 +3,7 @@ import type { EffectiveEncryption } from '../adminApi';
 import { describeBucketEncryption, type ReencryptTransition } from '../bucketEncryption';
 import { REENCRYPT_CHANGE } from '../reencryptWords';
 import { MIRROR_OPTION_LABEL, migrateErrorInModalWords } from '../backendFacts';
+import { failureReason } from '../failureReason';
 import { busyJobForBucket, isActiveJobStatus, jobStatusLabel, kindLabel, phaseWord, progressLabel, type JobRow } from '../jobsView';
 import type { MigrateTarget } from '../migratePlan';
 import { about } from '../usageCounter';
@@ -136,7 +137,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** Under the last job: the server's error, else the objects it could not process (a re-encrypt can complete with some). */
 export function lastJobNote(row: Pick<JobRow, 'last_error' | 'progress'>): string | undefined {
-  if (row.last_error) return capital(fieldSentence(row.last_error));
+  if (row.last_error) return capital(fieldSentence(failureReason(row.last_error)));
   const n = row.progress.failed;
   if (n > 0) return `${plural(n, 'object')} ${n === 1 ? 'was' : 'were'} not processed. Start the job again to retry ${n === 1 ? 'it' : 'them'}`;
   return undefined;

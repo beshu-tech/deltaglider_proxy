@@ -2683,15 +2683,17 @@ test.describe('Replication and Lifecycle', () => {
   const REPLICATION = '/_/admin/storage/replication?ui=next';
   const LIFECYCLE = '/_/admin/storage/lifecycle?ui=next';
   const SECTION = '/_/api/admin/config/section/storage';
-  // Off, and the source and the lifecycle bucket do not exist: no rule runs while the tests look at them. The destination must exist.
+  // Off, and the lifecycle bucket does not exist: no rule runs while the tests look at them. The source and the destination must exist.
   const REPL = { name: 'rc-repl', enabled: false, source: { bucket: 'rc-repl-src', prefix: '' }, destination: { bucket: 'rc-repl-dst', prefix: 'copy/' }, interval: '24h', batch_size: 100, replicate_deletes: true, conflict: 'newer-wins', include_globs: [], exclude_globs: [] };
   const EXPIRE = { name: 'rc-expire', enabled: false, bucket: 'rc-lc-none', prefix: 'logs/', action: 'delete', expire_after: '30d', include_globs: [], exclude_globs: [], batch_size: 100 };
   let before: { replication?: { rules?: unknown[] }; lifecycle?: { rules?: unknown[] } } = {};
 
   async function putRules(baseURL: string | undefined, replication: unknown[], lifecycle: unknown[]) {
     const ctx = await admin(baseURL);
-    const made = await ctx.post('/_/api/admin/buckets', { data: { name: 'rc-repl-dst', backend_name: 'default' } });
-    expect([200, 201, 409], await made.text()).toContain(made.status());
+    for (const name of ['rc-repl-src', 'rc-repl-dst']) {
+      const made = await ctx.post('/_/api/admin/buckets', { data: { name, backend_name: 'default' } });
+      expect([200, 201, 409], await made.text()).toContain(made.status());
+    }
     const res = await ctx.put(SECTION, { data: { replication: { rules: replication }, lifecycle: { rules: lifecycle } } });
     expect(res.ok(), await res.text()).toBe(true);
     await ctx.dispose();

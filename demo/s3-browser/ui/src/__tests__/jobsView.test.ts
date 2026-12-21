@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
   runFailureReason,
+  scopeText,
+  groupFailureErrors,
   savedRulesChangedByApply,
   ruleIdsChangedByApply,
   findEditorRule,
@@ -288,10 +290,10 @@ test('mergeDraftRules', () => {
   // Regression: a draft row showed scope "—" though the editor held a bucket.
   const scoped = mergeDraftRules(
     [],
-    { rules: [{ name: 'r', source: { bucket: 'releases', prefix: 'v1' }, destination: { bucket: 'downloads' } }], baseline: [] },
+    { rules: [{ name: 'r', source: { bucket: 'releases', prefix: 'v1' }, destination: { bucket: 'downloads', prefix: 'copies/' } }], baseline: [] },
     { rules: [{ name: 'l', bucket: 'db-archive', prefix: '' }], baseline: [] },
   );
-  assert.deepEqual(scoped[0].row.scope, { bucket: 'releases', prefix: 'v1', target: 'downloads' });
+  assert.deepEqual(scoped[0].row.scope, { bucket: 'releases', prefix: 'v1', target: 'downloads', target_prefix: 'copies/' });
   assert.deepEqual(scoped[1].row.scope, { bucket: 'db-archive', prefix: undefined });
   // A server rule with unapplied edits carries the marker.
   const marked = mergeDraftRules(server, { rules: [keep], baseline: replSaved }, lcEd, new Set(['replication:keep']));
@@ -658,4 +660,20 @@ test('runFailureReason: a long reason is cut at 200 characters', () => {
   const r = runFailureReason(1, [fail(1, 'x'.repeat(500))])!;
   assert.equal(r.length, 200);
   assert.ok(r.endsWith('…'));
+});
+
+// R10-5: the Scope column names the destination prefix too.
+test('scopeText: source and destination, each with its prefix', () => {
+  assert.equal(scopeText({ bucket: 'releases', prefix: 'apps/', target: 'releases', target_prefix: 'copies/' }), 'releases/apps/ → releases/copies/');
+  assert.equal(scopeText({ bucket: 'releases', target: 'mirror' }), 'releases → mirror');
+  assert.equal(scopeText({ bucket: 'db-archive' }), 'db-archive');
+});
+
+// R10-10: a failure that names a missing bucket reads as plain words, in every list and run reason.
+test('failure texts: a missing bucket reads "The bucket X does not exist"', () => {
+  const raw = 'list failed: Storage error: Bucket not found: nope-src';
+  assert.equal(runFailureReason(7, [fail(7, raw)]), 'The bucket nope-src does not exist');
+  assert.deepEqual(groupFailureErrors([{ error: raw }, { error: 'destination store failed: Storage error: Bucket not found: nope-src' }]), [
+    { error: 'The bucket nope-src does not exist', count: 2 },
+  ]);
 });

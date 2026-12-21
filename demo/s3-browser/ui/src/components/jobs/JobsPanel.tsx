@@ -27,6 +27,7 @@ import {
   runDuration,
   scopeText,
 } from '../../jobsView';
+import { failureReason } from '../../failureReason';
 import {
   isRuleRun,
   runActions,
@@ -295,12 +296,12 @@ export default function JobsPanel({ search }: Props) {
                 openDrawer(r, 'failures');
               }}
             >
-              {r.progress.failed.toLocaleString()} failed
+              Show failures
             </Button>
           )}
           {r.last_error && (
-            <Text type={r.status === 'failed' || r.progress.failed > 0 ? 'danger' : 'secondary'} style={{ display: 'block', fontSize: 11, marginTop: 2 }} ellipsis title={r.last_error}>
-              {r.last_error}
+            <Text type={r.status === 'failed' || r.progress.failed > 0 ? 'danger' : 'secondary'} style={{ display: 'block', fontSize: 11, marginTop: 2 }} ellipsis title={failureReason(r.last_error)}>
+              {failureReason(r.last_error)}
             </Text>
           )}
         </div>

@@ -1166,16 +1166,16 @@ fn next_due_after(
         // lists both sides from the first deferred key: the rule's own cadence,
         // and never faster than DISK_RETRY_FLOOR_SECS.
         compute_next_due(rule, finished_at).max(finished_at + DISK_RETRY_FLOOR_SECS)
-    } else if flags.dest_unusable || flags.backend_throttled {
-        // Dead dest won't recover in a minute, and a throttling backend
-        // needs breathing room — back off to the rule's normal cadence
-        // (but never faster than 60s) instead of hammering every minute.
+    } else if flags.hit_fatal_error || flags.dest_unusable || flags.backend_throttled {
+        // A failed run waits the rule's own cadence, never faster than 60s: a
+        // dead destination or a missing bucket does not recover in a minute,
+        // and a 24h rule must not run every minute.
         compute_next_due(rule, finished_at).max(finished_at + 60)
-    } else if flags.hit_fatal_error || truncated || flags.stopped_deferred {
-        // Tight retry on fatal errors, budget truncation AND a gate stop: the
-        // persisted cursor resumes the tail promptly instead of waiting a
-        // full cadence (a gate that is still closed defers the next run
-        // again before it starts).
+    } else if truncated || flags.stopped_deferred {
+        // Tight retry on budget truncation AND a gate stop: the persisted
+        // cursor resumes the tail promptly instead of waiting a full cadence
+        // (a gate that is still closed defers the next run again before it
+        // starts).
         finished_at + 60
     } else {
         compute_next_due(rule, finished_at)
@@ -1765,7 +1765,13 @@ mod tests {
             hit_fatal_error: true,
             ..Default::default()
         };
-        assert_eq!(next_due_after(&fatal, false, &rule, at), at + 60);
+        // A failed run waits the rule's cadence (R10-2: a 24h rule ran every minute).
+        assert_eq!(next_due_after(&fatal, false, &rule, at), at + 3600);
+        let mut daily = mk_rule();
+        daily.interval = "24h".into();
+        assert_eq!(next_due_after(&fatal, false, &daily, at), at + 86_400);
+        daily.interval = "10s".into();
+        assert_eq!(next_due_after(&fatal, false, &daily, at), at + 60);
         let dead = driver::RunFlags {
             hit_fatal_error: true,
             dest_unusable: true,

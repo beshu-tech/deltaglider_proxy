@@ -436,6 +436,112 @@ async fn test_replication_rule_refuses_a_missing_destination_and_a_same_scope_ru
     assert!(r.status().is_success(), "{}", r.text().await.unwrap());
 }
 
+/// UX r10 #2: the admin write refuses a rule whose SOURCE bucket does not exist.
+#[tokio::test]
+async fn test_replication_rule_refuses_a_missing_source() {
+    let server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(SCHEDULER_EMPTY_YAML)
+        .build()
+        .await;
+    let client = server.s3_client().await;
+    client.create_bucket().bucket("r10-dst").send().await.ok();
+    let admin = admin_http_client(&server.endpoint()).await;
+    let section = format!("{}/_/api/admin/config/section/storage", server.endpoint());
+    let put = |src: &str| {
+        let body = serde_json::json!({ "replication": { "rules": [{
+            "name": "r10-rule",
+            "enabled": true,
+            "source": { "bucket": src, "prefix": "" },
+            "destination": { "bucket": "r10-dst", "prefix": "" },
+            "interval": "24h",
+            "batch_size": 100
+        }] } });
+        admin.put(&section).json(&body).send()
+    };
+    let r = put("r10-no-such-src").await.unwrap();
+    let (status, text) = (r.status().as_u16(), r.text().await.unwrap());
+    assert!(
+        (400..500).contains(&status)
+            && text.contains("source bucket")
+            && text.contains("r10-no-such-src")
+            && text.contains("does not exist"),
+        "{status}: {text}"
+    );
+}
+
+/// UX r10 #1: a destination inside the source prefix is refused once, and the
+/// answer names the rule once.
+#[tokio::test]
+async fn test_replication_rule_inside_its_source_is_refused_in_one_short_message() {
+    let server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(SCHEDULER_EMPTY_YAML)
+        .build()
+        .await;
+    let client = server.s3_client().await;
+    client.create_bucket().bucket("r10-nest").send().await.ok();
+    let admin = admin_http_client(&server.endpoint()).await;
+    let section = format!("{}/_/api/admin/config/section/storage", server.endpoint());
+    let body = serde_json::json!({ "replication": { "rules": [{
+        "name": "r10-nest-rule",
+        "enabled": true,
+        "source": { "bucket": "r10-nest", "prefix": "builds/" },
+        "destination": { "bucket": "r10-nest", "prefix": "builds/sub/" },
+        "interval": "1h",
+        "batch_size": 100
+    }] } });
+    let r = admin.put(&section).json(&body).send().await.unwrap();
+    let (status, text) = (r.status().as_u16(), r.text().await.unwrap());
+    assert!((400..500).contains(&status), "{status}: {text}");
+    assert_eq!(text.matches("r10-nest-rule").count(), 1, "{text}");
+    assert!(text.len() < 1500, "{} bytes: {text}", text.len());
+}
+
+/// UX r10 #2: a run that fails waits the rule's own interval. A failing 24h
+/// rule ran every minute. The rule here (destination holds its source) loads
+/// with a warning, and every run of it ends fatal.
+#[tokio::test]
+async fn test_replication_failed_run_waits_the_rule_interval() {
+    let server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(
+            "
+replication:
+  enabled: true
+  tick_interval: \"30s\"
+  rules:
+    - name: r10-failing-rule
+      enabled: true
+      source: { bucket: r10-fail-bkt, prefix: \"a/\" }
+      destination: { bucket: r10-fail-bkt, prefix: \"\" }
+      interval: \"24h\"
+",
+        )
+        .build()
+        .await;
+    let client = server.s3_client().await;
+    client
+        .create_bucket()
+        .bucket("r10-fail-bkt")
+        .send()
+        .await
+        .ok();
+    let admin = admin_http_client(&server.endpoint()).await;
+    let run = fire_run_now(&admin, &server.endpoint(), "r10-failing-rule").await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let row = job_row(&admin, &server.endpoint(), "replication:r10-failing-rule").await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let wait = row["next_due_at"].as_i64().unwrap() - now;
+    assert!(
+        wait > 86_000,
+        "a failed 24h rule is due again in {wait}s: {row}"
+    );
+}
+
 /// Scheduler regression: a rule added via the storage section should run
 /// automatically when due, without calling the run-now endpoint.
 #[tokio::test]

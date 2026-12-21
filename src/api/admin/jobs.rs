@@ -158,6 +158,9 @@ pub struct JobScope {
     pub prefix: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The prefix inside `target` that a rule writes under.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_prefix: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -321,6 +324,8 @@ pub(super) fn replication_scope(rule: &crate::config_sections::ReplicationRule) 
         bucket: rule.source.bucket.clone(),
         prefix: (!rule.source.prefix.is_empty()).then(|| rule.source.prefix.clone()),
         target: Some(rule.destination.bucket.clone()),
+        target_prefix: (!rule.destination.prefix.is_empty())
+            .then(|| rule.destination.prefix.clone()),
     }
 }
 
@@ -333,6 +338,12 @@ pub(super) fn lifecycle_scope(rule: &crate::config_sections::LifecycleRule) -> J
         target: match &rule.action {
             crate::config_sections::LifecycleAction::Transition(t) => {
                 Some(t.destination.bucket.clone())
+            }
+            _ => None,
+        },
+        target_prefix: match &rule.action {
+            crate::config_sections::LifecycleAction::Transition(t) => {
+                (!t.destination.prefix.is_empty()).then(|| t.destination.prefix.clone())
             }
             _ => None,
         },
@@ -439,6 +450,7 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
             bucket: j.bucket.clone(),
             prefix: None,
             target,
+            target_prefix: None,
         },
         trigger: "oneoff",
         enabled: None,
@@ -1577,6 +1589,19 @@ mod tests {
             parse_job_id("replication:a:b"),
             Some((JobSubsystem::Replication, "a:b"))
         );
+    }
+
+    /// R10-5: the scope of a replication rule names the destination prefix too.
+    #[test]
+    fn replication_scope_keeps_the_destination_prefix() {
+        let rule: crate::config_sections::ReplicationRule = serde_yaml::from_str(
+            "name: r\nsource: {bucket: releases, prefix: apps/}\ndestination: {bucket: releases, prefix: copies/}\ninterval: 24h\n",
+        )
+        .unwrap();
+        let v = serde_json::to_value(replication_scope(&rule)).unwrap();
+        assert_eq!(v["prefix"], "apps/");
+        assert_eq!(v["target"], "releases");
+        assert_eq!(v["target_prefix"], "copies/");
     }
 
     #[test]

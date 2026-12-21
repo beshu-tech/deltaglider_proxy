@@ -1203,7 +1203,7 @@ where
     // storage root. Also normalises the uppercase/underscore drift vs s3s.
     if let Err(e) = crate::security::validate_bucket_name(bucket) {
         tracing::warn!("form-POST DENY | reason=invalid_bucket_name | bucket={bucket} err={e:?}");
-        return Err(S3Error::InvalidBucketName(bucket.to_string()));
+        return Err(S3Error::InvalidBucketName(e.to_string()));
     }
     // Read the cap from the (hot-reloadable) engine so a runtime
     // `max_object_size` change applies here too.

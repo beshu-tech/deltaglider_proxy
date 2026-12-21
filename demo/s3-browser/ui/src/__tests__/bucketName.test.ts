@@ -39,7 +39,15 @@ test('the example name is valid and never the name of a bucket that exists (UX r
 test('the shared name list: same verdict as the proxy for every name (UX r9 #7)', () => {
   const list = JSON.parse(
     readFileSync(new URL('../../../../../tests/fixtures/bucket_names.json', import.meta.url), 'utf8'),
-  ) as { valid: string[]; invalid: string[] };
+  ) as { valid: string[]; invalid: string[]; reasons: Record<string, string> };
   for (const n of list.valid) assert.equal(bucketNameError(n), null, `${n} must be valid`);
   for (const n of list.invalid.filter((x) => x !== '')) assert.notEqual(bucketNameError(n), null, `${n} must be refused`);
+});
+
+// R10-7: the proxy answers CreateBucket with the same sentence (src/security.rs, bucket_name_errors_use_the_shared_sentences).
+test('the sentence of each refused name is the proxy sentence', () => {
+  const list = JSON.parse(
+    readFileSync(new URL('../../../../../tests/fixtures/bucket_names.json', import.meta.url), 'utf8'),
+  ) as { invalid: string[]; reasons: Record<string, string> };
+  for (const n of list.invalid.filter((x) => x !== '')) assert.equal(bucketNameError(n), list.reasons[n], n);
 });

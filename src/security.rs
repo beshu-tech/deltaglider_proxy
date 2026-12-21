@@ -272,40 +272,43 @@ pub const RESERVED_BUCKET_PREFIXES: &[&str] = &["xn--", "sthree-", "amzn-s3-demo
 pub const RESERVED_BUCKET_SUFFIXES: &[&str] =
     &["-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3"];
 
+/// The sentence of each rule: the S3 answer to CreateBucket and the bucket-name
+/// field of the admin UI say the same words (`bucketName.ts`; the shared list
+/// tests/fixtures/bucket_names.json holds one sentence per name).
 impl std::fmt::Display for BucketNameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BucketNameError::Empty => write!(f, "Bucket name cannot be empty"),
+            BucketNameError::Empty => write!(f, "A bucket name cannot be empty."),
             BucketNameError::BadLength(len) => write!(
                 f,
-                "Bucket name must be between 3 and 63 characters long, got {len}"
+                "A bucket name has 3 to 63 characters (this one has {len})."
             ),
-            BucketNameError::BadChar => write!(
-                f,
-                "Bucket name can only contain lowercase letters, numbers, hyphens, and dots"
-            ),
+            BucketNameError::BadChar => {
+                write!(f, "Use only lowercase letters, digits, dots and hyphens.")
+            }
             BucketNameError::ConsecutiveDots => {
-                write!(f, "Bucket name must not contain consecutive dots")
+                write!(f, "A bucket name cannot have two dots in a row.")
             }
-            BucketNameError::BadStart => {
-                write!(f, "Bucket name must start with a letter or number")
-            }
-            BucketNameError::BadEnd => write!(f, "Bucket name must end with a letter or number"),
-            BucketNameError::IpLike => {
-                write!(f, "Bucket name must not be formatted as an IP address")
-            }
-            BucketNameError::DotNextToHyphen => {
-                write!(f, "Bucket name must not have a dot next to a hyphen")
-            }
-            BucketNameError::ReservedPrefix(p) => {
+            BucketNameError::BadStart | BucketNameError::BadEnd => {
                 write!(
                     f,
-                    "Bucket name must not start with the reserved prefix '{p}'"
+                    "A bucket name must start and end with a letter or digit."
                 )
             }
-            BucketNameError::ReservedSuffix(x) => {
-                write!(f, "Bucket name must not end with the reserved suffix '{x}'")
+            BucketNameError::IpLike => {
+                write!(f, "A bucket name cannot look like an IP address.")
             }
+            BucketNameError::DotNextToHyphen => {
+                write!(f, "A bucket name cannot have a dot next to a hyphen.")
+            }
+            BucketNameError::ReservedPrefix(p) => write!(
+                f,
+                "A bucket name cannot start with \"{p}\": AWS keeps it for its own use."
+            ),
+            BucketNameError::ReservedSuffix(x) => write!(
+                f,
+                "A bucket name cannot end with \"{x}\": AWS keeps it for its own use."
+            ),
         }
     }
 }
@@ -351,15 +354,15 @@ pub fn validate_bucket_name(name: &str) -> Result<(), BucketNameError> {
     if name.is_empty() {
         return Err(BucketNameError::Empty);
     }
-    let len = name.len();
-    if !(3..=63).contains(&len) {
-        return Err(BucketNameError::BadLength(len));
-    }
     if !name
         .chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
     {
         return Err(BucketNameError::BadChar);
+    }
+    let len = name.len();
+    if !(3..=63).contains(&len) {
+        return Err(BucketNameError::BadLength(len));
     }
     if name.contains("..") {
         return Err(BucketNameError::ConsecutiveDots);
@@ -1212,6 +1215,22 @@ mod tests {
         for n in list["invalid"].as_array().unwrap() {
             let n = n.as_str().unwrap();
             assert!(validate_bucket_name(n).is_err(), "{n:?} must be refused");
+        }
+    }
+
+    /// R10-7: one sentence per rule, the same words as the admin UI.
+    #[test]
+    fn bucket_name_errors_use_the_shared_sentences() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/bucket_names.json")).unwrap();
+        let reasons = list["reasons"].as_object().unwrap();
+        for n in list["invalid"].as_array().unwrap() {
+            let n = n.as_str().unwrap();
+            if n.is_empty() {
+                continue;
+            }
+            let said = validate_bucket_name(n).unwrap_err().to_string();
+            assert_eq!(said, reasons[n].as_str().unwrap(), "{n:?}");
         }
     }
 

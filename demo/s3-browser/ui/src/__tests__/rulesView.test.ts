@@ -237,7 +237,21 @@ describe('rulesView: forms', () => {
     expect(replicationErrors(same, [], exists).destination).toMatch(/holds the source/);
     expect(replicationErrors({ ...same, srcPrefix: 'a/', dstPrefix: '' }, [], exists).destination).toMatch(/holds the source/);
     expect(replicationErrors({ ...same, srcPrefix: 'a/', dstPrefix: 'b/' }, [], exists).destination).toBeUndefined();
-    expect(replicationErrors({ ...same, srcPrefix: '', dstPrefix: 'mirror/' }, [], exists).destination).toBeUndefined();
+    expect(replicationErrors({ ...same, srcPrefix: 'a/', dstPrefix: 'a/b/' }, [], exists).destination).toMatch(/inside the source/);
+  });
+  test('errors: a destination inside the source prefix, a missing source bucket (UX r10 #1, #2)', () => {
+    const f = { ...replicationFormOf(null, []), name: 'r', srcBucket: 'releases', dstBucket: 'releases', srcPrefix: 'builds/', dstPrefix: 'builds/sub/' };
+    const exists = (b: string) => b !== 'nope-src';
+    expect(replicationErrors(f, [], exists).destination).toMatch(/inside the source/);
+    expect(replicationErrors({ ...f, srcPrefix: '', dstPrefix: 'mirror/' }, [], exists).destination).toMatch(/inside the source/);
+    // A glob can stop the copy of its own output: the proxy judges that rule.
+    expect(replicationErrors({ ...f, exclude: 'sub/**' }, [], exists).destination).toBeUndefined();
+    // Disjoint prefixes, and another bucket, are fine.
+    expect(replicationErrors({ ...f, dstPrefix: 'other/' }, [], exists).destination).toBeUndefined();
+    expect(replicationErrors({ ...f, dstBucket: 'mirror' }, [], exists).destination).toBeUndefined();
+    const gone = { ...f, srcBucket: 'nope-src', dstBucket: 'mirror' };
+    expect(replicationErrors(gone, [], exists).source).toMatch(/nope-src does not exist/);
+    expect(replicationErrors(gone, [], () => null).source).toBeUndefined();
   });
 });
 

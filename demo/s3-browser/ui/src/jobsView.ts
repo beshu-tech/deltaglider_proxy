@@ -12,6 +12,7 @@
 
 import type { ConflictPolicy, FixAction, JobRunEntry, RerunVerdict } from './adminApi';
 import { formatBytes, formatDuration } from './utils';
+import { failureReason } from './failureReason';
 import { ruleUid } from './ruleUid';
 import { formatDateTime } from './dateTime';
 
@@ -35,7 +36,7 @@ export interface JobRow {
   id: string; // "replication:<rule>" | "lifecycle:<rule>" | "maintenance:<n>"
   kind: JobKind;
   name: string;
-  scope: { bucket: string; prefix?: string; target?: string };
+  scope: { bucket: string; prefix?: string; target?: string; target_prefix?: string };
   trigger: 'continuous' | 'scheduled' | 'oneoff' | string;
   enabled?: boolean;
   paused?: boolean;
@@ -169,7 +170,7 @@ export function runEndedMessage(row: JobRow, verb?: LifecycleVerb): { type: 'suc
   const label =
     input.scanned > 0 || row.trigger === 'oneoff' ? deriveMeter(input).label : 'the Runs tab has its counts';
   const what = `${kindLabel(row.kind)} "${row.name}"`;
-  if (row.status === 'failed') return { type: 'error', text: `${what}: the run failed${row.last_error ? ` — ${row.last_error}` : ''}` };
+  if (row.status === 'failed') return { type: 'error', text: `${what}: the run failed${row.last_error ? ` — ${failureReason(row.last_error)}` : ''}` };
   if (row.progress.failed > 0)
     return { type: 'warning', text: `${what}: the run finished with errors — ${label}` };
   if (row.status === 'cancelled' || row.status === 'paused') return { type: 'warning', text: `${what}: the run stopped — ${label}` };
@@ -685,7 +686,7 @@ export function lastReencryptText(rows: readonly JobRow[], bucket: string): { te
       break;
     case 'failed':
       return {
-        text: `${bucket}: the last re-encrypt job failed${last.last_error ? ` (${last.last_error})` : ''}.`,
+        text: `${bucket}: the last re-encrypt job failed${last.last_error ? ` (${failureReason(last.last_error)})` : ''}.`,
         clean: false,
       };
     case 'cancelled':
@@ -854,6 +855,7 @@ function ruleScope(rule: NamedRule): JobRow['scope'] {
       bucket: rule.source.bucket ?? '',
       prefix: rule.source.prefix || undefined,
       target: rule.destination?.bucket || undefined,
+      target_prefix: rule.destination?.prefix || undefined,
     };
   }
   return { bucket: rule.bucket ?? '', prefix: rule.prefix || undefined };
@@ -862,7 +864,8 @@ function ruleScope(rule: NamedRule): JobRow['scope'] {
 /** One line for the Scope column: `bucket/prefix → target`, or "". */
 export function scopeText(scope: JobRow['scope']): string {
   if (!scope.bucket && !scope.target) return '';
-  return `${scope.bucket}${scope.prefix ? `/${scope.prefix}` : ''}${scope.target ? ` → ${scope.target}` : ''}`;
+  const target = scope.target ? `${scope.target}${scope.target_prefix ? `/${scope.target_prefix}` : ''}` : '';
+  return `${scope.bucket}${scope.prefix ? `/${scope.prefix}` : ''}${target ? ` → ${target}` : ''}`;
 }
 
 /** One rule editor's staged rules and its last server snapshot. */
@@ -1342,7 +1345,10 @@ export function failuresCountText(shown: number, total: number | null | undefine
  */
 export function groupFailureErrors(failures: readonly { error: string }[]): { error: string; count: number }[] {
   const counts = new Map<string, number>();
-  for (const f of failures) counts.set(f.error, (counts.get(f.error) ?? 0) + 1);
+  for (const f of failures) {
+    const error = failureReason(f.error);
+    counts.set(error, (counts.get(error) ?? 0) + 1);
+  }
   return [...counts.entries()]
     .filter(([, c]) => c > 1)
     .map(([error, count]) => ({ error, count }))
@@ -1351,8 +1357,9 @@ export function groupFailureErrors(failures: readonly { error: string }[]): { er
 
 /** The reason of a failed run: the error of its first recorded failure, cut at 200 characters; null when none was recorded. */
 export function runFailureReason(runId: number, failures: readonly { run_id?: number | null; error: string }[]): string | null {
-  const text = failures.find((f) => f.run_id === runId)?.error.trim();
-  if (!text) return null;
+  const raw = failures.find((f) => f.run_id === runId)?.error.trim();
+  if (!raw) return null;
+  const text = failureReason(raw);
   return text.length > 200 ? `${text.slice(0, 199)}…` : text;
 }
 

@@ -36,9 +36,24 @@ function put(out: RuleFieldErrors, field: string, error: string | null) {
 }
 
 /**
+ * Pure: how the destination scope of a replication rule overlaps its source,
+ * or null. The same rule as the proxy (`destination_covers_source` and the
+ * nesting check, src/replication/planner.rs and src/config_sections.rs): one
+ * bucket, and one prefix holds the other. A destination inside the source is
+ * safe only when a glob stops the copy of its own output, so a rule with a
+ * glob is left to the proxy.
+ */
+function replicationScopeOverlap(rule: ReplicationRuleConfig): 'holds-source' | 'inside-source' | null {
+  if (rule.destination.bucket.trim() !== rule.source.bucket.trim()) return null;
+  const src = normalizePrefix(rule.source.prefix);
+  const dst = normalizePrefix(rule.destination.prefix);
+  if (src.startsWith(dst)) return 'holds-source';
+  const globs = (rule.include_globs?.length ?? 0) + (rule.exclude_globs?.length ?? 0);
+  return dst.startsWith(src) && globs === 0 ? 'inside-source' : null;
+}
+
+/**
  * Pure: why the destination of a replication rule cannot be saved, or null.
- * The same rule as the proxy (`destination_covers_source`, src/replication/planner.rs):
- * one bucket, and the destination prefix is the source prefix or a parent of it.
  * `exists` answers for a bucket name: true, false, or null when it is not known.
  */
 function replicationDestinationError(
@@ -47,11 +62,22 @@ function replicationDestinationError(
 ): string | null {
   const dst = rule.destination.bucket.trim();
   if (!dst) return 'Choose the bucket to copy into.';
-  if (dst === rule.source.bucket.trim() && normalizePrefix(rule.source.prefix).startsWith(normalizePrefix(rule.destination.prefix))) {
+  const overlap = replicationScopeOverlap(rule);
+  if (overlap === 'holds-source') {
     return 'The destination holds the source. Use another bucket, or a destination prefix outside the source prefix.';
+  }
+  if (overlap === 'inside-source') {
+    return 'The destination is inside the source. The rule would copy its own copies again and again. Use another bucket, or a destination prefix outside the source prefix.';
   }
   if (exists?.(dst) === false) return `The bucket ${dst} does not exist. Create it first.`;
   return null;
+}
+
+/** Pure: why the source of a replication rule cannot be saved, or null. */
+function replicationSourceError(rule: ReplicationRuleConfig, exists?: (bucket: string) => boolean | null): string | null {
+  const src = rule.source.bucket.trim();
+  if (!src) return 'Choose the bucket to copy from.';
+  return exists?.(src) === false ? `The bucket ${src} does not exist. Create it first.` : null;
 }
 
 /** Pure: the errors of one replication rule, by field. */
@@ -62,7 +88,7 @@ export function replicationRuleErrors(
 ): RuleFieldErrors {
   const out: RuleFieldErrors = {};
   put(out, 'name', nameError(rule, rules));
-  put(out, 'source', rule.source.bucket.trim() ? null : 'Choose the bucket to copy from.');
+  put(out, 'source', replicationSourceError(rule, exists));
   put(out, 'destination', replicationDestinationError(rule, exists));
   Object.assign(out, replicationRuleFieldErrors(rule));
   put(out, 'batch_size', BATCH(numText(rule.batch_size)));

@@ -490,6 +490,23 @@ pub(crate) fn interception(
     (method == axum::http::Method::HEAD && root).then_some(Interception::HeadProbe)
 }
 
+/// Pure: the refusal of a CreateBucket (`PUT /<bucket>`, no query) whose name
+/// breaks a naming rule, with the sentence of that rule. s3s refuses most
+/// bad names while it parses the path, with no reason; this runs before it,
+/// after authorization, so the answer says why.
+pub(crate) fn create_bucket_name_refusal(
+    method: &axum::http::Method,
+    uri: &axum::http::Uri,
+) -> Option<crate::api::S3Error> {
+    if method != axum::http::Method::PUT || uri.query().is_some() {
+        return None;
+    }
+    let target = crate::api::request_target::RequestTarget::from_uri(uri).ok()?;
+    let bucket = target.bucket_only()?;
+    let why = crate::security::validate_bucket_name(bucket).err()?;
+    Some(crate::api::S3Error::InvalidBucketName(why.to_string()))
+}
+
 /// The answer to a multipart POST that is no browser form upload.
 pub(crate) fn multipart_refusal() -> crate::api::S3Error {
     crate::api::S3Error::InvalidRequest(
@@ -648,7 +665,10 @@ where
             // buffers its file in memory before it refuses it.
             Some(Interception::MultipartRefused) => return multipart_refusal().into_response(),
             Some(Interception::HeadProbe | Interception::BrowserRoot) | None => {
-                return next.run(request).await
+                return match create_bucket_name_refusal(request.method(), request.uri()) {
+                    Some(refusal) => refusal.into_response(),
+                    None => next.run(request).await,
+                };
             }
         };
 
@@ -1329,7 +1349,32 @@ mod backend_share_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{head_range_is_partial, is_acl_request, status_forbids_body, strip_forbidden_body};
+    use super::{
+        create_bucket_name_refusal, head_range_is_partial, is_acl_request, status_forbids_body,
+        strip_forbidden_body,
+    };
+
+    /// R10-7: only a CreateBucket with a bad name is refused here, with the rule's sentence.
+    #[test]
+    fn create_bucket_name_refusal_covers_only_a_bucket_create() {
+        use axum::http::Method;
+        let refuse = |m: &Method, uri: &str| create_bucket_name_refusal(m, &uri.parse().unwrap());
+        let said = refuse(&Method::PUT, "/Bad_Name").map(|e| match e {
+            crate::api::S3Error::InvalidBucketName(why) => why,
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(
+            said.as_deref(),
+            Some("Use only lowercase letters, digits, dots and hyphens.")
+        );
+        assert!(refuse(&Method::PUT, "/Bad_Name/").is_some());
+        assert!(refuse(&Method::PUT, "/good-name").is_none());
+        // Other operations on a bucket, an object, and other verbs go to s3s.
+        assert!(refuse(&Method::PUT, "/Bad_Name?acl").is_none());
+        assert!(refuse(&Method::PUT, "/Bad_Name/key").is_none());
+        assert!(refuse(&Method::GET, "/Bad_Name").is_none());
+        assert!(refuse(&Method::PUT, "/").is_none());
+    }
 
     #[test]
     fn bodyless_statuses() {

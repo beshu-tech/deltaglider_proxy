@@ -2109,23 +2109,36 @@ pub fn replication_gate(
     }
 }
 
-/// Destination buckets of the rules that a write adds or points at another
-/// bucket (sorted, one each). Pure. A rule that a write leaves as it was is
-/// not judged, so a bucket that vanished later cannot block an edit of
-/// another rule. The admin write refuses the ones that no backend lists.
-pub fn new_replication_destinations(
+/// Which bucket of a rule a write adds or changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RuleSide {
+    Source,
+    Destination,
+}
+
+/// Buckets (sorted, one each) that a write adds to a rule on one side: a new
+/// rule, or a rule that points that side at another bucket. Pure. A side that
+/// a write leaves as it was is not judged, so a bucket that vanished later
+/// cannot block an edit of another rule. The admin write refuses the ones
+/// that no backend lists.
+pub fn new_replication_buckets(
     old: &ReplicationConfig,
     new: &ReplicationConfig,
+    side: RuleSide,
 ) -> Vec<String> {
+    let bucket = |r: &ReplicationRule| match side {
+        RuleSide::Source => r.source.bucket.clone(),
+        RuleSide::Destination => r.destination.bucket.clone(),
+    };
     let mut out: Vec<String> = new
         .rules
         .iter()
         .filter(|r| {
             !old.rules
                 .iter()
-                .any(|o| o.name == r.name && o.destination.bucket == r.destination.bucket)
+                .any(|o| o.name == r.name && bucket(o) == bucket(r))
         })
-        .map(|r| r.destination.bucket.clone())
+        .map(bucket)
         .collect();
     out.sort();
     out.dedup();
@@ -2238,17 +2251,7 @@ pub fn replication_nesting_errors(rules: &[ReplicationRule]) -> Vec<String> {
                 let mut next_path = path.clone();
                 next_path.push(h.name);
                 if next.len() > MAX_KEY_LEN {
-                    errors.push(format!(
-                        "replication rule(s) {} copy their own output into a deeper \
-                         prefix without end (e.g. a destination inside the source \
-                         prefix) — move the destination out of the source scope, or \
-                         exclude it with exclude_globs",
-                        next_path
-                            .iter()
-                            .map(|n| format!("'{n}'"))
-                            .collect::<Vec<_>>()
-                            .join(" -> ")
-                    ));
+                    errors.push(nesting_error_message(&next_path));
                     break 'search;
                 }
                 stack.push((h.dst_bucket.to_string(), next, next_path));
@@ -2258,6 +2261,34 @@ pub fn replication_nesting_errors(rules: &[ReplicationRule]) -> Vec<String> {
     errors.sort();
     errors.dedup();
     errors
+}
+
+/// The nesting error for the rules on a growing path. Each rule is named once
+/// (sorted), and the list stops at `MAX_NAMES` so a long chain stays short.
+fn nesting_error_message(path: &[&str]) -> String {
+    const MAX_NAMES: usize = 5;
+    let names: std::collections::BTreeSet<&str> = path.iter().copied().collect();
+    let shown: Vec<String> = names
+        .iter()
+        .take(MAX_NAMES)
+        .map(|n| format!("'{n}'"))
+        .collect();
+    let more = names.len().saturating_sub(MAX_NAMES);
+    let list = if more > 0 {
+        format!("{} and {more} more", shown.join(", "))
+    } else {
+        shown.join(", ")
+    };
+    let (noun, verb) = if names.len() == 1 {
+        ("rule", "copies its")
+    } else {
+        ("rules", "copy their")
+    };
+    format!(
+        "replication {noun} {list} {verb} own output into a deeper prefix without end \
+         (e.g. a destination inside the source prefix) — move the destination out of the \
+         source scope, or exclude it with exclude_globs"
+    )
 }
 
 pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
@@ -3421,6 +3452,10 @@ mod tests {
         )
         .expect_err("b/ -> b/backup/ must be fatal");
         assert!(err.iter().any(|e| e.contains("self")), "{err:?}");
+        // R10-1: each rule is named once; the message stays short.
+        assert_eq!(err.len(), 1, "{err:?}");
+        assert_eq!(err[0].matches("'self'").count(), 1, "{err:?}");
+        assert!(err[0].len() < 300, "{err:?}");
         // Two rules that together grow the key: a/ -> c/x/, c/ -> a/y/.
         assert!(gate(
             &clean,
@@ -3601,14 +3636,25 @@ mod tests {
         let old = one(vec![rule("a", ("src", ""), ("gone", "m/"), "1h")]);
         // Unchanged, or only its interval changed: nothing is judged.
         let same = one(vec![rule("a", ("src", ""), ("gone", "m/"), "2h")]);
-        assert!(new_replication_destinations(&old, &same).is_empty());
+        assert!(new_replication_buckets(&old, &same, RuleSide::Destination).is_empty());
         // A new rule, and a rule with a new destination bucket.
         let more = one(vec![
             rule("a", ("src", ""), ("other", "m/"), "1h"),
             rule("b", ("src", ""), ("nope", ""), "1h"),
             rule("c", ("src", ""), ("nope", ""), "1h"),
         ]);
-        assert_eq!(new_replication_destinations(&old, &more), ["nope", "other"]);
+        assert_eq!(
+            new_replication_buckets(&old, &more, RuleSide::Destination),
+            ["nope", "other"]
+        );
+        // R10-2: the source side is judged the same way.
+        assert!(new_replication_buckets(&old, &same, RuleSide::Source).is_empty());
+        let moved = one(vec![rule("a", ("elsewhere", ""), ("gone", "m/"), "1h")]);
+        assert_eq!(
+            new_replication_buckets(&old, &moved, RuleSide::Source),
+            ["elsewhere"]
+        );
+        assert!(new_replication_buckets(&old, &moved, RuleSide::Destination).is_empty());
     }
 
     #[test]

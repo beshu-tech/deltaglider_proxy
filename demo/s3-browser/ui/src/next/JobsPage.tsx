@@ -17,6 +17,7 @@ import { PathBar } from '../kit/PathBar';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
+import { failureReason } from '../failureReason';
 import { failureText } from './errorText';
 import { ListHead, LoadFailed } from './ListParts';
 import { HealMetadataDialog, ReencryptBucketsDialog } from './JobStartDialogs';
@@ -400,7 +401,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
                 below={
                   <span className="next-lines">
                     <code className="kit-mono"><PathText text={failureObject(f)} /></code>
-                    <span>{f.error}</span>
+                    <span>{failureReason(f.error)}</span>
                   </span>
                 }
               />

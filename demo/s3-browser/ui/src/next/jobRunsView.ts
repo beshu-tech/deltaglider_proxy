@@ -1,6 +1,7 @@
 // Pure words and rules of the Jobs page on the new interface: the runs list, a run's detail, Stop and Remove.
 // Server: api/admin/job_runs.rs (list), api/admin/jobs.rs (actions), config_db/job_store (status, retention). Facts: jobRunsView.test.ts.
 import type { RunEntry, RunFilters } from '../adminApi';
+import { failureReason } from '../failureReason';
 import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText } from '../jobsView';
 import { NO_VALUE } from '../kit/logic';
 import { isRuleRun, runFiltersFromQuery, runFiltersToQuery, runOriginLabel, runSubject, runTitle, RUN_KIND_OPTIONS } from '../runsView';
@@ -228,7 +229,7 @@ export function dataText(run: Pick<RunEntry, 'progress'>): string {
  */
 export function runNote(run: Pick<RunEntry, 'status' | 'last_error'>): { text: string; tone: Tone } | null {
   if (!run.last_error) return null;
-  const text = capital(run.last_error.trim().replace(/\.$/, ''));
+  const text = capital(failureReason(run.last_error.trim()).replace(/\.$/, ''));
   if (run.status === 'failed') return { text, tone: 'bad' };
   return { text: `Note from the proxy: ${text}`, tone: run.status === 'completed' ? 'warn' : 'neutral' };
 }

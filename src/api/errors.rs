@@ -362,6 +362,8 @@ impl S3Error {
         let message = match self {
             S3Error::UploadsPaused => crate::disk_watch::UPLOADS_PAUSED_MESSAGE.to_string(),
             S3Error::Gated { error, .. } => return error.to_xml(request_id),
+            // The sentence of the naming rule that the name breaks.
+            S3Error::InvalidBucketName(why) if !why.is_empty() => why.clone(),
             other => other.to_string(),
         };
         let resource = match self {

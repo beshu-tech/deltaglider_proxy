@@ -4,7 +4,7 @@ This guide shows you how to mirror a bucket to a second backend with a replicati
 
 ## 1. Prepare the destination bucket
 
-The destination bucket must exist, and it must route to the backend that holds the copies. In the example, `releases-dr` routes to `aws-dr`. [How to route a bucket to a different backend](route-a-bucket-to-a-backend.md) shows how to set the route in the admin UI and in YAML.
+The source bucket and the destination bucket must both exist, and the destination bucket must route to the backend that holds the copies. When the destination is in the same bucket as the source, its prefix must lie outside the source prefix: the proxy refuses a rule whose destination holds the source, and a rule whose destination lies inside the source, because such a rule would copy its own copies again and again. A glob that excludes the destination from the copy makes the second case safe. In the example, `releases-dr` routes to `aws-dr`. [How to route a bucket to a different backend](route-a-bucket-to-a-backend.md) shows how to set the route in the admin UI and in YAML.
 
 ## 2. Create the rule
 

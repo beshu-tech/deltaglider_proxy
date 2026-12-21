@@ -31,6 +31,7 @@ import type {
   StorageSectionBody,
 } from '../../adminApi';
 import { getJobRuns, killRun, runJobAction } from '../../adminApi';
+import { failureReason } from '../../failureReason';
 import type { JobAction, JobDisplayRow, JobRow, JobWatch } from '../../jobsView';
 import {
   availableActions,
@@ -850,12 +851,12 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
                   openDrawer(d.row.id, 'failures');
                 }}
               >
-                {failed.toLocaleString()} failed
+                Show failures
               </Button>
             )}
             {d.row.last_error && (
-              <Text type="danger" style={{ display: 'block', fontSize: 11, marginTop: 2 }} ellipsis title={d.row.last_error}>
-                {d.row.last_error}
+              <Text type="danger" style={{ display: 'block', fontSize: 11, marginTop: 2 }} ellipsis title={failureReason(d.row.last_error)}>
+                {failureReason(d.row.last_error)}
               </Text>
             )}
           </div>

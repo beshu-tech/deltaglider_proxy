@@ -4,6 +4,35 @@
     "", "ab", "My-Bucket", "a_b_c", "a..b", "-abc", ".abc", "abc-", "abc.",
     "a.-b", "a-.b", "xn--abc", "sthree-x", "sthree-configurator", "amzn-s3-demo-x",
     "x-s3alias", "x--ol-s3", "x.mrap", "x--x-s3", "x--table-s3",
-    "127.0.0.1", "10.0.0.1", "127.1", "0x7f.0.0.1", "1.2", "0177.0.0.1"
-  ]
+    "127.0.0.1", "10.0.0.1", "127.1", "0x7f.0.0.1", "1.2", "0177.0.0.1",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "reasons": {
+    "ab": "A bucket name has 3 to 63 characters (this one has 2).",
+    "My-Bucket": "Use only lowercase letters, digits, dots and hyphens.",
+    "a_b_c": "Use only lowercase letters, digits, dots and hyphens.",
+    "a..b": "A bucket name cannot have two dots in a row.",
+    "-abc": "A bucket name must start and end with a letter or digit.",
+    ".abc": "A bucket name must start and end with a letter or digit.",
+    "abc-": "A bucket name must start and end with a letter or digit.",
+    "abc.": "A bucket name must start and end with a letter or digit.",
+    "a.-b": "A bucket name cannot have a dot next to a hyphen.",
+    "a-.b": "A bucket name cannot have a dot next to a hyphen.",
+    "xn--abc": "A bucket name cannot start with \"xn--\": AWS keeps it for its own use.",
+    "sthree-x": "A bucket name cannot start with \"sthree-\": AWS keeps it for its own use.",
+    "sthree-configurator": "A bucket name cannot start with \"sthree-\": AWS keeps it for its own use.",
+    "amzn-s3-demo-x": "A bucket name cannot start with \"amzn-s3-demo-\": AWS keeps it for its own use.",
+    "x-s3alias": "A bucket name cannot end with \"-s3alias\": AWS keeps it for its own use.",
+    "x--ol-s3": "A bucket name cannot end with \"--ol-s3\": AWS keeps it for its own use.",
+    "x.mrap": "A bucket name cannot end with \".mrap\": AWS keeps it for its own use.",
+    "x--x-s3": "A bucket name cannot end with \"--x-s3\": AWS keeps it for its own use.",
+    "x--table-s3": "A bucket name cannot end with \"--table-s3\": AWS keeps it for its own use.",
+    "127.0.0.1": "A bucket name cannot look like an IP address.",
+    "10.0.0.1": "A bucket name cannot look like an IP address.",
+    "127.1": "A bucket name cannot look like an IP address.",
+    "0x7f.0.0.1": "A bucket name cannot look like an IP address.",
+    "1.2": "A bucket name cannot look like an IP address.",
+    "0177.0.0.1": "A bucket name cannot look like an IP address.",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "A bucket name has 3 to 63 characters (this one has 64)."
+  }
 }

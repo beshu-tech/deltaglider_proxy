@@ -44,7 +44,9 @@ test('the row shows the failure count and it opens the Failures tab', async () =
   renderWithQuery(<JobsPanel />);
   const link = await screen.findByRole('button', { name: '3 failed — show failures: db-archive' });
   expect(link.closest('[role="row"]')).not.toBeNull();
-  expect(within(link).getByText('3 failed')).toBeInTheDocument();
+  // R10-5: the count is shown once (in the meter); the link only says what it opens.
+  expect(within(link).getByText('Show failures')).toBeInTheDocument();
+  expect(within(link.closest('[role="row"]') as HTMLElement).getAllByText(/\b3 failed\b/)).toHaveLength(1);
   await user.click(link);
   expect(await screen.findByRole('tab', { name: 'Failures', selected: true })).toBeInTheDocument();
   expect(await screen.findByText('nightly/2026-06-10.dump')).toBeInTheDocument();

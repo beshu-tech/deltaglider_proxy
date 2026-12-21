@@ -1146,8 +1146,8 @@ async fn test_create_bucket_refuses_every_invalid_name_with_400() {
         serde_json::from_str(include_str!("fixtures/bucket_names.json")).unwrap();
     for name in list["invalid"].as_array().unwrap() {
         let name = name.as_str().unwrap();
-        // An empty name is the service root and 'My-Bucket' is not a URL-safe test: skip them.
-        if name.is_empty() || name.chars().any(|c| c.is_ascii_uppercase() || c == '_') {
+        // An empty name is the service root: skip it.
+        if name.is_empty() {
             continue;
         }
         let r = http
@@ -1159,6 +1159,12 @@ async fn test_create_bucket_refuses_every_invalid_name_with_400() {
         let body = r.text().await.unwrap();
         assert_eq!(status, 400, "{name}: {body}");
         assert!(body.contains("InvalidBucketName"), "{name}: {body}");
+        // R10-7: the answer says why, in the words of the admin UI.
+        let reason = list["reasons"][name]
+            .as_str()
+            .unwrap()
+            .replace('"', "&quot;");
+        assert!(body.contains(&reason), "{name}: {body}");
     }
     for name in list["valid"].as_array().unwrap() {
         let name = name.as_str().unwrap();

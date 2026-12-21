@@ -617,39 +617,52 @@ async fn listed_buckets(
         .collect()
 }
 
-/// The refusal of a write that adds a replication rule whose destination
-/// bucket no backend lists, or that is not declared in the new config. A
-/// failed listing refuses nothing: the answer is not known.
-pub(super) async fn missing_replication_destination(
+/// The refusal of a write that adds a replication rule whose source or
+/// destination bucket no backend lists, or that is not declared in the new
+/// config. A failed listing refuses nothing: the answer is not known.
+pub(super) async fn missing_replication_bucket(
     app: &AppState,
     old_cfg: &crate::config::Config,
     new_cfg: &crate::config::Config,
 ) -> Option<String> {
-    let wanted = crate::config_sections::new_replication_destinations(
-        &old_cfg.replication,
-        &new_cfg.replication,
-    );
+    use crate::config_sections::{new_replication_buckets, RuleSide};
+    let sides = [
+        (RuleSide::Source, "source"),
+        (RuleSide::Destination, "destination"),
+    ];
+    let wanted: Vec<(&str, Vec<String>)> = sides
+        .iter()
+        .map(|(side, label)| {
+            (
+                *label,
+                new_replication_buckets(&old_cfg.replication, &new_cfg.replication, *side),
+            )
+        })
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
     if wanted.is_empty() {
         return None;
     }
     let listed = app.engine.load().list_buckets_complete().await.ok()?;
-    let missing: Vec<&String> = wanted
-        .iter()
-        .filter(|n| {
-            !listed.iter().any(|b| b.eq_ignore_ascii_case(n))
-                && !new_cfg.buckets.keys().any(|b| b.eq_ignore_ascii_case(n))
+    let missing = |names: &[String]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| {
+                !listed.iter().any(|b| b.eq_ignore_ascii_case(n))
+                    && !new_cfg.buckets.keys().any(|b| b.eq_ignore_ascii_case(n))
+            })
+            .map(|n| format!("'{n}'"))
+            .collect()
+    };
+    wanted.iter().find_map(|(label, names)| {
+        let gone = missing(names);
+        (!gone.is_empty()).then(|| {
+            format!(
+                "config refused: the {label} bucket {} of a replication rule does not exist. \
+                 Create the bucket first",
+                gone.join(", ")
+            )
         })
-        .collect();
-    (!missing.is_empty()).then(|| {
-        format!(
-            "config refused: the destination bucket {} of a replication rule does not exist. \
-             Create the bucket first",
-            missing
-                .iter()
-                .map(|n| format!("'{n}'"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
     })
 }
 
@@ -718,7 +731,7 @@ async fn transition_gates(
     // A replication rule into a bucket that does not exist would fail at
     // every run: refuse the write that adds it.
     if forward {
-        if let Some(refusal) = missing_replication_destination(app, old_cfg, new_cfg).await {
+        if let Some(refusal) = missing_replication_bucket(app, old_cfg, new_cfg).await {
             return Err(refusal.into());
         }
     }

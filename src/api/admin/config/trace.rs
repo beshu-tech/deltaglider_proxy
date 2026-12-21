@@ -423,8 +423,8 @@ fn form_upload(
     use crate::api::handlers::form_post as form;
     use crate::api::S3Error;
     use TraceStage as S;
-    if crate::security::validate_bucket_name(bucket).is_err() {
-        return TraceOutcome::refused(S::FormUpload, &S3Error::InvalidBucketName(bucket.into()));
+    if let Err(why) = crate::security::validate_bucket_name(bucket) {
+        return TraceOutcome::refused(S::FormUpload, &S3Error::InvalidBucketName(why.to_string()));
     }
     // The live handler judges the length and the boundary before any field.
     if let Err(e) = form::form_body_len(input.headers, state.max_object_size) {

@@ -381,7 +381,7 @@ async fn dry_run_gates(
     )
     .await?;
     if let Some(refusal) =
-        super::transition::missing_replication_destination(&state.s3_state, old, new).await
+        super::transition::missing_replication_bucket(&state.s3_state, old, new).await
     {
         return Err(refusal.into());
     }
