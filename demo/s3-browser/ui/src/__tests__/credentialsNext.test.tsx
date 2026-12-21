@@ -43,6 +43,12 @@ test('the page shows the mode, the key ID and a masked secret; the secret value 
   expect(screen.getByRole('button', { name: 'Remove Credentials…' })).toBeInTheDocument();
 });
 
+test('the Admin Password caption ends its sentence (R9-4)', async () => {
+  view();
+  const caption = (await screen.findByText(/Reset a lost password with the CLI flag/)).closest('p');
+  expect(caption?.textContent).toMatch(/--set-bootstrap-password; the IAM database stays readable$/);
+});
+
 test('Change IAM Mode: Continue runs the dry run, the review says the effect and the server preview, the verb sends If-Match', async () => {
   const user = userEvent.setup();
   view();

@@ -311,7 +311,7 @@ When you set nothing, the proxy derives the limits below from the disk that hold
 | Spool budget | `DGP_SPOOL_MAX_BYTES` | 50% of the free space; 25% when the spool directory is on the same device as a filesystem backend root or the data directory |
 | Largest multipart object (per upload) | `DGP_SPOOL_RELAY_UPLOAD_MAX_BYTES` | half of the spool budget |
 | All open multipart uploads together | `DGP_MAX_TOTAL_MULTIPART_BYTES` | half of the spool budget |
-| Largest object | `max_object_size` (`DGP_MAX_OBJECT_SIZE`) | the lowest of the per-upload limit, what one principal can hold of the multipart total (75 % of it with the default share; a total of `0` admits no multipart part and is left out), the spool budget, and 5 TiB when a configured backend is S3. With the defaults this is 37.5 % of the spool budget |
+| Largest file | `max_object_size` (`DGP_MAX_OBJECT_SIZE`) | the lowest of the per-upload limit, what one principal can hold of the multipart total (75 % of it with the default share; a total of `0` admits no multipart part and is left out), the spool budget, and 5 TiB when a configured backend is S3. With the defaults this is 37.5 % of the spool budget |
 | Delta ceiling (not a setting) | none | a third of the spool budget; a quarter for a proxy-encrypted bucket and for a multipart upload |
 | Reference cache | `DGP_REFERENCE_CACHE_MAX_BYTES` | 16 references of the largest size, and at most the delta ceiling |
 | Multipart delta size | `DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES` | a quarter of the spool budget, at most 4 GiB |

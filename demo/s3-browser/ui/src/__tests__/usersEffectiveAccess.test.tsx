@@ -32,6 +32,12 @@ const open = () =>
   );
 const traces = () => http.calls.filter((c) => c.path === '/_/api/admin/config/trace');
 
+test('the Key field shows an example while it is empty, like Client IP Address (R9-11)', async () => {
+  open();
+  await screen.findByRole('heading', { name: 'Effective Access' });
+  expect(screen.getByRole('textbox', { name: 'Key' })).toHaveAttribute('placeholder', 'builds/releases/app-1.0.zip');
+});
+
 test('a key: one trace with the user id; the answer names the deciding rule and its group', async () => {
   http.on('POST', '/_/api/admin/config/trace', trace({ user: 'ci-uploader', allowed: true, stage: 'policy', reason: 'allow_matched', action: 'read', list_scope: null, rules: [{ ...ENGINEERING.permissions[0], source: { kind: 'group', id: 1, name: 'Engineering' } }] }));
   open();

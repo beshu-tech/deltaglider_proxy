@@ -57,8 +57,16 @@ test('the page shows the rules in the order the proxy checks them, then the publ
   expect(pub).toHaveAttribute('href', '/_/admin/storage/buckets/docs?ui=next');
   expect(pub).toHaveTextContent('Unsigned reads and listings · guides/');
   // demo.rs:385-401 and objects.rs BulkActor::for_session: an admin session's bulk routes skip the rules; presigned URLs go through the S3 router.
-  expect(screen.getByText(/presigned and share links \(signed requests\), and the Objects view\. They do not check Settings, so a rule cannot lock you out of this page, nor the admin API’s object routes for an admin session or with open access: bulk copy, move and delete jobs, ZIP download, full listing and search/)).toBeInTheDocument();
-  expect(screen.getByText(/on this proxy only: other instances keep their own rules/)).toBeInTheDocument();
+  const footer = screen.getByText(/presigned and share links/).closest('.kit-paras') as HTMLElement;
+  const paragraphs = [...footer.querySelectorAll('p')].map((p) => p.textContent ?? '');
+  expect(paragraphs).toEqual([
+    'Rules check every S3 request: S3 clients, presigned and share links (signed requests), and the Objects view.',
+    'They do not check Settings, so a rule cannot lock you out of this page.',
+    'They do not check the admin API’s object routes for an admin session or with open access: bulk copy, move and delete jobs, ZIP download, full listing and search.',
+    'A change applies to the next request, also on open connections. It applies on this proxy only: other instances keep their own rules.',
+  ]);
+  // R9-12: no sentence of the footer is longer than 30 words.
+  for (const sentence of paragraphs.join(' ').split('. ')) expect(sentence.split(/\s+/).length, sentence).toBeLessThanOrEqual(30);
 });
 
 test('no rule and no public bucket: one placeholder with Add Rule…', async () => {

@@ -40,7 +40,7 @@ export function EffectiveAccess({ user, groups, onSessionExpired }: { user: IamU
         ) : (
           <EntryRow label="Bucket" mono value={bucket} onChange={setBucket} />
         )}
-        <EntryRow label={list ? 'Prefix' : 'Key'} mono value={key} onChange={setKey} placeholder={list ? 'Empty: the whole bucket' : undefined} />
+        <EntryRow label={list ? 'Prefix' : 'Key'} mono value={key} onChange={setKey} placeholder={list ? 'Empty: the whole bucket' : 'builds/releases/app-1.0.zip'} />
         <EntryRow label="Client IP Address" mono value={ip} onChange={setIp} placeholder="Empty: your own address" />
       </BoxedGroup>
       <div role="status" aria-label="Effective access answer">

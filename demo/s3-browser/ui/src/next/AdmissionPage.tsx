@@ -6,11 +6,12 @@ import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, EmptyRow, LinkRow, PropertyRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { Dialog, type DialogTarget } from '../kit/Dialog';
+import { Paragraphs } from '../kit/Paragraphs';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
-import { deleteEffect, moved, moveEffect, publicRules, ruleChange, ruleRow, withoutRule, withRule, type Effect, type Setting } from './admissionView';
+import { deleteEffect, moved, moveEffect, publicRules, RULES_SCOPE_NOTE, ruleChange, ruleRow, withoutRule, withRule, type Effect, type Setting } from './admissionView';
 import { RuleDialog } from './AdmissionDialogs';
 import { failureText } from './errorText';
 import { leafCaption, settingsHref } from './settingsNav';
@@ -197,9 +198,7 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
           </BoxedGroup>
         </>
       )}
-      <p className="next-caption">
-        Rules check every S3 request: S3 clients, presigned and share links (signed requests), and the Objects view. They do not check Settings, so a rule cannot lock you out of this page, nor the admin API’s object routes for an admin session or with open access: bulk copy, move and delete jobs, ZIP download, full listing and search. A change applies to the next request, also on open connections, on this proxy only: other instances keep their own rules
-      </p>
+      <Paragraphs className="next-caption" text={RULES_SCOPE_NOTE} />
 
       {edit && (
         <RuleDialog

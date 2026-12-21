@@ -131,7 +131,7 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
         caption={
           <>
             It opens the admin settings and signs their sessions. It is not the S3 secret, and it does not encrypt the IAM database. Reset a lost password with the CLI flag{' '}
-            <code className="kit-mono">--set-bootstrap-password</code>; the IAM database stays
+            <code className="kit-mono">--set-bootstrap-password</code>; the IAM database stays readable
           </>
         }
       >

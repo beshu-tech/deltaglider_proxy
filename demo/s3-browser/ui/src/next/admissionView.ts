@@ -333,3 +333,11 @@ export function moveEffect(list: AdmissionBlock[], held: AdmissionBlock, neighbo
 export function moveText(list: AdmissionBlock[], held: AdmissionBlock, neighbour: AdmissionBlock, dir: 'up' | 'down', s: PublicGrant[] | Setting): string | null {
   return moveEffect(list, held, neighbour, dir, s).text;
 }
+
+/** The note under the rule groups: what the rules check, what they skip, and how a change applies. */
+export const RULES_SCOPE_NOTE = [
+  'Rules check every S3 request: S3 clients, presigned and share links (signed requests), and the Objects view.',
+  'They do not check Settings, so a rule cannot lock you out of this page.',
+  'They do not check the admin API’s object routes for an admin session or with open access: bulk copy, move and delete jobs, ZIP download, full listing and search.',
+  'A change applies to the next request, also on open connections. It applies on this proxy only: other instances keep their own rules.',
+].join('\n\n');

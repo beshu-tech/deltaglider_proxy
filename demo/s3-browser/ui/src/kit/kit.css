@@ -796,6 +796,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  /* Room for the focus ring of the first button, so it never touches the text above. */
+  margin-block-start: 8px;
 }
 .kit-dialog__buttons .kit-btn {
   flex: 1 1 auto;

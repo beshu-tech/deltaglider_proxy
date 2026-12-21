@@ -1,4 +1,4 @@
-import { formatBytes } from './utils';
+import { sizeWords } from './storageStatusView';
 
 /** One limit of `GET /config` `limits`. */
 interface LimitValue {
@@ -28,7 +28,7 @@ export interface DerivedLimits {
 export interface DerivedLimitRow {
   id: string;
   label: string;
-  /** The value for a person: "8.0 GiB", "no cap", "off". */
+  /** The value for a person: "8 GiB", "no cap", "off". */
   value: string;
   /** Where the value comes from and how it was found. */
   help: string;
@@ -50,7 +50,7 @@ const ROWS: RowSpec[] = [
   { id: 'spool_budget', label: 'Spool budget', envVar: 'DGP_SPOOL_MAX_BYTES' },
   { id: 'per_upload', label: 'One multipart upload', envVar: 'DGP_SPOOL_RELAY_UPLOAD_MAX_BYTES', zero: 'no cap' },
   { id: 'total_multipart', label: 'All open multipart uploads', envVar: 'DGP_MAX_TOTAL_MULTIPART_BYTES', zero: 'none admitted' },
-  { id: 'max_object_size', label: 'Largest object', envVar: 'DGP_MAX_OBJECT_SIZE' },
+  { id: 'max_object_size', label: 'Largest file', envVar: 'DGP_MAX_OBJECT_SIZE' },
   { id: 'delta_ceiling', label: 'Delta ceiling' },
   { id: 'delta_ceiling_encrypted', label: 'Delta ceiling (encrypted bucket)' },
   { id: 'delta_ceiling_multipart', label: 'Delta ceiling (multipart upload)' },
@@ -63,7 +63,7 @@ export function derivedLimitRows(limits: DerivedLimits): DerivedLimitRow[] {
   return ROWS.flatMap((spec) => {
     const limit = limits[spec.id] as LimitValue | undefined;
     if (!limit) return [];
-    const value = limit.bytes === 0 && spec.zero ? spec.zero : formatBytes(limit.bytes);
+    const value = limit.bytes === 0 && spec.zero ? spec.zero : sizeWords(limit.bytes);
     // The detail of an auto value already says "auto".
     const help = limit.source === 'auto' ? limit.detail : `${limit.source}: ${limit.detail}`;
     return [{ id: spec.id, label: spec.label, value, help, source: limit.source, envVar: spec.envVar }];

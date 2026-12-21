@@ -679,7 +679,7 @@ export function LimitsPanel({ onSessionExpired }: PanelProps) {
             title="Space limits"
             description={`The proxy derives these values at start from the free space of the spool directory${
               config.limits.spool_dir ? ` (${config.limits.spool_dir})` : ''
-            } and from the largest object size. Each line says how its value was found. A variable sets a value by hand; a change needs a restart.`}
+            } and from the largest file size. Each line says how its value was found. A variable sets a value by hand; a change needs a restart.`}
           />
           {derivedLimitRows(config.limits).map((row) => (
             <FormField

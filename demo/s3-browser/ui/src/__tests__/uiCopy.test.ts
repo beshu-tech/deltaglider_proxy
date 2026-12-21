@@ -69,6 +69,11 @@ const RULES: { name: string; test: (line: string) => boolean }[] = [
     name: 'admin password encrypts the database (it does not)',
     test: (l) => /\b(re-)?encrypts (the )?(IAM|user|config) (database|DB)\b|\bwipes the IAM database\b/i.test(l),
   },
+  {
+    // A caption, intro or help text that ends on a separator was cut mid-sentence.
+    name: 'help text that ends on ; , or :',
+    test: (l) => /\b(caption|intro|help|below|hint|description|subtitle)=(\{?)(["'`])[^"'`\n]*[;,:]\3/.test(l),
+  },
 ];
 
 test('no UI copy violations in src/**/*.tsx', async () => {
