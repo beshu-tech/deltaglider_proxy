@@ -766,9 +766,12 @@
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
-/* The contents line takes its own row, with the same figure style as the rest. */
+/* The contents line takes its own row: the figure style of the rest, smaller so a sentence stays on one line on a phone. */
 .next-figure--wide {
   grid-column: 1 / -1;
+}
+.next-figure--wide dd {
+  font-size: 18px;
 }
 /* A phone: the ring is centred above the figures. */
 /* The column must not wrap: a wrapping column sizes the figures too tall. */

@@ -2884,6 +2884,16 @@ test.describe('Jobs', () => {
     }
   }
 
+  test('Jobs: at 390 px the Status, Kind and Bucket filters are one line each, the same height', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, JOBS);
+    await expect(page.getByRole('heading', { level: 1, name: 'Jobs' })).toBeVisible({ timeout: 30_000 });
+    const heights = await Promise.all(['Status', 'Kind', 'Bucket'].map(async (name) => Math.round((await page.getByRole('combobox', { name, exact: true }).locator('xpath=ancestor::div[contains(@class,"kit-row")][1]').boundingBox())!.height)));
+    expect(new Set(heights).size, `row heights ${heights}`).toBe(1);
+    await ctx.close();
+  });
+
   test('Jobs: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
     const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();
@@ -3272,6 +3282,20 @@ test.describe('Dashboard', () => {
       return route.fulfill({ status: 200, contentType: 'text/plain', body });
     });
   }
+
+  test('Dashboard: the section titles share one left edge', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await growingMetrics(page);
+    await signIn(page, DASHBOARD);
+    await expect(page.getByRole('heading', { level: 2, name: 'Recent Activity' })).toBeVisible({ timeout: 30_000 });
+    // The left edge of the title text itself, whatever box or padding holds it.
+    const left = (name: string) => page.getByRole('heading', { level: 2, name, exact: true }).evaluate((h) => {
+      const r = document.createRange();
+      r.selectNodeContents(h);
+      return Math.round(r.getBoundingClientRect().x);
+    });
+    expect(await left('Recent Activity'), 'Recent Activity and Updates').toBe(await left('Updates'));
+  });
 
   for (const theme of THEMES) {
     for (const width of WIDTHS) {
