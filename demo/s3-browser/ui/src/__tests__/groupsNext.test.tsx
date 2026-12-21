@@ -108,10 +108,10 @@ test('declarative IAM: read-only with the reason, and no control that writes', a
   }
 });
 
-test('the detail: the description applies on Enter; a refusal puts the stored text back and offers Retry', async () => {
+test('the detail: the description applies on Enter; a failed request puts the stored text back and offers Retry', async () => {
   const user = userEvent.setup();
   let refuse = true;
-  http.on('PUT', '/_/api/admin/groups/1', () => (refuse ? json({ error: 'forbidden' }, 403) : json(ENG)));
+  http.on('PUT', '/_/api/admin/groups/1', () => (refuse ? json({ error: 'unavailable' }, 503) : json(ENG)));
   screenOf(detail());
   const field = await screen.findByRole('textbox', { name: 'Description' });
   await user.clear(field);

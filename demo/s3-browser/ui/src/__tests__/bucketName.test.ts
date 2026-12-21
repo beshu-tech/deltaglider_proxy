@@ -2,6 +2,7 @@
 // user typed ("My_Bucket" became "mybucket"). They now keep the text and
 // say what is wrong, with the server's rules (src/security.rs).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'vitest';
 import { bucketNameError, exampleBucketName } from '../bucketName';
 
@@ -17,6 +18,13 @@ test('each rule names itself', () => {
   assert.match(bucketNameError('-abc')!, /start and end with a letter or digit/);
   assert.match(bucketNameError('abc.')!, /start and end with a letter or digit/);
   assert.match(bucketNameError('192.168.1.1')!, /IP address/);
+  assert.match(bucketNameError('a.-b')!, /dot next to a hyphen/);
+  assert.match(bucketNameError('xn--abc')!, /start with "xn--"/);
+  assert.match(bucketNameError('sthree-x')!, /start with "sthree-"/);
+  assert.match(bucketNameError('x-s3alias')!, /end with "-s3alias"/);
+  assert.match(bucketNameError('x--ol-s3')!, /end with "--ol-s3"/);
+  assert.match(bucketNameError('0x7f.0.0.1')!, /IP address/);
+  assert.match(bucketNameError('127.1')!, /IP address/);
   assert.equal(bucketNameError(''), null); // empty: no message, the button is off
 });
 
@@ -25,4 +33,13 @@ test('the example name is valid and never the name of a bucket that exists (UX r
   assert.equal(exampleBucketName(['releases', 'db-archive']), 'my-bucket');
   assert.equal(exampleBucketName(['my-bucket']), 'my-bucket-2');
   assert.equal(exampleBucketName(['my-bucket', 'my-bucket-2']), 'my-bucket-3');
+});
+
+// The Rust side reads the same file (src/security.rs, validate_bucket_name_matches_the_shared_name_list).
+test('the shared name list: same verdict as the proxy for every name (UX r9 #7)', () => {
+  const list = JSON.parse(
+    readFileSync(new URL('../../../../../tests/fixtures/bucket_names.json', import.meta.url), 'utf8'),
+  ) as { valid: string[]; invalid: string[] };
+  for (const n of list.valid) assert.equal(bucketNameError(n), null, `${n} must be valid`);
+  for (const n of list.invalid.filter((x) => x !== '')) assert.notEqual(bucketNameError(n), null, `${n} must be refused`);
 });

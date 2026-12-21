@@ -35,6 +35,7 @@ import {
   parseJobId,
   rowMeterInput,
   runDuration,
+  runFailureReason,
   runMeterInput,
   runsRefreshKey,
 } from '../../jobsView';
@@ -381,6 +382,14 @@ export default function JobDrawer({
               />
               {/* How each copied object moved: replication only. */}
               {runKind === 'replication' && <StrategyBand mix={jobStrategyMix(r)} />}
+              {(() => {
+                const why = r.errors > 0 || r.status === 'failed' ? runFailureReason(r.id, failuresQuery.data?.failures ?? []) : null;
+                return why ? (
+                  <Text type="danger" style={{ fontSize: 12 }}>
+                    {why}
+                  </Text>
+                ) : null;
+              })()}
             </div>
           ),
         },

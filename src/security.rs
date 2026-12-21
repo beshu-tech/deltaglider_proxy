@@ -257,7 +257,20 @@ pub enum BucketNameError {
     BadEnd,
     /// Name parses as an IP literal in some dotted notation (S3 forbids these).
     IpLike,
+    /// A dot next to a hyphen (`a.-b`, `a-.b`).
+    DotNextToHyphen,
+    /// Name starts with a prefix that AWS reserves (`xn--`, `sthree-`, ...).
+    ReservedPrefix(&'static str),
+    /// Name ends with a suffix that AWS reserves (`-s3alias`, `--ol-s3`, ...).
+    ReservedSuffix(&'static str),
 }
+
+/// Prefixes that AWS reserves for bucket names.
+pub const RESERVED_BUCKET_PREFIXES: &[&str] = &["xn--", "sthree-", "amzn-s3-demo-"];
+
+/// Suffixes that AWS reserves for bucket names.
+pub const RESERVED_BUCKET_SUFFIXES: &[&str] =
+    &["-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3"];
 
 impl std::fmt::Display for BucketNameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -280,6 +293,18 @@ impl std::fmt::Display for BucketNameError {
             BucketNameError::BadEnd => write!(f, "Bucket name must end with a letter or number"),
             BucketNameError::IpLike => {
                 write!(f, "Bucket name must not be formatted as an IP address")
+            }
+            BucketNameError::DotNextToHyphen => {
+                write!(f, "Bucket name must not have a dot next to a hyphen")
+            }
+            BucketNameError::ReservedPrefix(p) => {
+                write!(
+                    f,
+                    "Bucket name must not start with the reserved prefix '{p}'"
+                )
+            }
+            BucketNameError::ReservedSuffix(x) => {
+                write!(f, "Bucket name must not end with the reserved suffix '{x}'")
             }
         }
     }
@@ -311,7 +336,8 @@ pub fn unknown_access_key_label(attempted: &str) -> String {
 /// `s3s` framework, so this is the single in-crate source of the rule.
 ///
 /// Enforces the S3 DNS-compatible naming rules — 3-63 chars, lowercase
-/// ASCII + digits + `.` + `-`, start/end alphanumeric, no `..` — AND
+/// ASCII + digits + `.` + `-`, start/end alphanumeric, no `..`, no `.-` or
+/// `-.`, none of the reserved prefixes and suffixes (the AWS list) — AND
 /// rejects IP-shaped names via [`bucket_name_is_ip_like`]. The IP-rejection
 /// is security-relevant: an IP-shaped bucket name on the filesystem backend
 /// is harmless, but it breaks downstream SSRF heuristics that key off
@@ -343,6 +369,21 @@ pub fn validate_bucket_name(name: &str) -> Result<(), BucketNameError> {
     }
     if !name.ends_with(|c: char| c.is_ascii_alphanumeric()) {
         return Err(BucketNameError::BadEnd);
+    }
+    if name.contains(".-") || name.contains("-.") {
+        return Err(BucketNameError::DotNextToHyphen);
+    }
+    if let Some(p) = RESERVED_BUCKET_PREFIXES
+        .iter()
+        .find(|p| name.starts_with(**p))
+    {
+        return Err(BucketNameError::ReservedPrefix(p));
+    }
+    if let Some(x) = RESERVED_BUCKET_SUFFIXES
+        .iter()
+        .find(|x| name.ends_with(**x))
+    {
+        return Err(BucketNameError::ReservedSuffix(x));
     }
     if bucket_name_is_ip_like(name) {
         return Err(BucketNameError::IpLike);
@@ -1157,6 +1198,21 @@ mod tests {
         assert_eq!(validate_bucket_name("10.0.0.1"), Err(IpLike));
         // BSD shorthand and radix-tagged forms covered by bucket_name_is_ip_like.
         assert_eq!(validate_bucket_name("127.1"), Err(IpLike));
+    }
+
+    /// The UI test (`bucketName.test.ts`) reads the same file.
+    #[test]
+    fn validate_bucket_name_matches_the_shared_name_list() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/bucket_names.json")).unwrap();
+        for n in list["valid"].as_array().unwrap() {
+            let n = n.as_str().unwrap();
+            assert!(validate_bucket_name(n).is_ok(), "{n:?} must be valid");
+        }
+        for n in list["invalid"].as_array().unwrap() {
+            let n = n.as_str().unwrap();
+            assert!(validate_bucket_name(n).is_err(), "{n:?} must be refused");
+        }
     }
 
     // SsrfGuardedResolver: a literal IP used as a "host" resolves to itself via

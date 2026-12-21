@@ -593,6 +593,15 @@ impl From<crate::storage::StorageError> for S3Error {
             crate::storage::StorageError::InvalidRange(_) => S3Error::InvalidRange,
             crate::storage::StorageError::BucketNotFound(b) => S3Error::NoSuchBucket(b),
             crate::storage::StorageError::BucketNotEmpty(b) => S3Error::BucketNotEmpty(b),
+            crate::storage::StorageError::InvalidBucketName(msg) => S3Error::InvalidBucketName(msg),
+            crate::storage::StorageError::ClientRefused { status, code } => {
+                let text = format!("The storage backend refused the request: {code}");
+                if status == 409 {
+                    S3Error::InvalidBucketState(text)
+                } else {
+                    S3Error::InvalidRequest(text)
+                }
+            }
             crate::storage::StorageError::AlreadyExists(b) => S3Error::BucketAlreadyExists(b),
             crate::storage::StorageError::TooLarge { size, max } => S3Error::EntityTooLarge {
                 size,
@@ -996,6 +1005,21 @@ mod tests {
                 "BucketNotEmpty",
             ),
             (
+                "StorageError::InvalidBucketName",
+                s(StorageError::InvalidBucketName(st())),
+                400,
+                "InvalidBucketName",
+            ),
+            (
+                "StorageError::ClientRefused",
+                s(StorageError::ClientRefused {
+                    status: 400,
+                    code: "TooManyBuckets".into(),
+                }),
+                400,
+                "InvalidRequest",
+            ),
+            (
                 "StorageError::Throttled",
                 s(StorageError::Throttled(st())),
                 503,
@@ -1228,6 +1252,16 @@ mod tests {
                 format!("{name}::{v}")
             })
             .collect()
+    }
+
+    /// R9-7: a backend 409 on a bucket request stays a 409 for the client.
+    #[test]
+    fn a_backend_409_on_a_bucket_request_is_a_409() {
+        let e = S3Error::from(StorageError::ClientRefused {
+            status: 409,
+            code: "InvalidBucketState".into(),
+        });
+        assert_eq!(e.status_code().as_u16(), 409);
     }
 
     /// F15/F16: every variant of the three error enums has a row, the wire

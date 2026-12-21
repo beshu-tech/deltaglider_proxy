@@ -5,7 +5,7 @@
  * first had committed, and the form showed only the error while the rename
  * was live. Now both go in the one `PUT`; a refusal applies nothing.
  */
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -119,4 +119,18 @@ test('a new secret goes with one save only: the next save does not rotate it aga
   const [first, second] = http.callsTo('PUT', '/_/api/admin/users/1').map((c) => c.body);
   expect(first).toMatchObject({ secret_access_key: 'a-new-secret-0123456789' });
   expect(second).not.toHaveProperty('secret_access_key');
+});
+
+test('Delete user of the signed-in user: the refusal text shows in the form (UX r9 #15)', async () => {
+  const user = userEvent.setup();
+  http.on(
+    'DELETE',
+    '/_/api/admin/users/1',
+    json({ error: 'own_identity', message: 'You cannot delete dana: you are signed in as this user' }, 409),
+  );
+  renderWithQuery(<Host />);
+  await screen.findByDisplayValue('dana');
+  await user.click(screen.getByRole('button', { name: 'Delete user' }));
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  expect((await screen.findAllByText(/You cannot delete dana: you are signed in as this user/)).length).toBeGreaterThan(0);
 });

@@ -57,7 +57,7 @@ beforeEach(() => {
   http.on('GET', SECTION, () => sectionGet());
   http.on('PUT', SECTION, (req) => sectionPut(req));
   http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1'), row('lifecycle', 'l1')] }));
-  http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: ['src', 'dst', 'releases', 'releases-mirror', 'logs'].map((name) => ({ name })) }));
   http.on('GET', /\/_\/api\/admin\/jobs\/[^/]+\/runs/, () => json({ runs }));
   // One rule row, as Run Now and a rename read it again.
   http.on('GET', /^\/_\/api\/admin\/jobs\/(replication|lifecycle)%3A[^/?]+$/, (req) => {

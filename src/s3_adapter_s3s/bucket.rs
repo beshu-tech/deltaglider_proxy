@@ -123,6 +123,9 @@ pub(super) async fn create_bucket(
     req: s3s::S3Request<s3s::dto::CreateBucketInput>,
 ) -> s3s::S3Result<s3s::S3Response<s3s::dto::CreateBucketOutput>> {
     let bucket = req.input.bucket;
+    // The one name rule of a NEW bucket, before any backend is asked.
+    crate::security::validate_bucket_name(&bucket)
+        .map_err(|e| s3s::s3_error!(InvalidBucketName, "{}", e))?;
     // NOTE: CreateBucket is deliberately NOT gated by the
     // replication_target_only marker — an empty destination bucket must be
     // creatable (that's how a replication target is bootstrapped). The

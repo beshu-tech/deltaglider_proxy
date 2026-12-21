@@ -2,6 +2,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, getSectionVersioned, type SectionApplyResponse, type SectionName } from '../adminApi';
 import { applySection, persistFailureText } from '../applySection';
+import { Refused } from './retryOffer';
 import { fieldSentence } from './usersView';
 
 /** What a write may answer: the facts of a section PUT. An IAM write answers none of them. */
@@ -36,7 +37,7 @@ export function answerNotes(answer: WriteAnswer | void | null): string[] {
 
 /** A refusal in the answer (`ok: false`) as an error with the server text. */
 export function throwIfRefused(answer: WriteAnswer | void | null, fallback: string): void {
-  if (answer && answer.ok === false) throw new Error(answer.error || fallback);
+  if (answer && answer.ok === false) throw new Refused(answer.error || fallback);
 }
 
 /** A stored value and its version (null: the API has no version for it). */

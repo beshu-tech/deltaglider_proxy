@@ -380,6 +380,11 @@ async fn dry_run_gates(
         &state.s3_state.backend_capabilities,
     )
     .await?;
+    if let Some(refusal) =
+        super::transition::missing_replication_destination(&state.s3_state, old, new).await
+    {
+        return Err(refusal.into());
+    }
     super::conversion_start::refuse_running_rules(&state.s3_state, old, new, false).await?;
     let engine = state.s3_state.engine.load_full();
     let planned =

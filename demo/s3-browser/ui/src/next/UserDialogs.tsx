@@ -208,7 +208,7 @@ export function SecretDialog({ title, keys, onClose }: { title: string; keys: Cr
         describedBy={warnId}
         onEscape={stay}
         cancel={{ label: 'Cancel', onPress: stay }}
-        action={{ label: 'Close Without Saving', variant: 'destructive', onPress: closeWithoutSaving }}
+        action={{ label: 'Close Without the Key', variant: 'destructive', onPress: closeWithoutSaving }}
       >
         <Callout id={warnId}>{`The secret key of ${keys.user} is not copied or downloaded. It cannot be shown again`}</Callout>
       </ActionDialog>

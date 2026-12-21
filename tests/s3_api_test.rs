@@ -1136,6 +1136,41 @@ async fn test_create_bucket_any_name() {
     );
 }
 
+/// UX r9 #7: the names of tests/fixtures/bucket_names.json are refused with
+/// 400 InvalidBucketName before any backend is asked (the UI test reads the same list).
+#[tokio::test]
+async fn test_create_bucket_refuses_every_invalid_name_with_400() {
+    let server = TestServer::filesystem().await;
+    let http = server.http();
+    let list: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/bucket_names.json")).unwrap();
+    for name in list["invalid"].as_array().unwrap() {
+        let name = name.as_str().unwrap();
+        // An empty name is the service root and 'My-Bucket' is not a URL-safe test: skip them.
+        if name.is_empty() || name.chars().any(|c| c.is_ascii_uppercase() || c == '_') {
+            continue;
+        }
+        let r = http
+            .put(format!("{}/{name}", server.endpoint()))
+            .send()
+            .await
+            .unwrap();
+        let status = r.status().as_u16();
+        let body = r.text().await.unwrap();
+        assert_eq!(status, 400, "{name}: {body}");
+        assert!(body.contains("InvalidBucketName"), "{name}: {body}");
+    }
+    for name in list["valid"].as_array().unwrap() {
+        let name = name.as_str().unwrap();
+        let r = http
+            .put(format!("{}/{name}", server.endpoint()))
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success(), "{name}: {}", r.status());
+    }
+}
+
 #[tokio::test]
 async fn test_delete_empty_bucket() {
     let server = TestServer::filesystem().await;

@@ -459,6 +459,17 @@ test('Delete User from the row menu: focus goes to the next row, not to the page
   await waitFor(() => expect(screen.getByRole('button', { name: 'dana Menu' })).toHaveFocus());
 });
 
+test('Delete User of the signed-in user: the dialog says why, and nothing offers Retry (UX r9 #15)', async () => {
+  const user = userEvent.setup();
+  http.on('DELETE', '/_/api/admin/users/3', json({ error: 'own_identity', message: 'You cannot delete ci-uploader: you are signed in as this user' }, 409));
+  screenOf(<UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'ci-uploader Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete User…' }));
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete User' }));
+  expect(await screen.findByText(/You cannot delete ci-uploader: you are signed in as this user/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+});
+
 test('a user the server does not know: the not-found state is the page h1', async () => {
   screenOf(<UserDetail name="gone" navigate={navigate} onSessionExpired={vi.fn()} />);
   expect(await screen.findByRole('heading', { level: 1, name: 'No User Named “gone”' })).toBeInTheDocument();

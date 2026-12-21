@@ -1268,12 +1268,12 @@ test.describe('Objects states', () => {
         expect(fakeJob.cancels(), 'one cancel').toBe(1);
         await fakeJob.stop();
 
-        // A delete that did not start says so with Retry, and the row stays.
+        // A delete that the server refuses (403) says so with no Retry, and the row stays.
         const refuse = await holdWrites(page, /^\/_\/api\/admin\/jobs$/, 'refuse');
         await page.getByRole('button', { name: 'notes.txt Menu' }).click();
         await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
         await expect(page.getByRole('status').getByText(/^Nothing was deleted\. /)).toBeVisible({ timeout: 10_000 });
-        await expect(page.getByRole('status').getByRole('button', { name: 'Retry' })).toBeVisible();
+        await expect(page.getByRole('status').getByRole('button', { name: 'Retry' })).toHaveCount(0);
         await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible();
         await check(page, testInfo, `objects-delete-not-sent-${tag}`);
         await refuse.stop();
@@ -2683,13 +2683,15 @@ test.describe('Replication and Lifecycle', () => {
   const REPLICATION = '/_/admin/storage/replication?ui=next';
   const LIFECYCLE = '/_/admin/storage/lifecycle?ui=next';
   const SECTION = '/_/api/admin/config/section/storage';
-  // Off, and on buckets that do not exist: no rule runs while the tests look at them.
+  // Off, and the source and the lifecycle bucket do not exist: no rule runs while the tests look at them. The destination must exist.
   const REPL = { name: 'rc-repl', enabled: false, source: { bucket: 'rc-repl-src', prefix: '' }, destination: { bucket: 'rc-repl-dst', prefix: 'copy/' }, interval: '24h', batch_size: 100, replicate_deletes: true, conflict: 'newer-wins', include_globs: [], exclude_globs: [] };
   const EXPIRE = { name: 'rc-expire', enabled: false, bucket: 'rc-lc-none', prefix: 'logs/', action: 'delete', expire_after: '30d', include_globs: [], exclude_globs: [], batch_size: 100 };
   let before: { replication?: { rules?: unknown[] }; lifecycle?: { rules?: unknown[] } } = {};
 
   async function putRules(baseURL: string | undefined, replication: unknown[], lifecycle: unknown[]) {
     const ctx = await admin(baseURL);
+    const made = await ctx.post('/_/api/admin/buckets', { data: { name: 'rc-repl-dst', backend_name: 'default' } });
+    expect([200, 201, 409], await made.text()).toContain(made.status());
     const res = await ctx.put(SECTION, { data: { replication: { rules: replication }, lifecycle: { rules: lifecycle } } });
     expect(res.ok(), await res.text()).toBe(true);
     await ctx.dispose();
@@ -3569,7 +3571,7 @@ test.describe('Users', () => {
         await secret.getByRole('button', { name: 'Close' }).click();
         const ask = page.getByRole('dialog', { name: 'Close Without the Secret Key?' });
         await expect(ask).toBeVisible();
-        await ask.getByRole('button', { name: 'Close Without Saving' }).click();
+        await ask.getByRole('button', { name: 'Close Without the Key' }).click();
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect(table.getByRole('link', { name })).toBeVisible();
 
@@ -3657,7 +3659,7 @@ test.describe('Users', () => {
     await expect(secret.getByRole('button', { name: 'Show Secret Key' })).toBeVisible({ timeout: 30_000 });
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Close Without the Secret Key?' })).toBeVisible();
-    await page.getByRole('button', { name: 'Close Without Saving' }).focus();
+    await page.getByRole('button', { name: 'Close Without the Key' }).focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expectFocused(table.getByRole('link', { name }), 'secret step');

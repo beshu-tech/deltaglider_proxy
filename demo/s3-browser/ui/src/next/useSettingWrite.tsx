@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { isStaleVersion } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { failureText } from './errorText';
+import { mayRetry } from './retryOffer';
 import { answerNotes, EditGoneError, ListChangedError, throwIfRefused, writeList, type ListTarget, type Versioned, type WriteAnswer } from './settingWrite';
 import { fieldSentence } from './usersView';
 
@@ -57,8 +57,8 @@ export function usePageWrites(onSessionExpired: () => void): PageWrites {
     if (isSessionExpired(e)) latest.current.onSessionExpired();
     else latest.current.toast({
       title: fieldSentence(failureText(e, failText)),
-      // A Retry would send the same stale version again.
-      action: retry && !isStaleVersion(e) ? { label: 'Retry', onAction: retry } : undefined,
+      // A refusal, and a stale version, would come back the same.
+      action: retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined,
     });
   }, []);
 

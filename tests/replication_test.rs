@@ -393,6 +393,49 @@ async fn test_replication_sparse_dest_prefix_tree() {
     );
 }
 
+/// UX r9 #8: the admin write refuses a rule whose destination bucket does not
+/// exist, and one whose destination holds its source; a rule into a real
+/// bucket still saves.
+#[tokio::test]
+async fn test_replication_rule_refuses_a_missing_destination_and_a_same_scope_rule() {
+    let server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(SCHEDULER_EMPTY_YAML)
+        .build()
+        .await;
+    let client = server.s3_client().await;
+    for b in ["refuse-src", "refuse-dst"] {
+        client.create_bucket().bucket(b).send().await.ok();
+    }
+    let admin = admin_http_client(&server.endpoint()).await;
+    let section = format!("{}/_/api/admin/config/section/storage", server.endpoint());
+    let put = |src: &str, dst: &str, dst_prefix: &str| {
+        let body = serde_json::json!({ "replication": { "rules": [{
+            "name": "r9-rule",
+            "enabled": true,
+            "source": { "bucket": src, "prefix": "" },
+            "destination": { "bucket": dst, "prefix": dst_prefix },
+            "interval": "1h",
+            "batch_size": 100
+        }] } });
+        admin.put(&section).json(&body).send()
+    };
+    let r = put("refuse-src", "does-not-exist", "").await.unwrap();
+    let (status, text) = (r.status().as_u16(), r.text().await.unwrap());
+    assert!(
+        (400..500).contains(&status) && text.contains("does not exist"),
+        "{status}: {text}"
+    );
+    let r = put("refuse-src", "refuse-src", "").await.unwrap();
+    let (status, text) = (r.status().as_u16(), r.text().await.unwrap());
+    assert!(
+        (400..500).contains(&status) && text.contains("contains the source"),
+        "{status}: {text}"
+    );
+    let r = put("refuse-src", "refuse-dst", "mirror/").await.unwrap();
+    assert!(r.status().is_success(), "{}", r.text().await.unwrap());
+}
+
 /// Scheduler regression: a rule added via the storage section should run
 /// automatically when due, without calling the run-now endpoint.
 #[tokio::test]

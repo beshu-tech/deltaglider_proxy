@@ -179,10 +179,10 @@ test('Delete Bucket on an empty bucket deletes it; a refusal stays in the dialog
   expect(http.calls.filter((c) => c.method === 'DELETE')).toHaveLength(2);
 });
 
-test('the detail: compression applies at once with the stored version; a refusal shows the stored value and Retry', async () => {
+test('the detail: compression applies at once with the stored version; a failed request shows the stored value and Retry', async () => {
   const user = userEvent.setup();
   let refuse = true;
-  http.on('PUT', SECTION, () => (refuse ? json({ error: 'forbidden' }, 403) : json({ ok: true })));
+  http.on('PUT', SECTION, () => (refuse ? json({ error: 'unavailable' }, 503) : json({ ok: true })));
   screenOf(detail());
   const select = await screen.findByRole('combobox', { name: 'Compression' });
   await user.selectOptions(select, 'off');

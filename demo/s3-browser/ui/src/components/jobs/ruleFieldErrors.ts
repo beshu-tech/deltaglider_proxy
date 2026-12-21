@@ -14,6 +14,7 @@
  */
 import type { LifecycleRuleConfig, ReplicationRuleConfig } from '../../adminApi';
 import { v } from '../../validation';
+import { normalizePrefix } from '../../storagePath';
 import { lifecycleRuleFieldErrors, replicationRuleFieldErrors } from './humanDuration';
 
 export type RuleFieldErrors = Partial<Record<string, string>>;
@@ -34,15 +35,35 @@ function put(out: RuleFieldErrors, field: string, error: string | null) {
   if (error) out[field] = error;
 }
 
+/**
+ * Pure: why the destination of a replication rule cannot be saved, or null.
+ * The same rule as the proxy (`destination_covers_source`, src/replication/planner.rs):
+ * one bucket, and the destination prefix is the source prefix or a parent of it.
+ * `exists` answers for a bucket name: true, false, or null when it is not known.
+ */
+function replicationDestinationError(
+  rule: ReplicationRuleConfig,
+  exists?: (bucket: string) => boolean | null,
+): string | null {
+  const dst = rule.destination.bucket.trim();
+  if (!dst) return 'Choose the bucket to copy into.';
+  if (dst === rule.source.bucket.trim() && normalizePrefix(rule.source.prefix).startsWith(normalizePrefix(rule.destination.prefix))) {
+    return 'The destination holds the source. Use another bucket, or a destination prefix outside the source prefix.';
+  }
+  if (exists?.(dst) === false) return `The bucket ${dst} does not exist. Create it first.`;
+  return null;
+}
+
 /** Pure: the errors of one replication rule, by field. */
 export function replicationRuleErrors(
   rule: ReplicationRuleConfig,
   rules: readonly ReplicationRuleConfig[] = [rule],
+  exists?: (bucket: string) => boolean | null,
 ): RuleFieldErrors {
   const out: RuleFieldErrors = {};
   put(out, 'name', nameError(rule, rules));
   put(out, 'source', rule.source.bucket.trim() ? null : 'Choose the bucket to copy from.');
-  put(out, 'destination', rule.destination.bucket.trim() ? null : 'Choose the bucket to copy into.');
+  put(out, 'destination', replicationDestinationError(rule, exists));
   Object.assign(out, replicationRuleFieldErrors(rule));
   put(out, 'batch_size', BATCH(numText(rule.batch_size)));
   return out;

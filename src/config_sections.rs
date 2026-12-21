@@ -2109,6 +2109,29 @@ pub fn replication_gate(
     }
 }
 
+/// Destination buckets of the rules that a write adds or points at another
+/// bucket (sorted, one each). Pure. A rule that a write leaves as it was is
+/// not judged, so a bucket that vanished later cannot block an edit of
+/// another rule. The admin write refuses the ones that no backend lists.
+pub fn new_replication_destinations(
+    old: &ReplicationConfig,
+    new: &ReplicationConfig,
+) -> Vec<String> {
+    let mut out: Vec<String> = new
+        .rules
+        .iter()
+        .filter(|r| {
+            !old.rules
+                .iter()
+                .any(|o| o.name == r.name && o.destination.bucket == r.destination.bucket)
+        })
+        .map(|r| r.destination.bucket.clone())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Resolves a virtual bucket name to its storage ([`crate::config::Config::storage_key_of`]).
 pub type StorageOf<'a> = &'a dyn Fn(&str) -> crate::config::StorageKey;
 
@@ -3566,6 +3589,26 @@ mod tests {
         let mut off = rule("off", ("releases", "a/"), ("releases", ""), "1h");
         off.enabled = false;
         assert!(gate(&clean, &one(off)).is_err());
+    }
+
+    /// R9-8: only a new rule, or a rule with another destination bucket, is judged.
+    #[test]
+    fn new_replication_destinations_names_only_what_the_write_adds() {
+        let one = |rs: Vec<ReplicationRule>| ReplicationConfig {
+            rules: rs,
+            ..Default::default()
+        };
+        let old = one(vec![rule("a", ("src", ""), ("gone", "m/"), "1h")]);
+        // Unchanged, or only its interval changed: nothing is judged.
+        let same = one(vec![rule("a", ("src", ""), ("gone", "m/"), "2h")]);
+        assert!(new_replication_destinations(&old, &same).is_empty());
+        // A new rule, and a rule with a new destination bucket.
+        let more = one(vec![
+            rule("a", ("src", ""), ("other", "m/"), "1h"),
+            rule("b", ("src", ""), ("nope", ""), "1h"),
+            rule("c", ("src", ""), ("nope", ""), "1h"),
+        ]);
+        assert_eq!(new_replication_destinations(&old, &more), ["nope", "other"]);
     }
 
     #[test]

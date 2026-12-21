@@ -10,6 +10,7 @@ import {
   undoFailedTitle, undoOutcome, undoTitle, type UndoResult,
 } from './delayedDelete';
 import { formatClock } from '../dateTime';
+import { mayRetry } from './retryOffer';
 
 /** One object to delete, with the version the listing showed. */
 export interface DeleteTarget {
@@ -174,7 +175,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
             action:
               kind === 'expired'
                 ? { label: 'Sign In…', onAction: onSignIn }
-                : before
+                : before && mayRetry(e)
                   ? { label: 'Retry', onAction: () => void undo(jobId, ids, notBeforeMs), undo: true, hint: undoHint() }
                   : undefined,
             until: before && kind !== 'expired' ? notBeforeMs : undefined,
@@ -302,7 +303,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         } else mark(ids, null);
         toast({
           title: notSentTitle(kind, e),
-          action: kind === 'expired' ? { label: 'Sign In…', onAction: onSignIn } : { label: 'Retry', onAction: () => void start(bucket, targets, kind === 'refused' ? undefined : press) },
+          action: kind === 'expired' ? { label: 'Sign In…', onAction: onSignIn } : mayRetry(e) ? { label: 'Retry', onAction: () => void start(bucket, targets, kind === 'refused' ? undefined : press) } : undefined,
         });
         return false;
       }

@@ -1349,6 +1349,13 @@ export function groupFailureErrors(failures: readonly { error: string }[]): { er
     .sort((a, b) => b.count - a.count);
 }
 
+/** The reason of a failed run: the error of its first recorded failure, cut at 200 characters; null when none was recorded. */
+export function runFailureReason(runId: number, failures: readonly { run_id?: number | null; error: string }[]): string | null {
+  const text = failures.find((f) => f.run_id === runId)?.error.trim();
+  if (!text) return null;
+  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
+}
+
 /**
  * What the Status cell of a row shows. A run in progress, and a one-off
  * (its row IS its run), show the meter. A settled rule shows its status

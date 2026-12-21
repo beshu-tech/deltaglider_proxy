@@ -150,6 +150,7 @@ test('the row menu Disable shows the same refusal as the batch', async () => {
   await u.click(screen.getByRole('menuitem', { name: 'Disable' }));
   expect(await screen.findByText(/You cannot disable eve: you are signed in as this user/)).toBeInTheDocument();
   expect(writes()).toEqual([expect.objectContaining({ method: 'PUT', path: '/_/api/admin/users/5', body: { enabled: false } })]);
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull(); // UX r9 #15
 });
 
 test('the Enabled switch of the user page shows the same refusal and stays on', async () => {
@@ -161,6 +162,7 @@ test('the Enabled switch of the user page shows the same refusal and stays on', 
   await u.click(sw);
   expect(await screen.findByText(/You cannot disable eve: you are signed in as this user/)).toBeInTheDocument();
   await waitFor(() => expect(sw).toBeChecked());
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull(); // UX r9 #15: a refusal offers no Retry
 });
 
 test('selecting a user keeps every column: headers and cells stay as many, the row menu becomes a gap', async () => {

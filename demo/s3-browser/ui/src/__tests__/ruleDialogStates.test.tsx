@@ -43,13 +43,13 @@ test('a bad interval shows its reason and the field points at it (R1-19)', async
 
 test('a refused save shows its reason in the alert colour and scrolls it into view (R1-16, R1-21)', async () => {
   const user = userEvent.setup();
-  dialog(vi.fn().mockRejectedValue(new Error('source and destination are the same')));
+  dialog(vi.fn().mockRejectedValue(new Error('the proxy refused the rule')));
   await user.type(screen.getByRole('textbox', { name: 'Name' }), 'r');
   await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[0], 'a');
-  await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[1], 'a');
+  await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[1], 'b');
   await user.click(screen.getByRole('button', { name: 'Add Rule' }));
   const alert = await screen.findByRole('alert');
-  expect(alert).toHaveTextContent(/same/i);
+  expect(alert).toHaveTextContent(/refused/i);
   expect(scrolled).toContain(alert);
 });
 

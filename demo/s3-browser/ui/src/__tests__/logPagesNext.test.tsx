@@ -219,9 +219,9 @@ describe('Event log', () => {
     expect(navigate).toHaveBeenLastCalledWith('/_/admin/integrations/event-outbox?ui=next&status=failed&sort=key-asc', { replace: true });
   });
 
-  test('Requeue on a failed row; a refusal is a toast with Retry; Delete Failed Events asks first', async () => {
+  test('Requeue on a failed row; a failed request is a toast with Retry; Delete Failed Events asks first', async () => {
     http.on('GET', '/_/api/admin/event-outbox', json(answer([event(1, 'failed'), event(2, 'pending')], 2)));
-    http.on('POST', '/_/api/admin/event-outbox/1/requeue', json({ error: 'nope' }, 403));
+    http.on('POST', '/_/api/admin/event-outbox/1/requeue', json({ error: 'nope' }, 503));
     http.on('POST', '/_/api/admin/event-outbox/purge-failed', json({ purged: 1 }));
     const user = userEvent.setup();
     screenOf(page());

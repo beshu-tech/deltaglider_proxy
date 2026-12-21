@@ -651,6 +651,15 @@ fn caller_user_id(
     }
 }
 
+/// THE refusal of an action on the user that the session signs in as (disable, delete).
+fn own_identity_error(verb: &str, name: &str) -> AdminError {
+    AdminError::coded(
+        "own_identity",
+        StatusCode::CONFLICT,
+        format!("You cannot {verb} {name}: you are signed in as this user"),
+    )
+}
+
 /// Why a batch enable/disable is refused; nothing is applied.
 #[derive(Debug, PartialEq, Eq)]
 enum BulkEnableRefusal {
@@ -666,11 +675,7 @@ impl From<BulkEnableRefusal> for AdminError {
         match r {
             BulkEnableRefusal::Empty => AdminError::invalid("user_ids cannot be empty"),
             BulkEnableRefusal::Unknown(id) => AdminError::not_found(format!("User {id} not found")),
-            BulkEnableRefusal::OwnIdentity(name) => AdminError::coded(
-                "own_identity",
-                StatusCode::CONFLICT,
-                format!("You cannot disable {name}: you are signed in as this user"),
-            ),
+            BulkEnableRefusal::OwnIdentity(name) => own_identity_error("disable", &name),
             BulkEnableRefusal::NeedsSecret(name) => AdminError::coded(
                 "needs_new_secret",
                 StatusCode::BAD_REQUEST,
@@ -807,11 +812,12 @@ async fn revoke_rotated_identity(state: &Arc<AdminState>, old_access_key: &str) 
 /// DELETE /api/admin/users/:id — delete a user.
 pub async fn delete_user(
     State(state): State<Arc<AdminState>>,
+    session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     axum::extract::Path(user_id): axum::extract::Path<i64>,
     headers: HeaderMap,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    match delete_user_inner(&state, user_id, &headers).await {
+    match delete_user_inner(&state, session.as_deref(), user_id, &headers).await {
         Ok(status) => status.into_response(),
         Err(DeleteRefusal::Lockout(e)) => AdminError::conflict(e.to_string()).into_response(),
         Err(DeleteRefusal::Other(e)) => e.into_response(),
@@ -832,6 +838,7 @@ impl<E: Into<AdminError>> From<E> for DeleteRefusal {
 
 async fn delete_user_inner(
     state: &Arc<AdminState>,
+    session: Option<&super::auth::AdminSessionCheck>,
     user_id: i64,
     headers: &HeaderMap,
 ) -> Result<StatusCode, DeleteRefusal> {
@@ -846,6 +853,15 @@ async fn delete_user_inner(
     // A14: under the DB lock, so a concurrent delete or config change sees
     // this one. Deleting a missing id changes nothing (the delete answers 404).
     let users_now = db.load_users()?;
+    // The user that this session signs in as stays: the delete would end the session.
+    if caller_user_id(session, &users_now) == Some(user_id) {
+        let name = users_now
+            .iter()
+            .find(|u| u.id == user_id)
+            .map(|u| u.name.as_str())
+            .unwrap_or_default();
+        return Err(DeleteRefusal::Other(own_identity_error("delete", name)));
+    }
     if users_now.iter().any(|u| u.id == user_id) {
         let when_empty = state.iam_state.load().when_empty();
         let after = users_now.iter().filter(|u| u.id != user_id);

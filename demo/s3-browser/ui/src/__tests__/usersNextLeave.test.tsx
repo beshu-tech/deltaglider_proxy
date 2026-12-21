@@ -73,7 +73,7 @@ async function createUser(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('dialog', { name: 'User Created' });
 }
 
-test('Back with an unsaved new secret asks in place; Cancel stays, Close Without Saving leaves, Forward shows no stale dialog', async () => {
+test('Back with an unsaved new secret asks in place; Cancel stays, Close Without the Key leaves, Forward shows no stale dialog', async () => {
   const user = userEvent.setup();
   start(DANA_URL, LIST);
   await createUser(user);
@@ -86,7 +86,7 @@ test('Back with an unsaved new secret asks in place; Cancel stays, Close Without
   expect(window.location.pathname + window.location.search).toBe(LIST);
 
   await back();
-  await user.click(await screen.findByRole('button', { name: 'Close Without Saving' }));
+  await user.click(await screen.findByRole('button', { name: 'Close Without the Key' }));
   await waitFor(() => expect(window.location.pathname + window.location.search).toBe(DANA_URL));
   expect(await screen.findByRole('heading', { level: 1, name: 'dana' })).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -127,7 +127,7 @@ test('Back with an unsaved rotated secret asks in place first', async () => {
   await back();
   expect(await screen.findByRole('dialog', { name: 'Close Without the Secret Key?' })).toBeInTheDocument();
   expect(window.location.pathname + window.location.search).toBe(CI_URL);
-  await user.click(screen.getByRole('button', { name: 'Close Without Saving' }));
+  await user.click(screen.getByRole('button', { name: 'Close Without the Key' }));
   await waitFor(() => expect(window.location.pathname + window.location.search).toBe(DANA_URL));
   expect(await screen.findByRole('heading', { level: 1, name: 'dana' })).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).toBeNull();

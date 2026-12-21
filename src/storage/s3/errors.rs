@@ -52,6 +52,12 @@ impl std::fmt::Display for S3Op {
 }
 
 impl S3Op {
+    /// An op whose request is about a bucket the client named: a backend
+    /// refusal with an S3 code on it is the client's, not the proxy's.
+    pub(super) fn names_a_client_bucket(&self) -> bool {
+        matches!(self, S3Op::CreateBucket | S3Op::Other("delete_bucket"))
+    }
+
     /// Returns true if this operation is a bucket-level operation where a 403
     /// should be treated as BucketNotFound (S3-compatible providers like MinIO
     /// and Ceph return 403 for non-existent buckets).
@@ -181,6 +187,37 @@ pub(super) fn bucket_level_403_means_absent(op: &S3Op, code: &str) -> bool {
     op.is_bucket_level() && !matches!(op, S3Op::CreateBucket) && !code_is_credential_refusal(code)
 }
 
+/// Pure: a 4xx code that blames the proxy's own setup (its credentials,
+/// signature, clock or region), never the client's request.
+fn code_is_proxy_side_fault(code: &str) -> bool {
+    code_is_credential_refusal(code)
+        || matches!(
+            code,
+            "AuthorizationHeaderMalformed"
+                | "AuthorizationQueryParametersError"
+                | "RequestTimeTooSkewed"
+                | "IllegalLocationConstraintException"
+                | "InvalidLocationConstraint"
+                | "AuthorizationHeaderMalformedRegion"
+                | "MalformedXML"
+                | "MissingSecurityHeader"
+        )
+}
+
+/// Pure: a backend's error code as a short token of letters and digits.
+fn clean_code(code: &str) -> String {
+    let c: String = code
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(64)
+        .collect();
+    if c.is_empty() {
+        "unknown".to_string()
+    } else {
+        c
+    }
+}
+
 /// Pure: an S3 error code that says the request's credentials are wrong.
 fn code_is_credential_refusal(code: &str) -> bool {
     matches!(
@@ -252,6 +289,12 @@ pub(super) fn classify_response(
     // Explicit NoSuchBucket → bucket doesn't exist.
     if code == "NoSuchBucket" {
         return StorageError::BucketNotFound(bucket.to_string());
+    }
+    // The backend refuses the bucket name: a client error, whatever the op.
+    if code == "InvalidBucketName" {
+        return StorageError::InvalidBucketName(format!(
+            "{op}: the storage backend refused the bucket name"
+        ));
     }
     // DeleteBucket on a bucket that still holds objects or old versions
     // (B2 keeps every version): a 409 to the client, not a 500.
@@ -364,6 +407,17 @@ pub(super) fn classify_response(
         return StorageError::Throttled(format!("{} throttled: {}", op, detail));
     } else if code_is_quota(code) {
         return StorageError::QuotaExceeded(format!("{op} failed (status=0): {detail}"));
+    }
+    // A bucket request that the backend refuses with an S3 code (400, 409):
+    // the client's fault, not a 500. A bare status or a code of the proxy's
+    // own credentials or region stays a sanitised 500.
+    if let Some(s @ (400 | 409)) = status {
+        if op.names_a_client_bucket() && !code.is_empty() && !code_is_proxy_side_fault(code) {
+            return StorageError::ClientRefused {
+                status: s,
+                code: clean_code(code),
+            };
+        }
     }
     // The response came back but broke off or could not be read.
     if response_error {

@@ -171,10 +171,10 @@ function globErrors(rule: { name: string; include_globs: string[]; exclude_globs
   return out;
 }
 
-/** The field errors of a replication form: the classic checks (ruleFieldErrors.ts) and the globs. The proxy refuses an overlap of source and destination itself. */
-export function replicationErrors(f: ReplicationForm, otherNames: readonly string[]): Partial<Record<ReplicationField, string>> {
+/** The field errors of a replication form: the classic checks (ruleFieldErrors.ts) and the globs. The destination must be a bucket that exists and must not hold the source (the proxy refuses both too). */
+export function replicationErrors(f: ReplicationForm, otherNames: readonly string[], exists?: (bucket: string) => boolean | null): Partial<Record<ReplicationField, string>> {
   const rule = replicationRuleOf(f);
-  const all = replicationRuleErrors(rule, [rule, ...otherNames.map((name) => ({ ...rule, name }))]);
+  const all = replicationRuleErrors(rule, [rule, ...otherNames.map((name) => ({ ...rule, name }))], exists);
   const out: Partial<Record<ReplicationField, string>> = {};
   for (const k of ['name', 'source', 'destination', 'interval', 'batch_size'] as const) if (all[k]) out[k] = clean(all[k]);
   return { ...out, ...globErrors(rule) };
@@ -362,7 +362,7 @@ export function replicationEffect(held: ReplicationRuleConfig | null, next: Repl
   const newDest = held === null || spot(held.destination) !== spot(next.destination);
   const newSrc = held !== null && spot(held.source) !== spot(next.source);
   const lines: string[] = [];
-  const gone = missingBucketsLine(ctx, [next.source.bucket, next.destination.bucket]);
+  const gone = missingBucketsLine(ctx, [next.source.bucket]);
   if (gone) lines.push(gone);
   let destructive = false;
   if (reaches && next.replicate_deletes) {

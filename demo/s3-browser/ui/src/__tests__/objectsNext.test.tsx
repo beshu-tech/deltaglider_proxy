@@ -337,19 +337,20 @@ test('Undo after the job ran reads the job and says how many objects went', asyn
 });
 
 test.each([
-  ['a refused start', () => json({ error: 'conflict', message: 'a maintenance job holds the bucket' }, 409), true, /^Nothing was deleted\. /, 'Retry'],
+  ['a refused start', () => json({ error: 'conflict', message: 'a maintenance job holds the bucket' }, 409), true, /^Nothing was deleted\. /, null],
   ['an expired session', () => json({ error: 'unauthorized' }, 401), true, 'Nothing was deleted because your session expired; sign in, then delete again', 'Sign In…'],
   ['no network', () => {
     throw new TypeError('Failed to fetch');
   }, false, 'Nothing was deleted because you are offline', 'Retry'],
-])('a delete that did not start (%s) says so, brings the row back and offers the next step', async (_name, reply, online, words, button) => {
+])('a delete that did not start (%s) says so, brings the row back and offers the next step (a refusal offers none)', async (_name, reply, online, words, button) => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
   http.on('POST', '/_/api/admin/jobs', reply);
   show(DELETER);
   await userEvent.setup().click(await deleteItem());
   const status = screen.getByRole('status');
   await vi.waitFor(() => expect(status).toHaveTextContent(words));
-  expect(within(status).getByRole('button', { name: button })).toBeInTheDocument();
+  if (button) expect(within(status).getByRole('button', { name: button })).toBeInTheDocument();
+  else expect(within(status).queryByRole('button', { name: 'Retry' })).toBeNull();
   expect(await screen.findByRole('button', { name: 'a.txt Menu' })).toBeInTheDocument();
 });
 

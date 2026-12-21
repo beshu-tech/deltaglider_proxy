@@ -775,6 +775,18 @@ pub enum StorageError {
     #[error("Bucket not empty: {0}")]
     BucketNotEmpty(String),
 
+    /// The backend refused the bucket name (`InvalidBucketName`, 400): a
+    /// client error that no retry changes. Maps to 400 InvalidBucketName.
+    #[error("Invalid bucket name: {0}")]
+    InvalidBucketName(String),
+
+    /// The backend refused a bucket request for a reason of the client's
+    /// (a 400 or 409 with an S3 code, on an op that names the bucket). The
+    /// code is the backend's, cleaned to letters and digits. Maps to the
+    /// same status for the client, never a 500.
+    #[error("Backend refused the request: {code} (status {status})")]
+    ClientRefused { status: u16, code: String },
+
     /// Backend-side throttling — the upstream returned 503 SlowDown
     /// (or equivalent transient pressure signal). E-P1-1: distinct
     /// from `S3(...)` so the API layer can surface this as
@@ -907,6 +919,11 @@ impl StorageError {
                 detail: detail.clone(),
             },
             E::BucketNotEmpty(s) => E::BucketNotEmpty(s.clone()),
+            E::InvalidBucketName(s) => E::InvalidBucketName(s.clone()),
+            E::ClientRefused { status, code } => E::ClientRefused {
+                status: *status,
+                code: code.clone(),
+            },
             E::Throttled(s) => E::Throttled(s.clone()),
             E::WritesRefused(s) => E::WritesRefused(s.clone()),
             E::BucketReserved(s) => E::BucketReserved(s.clone()),

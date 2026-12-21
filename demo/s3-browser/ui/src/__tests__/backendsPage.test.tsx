@@ -111,7 +111,7 @@ test('Clear Legacy Key sends the id of the key as the key-removal confirmation',
   expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-key-removal']).toBe('k0');
 });
 
-test('Default Backend: a refused write puts the switch back and says why, with Retry', async () => {
+test('Default Backend: a refused write puts the switch back and says why, with no Retry', async () => {
   const user = userEvent.setup();
   http.on('GET', '/_/api/admin/config/section/storage', () => new Response(JSON.stringify(STORAGE), { status: 200, headers: { 'content-type': 'application/json', etag: '"v3"' } }));
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));
@@ -121,7 +121,7 @@ test('Default Backend: a refused write puts the switch back and says why, with R
   await user.click(sw);
   const toast = await screen.findByText(/failed its connection probe/);
   expect(toast).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   expect(sw).not.toBeChecked();
 });
 

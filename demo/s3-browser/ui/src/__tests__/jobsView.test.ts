@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
+  runFailureReason,
   savedRulesChangedByApply,
   ruleIdsChangedByApply,
   findEditorRule,
@@ -643,4 +644,18 @@ test('approxTimeUntil rounds a wait for a reader', () => {
   assert.equal(approxTimeUntil(now + 40 * min, now), '~40 min');
   assert.equal(approxTimeUntil(now + 13 * 60 * min + min, now), '~13 h');
   assert.equal(approxTimeUntil(now + 3 * 24 * 60 * min, now), '~3 days');
+});
+
+const fail = (run_id: number | null, error: string, id = 1) => ({ id, run_id, occurred_at: 1, object_key: 'a', error });
+test('runFailureReason: the error of the first failure of the run; none without one (UX r9 #8)', () => {
+  assert.equal(runFailureReason(7, [fail(8, 'other'), fail(7, 'The bucket does not exist')]), 'The bucket does not exist');
+  assert.equal(runFailureReason(7, [fail(8, 'other')]), null);
+  assert.equal(runFailureReason(7, []), null);
+  assert.equal(runFailureReason(7, [fail(7, '  ')]), null);
+});
+
+test('runFailureReason: a long reason is cut at 200 characters', () => {
+  const r = runFailureReason(1, [fail(1, 'x'.repeat(500))])!;
+  assert.equal(r.length, 200);
+  assert.ok(r.endsWith('…'));
 });

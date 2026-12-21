@@ -169,7 +169,8 @@ test.beforeAll(async () => {
 });
 
 // Puts back what the spec changed outside its own buckets, also after a failed test: the admission
-// rules, the public policy of its bucket and its three users. Every step runs; the failures are reported at the end.
+// rules, the public policy of its bucket and its two other users. Every step runs; the failures are reported at the end.
+// Its admin user stays: the proxy refuses to delete the user of the session, and the proxy of the spec is discarded.
 test.afterAll(async () => {
   const failures: string[] = [];
   const step = async (what: string, run: () => Promise<{ ok(): boolean; text(): Promise<string> }>) => {
@@ -190,14 +191,12 @@ test.afterAll(async () => {
   const listed = await admin.get('/_/api/admin/users');
   const users = listed.ok() ? ((await listed.json()) as Array<{ id: number; name: string }>) : [];
   if (!listed.ok()) failures.push(`list the users: ${await listed.text()}`);
-  // The admin user goes last: the session of the spec is its own.
-  for (const who of [READER, NOBODY, ADMIN]) {
+  for (const who of [READER, NOBODY]) {
     const user = users.find((u) => u.name === who.name);
     if (user) await step(`delete user ${who.name}`, () => admin.delete(`/_/api/admin/users/${user.id}`));
   }
-  // The state itself: with no user left the password signs in again, and the sections read as they did.
-  await step('sign in with the password again', () => admin.post('/_/api/admin/login', { data: { password: PASSWORD } }));
-  const names = [READER, NOBODY, ADMIN].map((u) => u.name);
+  // The state itself: the sections read as they did.
+  const names = [READER, NOBODY].map((u) => u.name);
   const left = await admin.get('/_/api/admin/users');
   if (left.ok() && ((await left.json()) as Array<{ name: string }>).some((u) => names.includes(u.name))) failures.push('a user of the spec is still there');
   const admission = await admin.get('/_/api/admin/config/section/admission');

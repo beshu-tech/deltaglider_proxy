@@ -617,6 +617,42 @@ async fn listed_buckets(
         .collect()
 }
 
+/// The refusal of a write that adds a replication rule whose destination
+/// bucket no backend lists, or that is not declared in the new config. A
+/// failed listing refuses nothing: the answer is not known.
+pub(super) async fn missing_replication_destination(
+    app: &AppState,
+    old_cfg: &crate::config::Config,
+    new_cfg: &crate::config::Config,
+) -> Option<String> {
+    let wanted = crate::config_sections::new_replication_destinations(
+        &old_cfg.replication,
+        &new_cfg.replication,
+    );
+    if wanted.is_empty() {
+        return None;
+    }
+    let listed = app.engine.load().list_buckets_complete().await.ok()?;
+    let missing: Vec<&String> = wanted
+        .iter()
+        .filter(|n| {
+            !listed.iter().any(|b| b.eq_ignore_ascii_case(n))
+                && !new_cfg.buckets.keys().any(|b| b.eq_ignore_ascii_case(n))
+        })
+        .collect();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "config refused: the destination bucket {} of a replication rule does not exist. \
+             Create the bucket first",
+            missing
+                .iter()
+                .map(|n| format!("'{n}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
 /// The configured buckets with their own encryption block that the storage
 /// listing does not show: they hold no object (see
 /// `Config::dropped_bucket_keys`). The listing is asked now, never a cached
@@ -676,6 +712,14 @@ async fn transition_gates(
         let unreachable = new_cfg.backend_resolution_errors(Some(old_cfg)).await;
         if !unreachable.is_empty() {
             return Err(format!("config refused: {}", unreachable.join("; ")).into());
+        }
+    }
+
+    // A replication rule into a bucket that does not exist would fail at
+    // every run: refuse the write that adds it.
+    if forward {
+        if let Some(refusal) = missing_replication_destination(app, old_cfg, new_cfg).await {
+            return Err(refusal.into());
         }
     }
 

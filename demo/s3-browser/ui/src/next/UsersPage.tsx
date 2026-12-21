@@ -3,6 +3,7 @@ import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import { addGroupMember, getUsers, setUsersEnabled, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
 import { isStaleVersion, unchecked } from '../adminApi';
+import { mayRetry } from './retryOffer';
 import { BREAKPOINT } from '../components/shared-styles';
 import { generateSecret } from '../credentialGeneration';
 import { isSessionExpired } from '../errorHandling';
@@ -117,8 +118,8 @@ function useFailed(onSessionExpired: () => void) {
     if (isSessionExpired(e)) onSessionExpired();
     else toast({
       title: fieldSentence(failureText(e, fallback)),
-      // A Retry would send the same stale version again.
-      action: retry && !isStaleVersion(e) ? { label: 'Retry', onAction: retry } : undefined,
+      // A refusal, and a stale version, would come back the same.
+      action: retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined,
     });
   };
 }

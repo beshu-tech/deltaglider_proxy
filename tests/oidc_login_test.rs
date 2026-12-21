@@ -862,6 +862,11 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
             format!("{ep}/_/api/admin/users/{alice}"),
             json!({ "enabled": false }),
         ),
+        (
+            "DELETE",
+            format!("{ep}/_/api/admin/users/{alice}"),
+            json!({}),
+        ),
     ] {
         let r = browser
             .request(method.parse().unwrap(), &url)

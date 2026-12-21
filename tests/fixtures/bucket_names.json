@@ -1,0 +1,9 @@
+{
+  "valid": ["releases", "db-archive", "a.b-c", "x12", "abc", "0400", "my.bucket.name", "a-s3", "s3-x", "sthree", "xn-abc", "a--b"],
+  "invalid": [
+    "", "ab", "My-Bucket", "a_b_c", "a..b", "-abc", ".abc", "abc-", "abc.",
+    "a.-b", "a-.b", "xn--abc", "sthree-x", "sthree-configurator", "amzn-s3-demo-x",
+    "x-s3alias", "x--ol-s3", "x.mrap", "x--x-s3", "x--table-s3",
+    "127.0.0.1", "10.0.0.1", "127.1", "0x7f.0.0.1", "1.2", "0177.0.0.1"
+  ]
+}

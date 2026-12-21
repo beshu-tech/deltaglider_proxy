@@ -49,6 +49,7 @@ import {
   type AdvancedBody,
   type CacheField,
 } from './systemView';
+import { mayRetry } from './retryOffer';
 import { usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
@@ -171,7 +172,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
       toast({ title: 'Backup downloaded' });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: fieldSentence(failureText(e, 'The proxy did not make the backup')), action: { label: 'Retry', onAction: () => void download() } });
+      else toast({ title: fieldSentence(failureText(e, 'The proxy did not make the backup')), action: mayRetry(e) ? { label: 'Retry', onAction: () => void download() } : undefined });
     } finally {
       downloading.current = false;
     }
@@ -183,7 +184,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
       toast({ title: `Published this instance's setting. The witness now reports: ${res.status}` });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: fieldSentence(failureText(e, 'The proxy did not publish the setting')), action: { label: 'Retry', onAction: () => void runPublish(list) } });
+      else toast({ title: fieldSentence(failureText(e, 'The proxy did not publish the setting')), action: mayRetry(e) ? { label: 'Retry', onAction: () => void runPublish(list) } : undefined });
     }
   };
   const askPublish = (list: WitnessMismatch[]) => {

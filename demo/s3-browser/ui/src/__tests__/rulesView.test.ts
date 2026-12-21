@@ -139,9 +139,10 @@ describe('rulesView: replication effects (server facts in each row)', () => {
 test('a rule on a bucket that does not exist says so, and a known one does not (R1-08)', () => {
   const none = { exists: (b: string) => b === 'src' };
   const e = replicationEffect(null, repl({ source: { bucket: 'no-such-bucket', prefix: '' }, destination: { bucket: 'also-none', prefix: '' }, conflict: 'skip-if-dest-exists' }), ctx(none));
-  expect(text(e.lines)).toContain('The buckets no-such-bucket and also-none do not exist');
+  expect(text(e.lines)).toContain('The bucket no-such-bucket does not exist');
+  expect(text(e.lines)).not.toContain('also-none'); // a destination that is missing is refused by the form instead
   expect(e.destructive).toBe(false);
-  expect(text(replicationEffect(null, repl({ source: { bucket: 'src', prefix: '' }, destination: { bucket: 'gone', prefix: '' } }), ctx(none)).lines)).toContain('The bucket gone does not exist');
+  expect(text(replicationEffect(null, repl({ source: { bucket: 'gone', prefix: '' }, destination: { bucket: 'src', prefix: '' } }), ctx(none)).lines)).toContain('The bucket gone does not exist');
   expect(replicationEffect(null, repl({ source: { bucket: 'src', prefix: '' }, destination: { bucket: 'src', prefix: '' }, conflict: 'skip-if-dest-exists' }), ctx(none)).lines.join()).not.toContain('not exist');
   expect(replicationEffect(null, repl({ conflict: 'skip-if-dest-exists' }), ctx({ exists: () => null })).lines.join()).not.toContain('not exist');
 });
@@ -226,6 +227,17 @@ describe('rulesView: forms', () => {
     const e = replicationErrors({ ...f, name: 'taken', batch: '1o', srcBucket: '' }, ['taken']);
     expect(Object.keys(e).sort()).toEqual(['batch_size', 'destination', 'name', 'source']);
     expect(lifecycleErrors({ ...lifecycleFormOf(null, []), bucket: 'b' }, [])).toEqual({});
+  });
+  test('errors: a destination bucket that does not exist, or one that holds the source (UX r9 #8)', () => {
+    const f = { ...replicationFormOf(null, []), name: 'r', srcBucket: 'src', dstBucket: 'does-not-exist' };
+    const exists = (b: string) => b !== 'does-not-exist';
+    expect(replicationErrors(f, [], exists).destination).toMatch(/does-not-exist does not exist/);
+    expect(replicationErrors(f, [], () => null).destination).toBeUndefined();
+    const same = { ...f, dstBucket: 'src' };
+    expect(replicationErrors(same, [], exists).destination).toMatch(/holds the source/);
+    expect(replicationErrors({ ...same, srcPrefix: 'a/', dstPrefix: '' }, [], exists).destination).toMatch(/holds the source/);
+    expect(replicationErrors({ ...same, srcPrefix: 'a/', dstPrefix: 'b/' }, [], exists).destination).toBeUndefined();
+    expect(replicationErrors({ ...same, srcPrefix: '', dstPrefix: 'mirror/' }, [], exists).destination).toBeUndefined();
   });
 });
 

@@ -445,6 +445,8 @@ pub async fn create_bucket_on_backend(
     if bucket.is_empty() {
         return Err(AdminError::invalid("Bucket name cannot be empty"));
     }
+    crate::security::validate_bucket_name(&bucket.to_ascii_lowercase())
+        .map_err(|e| AdminError::invalid(format!("invalid bucket name: {e}")))?;
     let bucket = super::admit_bucket(&state, &bucket)?.into_string();
     let backend_name = body.backend_name.trim().to_string();
     if backend_name.is_empty() {

@@ -526,6 +526,15 @@ async fn backends_create_probe_route_and_delete() {
             .status(),
         StatusCode::BAD_REQUEST
     );
+    for bad in ["a.-b", "xn--abc", "sthree-x", "x-s3alias", "127.1"] {
+        let (code, v) = json_of(
+            mk(json!({ "name": bad, "backend_name": "dst" }))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
     let (code, v) = json_of(
         mk(json!({ "name": "Routed-B", "backend_name": "dst" }))
             .await
@@ -3150,6 +3159,43 @@ async fn trace_with_a_user_names_the_deciding_rule_and_its_source() {
     assert_eq!(code, StatusCode::NOT_FOUND);
     let (_, t) = trace_as(&admin, &ep, json!({ "method": "GET", "path": "/x" })).await;
     assert!(t.get("iam").is_none(), "{t}");
+}
+
+/// UX r9 #15: the delete of the caller's own user is refused like its disable
+/// (409 own_identity); another admin's delete is allowed.
+#[tokio::test]
+async fn user_delete_refuses_the_callers_own_user() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let a1 = create_user(&admin, &ep, "del-a1", admin_perms()).await;
+    let a2 = create_user(&admin, &ep, "del-a2", admin_perms()).await;
+    let id = |u: &Value| u["id"].as_i64().unwrap();
+    let me = cookie_client();
+    let r = me
+        .post(format!("{ep}/_/api/admin/login-as"))
+        .json(&json!({ "access_key_id": a1["access_key_id"], "secret_access_key": a1["secret_access_key"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let (code, v) = json_of(
+        me.delete(format!("{ep}/_/api/admin/users/{}", id(&a1)))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"], "own_identity");
+    assert!(v["message"].as_str().unwrap().contains("del-a1"), "{v}");
+    // The session is still good, and the user is still there.
+    let r = me
+        .delete(format!("{ep}/_/api/admin/users/{}", id(&a2)))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{}", r.status());
 }
 
 /// The one-user PUT refuses what the batch refuses (#213): disabling the

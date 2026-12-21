@@ -1,7 +1,8 @@
 import { useEffect, useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getJobRuns, previewLifecycleJob, type LifecyclePreview, type LifecycleRuleConfig, type ReplicationRuleConfig } from '../adminApi';
+import { getJobFailures, getJobRuns, previewLifecycleJob, type LifecyclePreview, type LifecycleRuleConfig, type ReplicationRuleConfig } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
+import { runFailureReason } from '../jobsView';
 import { useLifecyclePreviewProgress } from '../queries/jobs';
 import { qk } from '../queries/keys';
 import { ActionDialog } from '../kit/ActionDialog';
@@ -96,7 +97,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
   const [form, setForm] = useState<ReplicationForm>(() => replicationFormOf(held ?? start ?? null, rules));
   const { touch, shown } = useTouched<ReplicationField>();
   const rule = carryUnknown('replication', held ?? start, replicationRuleOf(form));
-  const errors = { ...replicationErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name)) };
+  const errors = { ...replicationErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name), ctx.exists) };
   const blocked = renameBlock(held, rule, ctx.row);
   if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
@@ -316,6 +317,9 @@ const HISTORY_RUNS = 10;
 export function RuleHistoryDialog({ kind, id, name, onClose }: { kind: RuleKind; id: string; name: string; onClose: () => void }) {
   const runs = useQuery({ queryKey: [...qk.jobs.runs(id), HISTORY_RUNS], queryFn: () => getJobRuns(id, HISTORY_RUNS) });
   const list = runs.data?.runs ?? [];
+  // The reason of a failed run: its recorded failures, read once for the rule.
+  const failed = list.some((r) => r.status === 'failed' || r.errors > 0);
+  const failures = useQuery({ queryKey: qk.jobs.failures(id), queryFn: () => getJobFailures(id), enabled: failed });
   return (
     <Dialog isOpen title={`Runs of ${name}`} onCancel={onClose}>
       <BoxedGroup title="Newest Runs">
@@ -323,7 +327,7 @@ export function RuleHistoryDialog({ kind, id, name, onClose }: { kind: RuleKind;
         {runs.error && <EmptyRow>{fieldSentence(failureText(runs.error, 'The proxy did not send the runs'))}</EmptyRow>}
         {runs.data && list.length === 0 && <EmptyRow>No runs</EmptyRow>}
         {list.map((r) => (
-          <PropertyRow key={r.id} label={relativeTime(r.started_at * 1000)} value={<StatusText tone={endedTone(r)}>{r.status === 'running' || r.status === 'queued' || r.status === 'cancelling' ? 'Running' : endedText(kind, r)}</StatusText>} below={r.triggered_by === 'run-now' ? 'Started by Run Now' : 'Started by the schedule'} />
+          <PropertyRow key={r.id} label={relativeTime(r.started_at * 1000)} value={<StatusText tone={endedTone(r)}>{r.status === 'running' || r.status === 'queued' || r.status === 'cancelling' ? 'Running' : endedText(kind, r)}</StatusText>} below={[r.triggered_by === 'run-now' ? 'Started by Run Now' : 'Started by the schedule', runFailureReason(r.id, failures.data?.failures ?? [])].filter(Boolean).join('. ')} />
         ))}
       </BoxedGroup>
       <BoxedGroup>

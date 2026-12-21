@@ -106,6 +106,52 @@ mod classify_tests {
             (object_op, Some(502), "", "Transient"),
             (object_op, Some(504), "", "Transient"),
             (object_op, Some(416), "InvalidRange", "InvalidRange"),
+            // R9-7: a refusal of the bucket by the backend is the client's, not a 500.
+            (
+                S3Op::CreateBucket,
+                Some(400),
+                "InvalidBucketName",
+                "InvalidBucketName",
+            ),
+            (
+                S3Op::Other("delete_bucket"),
+                Some(400),
+                "InvalidBucketName",
+                "InvalidBucketName",
+            ),
+            (
+                S3Op::CreateBucket,
+                Some(400),
+                "TooManyBuckets",
+                "ClientRefused",
+            ),
+            (
+                S3Op::CreateBucket,
+                Some(409),
+                "InvalidBucketState",
+                "ClientRefused",
+            ),
+            (
+                S3Op::Other("delete_bucket"),
+                Some(409),
+                "InvalidBucketState",
+                "ClientRefused",
+            ),
+            // A bare 400, or a code of the proxy's own credentials or region, is no client fault.
+            (S3Op::CreateBucket, Some(400), "", "S3"),
+            (
+                S3Op::CreateBucket,
+                Some(400),
+                "AuthorizationHeaderMalformed",
+                "S3",
+            ),
+            (
+                S3Op::CreateBucket,
+                Some(400),
+                "IllegalLocationConstraintException",
+                "S3",
+            ),
+            (S3Op::CreateBucket, Some(401), "Unauthorized", "S3"),
             // The rest stays a sanitised 500.
             (object_op, Some(400), "InvalidRequest", "S3"),
             (object_op, Some(412), "PreconditionFailed", "S3"),
@@ -125,6 +171,8 @@ mod classify_tests {
                 E::QuotaExceeded(_) => "QuotaExceeded",
                 E::AccessDenied(_) => "AccessDenied",
                 E::InvalidRange(_) => "InvalidRange",
+                E::InvalidBucketName(_) => "InvalidBucketName",
+                E::ClientRefused { .. } => "ClientRefused",
                 E::S3(_) => "S3",
                 ref other => panic!("{op} {status:?} {code}: unexpected {other:?}"),
             };
