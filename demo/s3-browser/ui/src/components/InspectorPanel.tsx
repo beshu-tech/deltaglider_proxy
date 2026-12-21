@@ -24,7 +24,7 @@ import { activateOnKey } from '../keyboard';
 import { passthroughSentence, storedWholeReason } from '../passthroughReason';
 import { useNavigation } from '../NavigationContext';
 import { bucketSettingsUrl } from '../urlState';
-import { objectStorageHeadline } from '../deltaSummary';
+import { objectStorageHeadline, storageSentence } from '../deltaSummary';
 import { tint } from '../themeVars';
 import { Z } from '../theme';
 import { formatDateTime } from '../dateTime';
@@ -383,8 +383,7 @@ export default function InspectorPanel({
     savingsPct: savings,
     savedBytesText: formatBytes(savedBytes),
   });
-  const baselineHeadline = headline.kind === 'baseline';
-  const showSizeBars = !baselineHeadline
+  const showSizeBars = headline.kind === 'savings'
     && effectiveStored != null
     && formatBytes(effectiveStored) !== formatBytes(originalSize);
   // Once the HEAD resolves, an object stored as `passthrough` (e.g. a `.sha512`
@@ -396,8 +395,10 @@ export default function InspectorPanel({
   // size view instead. Until the HEAD resolves (storageType still undefined),
   // keep the bucket-policy default so we don't flicker.
   const isPassthroughObject = storageType === 'passthrough';
+  const sentence = storageSentence(storageType, isBaseline);
   const storedWhole = storedWholeReason(storageType, object.key, adminConfig, currentBucket);
-  const compressionEnabled = (bucketPolicy?.compressionEnabled ?? true) && !isPassthroughObject;
+  // A known storage form decides the card: a delta stays a delta after the bucket's compression went off.
+  const compressionEnabled = storageType ? !isPassthroughObject : (bucketPolicy?.compressionEnabled ?? true);
   /** When policy is still loading or unavailable, never show a false "public" badge. */
   const isPublic =
     hasAdminSession &&
@@ -606,20 +607,20 @@ export default function InspectorPanel({
                     padding: '16px',
                     textAlign: 'center',
                   }}>
+                    {headline.kind === 'savings' && (<>
                     <div style={{ fontSize: 12, fontWeight: 600, color: TEXT_MUTED, marginBottom: SPACE.xxs, fontFamily: "var(--font-ui)" }}>
-                      {baselineHeadline ? 'Baseline' : 'Savings'}
+                      Savings
                     </div>
                     <div
                       data-testid="inspector-headline"
-                      style={baselineHeadline
-                        ? { fontSize: 24, fontWeight: 700, color: TEXT_PRIMARY, lineHeight: 1.2, fontFamily: 'var(--font-ui)' }
-                        : { fontSize: 32, fontWeight: 800, color: SAVED, lineHeight: 1.1, fontFamily: 'var(--font-mono)' }}
+                      style={{ fontSize: 32, fontWeight: 800, color: SAVED, lineHeight: 1.1, fontFamily: 'var(--font-mono)' }}
                     >
                       {headline.title}
                     </div>
-                    <div style={{ fontSize: baselineHeadline ? 12 : 11, color: TEXT_MUTED, marginBottom: 12, fontFamily: baselineHeadline ? 'var(--font-ui)' : 'var(--font-mono)' }}>
+                    <div style={{ fontSize: 11, color: TEXT_MUTED, marginBottom: 12, fontFamily: 'var(--font-mono)' }}>
                       {headline.detail}
                     </div>
+                    </>)}
                     {/* Visual comparison bars: only when the two sizes differ on
                         screen. The baseline is the file plus a near-empty delta,
                         so its "Stored" read one rounding step over "Original". */}
@@ -645,7 +646,7 @@ export default function InspectorPanel({
                           height: '100%',
                           borderRadius: 3,
                           width: `${effectiveStored != null && originalSize > 0 ? Math.min(100, Math.max(2, (effectiveStored / originalSize) * 100)) : 100}%`,
-                          background: baselineHeadline ? tint(TEXT_MUTED, 60) : SAVED,
+                          background: SAVED,
                           transition: 'width 0.4s ease-out',
                         }} />
                       </div>
@@ -658,11 +659,9 @@ export default function InspectorPanel({
                     )}
                     {/* ONE chip family with the table (D58): the storage form, also for the baseline. */}
                     <StorageTypeTag storageType={storageType || 'passthrough'} />
-                    {storageType === 'delta' && (
+                    {sentence && (
                       <div style={{ fontSize: 11, color: TEXT_MUTED, marginTop: SPACE.sm, lineHeight: 1.5, textAlign: 'left', fontFamily: 'var(--font-ui)' }}>
-                        {isBaseline
-                          ? 'This file is stored in full once. Later versions in this folder are stored as deltas against it, so they take little space.'
-                          : 'This figure is for this file alone. It does not include the baseline that all versions in this folder share, so bucket and folder totals are lower.'}
+                        {sentence}
                       </div>
                     )}
                   </div>
@@ -678,6 +677,7 @@ export default function InspectorPanel({
                   <div style={{ fontSize: 28, fontWeight: 700, color: TEXT_PRIMARY, fontFamily: 'var(--font-mono)', lineHeight: 1.2 }}>
                     {formatBytes(object.size)}
                   </div>
+                  {storageType && <div style={{ marginTop: 8 }}><StorageTypeTag storageType={storageType} /></div>}
                   <p style={{ fontSize: 11, color: TEXT_FAINT, fontFamily: 'var(--font-ui)', margin: '8px 0 0' }}>
                     {storedWhole ? passthroughSentence(storedWhole) : 'Compression is off for this bucket.'}
                     {hasAdminSession && currentBucket && storedWhole && storedWhole.kind !== 'unknown' && (

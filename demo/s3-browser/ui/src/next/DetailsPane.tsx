@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { headOpened, objectExists, type ObjectHead } from '../objectExists';
 import { formatBytes, getFileName, relativeTime } from '../utils';
 import { failureText } from './errorText';
-import { storageChip } from '../deltaSummary';
+import { storageChip, storageSentence } from '../deltaSummary';
 import type { AdminConfig } from '../adminApi';
 import { passthroughSentence, storedWholeReason } from '../passthroughReason';
 import { settingsHref } from './settingsNav';
@@ -126,7 +126,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
       <BoxedGroup
         title="Storage"
         caption={
-          baseline ? 'Later versions in this folder are stored as deltas against this file' : storageType === 'delta' ? 'Stored as a delta against this folder’s baseline' : whole ? (
+          storageSentence(storageType, baseline) ?? (whole ? (
             <>
               {passthroughSentence(whole)}
               {config && whole.kind !== 'unknown' && (
@@ -136,7 +136,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
                 </>
               )}
             </>
-          ) : undefined
+          ) : undefined)
         }
       >
         <PropertyRow label="Stored As" value={chip.label} />

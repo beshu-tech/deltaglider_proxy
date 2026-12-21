@@ -54,16 +54,12 @@ export function summaryFromScan(scan: UsageScan): DeltaSummary {
 }
 
 /**
- * The headline of the inspector's storage card for one object.
- *
- * The folder's baseline is stored whole: it is the reference that the other
- * versions are deltas against. A "0.0% saved" in success green and a
- * "Delta" chip told three contradicting things about it; it gets a neutral
- * "Stored whole" headline instead. Its chip stays the list's word, "Delta".
+ * The headline of the inspector's storage card for one object. The folder's baseline is stored whole and
+ * saves nothing: it gets a plain size view, and the word "baseline" only in `storageSentence`.
  */
 export type ObjectStorageHeadline =
-  | { kind: 'baseline'; title: string; detail: string; chip: string }
-  | { kind: 'savings'; title: string; detail: string; chip: string };
+  | { kind: 'size' }
+  | { kind: 'savings'; title: string; detail: string };
 
 export function objectStorageHeadline(o: {
   storageType: string | undefined;
@@ -71,20 +67,14 @@ export function objectStorageHeadline(o: {
   savingsPct: number;
   savedBytesText: string;
 }): ObjectStorageHeadline {
-  if (o.storageType === 'delta' && o.isBaseline) {
-    return {
-      kind: 'baseline',
-      title: 'Stored whole',
-      detail: "Reference for this folder's deltas",
-      chip: storageChip('delta').label,
-    };
-  }
-  return {
-    kind: 'savings',
-    title: `${o.savingsPct.toFixed(1)}%`,
-    detail: `${o.savedBytesText} saved`,
-    chip: storageChip(o.storageType || 'passthrough').label,
-  };
+  if (o.storageType === 'delta' && o.isBaseline) return { kind: 'size' };
+  return { kind: 'savings', title: `${o.savingsPct.toFixed(1)}%`, detail: `${o.savedBytesText} saved` };
+}
+
+/** The one sentence under the storage chip of a delta object, for both inspectors; null for any other form. */
+export function storageSentence(storageType: string | undefined, baseline: boolean): string | null {
+  if (storageType !== 'delta') return null;
+  return baseline ? 'Later versions in this folder are stored as deltas against this file' : 'Stored as a delta against this folder’s baseline';
 }
 
 /**
