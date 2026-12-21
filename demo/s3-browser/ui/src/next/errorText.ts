@@ -1,5 +1,6 @@
 import { BulkActionFailed } from '../bulkBatches';
 import { plainError } from '../plainError';
+import { quantity } from '../utils';
 
 const RETRY = 'Try again; if it fails again, the proxy log tells why';
 
@@ -16,5 +17,5 @@ const PAST = { delete: 'deleted', copy: 'copied', move: 'moved' } as const;
 /** How far a stopped bulk run went: "No object was copied" or "1 of 3 objects were copied". */
 function bulkTail({ action, done, total }: BulkActionFailed): string {
   if (done === 0 || total === 0) return `No object was ${PAST[action]}`;
-  return `${done} of ${total} ${total === 1 ? 'object' : 'objects'} ${done === 1 && total === 1 ? 'was' : 'were'} ${PAST[action]}`;
+  return `${done.toLocaleString('en-US')} of ${quantity(total, 'object')} ${done === 1 && total === 1 ? 'was' : 'were'} ${PAST[action]}`;
 }

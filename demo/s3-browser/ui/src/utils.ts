@@ -48,7 +48,7 @@ export function downloadFromUrl(url: string, filename: string): void {
 
 /** "1 item" / "3 items" — count-aware pluralisation. */
 export function pluralize(count: number, singular: string, plural = singular + 's'): string {
-  return `${count} ${count === 1 ? singular : plural}`;
+  return quantity(count, singular, plural);
 }
 
 /** The noun alone, for callers that format the number themselves:
@@ -60,6 +60,11 @@ export function noun(count: number, singular: string, plural = singular + 's'): 
 /** "1 object" / "1,200 objects": the number grouped, the noun agreeing with it. */
 export function quantity(count: number, singular: string, plural = singular + 's'): string {
   return `${count.toLocaleString('en-US')} ${noun(count, singular, plural)}`;
+}
+
+/** The count line under a list: "12 users", or "3 of 12 users" while a filter hides some. */
+export function listCount(shown: number, all: number, singular: string, plural = singular + 's'): string {
+  return shown === all ? quantity(all, singular, plural) : `${shown.toLocaleString('en-US')} of ${quantity(all, singular, plural)}`;
 }
 
 /** One word of a sentence that agrees with `count`: `agree(n, 'is', 'are')`. */

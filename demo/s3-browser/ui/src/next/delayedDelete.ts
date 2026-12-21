@@ -98,7 +98,7 @@ export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'obje
     changed > 0 ? `${objects(changed)} changed during the wait and ${changed === 1 ? 'was' : 'were'} kept` : '',
     failed > 0 ? `${objects(failed)} could not be deleted` : '',
   ].filter(Boolean);
-  if (parts.length === 0) return `Only ${job.objects_done} of ${objects(n)} ${job.objects_done === 1 ? 'was' : 'were'} deleted`;
+  if (parts.length === 0) return `Only ${job.objects_done.toLocaleString('en-US')} of ${objects(n)} ${job.objects_done === 1 ? 'was' : 'were'} deleted`;
   return parts.join('; ');
 }
 

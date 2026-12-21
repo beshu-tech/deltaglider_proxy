@@ -13,7 +13,7 @@ import { qk } from '../queries/keys';
 import { saveGroup } from '../queries/rowWrites';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
-import { relativeTime } from '../utils';
+import { listCount, relativeTime } from '../utils';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, EntryRow, PropertyRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
@@ -210,7 +210,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
         ) : (
           <>
             <DataTable label="Groups" columns={columns} rows={rows} rowKey={(g) => String(g.id)} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />
-            <p className="next-caption next-caption--list">{rows.length === all.length ? `${all.length} ${all.length === 1 ? 'group' : 'groups'}` : `${rows.length} of ${all.length} groups`}</p>
+            <p className="next-caption next-caption--list">{listCount(rows.length, all.length, 'group')}</p>
           </>
         )}
       </>

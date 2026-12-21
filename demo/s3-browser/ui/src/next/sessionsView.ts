@@ -76,7 +76,7 @@ export function identitySignOut(sessions: SessionSummary[], identity: string, mu
 
 /** The notice after Sign Out Every Session: a warning when the other instances do not get it. */
 export function identitySignOutResult(r: RevokeUserResult, multiInstance: boolean): { title: string; warn: boolean } {
-  const here = r.revoked_local === 1 ? '1 session signed out here' : `${r.revoked_local} sessions signed out here`;
+  const here = r.revoked_local === 1 ? '1 session signed out here' : `${r.revoked_local.toLocaleString('en-US')} sessions signed out here`;
   if (!multiInstance) return { title: here.replace(' here', ''), warn: false };
   if (!r.persisted) return { title: `${here}. The other instances did not get the sign-out: retry, or restart them`, warn: true };
   return { title: `${here}. Other instances follow within ${Math.ceil((r.propagation_bound_secs ?? 300) / 60)} min`, warn: false };

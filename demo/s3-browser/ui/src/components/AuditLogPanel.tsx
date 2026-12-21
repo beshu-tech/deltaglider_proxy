@@ -33,7 +33,7 @@ import {
 import { useColors } from '../ThemeContext';
 import { useAuditLog } from '../queries/audit';
 import { EmptyState, LoadingState, QueryState } from './StatePlaceholders';
-import { relativeTime } from '../utils';
+import { listCount, relativeTime } from '../utils';
 import { contentColumn, CONTENT_WIDE, SPACE } from './shared-styles';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
@@ -294,8 +294,8 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
         <Text type="secondary" style={{ fontSize: 12 }}>
           {/* The one count on the page. */}
           {filter.trim()
-            ? `${filtered.length} of ${entries.length} shown`
-            : `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`}
+            ? `${filtered.length.toLocaleString('en-US')} of ${entries.length.toLocaleString('en-US')} shown`
+            : listCount(entries.length, entries.length, 'entry', 'entries')}
         </Text>
       </Space>
       {/* UX harvest D62: one quiet caption, the env var only on hover. */}

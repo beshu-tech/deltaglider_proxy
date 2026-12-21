@@ -19,8 +19,8 @@ export function deleteMenuEntry(probe: BucketObjectCount | undefined): { label: 
   if (!probe || probe.state === 'checking') return { label: 'Delete bucket (checking contents…)', disabled: true };
   if (probe.state === 'error') return { label: 'Delete bucket…', disabled: false };
   if (probe.count === 0) return { label: 'Delete bucket…', disabled: false };
-  const n = probe.truncated ? `${probe.count}+` : String(probe.count);
-  return { label: `Delete bucket (not empty: ${n} object${n === '1' ? '' : 's'})`, disabled: true };
+  const n = probe.truncated ? `${probe.count.toLocaleString('en-US')}+` : probe.count.toLocaleString('en-US');
+  return { label: `Delete bucket (not empty: ${n} object${probe.count === 1 && !probe.truncated ? '' : 's'})`, disabled: true };
 }
 
 /** The confirm text. Only a probe that answered "0 objects" may say "empty". */

@@ -29,6 +29,7 @@ import { failureText } from './errorText';
 import { useReviewedIamYaml, useReviewedSettingsYaml } from './reviewedWrite';
 import { warningSentence, type WriteAnswer } from './settingWrite';
 import { fieldSentence } from './usersView';
+import { quantity } from '../utils';
 
 interface Base {
   onClose: () => void;
@@ -171,7 +172,7 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
           {warnings.length === 0 ? (
             <p className="next-dialog-note"><StatusText tone="ok">The YAML is valid</StatusText></p>
           ) : (
-            <BoxedGroup title={`${warnings.length} ${warnings.length === 1 ? 'Warning' : 'Warnings'}`}>
+            <BoxedGroup title={quantity(warnings.length, 'Warning')}>
               {warnings.map((w) => <PropertyRow key={w} label={warningSentence(w)} />)}
             </BoxedGroup>
           )}

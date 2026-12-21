@@ -26,7 +26,7 @@ export function conversionCountText(previews: readonly ConversionPreview[] | und
   const total = previews.reduce((n, p) => n + p.objects, 0);
   const more = previews.some((p) => p.more);
   const where =
-    previews.length === 1 ? `bucket ${previews[0].bucket}` : `${previews.length} buckets (${previews.map((p) => p.bucket).join(', ')})`;
+    previews.length === 1 ? `bucket ${previews[0].bucket}` : `${previews.length.toLocaleString('en-US')} buckets (${previews.map((p) => p.bucket).join(', ')})`;
   const objects = objectsText(total, more);
   const verb = !more && total === 1 ? 'is' : 'are';
   return `${objects} already in ${where} ${verb} not encrypted yet. After you apply, a re-encrypt job encrypts them in the background. They stay readable while the job runs.`;

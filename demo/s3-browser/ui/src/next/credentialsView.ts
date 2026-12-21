@@ -1,5 +1,6 @@
 // Pure logic of Settings › Credentials & Mode on the new interface: the access-section patches and the words of each change. No React, no I/O.
 import type { IamMode } from '../adminApi';
+import { quantity as plural } from '../utils';
 
 export type AuthMode = 'auto' | 'none';
 
@@ -89,7 +90,6 @@ export interface S3Facts {
   iamUsers: Array<{ name: string; access_key_id: string }>;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const credentialed = (s: S3Facts) => s.iamUsers.length > 0 || s.pair !== null;
 const OPEN = 'Anyone who can reach the proxy can read, write and delete every object';
 

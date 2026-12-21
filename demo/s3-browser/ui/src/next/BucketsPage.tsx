@@ -19,7 +19,7 @@ import { qk } from '../queries/keys';
 import { createBucket, deleteBucket } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { about, ESTIMATE_NOTE, NOT_SCANNED } from '../usageCounter';
-import { formatBytes } from '../utils';
+import { formatBytes, listCount, quantity } from '../utils';
 import { ActionRow, BoxedGroup, EmptyRow, EntryRow, PropertyRow, RadioRows, SelectRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
@@ -276,7 +276,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
         ) : (
           <>
             <DataTable label="Buckets" columns={columns} rows={rows} rowKey={(r) => r.name} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />
-            <p className="next-caption next-caption--list">{rows.length === all.length ? `${all.length} ${all.length === 1 ? 'bucket' : 'buckets'}` : `${rows.length} of ${all.length} buckets`}</p>
+            <p className="next-caption next-caption--list">{listCount(rows.length, all.length, 'bucket')}</p>
           </>
         )}
       </>
@@ -558,7 +558,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   // The server says when a re-encrypt has objects to change (classic: the same flag, and no job on the bucket).
   const reencryptable = row.effective?.reencrypt && job.loaded ? row.effective : null;
   const sizeBelow = row.usage
-    ? [`${about(row.usage)}${formatBytes(row.usage.stored_bytes)} stored`, savings, `${row.usage.object_count} ${row.usage.object_count === 1 ? 'object' : 'objects'}`, row.usage.approximate ? NOT_SCANNED : null].filter(Boolean).join(' · ') + (row.usage.approximate ? `. ${ESTIMATE_NOTE}` : '')
+    ? [`${about(row.usage)}${formatBytes(row.usage.stored_bytes)} stored`, savings, quantity(row.usage.object_count, 'object'), row.usage.approximate ? NOT_SCANNED : null].filter(Boolean).join(' · ') + (row.usage.approximate ? `. ${ESTIMATE_NOTE}` : '')
     : 'A scan measures the size and the objects of the bucket';
   const scanning = scan.isPending || row.scanning;
 

@@ -119,7 +119,7 @@ export default function UploadPage({
       ? () =>
           confirmDialog({
             title: 'Leave without uploading?',
-            content: `${pendingFiles.length === 1 ? '1 file is' : `${pendingFiles.length} files are`} listed but not uploaded. The list is lost if you leave.`,
+            content: `${pendingFiles.length === 1 ? '1 file is' : `${pendingFiles.length.toLocaleString('en-US')} files are`} listed but not uploaded. The list is lost if you leave.`,
             okText: 'Leave',
             cancelText: 'Stay',
             danger: true,
@@ -712,7 +712,7 @@ export default function UploadPage({
             </div>
             {stats.baselineCount > 0 && stats.storedSize !== null && (
               <Text style={{ ...ui(12, TEXT_MUTED), display: 'block', marginTop: SPACE.sm }}>
-                {stats.baselineCount === 1 ? 'One upload was' : `${stats.baselineCount} uploads were`} the first
+                {stats.baselineCount === 1 ? 'One upload was' : `${stats.baselineCount.toLocaleString('en-US')} uploads were`} the first
                 file in {stats.baselineCount === 1 ? 'its folder' : 'their folders'}. The first file is stored in
                 full as the folder&apos;s baseline, and later versions are stored as small deltas against it. The
                 figures above include {stats.baselineCount === 1 ? 'that baseline' : 'those baselines'}, so the

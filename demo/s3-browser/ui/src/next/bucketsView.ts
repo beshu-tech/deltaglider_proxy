@@ -5,7 +5,7 @@ import type { TableSort } from '../kit/logic';
 import type { StatusTone } from '../kit/Status';
 import { filterItems } from '../masterDetailFilter';
 import { about, counterOf, NOT_SCANNED, type Counter } from '../usageCounter';
-import { formatBytes } from '../utils';
+import { formatBytes, quantity as plural } from '../utils';
 import { listSort, listSortValue } from './listQuery';
 import { bucketSavingsText } from './objectsView';
 import { fieldSentence } from './usersView';
@@ -70,7 +70,6 @@ export function publicPrefixes(s: Pick<BucketPolicyRow, 'publicMode' | 'public_p
   return s.publicMode === 'prefixes' ? s.public_prefixes.map((p) => p.value) : [];
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The marks of a bucket in words (colour is never the only signal), most important first. */
 export function bucketMarks(row: Pick<BucketRow, 'unavailable' | 'readOnly' | 'effective' | 'settings' | 'missing'>): Array<{ tone: StatusTone; label: string }> {

@@ -1,6 +1,8 @@
 /** The restore choices of a full backup and the words of its result. Pure. */
 import type { ImportBackupMode, ImportBackupResult, ImportIamMode } from '../../adminApi';
 
+const n = (x: number) => x.toLocaleString('en-US');
+
 /** Every restore mode, in the order shown; `iam` marks modes that write IAM. */
 export const RESTORE_MODES: { mode: ImportBackupMode; label: string; help: string; iam: boolean }[] = [
   {
@@ -53,7 +55,7 @@ export const RESTORE_IAM_MODES: { iam: ImportIamMode; label: string; help: strin
 export function restoreSummaryLines(result: ImportBackupResult): string[] {
   const ext = result.external_identities_created ?? 0;
   const lines = [
-    `${result.users_created} users, ${result.groups_created} groups and ${ext} OIDC identities imported (${result.users_skipped} skipped); ${result.users_deleted ?? 0} users and ${result.groups_deleted ?? 0} groups that the backup does not hold were deleted.`,
+    `${n(result.users_created)} users, ${n(result.groups_created)} groups and ${n(ext)} OIDC identities imported (${n(result.users_skipped)} skipped); ${n(result.users_deleted ?? 0)} users and ${n(result.groups_deleted ?? 0)} groups that the backup does not hold were deleted.`,
   ];
   const renamed = result.users_renamed ?? [];
   if (renamed.length > 0) {

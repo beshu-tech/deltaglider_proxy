@@ -61,9 +61,9 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
         await revokeSessionMutation.mutateAsync(id);
         ended += 1;
       }
-      message.success(ended === 1 ? 'The session is signed out.' : `${ended} sessions are signed out.`);
+      message.success(ended === 1 ? 'The session is signed out.' : `${ended.toLocaleString('en-US')} sessions are signed out.`);
     } catch (e) {
-      const prefix = ended > 0 ? `${ended} of ${ids.length} sessions are signed out. ` : '';
+      const prefix = ended > 0 ? `${ended.toLocaleString('en-US')} of ${ids.length.toLocaleString('en-US')} sessions are signed out. ` : '';
       message.error(prefix + plainError(e, 'The proxy could not sign out the session.').text);
     } finally {
       setBusy(null);

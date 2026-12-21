@@ -5,6 +5,7 @@ import { durationSeconds } from '../components/jobs/humanDuration';
 import { globError } from '../components/jobs/lifecycleText';
 import type { SlackMode } from '../slackView';
 import { needsAllowLocal } from './outboundAddress';
+import { quantity } from '../utils';
 import { fieldSentence } from './usersView';
 
 /** What the section GET sends in place of a stored secret; sent back, the server puts the stored value in its place by destination name and field. */
@@ -158,7 +159,7 @@ export function destinationLines(d: Destination): string[] {
 }
 
 export function tuningSummary(s: DeliverySettings): string {
-  return `${s.maxAttempts} ${s.maxAttempts === 1 ? 'attempt' : 'attempts'}, ${s.retryBase} to ${s.retryMax} between them, ${s.requestTimeout} timeout, a check every ${s.tick}`;
+  return `${quantity(s.maxAttempts, 'attempt')}, ${s.retryBase} to ${s.retryMax} between them, ${s.requestTimeout} timeout, a check every ${s.tick}`;
 }
 
 const MAX_ERROR_SHOWN = 300;

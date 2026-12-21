@@ -3,7 +3,7 @@ import type { DeliveryState, EventOutboxRecord, EventOutboxStatus } from '../adm
 import type { TableSort } from '../kit/logic';
 import type { StatusTone } from '../kit/Status';
 import { filterItems } from '../masterDetailFilter';
-import { relativeTime } from '../utils';
+import { relativeTime, quantity as plural } from '../utils';
 import { listSort, listSortValue } from './listQuery';
 
 /** One server page; the server sorts and pages, the filter reads only the loaded page. */
@@ -60,7 +60,6 @@ export function eventStatus(r: Pick<EventOutboxRecord, 'status' | 'attempts'>): 
   return { text: r.status === 'pending' && r.attempts > 0 ? 'Retrying' : STATUS_TEXT[r.status], tone };
 }
 
-const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** The second line of the status: attempts, and how many endpoints took the event. */
 export function attemptsText(r: Pick<EventOutboxRecord, 'attempts' | 'deliveries'>): string {

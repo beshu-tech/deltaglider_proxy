@@ -6,11 +6,10 @@ import { MIRROR_OPTION_LABEL, migrateErrorInModalWords } from '../backendFacts';
 import { busyJobForBucket, isActiveJobStatus, jobStatusLabel, kindLabel, phaseWord, progressLabel, type JobRow } from '../jobsView';
 import type { MigrateTarget } from '../migratePlan';
 import { about } from '../usageCounter';
-import { formatBytes } from '../utils';
+import { formatBytes, quantity as plural } from '../utils';
 import type { BucketRow } from './bucketsView';
 import { fieldSentence } from './usersView';
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What moves, from the usage counter: "4.0 GiB in 12 objects" ("≈ " before an estimate), or null when unknown. */
 export function movesText(usage: BucketRow['usage']): string | null {

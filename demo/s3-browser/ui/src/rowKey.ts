@@ -13,6 +13,8 @@
  * Pure and React-free.
  */
 
+import { quantity } from './utils';
+
 /** What a row stands for. `prefix` ends with `/`; `key` is the S3 object key. */
 export type RowId = { kind: 'folder'; prefix: string } | { kind: 'object'; key: string };
 
@@ -59,7 +61,7 @@ export function selectionNoun(keys: Iterable<RowKey>): string {
     if (parseRowKey(k).kind === 'folder') folders += 1;
     else objects += 1;
   }
-  const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+  const count = (n: number, one: string) => quantity(n, one);
   if (folders === 0) return count(objects, 'object');
   return objects === 0 ? count(folders, 'folder') : count(folders + objects, 'item');
 }

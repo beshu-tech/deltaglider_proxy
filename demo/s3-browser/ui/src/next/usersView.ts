@@ -9,6 +9,7 @@ import { filterItems, DENIED_LABEL } from '../masterDetailFilter';
 import { accessState } from '../accessState';
 import { iamNameError } from '../userName';
 import { FULL_ACCESS_PRESET } from '../userPresets';
+import { quantity as plural } from '../utils';
 
 type Conditions = NonNullable<IamPermission['conditions']>;
 
@@ -17,9 +18,6 @@ export function fieldSentence(text: string): string {
   return text.endsWith('..') ? text : text.replace(/\.$/, '');
 }
 
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
 
 /** "a", "a and b", "a, b and c". */
 function joinAnd(words: string[]): string {
@@ -288,7 +286,7 @@ export function bulkGroupSentence(plan: { joining: Array<Pick<IamUser, 'name'>>;
 
 /** The title of the bulk Add to Group dialog (header capitalization). */
 export function bulkGroupTitle(n: number): string {
-  return `Add ${n} ${n === 1 ? 'User' : 'Users'} to a Group`;
+  return `Add ${plural(n, 'User')} to a Group`;
 }
 
 /** The notice after a bulk add. */

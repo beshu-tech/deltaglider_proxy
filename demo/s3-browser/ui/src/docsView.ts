@@ -17,5 +17,5 @@ export function groupStart(docs: readonly DocEntry[]): DocEntry | undefined {
 
 /** "3 results": the live region of the docs search reads it. */
 export function hitsStatus(hits: readonly DocHit[]): string {
-  return hits.length === 1 ? '1 result' : `${hits.length} results`;
+  return hits.length === 1 ? '1 result' : `${hits.length.toLocaleString('en-US')} results`;
 }

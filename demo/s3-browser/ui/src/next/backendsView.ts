@@ -2,6 +2,7 @@
 import type { BackendCapabilityVerdict, BackendEncryptionSummary, BackendHealthEntry, BackendInfo } from '../adminApi';
 import { backendKind } from '../backendSummary';
 import type { StatusTone } from '../kit/Status';
+import { quantity } from '../utils';
 
 /** The reachability of a backend from the server's last probe; no probe = not known. */
 export function reachability(health: BackendHealthEntry | undefined): { tone: StatusTone; label: string } {
@@ -53,7 +54,7 @@ export function backendSubtitle(
 ): string {
   const enc = encryptionWords(b.encryption);
   // A bucket with its own setting can be encrypted on a backend that is not: say so.
-  const own = ownEncryption > 0 ? `${ownEncryption} ${ownEncryption === 1 ? 'bucket has' : 'buckets have'} own encryption` : null;
+  const own = ownEncryption > 0 ? `${quantity(ownEncryption, 'bucket has', 'buckets have')} own encryption` : null;
   return [isDefault ? 'Default' : null, backendKind(b), buckets === null ? null : bucketCountWords(buckets), `${enc.charAt(0).toLowerCase()}${enc.slice(1)}`, own]
     .filter((p) => p !== null)
     .join(' · ');

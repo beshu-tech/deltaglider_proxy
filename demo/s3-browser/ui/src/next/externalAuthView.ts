@@ -4,8 +4,8 @@ import { savingClearsTheSecret, withNetworkPolicy } from '../providerSecret';
 import { v } from '../validation';
 import { fieldSentence } from './usersView';
 import { formatDate } from '../dateTime';
+import { quantity as plural } from '../utils';
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The name a person sees: the display name, else the provider name. */
 export function providerLabel(p: Pick<AuthProvider, 'name' | 'display_name'>): string {

@@ -5,13 +5,13 @@ import { METHODS } from '../schemas/admissionSchema';
 import { sourceIpMatch, sourceIpProblem, sourceIpText } from '../sourceIpField';
 import { compare, effectKey, exposureLines, fateLines, has, matchesAllKeys, matchesEveryAddress, UNCERTAIN, type PublicGrant } from './admissionEffect';
 import { fieldSentence } from './usersView';
+import { quantity as plural } from '../utils';
 
 type Action = AdmissionBlock['action'];
 export type ActionKind = 'deny' | 'reject' | 'allow-anonymous' | 'continue';
 export type Signed = 'any' | 'signed' | 'unsigned';
 type Method = (typeof METHODS)[number];
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const RESERVED = 'public-prefix:';
 
 function actionKind(a: Action): ActionKind {

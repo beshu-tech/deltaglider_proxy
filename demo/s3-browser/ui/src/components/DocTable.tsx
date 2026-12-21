@@ -61,10 +61,10 @@ export default function DocTable(props: ComponentProps<'table'>) {
   const countText = !counts
     ? ''
     : !narrowed
-      ? `${counts.total} rows`
+      ? `${counts.total.toLocaleString('en-US')} rows`
       : counts.shown === 0
         ? 'No row matches'
-        : `${counts.shown} of ${counts.total} rows`;
+        : `${counts.shown.toLocaleString('en-US')} of ${counts.total.toLocaleString('en-US')} rows`;
   return (
     <>
       {/* The controls fill the table width; the count gets its own line. */}

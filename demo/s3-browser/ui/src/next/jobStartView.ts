@@ -3,8 +3,8 @@ import type { ReencryptTransition } from '../bucketEncryption';
 import { REENCRYPT_CHANGE } from '../reencryptWords';
 import { reencryptWhileText } from './bucketJobsView';
 import { fieldSentence } from './usersView';
+import { quantity as plural } from '../utils';
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export const HEAL_EXPLAIN =
   'Objects that were written to the backend without the proxy carry none of its metadata, so the proxy cannot show their checksum or verify them. A delta reference that was copied without its metadata, or that records no size, breaks the downloads of the files stored as deltas against it. A background job finds both kinds, reads each one once to compute its hashes, and writes only the metadata. The bytes are not uploaded again, and objects with complete metadata are skipped';

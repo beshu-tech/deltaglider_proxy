@@ -1,5 +1,5 @@
 import { useColors } from '../ThemeContext';
-import { formatBytes, relativeTime } from '../utils';
+import { formatBytes, quantity, relativeTime } from '../utils';
 import { savingsColors, summarizeScopeSavings } from '../savings';
 import { SPACE } from './shared-styles';
 import { useTweenedCount } from '../hooks/useTweenedCount';
@@ -55,7 +55,7 @@ export default function DeltaSavingsChip({ summary, compact = false }: Props) {
     : '';
   const tooltip = summary.loading
     ? 'Reading the savings of this folder…'
-    : `${compact ? `${formatBytes(target)} saved · ` : ''}${summary.deltaCount} delta${summary.deltaCount === 1 ? '' : 's'} of ${summary.totalCount} object${summary.totalCount === 1 ? '' : 's'} · ` +
+    : `${compact ? `${formatBytes(target)} saved · ` : ''}${quantity(summary.deltaCount, 'delta')} of ${quantity(summary.totalCount, 'object')} · ` +
       `${formatBytes(summary.originalBytes)} → ${formatBytes(summary.storedBytes)}${refDetail}` +
       (summary.estimated ? ' · estimated: the original size of some objects is not known' : '') +
       ` · scanned ${relativeTime(summary.scannedAt)}`;

@@ -639,14 +639,14 @@ export function progressLabel(row: JobRow): string {
     const done = row.progress.processed + row.progress.skipped;
     const total = row.progress.total;
     if (row.phase === 'counting') return 'counting objects…';
-    if (total != null) return `${done} / ${total} objects`;
+    if (total != null) return `${n(done)} / ${n(total)} objects`;
     // A re-encrypt or backfill walks the bucket once and learns its total
     // at the end, unless the bucket's usage counter knew it.
-    if (row.phase === 'objects') return `${done} objects (total known at the end)`;
-    return `${done} objects`;
+    if (row.phase === 'objects') return `${n(done)} objects (total known at the end)`;
+    return `${n(done)} objects`;
   }
   const lifetime = row.lifetime?.objects ?? 0;
-  return lifetime > 0 ? `${lifetime} objects lifetime` : '—';
+  return lifetime > 0 ? `${n(lifetime)} objects lifetime` : '—';
 }
 
 /** Active one-off job touching `bucket` (busy chips on the Buckets page). */

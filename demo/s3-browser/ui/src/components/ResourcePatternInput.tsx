@@ -317,7 +317,7 @@ export default function ResourcePatternInput({ value, onChange, buckets = [], st
         </div>
       )}
       <div style={{ fontSize: 11, color: colors.TEXT_MUTED, marginTop: 8, lineHeight: 1.45 }}>
-        {knownBucket ? `Browsing prefixes in ${knownBucket}.` : buckets.length > 0 ? `${buckets.length} buckets available.` : 'Enter one resource pattern per row.'}
+        {knownBucket ? `Browsing prefixes in ${knownBucket}.` : buckets.length > 0 ? `${buckets.length.toLocaleString('en-US')} buckets available.` : 'Enter one resource pattern per row.'}
       </div>
     </div>
   );

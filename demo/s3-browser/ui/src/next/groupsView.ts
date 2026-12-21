@@ -6,8 +6,8 @@ import { accessState } from '../accessState';
 import { iamNameError } from '../userName';
 import { FULL_ACCESS_PRESET } from '../userPresets';
 import { fieldSentence, grantsFullAdmin } from './usersView';
+import { quantity as plural } from '../utils';
 
-const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 export type GroupColumn = 'name' | 'members';
 const DEFAULT_SORT: TableSort<GroupColumn> = { column: 'name', order: 'ascend' };

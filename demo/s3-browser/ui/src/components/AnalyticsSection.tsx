@@ -323,7 +323,7 @@ export default function AnalyticsSection({ config }: Props) {
 
   // Buckets-panel header subline: coverage + freshness in one quiet line.
   const coverageSubtitle = [
-    `${cachedRows.length} of ${bucketRows.length} scanned`,
+    `${cachedRows.length.toLocaleString('en-US')} of ${bucketRows.length.toLocaleString('en-US')} scanned`,
     newestCompletedAt ? `newest ${relativeTime(newestCompletedAt)}` : null,
     oldestCompletedAt && oldestCompletedAt !== newestCompletedAt
       ? `oldest ${relativeTime(oldestCompletedAt)}`

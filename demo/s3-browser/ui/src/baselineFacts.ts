@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { registerIdentityCache } from './identityCaches';
 import type { S3Object } from './types';
 
 /**
@@ -45,3 +46,9 @@ export function withLearnedBaselines(bucket: string, objects: S3Object[]): S3Obj
     ? objects.map((o) => (!o.isBaseline && learned.has(idOf(bucket, o.key)) ? { ...o, isBaseline: true } : o))
     : objects;
 }
+
+registerIdentityCache(() => {
+  learned.clear();
+  version += 1;
+  listeners.forEach((l) => l());
+});

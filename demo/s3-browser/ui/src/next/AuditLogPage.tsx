@@ -6,7 +6,7 @@ import { withParams } from '../nextUi';
 import { useAuditLog } from '../queries/audit';
 import { useIsNarrow } from '../useIsNarrow';
 import { auditUser } from '../auditWords';
-import { relativeTime } from '../utils';
+import { listCount, relativeTime } from '../utils';
 import { BoxedGroup, SelectRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
@@ -116,7 +116,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
           <>
             <DataTable label="Audit entries" columns={columns} rows={rows} rowKey={(e) => keys.get(e) ?? e.timestamp} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />
             <p className="next-caption next-caption--list">
-              {rows.length === all.length ? `${all.length} ${all.length === 1 ? 'entry' : 'entries'}` : `${rows.length} of ${all.length} entries`}
+              {listCount(rows.length, all.length, 'entry', 'entries')}
             </p>
           </>
         )}

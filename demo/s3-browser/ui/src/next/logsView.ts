@@ -1,5 +1,6 @@
 // Pure logic of Settings › System Logs: the level choices, the bounded tail model, and the texts. No React, no I/O.
 import type { LogEntry } from '../adminApi';
+import { quantity } from '../utils';
 
 /** The most lines the page holds and asks for (the server's backlog limit, api/admin/logs.rs MAX_LIMIT). */
 export const MAX_LINES = 2000;
@@ -103,14 +104,14 @@ export function withUnsent(s: TailState, _why: string): TailState {
 /** The notes under the list: how many lines, and every line the page does not show. Pure. */
 export function countText(s: TailState): string[] {
   const n = shownLines(s).length;
-  const out = [`${n} ${n === 1 ? 'line' : 'lines'}, newest first`];
+  const out = [`${quantity(n, 'line')}, newest first`];
   if (s.truncated) out.push(`The proxy holds older lines that match: this page loads the newest ${MAX_LINES}. Narrow the filters to reach them`);
   if (s.dropped > 0) {
-    out.push(`${s.dropped} older ${s.dropped === 1 ? 'line' : 'lines'} left this page: it keeps the newest ${MAX_LINES}, and a refresh loads the newest ${MAX_LINES} lines that match`);
+    out.push(`${s.dropped.toLocaleString('en-US')} older ${s.dropped === 1 ? 'line' : 'lines'} left this page: it keeps the newest ${MAX_LINES}, and a refresh loads the newest ${MAX_LINES} lines that match`);
   }
   if (s.restarted) out.push('The proxy restarted: the lines from before the restart are not on this page, and the numbers start again');
   for (const g of s.gaps) out.push(`Lines seq ${g.from}–${g.to} were not sent: they left the proxy’s memory first, or fell beyond the ${MAX_LINES} lines that one catch-up sends`);
-  if (s.unsent > 0) out.push(`The proxy could not send ${s.unsent} ${s.unsent === 1 ? 'line' : 'lines'} of the live stream`);
+  if (s.unsent > 0) out.push(`The proxy could not send ${quantity(s.unsent, 'line')} of the live stream`);
   return out;
 }
 

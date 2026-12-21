@@ -89,7 +89,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
       'page',
       async () => {
         const n = (await requeueMany.mutateAsync(ids)).requeued;
-        return n === 1 ? '1 failed event requeued' : `${n} failed events requeued`;
+        return n === 1 ? '1 failed event requeued' : `${n.toLocaleString('en-US')} failed events requeued`;
       },
       'The proxy did not requeue the failed events',
     );
@@ -98,7 +98,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
     try {
       const n = (await purge.mutateAsync()).purged;
       setPurging(false);
-      toast({ title: n === 1 ? '1 failed event deleted' : `${n} failed events deleted` });
+      toast({ title: n === 1 ? '1 failed event deleted' : `${n.toLocaleString('en-US')} failed events deleted` });
       return null;
     } catch (e) {
       if (!isSessionExpired(e)) return fieldSentence(failureText(e, 'The proxy did not delete the failed events'));

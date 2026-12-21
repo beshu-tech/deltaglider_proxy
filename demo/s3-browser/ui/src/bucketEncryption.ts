@@ -21,6 +21,7 @@ import type {
   EffectiveEncryption,
 } from './adminApi';
 import { encryptionWord, encryptsAtRest } from './backendFacts';
+import { quantity } from './utils';
 
 /** The radio of the bucket card. "off" is not "inherit": off writes
  *  plaintext even on an encrypting backend, and keeps the bucket key as a
@@ -417,7 +418,7 @@ export function backendBucketCounts(
 /** "Applies to 3 buckets · 1 bucket has its own setting". */
 export function backendBucketCountText(c: { inherit: number; override: number } | undefined): string | null {
   if (!c || (c.inherit === 0 && c.override === 0)) return null;
-  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  const n = (k: number, one: string, many: string) => quantity(k, one, many);
   const parts = [`Applies to ${n(c.inherit, 'bucket', 'buckets')}`];
   if (c.override > 0) parts.push(`${n(c.override, 'bucket has', 'buckets have')} its own setting`);
   return parts.join(' · ');

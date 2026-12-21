@@ -18,7 +18,7 @@ import { useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '.
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { userPresets } from '../userPresets';
-import { relativeTime } from '../utils';
+import { listCount, relativeTime } from '../utils';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { Checkbox } from '../kit/Checkbox';
@@ -339,7 +339,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
                   : undefined,
               })}
             />
-            <p className="next-caption next-caption--list">{rows.length === all.length ? `${all.length} ${all.length === 1 ? 'user' : 'users'}` : `${rows.length} of ${all.length} users`}</p>
+            <p className="next-caption next-caption--list">{listCount(rows.length, all.length, 'user')}</p>
           </>
         )}
       </>

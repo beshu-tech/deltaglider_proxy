@@ -1,4 +1,5 @@
 import type { IamImportSummary } from './adminApi';
+import { quantity as plural } from './utils';
 
 /** Why the full-IAM import is refused while the YAML owns the users (the server answers 403 iam_declarative). */
 export const DECLARATIVE_IMPORT_BLOCKED =
@@ -14,7 +15,6 @@ export function iamChangeCount(s: IamImportSummary): number {
   );
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** One line per kind of change; none for a kind with no change. */
 export function iamChangeLines(s: IamImportSummary): Array<{ label: string; text: string }> {

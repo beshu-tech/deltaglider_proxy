@@ -1,3 +1,4 @@
+import { listCount } from '../utils';
 import { useId, useMemo, useState } from 'react';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
@@ -139,7 +140,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
         ) : (
           <>
             <DataTable label="Sessions" columns={columns} rows={rows} rowKey={(r) => r.session.id} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />
-            <p className="next-caption next-caption--list">{rows.length === all.length ? `${all.length} live ${all.length === 1 ? 'session' : 'sessions'}` : `${rows.length} of ${all.length} live sessions`}</p>
+            <p className="next-caption next-caption--list">{listCount(rows.length, all.length, 'live session')}</p>
           </>
         )}
       </>
