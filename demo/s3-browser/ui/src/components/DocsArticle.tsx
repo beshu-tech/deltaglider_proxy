@@ -28,6 +28,7 @@ function Mermaid({ chart, caption }: { chart: string; caption?: string }) {
   const [svg, setSvg] = useState('');
   const { isDark } = useTheme();
   const colors = useColors();
+  useScrollFocus(ref, 'Diagram', svg);
 
   useEffect(() => {
     let cancelled = false;

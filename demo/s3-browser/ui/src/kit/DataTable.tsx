@@ -24,6 +24,8 @@ export interface DataTableProps<R, C extends string> {
   columns: Column<R, C>[];
   rows: R[];
   rowKey: (row: R) => string;
+  /** On a phone each row stacks its cells under each other (the header becomes a line of sort buttons). */
+  stack?: boolean;
   sort: TableSort<C>;
   onSort: (next: TableSort<C>) => void;
   /** `data-selected`: a checked row (accent tint); `data-current`: the row open in a pane (neutral fill). */
@@ -31,22 +33,23 @@ export interface DataTableProps<R, C extends string> {
 }
 
 /** A sortable `<table>`: `aria-sort` on the sorted header, a `<button>` in each sortable header. */
-export function DataTable<R, C extends string>({ label, columns, rows, rowKey, sort, onSort, rowProps }: DataTableProps<R, C>) {
+export function DataTable<R, C extends string>({ label, columns, rows, rowKey, stack, sort, onSort, rowProps }: DataTableProps<R, C>) {
   const cellClass = (c: Column<R, C>) =>
     ['kit-table__cell', c.align === 'end' && 'kit-table__cell--end', c.grow && 'kit-table__cell--grow', c.control && 'kit-table__cell--control']
       .filter(Boolean)
       .join(' ');
   return (
     <div className="kit-table-wrap">
-      <table className="kit-table" aria-label={label}>
-        <thead>
-          <tr>
+      <table className={stack ? 'kit-table kit-table--stack' : 'kit-table'} aria-label={label} role={stack ? 'table' : undefined}>
+        <thead role={stack ? 'rowgroup' : undefined}>
+          <tr role={stack ? 'row' : undefined}>
             {columns.map((c) => {
               const sorted = c.sortable && sort.column === c.id;
               return (
                 <th
                   key={c.id}
                   scope="col"
+                  role={stack ? 'columnheader' : undefined}
                   className={cellClass(c)}
                   aria-sort={sorted ? (sort.order === 'ascend' ? 'ascending' : 'descending') : undefined}
                 >
@@ -69,13 +72,13 @@ export function DataTable<R, C extends string>({ label, columns, rows, rowKey, s
             })}
           </tr>
         </thead>
-        <tbody>
+        <tbody role={stack ? 'rowgroup' : undefined}>
           {rows.map((r) => {
             const props = rowProps?.(r) ?? {};
             return (
-              <tr key={rowKey(r)} {...props} className={['kit-table__row', props.className].filter(Boolean).join(' ')}>
+              <tr key={rowKey(r)} role={stack ? 'row' : undefined} {...props} className={['kit-table__row', props.className].filter(Boolean).join(' ')}>
                 {columns.map((c) => (
-                  <td key={c.id} className={cellClass(c)}>
+                  <td key={c.id} role={stack ? 'cell' : undefined} className={cellClass(c)}>
                     {c.render(r)}
                   </td>
                 ))}

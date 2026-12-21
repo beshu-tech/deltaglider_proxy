@@ -2405,3 +2405,13 @@ code, kbd, pre, samp, .ant-typography code,
 :root[data-theme="dark"] {
   --kit-placeholder: color-mix(in srgb, var(--kit-text) 55%, var(--kit-surface));
 }
+
+/* The admin pane stacks a page's header, banners and body; only a fill-height panel (inline flex) shrinks, the rest scrolls the pane. */
+.dg-admin-pane > * {
+  flex-shrink: 0;
+}
+
+/* A disabled switch is dimmed: the theme's opacityLoading (0.9, for button text contrast) would leave it as bright as an enabled one. */
+.ant-switch.ant-switch-disabled:not(.ant-switch-loading) {
+  opacity: 0.45;
+}

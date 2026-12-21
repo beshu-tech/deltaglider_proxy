@@ -61,6 +61,8 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
   const purge = usePurgeFailedEvents();
   const page = usePageWrites(onSessionExpired);
   const phone = useIsNarrow(BREAKPOINT.phone);
+  // Below the shell width the Occurred column goes: its text joins the line under the path, so the path keeps the room.
+  const compact = useIsNarrow(BREAKPOINT.shell);
   const [running, setRunning] = useState<number | 'page' | null>(null);
   const [purging, setPurging] = useState(false);
   const loaded = useMemo(() => outbox.data?.rows ?? [], [outbox.data]);
@@ -113,7 +115,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
       <span className="next-lines" title={r.claimed_by ? `${attemptsText(r)} · claimed by ${r.claimed_by}` : attemptsText(r)}>
         <StatusText tone={s.tone}>{s.text}</StatusText>
         {r.last_error ? (
-          <span className="next-quiet kit-truncate next-cell-text" data-truncate="" title={r.last_error}>{r.last_error}</span>
+          <span className={phone ? 'next-quiet next-wrap' : 'next-quiet kit-truncate next-cell-text'} data-truncate="" title={r.last_error}>{r.last_error}</span>
         ) : (
           <span className="next-quiet">{attemptsText(r)}</span>
         )}
@@ -123,14 +125,14 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
   const object = (r: EventOutboxRecord) => (
     <span className="next-lines">
       <PathText className="kit-mono" text={`${r.bucket}/${r.key}`} />
-      <span className="next-quiet kit-truncate" data-truncate="" title={`${r.kind} · ${r.source}`}>{phone ? `${r.kind} · ${occurred(r, now)}` : r.kind}</span>
+      <span className={phone ? 'next-quiet next-wrap' : 'next-quiet kit-truncate'} data-truncate="" title={`${r.kind} · ${r.source}`}>{compact ? `${r.kind} · ${occurred(r, now)}` : r.kind}</span>
     </span>
   );
 
   const columns: Column<EventOutboxRecord, EventColumn | 'action'>[] = [
     { id: 'key', label: 'Object', sortable: true, grow: true, render: object },
     { id: 'status', label: 'Status', sortable: true, render: status },
-    ...(phone
+    ...(compact
       ? []
       : [
           {
@@ -174,7 +176,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
             action={<Button onPress={() => go({ q: '', status: 'all', page: 1 })}>Clear Filters</Button>}
           />
         ) : (
-          <DataTable label="Events" columns={columns} rows={rows} rowKey={(r) => String(r.id)} sort={view.sort} onSort={(next) => go({ sort: next as EventLogQuery['sort'], page: 1 })} />
+          <DataTable stack label="Events" columns={columns} rows={rows} rowKey={(r) => String(r.id)} sort={view.sort} onSort={(next) => go({ sort: next as EventLogQuery['sort'], page: 1 })} />
         )}
         <nav className="next-pager" aria-label="Pages">
           <Button onPress={() => go({ page: view.page - 1 })} isDisabled={view.page <= 1}>Previous Page</Button>

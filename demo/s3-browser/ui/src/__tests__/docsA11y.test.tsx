@@ -51,3 +51,18 @@ test('R2-27: the title of a doc can take focus when it opens', () => {
   const { container } = article('# Lifecycle rules\n\ntext\n');
   expect(container.querySelector('h1')).toHaveAttribute('tabindex', '-1');
 });
+
+test('R11-3: a diagram that scrolls sideways is a tab stop with a name', async () => {
+  vi.resetModules();
+  vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: async () => ({ svg: '<svg viewBox="0 0 900 40"></svg>' }) } }));
+  overflowing();
+  const { default: Article } = await import('../components/DocsArticle');
+  const { container } = render(<Article doc={doc('# Flow\n\n```mermaid\ngraph LR\nA-->B\n```\n')} onDocLink={() => false} onAnchor={() => {}} inlineToc={null} />);
+  const box = await vi.waitFor(() => {
+    const el = container.querySelector('.mermaid-diagram svg')?.parentElement;
+    if (!el) throw new Error('no diagram yet');
+    return el;
+  });
+  expect(box).toHaveAttribute('tabindex', '0');
+  expect(box).toHaveAccessibleName('Diagram: Flow');
+});

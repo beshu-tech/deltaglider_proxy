@@ -1,4 +1,4 @@
-// R10-8: a path in a column of the new interface goes through PathText (it wraps on a phone); TruncatedName stays for names.
+// R10-8: a path in a column of the new interface goes through PathText (it always wraps); TruncatedName stays for names.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';

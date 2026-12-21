@@ -110,7 +110,8 @@ export default function MasterDetailPanel<T>({
         {
           display: 'flex',
           flexDirection: 'column',
-          height: '100%',
+          flex: '1 1 0',
+          minHeight: 0,
           overflow: 'hidden',
           // The shared wide content column, like every other admin page.
           width: '100%',

@@ -454,12 +454,16 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
             right rail. Apply/Discard for dirty state renders inline
             inside each section panel as an alert banner. */}
         <div
+          className="dg-admin-pane"
           style={{
             flex: 1,
             // min-width:0 lets the flex pane shrink below content's intrinsic
             // width — without it, wide rows force horizontal overflow on mobile.
             minWidth: 0,
             overflow: 'auto',
+            // A fill-height panel (Logs, Users) takes what the header and banners leave, so the pane does not scroll under it.
+            display: 'flex',
+            flexDirection: 'column',
           }}
         >
           <StorageBanner enabled={authed && canAdmin} onFix={() => navigateAdmin('system')} />

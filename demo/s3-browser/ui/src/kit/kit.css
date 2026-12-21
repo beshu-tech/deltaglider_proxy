@@ -2109,6 +2109,54 @@ a.kit-chip:focus-visible {
   }
 }
 
+/* A stacked table on a phone: a row is one block (after the row-height rules above). */
+@media (max-width: 599px) {
+  .kit-table--stack,
+  .kit-table--stack thead,
+  .kit-table--stack tbody,
+  .kit-table--stack tr,
+  .kit-table--stack th,
+  .kit-table--stack td {
+    display: block;
+  }
+  .kit-table--stack thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 16px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--kit-border);
+  }
+  .kit-table--stack thead .kit-table__cell {
+    padding: 0;
+    border: 0;
+    width: auto;
+    max-width: none;
+  }
+  .kit-table--stack thead .kit-table__cell--control {
+    display: none;
+  }
+  .kit-table--stack tbody .kit-table__row {
+    height: auto;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--kit-border);
+  }
+  .kit-table--stack tbody .kit-table__row:last-child {
+    border-bottom: 0;
+  }
+  .kit-table--stack tbody .kit-table__cell {
+    width: auto;
+    max-width: none;
+    padding: 4px 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .kit-table--stack tbody .kit-table__cell--control {
+    padding-inline: 0;
+    padding-block-start: 8px;
+  }
+}
+
 /* The help or error of one field: under its input, in its own row. */
 .kit-erow__help {
   margin-top: 4px;

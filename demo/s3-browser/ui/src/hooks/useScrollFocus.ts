@@ -26,7 +26,8 @@ function scrollRegionName(el: HTMLElement, label: string): string {
   return index > 0 ? `${base} (${index + 1})` : base;
 }
 
-export function useScrollFocus(ref: RefObject<HTMLElement | null>, label: string): void {
+/** `watch`: a value whose change means the content was replaced (a diagram drawn after the first render). */
+export function useScrollFocus(ref: RefObject<HTMLElement | null>, label: string, watch?: unknown): void {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -48,5 +49,5 @@ export function useScrollFocus(ref: RefObject<HTMLElement | null>, label: string
     // The content (a table's columns) can change size with no change of the box.
     for (const child of Array.from(el.children)) watcher.observe(child);
     return () => watcher.disconnect();
-  }, [ref, label]);
+  }, [ref, label, watch]);
 }

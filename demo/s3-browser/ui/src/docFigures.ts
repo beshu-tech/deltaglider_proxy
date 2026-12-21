@@ -134,3 +134,23 @@ export function rehypeDocFigures() {
     walk(tree);
   };
 }
+
+const plainText = (n: HastNode): string => (n.type === 'text' ? n.value ?? '' : (n.children ?? []).map(plainText).join(''));
+
+/** rehype plugin: a task-list checkbox gets the text of its item as its name (a nested list is not part of it). */
+export function rehypeDocTaskLabels() {
+  return (tree: HastNode) => {
+    const walk = (n: HastNode) => {
+      const kids = n.children ?? [];
+      if (n.type === 'element' && n.tagName === 'li') {
+        const box = kids.find((c) => c.type === 'element' && c.tagName === 'input' && c.properties?.type === 'checkbox');
+        if (box && !box.properties?.ariaLabel) {
+          const name = kids.filter((c) => c !== box && !(c.type === 'element' && (c.tagName === 'ul' || c.tagName === 'ol'))).map(plainText).join('').replace(/\s+/g, ' ').trim();
+          if (name) box.properties = { ...box.properties, ariaLabel: name };
+        }
+      }
+      kids.forEach(walk);
+    };
+    walk(tree);
+  };
+}
