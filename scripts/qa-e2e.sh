@@ -7,7 +7,7 @@
 # specs does not matter (a job that one spec creates never shows up in
 # another spec's "No jobs yet" step). The Playwright worker of a spec starts
 # that proxy (e2e/fixtures.ts) and the spec reaches it through `proxy`.
-# qa-health-next runs on a proxy that may add loopback S3 backends (mode qa-s3) and needs docker.
+# qa-health-next and qa-recovery run on a proxy that may add loopback S3 backends (mode qa-s3) and needs docker.
 # qa-jobs-maintenance and the *-next specs run on two named
 # backends (mode qa-jobs); the others run in bootstrap mode. A failed spec
 # does not stop the others; the script fails when any spec failed.
@@ -28,7 +28,7 @@ mode_for() {
   case "$1" in
     qa-jobs-maintenance|qa-jobs-migrate-next|qa-jobs-reencrypt-next) echo qa-jobs ;;
     qa-trace-open-next) echo open ;;
-    qa-health-next) echo qa-s3 ;;
+    qa-health-next|qa-recovery) echo qa-s3 ;;
     *) echo bootstrap ;;
   esac
 }

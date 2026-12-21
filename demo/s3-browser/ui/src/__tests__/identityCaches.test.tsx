@@ -44,6 +44,8 @@ const NOT_IDENTITY: Record<string, string> = {
   'useDirtySection.ts dirtyCounts': 'unsaved-edit counts of the open settings page',
   'useDirtySection.ts dirtyListeners': 'subscribers',
   'useDirtySection.ts applyHandlers': 'Apply callbacks of the mounted editors',
+  'backendRecovery.ts epoch': 'a counter of the ends of outages, no data of a user',
+  'backendRecovery.ts listeners': 'subscribers',
   'sectionVersionBus.ts listeners': 'subscribers',
   'hooks/useNow.ts listeners': 'subscribers',
   'hooks/useNow.ts timer': 'the timer of the subscribers',

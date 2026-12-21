@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invalidateListBucketsCache, listBuckets } from '../s3client';
 import { needsSignIn } from '../plainError';
+import { useReloadWhileFlagged, useRecoveryEpoch } from '../backendRecovery';
 import { failureText } from './errorText';
 import type { BucketInfo } from '../types';
 
@@ -10,6 +11,8 @@ export function useBucketList(includeOrigins: boolean) {
   const [error, setError] = useState<string | null>(null);
   const [signIn, setSignIn] = useState(false);
   const [reloads, setReloads] = useState(0);
+  // A backend that answers again: the flags of its buckets are read again.
+  const epoch = useRecoveryEpoch();
 
   useEffect(() => {
     let cancelled = false;
@@ -30,8 +33,9 @@ export function useBucketList(includeOrigins: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [includeOrigins, reloads]);
+  }, [includeOrigins, reloads, epoch]);
 
   const reload = useCallback(() => setReloads((n) => n + 1), []);
+  useReloadWhileFlagged(buckets, reload);
   return { buckets, error, signIn, reload };
 }

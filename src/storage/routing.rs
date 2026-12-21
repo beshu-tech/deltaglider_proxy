@@ -648,8 +648,17 @@ impl RoutingBackend {
                 }
                 // Snapshot the entry so the mutable re-arm below doesn't alias
                 // the immutable `.get()` borrow.
+                // A backend whose health turned healthy after its failure is not cooling: probe it now.
+                let cooling_now = |deadline: std::time::Instant| {
+                    deadline > now
+                        && deadline
+                            .checked_sub(self.list_cooldown)
+                            .is_none_or(|armed| {
+                                !crate::coordination::health::backend_recovered_since(name, armed)
+                            })
+                };
                 match h.cooldown.get(name).cloned() {
-                    Some((deadline, last_err)) if deadline > now => {
+                    Some((deadline, last_err)) if cooling_now(deadline) => {
                         let secs = (deadline - now).as_secs();
                         cooling.push((
                             name.clone(),
@@ -3167,6 +3176,40 @@ mod tests {
         let err = b.unavailable.as_deref().unwrap_or("");
         assert!(err.contains("failure cooldown"), "{err}");
         assert!(err.contains("simulated backend outage"), "{err}");
+    }
+
+    /// R10-3: a backend whose health turned healthy again is probed at once, not after the listing cooldown.
+    #[tokio::test]
+    async fn a_recovered_backend_is_listed_again_before_its_cooldown_ends() {
+        let flaky = TestBackend::with_buckets(&["data"]);
+        let flip = flaky.fail_list.clone();
+        let count = flaky.list_calls.clone();
+        let mut backends = HashMap::new();
+        backends.insert(
+            "up".to_string(),
+            Arc::new(DynStorageBackend::new_box(TestBackend::with_buckets(&[
+                "alive",
+            ]))),
+        );
+        backends.insert(
+            "recovering".to_string(),
+            Arc::new(DynStorageBackend::new_box(flaky)),
+        );
+        let routing = routing_with_cooldown(backends, "up", std::time::Duration::from_secs(300));
+
+        *flip.lock().unwrap() = true;
+        routing.list_bucket_origins().await.expect("ok");
+        *flip.lock().unwrap() = false;
+        // Still cooling: no probe.
+        routing.list_bucket_origins().await.expect("ok");
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        crate::coordination::health::note_backend_recovered_for_test("recovering");
+        let origins = routing.list_bucket_origins().await.expect("ok");
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(origins
+            .iter()
+            .any(|b| b.name == "data" && b.unavailable.is_none()));
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useId, useMemo, useRef } from 'react';
 import { Layout, Button, Typography, Drawer, Input, theme, message, Modal } from 'antd';
 import Dropdown from './KeyboardDropdown';
 import type { MenuProps } from 'antd';
@@ -60,6 +60,7 @@ import { bucketSettingsUrl, parseViewLocation } from '../urlState';
 import { SPACE } from './shared-styles';
 import { formatDateTime } from '../dateTime';
 import { needsSignIn } from '../plainError';
+import { useRecoveryEpoch, useReloadWhileFlagged } from '../backendRecovery';
 
 const { Sider } = Layout;
 const { Text } = Typography;
@@ -141,6 +142,10 @@ export default function Sidebar({
   // The failure is a key that does not sign in: only a new sign-in cures it.
   const [loadSignIn, setLoadSignIn] = useState(false);
   const [reloadSignal, setReloadSignal] = useState(0);
+  // A backend that answers again: the flags of its buckets are read again.
+  const recoveryEpoch = useRecoveryEpoch();
+  const reloadBuckets = useCallback(() => setReloadSignal((n) => n + 1), []);
+  useReloadWhileFlagged(buckets, reloadBuckets);
   // Create-bucket dialog lives in <CreateBucketModal>; the Sidebar only owns
   // its open/close + post-create refresh of its local bucket list.
   const [createBucketOpen, setCreateBucketOpen] = useState(false);
@@ -214,7 +219,7 @@ export default function Sidebar({
     return () => {
       cancelled = true;
     };
-  }, [onBucketChange, onBucketsChanged, onBucketNamesChanged, onSignInNeeded, includeBucketOrigins, reloadSignal, messageApi]);
+  }, [onBucketChange, onBucketsChanged, onBucketNamesChanged, onSignInNeeded, includeBucketOrigins, reloadSignal, recoveryEpoch, messageApi]);
 
   useEffect(() => {
     if (createBucketFocusSignal <= 0) return;

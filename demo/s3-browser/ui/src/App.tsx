@@ -17,6 +17,7 @@ import DropZone from './components/DropZone';
 import ConnectPage from './components/ConnectPage';
 import type { ConnectOutcome } from './hooks/useConnect';
 import { useBucketAvailability } from './hooks/useBucketAvailability';
+import { useBackendRecoveryWatch } from './backendRecovery';
 import { forgetsRememberedBucket, forgetUnseenRememberedBucket } from './bucketAvailability';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
@@ -139,6 +140,8 @@ export default function App() {
     deriveSessionCapabilities({ valid: false, admin_gui: false }),
   );
   const hasAdminSession = sessionCaps.adminGui;
+  // One watch for both interfaces: the end of a backend outage reloads every list that shows it.
+  useBackendRecoveryWatch(hasAdminSession);
   // The URL is the source of truth for the active bucket (browser.bucket).
   // Fall back to the s3client module state during the brief window before the
   // first bucket is chosen / synced.

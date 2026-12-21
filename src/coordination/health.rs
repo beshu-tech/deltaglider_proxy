@@ -81,6 +81,30 @@ pub fn current_backend_health_version() -> u64 {
     BACKEND_HEALTH_VERSION.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// When each backend's verdict last turned healthy from unhealthy (process-wide, like the version above).
+static RECOVERED_AT: std::sync::LazyLock<parking_lot::Mutex<HashMap<String, std::time::Instant>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A backend answers again: what the routing layer kept of its outage (the listing cooldown) ends.
+fn note_backend_recovered(backend: &str) {
+    RECOVERED_AT
+        .lock()
+        .insert(backend.to_string(), std::time::Instant::now());
+}
+
+#[cfg(test)]
+pub(crate) fn note_backend_recovered_for_test(backend: &str) {
+    note_backend_recovered(backend);
+}
+
+/// True when `backend` recovered after `since`: a state that was armed by its failure at `since` is stale.
+pub fn backend_recovered_since(backend: &str, since: std::time::Instant) -> bool {
+    RECOVERED_AT
+        .lock()
+        .get(backend)
+        .is_some_and(|at| *at > since)
+}
+
 /// One backend's probed connection health.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
@@ -379,6 +403,7 @@ impl BackendHealthCache {
             bump_backend_health_version();
         }
         if recovered {
+            note_backend_recovered(backend);
             self.recovered.notify_one();
         }
         Some(changed)
