@@ -88,6 +88,7 @@ pub fn init_tracing(cli: &Cli) -> reload::Handle<EnvFilter, tracing_subscriber::
     // out of the ring.
     tracing_subscriber::registry()
         .with(filter_layer)
+        .with(deltaglider_proxy::client_refusal_log::DemoteClientRefusals)
         .with(fmt_layer)
         .with(deltaglider_proxy::logs::LogCaptureLayer::new())
         .init();

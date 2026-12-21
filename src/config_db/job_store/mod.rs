@@ -227,6 +227,13 @@ impl JobRun {
         .flatten()
     }
 
+    /// Who started the run, for display: the session that made the request, else the stored origin text.
+    pub fn starter_name(&self) -> &str {
+        self.started_by
+            .as_ref()
+            .map_or(self.origin.as_str(), |s| s.user.as_str())
+    }
+
     /// This active rule run goes on although its rule is paused: run-now
     /// started it on the paused rule, and no resume came since.
     pub fn pause_waived(&self) -> bool {

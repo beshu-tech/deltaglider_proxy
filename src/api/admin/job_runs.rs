@@ -64,7 +64,7 @@ impl Cursor {
 /// check), `boot` (the re-encrypt that a boot queued), `config` (the
 /// re-encrypt that a config apply queued).
 fn run_origin(r: &JobRun) -> (&'static str, Option<String>) {
-    let who = || Some(r.origin.clone());
+    let who = || Some(r.starter_name().to_string());
     if r.rule.is_some() {
         // A rule run starts by its schedule or by run-now only.
         return match r.origin.as_str() {
@@ -73,17 +73,14 @@ fn run_origin(r: &JobRun) -> (&'static str, Option<String>) {
         };
     }
     if super::objects::BULK_KINDS.contains(&r.kind.as_str()) {
-        // The stored text is the principal's name, whatever it says.
+        // The starting session, else the stored text (a principal's name).
         return (r.via.map_or("unknown", |v| v.as_str()), who());
     }
     match r.origin.as_str() {
         super::bucket_scan::QUOTA_ORIGIN => ("quota", None),
         crate::maintenance::conversion::BOOT_ORIGIN => ("boot", None),
         crate::maintenance::conversion::CONFIG_ORIGIN => ("config", None),
-        _ => (
-            "admin",
-            r.started_by.as_ref().map(|s| s.user.clone()).or_else(who),
-        ),
+        _ => ("admin", who()),
     }
 }
 
@@ -384,6 +381,16 @@ mod tests {
         ] {
             let got = run_origin(&one(kind, origin, via));
             assert_eq!(got, (want, who.map(String::from)), "{kind} by {origin}");
+        }
+        // The session that made the request names the starter, for every one-off kind.
+        for kind in ["delete", "copy", "move", "scan", "reencrypt", "migrate"] {
+            let mut r = one(kind, "admin", Some(StartedVia::FileBrowser));
+            r.started_by = Some(crate::audit::Starter {
+                user: "ux-admin".into(),
+                ip: "127.0.0.1".into(),
+            });
+            assert_eq!(run_origin(&r).1.as_deref(), Some("ux-admin"), "{kind}");
+            assert_eq!(r.starter_name(), "ux-admin", "{kind}");
         }
         for (origin, want) in [("scheduler", "schedule"), ("run-now", "run-now")] {
             let mut r = one("replication", origin, None);

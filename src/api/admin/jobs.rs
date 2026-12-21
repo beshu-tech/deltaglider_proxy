@@ -639,7 +639,7 @@ fn maintenance_phase(j: &JobRun) -> Option<String> {
 fn maintenance_run_entry(job: &JobRun) -> JobRunEntry {
     JobRunEntry {
         id: job.id,
-        triggered_by: job.origin.clone(),
+        triggered_by: job.starter_name().to_string(),
         started_at: job.started_at.unwrap_or(job.created_at),
         finished_at: job.finished_at,
         status: job.status,

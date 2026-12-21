@@ -1856,3 +1856,33 @@ fn a_browser_job_keeps_where_it_started() {
     );
     assert!(db.jobs().oneoff(id).unwrap().is_some());
 }
+
+/// A browser job made inside a session keeps that session's name; one made outside a session names its origin.
+#[tokio::test]
+async fn a_browser_job_shows_the_session_that_started_it() {
+    let db = db();
+    let make = |origin: &str| {
+        let id = db
+            .jobs()
+            .oneoff_create_browser(
+                "delete",
+                "b",
+                "deleting",
+                None,
+                origin,
+                StartedVia::FileBrowser,
+                1,
+                None,
+            )
+            .unwrap()
+            .unwrap();
+        job(&db, id)
+    };
+    let starter = crate::audit::Starter {
+        user: "ux-admin".into(),
+        ip: "127.0.0.1".into(),
+    };
+    let row = crate::audit::with_actor(starter, async { make("admin") }).await;
+    assert_eq!(row.starter_name(), "ux-admin");
+    assert_eq!(make("admin").starter_name(), "admin");
+}

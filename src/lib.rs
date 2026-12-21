@@ -18,6 +18,7 @@ pub mod budget_share;
 pub mod capacity;
 pub mod census;
 pub mod cli;
+pub mod client_refusal_log;
 pub mod config;
 pub mod config_apply;
 pub mod config_db;

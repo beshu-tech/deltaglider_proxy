@@ -944,31 +944,51 @@ impl EffectiveLimits {
         }
     }
 
-    /// The reference cache for a person: its size, how it was found and
-    /// what it holds.
+    /// The reference cache for a person: its size, who decided it and what it holds.
     pub fn reference_cache_note(&self) -> String {
+        let who = match self.reference_cache_source {
+            Source::Auto => "auto",
+            Source::Explicit => "set by DGP_REFERENCE_CACHE_MAX_BYTES",
+        };
         if self.reference_cache == 0 {
-            return "reference cache off (DGP_REFERENCE_CACHE_MAX_BYTES=0): a delta GET reads \
-                    its reference from the backend again after the range-spool TTL"
+            return format!(
+                "reference cache off ({who}). {}",
+                self.reference_cache_detail()
+            );
+        }
+        format!(
+            "reference cache {} ({who}). {}",
+            human_bytes(self.reference_cache),
+            self.reference_cache_detail()
+        )
+    }
+
+    /// What the reference cache holds, in short sentences: the help of its row in the Space limits card,
+    /// which shows the size and who decided it by itself.
+    fn reference_cache_detail(&self) -> String {
+        if self.reference_cache == 0 {
+            return "A delta GET reads its reference from the backend again after the range-spool TTL."
                 .to_string();
         }
         let largest = largest_reference(self.spool_budget, self.max_object_size).max(1);
-        let how = match self.reference_cache_source {
+        let default = match self.reference_cache_source {
             Source::Auto => format!(
-                "auto: {REFERENCE_CACHE_FILES} references of the largest size, at most the \
-                 delta ceiling"
+                "The size is {REFERENCE_CACHE_FILES} files of the largest reference size, at most the delta ceiling. "
             ),
-            Source::Explicit => "set by DGP_REFERENCE_CACHE_MAX_BYTES".to_string(),
+            Source::Explicit => String::new(),
+        };
+        let fit = match self.reference_cache / largest {
+            0 => "less than 1 file".to_string(),
+            1 => "about 1 file".to_string(),
+            n => format!("about {n} files"),
         };
         format!(
-            "reference cache {} ({how}; the largest reference is {}, the lower of \
-             max_object_size and the delta ceiling, so about {} of that size fit; kept on \
-             disk across restarts, evicted least recently used or when another request \
-             needs the spool space; S3 backends only, and not for a bucket that can hold \
-             objects that the proxy encrypted)",
-            human_bytes(self.reference_cache),
+            "{default}The largest reference is {}: the lower of max_object_size and the delta \
+             ceiling. The cache holds {fit} of that size. The files stay on disk across restarts. \
+             The proxy removes the least recently used file first, and removes files when another \
+             request needs the spool space. Only S3 backends use the cache, and no bucket that can \
+             hold objects that the proxy encrypted.",
             human_bytes(largest),
-            self.reference_cache / largest,
         )
     }
 
@@ -1126,31 +1146,31 @@ impl ResolvedLimits {
                 e.delta_ceiling,
                 "auto",
                 format!(
-                    "the spool budget divided by {DELTA_FILES_PLAIN}: the delta encode holds the \
-                     body, the reference and the delta output at once; an object above it is \
-                     stored whole with the reason delta-unavailable"
+                    "The spool budget divided by {DELTA_FILES_PLAIN}. The delta encode holds the \
+                     body, the reference and the delta output at once. The proxy stores an object \
+                     above this size whole, with the reason delta-unavailable."
                 ),
             ),
             delta_ceiling_encrypted: value(
                 e.delta_ceiling_with_body_copy,
                 "auto",
                 format!(
-                    "the spool budget divided by {DELTA_FILES_WITH_BODY_COPY}: a proxy-encrypted \
-                     bucket also holds the ciphertext file"
+                    "The spool budget divided by {DELTA_FILES_WITH_BODY_COPY}. A proxy-encrypted \
+                     bucket also holds the ciphertext file."
                 ),
             ),
             delta_ceiling_multipart: value(
                 e.delta_ceiling_with_body_copy,
                 "auto",
                 format!(
-                    "the spool budget divided by {DELTA_FILES_WITH_BODY_COPY}: a multipart \
-                     upload also holds its relay parts beside the joined file"
+                    "The spool budget divided by {DELTA_FILES_WITH_BODY_COPY}. A multipart \
+                     upload also holds its relay parts beside the joined file."
                 ),
             ),
             reference_cache: value(
                 e.reference_cache,
                 label(e.reference_cache_source, "DGP_REFERENCE_CACHE_MAX_BYTES"),
-                e.reference_cache_note(),
+                e.reference_cache_detail(),
             ),
             mpu_reconstruct_max: value(
                 e.mpu_reconstruct_max,
@@ -1483,10 +1503,47 @@ mod tests {
         let note = l.reference_cache_note();
         assert!(note.contains("reference cache 8 GiB"), "{note}");
         assert!(
-            note.contains("512 MiB") && note.contains("about 16"),
+            note.contains("512 MiB") && note.contains("about 16 files"),
             "{note}"
         );
         assert!(l.boot_line(Path::new("/spool")).contains(&note));
+        // Short sentences: the System page shows these texts as the help of a row.
+        let rep = ResolvedLimits {
+            effective: l,
+            warnings: vec![],
+            dir: "/spool".into(),
+            facts: facts(60 * GIB),
+            env_set: vec![],
+            spool_invalid: None,
+        }
+        .report();
+        for detail in [
+            &note,
+            &rep.reference_cache.detail,
+            &rep.delta_ceiling.detail,
+            &rep.delta_ceiling_encrypted.detail,
+            &rep.delta_ceiling_multipart.detail,
+        ] {
+            for sentence in detail.split(". ") {
+                let words = sentence.split_whitespace().count();
+                assert!(words <= 20, "{words} words: {sentence}");
+            }
+        }
+        // One file, in words.
+        let (one, _) = derive_limits(facts(60 * GIB), auto());
+        let one = one.reference_cache_note();
+        assert!(one.contains("about 1 file of"), "{one}");
+        // The row shows the size and who decided it; its help does not say them again.
+        assert!(
+            !rep.reference_cache.detail.contains("GiB reference"),
+            "{}",
+            rep.reference_cache.detail
+        );
+        assert!(
+            !rep.reference_cache.detail.starts_with("reference cache"),
+            "{}",
+            rep.reference_cache.detail
+        );
         // Explicit wins, is cut at the budget, and 0 turns the cache off.
         for (set, want) in [(3 * GIB, 3 * GIB), (99 * GIB, 30 * GIB), (0, 0)] {
             let ex = ExplicitLimits {

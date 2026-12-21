@@ -2571,6 +2571,39 @@ fn copy_source_authorized_key_is_the_key_the_engine_reads() {
     assert!(checked >= 8, "only {checked} copy sources were servable");
 }
 
+// ── client refusals in the log ──────────────────────────────────────────
+
+/// A normal refusal (403 for a request with no signature) is no ERROR line: s3s logs every operation error at ERROR.
+#[tokio::test]
+async fn a_refused_request_is_not_logged_as_an_error() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let h = harness().await;
+    let capture = crate::test_log_capture::capture_with(|sink| {
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::EnvFilter::try_new(crate::audit::with_pinned_directives(
+                    "info",
+                ))
+                .unwrap(),
+            )
+            .with(crate::client_refusal_log::DemoteClientRefusals)
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(sink),
+            )
+    });
+    let (status, _) = send(&h.prod, &get("/secret-bucket/k.txt", v4(DAVE)))
+        .await
+        .expect("sent");
+    assert_eq!(status.as_u16(), 403, "a signed request that no rule allows");
+    let logged = capture.text();
+    assert!(
+        !logged.lines().any(|l| l.contains("ERROR")),
+        "a 403 reached the log as ERROR:\n{logged}"
+    );
+}
+
 // ── secrets in logs ─────────────────────────────────────────────────────
 
 /// E10/F36: with the production log filter at its most verbose
