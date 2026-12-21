@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { settled } from './dialogs';
 
 /** Matches `TEST_BOOTSTRAP_PASSWORD` in `tests/common/mod.rs`. */
 const TEST_BOOTSTRAP_PASSWORD = 'testpass';
@@ -28,6 +29,8 @@ test('bootstrap auth: sign in, bucket, upload, list, admin, sign out, sign in, o
   await signIn(page);
 
   await bucketList.getByRole('button', { name: 'Create bucket' }).click();
+  await expect(page.getByRole('textbox', { name: 'Bucket name' })).toBeVisible();
+  await settled(page);
   await page.getByRole('textbox', { name: 'Bucket name' }).fill(bucketName);
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(bucketRowBtn).toBeVisible({ timeout: 30_000 });
@@ -60,6 +63,8 @@ test('bootstrap auth: sign in, bucket, upload, list, admin, sign out, sign in, o
   await page.goto(`/_/browse/${bucketName}/`);
   await page.getByRole('button', { name: /Account menu/i }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(page.getByRole('dialog').filter({ hasText: 'Sign out?' })).toBeVisible();
+  await settled(page);
   await page.getByRole('dialog').filter({ hasText: 'Sign out?' }).getByRole('button', { name: 'Sign out' }).click();
   await signIn(page);
   await page.goto(`/_/browse/${bucketName}/`);

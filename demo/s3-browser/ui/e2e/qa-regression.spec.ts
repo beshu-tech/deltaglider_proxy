@@ -15,6 +15,7 @@
  * console error or 4xx/5xx response that a step does not expect.
  */
 import { test, expect, type Page, type Response, proxy } from './fixtures';
+import { settled } from './dialogs';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { readFileSync } from 'node:fs';
 import {
@@ -171,6 +172,8 @@ function row(name: string) {
 
 async function createBucketViaUi(name: string) {
   await page.getByRole('navigation', { name: 'Bucket list' }).getByRole('button', { name: 'Create bucket' }).click();
+  await expect(page.getByRole('textbox', { name: 'Bucket name' })).toBeVisible();
+  await settled(page);
   await page.getByRole('textbox', { name: 'Bucket name' }).fill(name);
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(bucketButton(name)).toBeVisible({ timeout: 30_000 });

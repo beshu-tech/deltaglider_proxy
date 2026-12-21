@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { settled } from './dialogs';
 
 /** Matches `TEST_BOOTSTRAP_PASSWORD` in `tests/common/mod.rs`. */
 const TEST_BOOTSTRAP_PASSWORD = 'testpass';
@@ -22,6 +23,8 @@ test('open auth: bucket, upload, list, admin login, sign out, reconnect, object 
   await expect(page.getByRole('button', { name: 'Create bucket' })).toBeVisible({ timeout: 60_000 });
 
   await page.getByRole('button', { name: 'Create bucket' }).click();
+  await expect(page.getByRole('textbox', { name: 'Bucket name' })).toBeVisible();
+  await settled(page);
   await page.getByRole('textbox', { name: 'Bucket name' }).fill(bucketName);
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   // The row's accessible name starts with the bucket name; a backend chip

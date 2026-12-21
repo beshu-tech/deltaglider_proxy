@@ -114,6 +114,9 @@ test('knowsNoAccess: only an IAM user with known rules and no Allow rule that re
   assert.equal(knowsNoAccess(user([], true), 'releases'), false);
   assert.equal(knowsNoAccess({ mode: 'iam', user: null }, 'releases'), false);
   assert.equal(knowsNoAccess({ mode: 'bootstrap', user: null }, 'releases'), false);
+  // Bootstrap and open modes never read a rule list, whatever the answer carries.
+  assert.equal(knowsNoAccess({ mode: 'bootstrap', user: { name: 'admin', access_key_id: 'K', is_admin: false, permissions: [] } } as never, 'releases'), false);
+  assert.equal(knowsNoAccess({ mode: 'open', user: { name: 'x', access_key_id: 'K', is_admin: false, permissions: [] } } as never, 'releases'), false);
   assert.equal(knowsNoAccess({ mode: 'open', user: null }, 'releases'), false);
   assert.equal(knowsNoAccess(null, 'releases'), false);
   assert.equal(knowsNoAccess(user([]), ''), false);

@@ -13,3 +13,8 @@ export async function cancelDiscarding(page: Page, dialog: Locator): Promise<voi
   await page.getByRole('alertdialog', { name: 'Discard Your Input?' }).getByRole('button', { name: 'Discard' }).click();
   await expect(page.getByRole('alertdialog', { name: 'Discard Your Input?' })).toBeHidden();
 }
+
+/** A click on a dialog that still zooms in hits a button a few pixels wide: wait for the motion to end. */
+export async function settled(page: Page): Promise<void> {
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity));
+}
