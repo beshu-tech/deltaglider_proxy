@@ -76,3 +76,17 @@ test('focusDrawerStart focuses the first field of the open drawer, else its firs
   await frame();
   expect(screen.getByRole('button', { name: 'Dashboard' })).toHaveFocus();
 });
+
+test('focusDrawerStart leaves focus where it already is inside the drawer (a slow open must not steal a typed field)', async () => {
+  const { focusDrawerStart } = await import('../kit/focus');
+  render(
+    <div className="ant-drawer-open" tabIndex={-1}>
+      <div className="ant-drawer-body"><input aria-label="Rule name" /><input aria-label="Prefix" /></div>
+    </div>,
+  );
+  screen.getByLabelText('Prefix').focus();
+  focusDrawerStart();
+  await frame();
+  await frame();
+  expect(screen.getByLabelText('Prefix')).toHaveFocus();
+});

@@ -219,6 +219,9 @@ const TAB_STOP = 'button:not(:disabled), a[href], [tabindex="0"]';
 export function focusDrawerStart(layer?: ParentNode | null): void {
   focusWhenPresent(() => {
     const root = layer ?? [...document.querySelectorAll('.ant-drawer-open .ant-drawer-body')].pop() ?? null;
+    // A field that already has focus is the person's choice (a slow open can end after they typed): keep it.
+    const now = document.activeElement;
+    if (root && now instanceof HTMLElement && now !== root && root.contains(now) && now.matches(FIELD)) return now;
     return firstField(root) ?? root?.querySelector<HTMLElement>(TAB_STOP) ?? null;
   });
 }
