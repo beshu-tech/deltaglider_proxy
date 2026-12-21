@@ -74,7 +74,7 @@ export default function VerifyTab({ ruleName }: Props) {
   const cancel = useCancelVerify(ruleName);
   const runNow = useRunReplicationNow();
   // The rule's jobs-list row (shared, already-polled query) tells when the
-  // run started by "Run now" settles.
+  // run started by "Run Now" settles.
   const jobs = useJobs();
   const ruleRow = jobs.data?.jobs.find((j) => j.id === `replication:${ruleName}`) ?? null;
   const [pendingReverify, setPendingReverify] = useState<PendingReverify | null>(null);
@@ -1129,7 +1129,7 @@ function FindingsTable({
   const totalDiffsExclUnverifiable =
     outcome.missing_on_dest + outcome.orphan_on_dest + outcome.checksum_mismatch;
   const capped = shown < totalDiffsExclUnverifiable;
-  // "Run now" runs the whole rule, which fixes every such row at once: one
+  // "Run Now" runs the whole rule, which fixes every such row at once: one
   // button for the table, not one per row that all spin together.
   const fixedByRun = rows.filter(
     (f) => f.remediation && fixActionMeta(f.remediation.fix, f.remediation.fix_detail).runnable
@@ -1155,7 +1155,7 @@ function FindingsTable({
               onClick={onRunNow}
               title={onRunNow ? 'Run the whole rule now, then verify again' : 'Run-now is unavailable here'}
             >
-              Run now
+              Run Now
             </Button>
           </>
         )}
@@ -1244,7 +1244,7 @@ function WhyCell({ finding, c }: { finding: ParityFinding; c: ReturnType<typeof 
 
 /**
  * Fix = how to fix this row: "Run the rule" when a run fixes it (the table's
- * one "Run now" does that for every such row), otherwise an instructional
+ * one "Run Now" does that for every such row), otherwise an instructional
  * label + muted one-line guidance (native `title` carries the long form).
  * Un-annotated findings render nothing here.
  */
@@ -1260,7 +1260,7 @@ function FixCell({ finding, c }: { finding: ParityFinding; c: ReturnType<typeof 
           Run the rule
         </Text>
         <Text type="secondary" style={{ fontSize: 12, color: c.TEXT_MUTED, lineHeight: 1.4 }}>
-          {rem.fix_detail} (Run now, above)
+          {rem.fix_detail} (Run Now, above)
         </Text>
       </div>
     );

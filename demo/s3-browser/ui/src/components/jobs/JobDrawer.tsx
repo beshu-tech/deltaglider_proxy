@@ -344,7 +344,7 @@ export default function JobDrawer({
     <RecordList
       rows={liveRuns}
       rowKey={(r) => String(r.id)}
-      empty={<EmptyState compact icon={<HistoryOutlined />} title="No runs yet" hint="A run shows here when the rule runs on its schedule or with Run now." />}
+      empty={<EmptyState compact icon={<HistoryOutlined />} title="No runs yet" hint="A run shows here when the rule runs on its schedule or with Run Now." />}
       columns={[
         {
           key: 'started',

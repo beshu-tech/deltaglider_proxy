@@ -542,8 +542,8 @@ export default function ObjectsPage({
   const transferEntries = (row: RowKey): MenuEntry[] => {
     const can = caps.why.transferOne(row);
     return [
-      { id: 'copy-to', label: 'Copy To…', isDisabled: can.copy !== null, reason: can.copy ?? undefined, onAction: () => setTransfer({ action: 'copy', row }) },
-      { id: 'move-to', label: 'Move To…', isDisabled: can.move !== null, reason: can.move ?? undefined, onAction: () => setTransfer({ action: 'move', row }) },
+      { id: 'copy-to', label: 'Copy To…', disabledReason: can.copy ?? undefined, onAction: () => setTransfer({ action: 'copy', row }) },
+      { id: 'move-to', label: 'Move To…', disabledReason: can.move ?? undefined, onAction: () => setTransfer({ action: 'move', row }) },
     ];
   };
   const rowMenu = (r: BrowserRow): MenuEntry[][] =>
@@ -559,13 +559,13 @@ export default function ObjectsPage({
       : [
           [
             { id: 'details', label: 'Show Details', href: objectHref(r.key) },
-            { id: 'download', label: 'Download', isDisabled: !caps.canReadFolder, onAction: () => void download(r.key, bucket) },
-            { id: 'share', label: 'Share…', isDisabled: !caps.canReadFolder, onAction: () => setShare(r.key) },
+            { id: 'download', label: 'Download', disabledReason: caps.why.readFolder ?? undefined, onAction: () => void download(r.key, bucket) },
+            { id: 'share', label: 'Share…', disabledReason: caps.why.readFolder ?? undefined, onAction: () => setShare(r.key) },
             { id: 'path', label: 'Copy Path', onAction: () => void copy(r.key, 'Path copied') },
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
           ],
-          [{ id: 'rename', label: 'Rename…', isDisabled: !caps.transferOne(r.rowKey).move, reason: caps.why.transferOne(r.rowKey).move ?? undefined, onAction: () => setRename(r.key) }, ...transferEntries(r.rowKey)],
-          [{ id: 'delete', label: 'Delete', isDisabled: !caps.canDeleteObject(r.key), reason: caps.why.deleteObject(r.key) ?? undefined, onAction: () => deleteOne(r.key) }],
+          [{ id: 'rename', label: 'Rename…', disabledReason: caps.why.transferOne(r.rowKey).move ?? undefined, onAction: () => setRename(r.key) }, ...transferEntries(r.rowKey)],
+          [{ id: 'delete', label: 'Delete', disabledReason: caps.why.deleteObject(r.key) ?? undefined, onAction: () => deleteOne(r.key) }],
         ];
 
   const columns: Column<BrowserRow, SortColumn | 'select' | 'stored' | 'menu'>[] = [
@@ -822,11 +822,11 @@ export default function ObjectsPage({
   });
   const folderMenu: MenuEntry[][] = [
     [
-      { id: 'new-folder', label: 'New Folder…', isDisabled: !caps.canWriteFolder, onAction: () => setNewFolder(true) },
-      { id: 'search', label: 'Search Bucket…', isDisabled: caps.why.search !== null, reason: caps.why.search ?? undefined, onAction: () => navigate(withSearchView(href({ bucket, prefix }), '')) },
+      { id: 'new-folder', label: 'New Folder…', disabledReason: caps.why.writeFolder ?? undefined, onAction: () => setNewFolder(true) },
+      { id: 'search', label: 'Search Bucket…', disabledReason: caps.why.search ?? undefined, onAction: () => navigate(withSearchView(href({ bucket, prefix }), '')) },
       { id: 'refresh', label: 'Refresh', onAction: () => s3.mutate() },
-      ...(adminSession ? [{ id: 'rescan', label: rescanning ? 'Scanning Bucket…' : 'Rescan Bucket', isDisabled: !bucket || rescanning, onAction: () => rescan.replace([bucket]) }] : []),
-      { id: 'path', label: 'Copy Folder Path', isDisabled: !bucket, onAction: () => void copy(`${bucket}/${prefix}`, 'Path copied') },
+      ...(adminSession ? [{ id: 'rescan', label: rescanning ? 'Scanning Bucket…' : 'Rescan Bucket', disabledReason: !bucket ? 'Open a bucket first' : rescanning ? 'A scan is running' : undefined, onAction: () => rescan.replace([bucket]) }] : []),
+      { id: 'path', label: 'Copy Folder Path', disabledReason: bucket ? undefined : 'Open a bucket first', onAction: () => void copy(`${bucket}/${prefix}`, 'Path copied') },
     ],
     [{ id: 'hidden', label: 'Show System Files', checked: s3.showHidden, onAction: () => s3.setShowHidden(!s3.showHidden) }],
   ];

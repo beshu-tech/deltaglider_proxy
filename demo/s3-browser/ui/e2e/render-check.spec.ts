@@ -2354,7 +2354,7 @@ test.describe('Request Rules', () => {
         await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'rc-zips Menu' }).click();
         await page.getByRole('menuitem', { name: 'Delete Rule…' }).click();
-        await expect(page.getByRole('alertdialog', { name: 'Delete Rule rc-zips?' })).toBeVisible();
+        await expect(page.getByRole('alertdialog', { name: 'Delete Rule?' })).toBeVisible();
         await check(page, testInfo, `delete-request-rule-${tag}`);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('alertdialog')).toHaveCount(0);
@@ -2745,7 +2745,7 @@ test.describe('Replication and Lifecycle', () => {
 
         await page.getByRole('button', { name: 'rc-repl Menu' }).click();
         await page.getByRole('menuitem', { name: 'Delete Rule…' }).click();
-        await expect(page.getByRole('alertdialog', { name: 'Delete Rule rc-repl?' })).toBeVisible();
+        await expect(page.getByRole('alertdialog', { name: 'Delete Rule?' })).toBeVisible();
         await check(page, testInfo, `delete-replication-rule-${tag}`);
         await page.keyboard.press('Escape');
 

@@ -25,7 +25,6 @@ export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
-  const nameNote = useId();
   const [form, setForm] = useState<NewGroupForm>({ name: '', description: '' });
   const { touch, shown } = useTouched<keyof NewGroupForm>();
   const [busy, setBusy] = useState(false);
@@ -56,11 +55,8 @@ export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: 'Create Group', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
     >
-      <BoxedGroup
-        captionId={nameNote}
-        caption={nameError ? <StatusText tone="bad">{nameError}</StatusText> : shown('name', 'touched') ? <StatusText tone="ok">Name is available</StatusText> : fieldSentence(IAM_NAME_HELP)}
-      >
-        <EntryRow label="Name" mono autoFocus isRequired placeholder="developers" value={form.name} onChange={set('name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameError)} />
+      <BoxedGroup>
+        <EntryRow label="Name" help={nameError ? <StatusText tone="bad">{nameError}</StatusText> : shown('name', 'touched') ? <StatusText tone="ok">Name is available</StatusText> : fieldSentence(IAM_NAME_HELP)} mono autoFocus isRequired placeholder="developers" value={form.name} onChange={set('name')} onBlur={() => touch('name')} isInvalid={Boolean(nameError)} />
         <EntryRow label="Description" value={form.description} onChange={set('description')} placeholder="Build and release team" />
       </BoxedGroup>
       <p className="next-dialog-note">Add rules and members on the group page</p>

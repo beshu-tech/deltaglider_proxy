@@ -102,7 +102,7 @@ export function runOriginLabel(run: Pick<RunEntry, 'origin' | 'started_by'>): st
     case 'schedule':
       return 'Schedule';
     case 'run-now':
-      return 'Run now';
+      return 'Run Now';
     case 'file-browser':
       return `File browser${by}`;
     case 'api':

@@ -159,8 +159,8 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
   const menu = (b: AdmissionBlock, i: number): MenuEntry[][] => [
     [{ id: 'edit', label: 'Edit Rule…', onAction: () => setEdit({ held: b }) }],
     [
-      { id: 'up', label: 'Move Up', isDisabled: i === 0, onAction: () => askMove(b, 'up') },
-      { id: 'down', label: 'Move Down', isDisabled: i === list.length - 1, onAction: () => askMove(b, 'down') },
+      { id: 'up', label: 'Move Up', disabledReason: i === 0 ? 'This rule is the first' : undefined, onAction: () => askMove(b, 'up') },
+      { id: 'down', label: 'Move Down', disabledReason: i === list.length - 1 ? 'This rule is the last' : undefined, onAction: () => askMove(b, 'down') },
     ],
     [{ id: 'delete', label: 'Delete Rule…', onAction: () => askDelete(b) }],
   ];

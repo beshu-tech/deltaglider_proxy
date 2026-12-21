@@ -1,7 +1,7 @@
 /**
  * Lifecycle run-now asks first, and preview stays on screen.
  *
- * Pins the browser-review finding: "Run now" on a lifecycle rule deleted at
+ * Pins the browser-review finding: "Run Now" on a lifecycle rule deleted at
  * once, with no confirmation, and "Preview" was a toast that vanished. Now
  * run-now opens a dialog that lists the preview candidates (count and bytes)
  * and runs only on its "Run" button, which names the count. Preview opens
@@ -41,7 +41,7 @@ let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
   http.on('GET', JOBS, json({ jobs: [row] }));
-  // The scheduler switch is on: with it off, the row disables Run now.
+  // The scheduler switch is on: with it off, the row disables Run Now.
   http.on('GET', '/_/api/admin/config/section/storage', json({ lifecycle: { enabled: true, rules: [] } }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
@@ -68,7 +68,7 @@ test('run-now on a lifecycle rule confirms with the candidate list before it run
   const user = userEvent.setup();
   renderWithQuery(<LifecycleRulesPanel />);
   await screen.findByText('expire-nightlies');
-  await user.click(within(jobRow()).getByRole('button', { name: 'Run now: expire-nightlies' }));
+  await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: expire-nightlies' }));
 
   const dialog = await screen.findByRole('dialog');
   expect(await within(dialog).findByText('nightly/app-0.9.tar')).toBeInTheDocument();
@@ -84,7 +84,7 @@ test('cancelling the confirmation never sends run-now', async () => {
   const user = userEvent.setup();
   renderWithQuery(<LifecycleRulesPanel />);
   await screen.findByText('expire-nightlies');
-  await user.click(within(jobRow()).getByRole('button', { name: 'Run now: expire-nightlies' }));
+  await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: expire-nightlies' }));
   const dialog = await screen.findByRole('dialog');
   await within(dialog).findByText('nightly/app-0.9.tar');
   await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));

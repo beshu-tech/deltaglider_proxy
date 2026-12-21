@@ -24,8 +24,10 @@ import { FIELD, focusWhenPresent } from './focus';
 /** The id of the caption of the group a row is in: an invalid row points at it, because the caption holds the reason. */
 const CaptionIdContext = createContext<string | undefined>(undefined);
 
-export function BoxedGroup({ title, caption, captionId, level = 3, children }: {
+export function BoxedGroup({ title, intro, caption, captionId, level = 3, children }: {
   title?: string;
+  /** What the whole group is, above its box. A group of two or more fields takes this, never a `caption`: the text below a box belongs to its last row. */
+  intro?: ReactNode;
   caption?: ReactNode;
   captionId?: string;
   /** The heading level under the view's own heading (a page h1: 2; a pane h2: 3). */
@@ -38,6 +40,7 @@ export function BoxedGroup({ title, caption, captionId, level = 3, children }: {
   return (
     <section className="kit-group">
       {title !== undefined && <Title className="kit-group__title">{title}</Title>}
+      {intro !== undefined && <p className="kit-group__intro">{breakable(intro)}</p>}
       <CaptionIdContext.Provider value={caption !== undefined ? id : undefined}>
         <div className="kit-box">{children}</div>
       </CaptionIdContext.Provider>
@@ -187,13 +190,29 @@ export function ButtonRow({ leading, title, subtitle, onPress, isDisabled }: {
   );
 }
 
+/** The ids that describe a control, space-separated; undefined when there is none. */
+function describedByOf(...ids: (string | undefined)[]): string | undefined {
+  const list = ids.filter((i): i is string => i !== undefined);
+  return list.length > 0 ? list.join(' ') : undefined;
+}
+
+const hasHelp = (n: ReactNode) => n !== undefined && n !== null && n !== false && n !== '';
+
+/** The help or error line of a field, inside its own row. */
+function FieldHelp({ id, children }: { id: string; children: ReactNode }) {
+  if (!hasHelp(children)) return null;
+  return <span id={id} className="kit-erow__help">{breakable(children)}</span>;
+}
+
 /**
  * A text field as a row: a small label above the value. The message below
  * the box (validation, help) names its id in `describedBy`. `reveal` gives a
  * password field a Show button.
  */
-export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, describedBy, isInvalid, isRequired, autoFocus, initialSelection, password, isDisabled, placeholder, suggestions, end }: {
+export function EntryRow({ label, help, value, onChange, onBlur, onKeyDown, mono, describedBy, isInvalid, isRequired, autoFocus, initialSelection, password, isDisabled, placeholder, suggestions, end }: {
   label: string;
+  /** The help or the error of this field, under its input and read with it. A box of two or more fields has no caption: each field says its own. */
+  help?: ReactNode;
   value: string;
   onChange: (value: string) => void;
   /** The user left the field (it counts as touched). */
@@ -220,6 +239,7 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
 }) {
   const id = useId();
   const listId = useId();
+  const helpId = useId();
   const caption = useContext(CaptionIdContext);
   const [shown, setShown] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -241,7 +261,7 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
           onChange={(e) => onChange(e.target.value)}
           onBlur={onBlur}
           onKeyDown={onKeyDown}
-          aria-describedby={describedBy ?? (isInvalid ? caption : undefined)}
+          aria-describedby={describedByOf(hasHelp(help) ? helpId : undefined, describedBy ?? (isInvalid ? caption : undefined))}
           aria-invalid={isInvalid || undefined}
           aria-required={isRequired || undefined}
           autoComplete={password ? (password.current ? 'current-password' : 'new-password') : 'off'}
@@ -258,6 +278,7 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
             ))}
           </datalist>
         ) : null}
+        <FieldHelp id={helpId}>{help}</FieldHelp>
       </span>
       {password && (
         <IconButton
@@ -273,8 +294,10 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
 }
 
 /** A text field of several lines as a row (a list, one entry per line); the message below the box names its id in `describedBy`. */
-export function TextAreaRow({ label, value, onChange, onBlur, mono, describedBy, isInvalid, placeholder, rows = 3 }: {
+export function TextAreaRow({ label, help, value, onChange, onBlur, mono, describedBy, isInvalid, placeholder, rows = 3 }: {
   label: string;
+  /** The help or the error of this field, under its input and read with it. */
+  help?: ReactNode;
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
@@ -285,6 +308,7 @@ export function TextAreaRow({ label, value, onChange, onBlur, mono, describedBy,
   rows?: number;
 }) {
   const id = useId();
+  const helpId = useId();
   const caption = useContext(CaptionIdContext);
   return (
     <div className="kit-row kit-erow">
@@ -298,12 +322,13 @@ export function TextAreaRow({ label, value, onChange, onBlur, mono, describedBy,
           rows={rows}
           onChange={(e) => onChange(e.target.value)}
           onBlur={onBlur}
-          aria-describedby={describedBy ?? (isInvalid ? caption : undefined)}
+          aria-describedby={describedByOf(hasHelp(help) ? helpId : undefined, describedBy ?? (isInvalid ? caption : undefined))}
           aria-invalid={isInvalid || undefined}
           autoComplete="off"
           spellCheck={false}
           placeholder={placeholder}
         />
+        <FieldHelp id={helpId}>{help}</FieldHelp>
       </span>
     </div>
   );

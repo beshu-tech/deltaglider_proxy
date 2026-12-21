@@ -260,13 +260,13 @@ test('cancelTitle names the job and its bucket', () => {
   assert.match(cancelTitle({ kind: 'reencrypt', scope: { bucket: 'b' } }), /re-encrypt job of "b"/);
 });
 
-test('availableActions: cancel only while it can still act; no Run now while a run stops', () => {
+test('availableActions: cancel only while it can still act; no Run Now while a run stops', () => {
   const oneoff = row({ kind: 'migrate', trigger: 'oneoff' });
   assert.deepEqual(availableActions({ ...oneoff, status: 'running' }), ['cancel']);
   assert.deepEqual(availableActions({ ...oneoff, status: 'cancelling' }), []);
   // A finished one-off can be removed from the list.
   assert.deepEqual(availableActions({ ...oneoff, status: 'completed' }), ['delete']);
-  // Regression: while Kill was cancelling the run, Run now was already offered.
+  // Regression: while Kill was cancelling the run, Run Now was already offered.
   assert.equal(availableActions(row({ status: 'cancelling' })).includes('run-now'), false);
   assert.equal(availableActions(row({ status: 'queued' })).includes('run-now'), false);
 });
@@ -307,7 +307,7 @@ test('runMeterInput: scanned is never below its parts', () => {
   assert.equal(inp.kind, 'backfill-metadata');
 });
 
-// Lifecycle #15: no word after a Run now ended.
+// Lifecycle #15: no word after a Run Now ended.
 test('runEndedMessage says how a run the operator started ended', () => {
   const lc = row({ id: 'lifecycle:x', kind: 'lifecycle', name: 'expire', trigger: 'scheduled' });
   assert.deepEqual(runEndedMessage({ ...lc, status: 'completed' }), {

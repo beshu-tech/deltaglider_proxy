@@ -23,13 +23,25 @@ export interface MenuEntry {
   /** A link item: opens in place, or in a new tab with the browser's own keys. */
   href?: string;
   onAction?: () => void;
-  isDisabled?: boolean;
-  /** Why the item is disabled, shown under its label (from the capability reasons). */
-  reason?: string;
+  /** Why the item is off, shown under its label. The item is disabled exactly when this is set, so it never is off without a reason. */
+  disabledReason?: string;
   /** A checkbox item (a setting); `onAction` toggles it. */
   checked?: boolean;
   /** Not an item: the header of its section (`label` is its title). Who is signed in. */
   header?: { detail?: string };
+}
+
+/**
+ * Where Tab goes inside a layer that holds focus: the stop to focus, or null when the browser's own move stays inside.
+ * Focus outside the layer goes to its first stop (last for Shift+Tab); the end of the layer wraps to its start. Pure.
+ */
+export function trapTarget<T>(stops: readonly T[], active: T | null, back: boolean): T | null {
+  if (stops.length === 0) return null;
+  const at = active === null ? -1 : stops.indexOf(active);
+  if (at < 0) return back ? stops[stops.length - 1] : stops[0];
+  if (back && at === 0) return stops[stops.length - 1];
+  if (!back && at === stops.length - 1) return stops[0];
+  return null;
 }
 
 /** The keys of a section's checked items. Pure. */

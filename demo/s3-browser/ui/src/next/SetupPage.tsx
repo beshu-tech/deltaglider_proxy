@@ -177,13 +177,13 @@ function ConfigureBackend({ w }: { w: Wizard }) {
   return (
     <section className="next-stack">
       <StepTitle title={SETUP_TEXT.s3ConnectTitle} caption={envSet ? SETUP_TEXT.s3ConnectEnvCaption : SETUP_TEXT.s3ConnectCaption} captionId={id} />
-      <BoxedGroup caption={envSet ? undefined : `${SETUP_TEXT.endpointHelp} ${SETUP_TEXT.regionHelp}`}>
+      <BoxedGroup intro={envSet ? undefined : `${SETUP_TEXT.endpointHelp} ${SETUP_TEXT.regionHelp}`}>
         <EntryRow label="Endpoint URL" value={state.s3Endpoint} onChange={(v) => update({ s3Endpoint: v })} mono placeholder="(empty = AWS S3 default)" isDisabled={envSet} />
         {!envSet && <Examples values={ENDPOINT_EXAMPLES} onPick={(v) => update({ s3Endpoint: v })} />}
         <EntryRow label="Region" value={state.s3Region} onChange={(v) => update({ s3Region: v })} mono isDisabled={envSet} />
         {!envSet && <Examples values={REGION_EXAMPLES} onPick={(v) => update({ s3Region: v })} />}
       </BoxedGroup>
-      <BoxedGroup caption={`${SETUP_TEXT.accessKeyHelp} ${SETUP_TEXT.secretKeyHelp}`}>
+      <BoxedGroup intro={`${SETUP_TEXT.accessKeyHelp} ${SETUP_TEXT.secretKeyHelp}`}>
         <EntryRow label="Access Key ID" value={state.s3AccessKey} onChange={(v) => update({ s3AccessKey: v })} mono placeholder="AKIA..." isDisabled={envSet} />
         <EntryRow
           label="Secret Access Key"

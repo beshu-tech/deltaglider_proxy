@@ -123,14 +123,14 @@ test('Refresh preview is disabled while a walk runs, and the time shown is when 
   expect(screen.getByText((t) => t.startsWith(`Scanned 40 objects at ${shown} (`))).toBeInTheDocument();
 });
 
-test("Run now's confirmation reuses the cached preview", async () => {
+test("Run Now's confirmation reuses the cached preview", async () => {
   const user = userEvent.setup();
   renderWithQuery(<LifecycleRulesPanel />);
   await screen.findByText('expire-nightlies');
   await openPreviewTab(user);
   await closeDrawer(user);
 
-  await user.click(within(jobRow()).getByRole('button', { name: 'Run now: expire-nightlies' }));
+  await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: expire-nightlies' }));
   const dialog = await screen.findByRole('dialog');
   expect(await within(dialog).findByText('nightly/app-0.9.tar')).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Run: delete 2 objects' })).toBeEnabled();
@@ -141,14 +141,14 @@ test('after a run the next confirmation computes a new preview', async () => {
   const user = userEvent.setup();
   renderWithQuery(<LifecycleRulesPanel />);
   await screen.findByText('expire-nightlies');
-  await user.click(within(jobRow()).getByRole('button', { name: 'Run now: expire-nightlies' }));
+  await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: expire-nightlies' }));
   const dialog = await screen.findByRole('dialog');
   await user.click(await within(dialog).findByRole('button', { name: 'Run: delete 2 objects' }));
   await waitFor(() => expect(http.callsTo('POST', RUN_NOW)).toHaveLength(1));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(previews()).toBe(1);
 
-  await user.click(within(jobRow()).getByRole('button', { name: 'Run now: expire-nightlies' }));
+  await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: expire-nightlies' }));
   await within(await screen.findByRole('dialog')).findByText('nightly/app-0.9.tar');
   await waitFor(() => expect(previews()).toBe(2));
 });
@@ -174,7 +174,7 @@ test('applying the storage section (the lifecycle rules live there) drops the ca
  * seconds is walked again (`?fresh=true`) before the button names a
  * count, and the dialog says how old the walk is.
  */
-test("Run now's confirmation walks again when its preview is old, and says how old", async () => {
+test("Run Now's confirmation walks again when its preview is old, and says how old", async () => {
   let fresh = 0;
   http.on('POST', PREVIEW, (req) => {
     const isFresh = req.path.endsWith('?fresh=true');
@@ -190,7 +190,7 @@ test("Run now's confirmation walks again when its preview is old, and says how o
   const user = userEvent.setup();
   renderWithQuery(<LifecycleRulesPanel />);
   await screen.findByText('expire-nightlies');
-  await user.click(within(jobRow()).getByRole('button', { name: 'Run now: expire-nightlies' }));
+  await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: expire-nightlies' }));
   const dialog = await screen.findByRole('dialog');
   expect(await within(dialog).findByRole('button', { name: 'Run: delete 80 objects' })).toBeEnabled();
   expect(fresh).toBe(1);
@@ -222,7 +222,7 @@ test('a run-now ends with a toast that counts what it did', async () => {
   const user = userEvent.setup();
   renderWithQuery(<LifecycleRulesPanel />);
   await screen.findByText('expire-nightlies');
-  await user.click(within(jobRow()).getByRole('button', { name: 'Run now: expire-nightlies' }));
+  await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: expire-nightlies' }));
   const dialog = await screen.findByRole('dialog');
   await user.click(await within(dialog).findByRole('button', { name: 'Run: delete 2 objects' }));
   expect(await screen.findByText('Lifecycle rule "expire-nightlies" finished: deleted 2.')).toBeInTheDocument();

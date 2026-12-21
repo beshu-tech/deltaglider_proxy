@@ -209,7 +209,7 @@ const LIFECYCLE_SPEC: RuleKindSpec<LifecycleConfig, LifecycleRuleConfig> = {
     switchLabel: 'Run lifecycle rules on schedule',
     switchPath: 'storage.lifecycle.enabled',
     switchHelp:
-      'Off by default. While it is off, no lifecycle rule runs, and Run now is refused. Each rule also has its own Enabled switch.',
+      'Off by default. While it is off, no lifecycle rule runs, and Run Now is refused. Each rule also has its own Enabled switch.',
     tickLabel: 'Run each lifecycle rule every',
     tickPath: 'storage.lifecycle.tick_interval',
     tickHelp:
@@ -238,11 +238,11 @@ const ACTION_META: Record<
   { label: string; icon: React.ReactNode; danger?: boolean; done?: string }
 > = {
   pause: { label: 'Pause', icon: <PauseOutlined />, done: 'Paused' },
-  // Resume (un-pause the schedule) keeps the bare play caret; Run now/once
+  // Resume (un-pause the schedule) keeps the bare play caret; Run Now/once
   // (fire a single execution) uses a DISTINCT circled-play so the two icons
   // don't collide on a paused rule that offers both.
   resume: { label: 'Resume', icon: <CaretRightOutlined />, done: 'Resumed' },
-  'run-now': { label: 'Run now', icon: <PlayCircleOutlined /> },
+  'run-now': { label: 'Run Now', icon: <PlayCircleOutlined /> },
   preview: { label: 'Preview', icon: <EyeOutlined /> },
   cancel: { label: 'Cancel', icon: <StopOutlined />, danger: true },
   kill: {
@@ -507,7 +507,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
     for (const name of [...stagedToasts.current]) dropStagedToast(name);
   };
 
-  // Rules with unapplied edits (and drafts): only THESE block Run now /
+  // Rules with unapplied edits (and drafts): only THESE block Run Now /
   // Preview and show the "edited" marker.
   const edited = useMemo(
     () => editedRuleIds(kind, ed.value.rules, ed.baseline.rules),
@@ -715,7 +715,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       } else {
         messageApi.success(ACTION_META[action].done ?? `${ACTION_META[action].label} OK`);
       }
-      // Resume and Run now make the server start a run a moment later.
+      // Resume and Run Now make the server start a run a moment later.
       if (action === 'run-now' || action === 'resume') watchJobs([row.id], action === 'run-now');
       // Refresh the list AND this rule's runs/failures tables — a resume or
       // run-now starts a new run that the open drawer's tabs must show.
@@ -759,7 +759,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
             <Tag
               color="warning"
               style={{ margin: 0, flexShrink: 0 }}
-              title="This rule has unsaved edits. Run now and Preview use the saved rule, so they wait until you apply or discard."
+              title="This rule has unsaved edits. Run Now and Preview use the saved rule, so they wait until you apply or discard."
             >
               edited
             </Tag>
@@ -784,9 +784,9 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       render: (d) => {
         const scope = scopeText(d.row.scope);
         return (
-          // Cut in the middle: bucket/prefix scopes differ at the end (D5).
-          <Text type="secondary" style={{ display: 'flex', minWidth: 0, fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-            <TruncatedName text={scope || '—'} />
+          // A scope reads "source → destination": it wraps and is never cut, so the arrow stays; the title holds the value too.
+          <Text type="secondary" title={scope || undefined} style={{ display: 'block', minWidth: 0, overflowWrap: 'anywhere', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+            {scope || '—'}
           </Text>
         );
       },
@@ -876,7 +876,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       align: 'end',
       hideLabelOnNarrow: true,
       render: (d) =>
-        // Staged for removal: no Pause / Preview / Run now on a rule that
+        // Staged for removal: no Pause / Preview / Run Now on a rule that
         // is about to go; the one action is to keep it (UX harvest D38).
         d.pendingDelete && !d.draft && stagedForRemoval(d.row.name) ? (
           <Button
@@ -902,13 +902,12 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
             {availableActions(d.row)
               .filter((a) => !MENU_ACTIONS.includes(a))
               .map((a) => {
-                // A replication one-off on a disabled/paused rule reads as "Run
-                // once" (it runs the rule a single time without re-enabling it).
+                // A replication one-off on a disabled/paused rule keeps the name Run Now; its title says it runs once.
                 const oneOff =
                   a === 'run-now' &&
                   d.row.kind === 'replication' &&
                   (d.row.enabled === false || d.row.paused === true);
-                const label = oneOff ? 'Run once' : ACTION_META[a].label;
+                const label = ACTION_META[a].label;
                 const blocked =
                   (stagedForRemoval(d.row.name) && (a === 'run-now' || a === 'preview')
                     ? 'This rule is staged for removal. Keep the rule or discard the edits first.'
@@ -928,7 +927,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
                     loading={actionBusy === `${d.row.id}:${a}`}
                     disabled={blocked !== null}
                     title={blocked ?? title}
-                    // Unique per row: every row has a "Run now".
+                    // Unique per row: every row has a "Run Now".
                     aria-label={`${title}: ${d.row.name}`}
                     onClick={() => void runAction(d.row, a)}
                   >

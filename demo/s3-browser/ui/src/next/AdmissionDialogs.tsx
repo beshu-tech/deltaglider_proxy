@@ -81,8 +81,8 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
         <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name')} onBlur={() => touch('name')} describedBy={note} isInvalid={Boolean(nameError)} placeholder="deny-known-bad-ips" />
       </BoxedGroup>
 
-      <BoxedGroup title="When a Request Matches" caption="Every condition must match. An empty condition matches any value. The bucket is an exact name: * is a bucket named *">
-        <EntryRow label="Bucket" mono value={form.bucket} onChange={set('bucket')} placeholder="Any bucket" />
+      <BoxedGroup title="When a Request Matches">
+        <EntryRow label="Bucket" help="Every condition must match. An empty condition matches any value. The bucket is an exact name: * is a bucket named *" mono value={form.bucket} onChange={set('bucket')} placeholder="Any bucket" />
         <EntryRow label="Key Pattern" mono value={form.glob} onChange={set('glob')} placeholder="Any key, or a pattern: builds/**" />
       </BoxedGroup>
       <section className="kit-group">
@@ -112,9 +112,9 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
         <RadioRows label="Then" value={form.action} onChange={set('action')} options={ACTIONS} />
       </BoxedGroup>
       {form.action === 'reject' && (
-        <BoxedGroup caption={statusError ? <StatusText tone="bad">{statusError}</StatusText> : 'With no message, the answer names the rule'}>
-          <EntryRow label="Status Code" mono isRequired value={form.status} onChange={set('status')} onBlur={() => touch('status')} isInvalid={Boolean(statusError)} placeholder="503" />
-          <EntryRow label="Message" value={form.message} onChange={set('message')} placeholder="Maintenance in progress, try again later" />
+        <BoxedGroup>
+          <EntryRow label="Status Code" help={statusError ? <StatusText tone="bad">{statusError}</StatusText> : undefined} mono isRequired value={form.status} onChange={set('status')} onBlur={() => touch('status')} isInvalid={Boolean(statusError)} placeholder="503" />
+          <EntryRow label="Message" help="With no message, the answer names the rule" value={form.message} onChange={set('message')} placeholder="Maintenance in progress, try again later" />
         </BoxedGroup>
       )}
       {risk && <Callout id={warning}>{risk}</Callout>}

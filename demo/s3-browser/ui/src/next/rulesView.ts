@@ -492,7 +492,7 @@ export function liveCopiesText(row: Pick<JobRow, 'kind' | 'detail'> | undefined)
 // ── Run words ────────────────────────────────────────────────────
 
 const ENDED: Record<string, string> = {
-  completed: 'Finished',
+  completed: 'Completed',
   failed: 'Failed',
   cancelled: 'Stopped by Stop Run',
   paused: 'Stopped by Pause',

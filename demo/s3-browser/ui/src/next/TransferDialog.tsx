@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, EntryRow, SelectRow } from '../kit/BoxedList';
+import { StatusText } from '../kit/Status';
 import { destinationInsideSelectedFolder, destinationIsSource } from '../components/destPrefix';
 import type { RowKey } from '../rowKey';
 import { DialogStatus } from './DialogParts';
@@ -30,7 +31,6 @@ export default function TransferDialog({ action, selection, selectionKeys, bucke
   const [folder, setFolder] = useState(prefix);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const note = useId();
   const normalized = folder.trim() === '' ? '' : `${folder.trim().replace(/^\/+|\/+$/g, '')}/`;
   const inside = destinationInsideSelectedFolder(bucket, selectionKeys, dest, folder);
   // The same folder is refused for a copy and a move: a copy there only skips every object.
@@ -52,9 +52,9 @@ export default function TransferDialog({ action, selection, selectionKeys, bucke
       cancel={busy ? { label: 'Stop', onPress: onStop } : { label: 'Cancel', onPress: onCancel }}
       action={{ label: transferActionLabel(action, selection), onPress: () => void run(), isDisabled: refused, isPending: busy }}
     >
-      <BoxedGroup title="Destination" captionId={note} caption={same ? `The selected objects are already in this folder. Choose another folder or bucket to ${action} them` : 'An object that already exists there is never replaced without a question'}>
+      <BoxedGroup title="Destination">
         <SelectRow title="Bucket" value={dest} onChange={setDest} autoFocus options={buckets.map((b) => ({ value: b, label: b }))} />
-        <EntryRow label="Folder" mono placeholder="Bucket root" value={folder} onChange={setFolder} describedBy={note} />
+        <EntryRow label="Folder" help={same ? <StatusText tone="bad">{`The selected objects are already in this folder. Choose another folder or bucket to ${action} them`}</StatusText> : 'An object that already exists there is never replaced without a question'} mono placeholder="Bucket root" value={folder} onChange={setFolder} isInvalid={same} />
       </BoxedGroup>
       <DialogStatus busy={busy} busyText={progress ?? (action === 'copy' ? 'Copying…' : 'Moving…')} error={error ?? (inside !== null ? `The destination is inside ${inside}, which you selected. A folder cannot go into itself` : null)} />
     </ActionDialog>

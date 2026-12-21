@@ -115,7 +115,6 @@ export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpir
   onDone: (answer: WriteAnswer) => void;
   onSessionExpired: () => void;
 }) {
-  const note = useId();
   const running = s3.pair;
   const [form, setForm] = useState<BootstrapForm>({ accessKeyId: running ?? '', secret: '' });
   const { touch, shown } = useTouched<keyof BootstrapForm>();
@@ -125,7 +124,6 @@ export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpir
     setForm((f) => ({ ...f, [k]: value }));
     touch(k);
   };
-  const shownError = shown('accessKeyId', errors.accessKeyId) ?? shown('secret', errors.secret);
   const sameKey = running !== null && form.accessKeyId.trim() === running;
   return (
     <SectionChangeDialog
@@ -140,20 +138,17 @@ export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpir
       onDone={onDone}
       onSessionExpired={onSessionExpired}
     >
-      <BoxedGroup
-        captionId={note}
-        caption={shownError ? <StatusText tone="bad">{shownError}</StatusText> : sameKey ? 'The stored secret is never shown. Leave it empty to keep it, or enter a new one' : 'S3 clients sign their requests with this pair'}
-      >
-        <EntryRow label="Access Key ID" mono autoFocus isRequired placeholder="AKIAIOSFODNN7EXAMPLE" value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={note} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
+      <BoxedGroup>
+        <EntryRow label="Access Key ID" help={shown('accessKeyId', errors.accessKeyId) ? <StatusText tone="bad">{shown('accessKeyId', errors.accessKeyId)}</StatusText> : 'S3 clients sign their requests with this pair'} mono autoFocus isRequired placeholder="AKIAIOSFODNN7EXAMPLE" value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
         <EntryRow
           label="Secret Access Key"
+          help={shown('secret', errors.secret) ? <StatusText tone="bad">{shown('secret', errors.secret)}</StatusText> : sameKey ? 'The stored secret is never shown. Leave it empty to keep it, or enter a new one' : undefined}
           mono
           password={{ showLabel: 'Show Secret Access Key', hideLabel: 'Hide Secret Access Key' }}
           value={form.secret}
           onChange={set('secret')}
           onBlur={() => touch('secret')}
           placeholder={sameKey ? 'Unchanged' : undefined}
-          describedBy={note}
           isInvalid={Boolean(shown('secret', errors.secret))}
         />
       </BoxedGroup>
@@ -163,7 +158,6 @@ export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpir
 
 /** Change Admin Password: the current one proves the caller; the other password sessions end, this one stays. */
 export function AdminPasswordDialog({ multiInstance, onClose, onDone, onSessionExpired }: { multiInstance: boolean; onClose: () => void; onDone: () => void; onSessionExpired: () => void }) {
-  const note = useId();
   const effectId = useId();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -189,7 +183,6 @@ export function AdminPasswordDialog({ multiInstance, onClose, onDone, onSessionE
     }
     setBusy(false);
   };
-  const shownError = shown('current', errors.current) ?? shown('next', errors.next);
   return (
     <ActionDialog
       title="Change Admin Password"
@@ -198,9 +191,10 @@ export function AdminPasswordDialog({ multiInstance, onClose, onDone, onSessionE
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: 'Change Password', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
     >
-      <BoxedGroup captionId={note} caption={shownError ? <StatusText tone="bad">{shownError}</StatusText> : '12 to 128 characters'}>
+      <BoxedGroup>
         <EntryRow
           label="Current Password"
+          help={shown('current', errors.current) ? <StatusText tone="bad">{shown('current', errors.current)}</StatusText> : undefined}
           autoFocus
           isRequired
           password={{ showLabel: 'Show Current Password', hideLabel: 'Hide Current Password', current: true }}
@@ -211,11 +205,11 @@ export function AdminPasswordDialog({ multiInstance, onClose, onDone, onSessionE
             setError(null);
           }}
           onBlur={() => touch('current')}
-          describedBy={note}
           isInvalid={Boolean(shown('current', errors.current))}
         />
         <EntryRow
           label="New Password"
+          help={shown('next', errors.next) ? <StatusText tone="bad">{shown('next', errors.next)}</StatusText> : '12 to 128 characters'}
           isRequired
           password={{ showLabel: 'Show New Password', hideLabel: 'Hide New Password' }}
           value={next}
@@ -225,7 +219,6 @@ export function AdminPasswordDialog({ multiInstance, onClose, onDone, onSessionE
             setError(null);
           }}
           onBlur={() => touch('next')}
-          describedBy={note}
           isInvalid={Boolean(shown('next', errors.next))}
         />
       </BoxedGroup>

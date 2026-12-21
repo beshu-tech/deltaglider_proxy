@@ -52,7 +52,7 @@ export function LogsView({ onSessionExpired }: { onSessionExpired: () => void })
     <>
       <ListHead title="System Logs" path="diagnostics/logs" refreshing={tail.loading && tail.state.loaded} onRefresh={() => void tail.refresh()} />
       <div className="next-stack">
-        <BoxedGroup caption={LOGS_CAPTION}>
+        <BoxedGroup intro={LOGS_CAPTION}>
           <SelectRow title="Level" subtitle="The lowest level shown" value={level} onChange={setLevel} options={LEVELS} />
           <EntryRow label="Module" mono value={module} onChange={setModule} placeholder="Part of the name, case as written" />
           <EntryRow label="Search" value={search} onChange={setSearch} placeholder="Words in a message or field, any case" />

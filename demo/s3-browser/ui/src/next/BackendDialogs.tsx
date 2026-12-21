@@ -33,8 +33,6 @@ function S3Rows({ value, onChange, errors, shown, touch, secretHelp, secretRequi
   secretRequired: boolean;
   autoFocus?: boolean;
 }) {
-  const connNote = useId();
-  const keyNote = useId();
   const set = <K extends ConnField>(k: K) => (v: S3Connection[K]) => {
     onChange({ ...value, [k]: v });
     touch(k);
@@ -42,22 +40,22 @@ function S3Rows({ value, onChange, errors, shown, touch, secretHelp, secretRequi
   const err = (k: ConnField) => shown(k, errors[k]);
   return (
     <>
-      <BoxedGroup title="Connection" captionId={connNote} caption={caption(err('endpoint') ?? err('region'), 'An empty endpoint is Amazon S3')}>
-        <EntryRow label="Endpoint" mono autoFocus={autoFocus} placeholder="https://s3.example.com" value={value.endpoint} onChange={set('endpoint')} onBlur={() => touch('endpoint')} describedBy={connNote} isInvalid={Boolean(err('endpoint'))} />
-        <EntryRow label="Region" mono isRequired placeholder="us-east-1" value={value.region} onChange={set('region')} onBlur={() => touch('region')} describedBy={connNote} isInvalid={Boolean(err('region'))} />
+      <BoxedGroup title="Connection">
+        <EntryRow label="Endpoint" help={caption(err('endpoint'), 'An empty endpoint is Amazon S3')} mono autoFocus={autoFocus} placeholder="https://s3.example.com" value={value.endpoint} onChange={set('endpoint')} onBlur={() => touch('endpoint')} isInvalid={Boolean(err('endpoint'))} />
+        <EntryRow label="Region" help={caption(err('region'), undefined)} mono isRequired placeholder="us-east-1" value={value.region} onChange={set('region')} onBlur={() => touch('region')} isInvalid={Boolean(err('region'))} />
         <SwitchRow title="Path-Style URLs" subtitle="On for MinIO, Ceph and Hetzner; off for Amazon S3" isSelected={value.forcePathStyle} onChange={set('forcePathStyle')} />
       </BoxedGroup>
-      <BoxedGroup title="Credentials" captionId={keyNote} caption={caption(err('accessKeyId') ?? err('secretAccessKey'), secretHelp)}>
-        <EntryRow label="Access Key ID" mono isRequired placeholder="AKIAIOSFODNN7EXAMPLE" value={value.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(err('accessKeyId'))} />
+      <BoxedGroup title="Credentials">
+        <EntryRow label="Access Key ID" help={caption(err('accessKeyId'), undefined)} mono isRequired placeholder="AKIAIOSFODNN7EXAMPLE" value={value.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} isInvalid={Boolean(err('accessKeyId'))} />
         <EntryRow
           label="Secret Access Key"
+          help={caption(err('secretAccessKey'), secretHelp)}
           mono
           isRequired={secretRequired}
           password={{ showLabel: 'Show Secret Key', hideLabel: 'Hide Secret Key' }}
           value={value.secretAccessKey}
           onChange={set('secretAccessKey')}
           onBlur={() => touch('secretAccessKey')}
-          describedBy={keyNote}
           isInvalid={Boolean(err('secretAccessKey'))}
         />
       </BoxedGroup>

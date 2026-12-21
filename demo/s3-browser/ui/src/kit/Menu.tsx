@@ -59,7 +59,7 @@ function Section({ entries: all }: { entries: MenuEntry[] }) {
           key={e.id}
           id={e.id}
           href={e.href}
-          isDisabled={e.isDisabled}
+          isDisabled={e.disabledReason !== undefined}
           textValue={e.label}
           onAction={isCheckSection ? undefined : e.onAction}
           className="kit-menu__item"
@@ -71,10 +71,10 @@ function Section({ entries: all }: { entries: MenuEntry[] }) {
                   {isSelected && <Icon name="check" />}
                 </span>
               )}
-              {e.isDisabled && e.reason ? (
+              {e.disabledReason !== undefined ? (
                 <span className="kit-menu__text">
                   <Text slot="label">{e.label}</Text>
-                  <Text slot="description" className="kit-menu__reason">{e.reason}</Text>
+                  <Text slot="description" className="kit-menu__reason">{e.disabledReason}</Text>
                 </span>
               ) : (
                 <span>{e.label}</span>

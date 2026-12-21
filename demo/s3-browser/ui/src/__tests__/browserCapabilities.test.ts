@@ -210,6 +210,13 @@ describe('why: the reason of every action that is off', () => {
     expect(caps.why.bulk.move).toMatch(/cannot write/);
     expect(caps.why.bulk.zip).toBeNull();
   });
+  test('the folder actions of a reader carry a reason too (New Folder…, Download, Share…)', () => {
+    const caps = deriveBrowserCapabilities(input({ identity: READER }));
+    expect(caps.canWriteFolder).toBe(false);
+    expect(caps.why.writeFolder).toMatch(/cannot write/);
+    expect(caps.why.readFolder).toBeNull();
+    expect(deriveBrowserCapabilities(input({ identity: DELETER })).why.writeFolder).toBeNull();
+  });
   test('a busy bucket is the reason for a writer who may delete', () => {
     const caps = deriveBrowserCapabilities(input({ identity: DELETER, bucketBusy: true, selectedKeys: SEL }));
     expect(caps.why.deleteObject('a.zip')).toMatch(/job/);

@@ -1,7 +1,7 @@
 /**
  * Lifecycle run-now matches the server: the proxy refuses (409) a run of a
  * disabled or paused lifecycle rule, and every lifecycle run while "Run
- * lifecycle rules on schedule" is off. The row shows "Run now" disabled with
+ * lifecycle rules on schedule" is off. The row shows "Run Now" disabled with
  * a title that says why, never "Run once". Replication keeps its one-off.
  */
 import { screen, within } from '@testing-library/react';
@@ -46,26 +46,26 @@ afterEach(() => vi.unstubAllGlobals());
 async function runNowButton() {
   renderWithQuery(<LifecycleRulesPanel />);
   const row = (await screen.findByText('expire-nightly-dumps')).closest('[role="row"]') as HTMLElement;
-  return within(row).findByRole('button', { name: 'Run now: expire-nightly-dumps' });
+  return within(row).findByRole('button', { name: 'Run Now: expire-nightly-dumps' });
 }
 
-test('a disabled lifecycle rule shows Run now disabled, with the reason, not Run once', async () => {
+test('a disabled lifecycle rule shows Run Now disabled, with the reason, not Run once', async () => {
   http.on('GET', JOBS, json({ jobs: [lifecycleRow({ enabled: false })] }));
   const btn = await runNowButton();
   expect(btn).toBeDisabled();
-  expect(btn).toHaveTextContent('Run now');
+  expect(btn).toHaveTextContent('Run Now');
   expect(btn.getAttribute('title')).toMatch(/Enable the rule first/);
-  expect(screen.queryByText('Run once')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Run once/i)).not.toBeInTheDocument();
 });
 
-test('a paused lifecycle rule shows Run now disabled with "Resume the rule first"', async () => {
+test('a paused lifecycle rule shows Run Now disabled with "Resume the rule first"', async () => {
   http.on('GET', JOBS, json({ jobs: [lifecycleRow({ paused: true })] }));
   const btn = await runNowButton();
   expect(btn).toBeDisabled();
   expect(btn.getAttribute('title')).toMatch(/Resume the rule first/);
 });
 
-test('with the lifecycle scheduler off, Run now is disabled and names the switch', async () => {
+test('with the lifecycle scheduler off, Run Now is disabled and names the switch', async () => {
   http.on('GET', SECTION, section(false));
   http.on('GET', JOBS, json({ jobs: [lifecycleRow()] }));
   const btn = await runNowButton();
@@ -73,7 +73,7 @@ test('with the lifecycle scheduler off, Run now is disabled and names the switch
   expect(btn.getAttribute('title')).toMatch(/Run lifecycle rules on schedule/);
 });
 
-test('an enabled lifecycle rule with the scheduler on keeps Run now enabled', async () => {
+test('an enabled lifecycle rule with the scheduler on keeps Run Now enabled', async () => {
   http.on('GET', JOBS, json({ jobs: [lifecycleRow()] }));
   const btn = await runNowButton();
   await vi.waitFor(() => expect(btn).toBeEnabled());

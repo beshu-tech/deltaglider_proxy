@@ -246,7 +246,6 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
   onSessionExpired: () => void;
 }) {
   const nameNote = useId();
-  const keyNote = useId();
   const [form, setForm] = useState<NewUserForm>({ name: '', keys: 'generate', accessKeyId: '', secretKey: '', groupId: '', preset: presets.some((p) => p.name === DEFAULT_PRESET) ? DEFAULT_PRESET : '' });
   const { touch, shown } = useTouched<keyof NewUserForm>();
   const [busy, setBusy] = useState(false);
@@ -278,7 +277,6 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
   };
 
   const nameError = shown('name', errors.name);
-  const keyError = shown('accessKeyId', errors.accessKeyId) ?? shown('secretKey', errors.secretKey);
   return (
     <ActionDialog
       title="New User"
@@ -306,18 +304,15 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
         <RadioRows label="Access Keys" value={form.keys} onChange={set('keys')} options={[...KEY_CHOICES]} />
       </section>
       {form.keys === 'existing' && (
-        <BoxedGroup
-          captionId={keyNote}
-          caption={keyError ? <StatusText tone="bad">{keyError}</StatusText> : 'The keys the client already uses'}
-        >
-          <EntryRow label="Access Key ID" mono isRequired placeholder="AKCIUPLOADER01" value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
+        <BoxedGroup intro="The keys the client already uses">
+          <EntryRow label="Access Key ID" help={shown('accessKeyId', errors.accessKeyId) ? <StatusText tone="bad">{shown('accessKeyId', errors.accessKeyId)}</StatusText> : undefined} mono isRequired placeholder="AKCIUPLOADER01" value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
           <EntryRow
             label="Secret Access Key"
+            help={shown('secretKey', errors.secretKey) ? <StatusText tone="bad">{shown('secretKey', errors.secretKey)}</StatusText> : undefined}
             mono
             password={{ showLabel: 'Show Secret Key', hideLabel: 'Hide Secret Key' }}
             value={form.secretKey}
             onChange={set('secretKey')}
-            describedBy={keyNote}
             isRequired
             onBlur={() => touch('secretKey')}
             isInvalid={Boolean(shown('secretKey', errors.secretKey))}
@@ -327,7 +322,7 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
 
       <BoxedGroup
         title="Access"
-        caption={`${group ? `${group.name} gives ${group.permissions.length === 1 ? '1 rule' : `${group.permissions.length} rules`}. ` : ''}The user starts enabled`}
+        intro={`${group ? `${group.name} gives ${group.permissions.length === 1 ? '1 rule' : `${group.permissions.length} rules`}. ` : ''}The user starts enabled`}
       >
         {groups.length > 0 && (
           <SelectRow

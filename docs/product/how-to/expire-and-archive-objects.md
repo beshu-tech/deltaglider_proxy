@@ -121,12 +121,12 @@ In the admin UI:
    ![The Lifecycle page with the switch Run lifecycle rules on schedule, which is on; the arrow points at the switch.](/_/screenshots/lifecycle-scheduler-switch.webp)
 
 3. Click **Review & apply**, and then click **Apply and Persist**. The scheduler now runs the rule when it is due. It runs each rule every hour by default; the field **Run each lifecycle rule every** under the switch sets this interval (`storage.lifecycle.tick_interval`).
-4. To run the rule at once, click **Run now** in its row. The run does not start yet: a dialog shows the objects that the run would delete or move, with their count and total size. The dialog uses the preview of the last 5 minutes when there is one; otherwise the proxy computes a new preview first.
+4. To run the rule at once, click **Run Now** in its row. The run does not start yet: a dialog shows the objects that the run would delete or move, with their count and total size. The dialog uses the preview of the last 5 minutes when there is one; otherwise the proxy computes a new preview first.
 5. Click the button that names the count, for example **Run: delete 3 objects**. The run acts on the objects that match the rule when it starts, so the result can differ slightly from the preview.
 
    ![The dialog Run lifecycle rule "expire-nightly-dumps" now? lists the three dumps that the run would delete; the arrow points at the button Run: delete 3 objects.](/_/screenshots/lifecycle-run-confirm.webp)
 
-The row shows **Run now** disabled while the rule cannot run: when the rule is disabled or paused, or when **Run lifecycle rules on schedule** is off. The title of the button says what to turn on first. A lifecycle run deletes or moves objects, so unlike replication there is no one-time run of a disabled rule.
+The row shows **Run Now** disabled while the rule cannot run: when the rule is disabled or paused, or when **Run lifecycle rules on schedule** is off. The title of the button says what to turn on first. A lifecycle run deletes or moves objects, so unlike replication there is no one-time run of a disabled rule.
 
 With the admin API, run-now does not ask for a confirmation:
 

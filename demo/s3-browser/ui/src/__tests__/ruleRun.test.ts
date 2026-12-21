@@ -77,7 +77,7 @@ describe('ruleRun: run words', () => {
   });
 
   test.each([
-    ['completed', 'Finished: no object changed'],
+    ['completed', 'Completed: no object changed'],
     ['paused', 'Stopped by Pause: no object changed'],
     ['cancelled', 'Stopped by Stop Run: no object changed'],
   ] as const)('%s', (status, text) => {

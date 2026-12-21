@@ -3,7 +3,7 @@
  *
  *   create a delete rule in the UI over objects with OLD modification times
  *   (planted on the filesystem backend, as a restore leaves them) → apply →
- *   the preview counts them → Run now → the confirmation names that count →
+ *   the preview counts them → Run Now → the confirmation names that count →
  *   the run deletes exactly that many → the result message and the Runs tab
  *   say "deleted".
  *
@@ -101,8 +101,8 @@ test('lifecycle: create a rule, preview count = confirmed count = deleted count'
   await expect(page.getByText(`Of the other scanned objects, ${NEW} are not old enough yet.`)).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // Run now: the confirmation names the same count, from a fresh walk.
-  await row.getByRole('button', { name: `Run now: ${RULE}` }).click();
+  // Run Now: the confirmation names the same count, from a fresh walk.
+  await row.getByRole('button', { name: `Run Now: ${RULE}` }).click();
   const confirm = page.getByRole('dialog').filter({ hasText: `Run lifecycle rule "${RULE}" now?` });
   const runButton = confirm.getByRole('button', { name: `Run: delete ${OLD} objects` });
   await expect(runButton).toBeEnabled({ timeout: 30_000 });

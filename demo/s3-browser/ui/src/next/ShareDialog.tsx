@@ -67,25 +67,21 @@ export default function ShareDialog({ bucket, objectKey, onClose, onCopied }: {
         )}
       </section>
       {lifetime === 'custom' && (
-        <BoxedGroup
-          title="Custom Time"
-          captionId={note}
-          caption={
-            amountError ? (
-              <StatusText tone="bad">{amountError}</StatusText>
-            ) : 'seconds' in picked ? (
-              `Anyone with the link can download “${name}” until ${shareExpiry(new Date(), picked.seconds)}`
-            ) : (
-              'From 1 second to 7 days'
-            )
-          }
-        >
+        <BoxedGroup title="Custom Time">
           <EntryRow
             label="Duration"
+            help={
+              amountError ? (
+                <StatusText tone="bad">{amountError}</StatusText>
+              ) : 'seconds' in picked ? (
+                `Anyone with the link can download “${name}” until ${shareExpiry(new Date(), picked.seconds)}`
+              ) : (
+                'From 1 second to 7 days'
+              )
+            }
             value={amount}
             onChange={(v) => { setAmount(v); touch('amount'); setError(null); }}
             onBlur={() => touch('amount')}
-            describedBy={note}
             isInvalid={Boolean(amountError)}
             isRequired
           />

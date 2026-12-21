@@ -57,6 +57,7 @@ type Ask = { title: string; verb: string; busy: string; target: DialogTarget; ef
 const ADVANCED_KEY = [...qk.config(), 'section', 'advanced'] as const;
 const STORAGE_KEY = [...qk.config(), 'section', 'storage'] as const;
 const PATH = 'integrations/event-delivery';
+const WAIT = 'A change is being saved';
 
 const CHANGED = 'The delivery settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. Look again, then retry';
 const TUNING_CHANGED =
@@ -301,12 +302,12 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
                 label={`${d.name} Menu`}
                 icon="more"
                 sections={[
-                  [{ id: 'edit', label: 'Edit Destination…', isDisabled: switching, onAction: () => setEdit({ held: d }) }],
+                  [{ id: 'edit', label: 'Edit Destination…', disabledReason: switching ? WAIT : undefined, onAction: () => setEdit({ held: d }) }],
                   [
                     { id: 'test', label: 'Send Test Event', onAction: () => void sendTest(d) },
-                    { id: 'toggle', label: isOn(d) ? 'Turn Off…' : 'Turn On…', isDisabled: switching, onAction: () => askToggle(d) },
+                    { id: 'toggle', label: isOn(d) ? 'Turn Off…' : 'Turn On…', disabledReason: switching ? WAIT : undefined, onAction: () => askToggle(d) },
                   ],
-                  [{ id: 'delete', label: 'Delete Destination…', isDisabled: switching, onAction: () => askDelete(d) }],
+                  [{ id: 'delete', label: 'Delete Destination…', disabledReason: switching ? WAIT : undefined, onAction: () => askDelete(d) }],
                 ]}
               />
             }

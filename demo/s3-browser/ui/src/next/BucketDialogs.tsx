@@ -43,7 +43,6 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
-  const nameNote = useId();
   const encNote = useId();
   const [name, setName] = useState('');
   const [backend, setBackend] = useState(defaultBackend ?? backends[0]?.name ?? '');
@@ -86,12 +85,10 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: 'Create Bucket', onPress: () => void submit(), isDisabled: Boolean(problem) || Boolean(blocked), isPending: busy }}
     >
-      <BoxedGroup
-        captionId={nameNote}
-        caption={nameError ? <StatusText tone="bad">{nameError}</StatusText> : shown('name', 'touched') ? <StatusText tone="ok">Name is available</StatusText> : 'Lowercase letters, digits, dots and hyphens, 3 to 63 characters'}
-      >
+      <BoxedGroup>
         <EntryRow
           label="Name"
+          help={nameError ? <StatusText tone="bad">{nameError}</StatusText> : shown('name', 'touched') ? <StatusText tone="ok">Name is available</StatusText> : 'Lowercase letters, digits, dots and hyphens, 3 to 63 characters'}
           mono
           autoFocus
           isRequired
@@ -103,7 +100,6 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
             setError(null);
           }}
           onBlur={() => touch('name')}
-          describedBy={nameNote}
           isInvalid={Boolean(nameError)}
         />
         {choose && (

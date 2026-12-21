@@ -114,7 +114,6 @@ export function ListenDialog({ initial, ...base }: Base & { initial: string }) {
 
 /** TLS on or off, with the certificate and the key (restart). */
 export function TlsDialog({ initial, ...base }: Base & { initial: TlsForm }) {
-  const note = useId();
   const [f, setF] = useState<TlsForm>(initial);
   const { touch, shown } = useTouched<'cert' | 'key'>();
   const error = tlsError(f);
@@ -137,12 +136,9 @@ export function TlsDialog({ initial, ...base }: Base & { initial: TlsForm }) {
         <CheckRow title="Serve HTTPS" subtitle="Off: plain HTTP, for a reverse proxy that ends TLS" isSelected={f.enabled} onChange={(enabled) => setF((x) => ({ ...x, enabled }))} />
       </BoxedGroup>
       {f.enabled && (
-        <BoxedGroup
-          captionId={note}
-          caption={shown('cert', error) ?? shown('key', error) ? <StatusText tone="bad">{error}</StatusText> : 'Both paths, or none: with none the proxy makes a self-signed certificate at start'}
-        >
-          <EntryRow label="Certificate Path (PEM)" mono value={f.cert} onChange={set('cert')} onBlur={() => touch('cert')} describedBy={note} placeholder="/etc/ssl/certs/deltaglider.pem" isInvalid={Boolean(shown('cert', error))} />
-          <EntryRow label="Private Key Path (PEM)" mono value={f.key} onChange={set('key')} onBlur={() => touch('key')} describedBy={note} placeholder="/etc/ssl/private/deltaglider.key" isInvalid={Boolean(shown('key', error))} />
+        <BoxedGroup intro="Both paths, or none: with none the proxy makes a self-signed certificate at start">
+          <EntryRow label="Certificate Path (PEM)" help={shown('cert', error) ? <StatusText tone="bad">{error}</StatusText> : undefined} mono value={f.cert} onChange={set('cert')} onBlur={() => touch('cert')} placeholder="/etc/ssl/certs/deltaglider.pem" isInvalid={Boolean(shown('cert', error))} />
+          <EntryRow label="Private Key Path (PEM)" help={shown('key', error) ? <StatusText tone="bad">{error}</StatusText> : undefined} mono value={f.key} onChange={set('key')} onBlur={() => touch('key')} placeholder="/etc/ssl/private/deltaglider.key" isInvalid={Boolean(shown('key', error))} />
         </BoxedGroup>
       )}
     </SectionChangeDialog>

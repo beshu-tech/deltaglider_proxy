@@ -68,7 +68,7 @@ const TEXT: Record<RuleKind, { title: string; path: string; switchTitle: string;
     title: 'Replication',
     path: 'storage/replication',
     switchTitle: 'Run Replication Rules',
-    switchOn: 'Rules that are on copy on schedule and copy new writes through this proxy',
+    switchOn: 'A rule that is on copies on its schedule. It also copies new writes that go through this proxy',
     switchOff: 'No rule starts, on schedule or on writes, and Run Now is refused. A run in progress stops at its next check',
     tickTitle: 'Check Every',
     defaultOn: true,
@@ -78,7 +78,7 @@ const TEXT: Record<RuleKind, { title: string; path: string; switchTitle: string;
     title: 'Lifecycle',
     path: 'storage/lifecycle',
     switchTitle: 'Run Lifecycle Rules',
-    switchOn: 'Rules that are on run on schedule',
+    switchOn: 'A rule that is on runs on its schedule',
     switchOff: 'No rule starts, and Run Now is refused. A run in progress stops at its next check',
     tickTitle: 'Run Each Rule Every',
     defaultOn: false,
@@ -86,6 +86,7 @@ const TEXT: Record<RuleKind, { title: string; path: string; switchTitle: string;
   },
 };
 
+const NOT_SAVED = 'The rule is not saved yet';
 const GONE = 'The rule changed or was removed in the meantime, so nothing was saved';
 const CHANGED = 'The storage settings changed in another tab or by another admin, so nothing was saved. Look again, then retry';
 const RULE_CHANGED = 'The rule changed in another tab or by another admin, so nothing was sent. Look at it again';
@@ -291,7 +292,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
     }
     const e = replicationRunAsk(rule as ReplicationRuleConfig, row, encrypts);
     const verb = RUN_NOW;
-    setAsk({ title: `${verb} ${rule.name}?`, verb, busy: 'Starting…', target: { kind: 'Rule', name: rule.name }, text: e.lines, destructive: e.destructive, work: async () => { await startRun(rule); return null; } });
+    setAsk({ title: `${verb}?`, verb, busy: 'Starting…', target: { kind: 'Rule', name: rule.name }, text: e.lines, destructive: e.destructive, work: async () => { await startRun(rule); return null; } });
   };
 
   const action = (name: string, a: 'pause' | 'resume', saved: string) =>
@@ -303,10 +304,10 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const pauseOrResume = (rule: Rule, row: JobRow) => {
     if (row.paused) {
       const e = kind === 'replication' ? resumeAsk(rule as ReplicationRuleConfig, { on, tick, last: row.status }) : null;
-      if (e) setAsk({ title: `Resume ${rule.name}?`, verb: 'Resume', busy: 'Resuming…', target: { kind: 'Rule', name: rule.name }, text: e.lines, destructive: true, work: () => action(rule.name, 'resume', `Rule ${rule.name} resumed`) });
+      if (e) setAsk({ title: 'Resume?', verb: 'Resume', busy: 'Resuming…', target: { kind: 'Rule', name: rule.name }, text: e.lines, destructive: true, work: () => action(rule.name, 'resume', `Rule ${rule.name} resumed`) });
       else void action(rule.name, 'resume', `Rule ${rule.name} resumed`).then((err) => err && toast({ title: err }));
     } else if (row.status === 'running') {
-      setAsk({ title: `Pause ${rule.name}?`, verb: 'Pause', busy: 'Pausing…', target: { kind: 'Rule', name: rule.name }, text: pauseText(kind, true), destructive: false, work: () => action(rule.name, 'pause', `Rule ${rule.name} paused`) });
+      setAsk({ title: 'Pause?', verb: 'Pause', busy: 'Pausing…', target: { kind: 'Rule', name: rule.name }, text: pauseText(kind, true), destructive: false, work: () => action(rule.name, 'pause', `Rule ${rule.name} paused`) });
     } else {
       void action(rule.name, 'pause', `Rule ${rule.name} paused`).then((err) => err && toast({ title: err }));
     }
@@ -314,7 +315,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   /** Stops the run that the row shows, or the run of another proxy instance. */
   const askStop = (rule: Rule, runId: number, peer?: PeerRun) =>
     setAsk({
-      title: `Stop the Run of ${rule.name}${peer ? ` on ${peer.node}` : ''}?`,
+      title: `Stop the Run${peer ? ` on ${peer.node}` : ''}?`,
       verb: 'Stop Run',
       busy: 'Stopping…',
       target: { kind: 'Rule', name: rule.name },
@@ -329,7 +330,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
     });
   const askDelete = (rule: Rule) =>
     setAsk({
-      title: `Delete Rule ${rule.name}?`,
+      title: 'Delete Rule?',
       verb: 'Delete Rule',
       busy: 'Deleting…',
       target: { kind: 'Rule', name: rule.name },
@@ -373,15 +374,15 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         { id: 'duplicate', label: 'Duplicate Rule…', onAction: () => setEdit({ held: null, start: duplicateOf(rule, rules) }) },
       ],
       [
-        { id: 'run', label: `${RUN_NOW}…`, isDisabled: block !== null, onAction: () => askRun(rule, row) },
-        ...(kind === 'lifecycle' ? [{ id: 'preview', label: 'Preview…', isDisabled: !row, onAction: () => setPreview({ id, name: rule.name, run: false, rule }) }] : []),
+        { id: 'run', label: `${RUN_NOW}…`, disabledReason: block ?? undefined, onAction: () => askRun(rule, row) },
+        ...(kind === 'lifecycle' ? [{ id: 'preview', label: 'Preview…', disabledReason: row ? undefined : NOT_SAVED, onAction: () => setPreview({ id, name: rule.name, run: false, rule }) }] : []),
         ...(state && (state.phase === 'unknown' || state.phase === 'lost') ? [{ id: 'check', label: 'Check Again', onAction: () => void checkAgain(rule.name) }] : []),
         { id: 'runs', label: 'Runs…', onAction: () => setHistory({ id, name: rule.name }) },
         ...(kind === 'replication' ? [{ id: 'verify', label: 'Verify Copies…', onAction: () => navigate(verifyHref(rule.name)) }] : []),
       ],
       [
-        { id: 'pause', label: row?.paused ? (kind === 'replication' && resumeAsk(rule as ReplicationRuleConfig, { on, tick, last: row.status }) ? 'Resume…' : 'Resume') : 'Pause', isDisabled: !row, onAction: () => row && pauseOrResume(rule, row) },
-        { id: 'stop', label: 'Stop Run…', isDisabled: stoppable === undefined, onAction: () => stoppable !== undefined && askStop(rule, stoppable) },
+        { id: 'pause', label: row?.paused ? (kind === 'replication' && resumeAsk(rule as ReplicationRuleConfig, { on, tick, last: row.status }) ? 'Resume…' : 'Resume') : 'Pause', disabledReason: row ? undefined : NOT_SAVED, onAction: () => row && pauseOrResume(rule, row) },
+        { id: 'stop', label: 'Stop Run…', disabledReason: stoppable === undefined ? 'No run is in progress' : undefined, onAction: () => stoppable !== undefined && askStop(rule, stoppable) },
         ...(row?.peer_runs ?? []).filter((p) => p.status === 'running').map((p) => ({ id: `stop-${p.instance}`, label: `Stop Run on ${p.node}…`, onAction: () => askStop(rule, p.run_id, p) })),
       ],
       [{ id: 'delete', label: 'Delete Rule…', onAction: () => askDelete(rule) }],

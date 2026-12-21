@@ -33,7 +33,7 @@ export function EffectiveAccess({ user, groups, onSessionExpired }: { user: IamU
 
   return (
     <>
-      <BoxedGroup level={2} title="Effective Access" caption="The proxy answers with the same check as for a real request of this user">
+      <BoxedGroup level={2} title="Effective Access" intro="The proxy answers with the same check as for a real request of this user">
         <SelectRow title="Action" value={action} onChange={setAction} options={ACCESS_ACTIONS} />
         {buckets.length > 0 ? (
           <SelectRow title="Bucket" value={shownBucket} onChange={setBucket} options={buckets.map((b) => ({ value: b, label: b }))} />

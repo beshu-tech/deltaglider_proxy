@@ -54,6 +54,8 @@ export interface BrowserCapabilities {
   transferOne: (rowKey: RowKey) => { copy: boolean; move: boolean };
   /** Why each action above is off, in words for the user (null: it is on). The flags are these reasons being null. */
   why: {
+    readFolder: string | null;
+    writeFolder: string | null;
     deleteObject: (key: string) => string | null;
     bulk: { delete: string | null; copy: string | null; move: string | null; zip: string | null };
     transferOne: (rowKey: RowKey) => { copy: string | null; move: string | null };
@@ -110,6 +112,7 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
   const selectedRead = everyBlock(readBlock);
   const selectedDelete = everyBlock(deleteBlock);
   const writeFolder = writeBlockAt(prefix);
+  const readFolderBlock = !hasBucket || canUse(identity, 'read', bucket, prefix) || canUse(identity, 'list', bucket, prefix) ? null : NO_READ;
   const copySelected = first(selectedRead, writeFolder);
   const bulkWhy = {
     delete: first(selectedDelete, bulkBlock),
@@ -134,7 +137,7 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
   return {
     canAdmin,
     canCreateBucket: canUse(identity, 'admin'),
-    canReadFolder: !hasBucket || canUse(identity, 'read', bucket, prefix) || canUse(identity, 'list', bucket, prefix),
+    canReadFolder: readFolderBlock === null,
     canListFolder: !hasBucket || canUse(identity, 'list', bucket, prefix),
     canListObject: (key) => !hasBucket || canUse(identity, 'list', bucket, key),
     canReadObject: (key) => !hasBucket || may('read', key),
@@ -154,6 +157,6 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
       const why = transferWhy(rowKey);
       return { copy: why.copy === null, move: why.move === null };
     },
-    why: { deleteObject: deleteBlock, bulk: bulkWhy, transferOne: transferWhy, search: searchBlock(identity, bucket, prefix) },
+    why: { readFolder: readFolderBlock, writeFolder, deleteObject: deleteBlock, bulk: bulkWhy, transferOne: transferWhy, search: searchBlock(identity, bucket, prefix) },
   };
 }

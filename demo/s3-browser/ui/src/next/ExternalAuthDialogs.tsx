@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { testAuthProvider, type AuthProvider, type IamGroup, type MappingRule } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
@@ -46,7 +46,6 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
-  const note = useId();
   const copy = useCopy();
   const [form, setForm] = useState<ProviderForm>(() => providerFormOf(saved));
   const { touch, shown } = useTouched<ProviderField>();
@@ -90,16 +89,12 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
     }
   };
   const clears = secretWillClear(form, saved);
-  const fieldError = shown('name', errors.name) ?? shown('issuerUrl', errors.issuerUrl) ?? shown('clientId', errors.clientId);
-  const caption = fieldError ? (
-    <StatusText tone="bad">{fieldError}</StatusText>
-  ) : clears ? (
+  const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
+  const secretHelp = clears ? (
     <StatusText tone="warn">Saving this change clears the stored client secret. Type the client secret again to keep the sign-in working</StatusText>
   ) : saved ? (
     'Leave the client secret empty to keep the stored one'
-  ) : (
-    'The sign-in page shows the display name on its button'
-  );
+  ) : undefined;
   return (
     <ActionDialog
       title={saved ? `Edit Provider ${saved.name}` : 'Add Provider'}
@@ -107,19 +102,19 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: saved ? 'Save' : 'Add Provider', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
     >
-      <BoxedGroup captionId={note} caption={caption}>
-        <EntryRow label="Display Name" autoFocus value={form.displayName} onChange={set('displayName')} placeholder="Google Workspace" />
-        <EntryRow label="Provider Name" mono isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} placeholder="google-corp" describedBy={note} isInvalid={Boolean(shown('name', errors.name))} />
-        <EntryRow label="Issuer URL" mono isRequired placeholder="https://accounts.google.com" value={form.issuerUrl} onChange={set('issuerUrl')} onBlur={() => touch('issuerUrl')} describedBy={note} isInvalid={Boolean(shown('issuerUrl', errors.issuerUrl))} />
-        <EntryRow label="Client ID" mono isRequired value={form.clientId} onChange={set('clientId')} onBlur={() => touch('clientId')} placeholder="123456.apps.googleusercontent.com" describedBy={note} isInvalid={Boolean(shown('clientId', errors.clientId))} />
+      <BoxedGroup>
+        <EntryRow label="Display Name" help="The sign-in page shows the display name on its button" autoFocus value={form.displayName} onChange={set('displayName')} placeholder="Google Workspace" />
+        <EntryRow label="Provider Name" help={bad(shown('name', errors.name))} mono isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} placeholder="google-corp" isInvalid={Boolean(shown('name', errors.name))} />
+        <EntryRow label="Issuer URL" help={bad(shown('issuerUrl', errors.issuerUrl))} mono isRequired placeholder="https://accounts.google.com" value={form.issuerUrl} onChange={set('issuerUrl')} onBlur={() => touch('issuerUrl')} isInvalid={Boolean(shown('issuerUrl', errors.issuerUrl))} />
+        <EntryRow label="Client ID" help={bad(shown('clientId', errors.clientId))} mono isRequired value={form.clientId} onChange={set('clientId')} onBlur={() => touch('clientId')} placeholder="123456.apps.googleusercontent.com" isInvalid={Boolean(shown('clientId', errors.clientId))} />
         <EntryRow
           label="Client Secret"
+          help={secretHelp}
           mono
           password={{ showLabel: 'Show Client Secret', hideLabel: 'Hide Client Secret' }}
           value={form.clientSecret}
           onChange={set('clientSecret')}
           placeholder={saved ? 'Unchanged' : undefined}
-          describedBy={note}
         />
         <EntryRow label="Scopes" mono value={form.scopes} onChange={set('scopes')} />
         {!saved && <CheckRow title="Enabled" subtitle="The sign-in page shows its button" isSelected={form.enabled} onChange={set('enabled')} />}
@@ -162,7 +157,6 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
-  const note = useId();
   const [form, setForm] = useState<RuleForm>(() => ruleFormOf(held, groups));
   const { touch, shown } = useTouched<RuleField>();
   const [busy, setBusy] = useState(false);
@@ -185,7 +179,7 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
       setBusy(false);
     }
   };
-  const fieldError = shown('matchField', errors.matchField) ?? shown('matchValue', errors.matchValue) ?? shown('groupId', errors.groupId);
+  const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
   const claim = form.matchType === 'claim_value';
   return (
     <ActionDialog
@@ -194,14 +188,11 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
     >
-      <BoxedGroup
-        captionId={note}
-        caption={fieldError ? <StatusText tone="bad">{fieldError}</StatusText> : form.matchType === 'email_regex' ? 'The expression must match the whole address' : 'A person who matches may sign in and gets the group'}
-      >
+      <BoxedGroup intro="A person who matches may sign in and gets the group">
         <SelectRow title="Match" value={form.matchType} onChange={set('matchType')} options={MATCH_TYPES} autoFocus />
-        {claim && <EntryRow label="Claim Name" mono isRequired value={form.matchField} onChange={set('matchField')} onBlur={() => touch('matchField')} describedBy={note} isInvalid={Boolean(shown('matchField', errors.matchField))} />}
-        <EntryRow label="Value" mono isRequired value={form.matchValue} onChange={set('matchValue')} onBlur={() => touch('matchValue')} placeholder={matchPlaceholder(form.matchType)} describedBy={note} isInvalid={Boolean(shown('matchValue', errors.matchValue))} />
-        <SelectRow title="Group" value={form.groupId} onChange={set('groupId')} options={groups.map((g) => ({ value: String(g.id), label: g.name }))} />
+        {claim && <EntryRow label="Claim Name" help={bad(shown('matchField', errors.matchField))} mono isRequired value={form.matchField} onChange={set('matchField')} onBlur={() => touch('matchField')} isInvalid={Boolean(shown('matchField', errors.matchField))} />}
+        <EntryRow label="Value" help={bad(shown('matchValue', errors.matchValue)) ?? (form.matchType === 'email_regex' ? 'The expression must match the whole address' : undefined)} mono isRequired value={form.matchValue} onChange={set('matchValue')} onBlur={() => touch('matchValue')} placeholder={matchPlaceholder(form.matchType)} isInvalid={Boolean(shown('matchValue', errors.matchValue))} />
+        <SelectRow title="Group" subtitle={bad(shown('groupId', errors.groupId))} value={form.groupId} onChange={set('groupId')} options={groups.map((g) => ({ value: String(g.id), label: g.name }))} />
         <SelectRow title="Provider" value={form.providerId} onChange={set('providerId')} options={[{ value: '', label: 'All providers' }, ...providers.map((p) => ({ value: String(p.id), label: p.display_name || p.name }))]} />
       </BoxedGroup>
       <DialogStatus busy={busy} busyText="Saving the rule…" error={error} />

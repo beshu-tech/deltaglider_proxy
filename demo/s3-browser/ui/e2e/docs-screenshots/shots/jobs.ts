@@ -281,8 +281,8 @@ export const JOBS_SHOTS: Shot[] = [
     clip: { union: [{ role: 'button', name: 'New replication rule' }, { role: 'table' }] },
     clipPadding: 24,
     route: REPLICATION,
-    alt: 'The Replication page lists the releases-to-dr rule; the arrow points at its Run now button.',
-    annotations: [{ target: { role: 'button', name: 'Run now: releases-to-dr' }, kind: 'arrow', side: 'top' }],
+    alt: 'The Replication page lists the releases-to-dr rule; the arrow points at its Run Now button.',
+    annotations: [{ target: { role: 'button', name: 'Run Now: releases-to-dr' }, kind: 'arrow', side: 'top' }],
   },
   {
     id: 'replicate-verify',
@@ -424,7 +424,7 @@ export const JOBS_SHOTS: Shot[] = [
     alt: 'The dialog Run lifecycle rule "expire-nightly-dumps" now? lists the three dumps that the run would delete; the arrow points at the button Run: delete 3 objects.',
     setup: async (page) => {
       await nightlyRuleSaved(page);
-      await page.getByRole('button', { name: 'Run now: expire-nightly-dumps' }).click();
+      await page.getByRole('button', { name: 'Run Now: expire-nightly-dumps' }).click();
       await page.getByRole('button', { name: 'Run: delete 3 objects' }).waitFor();
     },
     annotations: [{ target: { role: 'button', name: 'Run: delete 3 objects' }, kind: 'arrow', side: 'bottom' }],

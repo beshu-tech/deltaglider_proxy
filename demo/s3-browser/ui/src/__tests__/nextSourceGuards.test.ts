@@ -320,11 +320,15 @@ test('no table of src/next drops a column while rows are selected', () => {
 });
 
 // One term for starting a rule: the action is Run Now whatever the state of the rule (the proxy runs an off rule once, and the button still says Run Now).
-test('src/next never calls Run Now "Run Once"', () => {
-  const off = readdirSync(NEXT)
-    .filter((f) => /\.tsx?$/.test(f))
-    .filter((f) => /Run Once/i.test(readFileSync(join(NEXT, f), 'utf8')));
-  expect(off).toEqual([]);
+test('no UI source and no product doc calls Run Now "Run once"', () => {
+  const ui = join(__dirname, '..');
+  const docs = join(__dirname, '..', '..', '..', '..', '..', 'docs', 'product');
+  const read = (root: string) =>
+    readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((f) => /\.(tsx?|md)$/.test(f) && !f.includes('__tests__') && !f.endsWith('changelog.md'))
+      .filter((f) => /Run once|Run Once/.test(readFileSync(join(root, f), 'utf8')))
+      .map((f) => join(root, f));
+  expect([...read(ui), ...read(docs)]).toEqual([]);
 });
 
 // Every toggle that opens the sidebar drawer is the kit's DrawerToggle, which carries aria-expanded.
@@ -361,4 +365,33 @@ test('the Dashboard section head keeps the 12 px title inset and no figure has a
   expect(css).not.toContain('next-figure__small');
   expect(/\.next-figure--wide dd \{[^}]*font-size: 20px;/.test(css)).toBe(true);
   expect(readFileSync(join(NEXT, 'DashboardPage.tsx'), 'utf8')).not.toContain('next-figure__small');
+});
+
+// A caption below a box belongs to its last row: a box of two or more fields says each field's help in its row (`help`), and what the whole box is above it (`intro`).
+const FIELD_TAG = /<(?:EntryRow|TextAreaRow|SelectRow)\b/g;
+const ROW_TAG = /<(?:EntryRow|TextAreaRow|SelectRow|SwitchRow|RadioRows|CheckRow|CheckRows|PropertyRow|ActionRow|ButtonRow|LinkRow|EmptyRow|ExpanderRow)\b/;
+
+/** The boxes of a source text that hold two or more field rows and carry a `caption`. */
+function captionedFieldBoxes(source: string): number[] {
+  const hits: number[] = [];
+  for (const m of source.matchAll(/<BoxedGroup\b[\s\S]*?<\/BoxedGroup>/g)) {
+    const first = m[0].search(ROW_TAG);
+    const head = first < 0 ? m[0] : m[0].slice(0, first);
+    if (/\bcaption=/.test(head) && (m[0].match(FIELD_TAG) ?? []).length >= 2) hits.push(source.slice(0, m.index).split('\n').length);
+  }
+  return hits;
+}
+
+test('the guard finds a captioned box of two fields and passes help and intro', () => {
+  const bad = '<BoxedGroup caption={x}>\n<EntryRow label="Name" />\n<EntryRow label="Description" />\n</BoxedGroup>';
+  expect(captionedFieldBoxes(bad)).toEqual([1]);
+  expect(captionedFieldBoxes('<BoxedGroup intro="x">\n<EntryRow label="A" help="h" />\n<SelectRow title="B" />\n</BoxedGroup>')).toEqual([]);
+  expect(captionedFieldBoxes('<BoxedGroup caption="x">\n<EntryRow label="A" />\n<SwitchRow title="B" />\n</BoxedGroup>')).toEqual([]);
+});
+
+test('no box of src/next holds two fields under one caption', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx$/.test(f))
+    .flatMap((f) => captionedFieldBoxes(readFileSync(join(NEXT, f), 'utf8')).map((line) => `${f}:${line}`));
+  expect(off).toEqual([]);
 });

@@ -106,7 +106,8 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
   return (
     <>
       {heading}
-      <BoxedGroup level={2} title="Scan" captionId="compression-intro" caption={`${INTRO}. ${MIN_DELTAS_HELP}`}>
+      <p className="next-caption">{INTRO}</p>
+      <BoxedGroup level={2} title="Scan">
         <SelectRow
           title="Bucket"
           value={bucket}
@@ -116,12 +117,12 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
         />
         <EntryRow
           label="Minimum Deltas per Folder"
+          help={shownMinError ? <span role="alert"><StatusText tone="bad">{shownMinError}</StatusText></span> : MIN_DELTAS_HELP}
           value={minText}
           onChange={setMinText}
           onBlur={() => touched.touch('min')}
           mono
           isInvalid={shownMinError !== undefined}
-          describedBy={shownMinError ? 'compression-min-error' : 'compression-intro'}
         />
         <ActionRow
           label={response ? 'Re-Scan' : 'Scan'}
@@ -134,7 +135,6 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
         />
         {scanning && <PropertyRow label="Scan" below={<span role="status">{scanningText(listedKeys)}</span>} />}
       </BoxedGroup>
-      {shownMinError && <p id="compression-min-error" className="next-dialog-note" role="alert">{shownMinError}</p>}
 
       {!response && !rawError && !loading && !scanning && (
         <Placeholder icon="objects" title="No Scan Yet" description="Select a bucket and press Scan to see how well each folder compresses." />

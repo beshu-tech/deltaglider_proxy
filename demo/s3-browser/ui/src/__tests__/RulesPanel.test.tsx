@@ -93,7 +93,7 @@ describe('run-now', () => {
       return json({ started: true }, 202);
     });
     const getsBefore = http.callsTo('GET', JOBS).length;
-    await user.click(within(jobRow()).getByRole('button', { name: 'Run now: nightly-dr' }));
+    await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: nightly-dr' }));
 
     expect(http.callsTo('POST', RUN_NOW)).toHaveLength(1);
     expect(await screen.findByText('Run started — progress shows in the row and the Runs tab')).toBeInTheDocument();
@@ -103,12 +103,12 @@ describe('run-now', () => {
     await waitFor(() => expect(within(jobRow()).getByText(/^running · 0 copied/)).toBeInTheDocument());
     expect(http.callsTo('GET', JOBS).length).toBe(getsBefore + 1);
     // A running replication rule offers kill, not another run-now.
-    expect(within(jobRow()).queryByRole('button', { name: 'Run now: nightly-dr' })).not.toBeInTheDocument();
+    expect(within(jobRow()).queryByRole('button', { name: 'Run Now: nightly-dr' })).not.toBeInTheDocument();
 
     // While live, the list polls every 2s with no user action.
     await advance(2100);
     await waitFor(() => expect(within(jobRow()).getByText('completed')).toBeInTheDocument());
-    expect(within(jobRow()).getByRole('button', { name: 'Run now: nightly-dr' })).toBeInTheDocument();
+    expect(within(jobRow()).getByRole('button', { name: 'Run Now: nightly-dr' })).toBeInTheDocument();
   });
 
   test('a settled list goes back to the slow poll: no refetch within 5s', async () => {
@@ -121,17 +121,17 @@ describe('run-now', () => {
   test('a rejected run-now (409) shows the server error and leaves the row as it was', async () => {
     const user = await mount();
     http.on('POST', RUN_NOW, json({ error: 'rule is already running' }, 409));
-    await user.click(within(jobRow()).getByRole('button', { name: 'Run now: nightly-dr' }));
+    await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: nightly-dr' }));
     expect(await screen.findByText('Rule is already running.')).toBeInTheDocument();
     expect(within(jobRow()).getByText('idle')).toBeInTheDocument();
   });
 
-  test('a disabled rule offers "Run once" (runs a single time, does not enable it)', async () => {
+  test('a disabled rule offers Run Now (runs a single time, does not enable it)', async () => {
     http.on('GET', JOBS, json({ jobs: [replicationRow('idle', { enabled: false })] }));
     await mount();
     expect(
       within(jobRow()).getByRole('button', { name: 'Run this rule once now — does not enable or resume it: nightly-dr' }),
-    ).toHaveTextContent('Run once');
+    ).toHaveTextContent('Run Now');
   });
 
   test('run-now waits while THIS rule has unsaved edits — not while another rule does', async () => {
@@ -153,15 +153,15 @@ describe('run-now', () => {
       }),
     );
     const user = await mount();
-    const runNow = () => within(jobRow()).getByRole('button', { name: 'Run now: nightly-dr' });
+    const runNow = () => within(jobRow()).getByRole('button', { name: 'Run Now: nightly-dr' });
     // "New job → Replication rule" adds a draft rule: the editor is dirty,
-    // but nightly-dr itself is unchanged, so its Run now stays.
+    // but nightly-dr itself is unchanged, so its Run Now stays.
     await user.click(await screen.findByRole('button', { name: /New replication rule/ }));
     expect(await screen.findAllByText('draft')).not.toHaveLength(0);
     expect(runNow()).toBeEnabled();
     expect(within(jobRow()).queryByText('edited')).not.toBeInTheDocument();
 
-    // Edit nightly-dr itself: now its Run now waits, and the row says why.
+    // Edit nightly-dr itself: now its Run Now waits, and the row says why.
     await user.click(within(jobRow()).getByText('nightly-dr'));
     const enabled = await screen.findByRole('switch', { name: /Enabled/ });
     await user.click(enabled);

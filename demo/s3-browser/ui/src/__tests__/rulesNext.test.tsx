@@ -165,7 +165,7 @@ test('Run Now: started, then the counts of the run the server shows; never befor
   await runNowConfirmed(user);
   expect(await screen.findByText('The proxy started the run')).toBeInTheDocument();
   runs = [run(8, 'completed', { objects_processed: 3 }), ...runs];
-  expect(await screen.findByText('Finished: 3 copied', {}, { timeout: 5000 })).toBeInTheDocument();
+  expect(await screen.findByText('Completed: 3 copied', {}, { timeout: 5000 })).toBeInTheDocument();
 });
 
 test('Run Now refused: the reason; no answer: the outcome is not known, and Check Again reads the runs', async () => {
@@ -227,7 +227,14 @@ test('lifecycle Run Now asks with the counts of a new preview, then runs', async
 
 test('lifecycle Run Now is refused before sending while the switch is off', async () => {
   view('lifecycle');
-  expect(within(await openMenu('l1')).getByRole('menuitem', { name: 'Run Now…' })).toHaveAttribute('aria-disabled', 'true');
+  const item = within(await openMenu('l1')).getByRole('menuitem', { name: 'Run Now…' });
+  expect(item).toHaveAttribute('aria-disabled', 'true');
+  expect(item).toHaveAccessibleDescription('Lifecycle is off');
+});
+
+test('Stop Run… of a rule with no run in progress says why it is off', async () => {
+  view('replication');
+  expect(within(await openMenu('r1')).getByRole('menuitem', { name: 'Stop Run…' })).toHaveAccessibleDescription('No run is in progress');
 });
 
 test('the mock merges like the server: a switch PUT keeps the rules', async () => {
@@ -315,7 +322,7 @@ test('Resume of a paused rule with deletes asks first', async () => {
   const user = userEvent.setup();
   view('replication');
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Resume…' }));
-  const ask = await screen.findByRole('alertdialog', { name: 'Resume r1?' });
+  const ask = await screen.findByRole('alertdialog', { name: 'Resume?' });
   expect(ask).toHaveTextContent('the copies of objects deleted on the source during the pause');
   expect(http.calls.filter((c) => c.path.endsWith('/resume'))).toHaveLength(0);
   await user.click(within(ask).getByRole('button', { name: 'Resume' }));

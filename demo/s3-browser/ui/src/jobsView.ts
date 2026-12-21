@@ -103,7 +103,7 @@ export const ACTIVE_POLL_MS = 2000;
 export const IDLE_POLL_MS = 10_000;
 /**
  * How long the list polls fast after an action that makes the SERVER start a
- * run a moment later (Apply of a rule, Resume, Run now). The schedulers check
+ * run a moment later (Apply of a rule, Resume, Run Now). The schedulers check
  * which rules are due every 30 s by default (replication:
  * `replication.tick_interval`; lifecycle: `min(tick, 30 s)`), so a rule that is due at once
  * can wait a whole check interval before its run starts: the window must be
@@ -125,7 +125,7 @@ export interface JobWatch {
   sawActive: boolean;
   /** Epoch ms after which the watch ends even without a run. */
   until: number;
-  /** Tell the operator how the run ended (Run now: they asked for it). */
+  /** Tell the operator how the run ended (Run Now: they asked for it). */
   announce?: boolean;
 }
 
@@ -477,7 +477,7 @@ export function draftBlocksAction(
  * Ids of the rules whose editor value differs from the saved one: the
  * server id (`<kind>:<name>`) of an applied rule with edits, and the draft
  * id (see `editorRuleJobId`) of a rule that exists only in the editor. Only
- * those rules block Run now and Preview, and only those show the "edited"
+ * those rules block Run Now and Preview, and only those show the "edited"
  * marker. A rule is matched to its saved twin by its uid, never by name.
  */
 export function editedRuleIds(
@@ -786,7 +786,7 @@ export function fixActionMeta(
 ): { label: string; runnable: boolean; how?: string } {
   switch (fix.action) {
     case 'run_now':
-      return { label: 'Run now', runnable: true };
+      return { label: 'Run Now', runnable: true };
     case 'change_conflict_policy':
       return {
         label: `Change policy to ${fix.to}`,
@@ -938,7 +938,7 @@ export function mergeDraftRules(
 }
 
 /**
- * "Run now → re-verify" waits for the run to settle: the verify endpoint 409s
+ * "Run Now → re-verify" waits for the run to settle: the verify endpoint 409s
  * while the replication run holds its lease, and run-now returns 202 at once.
  * Fed each jobs-list sample of `replication:<rule>`; `start` is true on the
  * active→terminal edge, or when `last_run_at` moved past the value captured at

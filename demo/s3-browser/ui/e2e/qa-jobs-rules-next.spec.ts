@@ -111,7 +111,7 @@ test('lifecycle: the Run Now question counts the due objects, and the run delete
   await expect(ask.getByText(new RegExp(`The run deletes ${OLD} objects, .* of ${OLD + NEW} objects in scope`))).toBeVisible({ timeout: 30_000 });
   await ask.getByRole('button', { name: 'Run Now' }).click();
 
-  await expect(page.getByText(`Finished: ${OLD} deleted`)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(`Completed: ${OLD} deleted`)).toBeVisible({ timeout: 60_000 });
   expect(await count(bucket, 'logs/old-')).toBe(0);
   expect(await count(bucket, 'logs/new-')).toBe(NEW);
 });
@@ -136,13 +136,13 @@ test('replication: Run Now copies, the row shows the stored count, and Delete Ru
   await page.getByRole('button', { name: `${rule} Menu` }).click();
   // Copy only, newer-wins: it still asks, with what the run does.
   await page.getByRole('menuitem', { name: 'Run Now…' }).click();
-  await page.getByRole('alertdialog', { name: `Run Now ${rule}?` }).getByRole('button', { name: 'Run Now' }).click();
-  await expect(page.getByText('Finished: 3 copied')).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('alertdialog', { name: 'Run Now?' }).getByRole('button', { name: 'Run Now' }).click();
+  await expect(page.getByText('Completed: 3 copied')).toBeVisible({ timeout: 60_000 });
   expect(await count(dst, 'a/')).toBe(3);
 
   await page.getByRole('button', { name: `${rule} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Delete Rule…' }).click();
-  await page.getByRole('alertdialog', { name: `Delete Rule ${rule}?` }).getByRole('button', { name: 'Delete Rule' }).click();
+  await page.getByRole('alertdialog', { name: 'Delete Rule?' }).getByRole('button', { name: 'Delete Rule' }).click();
   // The delete dialog names the rule too while it closes: look at the list only.
   await expect(page.locator('#settings-main').getByText(rule, { exact: true })).toBeHidden({ timeout: 15_000 });
   expect(await count(dst, 'a/')).toBe(3);
@@ -214,7 +214,7 @@ async function mirrorSteps(page: Page, { src, dst, rule, id }: { src: string; ds
 
   await page.getByRole('button', { name: `${rule} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Resume…' }).click();
-  const resume = page.getByRole('alertdialog', { name: `Resume ${rule}?` });
+  const resume = page.getByRole('alertdialog', { name: 'Resume?' });
   await expect(resume.getByText(/the copies of objects deleted on the source during the pause/)).toBeVisible();
   await resume.getByRole('button', { name: 'Resume' }).click();
   await expect.poll(() => count(dst, 'm/'), { timeout: 60_000 }).toBe(1);

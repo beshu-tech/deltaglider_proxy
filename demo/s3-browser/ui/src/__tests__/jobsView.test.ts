@@ -105,7 +105,7 @@ test('draftBlocksAction: preview/run-now never run a stale definition — of THA
   assert.equal(draftBlocksAction('preview', lc, none), null);
   assert.match(draftBlocksAction('preview', lc, new Set(['lifecycle:expire'])) ?? '', /saved rule/);
   assert.match(draftBlocksAction('run-now', repl, new Set(['replication:mirror'])) ?? '', /saved rule/);
-  // Regression: one dirty rule blocked Run now on every rule of its kind.
+  // Regression: one dirty rule blocked Run Now on every rule of its kind.
   assert.equal(draftBlocksAction('run-now', repl, new Set(['replication:other'])), null, 'another rule is edited');
   assert.equal(draftBlocksAction('run-now', repl, new Set(['lifecycle:mirror'])), null, 'same name, other kind');
   assert.equal(draftBlocksAction('pause', lc, new Set(['lifecycle:expire'])), null);
@@ -367,7 +367,7 @@ test('rerunVerdictMeta (the policy-aware verdict chip)', () => {
 
 test('fixActionMeta (the guided-action affordance)', () => {
   // run_now is the ONLY runnable action.
-  assert.deepEqual(fixActionMeta({ action: 'run_now' }), { label: 'Run now', runnable: true });
+  assert.deepEqual(fixActionMeta({ action: 'run_now' }), { label: 'Run Now', runnable: true });
   // change_conflict_policy → instructional, carries the target policy in the label.
   {
     const m = fixActionMeta({ action: 'change_conflict_policy', to: 'content-diff' });

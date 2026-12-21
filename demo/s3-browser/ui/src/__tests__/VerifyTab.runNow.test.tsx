@@ -1,5 +1,5 @@
 /**
- * "Run now" in the verification's Differences table runs the WHOLE rule, so
+ * "Run Now" in the verification's Differences table runs the WHOLE rule, so
  * it is one button for the table. It was a button on every row, and a click
  * on one put every row's button into the loading state.
  */
@@ -39,10 +39,10 @@ function Harness(props: { onRunNow: () => void; runNowPending?: boolean }) {
   return <ParityResult outcome={outcome} onReverify={() => {}} c={c} {...props} />;
 }
 
-test('the Differences table has one Run now, which runs the rule once', async () => {
+test('the Differences table has one Run Now, which runs the rule once', async () => {
   const onRunNow = vi.fn();
   render(<Harness onRunNow={onRunNow} />);
-  const buttons = screen.getAllByRole('button', { name: /Run now/ });
+  const buttons = screen.getAllByRole('button', { name: /Run Now/ });
   expect(buttons).toHaveLength(1);
   expect(screen.getByText('A run of the rule fixes 3 of the 3 shown')).toBeInTheDocument();
   expect(screen.getAllByText('Run the rule')).toHaveLength(3);
@@ -53,5 +53,5 @@ test('the Differences table has one Run now, which runs the rule once', async ()
 test('while the run starts, only that one button shows it', () => {
   render(<Harness onRunNow={() => {}} runNowPending />);
   const table = screen.getByText('Differences').parentElement?.parentElement as HTMLElement;
-  expect(within(table).getAllByRole('button', { name: /Run now/ })).toHaveLength(1);
+  expect(within(table).getAllByRole('button', { name: /Run Now/ })).toHaveLength(1);
 });

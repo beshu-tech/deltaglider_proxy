@@ -1,5 +1,5 @@
 /**
- * Review 2d, UI finding 3: one lifecycle Run now gave two "finished" toasts.
+ * Review 2d, UI finding 3: one lifecycle Run Now gave two "finished" toasts.
  * The confirmation dialog watched the run on its own and compared the
  * browser clock with the server's started_at, and the rules page watched the row
  * too. Now the rules page is the one watcher (server clock only), and its toast
@@ -78,14 +78,14 @@ async function runNow() {
   const user = userEvent.setup();
   renderWithQuery(<LifecycleRulesPanel />);
   const r = (await screen.findByText('expire-nightly-dumps')).closest('[role="row"]') as HTMLElement;
-  await user.click(await within(r).findByRole('button', { name: 'Run now: expire-nightly-dumps' }));
+  await user.click(await within(r).findByRole('button', { name: 'Run Now: expire-nightly-dumps' }));
   const dlg = await screen.findByRole('dialog');
   const ok = await within(dlg).findByRole('button', { name: 'Run: delete 1 object' });
   await waitFor(() => expect(ok).toBeEnabled());
   await user.click(ok);
 }
 
-test('one lifecycle Run now gives one "finished" toast, with the run counts', async () => {
+test('one lifecycle Run Now gives one "finished" toast, with the run counts', async () => {
   await runNow();
   await waitFor(() => expect(finishedToasts()).toHaveLength(1), { timeout: 6000 });
   // A second watcher would add its toast within its 2 s refetch. Small steps:

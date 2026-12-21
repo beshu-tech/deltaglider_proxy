@@ -91,7 +91,7 @@ storage:
         conflict: newer-wins
 ```
 
-`storage.replication.enabled` is the global switch of replication, and it is `true` by default. On the Replication page, it is the switch **Run replication rules**. When it is off, no rule copies on schedule or on events, and **Run now** is refused. The field **Check for due rules every** on the same page is `storage.replication.tick_interval`: how often the scheduler looks for a rule whose interval has passed.
+`storage.replication.enabled` is the global switch of replication, and it is `true` by default. On the Replication page, it is the switch **Run replication rules**. When it is off, no rule copies on schedule or on events, and **Run Now** is refused. The field **Check for due rules every** on the same page is `storage.replication.tick_interval`: how often the scheduler looks for a rule whose interval has passed.
 
 After you edit the file, restart the proxy, or apply the file to the running proxy with `POST /_/api/admin/config/apply` or with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`.
 
@@ -99,11 +99,11 @@ After you edit the file, restart the proxy, or apply the file to the running pro
 
 The first sync does not have to wait for events or for the interval. In the admin UI:
 
-1. On **Storage → Replication**, click **Run now** in the row of `releases-to-dr`. The wide table shows the actions as icons, and each icon shows its name when you point at it.
+1. On **Storage → Replication**, click **Run Now** in the row of `releases-to-dr`. The wide table shows the actions as icons, and each icon shows its name when you point at it.
 
-   ![The Replication page lists the releases-to-dr rule; the arrow points at its Run now button.](/_/screenshots/replicate-run-now.webp)
+   ![The Replication page lists the releases-to-dr rule; the arrow points at its Run Now button.](/_/screenshots/replicate-run-now.webp)
 
-A rule that is disabled or paused shows **Run once** instead. It runs the rule one time, and it does not enable or resume the rule.
+A rule that is disabled or paused also shows **Run Now**. It runs the rule one time, and it does not enable or resume the rule.
 
 With the admin API:
 
@@ -149,7 +149,7 @@ curl -b cookies https://s3.acme.example/_/api/admin/jobs/replication:releases-to
 curl -b cookies https://s3.acme.example/_/api/admin/jobs/replication:releases-to-dr/failures
 ```
 
-To stop the rule for a while, click **Pause** in its row (or send `POST …/pause`), and click **Resume** to start it again (`POST …/resume`). A paused rule copies and deletes nothing, also for new events, and the pause survives restarts. A run that is in progress when you click **Pause** stops at the end of the object that it copies, also when **Run now** started it. That run gets the status `paused` and keeps its position in the walk. After a resume, the next scheduler tick starts a run that continues from that position, so it copies the rest first. The proxy does not keep the events of the pause, so that run cannot see the objects that changed during the pause in the part of the walk that is already done. For this reason, when the continued run finishes, the rule is due again at once, and the full reconcile that follows brings `releases-dr` in sync. With delete replication on, that reconcile also applies the deletes of the pause.
+To stop the rule for a while, click **Pause** in its row (or send `POST …/pause`), and click **Resume** to start it again (`POST …/resume`). A paused rule copies and deletes nothing, also for new events, and the pause survives restarts. A run that is in progress when you click **Pause** stops at the end of the object that it copies, also when **Run Now** started it. That run gets the status `paused` and keeps its position in the walk. After a resume, the next scheduler tick starts a run that continues from that position, so it copies the rest first. The proxy does not keep the events of the pause, so that run cannot see the objects that changed during the pause in the part of the walk that is already done. For this reason, when the continued run finishes, the rule is due again at once, and the full reconcile that follows brings `releases-dr` in sync. With delete replication on, that reconcile also applies the deletes of the pause.
 
 ## 8. Copy the rule to another bucket
 

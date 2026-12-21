@@ -2084,3 +2084,24 @@ a.kit-chip:focus-visible {
     min-height: 44px;
   }
 }
+
+/* The help or error of one field: under its input, in its own row. */
+.kit-erow__help {
+  margin-top: 4px;
+  color: var(--kit-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.kit-erow__help .kit-status {
+  align-items: flex-start;
+  white-space: normal;
+}
+
+/* What a whole group is: between its title and its box. */
+.kit-group__intro {
+  margin: 0;
+  padding-inline: 12px;
+  color: var(--kit-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}

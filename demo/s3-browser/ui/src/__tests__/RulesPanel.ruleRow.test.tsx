@@ -91,3 +91,11 @@ test('Runs rows say when the run finished', async () => {
   expect(await within(drawer).findByText('Finished')).toBeInTheDocument();
   expect(within(drawer).getByText('1m')).toBeInTheDocument();
 });
+
+test('the Scope cell shows the whole "source → destination", never cut in the middle', async () => {
+  http.on('GET', '/_/api/admin/jobs', json({ jobs: [{ ...rule, scope: { bucket: 'releases', prefix: 'builds/', target: 'releases-mirror' } }] }));
+  renderWithQuery(<ReplicationRulesPanel />);
+  await screen.findByText('nightly-dr');
+  const scope = within(ruleRow()).getByText('releases/builds/ → releases-mirror');
+  expect(scope).toHaveAttribute('title', 'releases/builds/ → releases-mirror');
+});

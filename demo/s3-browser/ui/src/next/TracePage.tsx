@@ -81,8 +81,8 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
 
   // The server judges the form key (a `${filename}` token); its 400 text, which names `form_key`, stays at the field.
   const formKeyRefusal = error instanceof ApiError && error.status === 400 && Boolean(body?.form_key) && Boolean(error.detail?.startsWith('form_key')) ? fieldSentence(failureText(error, 'The proxy refused the form key')) : null;
-  const requestError = shown('bucket', errors.bucket) ?? shown('key', errors.key) ?? shown('formKey', errors.formKey) ?? formKeyRefusal;
   const ipError = shown('ip', errors.ip);
+  const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
   const senders = senderOptions(mode ?? undefined, users.data ?? []);
   const words = answer ? answerWords(answer.data) : null;
   const iamRules = answer?.data.iam;
@@ -96,23 +96,18 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
         <p className="next-caption">{leafCaption('diagnostics/trace')}</p>
       </header>
       <form className="next-stack" onSubmit={(e) => void submit(e)} aria-label="Sample request">
-        <BoxedGroup
-          level={2}
-          title="Request"
-          captionId="trace-request-note"
-          caption={requestError ? <StatusText tone="bad">{requestError}</StatusText> : REQUEST_CAPTION}
-        >
+        <BoxedGroup level={2} title="Request" intro={REQUEST_CAPTION}>
           <SelectRow title="Method" value={form.method} onChange={(method) => set({ method })} options={TRACE_METHODS} />
-          <EntryRow label="Bucket" mono value={form.bucket} onChange={(bucket) => set({ bucket }, 'bucket')} onBlur={() => touch('bucket')} isInvalid={Boolean(shown('bucket', errors.bucket))} describedBy="trace-request-note" placeholder="Empty: the service root" />
-          <EntryRow label="Key" mono value={form.key} onChange={(key) => set({ key }, 'key')} onBlur={() => touch('key')} isInvalid={Boolean(shown('key', errors.key))} describedBy="trace-request-note" placeholder="Empty: a request on the bucket" />
-          <EntryRow label="Query String" mono value={form.query} onChange={(query) => set({ query }, 'query')} onBlur={() => touch('query')} isInvalid={Boolean(shown('query', errors.query))} describedBy="trace-request-note" placeholder="Optional, for example prefix=logs/" />
+          <EntryRow label="Bucket" help={bad(shown('bucket', errors.bucket))} mono value={form.bucket} onChange={(bucket) => set({ bucket }, 'bucket')} onBlur={() => touch('bucket')} isInvalid={Boolean(shown('bucket', errors.bucket))} placeholder="Empty: the service root" />
+          <EntryRow label="Key" help={bad(shown('key', errors.key))} mono value={form.key} onChange={(key) => set({ key }, 'key')} onBlur={() => touch('key')} isInvalid={Boolean(shown('key', errors.key))} placeholder="Empty: a request on the bucket" />
+          <EntryRow label="Query String" help={bad(shown('query', errors.query))} mono value={form.query} onChange={(query) => set({ query }, 'query')} onBlur={() => touch('query')} isInvalid={Boolean(shown('query', errors.query))} placeholder="Optional, for example prefix=logs/" />
           {form.method === 'POST' && (
-            <EntryRow label="Form Key" mono value={form.formKey} onChange={(formKey) => set({ formKey }, 'formKey')} onBlur={() => touch('formKey')} isInvalid={Boolean(shown('formKey', errors.formKey) ?? formKeyRefusal)} describedBy="trace-request-note" placeholder="Optional: the form key field" />
+            <EntryRow label="Form Key" help={bad(shown('formKey', errors.formKey) ?? formKeyRefusal ?? undefined)} mono value={form.formKey} onChange={(formKey) => set({ formKey }, 'formKey')} onBlur={() => touch('formKey')} isInvalid={Boolean(shown('formKey', errors.formKey) ?? formKeyRefusal)} placeholder="Optional: the form key field" />
           )}
         </BoxedGroup>
-        <BoxedGroup level={2} title="Sender" captionId="trace-sender-note" caption={ipError ? <StatusText tone="bad">{ipError}</StatusText> : ipHint()}>
+        <BoxedGroup level={2} title="Sender">
           <SelectRow title="Sent as" value={form.sender} onChange={(sender) => set({ sender })} options={senders} />
-          <EntryRow label="Client IP Address" mono value={form.ip} onChange={(ip) => set({ ip }, 'ip')} onBlur={() => touch('ip')} isInvalid={Boolean(ipError)} describedBy="trace-sender-note" placeholder="Empty: your own address" />
+          <EntryRow label="Client IP Address" help={ipError ? <StatusText tone="bad">{ipError}</StatusText> : ipHint()} mono value={form.ip} onChange={(ip) => set({ ip }, 'ip')} onBlur={() => touch('ip')} isInvalid={Boolean(ipError)} placeholder="Empty: your own address" />
         </BoxedGroup>
         <div className="next-test-line">
           <Button variant="suggested" type="submit" isPending={busy} isDisabled={!body}>
