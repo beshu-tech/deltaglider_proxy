@@ -16,6 +16,12 @@ export default function DocSearch({ docs, onSelect }: Props) {
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const blurTimer = useRef<number | null>(null);
+  const clearBlurTimer = useCallback(() => {
+    if (blurTimer.current !== null) window.clearTimeout(blurTimer.current);
+    blurTimer.current = null;
+  }, []);
+  useEffect(() => clearBlurTimer, [clearBlurTimer]);
 
   // Build the search index lazily (once)
   const searchIndex = useMemo(() => buildDocIndex(docs), [docs]);
@@ -78,8 +84,17 @@ export default function DocSearch({ docs, onSelect }: Props) {
             handleSelect(results[0].docId);
           }
         }}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setTimeout(() => setFocused(false), 200)}
+        onFocus={() => {
+          clearBlurTimer();
+          setFocused(true);
+        }}
+        onBlur={() => {
+          clearBlurTimer();
+          blurTimer.current = window.setTimeout(() => {
+            blurTimer.current = null;
+            setFocused(false);
+          }, 200);
+        }}
         size="small"
         style={{
           fontSize: 12,
