@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
 import { ReturnFocus } from './focus';
+import { breakableTree } from './Breakable';
 
 /** What a dialog acts on ("Backend", "hetzner-fsn1"): its body starts with it, so the name is read where the title is cut or scrolled away. */
 export interface DialogTarget {
@@ -95,7 +96,7 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
                     {target.kind} <span className="kit-mono">{target.name}</span>
                   </p>
                 )}
-                {children}
+                {breakableTree(children)}
                 {error && (
                   <p role="alert" className="kit-dialog__error">
                     {error}

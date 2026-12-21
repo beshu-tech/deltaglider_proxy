@@ -72,6 +72,7 @@ export default function SectionHeader({
             color: TEXT_MUTED,
             marginTop: 8,
             lineHeight: 1.45,
+            whiteSpace: 'pre-line',
           }}
         >
           {description}

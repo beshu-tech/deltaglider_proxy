@@ -10,6 +10,7 @@ import { BackendEncryptionDialog, BucketEncryptionDialog } from '../next/Encrypt
 import { bucketKeyEff, eff, inheritedAesEff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
+import { wholeText } from '../test/wholeText';
 
 const SECTION = '/_/api/admin/config/section/storage';
 let http: ReturnType<typeof mockFetch>;
@@ -151,7 +152,7 @@ describe('Backend: proxy encryption', () => {
     expect(screen.getByRole('dialog', { name: 'Rotate the Key of hetzner-fsn1' })).toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: /I stored this key safely/ }));
     await user.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByText(/The current key stays as a decrypt-only legacy key/);
+    await screen.findByText(wholeText(/The current key stays as a decrypt-only legacy key/));
     const sent = (validates()[0].body as { backends: Array<{ encryption: Record<string, unknown> }> }).backends[0].encryption;
     expect(sent).toMatchObject({ mode: 'aes256-gcm-proxy', key_id: null, legacy_key_id: 'k1' });
   });
@@ -188,7 +189,7 @@ describe('Backend: the other modes and the downgrade', () => {
     await user.click(screen.getByRole('radio', { name: /No Encryption/ }));
     expect(screen.getByText(/will be stored as plaintext/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByText(/New writes to buckets that follow hetzner-fsn1 are stored as plaintext/);
+    await screen.findByText(wholeText(/New writes to buckets that follow hetzner-fsn1 are stored as plaintext/));
     expect(validates()[0].headers['x-dgp-confirm-encryption-downgrade']).toBe('backend:hetzner-fsn1');
     await user.click(screen.getByRole('button', { name: 'Apply Encryption' }));
     await waitFor(() => expect(puts()).toHaveLength(1));
@@ -416,7 +417,7 @@ describe('Bucket', () => {
     await user.type(id, 'releases-next');
     await user.type(screen.getByRole('textbox', { name: /Last 6 Characters of the Key/ }), key.slice(-6));
     await user.click(screen.getByRole('button', { name: 'Review' }));
-    expect(await screen.findByText(/The current key stays as a decrypt-only legacy key/)).toBeInTheDocument();
+    expect(await screen.findByText(wholeText(/The current key stays as a decrypt-only legacy key/))).toBeInTheDocument();
   });
 
   test('an inherited proxy key is refused without atomic writes, as the bucket key is', async () => {

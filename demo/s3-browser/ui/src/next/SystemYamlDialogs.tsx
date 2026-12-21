@@ -24,7 +24,7 @@ import { useToast } from '../kit/toastContext';
 import { useIamMode } from '../queries/config';
 import { downloadText, writeClipboard } from '../useCopyToClipboard';
 import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
-import { Callout, DialogStatus } from './DialogParts';
+import { Callout, DialogStatus, Note } from './DialogParts';
 import { failureText } from './errorText';
 import { useReviewedIamYaml, useReviewedSettingsYaml } from './reviewedWrite';
 import { warningSentence, type WriteAnswer } from './settingWrite';
@@ -99,8 +99,8 @@ export function SectionYamlDialog({ onClose, onSessionExpired }: Base) {
         <SelectRow title="Section" value={section} onChange={setSection} options={YAML_SECTIONS} autoFocus />
       </BoxedGroup>
       <ReadText label={`${section} section YAML`} text={text} placeholder={loaded.error ? '' : 'Loading…'} />
-      {empty && <p className="next-dialog-note">This text is short on purpose: keys are redacted, and users and groups live in the encrypted database.</p>}
-      {loaded.error && <p role="alert" className="next-dialog-note kit-dialog__error">{loaded.error}</p>}
+      {empty && <Note>This text is short on purpose: keys are redacted, and users and groups live in the encrypted database.</Note>}
+      {loaded.error && <Note role="alert" error>{loaded.error}</Note>}
     </ActionDialog>
   );
 }
@@ -123,13 +123,13 @@ export function ExportYamlDialog({ kind, onClose, onSessionExpired }: Base & { k
       {iam ? (
         <Callout id={warn}>The file holds live secret access keys and client secrets, so that an import loses nothing. Store it like a password, and delete every copy that you no longer need</Callout>
       ) : (
-        <p className="next-dialog-note">Secrets (S3 keys, the admin password hash, encryption keys) are not in the text. Fill them in from your secret store on the target. Put the text in <code className="kit-mono">deltaglider_proxy.yaml</code> and start the proxy with <code className="kit-mono">--config</code></p>
+        <Note>Secrets (S3 keys, the admin password hash, encryption keys) are not in the text. Fill them in from your secret store on the target. Put the text in <code className="kit-mono">deltaglider_proxy.yaml</code> and start the proxy with <code className="kit-mono">--config</code></Note>
       )}
       <ReadText label={iam ? 'Full IAM YAML' : 'Settings YAML'} text={loaded.text} placeholder={loaded.error ? '' : 'Loading…'} />
       <BoxedGroup>
         <ActionRow label={`Save as ${file}`} icon="download" isDisabled={!loaded.text} onPress={() => downloadText(loaded.text, file, 'application/yaml')} />
       </BoxedGroup>
-      {loaded.error && <p role="alert" className="next-dialog-note kit-dialog__error">{loaded.error}</p>}
+      {loaded.error && <Note role="alert" error>{loaded.error}</Note>}
     </ActionDialog>
   );
 }
@@ -170,7 +170,7 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
         <>
           <Callout id={note}>The running configuration is replaced at once, and the file is written. Secrets that the YAML leaves out stay as they are</Callout>
           {warnings.length === 0 ? (
-            <p className="next-dialog-note"><StatusText tone="ok">The YAML is valid</StatusText></p>
+            <Note><StatusText tone="ok">The YAML is valid</StatusText></Note>
           ) : (
             <BoxedGroup title={quantity(warnings.length, 'Warning')}>
               {warnings.map((w) => <PropertyRow key={w} label={warningSentence(w)} />)}
@@ -213,7 +213,7 @@ export function ImportIamDialog({ onClose, onDone, onSessionExpired }: Base & { 
       {preview ? (
         <>
           {preview.no_changes ? (
-            <p id={note} className="next-dialog-note">The YAML matches the users, groups, providers and rules of this instance. Nothing changes</p>
+            <Note id={note}>The YAML matches the users, groups, providers and rules of this instance. Nothing changes</Note>
           ) : (
             <>
               <Callout id={note}>{`${iamChangeCount(preview)} changes follow. Every user, group, provider and rule that is not in the YAML is deleted`}</Callout>
@@ -268,7 +268,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: 'Restore Backup', onPress: () => void run(), isDisabled: !mode, isPending: busy, variant: 'destructive' }}
     >
-      <p id={note} className="next-dialog-note">{`Choose what to restore from ${file.name}`}</p>
+      <Note id={note}>{`Choose what to restore from ${file.name}`}</Note>
       {iamMode === 'declarative' && <Callout>IAM is managed by YAML (declarative mode), so users, groups and providers cannot be restored. Edit access.iam_* in the YAML configuration and apply it</Callout>}
       {loadError && <Callout>{`The IAM mode did not load, so no restore that writes users is offered. Reload the page to see every choice. ${loadError}`}</Callout>}
       {mode ? (
@@ -279,7 +279,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
           )}
         </>
       ) : (
-        <p className="next-dialog-note">This file cannot be restored here: it holds users only, and users are managed in the YAML</p>
+        <Note>This file cannot be restored here: it holds users only, and users are managed in the YAML</Note>
       )}
       <DialogStatus busy={busy} busyText="Restoring the backup…" error={error} />
     </ActionDialog>

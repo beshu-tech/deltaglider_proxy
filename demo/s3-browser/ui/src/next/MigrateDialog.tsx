@@ -12,7 +12,7 @@ import { NO_VALUE } from '../kit/logic';
 import { StatusText } from '../kit/Status';
 import { downgradeAckText, migrateEncryptionText, migrateRefusalText, migrateStopText, movesText, targetSubtitle, whileMigratingText } from './bucketJobsView';
 import type { BucketRow } from './bucketsView';
-import { Callout, DialogStatus } from './DialogParts';
+import { Callout, DialogStatus, Note } from './DialogParts';
 import { failureText } from './errorText';
 import { fieldSentence } from './usersView';
 
@@ -121,7 +121,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
         <CheckRow title={MIRROR_OPTION_LABEL} subtitle="Allows a destination that holds objects" isSelected={mirror} onChange={(on) => change(() => setMirror(on))} />
       </BoxedGroup>
       {mirror && <Callout>Objects in the destination bucket that the source does not hold are deleted before the switch-over. Each delete is in the audit log</Callout>}
-      <p className="next-dialog-note">{`${whileMigratingText(bucket.readOnly)}. ${migrateStopText()}`}</p>
+      <Note>{`${whileMigratingText(bucket.readOnly)}. ${migrateStopText()}`}</Note>
       <DialogStatus busy={busy} busyText="Starting the migration…" error={error} />
     </ActionDialog>
   );

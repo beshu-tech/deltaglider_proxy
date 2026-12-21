@@ -1,7 +1,17 @@
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { Icon } from '../kit/Icon';
+import { breakableTree } from '../kit/Breakable';
 import { splitLinkSegments } from '../linkifyDocUrl';
+
+/** A note under the fields of a dialog: a hyphenated name in it stays whole on a line. `error`: the note is an error. */
+export function Note({ id, role, error, children }: { id?: string; role?: 'status' | 'alert'; error?: boolean; children: ReactNode }) {
+  return (
+    <p id={id} role={role} className={error ? 'next-dialog-note kit-dialog__error' : 'next-dialog-note'}>
+      {breakableTree(children)}
+    </p>
+  );
+}
 
 /** A server sentence with its https links as links (a new tab, so the dialog keeps its state); the rest stays text. */
 export function LinkedText({ text }: { text: string }) {
@@ -24,12 +34,12 @@ export function DialogError({ children }: { children: ReactNode }) {
   useEffect(() => {
     ref.current?.scrollIntoView?.({ block: 'nearest' });
   }, []);
-  return <p ref={ref} role="alert" className="next-dialog-note kit-dialog__error">{children}</p>;
+  return <p ref={ref} role="alert" className="next-dialog-note kit-dialog__error">{breakableTree(children)}</p>;
 }
 
 /** The busy line or the error of a form dialog: one place each, announced. */
 export function DialogStatus({ busy, busyText, error }: { busy: boolean; busyText: string; error: string | null }) {
-  if (busy) return <p role="status" className="next-dialog-note">{busyText}</p>;
+  if (busy) return <Note role="status">{busyText}</Note>;
   return error ? <DialogError><LinkedText text={error} /></DialogError> : null;
 }
 
@@ -38,7 +48,7 @@ export function Callout({ id, children }: { id?: string; children: string }) {
   return (
     <p id={id} className="next-callout">
       <Icon name="warning" />
-      <span>{children}</span>
+      <span>{breakableTree(children)}</span>
     </p>
   );
 }

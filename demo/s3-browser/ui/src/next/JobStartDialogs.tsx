@@ -8,9 +8,10 @@ import { qk } from '../queries/keys';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, CheckRow, CheckRows, EmptyRow, EntryRow } from '../kit/BoxedList';
 import { LoadingState } from '../kit/StatePage';
+import { Paragraphs } from '../kit/Paragraphs';
 import { useToast } from '../kit/toastContext';
 import type { ReencryptTransition } from '../bucketEncryption';
-import { Callout, DialogStatus, LinkedText } from './DialogParts';
+import { Callout, DialogStatus, LinkedText, Note } from './DialogParts';
 import { proposalExplain, PROPOSAL_TITLE, proposalWhile } from './jobStartView';
 import { failureText } from './errorText';
 import {
@@ -127,7 +128,7 @@ function Refusals({ list, job }: { list: Refusal[]; job: Job }) {
 
 function Listing({ loading, failed, children }: { loading: boolean; failed: unknown; children: ReactNode }) {
   if (loading) return <LoadingState label="Loading the buckets" />;
-  if (failed) return <p role="alert" className="next-dialog-note kit-dialog__error">{fieldSentence(failureText(failed, 'The proxy did not list the buckets'))}</p>;
+  if (failed) return <Note role="alert" error>{fieldSentence(failureText(failed, 'The proxy did not list the buckets'))}</Note>;
   return <>{children}</>;
 }
 
@@ -145,8 +146,8 @@ export function HealMetadataDialog({ onClose, onSessionExpired }: { onClose: () 
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: actionLabel('heal', selected.length), isDisabled: selected.length === 0, isPending: busy, onPress: () => void run(() => startBackfillMetadata(selected, refresh), selected, setSelected) }}
     >
-      <p className="next-dialog-note">{HEAL_EXPLAIN}</p>
-      <p className="next-dialog-note">{HEAL_REFERENCE_NOTE}</p>
+      <Paragraphs className="next-dialog-note" text={HEAL_EXPLAIN} />
+      <Note>{HEAL_REFERENCE_NOTE}</Note>
       <Callout>{HEAL_WHILE}</Callout>
       <BoxedGroup>
         <CheckRow title={HEAL_REFRESH_TITLE} subtitle={HEAL_REFRESH_NOTE} isSelected={refresh} onChange={setRefresh} />
@@ -173,7 +174,7 @@ export function ReencryptBucketsDialog({ onClose, onSessionExpired }: { onClose:
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: actionLabel('reencrypt', selected.length), isDisabled: selected.length === 0, isPending: busy, onPress: () => void run(() => startReencrypt(selected), selected, setSelected) }}
     >
-      <p className="next-dialog-note">{REENCRYPT_PICK_EXPLAIN}</p>
+      <Paragraphs className="next-dialog-note" text={REENCRYPT_PICK_EXPLAIN} />
       <Callout>{REENCRYPT_PICK_WHILE}</Callout>
       <Listing loading={origins.isLoading} failed={origins.error}>
         <BucketPicker rows={rows} job="reencrypt" selected={selected} onChange={setSelected} note={skippedText(skipped)} />
@@ -206,7 +207,7 @@ export function ReencryptProposalDialog({ buckets, transition, backendName, onCl
       cancel={{ label: 'Later', onPress: onClose }}
       action={{ label: actionLabel('reencrypt', selected.length), isDisabled: selected.length === 0, isPending: busy, onPress: () => void run(() => startReencrypt(selected), selected, setSelected) }}
     >
-      <p className="next-dialog-note">{proposalExplain(transition, backendName)}</p>
+      <Note>{proposalExplain(transition, backendName)}</Note>
       <Callout>{proposalWhile(transition)}</Callout>
       <BucketPicker rows={rows} job="reencrypt" selected={selected} onChange={setSelected} searchable={false} />
       <Refusals list={refusals} job="reencrypt" />

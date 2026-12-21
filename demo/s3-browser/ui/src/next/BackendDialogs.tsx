@@ -11,7 +11,7 @@ import { BoxedGroup, EntryRow, RadioRows, SwitchRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { backendNameError, connectionErrors, connectionOf, connectionSectionBody, type S3Connection } from './backendsView';
-import { Callout, DialogStatus } from './DialogParts';
+import { Callout, DialogStatus, Note } from './DialogParts';
 import type { WriteAnswer } from './settingWrite';
 
 type ConnField = keyof S3Connection;
@@ -111,7 +111,7 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
       cancel={{ label: 'Cancel', onPress: onCancel }}
       action={{ label: 'Save', onPress: () => void save(), isDisabled: !valid, isPending: busy }}
     >
-      <p className="next-dialog-note">The proxy tests the new connection and saves it only when the test passes</p>
+      <Note>The proxy tests the new connection and saves it only when the test passes</Note>
       <S3Rows
         value={conn}
         onChange={(next) => {

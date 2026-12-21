@@ -2115,3 +2115,17 @@ a.kit-chip:focus-visible {
   font-size: 12px;
   line-height: 1.4;
 }
+
+/* A hyphenated name stays on one line while it fits; a longer one breaks inside. */
+.kit-nobreak {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* A text of paragraphs: a small gap between them. */
+.kit-paras {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

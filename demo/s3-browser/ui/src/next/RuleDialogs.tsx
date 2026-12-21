@@ -10,7 +10,7 @@ import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { relativeTime } from '../utils';
-import { Callout, DialogError, DialogStatus } from './DialogParts';
+import { Callout, DialogError, DialogStatus, Note } from './DialogParts';
 import { failureText } from './errorText';
 import { endedText, endedTone } from './ruleRun';
 import {
@@ -54,7 +54,7 @@ const ACTIONS: Array<{ value: LcAction; label: string; subtitle: string }> = [
 /** The effect of a save, shown before it: one warning with its sentences. */
 function EffectNote({ id, effect }: { id: string; effect: Effect | null }) {
   if (!effect || effect.lines.length === 0) return null;
-  return effect.destructive ? <Callout id={id}>{effect.lines.join('. ')}</Callout> : <p id={id} className="next-dialog-note">{effect.lines.join('. ')}</p>;
+  return effect.destructive ? <Callout id={id}>{effect.lines.join('. ')}</Callout> : <Note id={id}>{effect.lines.join('. ')}</Note>;
 }
 
 interface RuleDialogProps<R> {
@@ -293,7 +293,7 @@ export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpi
       target={{ kind: 'Rule', name }}
       onAction={onRun ? async () => { await onRun(); } : error ? retry : undefined}
     >
-      {loading && <p role="status" className="next-dialog-note">{scanned ? `Counting the objects of the saved rule: ${scanned.toLocaleString('en-US')} read` : 'Counting the objects of the saved rule…'}</p>}
+      {loading && <Note role="status">{scanned ? `Counting the objects of the saved rule: ${scanned.toLocaleString('en-US')} read` : 'Counting the objects of the saved rule…'}</Note>}
       {error && <DialogError>{error}</DialogError>}
       {effect && (effect.destructive ? <Callout>{effect.lines.join('. ')}</Callout> : <p>{effect.lines.join('. ')}</p>)}
       {preview && preview.candidates.length > 0 && (

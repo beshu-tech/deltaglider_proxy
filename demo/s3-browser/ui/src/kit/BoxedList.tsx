@@ -14,6 +14,7 @@ import {
 import { IconButton } from './Button';
 import { Icon, LeaveMark, type IconName } from './Icon';
 import { breakable } from './Breakable';
+import { Paragraphs } from './Paragraphs';
 import { FIELD, focusWhenPresent } from './focus';
 
 /**
@@ -40,11 +41,11 @@ export function BoxedGroup({ title, intro, caption, captionId, level = 3, childr
   return (
     <section className="kit-group">
       {title !== undefined && <Title className="kit-group__title">{title}</Title>}
-      {intro !== undefined && <p className="kit-group__intro">{breakable(intro)}</p>}
+      {intro !== undefined && (typeof intro === 'string' ? <Paragraphs text={intro} className="kit-group__intro" /> : <p className="kit-group__intro">{intro}</p>)}
       <CaptionIdContext.Provider value={caption !== undefined ? id : undefined}>
         <div className="kit-box">{children}</div>
       </CaptionIdContext.Provider>
-      {caption !== undefined && <p id={id} className="kit-group__caption">{breakable(caption)}</p>}
+      {caption !== undefined && (typeof caption === 'string' ? <Paragraphs text={caption} id={id} className="kit-group__caption" /> : <p id={id} className="kit-group__caption">{caption}</p>)}
     </section>
   );
 }

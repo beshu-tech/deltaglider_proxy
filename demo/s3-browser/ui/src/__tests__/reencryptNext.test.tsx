@@ -11,6 +11,7 @@ import { bucketKeyEff, eff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { REENCRYPT_CHANGE } from '../reencryptWords';
+import { wholeText } from '../test/wholeText';
 
 const JOBS = '/_/api/admin/jobs';
 let http: ReturnType<typeof mockFetch>;
@@ -81,7 +82,7 @@ describe('Re-Encrypt Bucket', () => {
     await user.click(press);
     await user.click(press);
     await user.keyboard('{Enter}');
-    expect(await within(dialog).findByText('Starting the re-encryption…')).toBeInTheDocument();
+    expect(await within(dialog).findByText(wholeText('Starting the re-encryption…'))).toBeInTheDocument();
     expect(starts()).toHaveLength(1);
     release();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

@@ -449,3 +449,19 @@ test('one term, Run Now, in the menu, in the dialog and in the help of a replica
   expect(within(dialog).getByRole('switch', { name: /Run Now still runs it/ })).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/Run Once/i);
 });
+
+// R7-18: the switch text reads as a sentence, and the Run Now dialog never breaks a bucket name at its hyphen.
+test('the switch of each page says what an enabled rule does, in plain words', async () => {
+  view('replication');
+  expect(await screen.findByText('An enabled rule copies on its schedule. It also copies new writes that go through this proxy')).toBeInTheDocument();
+  expect(screen.queryByText(/rule that is on/)).toBeNull();
+});
+
+test('the Run Now dialog keeps a hyphenated bucket name whole', async () => {
+  stored = { body: { replication: { enabled: true, tick_interval: '30s', rules: [{ ...R1, source: { bucket: 'releases', prefix: 'builds/' }, destination: { bucket: 'releases-mirror', prefix: '' } }] }, lifecycle: { enabled: false, tick_interval: '1h', rules: [L1] } }, version: 1 };
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Now…' }));
+  const dialog = await screen.findByRole('alertdialog');
+  expect([...dialog.querySelectorAll('.kit-nobreak')].map((e) => e.textContent)).toContain('releases-mirror');
+});

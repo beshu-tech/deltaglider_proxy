@@ -43,7 +43,7 @@ import {
   type NewUserForm,
 } from './usersView';
 import { useCopy } from './useObjectActions';
-import { Callout, DialogStatus } from './DialogParts';
+import { Callout, DialogStatus, Note } from './DialogParts';
 import { clientEndpoint, clientSnippets, maskedText, type ClientId } from './clientSnippets';
 
 export interface CreatedKeys {
@@ -218,7 +218,7 @@ export function SecretDialog({ title, keys, onClose }: { title: string; keys: Cr
     <ActionDialog title={title} describedBy={keys.typed ? undefined : warnId} onEscape={requestClose} action={{ label: 'Close', variant: 'normal', onPress: requestClose }}>
       {!keys.typed && <Callout id={warnId}>The secret key shows only now. Store it before you close</Callout>}
       {keys.notes.map((n) => (
-        <p key={n} className="next-dialog-note">{n}</p>
+        <Note key={n}>{n}</Note>
       ))}
       <SecretKeys keys={keys} onSaved={() => setSaved(true)} />
     </ActionDialog>

@@ -163,7 +163,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
           level={2}
           title="Sign Out an Identity"
           captionId={identityNote}
-          caption={`The access key ID of an IAM user, or provider:user for a user of an external provider${multiInstance ? '. This also ends its sessions on the other instances' : ''}`}
+          caption={`${key ? '' : 'Type an identity first. '}The access key ID of an IAM user, or provider:user for a user of an external provider${multiInstance ? '. This also ends its sessions on the other instances' : ''}`}
         >
           <EntryRow
             label="Identity"
@@ -176,7 +176,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
               if (e.key === 'Enter' && key) setAsking(identitySignOut(all, key, multiInstance));
             }}
           />
-          <ActionRow label="Sign Out Every Session…" isDisabled={!key} onPress={() => setAsking(identitySignOut(all, key, multiInstance))} />
+          <ActionRow label="Sign Out Every Session…" isDisabled={!key} describedBy={key ? undefined : identityNote} onPress={() => setAsking(identitySignOut(all, key, multiInstance))} />
         </BoxedGroup>
       </div>
       <Dialog

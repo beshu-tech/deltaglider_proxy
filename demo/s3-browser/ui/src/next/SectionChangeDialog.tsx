@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import type { SectionName } from '../adminApi';
 import { ActionDialog } from '../kit/ActionDialog';
 import type { DialogTarget } from '../kit/Dialog';
-import { Callout, DialogStatus } from './DialogParts';
+import { Callout, DialogStatus, Note } from './DialogParts';
 import { failureText } from './errorText';
 import { useReviewedWrite } from './reviewedWrite';
 import { answerNotes, type WriteAnswer } from './settingWrite';
@@ -74,7 +74,7 @@ export function SectionChangeDialog({ section, title, target, verb, destructive,
         <>
           <Callout id={effectId}>{staged.shown.effect}</Callout>
           {answerNotes(staged.plan).map((n) => (
-            <p key={n} className="next-dialog-note">{n}</p>
+            <Note key={n}>{n}</Note>
           ))}
         </>
       ) : (

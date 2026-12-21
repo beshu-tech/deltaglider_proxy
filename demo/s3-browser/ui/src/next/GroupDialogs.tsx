@@ -7,7 +7,7 @@ import { BoxedGroup, CheckRows, EntryRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { failureText } from './errorText';
-import { DialogStatus } from './DialogParts';
+import { DialogStatus, Note } from './DialogParts';
 import { createGroupRequest, newGroupErrors, renameError, type NewGroupForm } from './groupsView';
 import { fieldSentence } from './usersView';
 
@@ -59,7 +59,7 @@ export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
         <EntryRow label="Name" help={nameError ? <StatusText tone="bad">{nameError}</StatusText> : shown('name', 'touched') ? <StatusText tone="ok">Name is available</StatusText> : fieldSentence(IAM_NAME_HELP)} mono autoFocus isRequired placeholder="developers" value={form.name} onChange={set('name')} onBlur={() => touch('name')} isInvalid={Boolean(nameError)} />
         <EntryRow label="Description" value={form.description} onChange={set('description')} placeholder="Build and release team" />
       </BoxedGroup>
-      <p className="next-dialog-note">Add rules and members on the group page</p>
+      <Note>Add rules and members on the group page</Note>
       <DialogStatus busy={busy} busyText="Creating the group…" error={error} />
     </ActionDialog>
   );

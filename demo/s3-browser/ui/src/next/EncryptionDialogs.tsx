@@ -23,7 +23,7 @@ import { ActionDialog } from '../kit/ActionDialog';
 import { ActionRow, BoxedGroup, Breakable, CheckRow, EntryRow, ExpanderRow, PropertyRow, RadioRows } from '../kit/BoxedList';
 import { IconButton } from '../kit/Button';
 import { SegmentedControl } from '../kit/Field';
-import { Callout, DialogStatus } from './DialogParts';
+import { Callout, DialogStatus, Note } from './DialogParts';
 import { CheckAgainButton } from './EncryptionRows';
 import {
   appliesToNewWrites,
@@ -99,7 +99,7 @@ function AtomicNote({ backend, capability, proxyUnavailable, proxyChoice, onSess
 }) {
   const state = atomicWrites(capability);
   if (state.kind === 'atomic') return null;
-  if (state.kind === 'unchecked') return proxyChoice ? <p className="next-dialog-note">{UNCHECKED_NOTE}</p> : null;
+  if (state.kind === 'unchecked') return proxyChoice ? <Note>{UNCHECKED_NOTE}</Note> : null;
   return (
     <BoxedGroup caption={encryptionUnavailableReason(backend, state, proxyUnavailable) ?? undefined}>
       <PropertyRow label="Atomic Writes" value={state.verdict === 'non-cas' ? 'Not supported' : 'Not verified'} action={<CheckAgainButton backend={backend} onSessionExpired={onSessionExpired} />} />
@@ -124,9 +124,9 @@ function PlanRows({ facts, plan, purge, onPurge, lead }: { facts: ReviewFacts; p
   return (
     <>
       {lead}
-      {facts.conversion && <p className="next-dialog-note">{facts.conversion}</p>}
+      {facts.conversion && <Note>{facts.conversion}</Note>}
       {facts.versioned.map((w) => (
-        <p key={w} className="next-dialog-note">{w}</p>
+        <Note key={w}>{w}</Note>
       ))}
       {facts.offersPurge && (
         <BoxedGroup caption={PURGE_EXPLANATION}>
@@ -137,7 +137,7 @@ function PlanRows({ facts, plan, purge, onPurge, lead }: { facts: ReviewFacts; p
         <Callout key={w}>{warningSentence(w)}</Callout>
       ))}
       {facts.restart && (
-        <p className="next-dialog-note">{['These changes take effect only after a restart of the proxy', ...facts.restart].join('. ')}</p>
+        <Note>{['These changes take effect only after a restart of the proxy', ...facts.restart].join('. ')}</Note>
       )}
       <BoxedGroup title="Changes" caption={diff.length === 0 && plan.diff ? 'No changes: there is nothing to apply' : undefined}>
         {diff.length > 0 && (
@@ -245,7 +245,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
                 <PropertyRow label="From" value={MODE_WORD[shown.current.mode]} />
                 <PropertyRow label="To" value={MODE_WORD[modeOf(shown.change)]} />
               </BoxedGroup>
-              <p className="next-dialog-note">{backendReviewText(backend.name, shown.change, shown.current, facts.conversion !== null)}</p>
+              <Note>{backendReviewText(backend.name, shown.change, shown.current, facts.conversion !== null)}</Note>
               {downgrade && <Callout>{`New writes to buckets that follow ${backend.name} are stored as plaintext`}</Callout>}
             </>
           }
@@ -264,7 +264,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
       status={<DialogStatus busy={flow.busy} busyText="Checking the change…" error={flow.error} />}
     >
       {rotating ? (
-        <p className="next-dialog-note">A new key encrypts new writes. The current key stays as a decrypt-only legacy key, so the old objects stay readable. A re-encrypt job moves them to the new key</p>
+        <Note>A new key encrypts new writes. The current key stays as a decrypt-only legacy key, so the old objects stay readable. A re-encrypt job moves them to the new key</Note>
       ) : (
         <BoxedGroup title="Encryption of New Writes" caption={slot ? KEY_SLOT_REASON : 'A bucket without an encryption setting of its own takes this setting'}>
           <RadioRows
@@ -289,15 +289,15 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
           <CheckRow title={backendKeyConfirmText(backend.name)} isSelected={stored} onChange={setStored} />
         </BoxedGroup>
       )}
-      {choice === 'aes256-gcm-proxy' && key && <p className="next-dialog-note">{keyFileNote(encryptionKeyEnvVar(backend.name))}</p>}
+      {choice === 'aes256-gcm-proxy' && key && <Note>{keyFileNote(encryptionKeyEnvVar(backend.name))}</Note>}
       {choice === 'sse-kms' && (
         <BoxedGroup title="KMS Key" captionId={kmsNote} caption="An ARN or an alias of a key in AWS KMS">
           <EntryRow label="KMS Key ARN or Alias" mono isRequired value={kmsId} onChange={setKmsId} describedBy={kmsNote} placeholder="arn:aws:kms:us-east-1:…:key/abcd" />
           <CheckRow title="Enable S3 bucket keys" subtitle="Fewer KMS requests on bursty traffic" isSelected={bucketKey} onChange={setBucketKey} />
         </BoxedGroup>
       )}
-      {choice && appliesToNewWrites(backend.name, choice) && <p className="next-dialog-note">{appliesToNewWrites(backend.name, choice)}</p>}
-      {problem && choice !== null && <p className="next-dialog-note">{problem}</p>}
+      {choice && appliesToNewWrites(backend.name, choice) && <Note>{appliesToNewWrites(backend.name, choice)}</Note>}
+      {problem && choice !== null && <Note>{problem}</Note>}
     </ActionDialog>
   );
 }
@@ -372,7 +372,7 @@ function BucketKeyRows({ bucket, backend, input, onChange, usedKeyIds, downloade
       <BoxedGroup title="Keep the Key Out of the Config File" caption="When you apply, the proxy writes the key into the config file. To keep it out, set it in an environment variable and reference it from the YAML">
         <PropertyRow label="Environment and YAML" below={<span className="next-snippet kit-mono">{yaml}</span>} action={<IconButton label="Copy Snippet" icon="copy" onPress={() => void copy(yaml, 'Snippet copied')} />} />
       </BoxedGroup>
-      {typed && problems.tail && input.source === 'generate' && <p role="alert" className="next-dialog-note kit-dialog__error">{problems.tail}</p>}
+      {typed && problems.tail && input.source === 'generate' && <Note role="alert" error>{problems.tail}</Note>}
     </>
   );
 }
@@ -461,8 +461,8 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
               <BoxedGroup title="What Changes">
                 <PropertyRow label="From" value={describeBucketEncryption(shown.eff).label} />
               </BoxedGroup>
-              {text && <p className="next-dialog-note">{text}</p>}
-              {!facts.conversion && (enabling || shown.change.kind === 'bucket-key') && <p className="next-dialog-note">{ONLY_NEW_WRITES}</p>}
+              {text && <Note>{text}</Note>}
+              {!facts.conversion && (enabling || shown.change.kind === 'bucket-key') && <Note>{ONLY_NEW_WRITES}</Note>}
               {downgrade && <Callout>{`New writes to ${bucket} are stored as plaintext`}</Callout>}
             </>
           }
@@ -481,7 +481,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
       status={<DialogStatus busy={flow.busy} busyText="Checking the change…" error={flow.error} />}
     >
       {rotating ? (
-        <p className="next-dialog-note">A new key encrypts new writes. The current key stays as a decrypt-only legacy key, so the old objects stay readable. A re-encrypt job moves them to the new key</p>
+        <Note>A new key encrypts new writes. The current key stays as a decrypt-only legacy key, so the old objects stay readable. A re-encrypt job moves them to the new key</Note>
       ) : (
         <BoxedGroup title="Encryption of This Bucket" caption={`Now: ${describeBucketEncryption(eff).label}`}>
           <RadioRows
@@ -508,7 +508,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
       {editing && selected === 'off' && !rotating && eff.encrypts && (
         <Callout>New writes to this bucket will be stored as plaintext. Objects that are already encrypted stay readable. Run the re-encrypt job afterwards to decrypt them</Callout>
       )}
-      {problem && editing && <p className="next-dialog-note">{problem}</p>}
+      {problem && editing && <Note>{problem}</Note>}
     </ActionDialog>
   );
 }

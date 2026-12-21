@@ -158,4 +158,4 @@ export function streamText(state: 'off' | 'connecting' | 'open' | 'broken' | 'st
 
 /** The facts under the page title. */
 export const LOGS_CAPTION =
-  'Lines of this instance only, kept in its memory: the newest 2000 by default (DGP_LOG_RING_SIZE), at info and above by default (DGP_LOG_RING_LEVEL), and never more than the proxy’s own log level lets through. The page searches all of them and loads the newest 2000 that match. A restart clears them. Lines show as the proxy wrote them, except that a text over 2048 bytes is cut: they can name buckets, keys, client addresses and access key ids';
+  'Lines of this instance only, kept in its memory: the newest 2000 by default (DGP_LOG_RING_SIZE), at info and above by default (DGP_LOG_RING_LEVEL), and never more than the proxy’s own log level lets through. The page searches all of them and loads the newest 2000 that match. A restart clears them.\n\nLines show as the proxy wrote them, except that a text over 2048 bytes is cut: they can name buckets, keys, client addresses and access key ids';

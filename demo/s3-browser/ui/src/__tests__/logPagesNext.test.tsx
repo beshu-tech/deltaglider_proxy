@@ -80,8 +80,13 @@ describe('Sessions', () => {
     const user = userEvent.setup();
     screenOf(page());
     const field = await screen.findByRole('textbox', { name: 'Identity' });
-    expect(screen.getByRole('button', { name: 'Sign Out Every Session…' })).toBeDisabled();
+    const every = screen.getByRole('button', { name: 'Sign Out Every Session…' });
+    expect(every).toBeDisabled();
+    // R8-17: the disabled button names its reason in visible text.
+    const why = document.getElementById(every.getAttribute('aria-describedby') ?? '');
+    expect(why).toHaveTextContent('Type an identity first.');
     await user.type(field, 'AKNOBODY{Enter}');
+    expect(every).not.toHaveAttribute('aria-describedby');
     const none = screen.getByRole('dialog', { name: 'Nothing to Sign Out' });
     expect(none).toHaveTextContent('No live session uses AKNOBODY');
     await user.click(within(none).getByRole('button', { name: 'Close' }));

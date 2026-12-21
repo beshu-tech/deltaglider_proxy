@@ -31,6 +31,7 @@ import {
   type TlsForm,
 } from './systemView';
 import { CUSTOM_LOG_LEVEL } from '../components/admin/logLevelPresets';
+import { Note } from './DialogParts';
 
 interface Base {
   onClose: () => void;
@@ -186,7 +187,7 @@ export function CachesDialog({ body, locked, ...base }: Base & { body: AdvancedB
         ))}
       </BoxedGroup>
       {Object.values(locked).map((l) => (
-        <p key={l} className="next-dialog-note">{l}</p>
+        <Note key={l}>{l}</Note>
       ))}
     </SectionChangeDialog>
   );

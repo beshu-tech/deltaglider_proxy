@@ -5,7 +5,7 @@ import { ActionRow, BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } fr
 import { IconButton } from '../kit/Button';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { Callout, DialogStatus } from './DialogParts';
+import { Callout, DialogStatus, Note } from './DialogParts';
 import {
   ATTEMPTS_CAPTION,
   EVENT_KINDS,
@@ -36,7 +36,7 @@ import { SlackGuide, SlackPreviewRows } from './SlackGuide';
 /** The effect of a save, shown before it. */
 function EffectNote({ id, effect }: { id: string; effect: Effect | null }) {
   if (!effect || effect.lines.length === 0) return null;
-  return effect.warn ? <Callout id={id}>{effect.lines.join('. ')}</Callout> : <p id={id} className="next-dialog-note">{effect.lines.join('. ')}</p>;
+  return effect.warn ? <Callout id={id}>{effect.lines.join('. ')}</Callout> : <Note id={id}>{effect.lines.join('. ')}</Note>;
 }
 
 function useSave(save: () => Promise<void>, onSessionExpired: () => void, fallback: string) {

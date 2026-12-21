@@ -7,7 +7,7 @@ import { qk } from '../queries/keys';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { reencryptChangeText, reencryptRefusalText, reencryptWhileText } from './bucketJobsView';
-import { DialogStatus } from './DialogParts';
+import { DialogStatus, Note } from './DialogParts';
 import { failureText } from './errorText';
 import { fieldSentence } from './usersView';
 
@@ -62,7 +62,7 @@ export function ReencryptDialog({ bucket, effective, onClose, onStarted, onSessi
       <BoxedGroup title="What Changes" caption={`${reencryptChangeText(transition)}. A background job rewrites them, skips objects that match, and goes on after a restart`}>
         <PropertyRow label="Encryption" value={describeBucketEncryption(effective).label} />
       </BoxedGroup>
-      <p className="next-dialog-note">{reencryptWhileText(transition)}</p>
+      <Note>{reencryptWhileText(transition)}</Note>
       <DialogStatus busy={busy} busyText="Starting the re-encryption…" error={error} />
     </ActionDialog>
   );

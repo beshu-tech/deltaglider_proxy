@@ -3,6 +3,7 @@ import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-co
 import { Button } from './Button';
 import { Dialog, type DialogTarget } from './Dialog';
 import { ReturnFocus } from './focus';
+import { breakableTree } from './Breakable';
 import { useDropGuard, useLeaveGuard } from '../leaveGuard';
 import { useFormChanged } from '../formChanged';
 
@@ -172,7 +173,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
                     {target.kind} <span className="kit-mono">{target.name}</span>
                   </p>
                 )}
-                {children}
+                {breakableTree(children)}
               </div>
               {status}
             </div>

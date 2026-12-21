@@ -20,6 +20,7 @@ import {
 } from '../setupWizardView';
 import { writeClipboard } from '../useCopyToClipboard';
 import { settingsHref } from './settingsNav';
+import { Note } from './DialogParts';
 
 const SETUP = settingsHref({ page: 'setup' });
 const DASHBOARD = settingsHref({ page: 'dashboard' });
@@ -195,7 +196,7 @@ function ConfigureBackend({ w }: { w: Wizard }) {
         />
       </BoxedGroup>
       {envSet ? (
-        <p className="next-dialog-note">{SETUP_TEXT.s3EnvNote}</p>
+        <Note>{SETUP_TEXT.s3EnvNote}</Note>
       ) : (
         <BoxedGroup caption={errors.s3} captionId={`${id}-s3`}>
           <ActionRow label={w.testing ? 'Testing…' : 'Test Connection'} icon="server" isDisabled={!state.s3AccessKey || !state.s3SecretKey || w.testing} onPress={() => void w.runTest()} />
