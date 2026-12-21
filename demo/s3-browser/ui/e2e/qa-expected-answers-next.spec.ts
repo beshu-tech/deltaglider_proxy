@@ -3,7 +3,7 @@
  * answers with an error and logs no console error (R2-37), also with no S3 keys in the session. Nightly; it
  * skips itself without QA_REGRESSION=1.
  */
-import { test, expect, request, type Page } from './fixtures';
+import { test, expect, request, type Page, type Request } from './fixtures';
 
 const PASSWORD = 'testpass';
 const UIS = ['classic', 'next'] as const;
@@ -56,16 +56,31 @@ for (const ui of UIS) {
   test(`${ui}, a session with no stored S3 keys: no error answer and no console error`, async ({ page }) => {
     const first = VIEWS[ui][0];
     await page.addInitScript((v) => localStorage.setItem('dg-ui', v), ui);
+    // Hold the sign-in's own restore read after the server answered it: a loaded runner delivers that 200 late.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let holdFirst = true;
+    await page.route('**/session/s3-credentials', async (route) => {
+      if (route.request().method() !== 'GET' || !holdFirst) return route.continue();
+      holdFirst = false;
+      const answered = await route.fetch();
+      await held;
+      await route.fulfill({ response: answered });
+    });
     await page.goto(first);
     await page.getByLabel(/^admin password$/i).fill(PASSWORD);
     await page.getByRole('button', { name: /^sign in$/i }).click();
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({ timeout: 30_000 });
-    // The sign-in's own restore read may still be in flight: let it end, or its 200 lands after the delete below.
-    await page.waitForLoadState('networkidle');
     // The state of a password sign-in that the S3 API refuses (deny-all, an IAM-only proxy): no keys in the session.
     expect((await page.request.delete('/_/api/admin/session/s3-credentials')).ok()).toBe(true);
+    // A read the sign-in made before the delete may still answer 200: only a read sent after the delete must answer 204.
+    // The round trip makes sure the page events of the earlier reads came in before the listeners start.
+    await page.evaluate(() => undefined);
+    const sentAfter = new Set<Request>();
     const asked: string[] = [];
-    page.on('response', (r) => r.url().endsWith('/session/s3-credentials') && asked.push(`${r.request().method()} ${r.status()}`));
+    page.on('request', (r) => r.url().endsWith('/session/s3-credentials') && sentAfter.add(r));
+    page.on('response', (r) => sentAfter.has(r.request()) && asked.push(`${r.request().method()} ${r.status()}`));
+    release();
     const seen = await loadViews(page, ui, false);
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.filter((a) => !a.endsWith(' 204'))).toEqual([]);

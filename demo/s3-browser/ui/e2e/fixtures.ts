@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { test as base } from '@playwright/test';
 
 export { expect, request } from '@playwright/test';
-export type { Locator, Page, Response, Route, TestInfo } from '@playwright/test';
+export type { Locator, Page, Request, Response, Route, TestInfo } from '@playwright/test';
 
 const LAUNCHER = fileURLToPath(new URL('../../../../scripts/e2e-worker-proxy.sh', import.meta.url));
 
