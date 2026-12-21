@@ -1,7 +1,7 @@
 /**
  * Runs the bucket scan queue (`scanQueue.ts`): it starts (or joins) the
  * head bucket's scan job, polls the bucket's usage, and calls
- * `onSettled` when that run ends. One poll per head, closed by identity, so
+ * `onSettled` when that run ends (and `onFinished` when it completed). One poll per head, closed by identity, so
  * a late answer for a previous bucket never touches the next one.
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
@@ -16,13 +16,15 @@ export type QueueProgress = ScanProgress & { bucket: string };
 const SCAN_POLL_MS = 1000;
 
 /** `onNotice`: shows why the last scan did not complete (the classic page: a message; the new one: a toast). */
-export function useBucketScanQueue(onSettled: () => void, onNotice: (text: string) => void) {
+export function useBucketScanQueue(onSettled: () => void, onNotice: (text: string) => void, onFinished?: (bucket: string) => void) {
   const [state, dispatch] = useReducer(scanQueueReducer, initialScanQueue);
   const [progress, setProgress] = useState<QueueProgress | null>(null);
   const onSettledRef = useRef(onSettled);
+  const onFinishedRef = useRef(onFinished);
   useEffect(() => {
     onSettledRef.current = onSettled;
-  }, [onSettled]);
+    onFinishedRef.current = onFinished;
+  }, [onSettled, onFinished]);
   // The run of the head, for Stop.
   const jobRef = useRef<{ bucket: string; jobId: number } | null>(null);
   const head = state.queue[0];
@@ -53,6 +55,7 @@ export function useBucketScanQueue(onSettled: () => void, onNotice: (text: strin
       if (end !== undefined) {
         close();
         onSettledRef.current();
+        if (end === null) onFinishedRef.current?.(head);
         dispatch({ type: 'ended', bucket: head, error: end });
         return;
       }

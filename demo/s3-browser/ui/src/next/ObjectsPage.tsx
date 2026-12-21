@@ -20,6 +20,7 @@ import { deleteJobMessage, deleteTarget } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
 import { NEXT_ANSWERS } from '../overwriteWords';
+import { ScanningLine } from './ScanningLine';
 import { storageChip } from '../deltaSummary';
 import { isSessionExpired } from '../errorHandling';
 import { needsSignIn } from '../plainError';
@@ -204,6 +205,7 @@ export default function ObjectsPage({
       s3.mutate();
     },
     (text) => toast({ title: text }),
+    (name) => toast({ title: `Scan of ${name} finished` }),
   );
   const rescanning = rescan.queue.length > 0;
   const counters = useMemo(() => indexUsage(usage.data).counters, [usage.data]);
@@ -984,6 +986,7 @@ export default function ObjectsPage({
                 caption={searchOpen ? [] : [(s3.loading && rows.length === 0) || s3.error || signInNeeded || !caps.canListFolder ? null : listingCaption(named.folders.length, objects, s3.isTruncated, filteredOf), savings, bucketTotal]}
               />
             )}
+            {rescanning && <ScanningLine head={rescan.queue[0]} waiting={rescan.queue.length - 1} onStop={rescan.stop} />}
             {uploads && !searchOpen && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}
             {searchOpen ? (
               <SearchPanel

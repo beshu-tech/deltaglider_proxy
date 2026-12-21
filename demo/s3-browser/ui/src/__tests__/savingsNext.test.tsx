@@ -48,10 +48,17 @@ const adminScreen = (s3 = {}, props = {}) => showObjects(ADMIN, { s3, props: { a
 const requested = (path: string) => http.calls.filter((c) => c.path.split('?')[0] === path);
 
 test('a folder with a snapshot shows its original size, size on disk and saving as estimates with the scan age; no scan starts', async () => {
-  adminScreen({ deltaSummary: SNAPSHOT, prefix: 'app/' });
+  adminScreen({ deltaSummary: SNAPSHOT, prefix: 'app/', folders: ['app/old/'] });
   expect(await screen.findByText(/^With subfolders: ≈ 10\.0 MiB · ≈ 2\.0 MiB on disk · ≈ 80% saved · scanned .+ ago$/)).toBeInTheDocument();
   await screen.findByRole('link', { name: 'a.txt' });
   expect(http.calls.filter((c) => c.method !== 'GET' && c.method !== 'HEAD')).toEqual([]);
+});
+
+// R7-5: a folder with no subfolder has its sizes in the listing line; the scan line says no "With subfolders".
+test('a folder with no subfolders shows only the saving of its scan', async () => {
+  adminScreen({ deltaSummary: SNAPSHOT, prefix: 'app/' });
+  expect(await screen.findByText(/^≈ 2\.0 MiB on disk · ≈ 80% saved · scanned .+ ago$/)).toBeInTheDocument();
+  expect(screen.queryByText(/With subfolders/)).toBeNull();
 });
 
 test('the bucket root shows the saving from the running counter, not from a scan snapshot', async () => {
@@ -128,6 +135,24 @@ test('an admin can rescan the bucket from the folder menu: one scan job, then th
   await user.click(await screen.findByRole('menuitem', { name: 'Rescan Bucket' }));
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs')[0]?.body).toMatchObject({ kind: 'scan', params: { bucket: 'releases' } }));
   await waitFor(() => expect(mutate).toHaveBeenCalled());
+});
+
+// R7-9: the Dashboard's feedback: "Scanning X" with Stop Scan while it runs, a toast when it ends.
+test('Rescan Bucket says that it scans, offers Stop Scan, and tells when the scan finished', async () => {
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 9, id: 'maintenance:9' }));
+  let done = false;
+  http.on('GET', /^\/_\/api\/admin\/usage\/releases/, () =>
+    json(done ? { bucket: 'releases', prefix: '', scan: null, children: [], running: null, last_run: { job_id: 9, status: 'completed' } } : { bucket: 'releases', prefix: '', scan: null, children: [], running: { job_id: 9, status: 'running' }, last_run: null }),
+  );
+  const user = userEvent.setup();
+  adminScreen();
+  await user.click(await screen.findByRole('button', { name: 'Folder Menu' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Rescan Bucket' }));
+  expect(await screen.findByText('Scanning releases')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Stop Scan' })).toBeInTheDocument();
+  done = true;
+  expect(await screen.findByText('Scan of releases finished', { selector: '.kit-toast__title' })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText('Scanning releases')).toBeNull());
 });
 
 test('a session that is not an administrator has no rescan item', async () => {

@@ -812,6 +812,9 @@
   gap: 8px 16px;
   margin: 16px 0 0;
 }
+.next-scanning-line {
+  margin: 0;
+}
 .next-hero__scanning {
   margin: 0;
   color: var(--kit-text-secondary);

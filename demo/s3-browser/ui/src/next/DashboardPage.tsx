@@ -20,7 +20,8 @@ import { StatusText, type StatusTone } from '../kit/Status';
 import { withParams } from '../nextUi';
 import { noun } from '../utils';
 import { reachability } from './backendsView';
-import { CADENCES, COUNTER_LEAD, dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, scanningText, usageFigures, MAX_HISTORY, WARM_UP_POINTS, type Cadence, type HistoryPoint, type Totals } from './dashboardView';
+import { ScanningLine } from './ScanningLine';
+import { CADENCES, COUNTER_LEAD, dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, usageFigures, MAX_HISTORY, WARM_UP_POINTS, type Cadence, type HistoryPoint, type Totals } from './dashboardView';
 import { failureText } from './errorText';
 import { runHeading, runStatusWord, runTimeText } from './jobRunsView';
 import { ListHead, LoadFailed } from './ListParts';
@@ -124,12 +125,7 @@ function ScanControl({ savings }: { savings: Savings }) {
   const { figures, scan } = savings;
   const [head, ...rest] = scan.queue;
   if (head !== undefined)
-    return (
-      <div className="next-hero__scan">
-        <p role="status" className="next-hero__scanning">{scanningText(head, rest.length)}</p>
-        <Button onPress={scan.stop}>Stop Scan</Button>
-      </div>
-    );
+    return <ScanningLine head={head} waiting={rest.length} onStop={scan.stop} />;
   return (
     <div className="next-hero__scan">
       <Button variant={figures.unscanned > 0 ? 'suggested' : 'normal'} onPress={() => scan.replace(figures.toScan)}>
