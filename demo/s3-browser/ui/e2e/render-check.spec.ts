@@ -4230,12 +4230,14 @@ test.describe('Savings and backend health', () => {
     expect((await api.put(`/${SV}`)).ok()).toBe(true);
     const v2 = Buffer.from(SV_BASE);
     v2[10] = 1;
-    for (const [key, body] of [['app/v1.bin', SV_BASE], ['app/v2.bin', v2], ['notes.txt', Buffer.from('notes')]] as const) expect((await api.put(`/${SV}/${key}`, { data: body })).ok()).toBe(true);
+    for (const [key, body] of [['app/v1.bin', SV_BASE], ['app/v2.bin', v2], ['lib/sub/v1.bin', SV_BASE], ['lib/sub/v2.bin', v2], ['notes.txt', Buffer.from('notes')]] as const) expect((await api.put(`/${SV}/${key}`, { data: body })).ok()).toBe(true);
     await api.dispose();
-    // A snapshot of app/: the caption reads it, and no navigation starts one.
+    // A snapshot of app/ (no subfolder) and of lib/ (one subfolder): the caption reads it, and no navigation starts one.
     const ctx = await admin(baseURL);
-    expect((await ctx.post('/_/api/admin/jobs', { data: { kind: 'scan', params: { bucket: SV, prefix: 'app/' } } })).ok()).toBe(true);
-    await expect.poll(async () => (await (await ctx.get(`/_/api/admin/usage/${SV}?prefix=app/`)).json()).scan !== null, { timeout: 30_000 }).toBe(true);
+    for (const prefix of ['app/', 'lib/']) {
+      expect((await ctx.post('/_/api/admin/jobs', { data: { kind: 'scan', params: { bucket: SV, prefix } } })).ok()).toBe(true);
+      await expect.poll(async () => (await (await ctx.get(`/_/api/admin/usage/${SV}?prefix=${prefix}`)).json()).scan !== null, { timeout: 30_000 }).toBe(true);
+    }
     await ctx.dispose();
   });
 
@@ -4251,10 +4253,15 @@ test.describe('Savings and backend health', () => {
           if (r.method() === 'POST' && new URL(r.url()).pathname === '/_/api/admin/jobs') jobs.push(r.url());
         });
 
-        // A folder with a snapshot: original size, size on disk and the saving.
+        // A folder with a snapshot and no subfolder: its sizes are in the list, so the line holds only the disk size, the saving and the age.
         await adminAt(page, `/_/browse/${SV}/app/?ui=next`);
-        await expect(main.getByText(/^With subfolders: ≈ .+ on disk · ≈ \d+% saved · scanned .+$/)).toBeVisible({ timeout: 30_000 });
+        await expect(main.getByText(/^≈ .+ on disk · ≈ \d+% saved · scanned .+$/)).toBeVisible({ timeout: 30_000 });
+        await expect(main.getByText(/^With subfolders/)).toHaveCount(0);
         await check(page, testInfo, `savings-${tag}`);
+        // A folder with a subfolder: the line says that it counts the subfolders too.
+        await page.goto(`/_/browse/${SV}/lib/?ui=next`);
+        await expect(main.getByText(/^With subfolders: ≈ .+ on disk · ≈ \d+% saved · scanned .+$/)).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `savings-sub-${tag}`);
         // The bucket root reads the running counter: no snapshot line.
         await page.goto(`/_/browse/${SV}/?ui=next`);
         await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
@@ -4687,6 +4694,8 @@ test.describe('Setup Wizard, admin sign-in and docs', () => {
         // The docs viewer: index, an article, the search palette and a missing page.
         await page.goto('/_/docs?ui=next');
         await expect(page.getByRole('heading', { level: 1, name: 'DeltaGlider Proxy' })).toBeVisible({ timeout: 30_000 });
+        // The loading gate has the same h1 and no groups: measure the index, not the gate.
+        await expect(page.getByRole('main').getByRole('heading', { level: 2 }).first()).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `docs-index-${tag}`);
         await page.getByRole('main').getByRole('link').first().click();
         await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
