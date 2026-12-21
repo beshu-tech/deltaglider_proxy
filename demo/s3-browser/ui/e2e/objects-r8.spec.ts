@@ -98,7 +98,8 @@ test('no docs page scrolls sideways at 390 px, in the new and the classic interf
     await page.addInitScript((u) => localStorage.setItem('dg-ui', u), ui);
     for (const id of ids) {
       await page.goto(`/_/docs/${id}${ui === 'next' ? '?ui=next' : ''}`);
-      await expect(page.locator('.docs-content').first()).toBeVisible({ timeout: 30_000 });
+      // An article, or the index page (the README: its heading is for screen readers).
+      await expect(page.locator('.docs-content, h1').first()).toBeAttached({ timeout: 30_000 });
       const over = await page.evaluate(() =>
         [document.documentElement, document.body, ...document.querySelectorAll('main, .docs-content')]
           .filter((el) => el.scrollWidth > el.clientWidth + 1)
