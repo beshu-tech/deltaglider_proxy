@@ -24,6 +24,7 @@ beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
   http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/backends', json({ default_backend: 'local', backends: [] }));
 });
 afterEach(() => {
   vi.useRealTimers();

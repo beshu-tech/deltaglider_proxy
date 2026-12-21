@@ -14,3 +14,16 @@ test('a failed refresh says so and gives the age of the figures on screen', () =
   expect(f?.stale).toBe(true);
   expect(f?.text).toMatch(/^The last refresh failed\. [^.]+\. These figures are from 2m.* ago$/);
 });
+
+test('a down backend is said instead of "Updated", and a failed refresh still wins', () => {
+  const one = [{ name: 'hetzner', status: 'unreachable' as const }];
+  const two = [...one, { name: 'aws-dr', status: 'auth-rejected' as const }];
+  expect(metricsFreshness(NOW - 5000, null, NOW, one)).toEqual({
+    text: 'The backend “hetzner” does not answer. Its buckets are not in the storage figures. The other figures were updated 5s ago',
+    stale: true,
+  });
+  expect(metricsFreshness(NOW - 5000, null, NOW, two)?.text).toBe(
+    'The backend “hetzner” does not answer. The backend “aws-dr” refuses the proxy’s credentials. Their buckets are not in the storage figures. The other figures were updated 5s ago',
+  );
+  expect(metricsFreshness(NOW - 5000, new ApiError('Metrics scrape failed', 503), NOW, one)?.text).toMatch(/^The last refresh failed\./);
+});

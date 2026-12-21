@@ -705,11 +705,12 @@
   flex-direction: column;
   gap: 12px;
 }
+/* The section title sits on the inset of the page head and of the group titles (12 px), over boxes that start at 0. */
 .next-board__head {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding-inline: 4px;
+  padding-inline: 12px;
 }
 .next-board__quiet {
   margin: 0;
@@ -765,12 +766,11 @@
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
-.next-figure dd.next-figure__small {
-  font-family: var(--kit-font);
-  font-size: 14px;
-  font-weight: 400;
+/* The contents line takes its own row, with the same figure style as the rest. */
+.next-figure--wide {
+  grid-column: 1 / -1;
 }
-/* A phone: the ring is centred above the figures; the contents line takes its own row. */
+/* A phone: the ring is centred above the figures. */
 /* The column must not wrap: a wrapping column sizes the figures too tall. */
 @media (max-width: 599px) {
   .next-hero__body {
@@ -781,9 +781,6 @@
   .next-hero__figures {
     flex: none;
     align-self: stretch;
-  }
-  .next-figure--wide {
-    grid-column: 1 / -1;
   }
 }
 .next-hero__none {

@@ -7,7 +7,7 @@ import { useBucketScanQueue } from '../hooks/useBucketScanQueue';
 import { fmtNum } from '../components/dashboard/chartDefaults';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
-import { useBackends } from '../queries/backends';
+import { useBackends, useDownBackends } from '../queries/backends';
 import { useAdminConfig } from '../queries/config';
 import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries/bucketScans';
 import { useRunList } from '../queries/jobs';
@@ -28,7 +28,7 @@ import { ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import { formatClockShort } from '../dateTime';
 import { useNow } from '../hooks/useNow';
-import { metricsFreshness } from '../metricsFreshness';
+import { downBackendsSentences, metricsFreshness, type DownBackend } from '../metricsFreshness';
 
 /** The seconds between two scrapes for a cadence choice (React Query does not poll a hidden tab). */
 const pollMs = (c: Cadence) => (CADENCES[c] ?? 0) * 1000;
@@ -67,9 +67,9 @@ function MeterCard({ title, rows, empty, caption, max, mono = true, wide }: { ti
 }
 
 /** When the figures are from, and that the last refresh failed when it did (the proxy is down or the session ended). */
-function Freshness({ updatedAt, error }: { updatedAt: number; error: unknown }) {
+function Freshness({ updatedAt, error, down }: { updatedAt: number; error: unknown; down: DownBackend[] }) {
   const now = useNow(1000);
-  const f = metricsFreshness(updatedAt, error, now);
+  const f = metricsFreshness(updatedAt, error, now, down);
   if (!f) return null;
   return (
     <p className="next-caption" role={f.stale ? 'alert' : undefined}>
@@ -84,7 +84,7 @@ function Quiet({ children }: { children: string }) {
 }
 
 /** The buckets that no scan has measured yet and the scans that run: the figures of `GET /usage` and the scan queue. */
-function useSavings(costRate: number) {
+function useSavings(costRate: number, down: DownBackend[]) {
   const toast = useToast();
   const usage = useAllUsage();
   const buckets = useScannableBuckets();
@@ -113,7 +113,9 @@ function useSavings(costRate: number) {
       : usage.data === null
         ? 'Usage figures need the jobs database'
         : figures.phase === 'none' && names !== undefined && !usage.isPending
-          ? 'No buckets'
+          ? down.length > 0
+            ? `The buckets cannot be listed. ${downBackendsSentences(down)}`
+            : 'No buckets'
           : null;
   return { pending: usage.isPending || buckets.isPending, problem, figures, scan };
 }
@@ -192,7 +194,7 @@ function SavingsHero({ savings }: { savings: Savings }) {
               </div>
               <div className="next-figure next-figure--wide">
                 <dt>Contents</dt>
-                <dd className="next-figure__small">{figures.total.contents}</dd>
+                <dd>{figures.total.contents}</dd>
               </div>
             </dl>
           </div>
@@ -328,7 +330,8 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
   useSessionExpiredOn(metrics.error, onSessionExpired);
   const history = useHistory(metrics.data, metrics.dataUpdatedAt);
   if (historySize !== history.length) setHistorySize(history.length);
-  const savings = useSavings(costRate);
+  const down = useDownBackends();
+  const savings = useSavings(costRate, down);
   // The uptime follows the last scrape, not a ticking clock.
   const f = useMemo(() => dashboardFigures(parsePrometheus(metrics.data ?? ''), { now: metrics.dataUpdatedAt, version }), [metrics.data, metrics.dataUpdatedAt, version]);
   const live = useMemo(() => liveFigures(parsePrometheus(metrics.data ?? ''), history, metrics.dataUpdatedAt, CADENCES[cadence]), [metrics.data, metrics.dataUpdatedAt, history, cadence]);
@@ -337,7 +340,7 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
   const head = (
     <ListHead title="Dashboard" path="dashboard" refreshing={metrics.isFetching && !metrics.isPending && !auto} onRefresh={refetch}>
       {f.caption && <p className="next-caption">{f.caption}</p>}
-      <Freshness updatedAt={metrics.dataUpdatedAt} error={metrics.error} />
+      <Freshness updatedAt={metrics.dataUpdatedAt} error={metrics.error} down={down} />
     </ListHead>
   );
   if (metrics.isPending)

@@ -24,6 +24,7 @@ import {
   startedByText,
   stopAsk,
   stoppedRunNote,
+  STATUS_CHOICES,
   stopVerb,
   waitText,
 } from '../next/jobRunsView';
@@ -358,4 +359,9 @@ describe('records and links', () => {
 
 test('every cite of a server fact names code that holds its token', () => {
   expect(citeProblems(FACTS)).toEqual([]);
+});
+
+test('no status choice is longer than a kind choice, so the three filter rows stay one line on a phone (UX r7 #14)', () => {
+  const longest = Math.max(...kindChoices().map((k) => k.label.length));
+  for (const c of STATUS_CHOICES) expect(c.label.length, c.label).toBeLessThanOrEqual(longest);
 });

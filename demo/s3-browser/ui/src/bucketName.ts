@@ -12,3 +12,10 @@ export function bucketNameError(name: string): string | null {
   if (/^\d+(\.\d+){3}$/.test(name)) return 'A bucket name cannot look like an IP address.';
   return null;
 }
+
+/** The example in the empty Name field: a name that no existing bucket has, so it never reads as a bucket that is there. */
+export function exampleBucketName(existing: readonly string[] = []): string {
+  let name = 'my-bucket';
+  for (let n = 2; existing.includes(name); n++) name = `my-bucket-${n}`;
+  return name;
+}

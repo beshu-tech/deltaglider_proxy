@@ -21,6 +21,7 @@ import { Progress } from 'antd';
 import { useColors } from '../ThemeContext';
 import { backendTypeWords } from '../backendTypeWords';
 import { cacheEntrySubtitle, formatBytes, noun } from '../utils';
+import { useDownBackends } from '../queries/backends';
 import { usePrometheusMetrics } from '../queries/metrics';
 import { ErrorState, LoadingState } from './StatePlaceholders';
 import { CONTENT_WIDE, SPACE, contentColumn } from './shared-styles';
@@ -109,6 +110,7 @@ export default function MetricsPage({ search, proxyVersion }: Props) {
   // pauses it in a background tab). On the Analytics view the Prometheus data
   // isn't rendered, so scraping + parsing it every 5-30s is pure waste.
   const metricsPollActive = cadence !== 'off' && activeView === 'monitoring';
+  const down = useDownBackends();
   const metrics = usePrometheusMetrics(metricsPollActive ? (cadence === '30s' ? 30_000 : 5_000) : false);
   const metricsMap = useMemo(() => parsePrometheus(metrics.data ?? ''), [metrics.data]);
   const loading = metrics.isPending;
@@ -235,6 +237,7 @@ export default function MetricsPage({ search, proxyVersion }: Props) {
         loading={refreshing}
         updatedAt={metrics.dataUpdatedAt}
         error={metrics.error}
+        down={down}
       />
 
       {activeView === 'analytics' ? (

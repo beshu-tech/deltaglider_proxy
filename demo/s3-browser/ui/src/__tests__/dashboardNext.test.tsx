@@ -27,6 +27,12 @@ const RUN: RunEntry = {
   trigger: 'oneoff', status: 'completed', progress: { processed: 40, bytes: 1024, failed: 0, skipped: 0 }, detail: {},
 };
 const DOWN = { status: 'unreachable', checked_at: 0, detail: 'connection refused' };
+const UP = { status: 'healthy', checked_at: 0 };
+const backendsWith = (local: object, offsite: object) =>
+  json({ default_backend: 'local', backends: [
+    { name: 'local', backend_type: 'filesystem', path: '/data', health: local, encryption: { mode: 'none', has_key: false, shim_active: false } },
+    { name: 'offsite', backend_type: 's3', path: null, health: offsite, encryption: { mode: 'none', has_key: false, shim_active: false } },
+  ] });
 
 beforeEach(() => {
   localStorage.clear();
@@ -34,10 +40,7 @@ beforeEach(() => {
   s3.buckets = [{ name: 'photos' }];
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
   http.on('GET', '/_/api/admin/usage', json({ buckets: BUCKETS }));
-  http.on('GET', '/_/api/admin/backends', json({ default_backend: 'local', backends: [
-    { name: 'local', backend_type: 'filesystem', path: '/data', health: { status: 'healthy', checked_at: 0 }, encryption: { mode: 'none', has_key: false, shim_active: false } },
-    { name: 'offsite', backend_type: 's3', path: null, health: DOWN, encryption: { mode: 'none', has_key: false, shim_active: false } },
-  ] }));
+  http.on('GET', '/_/api/admin/backends', backendsWith(UP, DOWN));
   http.on('GET', '/_/api/admin/jobs/runs', json({ runs: [RUN] }));
 });
 afterEach(() => {
@@ -156,6 +159,7 @@ describe('Dashboard', () => {
   test('Updated <age> shows; a failed refresh keeps the figures and says it failed with the age of the figures (both interfaces)', async () => {
     let up = true;
     http.on('GET', '/_/metrics', () => (up ? text(METRICS_FIXTURE) : text('', 503)));
+    http.on('GET', '/_/api/admin/backends', backendsWith(UP, UP));
     const user = userEvent.setup();
     board();
     expect(await screen.findByText(/^Updated /)).toBeInTheDocument();
@@ -171,9 +175,32 @@ describe('Dashboard', () => {
     expect(screen.getByText(/^Updated /)).toBeInTheDocument();
   });
 
+  test('a backend that does not answer is said at the top and in the savings card; "Updated" and "No buckets" never stand for it (UX r7 #3)', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    http.on('GET', '/_/api/admin/backends', backendsWith(DOWN, UP));
+    s3.buckets = [];
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
+    board();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/^The backend “local” does not answer\. Its buckets are not in the storage figures\. The other figures were updated (.+ ago|just now)$/);
+    const hero = screen.getByRole('heading', { level: 2, name: 'Storage Savings' }).closest('section')!;
+    await within(hero).findByText('The buckets cannot be listed. The backend “local” does not answer.');
+    expect(screen.queryByText('No buckets')).toBeNull();
+    expect(screen.queryByText(/^Updated /)).toBeNull();
+  });
+
+  test('the classic dashboard says the same when a backend does not answer', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    http.on('GET', '/_/api/admin/backends', backendsWith(DOWN, UP));
+    renderWithQuery(<MetricsPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^The backend “local” does not answer\. Its buckets are not in the storage figures\./);
+    expect(screen.queryByText(/^Updated /)).toBeNull();
+  });
+
   test('the classic dashboard says the same when a refresh fails', async () => {
     let up = true;
     http.on('GET', '/_/metrics', () => (up ? text(METRICS_FIXTURE) : text('', 503)));
+    http.on('GET', '/_/api/admin/backends', backendsWith(UP, UP));
     const user = userEvent.setup();
     renderWithQuery(<MetricsPage />);
     expect(await screen.findByText(/^Updated /)).toBeInTheDocument();

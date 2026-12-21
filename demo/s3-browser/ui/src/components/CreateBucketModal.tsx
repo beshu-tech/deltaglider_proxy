@@ -49,6 +49,7 @@ import { SPACE } from './shared-styles';
 import { encryptionWord } from '../backendFacts';
 import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import AtomicWritesNotice from './AtomicWritesNotice';
+import { exampleBucketName } from '../bucketName';
 import { describeBucketEncryption, modeWord, newBucketEncryptionBlock, type NewBucketEncryption } from '../bucketEncryption';
 import { confirmDialog } from '../confirmDialog';
 import BucketKeySetup, { type BucketKeyValue } from './BucketKeySetup';
@@ -288,7 +289,7 @@ export default function CreateBucketModal({
           <Input
             ref={inputRef}
             data-testid="bucket-name"
-            placeholder="releases"
+            placeholder={exampleBucketName()}
             value={name}
             // Keep what the user typed and say what is wrong: a silent rewrite
             // ("My_Bucket" → "mybucket") creates a bucket nobody asked for.

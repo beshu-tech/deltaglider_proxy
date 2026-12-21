@@ -353,3 +353,11 @@ test('src/next reads a scan snapshot only in objectsView.ts (≈ and age) and da
     .filter((f) => SNAPSHOT_READS.test(readFileSync(join(NEXT, f), 'utf8')));
   expect(off).toEqual([]);
 });
+
+// The Dashboard's section titles share the 12 px inset of the page head and the group titles; a figure has one style (UX r7 #21).
+test('the Dashboard section head keeps the 12 px title inset and no figure has a small variant', () => {
+  const css = readFileSync(join(NEXT, 'next.css'), 'utf8');
+  expect(/\.next-board__head \{[^}]*padding-inline: 12px;/.test(css)).toBe(true);
+  expect(css).not.toContain('next-figure__small');
+  expect(readFileSync(join(NEXT, 'DashboardPage.tsx'), 'utf8')).not.toContain('next-figure__small');
+});

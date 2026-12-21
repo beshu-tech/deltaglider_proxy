@@ -9,6 +9,8 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getBackends, getBucketOrigins, getLegacyKeyUsage } from '../adminApi';
+import { isGated } from '../backendFacts';
+import type { DownBackend } from '../metricsFreshness';
 import { qk } from './keys';
 import { conversionPollMs } from '../conversionView';
 
@@ -26,6 +28,12 @@ export function useBackends(opts?: { enabled?: boolean }) {
     enabled: opts?.enabled ?? true,
     refetchInterval: BACKENDS_REFRESH_MS,
   });
+}
+
+/** The backends the proxy cannot use now (unreachable, or credentials rejected), from its last health check of each. */
+export function useDownBackends(): DownBackend[] {
+  const backends = useBackends();
+  return (backends.data?.backends ?? []).flatMap((b) => (isGated(b.health) ? [{ name: b.name, status: b.health?.status === 'unreachable' ? ('unreachable' as const) : ('auth-rejected' as const) }] : []));
 }
 
 /**

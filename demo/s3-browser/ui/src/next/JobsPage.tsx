@@ -52,6 +52,7 @@ import {
   splitRunId,
   startedByText,
   STATUS_CHOICES,
+  STATUS_NOTE,
   stopAsk,
   stoppedRunNote,
   stopVerb,
@@ -149,7 +150,7 @@ export function JobsList({ search, navigate, onSessionExpired }: PageProps) {
         <p className="next-caption">{INSTANCE_NOTE}</p>
       </ListHead>
       <div className="next-stack">
-        <BoxedGroup>
+        <BoxedGroup caption={STATUS_NOTE}>
           <SelectRow<StatusChoice> title="Status" value={q.filters.status ?? 'all'} onChange={(s) => setFilter({ status: s === 'all' ? undefined : s })} options={STATUS_CHOICES} />
           <SelectRow title="Kind" value={q.filters.kind ?? ALL} onChange={(k) => setFilter({ kind: k === ALL ? undefined : k })} options={kindChoices()} />
           <SelectRow title="Bucket" value={q.filters.bucket ?? ALL} onChange={(b) => setFilter({ bucket: b === ALL ? undefined : b })} options={bucketChoices(buckets, q.filters.bucket)} />

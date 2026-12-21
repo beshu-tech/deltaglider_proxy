@@ -40,9 +40,12 @@ export type StatusChoice = 'all' | 'active' | 'failed';
 /** The status filter; "failed" also lists completed runs with failed objects (runs.rs runs_page). */
 export const STATUS_CHOICES: Array<{ value: StatusChoice; label: string }> = [
   { value: 'all', label: 'Every status' },
-  { value: 'active', label: 'Active: waiting, running or stopping' },
-  { value: 'failed', label: 'Failed, or with failed objects' },
+  { value: 'active', label: 'Active' },
+  { value: 'failed', label: 'Failed' },
 ];
+
+/** What the two status choices list, under the filters (a long choice label would put its row on two lines on a phone). */
+export const STATUS_NOTE = 'Active lists runs that wait, run or stop. Failed also lists runs that have failed objects.';
 
 export const ALL = 'all';
 /** The kind filter: the classic kinds plus verify and scan, which the list shows and the server filters (job_runs.rs:156-164). */

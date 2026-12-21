@@ -144,7 +144,7 @@ const SCREENS: Screen[] = [
   {
     page: 'Settings > Buckets > New Bucket',
     open: () => void renderWithQuery(<NewBucketDialog existing={[]} backends={[]} defaultBackend={null} create={vi.fn()} {...BASE} />),
-    fields: [['Name', 0, 'releases']],
+    fields: [['Name', 0, 'my-bucket']],
   },
   {
     page: 'Objects > New Folder',

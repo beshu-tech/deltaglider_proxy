@@ -4,7 +4,7 @@ import { getBucketEncryptionPreview, type BackendInfo } from '../adminApi';
 import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import { BUCKET_PROBE_CAP, BUCKET_PROBE_TIMEOUT_MS, bucketDeleteRefusalText, classifyBucketDeleteRefusal } from '../bucketDelete';
 import { describeBucketEncryption } from '../bucketEncryption';
-import { bucketNameError } from '../bucketName';
+import { bucketNameError, exampleBucketName } from '../bucketName';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { qk } from '../queries/keys';
 import { countBucketObjects } from '../s3client';
@@ -95,7 +95,7 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
           mono
           autoFocus
           isRequired
-          placeholder="releases"
+          placeholder={exampleBucketName(existing)}
           value={name}
           onChange={(v) => {
             setName(v);
@@ -116,9 +116,11 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
           />
         )}
       </BoxedGroup>
-      <BoxedGroup captionId={encNote} caption={blocked ? <StatusText tone="bad">{`${fieldSentence(blocked)}. Choose another backend`}</StatusText> : 'The bucket gets the encryption of its backend'}>
-        <PropertyRow label="Encryption" value={p ? describeBucketEncryption(p).label : problem ? 'Known after the name' : 'Checking…'} />
-      </BoxedGroup>
+      {(p || !problem) && (
+        <BoxedGroup captionId={encNote} caption={blocked ? <StatusText tone="bad">{`${fieldSentence(blocked)}. Choose another backend`}</StatusText> : 'The bucket gets the encryption of its backend'}>
+          <PropertyRow label="Encryption" value={p ? describeBucketEncryption(p).label : 'Checking…'} />
+        </BoxedGroup>
+      )}
       <DialogStatus busy={busy} busyText="Creating the bucket…" error={error} />
     </ActionDialog>
   );

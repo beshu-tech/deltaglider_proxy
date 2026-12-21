@@ -17,7 +17,7 @@ import { useColors } from '../../ThemeContext';
 import { SPACE } from '../shared-styles';
 import { tint } from '../../themeVars';
 import { useNow } from '../../hooks/useNow';
-import { metricsFreshness } from '../../metricsFreshness';
+import { metricsFreshness, type DownBackend } from '../../metricsFreshness';
 
 export type RefreshCadence = 'off' | '5s' | '30s';
 
@@ -32,6 +32,8 @@ interface Props {
   /** The time of the last good scrape (ms) and the error of the last refresh: the toolbar says how old the figures are. */
   updatedAt?: number;
   error?: unknown;
+  /** The backends that do not answer: the storage figures miss their buckets. */
+  down?: DownBackend[];
 }
 
 export default function DashboardToolbar({
@@ -44,6 +46,7 @@ export default function DashboardToolbar({
   loading,
   updatedAt = 0,
   error,
+  down,
 }: Props) {
   const colors = useColors();
 
@@ -76,7 +79,7 @@ export default function DashboardToolbar({
             )}
           </div>
         )}
-        {view === 'monitoring' && <FreshnessLine updatedAt={updatedAt} error={error} colors={colors} />}
+        {view === 'monitoring' && <FreshnessLine updatedAt={updatedAt} error={error} down={down} colors={colors} />}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.md, flexWrap: 'wrap' }}>
@@ -129,9 +132,9 @@ export default function DashboardToolbar({
 }
 
 /** "Updated 5s ago", or that the last refresh failed and how old the figures are. */
-function FreshnessLine({ updatedAt, error, colors }: { updatedAt: number; error: unknown; colors: ReturnType<typeof useColors> }) {
+function FreshnessLine({ updatedAt, error, down, colors }: { updatedAt: number; error: unknown; down?: DownBackend[]; colors: ReturnType<typeof useColors> }) {
   const now = useNow(1000);
-  const f = metricsFreshness(updatedAt, error, now);
+  const f = metricsFreshness(updatedAt, error, now, down);
   if (!f) return null;
   return (
     <div role={f.stale ? 'alert' : undefined} style={{ fontSize: 12, marginTop: SPACE.xxs, color: f.stale ? colors.ACCENT_RED : colors.TEXT_MUTED, fontFamily: 'var(--font-ui)' }}>
