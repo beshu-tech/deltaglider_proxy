@@ -745,7 +745,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       // The name is what operators scan for. Self-describing: no caption on
       // a phone card.
       hideLabelOnNarrow: true,
-      track: 'minmax(180px,2fr)',
+      track: 'minmax(120px,max-content)',
       render: (d) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           {/* Cut in the middle: rule names often differ only at the end. */}
@@ -780,7 +780,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
     {
       key: 'scope',
       label: 'Scope',
-      track: 'minmax(140px,1.2fr)',
+      track: 'minmax(140px,max-content)',
       render: (d) => {
         const scope = scopeText(d.row.scope);
         return (
@@ -807,7 +807,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       label: 'Status',
       // Self-describing: no caption on a phone card.
       hideLabelOnNarrow: true,
-      track: 'minmax(0,1fr)',
+      track: 'minmax(230px,1fr)',
       render: (d) => {
         const live = isActiveJobStatus(d.row.status);
         // A settled rule keeps the counts of its last run ("14 copied"),

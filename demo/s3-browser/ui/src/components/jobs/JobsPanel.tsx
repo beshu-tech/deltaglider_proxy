@@ -220,7 +220,7 @@ export default function JobsPanel({ search }: Props) {
       key: 'job',
       label: 'Job',
       hideLabelOnNarrow: true,
-      track: 'minmax(200px,1.5fr)',
+      track: 'minmax(200px,max-content)',
       render: (r) => {
         const subject = runSubject(r);
         return (
@@ -257,7 +257,7 @@ export default function JobsPanel({ search }: Props) {
     {
       key: 'scope',
       label: 'Scope',
-      track: 'minmax(140px,1fr)',
+      track: 'minmax(140px,max-content)',
       render: (r) => {
         const scope = scopeText(r.scope);
         return (
@@ -272,7 +272,7 @@ export default function JobsPanel({ search }: Props) {
       key: 'status',
       label: 'Status',
       hideLabelOnNarrow: true,
-      track: 'minmax(240px,1.6fr)',
+      track: 'minmax(190px,1fr)',
       render: (r) => (
         <div>
           <div className="dg-status-line">

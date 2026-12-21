@@ -98,6 +98,11 @@ test('replication: create a rule, watch it run, verify the mirror', async ({ pag
   // No poll lands while it runs (see the header), so wait for the outcome.
   await expect(row).toContainText(/completed/i, { timeout: 60_000 });
   await expect(row).toContainText(/\d[\d,]* copied/, { timeout: 15_000 });
+  // R8-10: at 1280 px the words of the Status cell show in full (the cell has the room), not as "in sync · …".
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(row.locator('.dg-meter-label')).toBeVisible();
+  const cut = await row.locator('.dg-meter-label').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
+  expect(cut).toEqual([]);
   // The drawer closes after the apply (the row flashes); reopen it.
   await expect(drawer).toBeHidden();
   await row.click();
@@ -140,6 +145,8 @@ test('replication: create a rule, watch it run, verify the mirror', async ({ pag
   await expect(page).toHaveURL(/\/_\/admin\/jobs\?rule=replication/);
   const run = page.getByRole('row').filter({ hasText: ruleName });
   await expect(run.first()).toContainText(new RegExp(`${OBJECTS.toLocaleString('en-US')} copied`), { timeout: 15_000 });
+  // R8-9: at 1280 px no name of the run row is cut in the middle (the Job and Scope columns take the room they need).
+  await expect(run.first().locator('[data-truncate] [aria-hidden="true"]')).toHaveCount(0);
   await run.first().click();
   const runDrawer = page.getByRole('dialog');
   await expect(runDrawer.getByText('Failures of this run')).toBeVisible();

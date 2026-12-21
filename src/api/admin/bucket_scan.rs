@@ -180,10 +180,24 @@ fn counters(objects: u64, original: u64, stored: u64, pages: u32) -> RunCounters
     }
 }
 
+/// PURE: `3314` as `3,314`, like every count the UI shows.
+fn with_thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// PURE: the note of a completed totals scan.
 fn totals_note(objects: u64, savings: Option<f64>, counter: CounterUpdate) -> String {
     let objects = format!(
-        "{objects} {}",
+        "{} {}",
+        with_thousands(objects),
         if objects == 1 { "object" } else { "objects" }
     );
     let saved = format!("{objects}, {:.1}% saved", savings.unwrap_or(0.0));
@@ -556,6 +570,12 @@ mod tests {
             "1 object, 90.0% saved"
         );
         assert_eq!(note(CounterUpdate::None), "4 objects, 90.0% saved");
+        assert_eq!(
+            totals_note(3314, Some(71.7), CounterUpdate::None),
+            "3,314 objects, 71.7% saved"
+        );
+        assert_eq!(with_thousands(1_000_000), "1,000,000");
+        assert_eq!(with_thousands(999), "999");
         assert!(note(CounterUpdate::KeptForEstimate).starts_with("4 objects; an estimate"));
         assert!(note(CounterUpdate::WrittenUnstamped).contains("changed during the scan"));
         assert!(note(CounterUpdate::Declined).contains("kept its value"));
