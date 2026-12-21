@@ -1119,3 +1119,75 @@ async fn the_bootstrap_pair_still_signs_after_a_restore_of_disabled_users() {
         "the bootstrap pair must still sign"
     );
 }
+
+// ── The Jobs page names the administrator who started a job ──
+
+/// A delete that an IAM administrator starts shows that administrator on the Jobs list and on the job
+/// detail, not "admin" (UX r7 #2): one place decides the name for both answers.
+#[tokio::test]
+async fn a_job_started_by_an_iam_admin_names_that_admin_on_the_jobs_list_and_detail() {
+    let server = TestServer::builder()
+        .auth("BOOTJOBNAME", "BOOTJOBNAMESECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let (ak, sk) = create_user(&admin, &ep, "ux-admin", admin_perms()).await;
+    let session = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = session
+        .post(format!("{ep}/_/api/admin/login-as"))
+        .json(&json!({ "access_key_id": ak, "secret_access_key": sk }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bucket = server.bucket().to_string();
+    let put = server
+        .http()
+        .put(format!("{ep}/{bucket}/gone/a.txt"))
+        .body(b"x".to_vec())
+        .send()
+        .await;
+    assert!(put.is_ok());
+    let resp = session
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&json!({ "kind": "delete", "params": {
+            "bucket": bucket, "prefixes": [], "keys": ["gone/a.txt"], "expected": 1
+        } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 202);
+    let id = resp.json::<serde_json::Value>().await.unwrap()["id"]
+        .as_str()
+        .expect("the start answer names the job")
+        .to_string();
+    let runs: serde_json::Value = session
+        .get(format!("{ep}/_/api/admin/jobs/runs?kind=delete"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let listed = runs["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id.as_str())
+        .unwrap_or_else(|| panic!("{id} in {runs}"));
+    assert_eq!(listed["started_by"], "ux-admin", "{listed}");
+    let detail: serde_json::Value = session
+        .get(format!("{ep}/_/api/admin/jobs/{id}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["started_by"], "ux-admin", "{detail}");
+}
