@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { invalidateBucketTotals } from '../queries/bucketScans';
 import { qk } from '../queries/keys';
 import { listObjects, getBucket, setBucket, hasCredentials } from '../s3client';
 import type { PrefixUsage } from '../adminApi';
@@ -165,7 +166,7 @@ export function useObjectListing({
         // Every browser mutation (upload, delete, copy/move, new folder) ends
         // in a reload, so this is the one place the TopBar size/count pill
         // learns the bucket changed — it has no other trigger to refetch.
-        void queryClient.invalidateQueries({ queryKey: qk.bucketUsage(listBucket) });
+        invalidateBucketTotals(queryClient, listBucket);
       })
       .catch((err) => {
         if (seq !== loadSeq.current) return; // stale error — drop silently

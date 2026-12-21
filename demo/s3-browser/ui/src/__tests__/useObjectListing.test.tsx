@@ -2,6 +2,7 @@
 // responses, and lists nothing off the browser view.
 import { act, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { qk } from '../queries/keys';
 import { renderHookWithQuery } from '../test/render';
 import type { S3Object } from '../types';
 
@@ -106,4 +107,19 @@ test('removeObject drops the row without a new listing', async () => {
   act(() => result.current.removeObject('builds/a.zip'));
   expect(result.current.objects.map((o) => o.key)).toEqual(['builds/b.zip']);
   expect(s3.calls.length).toBe(lists);
+});
+
+// R7-1: upload, copy, move, Add Demo Data and delete all end in a reload; the header's "Bucket total" reads the census.
+test('every listing reload reloads the totals the Objects header shows', async () => {
+  const { result, client } = mount({ prefix: 'builds/' });
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  await answer('builds/', { objects: [obj('builds/a.zip')], folders: [], isTruncated: false });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  const keys = () => invalidate.mock.calls.map(([f]) => JSON.stringify(f?.queryKey));
+  expect(keys()).toContain(JSON.stringify(qk.bucketScans.usage()));
+  expect(keys()).toContain(JSON.stringify(qk.bucketUsage('releases')));
+  invalidate.mockClear();
+  act(() => result.current.refresh());
+  await answer('builds/', { objects: [obj('builds/a.zip'), obj('builds/b.zip')], folders: [], isTruncated: false });
+  await waitFor(() => expect(keys()).toContain(JSON.stringify(qk.bucketScans.usage())));
 });

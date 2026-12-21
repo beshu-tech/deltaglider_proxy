@@ -27,7 +27,7 @@ import UploadProgressList from './UploadProgressList';
 import { keyPathError, normalizeDestPrefix } from './destPrefix';
 import { precheckUpload } from '../uploadPrecheck';
 import { useUploadLimits } from '../queries/uploadLimits';
-import { qk } from '../queries/keys';
+import { invalidateBucketTotals } from '../queries/bucketScans';
 import { savingsColors } from '../savings';
 import {
   canRetry,
@@ -195,7 +195,7 @@ export default function UploadPage({
     if (settled === 0) return;
     const timer = window.setTimeout(() => {
       for (const b of uploadBuckets.split('\u0000')) {
-        if (b) void queryClient.invalidateQueries({ queryKey: qk.bucketUsage(b) });
+        invalidateBucketTotals(queryClient, b);
       }
     }, USAGE_REFRESH_MS);
     return () => window.clearTimeout(timer);

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { message } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
+import { invalidateBucketTotals } from '../queries/bucketScans';
 import { qk } from '../queries/keys';
 import { getBucket, listDirectKeys } from '../s3client';
 import { startDeleteJob, bulkZipDownloadUrl, listAllUnderPrefix } from '../adminApi';
@@ -151,7 +152,7 @@ export function useBulkActions({ selectedKeys, clearSelection, refresh, mutate }
         // a copy's destination bucket, which no listing here reloads.
         if (total > 0) {
           mutate();
-          for (const b of new Set(run.buckets)) void queryClient.invalidateQueries({ queryKey: qk.bucketUsage(b) });
+          for (const b of new Set(run.buckets)) invalidateBucketTotals(queryClient, b);
         }
       }
     },

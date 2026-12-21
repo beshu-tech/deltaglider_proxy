@@ -88,3 +88,20 @@ test('src/next mounts the toast region only in NextFrame', () => {
   expect(off).toEqual([]);
   expect(readFileSync(join(dir, 'NextFrame.tsx'), 'utf8')).toMatch(/<ToastProvider\b/);
 });
+
+// R7-1: the header's "Bucket total" reads the census; an upload batch of any folder reloads it.
+test('an upload batch that ends reloads the totals of its bucket', async () => {
+  const { client } = renderWithQuery(<Harness navigate={vi.fn()} />);
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Upload…' }));
+  await user.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, [new File(['x'], 'three.txt')]);
+  await user.click(await screen.findByRole('button', { name: 'Upload 1 File' }));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  invalidate.mockClear();
+  act(() => uploads[0].resolve());
+  await screen.findByText('“three.txt” uploaded');
+  const keys = invalidate.mock.calls.map(([f]) => JSON.stringify(f?.queryKey));
+  expect(keys).toContain(JSON.stringify(['bucket-scans', 'usage']));
+  expect(keys).toContain(JSON.stringify(['bucket-usage', 'releases']));
+});

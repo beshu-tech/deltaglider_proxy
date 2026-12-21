@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { RouterProvider } from 'react-aria-components';
 import '../kit/kit.css';
 import './next.css';
@@ -15,6 +16,7 @@ import type { IdentitySummary } from '../identitySummary';
 import { FrameContext } from './frameContext';
 import GoToPalette from './GoToPalette';
 import type { NextUploads } from './useNextUploads';
+import { invalidateBucketTotals } from '../queries/bucketScans';
 
 /**
  * What every screen of the new interface shares, mounted once around them: the toast
@@ -83,6 +85,7 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
 /** One toast when every file of a batch ended; the folder on screen refreshes. */
 function BatchToasts({ uploads, navigate, arrived }: { uploads?: NextUploads; navigate: (url: string) => void; arrived: (b: string, p: string) => void }) {
   const toast = useToast();
+  const qc = useQueryClient();
   const latest = useRef({ toast, navigate, arrived });
   useEffect(() => {
     latest.current = { toast, navigate, arrived };
@@ -103,9 +106,11 @@ function BatchToasts({ uploads, navigate, arrived }: { uploads?: NextUploads; na
       const t = uploadBatchToast(items, isFolderOnScreen(window.location.pathname, b.bucket, b.prefix) ? null : open, b.skipped);
       if (t) show(t);
       if (items.some((i) => i.status === 'success')) refresh(b.bucket, b.prefix);
+      // A refused file may mean the quota changed too: the totals reload for any ended batch.
+      invalidateBucketTotals(qc, b.bucket);
       return false;
     });
-  }, [queue, batches, tracked]);
+  }, [queue, batches, tracked, qc]);
   return null;
 }
 

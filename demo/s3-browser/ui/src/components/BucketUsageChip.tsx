@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ReloadOutlined } from '@ant-design/icons';
 import { getUsage, startBucketScan } from '../adminApi';
 import { useBucketOrigins } from '../queries/backends';
+import { invalidateBucketTotals } from '../queries/bucketScans';
 import { qk } from '../queries/keys';
 import { useColors } from '../ThemeContext';
 import { about, counterOf, NOT_SCANNED } from '../usageCounter';
@@ -44,7 +45,7 @@ export default function BucketUsageChip({
 
   const rescan = useMutation({
     mutationFn: () => startBucketScan(bucket),
-    onSettled: () => void qc.invalidateQueries({ queryKey: qk.bucketUsage(bucket) }),
+    onSettled: () => invalidateBucketTotals(qc, bucket),
   });
   const scanning = rescan.isPending || Boolean(data?.running);
 
