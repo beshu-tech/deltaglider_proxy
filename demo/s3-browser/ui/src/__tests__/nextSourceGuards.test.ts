@@ -359,6 +359,6 @@ test('the Dashboard section head keeps the 12 px title inset and no figure has a
   const css = readFileSync(join(NEXT, 'next.css'), 'utf8');
   expect(/\.next-board__head \{[^}]*padding-inline: 12px;/.test(css)).toBe(true);
   expect(css).not.toContain('next-figure__small');
-  expect(/\.next-figure--wide dd \{[^}]*font-size: 18px;/.test(css)).toBe(true);
+  expect(/\.next-figure--wide dd \{[^}]*font-size: 20px;/.test(css)).toBe(true);
   expect(readFileSync(join(NEXT, 'DashboardPage.tsx'), 'utf8')).not.toContain('next-figure__small');
 });

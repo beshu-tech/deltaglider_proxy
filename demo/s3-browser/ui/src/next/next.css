@@ -771,7 +771,7 @@
   grid-column: 1 / -1;
 }
 .next-figure--wide dd {
-  font-size: 18px;
+  font-size: 20px;
 }
 /* A phone: the ring is centred above the figures. */
 /* The column must not wrap: a wrapping column sizes the figures too tall. */
