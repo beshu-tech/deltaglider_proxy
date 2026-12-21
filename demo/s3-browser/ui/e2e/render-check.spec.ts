@@ -4374,7 +4374,8 @@ test.describe('Go To', () => {
         const dialog = page.getByRole('dialog', { name: 'Go To' });
         const field = dialog.getByRole('combobox', { name: 'Go To' });
         await expect(field).toBeFocused();
-        await expect(dialog.getByRole('option', { name: BUCKET, exact: true })).toBeVisible({ timeout: 30_000 });
+        // An empty query lists only the first 8 buckets: the name is looked up below, by typing it.
+        await expect(dialog.getByRole('option').first()).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `goto-${tag}`);
         await field.fill(BUCKET);
         await expect(dialog.getByRole('status')).toHaveText(/^\d+ results?$/);
