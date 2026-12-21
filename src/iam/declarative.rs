@@ -1583,7 +1583,7 @@ pub fn reconcile_declarative_iam(
     let diff = diff_iam(yaml, &current)?;
     check_provider_changes(&diff)?;
     db.apply_iam_reconcile(&diff, &current)
-        .map_err(|e| format!("apply reconcile: {e}"))
+        .map_err(|e| format!("apply reconcile: {}", e.client_text()))
 }
 
 /// [`reconcile_declarative_iam`] for the unattended startup reconcile: a
@@ -1596,7 +1596,7 @@ pub fn reconcile_declarative_iam_at_boot(
     let current = load_current_iam(db)?;
     let (diff, _) = diff_iam_with(yaml, &current, ConditionPolicy::Contain)?;
     db.apply_iam_reconcile(&diff, &current)
-        .map_err(|e| format!("apply reconcile: {e}"))
+        .map_err(|e| format!("apply reconcile: {}", e.client_text()))
 }
 
 /// Validate a declarative-IAM YAML snapshot against the current DB WITHOUT

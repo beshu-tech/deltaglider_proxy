@@ -20,7 +20,7 @@ import { getBucket, getCredentials } from '../s3client';
 import { deleteJobMessage, deleteTarget } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
-import { NEXT_ANSWERS } from '../overwriteWords';
+import { OVERWRITE_ANSWERS } from '../overwriteWords';
 import { ScanningLine } from './ScanningLine';
 import { storageChip } from '../deltaSummary';
 import { isSessionExpired } from '../errorHandling';
@@ -130,7 +130,7 @@ interface AskBase {
   title: string;
   body: string[];
   actionLabel: string;
-  extraLabel?: string;
+  safeLabel?: string;
   /** The action's work, run with the dialog open: null when done, else what went wrong. */
   work?: () => Promise<string | null>;
   busyLabel?: string;
@@ -138,7 +138,7 @@ interface AskBase {
 /** A destructive question names what it acts on, as the kit's Dialog requires. */
 type AskKind = { destructive: true; target: DialogTarget } | { destructive?: false; target?: DialogTarget };
 type AskInput = AskBase & AskKind;
-type Ask = AskInput & { resolve: (answer: 'cancel' | 'extra' | 'action') => void };
+type Ask = AskInput & { resolve: (answer: 'cancel' | 'safe' | 'action') => void };
 
 /** The Objects screen: buckets, the folder listing, selection mode and the details pane. NextFrame is around it. */
 export default function ObjectsPage({
@@ -261,8 +261,8 @@ export default function ObjectsPage({
   // ── Dialogs ──
   const [ask, setAsk] = useState<Ask | null>(null);
   const question = (a: AskInput) =>
-    new Promise<'cancel' | 'extra' | 'action'>((resolve) => setAsk({ ...a, resolve }));
-  const answer = (choice: 'cancel' | 'extra' | 'action') => {
+    new Promise<'cancel' | 'safe' | 'action'>((resolve) => setAsk({ ...a, resolve }));
+  const answer = (choice: 'cancel' | 'safe' | 'action') => {
     ask?.resolve(choice);
     setAsk(null);
   };
@@ -377,9 +377,9 @@ export default function ObjectsPage({
     }
   };
   const resolveConflicts: ConflictResolver = async (c) => {
-    const words = conflictConfirm(c, NEXT_ANSWERS, true);
-    const choice = await question({ title: words.title, body: words.body, actionLabel: NEXT_ANSWERS.replace, destructive: true, target: { kind: 'Destination', name: c.destBucket }, extraLabel: NEXT_ANSWERS.skip });
-    return choice === 'action' ? 'overwrite' : choice === 'extra' ? 'skip' : 'cancel';
+    const words = conflictConfirm(c, true);
+    const choice = await question({ title: words.title, body: words.body, actionLabel: OVERWRITE_ANSWERS.replace, destructive: true, target: { kind: 'Destination', name: c.destBucket }, safeLabel: OVERWRITE_ANSWERS.skip });
+    return choice === 'action' ? 'overwrite' : choice === 'safe' ? 'skip' : 'cancel';
   };
   // Null when the dialog can close; else the reason, which the dialog shows with the form kept.
   const runTransfer = async (action: 'copy' | 'move', destBucket: string, destPrefix: string): Promise<string | null> => {
@@ -1050,7 +1050,7 @@ export default function ObjectsPage({
           title={ask.title}
           actionLabel={ask.actionLabel}
           {...(ask.destructive ? { destructive: true as const, target: ask.target } : { target: ask.target })}
-          extra={ask.extraLabel ? { label: ask.extraLabel, onAction: () => answer('extra') } : undefined}
+          safe={ask.safeLabel ? { label: ask.safeLabel, onAction: () => answer('safe') } : undefined}
           onCancel={() => answer('cancel')}
           busyLabel={ask.busyLabel}
           onAction={() => {

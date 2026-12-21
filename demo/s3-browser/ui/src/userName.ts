@@ -39,10 +39,11 @@ export function suggestCopyName(source: string, existing: readonly string[]): st
 }
 
 /**
- * The server's 400 name refusal ("user name …" / "group name …") as a field
- * sentence, or null when `detail` is another error.
+ * The server's name refusal as a field sentence, or null when it is another error: a 400 ("user name …" /
+ * "group name …") or a 409 that says a name of this kind exists.
  */
-export function serverNameErrorText(kind: 'user' | 'group', detail: string): string | null {
-  if (!detail.toLowerCase().startsWith(`${kind} name `)) return null;
+export function serverNameErrorText(kind: 'user' | 'group', status: number | undefined, detail: string): string | null {
+  if (status === 409) return detail === `A ${kind} with this name exists` ? detail : null;
+  if (status !== 400 || !detail.toLowerCase().startsWith(`${kind} name `)) return null;
   return `${detail.charAt(0).toUpperCase()}${detail.slice(1)}.`;
 }

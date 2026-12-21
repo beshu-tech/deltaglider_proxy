@@ -15,7 +15,7 @@ export function AdminBanners({ onSystem, onSessionExpired }: { onSystem: boolean
   const status = useStorageStatus();
   const config = useAdminConfig({ onSessionExpired });
   const storage = status.data && isAdminStatus(status.data) ? storageBannerCopy(status.data) : null;
-  const file = config.data?.config_file_writable === false ? configFileNote(config.data.config_file_path) : null;
+  const file = config.data?.config_file_writable === false ? configFileNote() : null;
   // A filling disk can be dismissed for this browser session; a pause (urgent) cannot.
   const { dismissed, dismiss } = useBannerDismissal();
   const hidden = storage !== null && storage.tone !== 'ACCENT_RED' && dismissed === storage.text;

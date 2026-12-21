@@ -5,6 +5,7 @@ import FormField from './FormField';
 import { AdvancedDisclosure, RuleNumberInput } from './ruleEditorFields';
 import RuleFilterFields from './RuleFilterFields';
 import { ruleFolderPrefix } from '../ruleFilterPreview';
+import { missingBuckets, missingBucketsText } from '../ruleBuckets';
 import { actionKind } from './lifecyclePayload';
 import { ruleGlobError } from './jobs/lifecycleText';
 import type { RuleFieldErrors } from './jobs/ruleFieldErrors';
@@ -70,6 +71,7 @@ export default function RuleEditor({
     updateRetain({ qualify: { ...current.qualify, ...patch } });
   };
 
+  const gone = missingBucketsText(missingBuckets([rule.bucket, transitionAction?.destination.bucket], buckets));
   const includeError = ruleGlobError(rule.name, rule.include_globs);
   const excludeError = ruleGlobError(rule.name, rule.exclude_globs);
 
@@ -111,6 +113,7 @@ export default function RuleEditor({
               prefixPlaceholder="builds/releases/"
             />
           </div>
+          {gone && <Alert type="warning" showIcon title={gone} style={{ marginTop: SPACE.xs }} />}
         </FormField>
         {kind !== 'retain-newest' && (
           <FormField

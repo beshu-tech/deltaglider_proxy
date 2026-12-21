@@ -3,35 +3,20 @@
  * that exist, each row's state, the live summary and the result toast. Pure.
  */
 import { keyPathError, normalizeDestPrefix } from '../components/destPrefix';
-import { ApiError } from '../errorHandling';
 import type { ToastMessage } from '../kit/logic';
-import { canRetry, queueOutcome } from '../uploadOutcome';
+import { canRetry, LOST_RACE_TEXT, lostRace, queueOutcome } from '../uploadOutcome';
 import type { UploadQueueItem } from '../useUploadQueue';
 import { formatBytes, getFileName, quantity } from '../utils';
-import { NEXT_ANSWERS, overwriteBody } from '../overwriteWords';
 import { failureText } from './errorText';
 
 type Row = Pick<UploadQueueItem, 'id' | 'key' | 'status' | 'percent' | 'transferredBytes' | 'totalBytes' | 'error' | 'retry'>;
 
 const files = (n: number) => quantity(n, 'file');
 
-/** The question before an upload replaces `existing` keys of a batch of `total` files. The dialog names the folder. */
-export function uploadQuestion(existing: string[], total: number): { title: string; body: string[] } {
-  const n = existing.length;
-  const names = existing.map(getFileName);
-  return {
-    title: n === 1 ? `“${names[0]}” already exists here` : `${n.toLocaleString()} objects already exist here`,
-    body: overwriteBody({ existing: n, rest: total - n, thing: 'file', done: 'uploaded', moves: false, examples: n === 1 ? [] : names, where: null, answers: NEXT_ANSWERS }),
-  };
-}
-
 /** The words of the toast when every file of a batch was skipped (each exists already). */
 export function allSkippedTitle(n: number): string {
   return `No files were uploaded, ${n.toLocaleString()} skipped`;
 }
-
-/** The Uploads list row of a skipped file. */
-export const SKIPPED_REASON = 'Not uploaded: an object with this name already exists';
 
 /** The folder that the upload dialog's text names ('' or ends with '/'), or why it cannot take files. */
 export function uploadFolder(input: string, bucket: string, canWriteAt: (folder: string) => boolean): { folder: string; error: string | null } {
@@ -49,11 +34,6 @@ export function uploadFolderCaption(bucket: string, folder: string): string {
 /** The dialog's end button: the count of files that can go out. */
 export function uploadActionLabel(ready: number): string {
   return ready === 0 ? 'Upload' : `Upload ${files(ready).replace(/file/, 'File')}`;
-}
-
-/** A write refused by `If-None-Match: *`: another object took the key during the upload. */
-export function lostRace(e: unknown): boolean {
-  return e instanceof ApiError && e.status === 412;
 }
 
 /** A file whose write found the name taken, while the question about it is open: it is neither failed nor done. */
@@ -76,7 +56,7 @@ export function uploadRowStatus(item: Row, awaiting: ReadonlySet<string>): strin
     case 'cancelled':
       return 'Cancelled';
     default:
-      return lostRace(item.error) ? 'An object with this name appeared during the upload, so this file was not uploaded' : failureText(item.error, 'The upload failed');
+      return lostRace(item.error) ? LOST_RACE_TEXT : failureText(item.error, 'The upload failed');
   }
 }
 

@@ -1,13 +1,13 @@
 import { Button, Modal } from 'antd';
 import { type ConflictChoice, type TransferConflicts, conflictConfirm } from '../bulkConflicts';
+import { OVERWRITE_ANSWERS } from '../overwriteWords';
 
 /**
- * THE question of a bulk copy or move onto existing objects: skip them,
- * overwrite them, or cancel. Escape and the close icon answer "cancel".
- * The words come from `conflictConfirm` (pure, tested).
+ * THE question of a write that would replace existing objects (bulk copy, move, upload): skip them,
+ * replace them, or cancel. Skip Existing is the primary button, Replace Existing the quiet red one.
+ * Escape and the close icon answer "cancel".
  */
-export function confirmConflicts(c: TransferConflicts): Promise<ConflictChoice> {
-  const { title, body } = conflictConfirm(c);
+export function askOverwrite({ title, body }: { title: string; body: string[] }): Promise<ConflictChoice> {
   return new Promise((resolve) => {
     const answer = (choice: ConflictChoice) => {
       resolve(choice);
@@ -27,13 +27,18 @@ export function confirmConflicts(c: TransferConflicts): Promise<ConflictChoice> 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
           <Button onClick={() => answer('cancel')}>Cancel</Button>
           <Button danger onClick={() => answer('overwrite')}>
-            Overwrite
+            {OVERWRITE_ANSWERS.replace}
           </Button>
           <Button type="primary" onClick={() => answer('skip')}>
-            Skip existing
+            {OVERWRITE_ANSWERS.skip}
           </Button>
         </div>
       ),
     });
   });
+}
+
+/** The question of a bulk copy or move onto existing objects. The words come from `conflictConfirm` (pure, tested). */
+export function confirmConflicts(c: TransferConflicts): Promise<ConflictChoice> {
+  return askOverwrite(conflictConfirm(c));
 }

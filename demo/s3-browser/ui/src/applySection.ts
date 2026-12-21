@@ -50,7 +50,7 @@ export function persistFailureText(resp: Pick<SectionApplyResponse, 'persist_err
   if (/read-only|os error 30|permission denied|os error 13/i.test(e)) {
     return 'Applied to the running proxy, but the config file is read-only, so this change is lost at the next restart. Export the YAML and update your deployment.';
   }
-  return `Applied to the running proxy, but the config file could not be written (${e}), so this change is lost at the next restart.`;
+  return 'Applied to the running proxy, but the config file could not be written, so this change is lost at the next restart.';
 }
 
 /**

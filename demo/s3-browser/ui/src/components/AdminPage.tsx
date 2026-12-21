@@ -474,7 +474,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
               type="warning"
               showIcon
               banner
-              title={`${configFileNote(adminConfig.data.config_file_path)}.`}
+              title={`${configFileNote()}.`}
             />
           )}
           {unknownPath ? (

@@ -180,9 +180,8 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
         onCreated?.(created.access_key_id, created.secret_access_key ?? '');
       }
     } catch (e) {
-      // The server's name rule (400 "user name …") belongs on the field.
-      const detail = e instanceof ApiError && e.status === 400 ? e.detail ?? '' : '';
-      const fieldError = serverNameErrorText('user', detail);
+      // The server's name refusal (400 rule, 409 exists) belongs on the field.
+      const fieldError = e instanceof ApiError ? serverNameErrorText('user', e.status, e.detail ?? '') : null;
       if (isStaleVersion(e)) setStale(true);
       else if (fieldError) setServerNameError(fieldError);
       else setError(plainError(e, isEdit ? 'The proxy could not save the user.' : 'The proxy could not create the user.'));

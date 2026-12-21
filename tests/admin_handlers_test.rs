@@ -2540,6 +2540,14 @@ async fn admin_error_bodies_keep_their_shape() {
             .await
             .unwrap();
     }
+    for _ in 0..2 {
+        admin
+            .post(api("/users"))
+            .json(&json!({ "name": "shape-dup-user", "permissions": [] }))
+            .send()
+            .await
+            .unwrap();
+    }
 
     let cases: Vec<(&str, reqwest::RequestBuilder, StatusCode, ErrorBody)> = vec![
         (
@@ -2548,10 +2556,15 @@ async fn admin_error_bodies_keep_their_shape() {
                 .post(api("/groups"))
                 .json(&json!({ "name": "shape-dup" })),
             StatusCode::CONFLICT,
-            err(
-                "conflict",
-                "the name is already in use (UNIQUE constraint failed: groups.name)",
-            ),
+            err("conflict", "A group with this name exists"),
+        ),
+        (
+            "user duplicate",
+            admin
+                .post(api("/users"))
+                .json(&json!({ "name": "shape-dup-user", "permissions": [] })),
+            StatusCode::CONFLICT,
+            err("conflict", "A user with this name exists"),
         ),
         (
             "group blank name",

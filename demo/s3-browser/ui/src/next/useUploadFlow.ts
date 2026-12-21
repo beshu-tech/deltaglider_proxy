@@ -1,38 +1,19 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { DialogTarget } from '../kit/Dialog';
 import { precheckUpload, type UploadLimits } from '../uploadPrecheck';
-import { nameState, type NameState } from '../objectExists';
-import { NEXT_ANSWERS } from '../overwriteWords';
-import { allSkippedTitle, lostRace, SKIPPED_REASON, uploadQuestion } from './uploadsView';
+import { nameStates, type NameState } from '../objectExists';
+import { OVERWRITE_ANSWERS, SKIPPED_REASON, uploadQuestion } from '../overwriteWords';
+import { lostRace, uploadRelativePath } from '../uploadOutcome';
+import { allSkippedTitle } from './uploadsView';
 import type { NextUploads } from './useNextUploads';
 
-type Answer = 'cancel' | 'extra' | 'action';
+type Answer = 'cancel' | 'safe' | 'action';
 type Question = (
-  a: { title: string; body: string[]; actionLabel: string; extraLabel?: string } & ({ destructive: true; target: DialogTarget } | { destructive?: false; target?: DialogTarget }),
+  a: { title: string; body: string[]; actionLabel: string; safeLabel?: string } & ({ destructive: true; target: DialogTarget } | { destructive?: false; target?: DialogTarget }),
 ) => Promise<Answer>;
-
-/** The path a file gets under the folder (a dropped folder keeps its tree). */
-function relativePath(file: File): string {
-  const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-  return rel.replace(/^\/+/, '').replace(/\/{2,}/g, '/');
-}
 
 const RUNNING = new Set(['queued', 'uploading', 'completing']);
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-/** Check each key, at most `limit` at a time. */
-async function nameStates(keys: string[], bucket: string, canList: (key: string) => boolean, canRead: (key: string) => boolean, limit = 4): Promise<Map<string, NameState>> {
-  const states = new Map<string, NameState>();
-  let next = 0;
-  const worker = async () => {
-    while (next < keys.length) {
-      const key = keys[next++];
-      states.set(key, await nameState(key, bucket, canList(key), canRead(key)));
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, keys.length) }, worker));
-  return states;
-}
 
 /** A batch whose files went out while an account that may not look could not tell if the name was taken. */
 interface Unsure {
@@ -79,12 +60,12 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, canRea
   const start = useCallback(async (files: File[], folder: string = prefix): Promise<boolean> => {
     if (!uploads || files.length === 0) return true;
     const { accepted, refused } = precheckUpload(files, limits);
-    const refuse = () => uploads.refuse(refused.map((r) => ({ id: newId(), path: relativePath(r.file), reason: r.reason })));
+    const refuse = () => uploads.refuse(refused.map((r) => ({ id: newId(), path: uploadRelativePath(r.file), reason: r.reason })));
     if (accepted.length === 0) {
       refuse();
       return true;
     }
-    const keyOf = (f: File) => `${folder}${relativePath(f)}`;
+    const keyOf = (f: File) => `${folder}${uploadRelativePath(f)}`;
     let states: Map<string, NameState>;
     try {
       states = await nameStates(accepted.map(keyOf), bucket, canList, canRead);
@@ -98,14 +79,14 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, canRea
     let skipped = 0;
     if (existing.length > 0) {
       const words = uploadQuestion(existing, accepted.length);
-      const choice = await question({ ...words, actionLabel: NEXT_ANSWERS.replace, destructive: true, target: { kind: 'Folder', name: `${bucket}/${folder}` }, extraLabel: NEXT_ANSWERS.skip });
+      const choice = await question({ ...words, actionLabel: OVERWRITE_ANSWERS.replace, destructive: true, target: { kind: 'Folder', name: `${bucket}/${folder}` }, safeLabel: OVERWRITE_ANSWERS.skip });
       if (choice === 'cancel') return false;
       if (choice === 'action') replace = new Set(existing);
       else {
         const left = accepted.filter((f) => existing.includes(keyOf(f)));
         send = accepted.filter((f) => !existing.includes(keyOf(f)));
         skipped = left.length;
-        uploads.skip(left.map((f) => ({ id: newId(), path: relativePath(f), reason: SKIPPED_REASON })));
+        uploads.skip(left.map((f) => ({ id: newId(), path: uploadRelativePath(f), reason: SKIPPED_REASON })));
       }
     }
     refuse();
@@ -143,7 +124,7 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, canRea
     const keys = taken.map((id) => byId.get(id)!.key);
     void (async () => {
       const words = uploadQuestion(keys, keys.length);
-      const choice = await latest.current.question({ ...words, actionLabel: NEXT_ANSWERS.replace, destructive: true, target: { kind: 'Folder', name: `${batch.bucket}/${batch.folder}` }, extraLabel: NEXT_ANSWERS.skip });
+      const choice = await latest.current.question({ ...words, actionLabel: OVERWRITE_ANSWERS.replace, destructive: true, target: { kind: 'Folder', name: `${batch.bucket}/${batch.folder}` }, safeLabel: OVERWRITE_ANSWERS.skip });
       const now = latest.current.uploads;
       unsure.current = unsure.current.filter((b) => b !== batch);
       if (now) {

@@ -174,11 +174,10 @@ test(`the request limits are read-only rows with their variable (${FACTS.timeout
   expect(REQUEST_LIMITS[0].help).toContain('504');
 });
 
-test('the read-only config file note names the path and the fields that need a restart', () => {
-  expect(configFileNote('/etc/dgp.yaml')).toContain('/etc/dgp.yaml');
-  expect(configFileNote(undefined)).not.toContain('undefined');
-  expect(configFileNote(undefined)).toContain('blocking threads');
-  expect(configFileNote(undefined)).not.toContain('cache size');
+test('the read-only config file note names the fields that need a restart and no server path', () => {
+  expect(configFileNote()).not.toMatch(/\/|undefined/);
+  expect(configFileNote()).toContain('blocking threads');
+  expect(configFileNote()).not.toContain('cache size');
 });
 
 // A second copy of the note said "cache size" needs a restart, which it does not: the text lives in one module.

@@ -67,9 +67,9 @@ test('a rename with a new access key is one PUT carrying both', async () => {
 });
 
 test('a refused edit shows the refusal and sends nothing else', async () => {
-  http.on('PUT', '/_/api/admin/users/1', json({ error: 'the access key id is already in use (UNIQUE constraint failed: users.access_key_id)' }, 409));
+  http.on('PUT', '/_/api/admin/users/1', json({ error: 'A user with this access key id exists' }, 409));
   await renameAndRekey('dana2', 'AKTAKEN0001');
-  expect((await screen.findAllByText(/access key id is already in use/i)).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText(/access key id exists/i)).length).toBeGreaterThan(0);
   expect(http.callsTo('PUT', '/_/api/admin/users/1')).toHaveLength(1);
   expect(http.callsTo('POST', '/_/api/admin/users/1/rotate-keys')).toHaveLength(0);
 });

@@ -289,40 +289,16 @@ impl From<ConfigDbError> for AdminError {
     }
 }
 
-/// Pure: the message of a config-DB error. A SQLite failure that is the
-/// caller's (404, 409) is said in words, because the client shows it; the
-/// rest keeps the error's own text (a 500, so only the log sees it).
+/// Pure: the message of a config-DB error. SQLite's own text never goes to a
+/// client (it names tables and columns): [`ConfigDbError::client_text`] says it in words.
 fn db_error_message(status: StatusCode, e: &ConfigDbError) -> String {
     match (status, e) {
-        (StatusCode::CONFLICT, ConfigDbError::Sqlite(rusqlite::Error::SqliteFailure(_, msg))) => {
-            let subject = unique_violation_subject(msg.as_deref());
-            match msg {
-                Some(m) => format!("{subject} ({m})"),
-                None => subject.to_string(),
-            }
-        }
         (StatusCode::NOT_FOUND, ConfigDbError::Sqlite(rusqlite::Error::SqliteFailure(..))) => {
             "a user or group that the request names does not exist".to_string()
         }
         (StatusCode::NOT_FOUND, ConfigDbError::Sqlite(_)) => "not found".to_string(),
+        (StatusCode::CONFLICT, ConfigDbError::Sqlite(_)) => e.client_text(),
         _ => e.to_string(),
-    }
-}
-
-/// Pure: what a UNIQUE violation says is already in use. SQLite names the
-/// column (`UNIQUE constraint failed: users.access_key_id`): a clash on the
-/// access key is not a clash on the name. A violation that names no column
-/// we know keeps the generic words.
-fn unique_violation_subject(sqlite_message: Option<&str>) -> &'static str {
-    let columns = sqlite_message
-        .and_then(|m| m.split_once("UNIQUE constraint failed:"))
-        .map_or("", |(_, cols)| cols);
-    if columns.contains("access_key_id") {
-        "the access key id is already in use"
-    } else if columns.contains("name") || columns.is_empty() {
-        "the name is already in use"
-    } else {
-        "a value that must be unique is already in use"
     }
 }
 
@@ -538,28 +514,58 @@ mod tests {
             (
                 StatusCode::CONFLICT,
                 "conflict",
-                "the name is already in use (UNIQUE constraint failed: groups.name)"
+                "A group with this name exists"
             )
         );
     }
 
     #[test]
-    fn a_unique_violation_names_the_column_in_conflict() {
+    fn a_unique_violation_says_what_exists_and_never_the_database_text() {
         for (sqlite, said) in [
-            (Some("UNIQUE constraint failed: users.name"), "the name is already in use"),
-            (Some("UNIQUE constraint failed: groups.name"), "the name is already in use"),
+            (Some("UNIQUE constraint failed: users.name"), "A user with this name exists"),
+            (Some("UNIQUE constraint failed: groups.name"), "A group with this name exists"),
+            (
+                Some("UNIQUE constraint failed: auth_providers.name"),
+                "An authentication provider with this name exists",
+            ),
             (
                 Some("UNIQUE constraint failed: users.access_key_id"),
-                "the access key id is already in use",
+                "A user with this access key id exists",
             ),
             (
                 Some("UNIQUE constraint failed: external_identities.provider_id, external_identities.external_sub"),
-                "a value that must be unique is already in use",
+                "A value that must be unique is already in use",
             ),
-            (None, "the name is already in use"),
+            (None, "A value that must be unique is already in use"),
         ] {
-            assert_eq!(unique_violation_subject(sqlite), said, "{sqlite:?}");
+            let unique = rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code: rusqlite::ErrorCode::ConstraintViolation,
+                    extended_code: rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE,
+                },
+                sqlite.map(Into::into),
+            );
+            let e: AdminError = ConfigDbError::Sqlite(unique).into();
+            assert_eq!((e.status_code(), e.message()), (StatusCode::CONFLICT, said), "{sqlite:?}");
+            assert!(!e.message().contains("constraint"), "{sqlite:?}");
         }
+    }
+
+    /// Every client-visible text of a DB error comes from `client_text`: SQLite's own text stays in the log.
+    #[test]
+    fn a_database_failure_never_reaches_a_client_as_database_text() {
+        let other = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::ConstraintViolation,
+                extended_code: rusqlite::ffi::SQLITE_CONSTRAINT_CHECK,
+            },
+            Some("CHECK constraint failed: users.name".into()),
+        );
+        let text = ConfigDbError::Sqlite(other).client_text();
+        assert!(
+            !text.contains("constraint") && !text.contains("SQLite"),
+            "{text}"
+        );
     }
 
     #[test]

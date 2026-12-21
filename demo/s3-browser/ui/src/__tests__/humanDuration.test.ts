@@ -55,7 +55,9 @@ describe('rule field errors', () => {
   test('lifecycle: expire_after must be a duration above 0', () => {
     expect(lifecycleRuleFieldErrors(lc({}))).toEqual({});
     expect(lifecycleRuleFieldErrors(lc({ expire_after: 'notaduration' })).expire_after).toMatch(/is not a duration/);
-    expect(lifecycleRuleFieldErrors(lc({ expire_after: '0' })).expire_after).toBe('Enter 1s or more.');
+    // R11-7: the hint is in the unit of the field (days), not in seconds.
+    expect(lifecycleRuleFieldErrors(lc({ expire_after: '0' })).expire_after).toBe('Enter an age greater than zero, such as 30d.');
+    expect(lifecycleRuleFieldErrors(lc({ expire_after: '0d' })).expire_after).toBe('Enter an age greater than zero, such as 30d.');
   });
   test('lifecycle retain-newest: the optional ages, not expire_after', () => {
     const rule = lc({ expire_after: 'junk', action: { type: 'retain-newest', count: 2, qualify: { min_age: '1x' }, protect_younger_than: '7d' } });

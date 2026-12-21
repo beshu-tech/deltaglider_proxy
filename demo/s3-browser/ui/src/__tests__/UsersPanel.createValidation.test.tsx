@@ -126,3 +126,18 @@ test('with no users the page shows one empty state, not two', async () => {
   expect(await screen.findByText('Create the first user')).toBeInTheDocument();
   expect(screen.queryByText(/No users/)).toBeNull();
 });
+
+test('a name the server says exists shows on the Name field, in plain words, and not at the top of the pane', async () => {
+  http.on('POST', '/_/api/admin/users', json({ error: 'conflict', message: 'A user with this name exists' }, 409));
+  const user = userEvent.setup();
+  renderWithQuery(<UsersPanel />);
+  await user.click(await screen.findByTestId('md-new-users'));
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  await user.type(name, 'dana');
+  await user.click(screen.getByRole('button', { name: 'Create user' }));
+  await waitFor(() => expect(name).toHaveAttribute('aria-invalid', 'true'));
+  expect(name).toHaveAccessibleDescription(/A user with this name exists/);
+  expect(screen.queryByText(/UNIQUE|constraint/i)).toBeNull();
+  // The reason is the field's, not a pane-level alert with a Details link.
+  expect(screen.queryByText('Details')).toBeNull();
+});

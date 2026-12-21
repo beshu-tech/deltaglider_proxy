@@ -116,6 +116,9 @@
   background: var(--kit-destructive);
   color: var(--kit-on-accent);
 }
+.kit-btn--danger-quiet {
+  color: var(--kit-destructive);
+}
 .kit-btn--pill {
   min-height: 40px;
   padding: 0 24px;

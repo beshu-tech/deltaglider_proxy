@@ -17,7 +17,8 @@ import type { UploadQueueItem } from '../useUploadQueue';
 import { uploadDisplayPath } from '../uploadTelemetry';
 import TruncatedName from './TruncatedName';
 import { plainError } from '../plainError';
-import { canRetry, fileState } from '../uploadOutcome';
+import { canRetry, fileState, LOST_RACE_TEXT, lostRace } from '../uploadOutcome';
+import { OVERWRITE_ANSWERS } from '../overwriteWords';
 import { CARD_RADIUS, SPACE } from './shared-styles';
 import { tint } from '../themeVars';
 
@@ -38,6 +39,8 @@ interface UploadProgressListProps {
   onRetryUpload: (id: string) => void;
   /** Take a failed file that a retry cannot fix off the list. */
   onRemoveUpload?: (id: string) => void;
+  /** Send a file again without `If-None-Match` after its name was taken: the user agrees to replace the object. */
+  onReplaceUpload?: (id: string) => void;
 }
 
 function statusLabel(status: UploadQueueItem['status']): string {
@@ -116,6 +119,7 @@ interface UploadRowProps extends RowColors {
   onCancelUpload: (id: string) => void;
   onRetryUpload: (id: string) => void;
   onRemoveUpload?: (id: string) => void;
+  onReplaceUpload?: (id: string) => void;
 }
 
 /**
@@ -137,6 +141,7 @@ const UploadRow = memo(function UploadRow({
   onCancelUpload,
   onRetryUpload,
   onRemoveUpload,
+  onReplaceUpload,
 }: UploadRowProps) {
   const isCompleting = item.status === 'completing';
   const state = fileState(item.status);
@@ -146,6 +151,7 @@ const UploadRow = memo(function UploadRow({
   // proxy refuses every time gets Remove instead (D31).
   const showActionRetry = canRetry(item);
   const showActionRemove = !showActionRetry && state === 'failed' && !!onRemoveUpload;
+  const showActionReplace = state === 'failed' && lostRace(item.error) && !!onReplaceUpload;
   const displayPath = uploadDisplayPath(item.key, item.destination);
   const completingStartMs = item.completingSinceMs;
   const hasCompletingStart = typeof completingStartMs === 'number' && Number.isFinite(completingStartMs);
@@ -157,7 +163,7 @@ const UploadRow = memo(function UploadRow({
     ? item.transferredBytes / (item.durationMs / 1000)
     : 0;
   // The plain sentence first; the wire text (status, code, request id) in Details (D24).
-  const failure = state === 'failed' ? plainError(item.error, 'The upload failed. Try again.') : null;
+  const failure = state === 'failed' ? (lostRace(item.error) ? { text: LOST_RACE_TEXT } : plainError(item.error, 'The upload failed. Try again.')) : null;
   const facts: CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 12, color: textMuted };
   const words: CSSProperties = { fontFamily: 'var(--font-ui)', fontSize: 12, color: textMuted };
   return (
@@ -210,6 +216,11 @@ const UploadRow = memo(function UploadRow({
         {showActionRetry && (
           <Button type="text" size="small" icon={<ReloadOutlined />} onClick={() => onRetryUpload(item.id)} aria-label={`Retry the upload of ${displayPath}`}>
             Retry
+          </Button>
+        )}
+        {showActionReplace && (
+          <Button type="text" size="small" danger onClick={() => onReplaceUpload?.(item.id)} aria-label={`${OVERWRITE_ANSWERS.replace}: ${displayPath}`}>
+            {OVERWRITE_ANSWERS.replace}
           </Button>
         )}
         {showActionRemove && (
@@ -308,6 +319,7 @@ export default function UploadProgressList({
   onCancelUpload,
   onRetryUpload,
   onRemoveUpload,
+  onReplaceUpload,
   ...colors
 }: UploadProgressListProps) {
   // Use wall clock to stay aligned with telemetry timestamps even across
@@ -362,6 +374,7 @@ export default function UploadProgressList({
                 onCancelUpload={onCancelUpload}
                 onRetryUpload={onRetryUpload}
                 onRemoveUpload={onRemoveUpload}
+                onReplaceUpload={onReplaceUpload}
                 {...colors}
               />
             </div>

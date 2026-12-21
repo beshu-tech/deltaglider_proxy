@@ -186,10 +186,11 @@ test('R1-55: the paused disk strip has no Dismiss', async () => {
   expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
 });
 
-test('a read-only config file shows a banner with its path', async () => {
+test('a read-only config file shows a banner without the server path', async () => {
   http.on('GET', '/_/api/admin/config', config({ config_file_writable: false, config_file_path: '/etc/dgp.yaml' }));
   renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);
-  expect(await screen.findByText(/The config file \/etc\/dgp\.yaml is read-only/)).toBeInTheDocument();
+  expect(await screen.findByText(/The config file is read-only/)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain('/etc/dgp.yaml');
 });
 
 test('a session that is not an admin sees no System page and sends no admin request', async () => {

@@ -1064,6 +1064,41 @@ impl std::fmt::Display for ConfigDbError {
 
 impl std::error::Error for ConfigDbError {}
 
+impl ConfigDbError {
+    /// The words a client may read. A UNIQUE violation says what exists; any other SQLite
+    /// failure says only that the change was refused: its own text goes to the log.
+    pub fn client_text(&self) -> String {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(_, msg)) => {
+                unique_violation_text(msg.as_deref())
+                    .unwrap_or("The database refused the change")
+                    .to_string()
+            }
+            Self::Sqlite(_) => "The database refused the change".to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+/// Pure: what a UNIQUE violation says exists, by the column SQLite names; None when it is no UNIQUE violation.
+fn unique_violation_text(sqlite_message: Option<&str>) -> Option<&'static str> {
+    let columns = match sqlite_message {
+        None => return Some("A value that must be unique is already in use"),
+        Some(m) => m.split_once("UNIQUE constraint failed:")?.1,
+    };
+    Some(if columns.contains("users.access_key_id") {
+        "A user with this access key id exists"
+    } else if columns.contains("users.name") {
+        "A user with this name exists"
+    } else if columns.contains("groups.name") {
+        "A group with this name exists"
+    } else if columns.contains("auth_providers.name") {
+        "An authentication provider with this name exists"
+    } else {
+        "A value that must be unique is already in use"
+    })
+}
+
 impl From<crate::iam::UnusableSecret> for ConfigDbError {
     fn from(why: crate::iam::UnusableSecret) -> Self {
         Self::InvalidSecret(why)

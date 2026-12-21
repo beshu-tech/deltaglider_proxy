@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBucket, uploadObject, type UploadTelemetry } from './s3client';
 import { uploadSessionStats } from './uploadStats';
+import { uploadRelativePath } from './uploadOutcome';
 import { uploadCreatedBaseline } from './savings';
 import {
   clampPercent,
@@ -135,8 +136,7 @@ export default function useUploadQueue(destination: string) {
   );
 
   const toKey = useCallback((dest: string, file: File): string => {
-    const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-    const cleanRelativePath = relativePath.replace(/^\/+/, '').replace(/\/{2,}/g, '/');
+    const cleanRelativePath = uploadRelativePath(file);
     return dest ? `${dest}/${cleanRelativePath}` : cleanRelativePath;
   }, []);
 

@@ -12,7 +12,7 @@
 import type { ExpandedItem, PrefixLister } from './bulkSelection';
 import { count } from './bulkBatches';
 import { noun } from './utils';
-import { overwriteBody, type OverwriteAnswers } from './overwriteWords';
+import { OVERWRITE_ANSWERS, overwriteBody } from './overwriteWords';
 
 /** What the user answers when objects already exist at the destination. */
 export type ConflictChoice = 'skip' | 'overwrite' | 'cancel';
@@ -153,14 +153,11 @@ export function overwriteSources(
   return choice === 'overwrite' ? new Set(conflicts.map((c) => c.source)) : new Set();
 }
 
-/** The classic dialog's buttons. */
-const CLASSIC_ANSWERS: OverwriteAnswers = { skip: 'Skip existing', replace: 'Overwrite' };
-
 /**
  * The words of the question: what exists, three examples, and what each answer does. `dialogNamesDestination`:
  * the dialog itself names the destination (the new interface), so the text does not say it again.
  */
-export function conflictConfirm(c: TransferConflicts, answers: OverwriteAnswers = CLASSIC_ANSWERS, dialogNamesDestination = false): { title: string; body: string[] } {
+export function conflictConfirm(c: TransferConflicts, dialogNamesDestination = false): { title: string; body: string[] } {
   const n = c.conflicts.length;
   const done = c.action === 'copy' ? 'copied' : 'moved';
   return {
@@ -174,7 +171,7 @@ export function conflictConfirm(c: TransferConflicts, answers: OverwriteAnswers 
         moves: c.action === 'move',
         examples: c.conflicts.map((x) => x.dest),
         where: dialogNamesDestination ? null : c.destBucket,
-        answers,
+        answers: OVERWRITE_ANSWERS,
       }),
       `Cancel: nothing is ${done}.`,
     ],

@@ -211,7 +211,10 @@ describe('rulesView: the switch-on dialog', () => {
 describe('rulesView: forms', () => {
   test(`[${uses('defaults')}] a new replication rule has the server defaults`, () => {
     const r = replicationRuleOf({ ...replicationFormOf(null, [{ name: 'rule-1' }]), srcBucket: 'a', dstBucket: 'b' });
-    expect(r).toMatchObject({ name: 'rule-2', enabled: true, interval: '24h', batch_size: 100, conflict: 'newer-wins', replicate_deletes: false });
+    expect(r).toMatchObject({ name: 'rule', enabled: true, interval: '24h', batch_size: 100, conflict: 'newer-wins', replicate_deletes: false });
+    // The default name is the plain one when no rule has it (R11-7).
+    expect(lifecycleFormOf(null, [{ name: 'other' }] as LifecycleRuleConfig[]).name).toBe('expire-old');
+    expect(lifecycleFormOf(null, [{ name: 'expire-old' }] as LifecycleRuleConfig[]).name).toBe('expire-old-2');
     // A new lifecycle rule is off, as on the server.
     expect(lifecycleRuleOf({ ...lifecycleFormOf(null, []), bucket: 'b' }).enabled).toBe(false);
   });

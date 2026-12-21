@@ -11,6 +11,7 @@ import { isActiveJobStatus, liveCopySummary, nextRunText, type JobRow } from '..
 import { formatBytes, relativeTime } from '../utils';
 import { copyRuleName } from '../components/ruleClone';
 import { nextUniqueRuleName } from '../components/ruleNames';
+import { missingBucketsText } from '../ruleBuckets';
 import { normalizePrefix } from '../storagePath';
 import { fieldSentence } from './usersView';
 
@@ -289,8 +290,7 @@ export interface RuleContext {
 /** One sentence for the named buckets that the proxy does not have; none when all exist or none is known. */
 function missingBucketsLine(ctx: RuleContext, buckets: readonly (string | null)[]): string | null {
   const gone = [...new Set(buckets.filter((b): b is string => Boolean(b) && ctx.exists?.(b as string) === false))];
-  if (gone.length === 0) return null;
-  return `${gone.length === 1 ? 'The bucket' : 'The buckets'} ${gone.join(' and ')} ${gone.length === 1 ? 'does' : 'do'} not exist. The rule is saved, but it does nothing until ${gone.length === 1 ? 'the bucket exists' : 'they exist'}`;
+  return missingBucketsText(gone);
 }
 
 export interface Effect {

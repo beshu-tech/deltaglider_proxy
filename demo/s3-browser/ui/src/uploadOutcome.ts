@@ -11,12 +11,18 @@
  * ready" above "Upload 0 files", a green "Upload complete" over two failed
  * rows). React-free: `uploadOutcome.test.ts` covers the truth table.
  */
+import { ApiError } from './errorHandling';
 import { formatBytes } from './utils';
 import type { UploadRetryAdvice, UploadStatus } from './uploadTelemetry';
 
 /** The path a file gets under the destination (a folder pick keeps its tree). */
 function stagedPath(file: File): string {
   return (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+}
+
+/** The path a file gets under its folder (a dropped folder keeps its tree): the one rule of every upload key. */
+export function uploadRelativePath(file: File): string {
+  return stagedPath(file).replace(/^\/+/, '').replace(/\/{2,}/g, '/');
 }
 
 /** One staged file: the same file picked twice is one entry. */
@@ -133,6 +139,14 @@ export function fileState(status: UploadStatus): 'uploading' | 'done' | 'failed'
       return 'uploading';
   }
 }
+
+/** A write refused by `If-None-Match: *`: another object took the key. */
+export function lostRace(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 412;
+}
+
+/** What a row says about a file whose write lost the name to another object. */
+export const LOST_RACE_TEXT = 'An object with this name appeared during the upload, so this file was not uploaded';
 
 /** Pure: can Retry help this failed or cancelled file? (D31) */
 export function canRetry(item: QueuedFile): boolean {

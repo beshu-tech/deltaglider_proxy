@@ -130,7 +130,7 @@ describe('dirty → validate → apply', () => {
     expect(result.current.applyOpen).toBe(false);
     expect(result.current.pendingBody).toBeNull();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: qk.config() });
-    expect(await screen.findByText('Applied + persisted to /etc/dgp.yaml')).toBeInTheDocument();
+    expect(await screen.findByText('Applied and saved')).toBeInTheDocument();
     // The section is re-read; the 999 typed under the dialog was not sent,
     // so it stays in the form and reads dirty.
     await waitFor(() => expect(http.callsTo('GET', SECTION)).toHaveLength(2));

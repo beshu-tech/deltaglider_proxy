@@ -52,13 +52,13 @@ const DURATION_HINT = 'Use a duration such as 30d, 12h or 90m.';
  */
 export function durationError(
   value: string | null | undefined,
-  opts: { optional?: boolean; min?: { seconds: number; text: string } } = {},
+  opts: { optional?: boolean; min?: { seconds: number; text: string; hint?: string } } = {},
 ): string | null {
   const text = (value ?? '').trim();
   if (!text) return opts.optional ? null : `Enter a duration. ${DURATION_HINT}`;
   const secs = durationSeconds(text);
   if (secs === null) return `"${text}" is not a duration. ${DURATION_HINT}`;
-  if (opts.min && secs < opts.min.seconds) return `Enter ${opts.min.text} or more.`;
+  if (opts.min && secs < opts.min.seconds) return opts.min.hint ?? `Enter ${opts.min.text} or more.`;
   return null;
 }
 
@@ -75,7 +75,7 @@ export function lifecycleRuleFieldErrors(rule: LifecycleRuleConfig): Partial<Rec
     if (protect) out.protect_younger_than = protect;
   } else {
     // 0 would expire every object at once: the server refuses it.
-    const expire = durationError(rule.expire_after, { min: { seconds: 1, text: '1s' } });
+    const expire = durationError(rule.expire_after, { min: { seconds: 1, text: '1s', hint: 'Enter an age greater than zero, such as 30d.' } });
     if (expire) out.expire_after = expire;
   }
   return out;

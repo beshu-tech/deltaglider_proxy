@@ -16,6 +16,10 @@ import {
 } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { getBucket } from '../s3client';
+import { nameStates } from '../objectExists';
+import { SKIPPED_REASON, uploadQuestion } from '../overwriteWords';
+import { askOverwrite } from './confirmConflicts';
+import { plainError } from '../plainError';
 import { confirmDialog } from '../confirmDialog';
 import { useLeaveGuard } from '../leaveGuard';
 import { formatBytes } from '../utils';
@@ -36,6 +40,7 @@ import {
   queueOutcome,
   stagedHeadline,
   stagedId,
+  uploadRelativePath,
   STAGED_ROWS_SHOWN,
   stagedRows,
   uploadButtonLabel,
@@ -64,9 +69,13 @@ interface Props {
   writablePrefixes?: string[];
   /** Admin session: read max_object_size and the bucket quota to refuse files before upload. */
   checkLimits?: boolean;
+  /** Whether the account may list / read this exact name: else the name check cannot look and the write decides. */
+  canList?: (key: string) => boolean;
+  canRead?: (key: string) => boolean;
 }
 
 const ALWAYS = () => true;
+const NEVER = () => false;
 const NO_PREFIXES: string[] = [];
 
 /** About this many staged rows fit the list box before it scrolls. */
@@ -77,7 +86,7 @@ const USAGE_REFRESH_MS = 400;
 
 export default function UploadPage({
   prefix, onBack, onDone, initialFiles, onConsumeInitialFiles, onFinish,
-  canWrite = ALWAYS, writablePrefixes = NO_PREFIXES, checkLimits = false,
+  canWrite = ALWAYS, writablePrefixes = NO_PREFIXES, checkLimits = false, canList = NEVER, canRead = NEVER,
 }: Props) {
   const colors = useColors();
   const {
@@ -112,6 +121,9 @@ export default function UploadPage({
     retryUpload,
     removeUpload,
   } = useUploadQueue(destination);
+  // Files the user chose to leave out (Skip Existing): they stay listed with their reason and never go out.
+  const [skipped, setSkipped] = useState<ReadonlySet<File>>(new Set());
+  const [checking, setChecking] = useState(false);
 
   // Files that are listed but not uploaded are lost on Back, a link or a reload: ask first.
   useLeaveGuard(
@@ -141,6 +153,8 @@ export default function UploadPage({
   }, [initialFiles, onConsumeInitialFiles]);
 
   const normalizedDest = normalizeDestPrefix(destination);
+  // A skipped name is skipped for that folder only.
+  useEffect(() => setSkipped(new Set()), [normalizedDest]);
   // The destination is never moved behind the user's back: a read-only one
   // blocks the upload and the page offers the writable prefixes instead.
   const pathError = keyPathError(normalizedDest);
@@ -156,16 +170,46 @@ export default function UploadPage({
 
   // ONE state per file drives the list, the counts, the button and the banner.
   const pendingCheck = precheckUpload(pendingFiles, limits);
-  const rows = stagedRows(pendingFiles, pendingCheck.refused);
-  const ready = pendingCheck.accepted.length;
-  const commitPending = () => {
-    if (ready === 0 || destError) return;
-    addFiles(pendingCheck.accepted);
-    // Refused files stay staged, with their reason: the user removes them
-    // or frees space; they never vanish into a separate "not uploaded" box.
-    setStaged({ files: pendingCheck.refused.map((r) => r.file), replaced: new Set() });
-    // The Upload button unmounts: keep the keyboard focus on the page.
-    window.setTimeout(() => queueHeadingRef.current?.focus(), 0);
+  const skippedRefusals = pendingCheck.accepted.filter((f) => skipped.has(f)).map((file) => ({ file, reason: SKIPPED_REASON }));
+  const refusals = [...pendingCheck.refused, ...skippedRefusals];
+  const sendable = pendingCheck.accepted.filter((f) => !skipped.has(f));
+  const rows = stagedRows(pendingFiles, refusals);
+  const ready = sendable.length;
+  const commitPending = async () => {
+    if (ready === 0 || destError || checking) return;
+    const folder = normalizedDest ? `${normalizedDest}/` : '';
+    const keyOf = (f: File) => `${folder}${uploadRelativePath(f)}`;
+    setChecking(true);
+    let send = sendable;
+    let replace = new Set<string>();
+    const left: File[] = [];
+    try {
+      const states = await nameStates(sendable.map(keyOf), bucket, canList, canRead);
+      const existing = sendable.map(keyOf).filter((k) => states.get(k) === 'taken');
+      if (existing.length > 0) {
+        const choice = await askOverwrite(uploadQuestion(existing, sendable.length, `${bucket}/${folder}`));
+        if (choice === 'cancel') return;
+        if (choice === 'overwrite') replace = new Set(existing);
+        else {
+          left.push(...sendable.filter((f) => existing.includes(keyOf(f))));
+          send = sendable.filter((f) => !existing.includes(keyOf(f)));
+        }
+      }
+    } catch (e) {
+      message.error(plainError(e, 'The upload cannot check the folder.').text);
+      return;
+    } finally {
+      setChecking(false);
+    }
+    if (left.length > 0) setSkipped((prev) => new Set([...prev, ...left]));
+    if (send.length > 0) {
+      addFiles(send, { bucket, destination: normalizedDest, ifNoneMatch: (key) => !replace.has(key) });
+      // Refused and skipped files stay staged, with their reason: the user removes them
+      // or frees space; they never vanish into a separate "not uploaded" box.
+      setStaged({ files: [...refusals.map((r) => r.file), ...left], replaced: new Set() });
+      // The Upload button unmounts: keep the keyboard focus on the page.
+      window.setTimeout(() => queueHeadingRef.current?.focus(), 0);
+    }
   };
 
   // The folder (the readout above shows the bucket), or words for the root
@@ -521,7 +565,8 @@ export default function UploadPage({
                   size="large"
                   icon={<CloudUploadOutlined />}
                   onClick={commitPending}
-                  disabled={destError !== null}
+                  disabled={destError !== null || checking}
+                  loading={checking}
                   style={{ fontWeight: 600 }}
                 >
                   {uploadButtonLabel(ready, pathError ? null : destLabel)}
@@ -740,6 +785,7 @@ export default function UploadPage({
               onCancelUpload={cancelUpload}
               onRetryUpload={retryUpload}
               onRemoveUpload={removeUpload}
+              onReplaceUpload={(id) => retryUpload(id, { replace: true })}
             />
           </div>
         )}

@@ -628,14 +628,12 @@ fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse) {
             // so a GitOps pipeline never mistakes it for a clean apply.
             let (persisted_path, status, persist_error, persist_warning) = match persist {
                 Ok(path) => (Some(path), StatusCode::OK, None, None),
-                Err((path, e)) => (
+                Err((_, e)) => (
                     None,
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Some(format!("{path}: {e}")),
+                    Some(e.clone()),
                     Some(format!(
-                        "Applied in memory but FAILED to persist to {path}: {e}. Server will \
-                         revert to the on-disk config on next restart — fix the underlying IO \
-                         problem and re-apply."
+                        "Applied in memory only. {e}, so the change is lost at the next restart. Fix the problem and apply again."
                     )),
                 ),
             };

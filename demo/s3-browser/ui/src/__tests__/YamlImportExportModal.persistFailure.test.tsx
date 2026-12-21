@@ -34,6 +34,24 @@ test('a document apply that did not persist says the change is lost at restart',
   ).toBeInTheDocument();
 });
 
+// S11-2: no result of an apply shows the path of the config file on the server.
+test.each([
+  ['saved', { applied: true, persisted: true, persisted_path: '/home/op/cfg.yaml', requires_restart: false, warnings: [] }, 200],
+  ['not saved', { applied: true, persisted: false, requires_restart: false, warnings: [], persist_error: '/home/op/cfg.yaml: No space left on device (os error 28)' }, 500],
+] as const)('a document apply that is %s shows no server path', async (_name, body, status) => {
+  const http = mockFetch();
+  http.on('GET', '/_/api/admin/config/export', () => new Response('x', { headers: { etag: '"v1"' } }));
+  http.on('POST', '/_/api/admin/config/validate', json({ ok: true, warnings: [] }));
+  http.on('POST', '/_/api/admin/config/apply', json(body, status));
+  const user = userEvent.setup();
+  renderWithQuery(<YamlImportExportModal open mode="import" onClose={() => {}} />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'YAML to import' }), { target: { value: 'advanced:\n  cache_size_mb: 2048\n' } });
+  await user.click(screen.getByRole('button', { name: 'Validate' }));
+  await user.click(await screen.findByRole('button', { name: 'Apply and Persist' }));
+  await screen.findByText(/persisted to disk|could not be written/);
+  expect(document.body.textContent).not.toContain('/home/op');
+});
+
 // C8: the modal opens with focus in the YAML box, not on the close button.
 test.each(['import', 'export'] as const)('the %s modal focuses the YAML box on open', async (mode) => {
   const http = mockFetch();

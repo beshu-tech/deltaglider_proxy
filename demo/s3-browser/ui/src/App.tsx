@@ -673,6 +673,8 @@ export default function App() {
         canWrite={canWriteUploadPrefix}
         writablePrefixes={writablePrefixes}
         checkLimits={sessionCaps.canFetchFullAdminConfig}
+        canList={caps.canListObject}
+        canRead={caps.canReadObject}
         initialFiles={droppedFiles}
         onConsumeInitialFiles={() => setDroppedFiles([])}
         onBack={navigateToBrowse}

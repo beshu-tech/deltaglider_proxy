@@ -312,11 +312,6 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
                       <Tag color="orange">restart required for some fields</Tag>
                     )}
                   </div>
-                  {applyResult.persisted_path && (
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                      Written to: <Text code>{applyResult.persisted_path}</Text>
-                    </Text>
-                  )}
                 </Space>
               }
               showIcon

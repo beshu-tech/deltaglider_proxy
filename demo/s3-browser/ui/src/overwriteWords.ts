@@ -1,14 +1,14 @@
 /** THE words of the question that asks before a write replaces existing objects (upload, copy, move). Pure. */
-import { agree, quantity } from './utils';
+import { agree, getFileName, quantity } from './utils';
 
-/** The names of the two answers: each UI says the words of its own buttons. */
+/** The names of the two answers. */
 export interface OverwriteAnswers {
   skip: string;
   replace: string;
 }
 
-/** The next interface's buttons: the question names them. */
-export const NEXT_ANSWERS: OverwriteAnswers = { skip: 'Skip Existing', replace: 'Replace Existing' };
+/** The buttons of the question in both interfaces: the question names them. Skip is the primary button, Replace the quiet red one. */
+export const OVERWRITE_ANSWERS: OverwriteAnswers = { skip: 'Skip Existing', replace: 'Replace Existing' };
 
 export interface OverwriteFacts {
   /** The objects that exist already. */
@@ -43,3 +43,16 @@ export function overwriteBody(f: OverwriteFacts): string[] {
   );
   return lines;
 }
+
+/** The question before an upload replaces `existing` keys of a batch of `total` files. `where` names the folder when the dialog does not. */
+export function uploadQuestion(existing: string[], total: number, where: string | null = null): { title: string; body: string[] } {
+  const n = existing.length;
+  const names = existing.map(getFileName);
+  return {
+    title: n === 1 ? `“${names[0]}” already exists here` : `${n.toLocaleString()} objects already exist here`,
+    body: overwriteBody({ existing: n, rest: total - n, thing: 'file', done: 'uploaded', moves: false, examples: n === 1 ? [] : names, where, answers: OVERWRITE_ANSWERS }),
+  };
+}
+
+/** The row of a file that the user chose to leave out: an object with its name exists. */
+export const SKIPPED_REASON = 'Not uploaded: an object with this name already exists';

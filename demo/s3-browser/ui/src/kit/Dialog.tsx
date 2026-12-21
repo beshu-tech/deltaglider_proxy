@@ -30,8 +30,8 @@ interface DialogBase {
   cancelLabel?: string;
   /** False when another layer that closes with this one places focus (a discard question inside a dialog). */
   returnsFocus?: () => boolean;
-  /** A third button between Cancel and the action (an alternative answer). */
-  extra?: { label: string; onAction: () => void };
+  /** The safe answer to a destructive action: it takes the primary place and the destructive action turns quiet red. */
+  safe?: { label: string; onAction: () => void };
 }
 
 /** A destructive action is red, Enter does not run it, and the dialog names what it acts on: there is no destructive dialog without a target. */
@@ -41,7 +41,7 @@ export type DialogProps = DialogBase & ({ destructive: true; target: DialogTarge
  * A confirmation or a message (an alert): heading, Cancel first, then the
  * affirmative verb. Esc cancels; focus returns to the trigger on close.
  */
-export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, extra, cancelLabel, returnsFocus }: DialogProps) {
+export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, safe, cancelLabel, returnsFocus }: DialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -111,17 +111,12 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
                 </Button>
               </div>
             ) : (
-            <div className={extra ? 'kit-dialog__buttons kit-dialog__buttons--3' : 'kit-dialog__buttons'}>
+            <div className={safe ? 'kit-dialog__buttons kit-dialog__buttons--3' : 'kit-dialog__buttons'}>
               <Button variant="flat" onPress={onCancel} autoFocus={destructive} isDisabled={busy}>
                 {cancelLabel ?? 'Cancel'}
               </Button>
-              {extra && (
-                <Button variant="flat" onPress={extra.onAction}>
-                  {extra.label}
-                </Button>
-              )}
               <Button
-                variant={destructive ? 'destructive' : 'suggested'}
+                variant={safe ? 'dangerQuiet' : destructive ? 'destructive' : 'suggested'}
                 type={destructive ? 'button' : 'submit'}
                 onPress={destructive ? run : undefined}
                 isDisabled={isActionDisabled}
@@ -129,6 +124,11 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
               >
                 {busy ? (busyLabel ?? actionLabel) : actionLabel}
               </Button>
+              {safe && (
+                <Button variant="suggested" onPress={safe.onAction}>
+                  {safe.label}
+                </Button>
+              )}
             </div>
             )}
           </form>

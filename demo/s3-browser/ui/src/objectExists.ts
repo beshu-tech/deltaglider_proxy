@@ -44,6 +44,20 @@ export async function nameState(key: string, bucket: string, canList: boolean, c
   }
 }
 
+/** Check each key, at most `limit` at a time. */
+export async function nameStates(keys: string[], bucket: string, canList: (key: string) => boolean, canRead: (key: string) => boolean, limit = 4): Promise<Map<string, NameState>> {
+  const states = new Map<string, NameState>();
+  let next = 0;
+  const worker = async () => {
+    while (next < keys.length) {
+      const key = keys[next++];
+      states.set(key, await nameState(key, bucket, canList(key), canRead(key)));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, keys.length) }, worker));
+  return states;
+}
+
 /** What a HEAD of an object answers. */
 export type ObjectHead = Awaited<ReturnType<typeof headObject>>;
 

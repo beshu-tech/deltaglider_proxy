@@ -404,16 +404,13 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             // warning text, and `persist_error` for the GUI.
             let (persisted_path, status, persist_error, persist_warning) = match persist {
                 Ok(path) => (Some(path), StatusCode::OK, None, None),
-                Err((path, e)) => (
+                Err((_, e)) => (
                     None,
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Some(format!("{path}: {e}")),
+                    Some(e.clone()),
                     Some(format!(
-                        "Applied section '{}' in memory but FAILED to persist to {}: {}. Server \
-                         will revert on next restart — fix the IO and re-apply.",
+                        "Applied section '{}' in memory only. {e}, so the change is lost at the next restart. Fix the problem and apply again.",
                         section.as_str(),
-                        path,
-                        e
                     )),
                 ),
             };

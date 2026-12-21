@@ -419,9 +419,8 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       }
       onSaved();
     } catch (e) {
-      // The server's name rule (400 "group name …") belongs on the field.
-      const detail = e instanceof ApiError && e.status === 400 ? e.detail ?? '' : '';
-      const fieldError = serverNameErrorText('group', detail);
+      // The server's name refusal (400 rule, 409 exists) belongs on the field.
+      const fieldError = e instanceof ApiError ? serverNameErrorText('group', e.status, e.detail ?? '') : null;
       if (isStaleVersion(e)) setStale(true);
       else if (fieldError) setServerNameError(fieldError);
       else setError(plainError(e, 'The proxy could not save the group.').text);

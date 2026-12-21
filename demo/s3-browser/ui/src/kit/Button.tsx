@@ -3,14 +3,15 @@ import { Button as RacButton, type ButtonProps as RacButtonProps, Tooltip as Rac
 import { Icon, type IconName } from './Icon';
 import { useKeyboardHints } from './useKeyboardHints';
 
-/** flat: top bar and rows; suggested / destructive: at most one per view; pill: the button of an empty state. */
-type ButtonVariant = 'flat' | 'normal' | 'suggested' | 'destructive' | 'pill';
+/** flat: top bar and rows; suggested / destructive: at most one per view; dangerQuiet: a destructive answer beside a suggested safe one; pill: the button of an empty state. */
+type ButtonVariant = 'flat' | 'normal' | 'suggested' | 'destructive' | 'dangerQuiet' | 'pill';
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   flat: 'kit-btn kit-btn--flat',
   normal: 'kit-btn kit-btn--normal',
   suggested: 'kit-btn kit-btn--suggested',
   destructive: 'kit-btn kit-btn--destructive',
+  dangerQuiet: 'kit-btn kit-btn--normal kit-btn--danger-quiet',
   pill: 'kit-btn kit-btn--pill',
 };
 

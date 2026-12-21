@@ -12,7 +12,6 @@ import {
 } from '../bulkConflicts';
 import type { ExpandedItem, PrefixLister } from '../bulkSelection';
 import { bulkTransferOutcomeMessage, type BulkTransferOutcome } from '../bulkTransfer';
-import { NEXT_ANSWERS } from '../overwriteWords';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 
 const item = (source: string, relative: string): ExpandedItem => ({ source, relative });
@@ -144,9 +143,9 @@ test('conflictConfirm: names the existing keys and what each answer does', () =>
 });
 
 // R7-6, R7-7: one object says "stays", none left says "nothing", the next interface names its own buttons and not the destination twice.
-test('conflictConfirm: agrees with the count, and names the buttons of the interface that asks', () => {
+test('conflictConfirm: agrees with the count, and names the same buttons in both interfaces', () => {
   const one = (action: 'copy' | 'move', total: number): TransferConflicts => ({ action, destBucket: 'archive', total, conflicts: [{ source: 's/a', relative: 'a', dest: 'out/a' }] });
-  const next = conflictConfirm(one('move', 1), NEXT_ANSWERS, true);
+  const next = conflictConfirm(one('move', 1), true);
   assert.equal(next.title, '1 object already exists at the destination');
   assert.deepEqual(next.body, [
     'Already there: out/a.',
@@ -157,8 +156,8 @@ test('conflictConfirm: agrees with the count, and names the buttons of the inter
   const classic = conflictConfirm(one('copy', 3));
   assert.deepEqual(classic.body.slice(0, 3), [
     'In archive: out/a.',
-    'Skip existing: the existing object stays as it is; the other 2 objects are copied.',
-    'Overwrite: the existing object is replaced and cannot be restored.',
+    'Skip Existing: the existing object stays as it is; the other 2 objects are copied.',
+    'Replace Existing: the existing object is replaced and cannot be restored.',
   ]);
 });
 

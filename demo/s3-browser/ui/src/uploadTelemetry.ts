@@ -46,7 +46,8 @@ const PERMANENT_UPLOAD_CODES = new Set([
   'NoSuchBucket',
 ]);
 // Fallback when there is no known code.
-const PERMANENT_UPLOAD_STATUSES = new Set([400, 403, 404, 405, 411, 413]);
+// 412: the name is taken (`If-None-Match: *`); the same write fails again.
+const PERMANENT_UPLOAD_STATUSES = new Set([400, 403, 404, 405, 411, 412, 413]);
 
 /**
  * `status` 0 or undefined = no HTTP answer (network error). `detail` is the

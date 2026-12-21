@@ -580,12 +580,33 @@ fn build_over_masked_frozen(
     Ok(built)
 }
 
-/// THE config file write of a running-config change.
+/// Pure: what a client reads of a failed config file write. Never the path or the OS text: the log has them.
+pub(super) fn persist_failure_text(detail: &str) -> &'static str {
+    let d = detail.to_ascii_lowercase();
+    if [
+        "read-only",
+        "os error 30",
+        "permission denied",
+        "os error 13",
+    ]
+    .iter()
+    .any(|m| d.contains(m))
+    {
+        "The config file is read-only"
+    } else {
+        "The config file could not be written"
+    }
+}
+
+/// THE config file write of a running-config change. The error is the client's words (see `persist_failure_text`).
 fn persist(state: &Arc<AdminState>, cfg: &Config) -> Result<String, (String, String)> {
     let path = super::active_config_path(state);
     match cfg.persist_to_file(&path) {
         Ok(()) => Ok(path),
-        Err(e) => Err((path, e.to_string())),
+        Err(e) => {
+            tracing::error!("config file write to {path} failed: {e}");
+            Err((path, persist_failure_text(&e.to_string()).to_string()))
+        }
     }
 }
 
@@ -1189,6 +1210,33 @@ impl ScrubEnv for serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed config file write tells the client what happened, never the server path or the OS text.
+    #[test]
+    fn a_failed_config_write_says_no_path_and_no_os_text() {
+        for (detail, said) in [
+            (
+                "I/O error: Permission denied (os error 13)",
+                "The config file is read-only",
+            ),
+            (
+                "Read-only file system (os error 30)",
+                "The config file is read-only",
+            ),
+            (
+                "No space left on device (os error 28)",
+                "The config file could not be written",
+            ),
+            (
+                "rename /home/op/cfg.yaml.tmp -> /home/op/cfg.yaml failed",
+                "The config file could not be written",
+            ),
+        ] {
+            let text = persist_failure_text(detail);
+            assert_eq!(text, said, "{detail}");
+            assert!(!text.contains('/') && !text.contains("os error"), "{text}");
+        }
+    }
 
     /// N8: every running-config write persists through this pipeline, so a
     /// new writer cannot skip its env re-apply, gates, transition and audit

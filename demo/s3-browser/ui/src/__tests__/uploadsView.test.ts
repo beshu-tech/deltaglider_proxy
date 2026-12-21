@@ -1,7 +1,8 @@
 // The words of native uploads on the Objects screen: the question for existing keys, the rows and the result toast.
 import { expect, test, vi } from 'vitest';
 import { ApiError } from '../errorHandling';
-import { uploadActionLabel, uploadBatchToast, uploadFolder, uploadFolderCaption, uploadQuestion, uploadRowStatus, uploadsSummary } from '../next/uploadsView';
+import { uploadActionLabel, uploadBatchToast, uploadFolder, uploadFolderCaption, uploadRowStatus, uploadsSummary } from '../next/uploadsView';
+import { uploadQuestion } from '../overwriteWords';
 
 const NONE: ReadonlySet<string> = new Set();
 const item = (status: string, over: Record<string, unknown> = {}) => ({ id: status, key: `docs/${status}.txt`, status, percent: 0, transferredBytes: 0, totalBytes: 2048, ...over }) as never;
