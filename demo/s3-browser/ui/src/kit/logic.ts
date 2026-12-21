@@ -103,3 +103,6 @@ export function isUndoKey(e: { key: string; ctrlKey: boolean; metaKey: boolean; 
 
 /** The one mark for "no value" in a table cell or a property row. */
 export const NO_VALUE = '—';
+
+/** A label that fits the stub width of a narrow bar whole: it needs no floor, and a floor would pad it with a gap before the chevron. */
+export const isShortCrumb = (label: string): boolean => [...label].length <= 12;

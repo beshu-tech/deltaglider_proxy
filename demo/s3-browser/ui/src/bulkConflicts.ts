@@ -154,7 +154,7 @@ export function overwriteSources(
 }
 
 /** The classic dialog's buttons. */
-export const CLASSIC_ANSWERS: OverwriteAnswers = { skip: 'Skip existing', replace: 'Overwrite' };
+const CLASSIC_ANSWERS: OverwriteAnswers = { skip: 'Skip existing', replace: 'Overwrite' };
 
 /**
  * The words of the question: what exists, three examples, and what each answer does. `dialogNamesDestination`:

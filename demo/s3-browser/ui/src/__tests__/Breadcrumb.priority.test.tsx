@@ -44,7 +44,8 @@ test('crumbSegments: the middle becomes one link to the parent folder', () => {
 
 // R7-13: jsdom has no layout; the class that drops the floor of a short crumb is the contract.
 test('a short crumb has no width floor, a long one keeps it', async () => {
-  const { PathBar, isShortCrumb } = await import('../kit/PathBar');
+  const { PathBar } = await import('../kit/PathBar');
+  const { isShortCrumb } = await import('../kit/logic');
   expect(isShortCrumb('Objects')).toBe(true);
   expect(isShortCrumb('releases-production-eu')).toBe(false);
   renderWithQuery(<PathBar crumbs={[{ label: 'Objects', href: '/a' }, { label: 'releases-production-eu', href: '/b' }]} />);

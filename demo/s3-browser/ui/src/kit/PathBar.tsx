@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { Icon } from './Icon';
 import { MenuButton } from './Menu';
-import { collapseCrumbs } from './logic';
+import { collapseCrumbs, isShortCrumb } from './logic';
 import TruncatedName from '../components/TruncatedName';
 
 export interface Crumb {
@@ -10,9 +10,6 @@ export interface Crumb {
   href: string;
 }
 
-
-/** A label that fits the stub width of a narrow bar whole: it needs no floor, and a floor would pad it with a gap before the chevron. */
-export const isShortCrumb = (label: string): boolean => [...label].length <= 12;
 
 /** The location of the view: every crumb is a link, the last one is the current place. No crumbs: the captions alone. */
 export function PathBar({ crumbs, max = 4, keepEnd = 2, caption }: { crumbs: Crumb[]; max?: number; /** The last crumbs that stay when the middle collapses. */ keepEnd?: number; caption?: ReactNode | ReactNode[] }) {
