@@ -4314,7 +4314,7 @@ test.describe('Savings and backend health', () => {
         await backendHealth(page, () => 'unreachable');
         await page.goto(`/_/browse/${SV}/app/?ui=next`);
         const banner = page.locator('.kit-banner');
-        await expect(banner).toHaveText(/The backend of this bucket, “default”, cannot be reached/, { timeout: 30_000 });
+        await expect(banner).toHaveText(/The backend of this bucket, “default”, does not answer/, { timeout: 30_000 });
         await expect(banner).toHaveCount(1);
         await check(page, testInfo, `backend-down-${tag}`);
         await page.locator('#objects-main').focus();
