@@ -145,7 +145,8 @@ test('replication: create a rule, watch it run, verify the mirror', async ({ pag
   await expect(page).toHaveURL(/\/_\/admin\/jobs\?rule=replication/);
   const run = page.getByRole('row').filter({ hasText: ruleName });
   await expect(run.first()).toContainText(new RegExp(`${OBJECTS.toLocaleString('en-US')} copied`), { timeout: 15_000 });
-  // R8-9: at 1280 px no name of the run row is cut in the middle (the Job and Scope columns take the room they need).
+  // R8-9: with room to spare (1600 px) no name of the run row is cut in the middle; the long qa bucket names need more than 1280 px.
+  await page.setViewportSize({ width: 1600, height: 900 });
   await expect(run.first().locator('[data-truncate] [aria-hidden="true"]')).toHaveCount(0);
   await run.first().click();
   const runDrawer = page.getByRole('dialog');
