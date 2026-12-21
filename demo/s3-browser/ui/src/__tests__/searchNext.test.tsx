@@ -168,3 +168,21 @@ test('keys typed right after "/" all reach the folder filter (R1-38)', async () 
   await userEvent.setup({ delay: null }).keyboard('/zzz');
   expect(setSearchQuery).toHaveBeenCalledTimes(3);
 });
+
+test('at phone width a long path wraps whole and the time sits under it', async () => {
+  const before = window.innerWidth;
+  const key = 'builds/build-1.0.1-linux-amd64-release-candidate.zip';
+  try {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    answers(reply([key], { complete: true, cursor: null }));
+    show('?ui=next&view=search&find=build');
+    await userEvent.setup().type(await screen.findByRole('searchbox'), '{Enter}');
+    const link = await screen.findByRole('link', { name: key });
+    expect(link.querySelector('[data-truncate]')).toBeNull();
+    expect(link.textContent).toBe(key);
+    expect(screen.queryByRole('columnheader', { name: 'Modified' })).toBeNull();
+    expect(link.closest('td')?.textContent).toContain('ago');
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: before });
+  }
+});

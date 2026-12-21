@@ -144,6 +144,8 @@ export function disconnect() {
 }
 
 let cachedClient: S3Client | null = null;
+/** The client of the checks a person starts (probeBucket): one attempt each, so an answer never waits for SDK retries. */
+let cachedProbeClient: S3Client | null = null;
 /** The identity (access key and endpoint) the client signed as when it last dropped; null: none. */
 let signedAs: string | null = null;
 
@@ -158,6 +160,7 @@ let signedAs: string | null = null;
 function dropClient(signedOut = false): void {
   forgetIdentityCaches();
   cachedClient = null;
+  cachedProbeClient = null;
   listBucketsShared = null;
   const before = signedAs;
   signedAs = activeAccessKeyId ? JSON.stringify([activeAccessKeyId, getEndpoint()]) : null;
@@ -208,22 +211,33 @@ function getClient(): S3Client {
   if (!hasCredentials()) {
     throw new ApiError('This session holds no S3 keys. Sign in with an access key to list or open objects.', 403, 'AccessDenied');
   }
-  if (!cachedClient) {
-    const creds = getCredentials();
-    cachedClient = new S3Client({
-      endpoint: getEndpoint(),
-      region: activeRegion,
-      credentials: { accessKeyId: creds.accessKeyId, secretAccessKey: creds.secretAccessKey },
-      forcePathStyle: true,
-    });
-    captureWriteFacts(cachedClient);
-  }
+  if (!cachedClient) cachedClient = createClient(getEndpoint(), activeRegion, getCredentials());
   return cachedClient;
 }
 
-async function sendCommand<T>(command: object, context: string, abortSignal?: AbortSignal): Promise<T> {
+/** THE one place an S3Client is made: `once` = no SDK retry (a 503 answers at once). */
+function createClient(endpoint: string, region: string, creds: { accessKeyId: string; secretAccessKey: string }, once = false): S3Client {
+  const client = new S3Client({
+    endpoint,
+    region,
+    credentials: { accessKeyId: creds.accessKeyId, secretAccessKey: creds.secretAccessKey },
+    forcePathStyle: true,
+    ...(once ? { maxAttempts: 1 } : {}),
+  });
+  captureWriteFacts(client);
+  return client;
+}
+
+/** The client of a check that a person waits for: same keys, one attempt. */
+function getProbeClient(): S3Client {
+  getClient();
+  if (!cachedProbeClient) cachedProbeClient = createClient(getEndpoint(), activeRegion, getCredentials(), true);
+  return cachedProbeClient;
+}
+
+async function sendCommand<T>(command: object, context: string, abortSignal?: AbortSignal, once = false): Promise<T> {
   try {
-    return await getClient().send(command as never, abortSignal ? { abortSignal } : undefined) as T;
+    return await (once ? getProbeClient() : getClient()).send(command as never, abortSignal ? { abortSignal } : undefined) as T;
   } catch (err) {
     throw normalizeS3Error(err, context);
   }
@@ -321,7 +335,7 @@ function listWithFacts(
  * List the folder `prefix`: up to `maxPages` pages of 1,000 entries (files
  * and sub-folders). `isTruncated` = the 10-page cap of a full listing cut
  * it; `continuesAfter` = the listing stopped with more entries after this
- * key (the cap, or `maxPages`).
+ * key (the cap, or `maxPages`). The marker of `prefix` itself is left out (`folderMarked` says it was there).
  */
 export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LIST_PAGES): Promise<ListResult> {
   const allObjects: S3Object[] = [];
@@ -329,6 +343,7 @@ export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LI
   let continuationToken: string | undefined;
   let isTruncated = false;
   let continuesAfter: string | undefined;
+  let folderMarked = false;
   const pages = Math.min(maxPages, MAX_LIST_PAGES);
   let listed = 0;
 
@@ -359,6 +374,11 @@ export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LI
     for (const o of resp.Contents || []) {
       const key = o.Key || '';
       if (codePointCompare(key, lastListed) > 0) lastListed = key;
+      // The marker of the folder itself is not one of its entries: no row, no selection, no count.
+      if (prefix !== '' && key === prefix) {
+        folderMarked = true;
+        continue;
+      }
       const listed = facts.get(key);
       allObjects.push({
         key,
@@ -381,7 +401,7 @@ export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LI
     }
   }
 
-  return { objects: allObjects, folders: Array.from(folderSet), isTruncated, continuesAfter, pages: listed };
+  return { objects: allObjects, folders: Array.from(folderSet), isTruncated, continuesAfter, pages: listed, folderMarked };
 }
 
 /** Pages of 1000 entries that `listCommonPrefixes` reads at most. */
@@ -811,12 +831,7 @@ export async function testConnection(
   secretAccessKey: string,
   region = 'us-east-1',
 ): Promise<TestConnectionResult> {
-  const client = new S3Client({
-    endpoint,
-    region,
-    credentials: { accessKeyId, secretAccessKey },
-    forcePathStyle: true,
-  });
+  const client = createClient(endpoint, region, { accessKeyId, secretAccessKey }, true);
   try {
     const resp = await client.send(new ListBucketsCommand({}));
     const buckets = (resp.Buckets || []).map((b) => b.Name || '').filter(Boolean);
@@ -947,7 +962,7 @@ async function listBucketsUncached(opts?: ListBucketsOptions): Promise<BucketInf
 
 /** One HeadBucket request by name: resolves when the server serves it, rejects with its failure. */
 export async function probeBucket(name: string, signal?: AbortSignal): Promise<void> {
-  await sendCommand(new HeadBucketCommand({ Bucket: name }), `Probe bucket ${name}`, signal);
+  await sendCommand(new HeadBucketCommand({ Bucket: name }), `Probe bucket ${name}`, signal, true);
 }
 
 export async function createBucket(

@@ -138,6 +138,7 @@ export default function BrowserScreen({
             error={s3.error}
             onlyHiddenEntries={!s3.searchQuery && !s3.showHidden && s3.allFolders.length > 0}
             emptied={emptied}
+            folderMarked={s3.folderMarked}
             bucketCount={bucketCount}
             signInNeeded={signInNeeded}
             onSignIn={onSignIn}

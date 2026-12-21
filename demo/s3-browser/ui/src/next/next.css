@@ -34,14 +34,16 @@
   container-type: inline-size;
 }
 .next-side {
-  width: 264px;
+  position: relative;
+ width: 264px;
   flex: none;
   overflow: auto;
   background: var(--kit-sidebar);
   border-inline-end: 1px solid var(--kit-border);
 }
 .next-main {
-  display: flex;
+  position: relative;
+ display: flex;
   flex-direction: column;
   gap: 12px;
   flex: 1;
@@ -267,7 +269,8 @@
   gap: 8px;
 }
 .next-upload-list {
-  max-height: min(320px, 40vh);
+  position: relative;
+ max-height: min(320px, 40vh);
   overflow-y: auto;
 }
 .next-upload-list > .kit-row:last-child {
@@ -336,7 +339,8 @@
 }
 /* ── Preview (details pane): user text as text, an image scaled into the box ── */
 .next-preview-text {
-  margin: 0;
+  position: relative;
+ margin: 0;
   padding: 12px;
   max-height: 320px;
   overflow: auto;
@@ -475,7 +479,8 @@
 }
 /* ── System Logs: lines as text, newest first; a line opens to its full message and fields ── */
 .next-log {
-  margin: 0;
+  position: relative;
+ margin: 0;
   padding: 0;
   list-style: none;
   border: 1px solid var(--kit-border);

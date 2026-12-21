@@ -67,6 +67,7 @@ const NOT_IDENTITY: Record<string, string> = {
   's3client.ts activeAccessKeyId': 'the signed-in identity: disconnect() empties it',
   's3client.ts activeSecretAccessKey': 'the signed-in identity: disconnect() empties it',
   's3client.ts cachedClient': 'dropClient() resets it',
+  's3client.ts cachedProbeClient': 'dropClient() resets it',
   's3client.ts signedAs': 'dropClient() sets it',
   's3client.ts listBucketsShared': 'dropClient() resets it',
 };

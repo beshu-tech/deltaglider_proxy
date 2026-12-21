@@ -200,3 +200,19 @@ test('only the kit menu opens a react-aria Popover (it keeps clear of the fixed 
   expect(users).toEqual(['kit/Menu.tsx']);
   expect(readFileSync(join(__dirname, '..', 'kit/Menu.tsx'), 'utf8')).toContain('boundaryElement={bounds}');
 });
+
+// R9-1: an absolute child (.kit-sr-only) of an unpositioned scroller belongs to the page, so it lengthens the document and leaves a blank area.
+test('every scroll container of the kit and the screens is positioned', () => {
+  const unpositioned: string[] = [];
+  for (const [rel, css] of SHEETS) {
+    const rules = styleRules(css);
+    for (const r of rules) {
+      if (!/(?:^|;)\s*overflow(?:-[xy])?\s*:\s*(?:auto|scroll)\b/.test(r.body)) continue;
+      for (const sel of r.selector.split(',').map((s) => s.trim())) {
+        const positioned = rules.some((o) => o.selector.split(',').some((s) => s.trim() === sel) && /(?:^|;)\s*position\s*:\s*(?:relative|absolute|fixed|sticky)\b/.test(o.body));
+        if (!positioned) unpositioned.push(`${rel}: ${sel}`);
+      }
+    }
+  }
+  expect(unpositioned).toEqual([]);
+});

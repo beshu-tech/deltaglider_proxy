@@ -44,6 +44,7 @@ export function useObjectListing({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [isTruncated, setIsTruncated] = useState(false);
+  const [folderMarked, setFolderMarked] = useState(false);
   // When the shown rows after the first page were listed (a full listing
   // that went past page 1), or null: the status bar says how old they are.
   const [restListedAt, setRestListedAt] = useState<number | null>(null);
@@ -56,6 +57,7 @@ export function useObjectListing({
   const resetBrowseState = useCallback(() => {
     setObjects([]);
     setListedFolders([]);
+    setFolderMarked(false);
     setError(null);
     setRestListedAt(null);
     isInitialLoad.current = true;
@@ -160,6 +162,7 @@ export function useObjectListing({
         }
         setObjects(objs);
         setListedFolders(dirs);
+        setFolderMarked(listing.folderMarked === true);
         setConnected(true);
         setError(null);
         reconcile(objs, withVirtualFolders(dirs, virtualWritableChildren(prefix, dirs, writableRef.current)));
@@ -273,6 +276,7 @@ export function useObjectListing({
     loading,
     refreshing,
     isTruncated,
+    folderMarked,
     restListedAt,
     headCache,
     connected,

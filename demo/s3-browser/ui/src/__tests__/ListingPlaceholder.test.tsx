@@ -123,3 +123,10 @@ test('no visible bucket outranks a listing fault with an empty bucket name (R3-2
   expect(screen.getByText(/Ask an administrator for access/)).toBeInTheDocument();
   expect(screen.queryByText(/Could not load/)).toBeNull();
 });
+
+// R9-14: the marker of a New Folder… folder is no row, so the empty folder says "empty", not "check for a typo".
+test('a folder with its own marker is empty, a folder with none may be a typo', () => {
+  mount({ prefix: 'new/', folderMarked: true });
+  expect(screen.getByText('This folder is empty')).toBeInTheDocument();
+  expect(screen.queryByText('Nothing is stored here')).toBeNull();
+});

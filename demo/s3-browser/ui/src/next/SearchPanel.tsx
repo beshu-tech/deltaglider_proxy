@@ -25,6 +25,8 @@ import {
 } from './searchView';
 import { formatDateTime } from '../dateTime';
 import TruncatedName from '../components/TruncatedName';
+import { BREAKPOINT } from '../components/shared-styles';
+import { useIsNarrow } from '../useIsNarrow';
 
 export interface SearchPanelProps {
   bucket: string;
@@ -150,24 +152,33 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
     else onSubmitText(t);
   };
 
+  // A phone has no room for three columns: the whole path wraps and the time goes under it.
+  const phone = useIsNarrow(BREAKPOINT.phone);
   const columns: Column<SearchMatch, 'name' | 'size' | 'modified'>[] = [
     {
       id: 'name',
       label: 'Path',
       grow: true,
       render: (m) => (
-        <Link className="next-name" href={objectHref(m.key)}>
-          <Icon name="file" />
-          <TruncatedName text={m.key} />
-        </Link>
+        <span className={phone ? 'next-marked' : undefined}>
+          <Link className="next-name" href={objectHref(m.key)}>
+            <Icon name="file" />
+            {phone ? <span className="next-wrap">{m.key}</span> : <TruncatedName text={m.key} />}
+          </Link>
+          {phone && <span className="next-quiet next-caption">{relativeTime(m.last_modified)}</span>}
+        </span>
       ),
     },
     { id: 'size', label: 'Stored Size', align: 'end', render: (m) => formatBytes(m.size) },
-    {
-      id: 'modified',
-      label: 'Modified',
-      render: (m) => <span title={formatDateTime(m.last_modified)}>{relativeTime(m.last_modified)}</span>,
-    },
+    ...(phone
+      ? []
+      : [
+          {
+            id: 'modified' as const,
+            label: 'Modified',
+            render: (m: SearchMatch) => <span title={formatDateTime(m.last_modified)}>{relativeTime(m.last_modified)}</span>,
+          },
+        ]),
   ];
 
   const running = state.status === 'running';

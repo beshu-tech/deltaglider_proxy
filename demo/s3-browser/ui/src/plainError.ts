@@ -71,10 +71,12 @@ export function backendHealthSentence(status: 'auth-rejected' | 'unreachable' | 
   return probeCauseSentence(kind, detail);
 }
 
-/** Pure: the plain sentence for a server health cause ("<kind> (<detail>) — <advice>", `HealthVerdict::cause`), or the text as a sentence when it has another shape. */
+/** Pure: the plain sentence for a server health cause ("<kind> (<detail>) — <advice>", `HealthVerdict::cause`) or a storage error text; never the raw text. */
 export function healthCauseSentence(cause: string): string {
   const m = /^(credentials rejected|endpoint unreachable|backend erroring|data directory not served) \(([\s\S]*)\) — /.exec(cause);
-  return m ? probeCauseSentence(m[1], m[2]) : asSentence(cause);
+  if (m) return probeCauseSentence(m[1], m[2]);
+  // Any other text is a storage error: its words classify it, and it never shows as it is.
+  return knownErrorSentence(cause) ?? probeCauseSentence('endpoint unreachable', cause);
 }
 
 /** Pure: one plain sentence for a server error text, or null when the
@@ -85,6 +87,9 @@ function knownErrorSentence(text: string): string | null {
     const unchanged = /nothing was changed/i.test(text) ? ' Nothing was changed.' : '';
     return `${probeCauseSentence(probe[1], probe[2])}${unchanged}`;
   }
+  // The storage layer's text of a backend that did not answer ("Backend unavailable (timed out or unreachable): <where>: <cause>").
+  const down = /^Backend unavailable \(timed out or unreachable\): ([\s\S]*)$/.exec(text);
+  if (down) return probeCauseSentence('endpoint unreachable', down[1]);
   // A config validation error about a duration: "<what> <field>=<value> invalid: <parser message>".
   const duration = /([\w.]+)=(\S*) invalid: (.*)$/.exec(text);
   if (duration && DURATION_PARSE_ERROR.test(duration[3])) {

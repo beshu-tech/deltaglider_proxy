@@ -13,6 +13,8 @@ export interface ListResult {
   objects: S3Object[];
   folders: string[];
   isTruncated: boolean;
+  /** The folder that was listed has its own marker object: it exists, although it holds nothing. The marker is not in `objects`. */
+  folderMarked?: boolean;
   /** The listing stopped with more entries after this key. */
   continuesAfter?: string;
   /** How many LIST pages the listing read. */

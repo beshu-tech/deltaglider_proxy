@@ -77,7 +77,7 @@ import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
 import { useBannerDismissal } from '../bannerDismissal';
-import { ROWS_PER_PAGE, barReasons, bucketSavingsText, bucketTotalCaption, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
+import { ROWS_PER_PAGE, barReasons, bucketSavingsText, bucketTotalCaption, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast } from './objectsView';
 import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
@@ -248,11 +248,11 @@ export default function ObjectsPage({
   // A folder's own marker (New Folder) is not a row.
   // The hook filters by full key (classic); the name filter keeps only names that hold the query.
   // Rows of a delete that waits for its Undo leave the list at once.
-  const listed = useMemo(() => withoutMarker(s3.objects, prefix).filter((o) => !isHidden(bucket, o.key)), [s3.objects, prefix, isHidden, bucket]);
+  const listed = useMemo(() => s3.objects.filter((o) => !isHidden(bucket, o.key)), [s3.objects, isHidden, bucket]);
   const named = useMemo(() => filterByName(s3.folders, listed, prefix, q), [s3.folders, listed, prefix, q]);
   const objects = named.objects;
   // What "N of M" counts against while a filter is set: the rows before it.
-  const filteredOf = q ? { folders: s3.unfiltered.folders.length, objects: withoutMarker(s3.unfiltered.objects, prefix).filter((o) => !isHidden(bucket, o.key)).length } : undefined;
+  const filteredOf = q ? { folders: s3.unfiltered.folders.length, objects: s3.unfiltered.objects.filter((o) => !isHidden(bucket, o.key)).length } : undefined;
   const rows = useMemo(() => orderedRows(named.folders, objects, prefix, sort), [named.folders, objects, prefix, sort]);
   const note = filterNote({ q, truncated: s3.isTruncated, shown: rows.length });
   const selectionMode = s3.selectedKeys.size > 0 || s3.bulkRunning;
@@ -667,7 +667,7 @@ export default function ObjectsPage({
       ? { title: 'You Cannot List This Folder', description: cannotListHint(bucket, prefix) }
       : !q && !s3.showHidden && s3.allFolders.length > 0
       ? { title: 'Only System Files', description: onlyHiddenHint('folder') }
-      : prefix && !s3.objects.some((o) => o.key === prefix)
+      : prefix && !s3.folderMarked
         ? { title: 'Nothing Is Stored Here', description: nothingStoredHint(bucket, prefix, uploadHere) }
         : { title: prefix ? 'Empty Folder' : 'Empty Bucket', description: uploadHere ? 'Upload files to add them here' : undefined };
 

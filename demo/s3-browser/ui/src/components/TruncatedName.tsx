@@ -93,7 +93,7 @@ export default function TruncatedName({
       className={className}
       data-truncate=""
       title={title === false ? undefined : (title ?? text)}
-      style={{ display: 'flex', minWidth: 0, maxWidth: '100%', whiteSpace: 'nowrap', ...style }}
+      style={{ position: 'relative', display: 'flex', minWidth: 0, maxWidth: '100%', whiteSpace: 'nowrap', ...style }}
     >
       {split && tail ? (
         <>

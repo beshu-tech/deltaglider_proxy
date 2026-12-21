@@ -32,6 +32,7 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
     prefix: '',
     loading: false,
     isTruncated: false,
+    folderMarked: false,
     error: null,
     selectedKeys: new Set(),
     bulkRunning: false,

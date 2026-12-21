@@ -109,6 +109,7 @@ export default function useS3Browser(options: UseS3BrowserOptions) {
     loading: listing.loading,
     refreshing: listing.refreshing,
     isTruncated: listing.isTruncated,
+    folderMarked: listing.folderMarked,
     restListedAt: listing.restListedAt,
     headCache: listing.headCache,
     deltaSummary,

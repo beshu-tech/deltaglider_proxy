@@ -74,8 +74,7 @@ test('an administrator session gets no tip', async () => {
 });
 
 test('a folder made with New Folder… holds its marker, so it is an Empty Folder and not a typo', async () => {
-  const marker = { key: 'old/', size: 0, lastModified: '2026-12-01T10:00:00.000Z', etag: '""', headers: {} };
-  showObjects(DELETER, { s3: { objects: [marker], folders: [], prefix: 'old/' }, uploads: true });
+  showObjects(DELETER, { s3: { objects: [], folders: [], prefix: 'old/', folderMarked: true }, uploads: true });
   expect(await screen.findByText('Empty Folder')).toBeInTheDocument();
   expect(screen.queryByText('Nothing Is Stored Here')).toBeNull();
 });

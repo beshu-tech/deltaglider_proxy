@@ -21,6 +21,8 @@ interface Props {
   onlyHiddenEntries: boolean;
   /** The folder had rows a moment ago: the user emptied it (a delete or a move). */
   emptied?: boolean;
+  /** The folder has its own marker (New Folder…): it exists, so it is empty, not a typo. */
+  folderMarked?: boolean;
   /** null until the sidebar has listed the buckets. */
   bucketCount: number | null;
   /** The bucket list failed because the keys do not sign in. */
@@ -55,6 +57,7 @@ export default function ListingPlaceholder({
   error,
   onlyHiddenEntries,
   emptied = false,
+  folderMarked = false,
   bucketCount,
   signInNeeded = false,
   onSignIn,
@@ -160,10 +163,11 @@ export default function ListingPlaceholder({
       <EmptyState icon={<FolderOpenOutlined />} title={`${location} is now empty.`} action={uploadHere} secondaryAction={goUp} />
     );
   }
+  if (prefix && folderMarked) {
+    return <EmptyState icon={<FolderOpenOutlined />} title="This folder is empty" action={uploadHere} secondaryAction={goUp} />;
+  }
   if (prefix) {
-    // The proxy stores no folder markers: a folder exists only while it
-    // holds files, so an empty listing here is as likely a typo in the path
-    // as an empty folder.
+    // With no marker a folder exists only while it holds files: an empty listing is as likely a typo.
     return (
       <EmptyState
         icon={<FolderOpenOutlined />}

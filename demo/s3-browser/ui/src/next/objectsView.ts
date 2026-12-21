@@ -126,11 +126,6 @@ export function transferToast(outcome: BulkTransferOutcome, openDestination: (()
   return outcome.succeeded > 0 && openDestination ? { title, action: { label: 'Open Folder', onAction: openDestination } } : { title };
 }
 
-/** The objects of a folder listing without the folder's own marker (key = the prefix): it is not a row. Pure. */
-export function withoutMarker(objects: S3Object[], prefix: string): S3Object[] {
-  return prefix && objects.some((o) => o.key === prefix) ? objects.filter((o) => o.key !== prefix) : objects;
-}
-
 /** S3 caps a key at 1,024 bytes of UTF-8. */
 const MAX_KEY_BYTES = 1024;
 

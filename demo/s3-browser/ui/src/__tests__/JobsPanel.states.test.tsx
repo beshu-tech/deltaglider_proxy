@@ -59,3 +59,13 @@ test('a finished run: a neutral kind tag, and the outcome without a bar', async 
   expect(meter).toHaveAttribute('data-bar', 'off');
   expect(meter.querySelector('.dg-meter-track')).toBeNull();
 });
+
+// R8-9: a scope reads "source → destination": it wraps whole, never cut in the middle.
+test('a long scope shows whole in the table, never cut in the middle', async () => {
+  const scope = 'releases/builds/ → releases-mirror';
+  http.on('GET', RUNS, json({ runs: [{ ...done, scope: { bucket: 'releases', prefix: 'builds/', target: 'releases-mirror' } }] }));
+  renderWithQuery(<JobsPanel />);
+  const cell = (await screen.findAllByText(scope))[0];
+  expect(cell.closest('[data-truncate]')).toBeNull();
+  expect(cell).toHaveAttribute('title', scope);
+});

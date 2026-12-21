@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BackendsPanel from '../components/BackendsPanel';
-import { healthCauseSentence } from '../plainError';
+import { healthCauseSentence, plainError } from '../plainError';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -35,4 +35,12 @@ test('a server cause becomes one plain sentence, not the raw health text', () =>
     .toBe('The proxy cannot use /data/gone: no such file or directory.');
   expect(healthCauseSentence('endpoint unreachable (dns error: failed to lookup address information) — check endpoint / network / DNS'))
     .toBe('The proxy cannot find the endpoint host name (DNS).');
+});
+
+// R9-5: the storage layer's own text of a down backend never reaches a banner.
+test('a raw storage error about a down backend becomes a plain sentence, in the cause and in any failure', () => {
+  const raw = "Backend unavailable (timed out or unreachable): backend 'minio': list_buckets on bucket '': dispatch failure";
+  expect(healthCauseSentence(raw)).toBe('The proxy cannot reach the endpoint.');
+  expect(plainError(new Error(raw), 'The listing failed.').text).toBe('The proxy cannot reach the endpoint.');
+  expect(healthCauseSentence('some new backend wording: 500')).toBe('The proxy cannot reach the endpoint.');
 });

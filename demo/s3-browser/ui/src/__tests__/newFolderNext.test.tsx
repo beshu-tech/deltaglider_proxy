@@ -70,7 +70,7 @@ test('a refused write keeps the dialog, the name and the reason', async () => {
 });
 
 test('the marker of an empty folder is not a nameless row: the folder shows as empty', async () => {
-  showObjects(DELETER, { s3: { prefix: 'new/', objects: [{ key: 'new/', size: 0, lastModified: '2026-12-01T10:00:00.000Z', etag: '', headers: {} }], folders: [] } });
+  showObjects(DELETER, { s3: { prefix: 'new/', objects: [], folders: [], folderMarked: true } });
   expect(await screen.findByText('Empty Folder')).toBeInTheDocument();
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.queryByText(/1 object/)).toBeNull();

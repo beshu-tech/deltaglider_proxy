@@ -619,7 +619,8 @@
   pointer-events: none;
 }
 .kit-popover {
-  /* react-aria sizes it as a border box: a content box made it 10 px taller than the room it measured. */
+  position: relative;
+ /* react-aria sizes it as a border box: a content box made it 10 px taller than the room it measured. */
   box-sizing: border-box;
   overscroll-behavior: contain;
   z-index: 1010;
@@ -752,7 +753,8 @@
   z-index: 1010;
 }
 .kit-dialog {
-  width: min(440px, 100%);
+  position: relative;
+ width: min(440px, 100%);
   max-height: 100%;
   overflow: auto;
   border-radius: var(--kit-radius-lg);
@@ -861,7 +863,8 @@
   border-start-end-radius: var(--kit-radius-inner);
 }
 .kit-palette__list {
-  flex: 1;
+  position: relative;
+ flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 4px;
@@ -916,7 +919,8 @@
 
 /* ── Utility pane ── */
 .kit-pane {
-  display: flex;
+  position: relative;
+ display: flex;
   flex-direction: column;
   gap: 24px;
   padding: 16px 12px 32px;
@@ -1408,7 +1412,8 @@
   line-height: 1.4;
 }
 .kit-adialog__content {
-  display: flex;
+  position: relative;
+ display: flex;
   flex-direction: column;
   gap: 24px;
   padding: 12px 12px 24px;

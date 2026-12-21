@@ -261,9 +261,9 @@ export default function JobsPanel({ search }: Props) {
       render: (r) => {
         const scope = scopeText(r.scope);
         return (
-          // Cut in the middle: bucket/prefix scopes differ at the end (D5).
-          <Text type="secondary" style={{ display: 'flex', minWidth: 0, fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-            <TruncatedName text={scope || '—'} />
+          // A scope reads "source → destination": it wraps and is never cut, so the arrow stays; the title holds the value too.
+          <Text type="secondary" title={scope || undefined} style={{ display: 'block', minWidth: 0, overflowWrap: 'anywhere', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+            {scope || '—'}
           </Text>
         );
       },
