@@ -22,6 +22,7 @@ async function seed(page: Page, baseURL: string | undefined) {
 }
 
 /** What a menu must hold: its box inside the visible area above the fixed bars, and every item reachable (scrolled to inside the box, then hit). */
+// RAC keeps a new popover at opacity 0 until it is placed; wait for opacity 1 before this.
 async function menuProblems(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const problems: string[] = [];
@@ -53,7 +54,7 @@ for (const [width, height] of [[390, 844], [820, 700], [1280, 600]]) {
     for (const i of [0, 3, 8, FILES.length - 1]) {
       await rows.nth(i).scrollIntoViewIfNeeded();
       await rows.nth(i).getByRole('button', { name: /Menu$/ }).click();
-      await expect(page.locator('.kit-popover')).toBeVisible();
+      await expect(page.locator('.kit-popover')).toHaveCSS('opacity', '1');
       expect(await menuProblems(page), `row ${i}`).toEqual([]);
       await page.keyboard.press('Escape');
       await expect(page.locator('.kit-popover')).toBeHidden();
@@ -68,7 +69,7 @@ test('a short phone viewport keeps the Main Menu in the visible area', async ({ 
   await seed(page, baseURL);
   await page.goto(`/_/browse/${BUCKET}/?ui=next`);
   await page.getByRole('button', { name: 'Main Menu' }).click();
-  await expect(page.locator('.kit-popover')).toBeVisible();
+  await expect(page.locator('.kit-popover')).toHaveCSS('opacity', '1');
   expect(await menuProblems(page)).toEqual([]);
   await context.close();
 });
