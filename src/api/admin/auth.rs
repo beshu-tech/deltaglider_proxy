@@ -1481,6 +1481,7 @@ pub async fn require_admin_gui_session(
         token,
         client_ip,
     });
+    let actor = crate::audit::Starter::new(actor, request.headers());
     Ok(crate::audit::with_actor(actor, next.run(request))
         .await
         .into_response())
@@ -1564,6 +1565,7 @@ pub async fn require_bulk_session(
         .insert(SessionOwner(crate::session::SessionStore::owner_tag(
             &token,
         )));
+    let actor = crate::audit::Starter::new(actor, request.headers());
     Ok(crate::audit::with_actor(
         actor,
         crate::deltaglider::spool::as_principal(&principal, next.run(request)),

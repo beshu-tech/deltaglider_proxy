@@ -78,6 +78,21 @@ pub struct GateArm {
 /// One-off rows only.
 const ONEOFF: &str = "rule IS NULL";
 
+/// `scope` plus `by`, the session that makes the request: THE place where a one-off learns its
+/// starter, so the worker's audit entries name it. No session (a worker, a boot): unchanged.
+fn with_starter(scope: &str) -> String {
+    let Some(by) = crate::audit::current_starter() else {
+        return scope.to_string();
+    };
+    match serde_json::from_str::<serde_json::Value>(scope) {
+        Ok(serde_json::Value::Object(mut o)) => {
+            o.insert("by".into(), serde_json::json!(by));
+            serde_json::Value::Object(o).to_string()
+        }
+        _ => scope.to_string(),
+    }
+}
+
 impl JobStore<'_> {
     /// Queue a one-off job on `bucket`. `Ok(None)` when the bucket already
     /// has an active job that holds it (the unique index fires; a 409).
@@ -123,6 +138,7 @@ impl JobStore<'_> {
     ) -> Result<Option<i64>, ConfigDbError> {
         use crate::config_db::{classify_sqlite_error, SqliteErrorClass};
         let owner = not_before.map(|_| super::DEFERRED_OWNER);
+        let scope = &with_starter(scope);
         match self.conn().execute(
             "INSERT INTO job_runs
                 (kind, origin, scope, params, status, phase, created_at, updated_at,

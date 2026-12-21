@@ -1,6 +1,7 @@
 // #212 on the Objects screen: folder and bucket savings, the backend-down banner, the details wording; admin sessions only.
 import { screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, expect, test } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, test, vi } from 'vitest';
 import type { WhoamiResponse } from '../adminApi';
 import type { DeltaSummary } from '../deltaSummary';
 import { invalidateListBucketsCache } from '../s3client';
@@ -46,11 +47,17 @@ beforeEach(() => {
 const adminScreen = (s3 = {}, props = {}) => showObjects(ADMIN, { s3, props: { adminSession: true, ...props } });
 const requested = (path: string) => http.calls.filter((c) => c.path.split('?')[0] === path);
 
-test('a folder with a snapshot shows its original size, size on disk and saving; no scan starts', async () => {
-  adminScreen({ deltaSummary: SNAPSHOT });
-  expect(await screen.findByText('With subfolders: 10.0 MiB · 2.0 MiB on disk · 80% saved')).toBeInTheDocument();
+test('a folder with a snapshot shows its original size, size on disk and saving as estimates with the scan age; no scan starts', async () => {
+  adminScreen({ deltaSummary: SNAPSHOT, prefix: 'app/' });
+  expect(await screen.findByText(/^With subfolders: ≈ 10\.0 MiB · ≈ 2\.0 MiB on disk · ≈ 80% saved · scanned .+ ago$/)).toBeInTheDocument();
   await screen.findByRole('link', { name: 'a.txt' });
   expect(http.calls.filter((c) => c.method !== 'GET' && c.method !== 'HEAD')).toEqual([]);
+});
+
+test('the bucket root shows the saving from the running counter, not from a scan snapshot', async () => {
+  adminScreen({ deltaSummary: SNAPSHOT });
+  expect(await screen.findByText(/^Bucket total ≈ .+ · 4 objects · ≈ .+ on disk · ≈ 80% saved/)).toBeInTheDocument();
+  expect(screen.queryByText(/With subfolders/)).toBeNull();
 });
 
 test('a folder with no snapshot shows no savings caption and sends no POST /jobs', async () => {
@@ -109,4 +116,24 @@ test('the details pane says a delta is stored against the folder baseline, with 
   const pane = await screen.findByRole('complementary', { name: 'v2.zip' });
   const caption = within(pane).getByText('Stored as a delta against this folder’s baseline');
   expect(caption.closest('section')?.querySelector('a')).toBeNull();
+});
+
+test('an admin can rescan the bucket from the folder menu: one scan job, then the list reads again', async () => {
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 9, id: 'maintenance:9' }));
+  http.on('GET', /^\/_\/api\/admin\/usage\/releases/, json({ bucket: 'releases', prefix: '', scan: null, children: [], running: null, last_run: { job_id: 9, status: 'completed' } }));
+  const mutate = vi.fn();
+  const user = userEvent.setup();
+  adminScreen({ mutate });
+  await user.click(await screen.findByRole('button', { name: 'Folder Menu' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Rescan Bucket' }));
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs')[0]?.body).toMatchObject({ kind: 'scan', params: { bucket: 'releases' } }));
+  await waitFor(() => expect(mutate).toHaveBeenCalled());
+});
+
+test('a session that is not an administrator has no rescan item', async () => {
+  const user = userEvent.setup();
+  showObjects(DELETER, { s3: {}, props: { adminSession: false } });
+  await user.click(await screen.findByRole('button', { name: 'Folder Menu' }));
+  await screen.findByRole('menuitem', { name: 'Refresh' });
+  expect(screen.queryByRole('menuitem', { name: 'Rescan Bucket' })).toBeNull();
 });

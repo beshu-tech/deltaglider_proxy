@@ -52,12 +52,14 @@ export function listingCaption(folders: number, objects: S3Object[], truncated: 
 }
 
 /**
- * The line of a bucket's whole size: "Bucket total 5.6 KiB · 301 objects · 0% of 1.0 GiB quota". The quota
+ * The line of a bucket's whole size: "Bucket total 5.6 KiB · 301 objects · 1.1 KiB on disk · 80% saved · 0% of 1.0 GiB quota". The quota
  * compares with the bytes stored; a quota of 0 freezes the bucket. No counter: null. Pure.
  */
 export function bucketTotalCaption(counter: Counter | null, quotaBytes: number | null | undefined): string | null {
   if (!counter) return null;
   const parts = [`Bucket total ${about(counter)}${formatBytes(counter.logical_bytes)}`, `${count(counter.object_count)} ${noun(counter.object_count, 'object')}`];
+  const saved = bucketSavingsText(counter);
+  if (saved) parts.push(`${about(counter)}${formatBytes(counter.stored_bytes)} on disk`, saved);
   if (quotaBytes === 0) parts.push('Frozen (quota 0)');
   else if (quotaBytes != null) parts.push(`${about(counter)}${Math.min(999, Math.round((counter.stored_bytes / quotaBytes) * 100))}% of ${formatBytes(quotaBytes)} quota`);
   return parts.join(' · ');
@@ -144,17 +146,16 @@ export function folderNameError(name: string, prefix: string, folders: string[])
 }
 
 /**
- * The savings of the folder from its newest scan (`GET /usage/{bucket}?prefix`): original size, size on
- * disk, saving. An estimate says ≈ and the age of the scan. No snapshot or an empty one: null. Pure.
+ * The savings of a folder from its newest scan (`GET /usage/{bucket}?prefix`): original size, size on
+ * disk, saving. A scan is a past count and a write after it is not in it, so every figure says ≈ and
+ * the age of the scan. The bucket root has no line: its sizes come from the running counter
+ * (`bucketTotalCaption`), the one reader. No snapshot or an empty one: null. Pure.
  */
-export function savingsCaption(summary: DeltaSummary | null, now = Date.now()): string | null {
-  if (!summary) return null;
+export function savingsCaption(summary: DeltaSummary | null, prefix: string, now = Date.now()): string | null {
+  if (!summary || !prefix) return null;
   const view = summarizeScopeSavings(summary.originalBytes, summary.storedBytes);
   if (view.empty) return null;
-  const about = summary.estimated ? '≈ ' : '';
-  const parts = [`With subfolders: ${about}${formatBytes(summary.originalBytes)}`, `${formatBytes(summary.storedBytes)} on disk`, `${about}${view.pct}% saved`];
-  if (summary.estimated) parts.push(`scanned ${relativeTime(summary.scannedAt, { now })}`);
-  return parts.join(' · ');
+  return `With subfolders: ≈ ${formatBytes(summary.originalBytes)} · ≈ ${formatBytes(summary.storedBytes)} on disk · ≈ ${view.pct}% saved · scanned ${relativeTime(summary.scannedAt, { now })}`;
 }
 
 /** The saving of a bucket from its running counter (`GET /usage`), or null when it saves nothing. Pure. */

@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { startBucketScan, stopBucketScan } from '../adminApi/bucketScan';
 import { getUsage, type ScanProgress } from '../adminApi/scanner';
-import { initialScanQueue, scanQueueReducer, scanRunEnd } from '../scanQueue';
+import { initialScanQueue, scanQueueReducer, scanRunEnd, stopNotice } from '../scanQueue';
 
 /** The progress of the head's scan, with its bucket. */
 export type QueueProgress = ScanProgress & { bucket: string };
@@ -91,7 +91,12 @@ export function useBucketScanQueue(onSettled: () => void, onNotice: (text: strin
 
   const cancelHead = useCallback((bucket: string) => {
     const job = jobRef.current;
-    if (job && job.bucket === bucket) stopBucketScan(job.jobId).catch(() => {});
+    if (job && job.bucket === bucket) {
+      stopBucketScan(job.jobId).then(
+        () => dispatch({ type: 'notice', text: stopNotice(null) }),
+        (e: unknown) => dispatch({ type: 'notice', text: stopNotice(e) }),
+      );
+    }
     jobRef.current = null;
     setProgress(null);
   }, []);

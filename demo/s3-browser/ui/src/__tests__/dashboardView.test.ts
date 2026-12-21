@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { parsePrometheus } from '../components/dashboard/prometheus';
 import { NO_VALUE } from '../kit/logic';
-import { dashboardFigures, diskMeters, MAX_BUCKET_BARS, MAX_HISTORY, liveFigures, nextSnapshot, rateText, uptimeText, usageFigures, type HistoryPoint, type UsageOptions } from '../next/dashboardView';
+import { dashboardFigures, diskMeters, scanningText, MAX_BUCKET_BARS, MAX_HISTORY, liveFigures, nextSnapshot, rateText, uptimeText, usageFigures, type HistoryPoint, type UsageOptions } from '../next/dashboardView';
 import { bucketRows, savingsOf, sizeText } from '../next/bucketsView';
 import { DEFAULT_COST_RATE } from '../savings';
 import { ringShare, stackSeries } from '../kit/chartLogic';
@@ -48,7 +48,7 @@ describe('dashboard figures', () => {
     const start = 1_000_000;
     const text = `deltaglider_build_info{version="1.0.0",backend_type="mixed"} 1\nprocess_start_time_seconds ${start}\n`;
     expect(dashboardFigures(parsePrometheus(text), { now: (start + 3 * 3600 + 120) * 1000, version: '2.3.3' }).caption).toBe('Version 2.3.3 · mixed backends · up 3h 2m');
-    expect(dashboardFigures(m, { now: 0, version: undefined }).caption).toBe('Version 9.9.9 · filesystem storage');
+    expect(dashboardFigures(m, { now: 0, version: undefined }).caption).toBe('Version 9.9.9 · filesystem storage · peak memory 256.0 MiB');
   });
 
   test('uptime in the largest units', () => {
@@ -96,7 +96,7 @@ describe('storage savings from the scans and the usage counters', () => {
   test('the ring share, the totals and one split bar per bucket, largest original first', () => {
     const f = figures([bucket('small', 1024, 512), bucket('big', 4096, 1024), bucket('empty', 0, 0)]);
     expect(f.share).toBeCloseTo(0.7);
-    expect(f.total).toEqual({ stored: '1.5 KiB', original: '5.0 KiB', saved: '3.5 KiB', share: '70.0%', contents: '3 objects in 3 buckets', monthly: '<$0.01/mo' });
+    expect(f.total).toEqual({ stored: '1.5 KiB', original: '5.0 KiB', saved: '3.5 KiB', share: '70.0%', contents: '3 objects in 3 buckets', monthly: 'under $0.01/mo' });
     expect(f.bars.map((b) => [b.name, b.parts, b.text, b.detail])).toEqual([
       ['big', [1024, 3072], '75.0% saved', '1.0 KiB stored of 4.0 KiB · scanned 59m ago'],
       ['small', [512, 512], '50.0% saved', '512 B stored of 1.0 KiB · scanned 59m ago'],
@@ -207,8 +207,15 @@ describe('storage savings from the scans and the usage counters', () => {
     expect(figures(list).opportunity).toBeNull();
   });
 
-  test('a cost under one cent reads "<$0.01/mo", never $0.00', () => {
-    expect(figures([bucket('a', 3_000_000, 1_000_000)]).total.monthly).toBe('<$0.01/mo');
+  test('a cost under one cent reads "under $0.01/mo", never $0.00 or "<$0.01"', () => {
+    expect(figures([bucket('a', 3_000_000, 1_000_000)]).total.monthly).toBe('under $0.01/mo');
+  });
+
+  test('a gain under one cent says so in words: never "+$0.00"', () => {
+    // 2 MiB with compression off, at the fleet ratio of 1/3: about $0.00002 a month.
+    const f = figures([bucket('a', 3_000_000, 1_000_000), bucket('plain', 2_000_000, 2_000_000)], [], { compressionOff: new Set(['plain']) });
+    expect(f.opportunity).toEqual({ monthly: 'under $0.01/mo', rows: [{ name: 'plain', text: '1.9 MiB · est. under $0.01/mo' }] });
+    expect(JSON.stringify(f)).not.toMatch(/\+\$0\.00|<\$0\.01/);
   });
 
   test('a bucket that a scan runs on says so', () => {
@@ -220,6 +227,12 @@ describe('storage savings from the scans and the usage counters', () => {
     const f = usageFigures(['a'], [bucket('a', 1000, 250)], new Set(), OPTS);
     expect([f.unscanned, f.cta, f.toScan]).toEqual([0, 'Rescan all', ['a']]);
   });
+});
+
+test('the scan line agrees with the number of buckets that wait', () => {
+  expect(scanningText('releases', 0)).toBe('Scanning releases');
+  expect(scanningText('releases', 1)).toBe('Scanning releases. 1 more bucket waits');
+  expect(scanningText('releases', 3)).toBe('Scanning releases. 3 more buckets wait');
 });
 
 test('the backend type never claims one backend: it names the storage', async () => {

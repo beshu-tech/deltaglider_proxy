@@ -20,15 +20,17 @@ const summary = (over: Partial<DeltaSummary> = {}): DeltaSummary => ({
 });
 
 describe('savings caption of a folder', () => {
-  test('a snapshot shows the original size, the size on disk and the saving', () => {
-    expect(savingsCaption(summary(), NOW)).toBe('With subfolders: 10.0 MiB · 2.0 MiB on disk · 80% saved');
+  test('a snapshot shows the original size, the size on disk and the saving, each as an estimate, and the age of the scan', () => {
+    expect(savingsCaption(summary(), 'app/', NOW)).toBe('With subfolders: ≈ 10.0 MiB · ≈ 2.0 MiB on disk · ≈ 80% saved · scanned 3h ago');
+    // A snapshot that no write could change is not told apart from one a write changed: both say so.
+    expect(savingsCaption(summary({ estimated: true }), 'app/', NOW)).toBe(savingsCaption(summary(), 'app/', NOW));
   });
-  test('an estimated snapshot says ≈ and how old the scan is', () => {
-    expect(savingsCaption(summary({ estimated: true }), NOW)).toBe('With subfolders: ≈ 10.0 MiB · 2.0 MiB on disk · ≈ 80% saved · scanned 3h ago');
+  test('the bucket root has no snapshot line: its sizes come from the running counter', () => {
+    expect(savingsCaption(summary(), '', NOW)).toBeNull();
   });
   test('no snapshot, or an empty one: no caption', () => {
-    expect(savingsCaption(null, NOW)).toBeNull();
-    expect(savingsCaption(summary({ originalBytes: 0, storedBytes: 0 }), NOW)).toBeNull();
+    expect(savingsCaption(null, 'app/', NOW)).toBeNull();
+    expect(savingsCaption(summary({ originalBytes: 0, storedBytes: 0 }), 'app/', NOW)).toBeNull();
   });
   // The cases of savings.ts: never 100, never negative.
   test.each([
@@ -38,8 +40,8 @@ describe('savings caption of a folder', () => {
     [1000, 1000, '0% saved'],
     [1000, 995, '0% saved'],
   ])('original %i, stored %i: %s', (original, stored, words) => {
-    const text = savingsCaption(summary({ originalBytes: original, storedBytes: stored }), NOW)!;
-    expect(text.endsWith(words)).toBe(true);
+    const text = savingsCaption(summary({ originalBytes: original, storedBytes: stored }), 'app/', NOW)!;
+    expect(text).toContain(`≈ ${words} · scanned`);
     if (stored > 0) expect(text).not.toMatch(/100%|-\d/);
   });
 });

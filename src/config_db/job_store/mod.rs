@@ -191,6 +191,8 @@ pub struct JobRun {
     /// The bucket of a one-off ("" for a rule run).
     pub bucket: String,
     pub params: Option<String>,
+    /// The admin session that started a one-off, from its scope; `None` for a job that no session started.
+    pub started_by: Option<crate::audit::Starter>,
     pub status: RunStatus,
     /// The phase of a one-off ("" for a rule run).
     pub phase: String,
@@ -255,6 +257,7 @@ impl JobRun {
             via: None,
             bucket: bucket.into(),
             params: None,
+            started_by: None,
             status,
             phase: phase.into(),
             counters: RunCounters::default(),
@@ -274,7 +277,7 @@ impl JobRun {
 
 const RUN_COLUMNS: &str = "id, kind, rule, origin, COALESCE(bucket, ''), params, status, phase, \
      counters, cursor, cursor_scope, lease_owner, lease_expires_at, created_at, started_at, \
-     finished_at, updated_at, note, json_extract(scope, '$.via')";
+     finished_at, updated_at, note, json_extract(scope, '$.via'), json_extract(scope, '$.by')";
 
 fn row_to_run(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobRun> {
     let counters: Option<String> = r.get(8)?;
@@ -305,6 +308,9 @@ fn row_to_run(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobRun> {
             .get::<_, Option<String>>(18)?
             .as_deref()
             .and_then(StartedVia::parse),
+        started_by: r
+            .get::<_, Option<String>>(19)?
+            .and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 

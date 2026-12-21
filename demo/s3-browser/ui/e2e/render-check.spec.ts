@@ -4253,9 +4253,9 @@ test.describe('Savings and backend health', () => {
 
         // A folder with a snapshot: original size, size on disk and the saving.
         await adminAt(page, `/_/browse/${SV}/app/?ui=next`);
-        await expect(main.getByText(/^With subfolders: .+ on disk · \d+% saved$/)).toBeVisible({ timeout: 30_000 });
+        await expect(main.getByText(/^With subfolders: ≈ .+ on disk · ≈ \d+% saved · scanned .+$/)).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `savings-${tag}`);
-        // The bucket root has no snapshot: no caption.
+        // The bucket root reads the running counter: no snapshot line.
         await page.goto(`/_/browse/${SV}/?ui=next`);
         await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
         await expect(main.getByText(/^With subfolders/)).toHaveCount(0);

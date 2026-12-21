@@ -69,6 +69,7 @@ export function dashboardFigures(m: Metrics, { now, version }: { now: number; ve
     shownVersion && `Version ${shownVersion}`,
     backend && backendTypeWords(backend),
     uptime && `up ${uptime}`,
+    val(m, 'process_peak_rss_bytes') > 0 && `peak memory ${formatBytes(val(m, 'process_peak_rss_bytes'))}`,
   ].filter(Boolean).join(' · ');
 
   const used = val(m, 'deltaglider_cache_size_bytes');
@@ -239,10 +240,26 @@ export interface UsageOptions {
 /** A bucket under this size is left out of "Left on the table": its estimate is noise. */
 const OPPORTUNITY_MIN_BYTES = 1024 * 1024;
 
-/** "$1.50", "<$0.01" (a sub-cent amount is not zero); the classic Analytics rule. */
+/** A money amount below one cent: it is not zero and it is not one cent. */
+const UNDER_A_CENT = 'under $0.01';
+
+/** "$1.50", "under $0.01" (a sub-cent amount is not zero). */
 function dollars(v: number): string {
-  return v > 0 && v < 0.01 ? '<$0.01' : `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return v > 0 && v < 0.01 ? UNDER_A_CENT : `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
+
+/** "+$1.50", "under $0.01", "$0.00": a gain never reads "+$0.00" and never "+under". */
+function gain(v: number): string {
+  return v < 0.01 ? dollars(v) : `+${dollars(v)}`;
+}
+
+/** The line above the Stop button: what scans and how many buckets wait. */
+export function scanningText(head: string, waiting: number): string {
+  return `Scanning ${head}${waiting > 0 ? `. ${waiting} more ${noun(waiting, 'bucket')} ${waiting === 1 ? 'waits' : 'wait'}` : ''}`;
+}
+
+/** The lead sentence of the savings caption when every bucket is scanned. */
+export const COUNTER_LEAD = 'Each bucket size is its running counter, which every write updates and a scan checks against the backend';
 
 /** "at $0.00524/GiB". */
 function rateWords(rate: number): string {
@@ -349,7 +366,7 @@ export function usageFigures(names: readonly string[], list: readonly BucketUsag
     /** "releases saves the most: 1.9 MiB"; null when no bucket saves. */
     biggest: best ? biggestSaveSentence(best.name, formatBytes(best.saved)) : null,
     /** What the buckets with compression off would save at the fleet's ratio; null when none is worth a line. */
-    opportunity: off.length > 0 ? { monthly: `+$${off.reduce((a, r) => a + r.monthly, 0).toFixed(2)}/mo`, rows: off.map((r) => ({ name: r.name, text: `${formatBytes(r.logical)} · est. +$${r.monthly.toFixed(2)}/mo` })) } : null,
+    opportunity: off.length > 0 ? { monthly: `${gain(off.reduce((a, r) => a + r.monthly, 0))}/mo`, rows: off.map((r) => ({ name: r.name, text: `${formatBytes(r.logical)} · est. ${gain(r.monthly)}/mo` })) } : null,
     bars: bars.slice(0, MAX_BUCKET_BARS),
     more: Math.max(0, bars.length - MAX_BUCKET_BARS),
   };

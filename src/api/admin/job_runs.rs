@@ -80,7 +80,10 @@ fn run_origin(r: &JobRun) -> (&'static str, Option<String>) {
         super::bucket_scan::QUOTA_ORIGIN => ("quota", None),
         crate::maintenance::conversion::BOOT_ORIGIN => ("boot", None),
         crate::maintenance::conversion::CONFIG_ORIGIN => ("config", None),
-        _ => ("admin", who()),
+        _ => (
+            "admin",
+            r.started_by.as_ref().map(|s| s.user.clone()).or_else(who),
+        ),
     }
 }
 

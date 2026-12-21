@@ -32,6 +32,10 @@ describe('objectsView', () => {
     expect(bucketTotalCaption(counter, 0)).toBe('Bucket total 5.6 KiB · 301 objects · Frozen (quota 0)');
     expect(bucketTotalCaption({ ...counter, approximate: true }, 4 * 1024 ** 2)).toBe('Bucket total ≈ 5.6 KiB · 301 objects · ≈ 25% of 4.0 MiB quota');
     expect(bucketTotalCaption(null, 1024)).toBeNull();
+    // A bucket that saves says what sits on disk and the saving, from the same counter.
+    const saving = { object_count: 12, logical_bytes: 6.6 * 1024 ** 2, stored_bytes: 1.1 * 1024 ** 2, approximate: false };
+    expect(bucketTotalCaption(saving, null)).toBe('Bucket total 6.6 MiB · 12 objects · 1.1 MiB on disk · 83% saved');
+    expect(bucketTotalCaption({ ...saving, approximate: true }, null)).toBe('Bucket total ≈ 6.6 MiB · 12 objects · ≈ 1.1 MiB on disk · ≈ 83% saved');
   });
 
   test('selection title and the transfer verb', () => {

@@ -645,21 +645,29 @@ async fn run_kind<K: JobKind<Outcome = ()>>(kind: K, run: &RunCtx, id: i64) -> R
 }
 
 /// One audit entry of a one-off job: a record, or traffic for a kind that any browser session can start.
+/// It names the session that started the job and its address; a job that no session started names its origin.
 fn audit_job(job: &JobRun, action: &str, bucket: &str) {
     let record = Kind::parse(&job.kind).is_none_or(Kind::audits_as_record);
-    let write = if record {
-        crate::audit::audit_log
-    } else {
-        crate::audit::audit_traffic
-    };
-    write(
+    let (user, ip) = job
+        .started_by
+        .as_ref()
+        .map_or((job.origin.as_str(), "unknown"), |s| {
+            (s.user.as_str(), s.ip.as_str())
+        });
+    let target = format!("job:{}", job.id);
+    let event = crate::audit::AuditEvent {
         action,
-        job.origin.as_str(),
-        &format!("job:{}", job.id),
-        &axum::http::HeaderMap::new(),
+        user,
+        target: &target,
+        ip,
         bucket,
-        "",
-    );
+        ..Default::default()
+    };
+    if record {
+        crate::audit::audit_event(&event);
+    } else {
+        crate::audit::audit_traffic_event(&event);
+    }
 }
 
 /// Execute one claimed job to a terminal state. Never panics the loop:
@@ -2362,6 +2370,42 @@ mod tests {
         post_flip_save_stops().lock().insert(job.id, 3);
         forget_transient_stops(&job);
         assert!(!post_flip_save_stops().lock().contains_key(&job.id));
+    }
+
+    /// The start and end entries of a job name who started it, not the
+    /// placeholder "admin" with no address.
+    #[tokio::test]
+    async fn a_job_audit_names_the_session_that_started_it() {
+        let db = JobsDb::in_memory("job-audit-starter-test-key-0123456789abcdef").unwrap();
+        let id = crate::audit::with_actor(
+            crate::audit::Starter {
+                user: "ux-admin".into(),
+                ip: "127.0.0.1".into(),
+            },
+            async {
+                db.jobs()
+                    .oneoff_create("scan", "b-job-audit", "listing", None, "admin", 1)
+                    .unwrap()
+                    .unwrap()
+            },
+        )
+        .await;
+        let job = db.jobs().run(id).unwrap().unwrap();
+        audit_job(&job, "maintenance_scan_start", "b-job-audit");
+        let e = crate::audit::recent_audit(1000)
+            .into_iter()
+            .find(|e| e.bucket == "b-job-audit" && e.action == "maintenance_scan_start")
+            .expect("in the ring");
+        assert_eq!(e.user, "ux-admin");
+        assert_eq!(e.ip, "127.0.0.1");
+        // A job that no session started names its origin, with no address.
+        let id = db
+            .jobs()
+            .oneoff_create("scan", "b-job-audit", "listing", None, "quota", 1)
+            .unwrap()
+            .unwrap();
+        let job = db.jobs().run(id).unwrap().unwrap();
+        assert_eq!(job.started_by, None);
     }
 
     #[test]

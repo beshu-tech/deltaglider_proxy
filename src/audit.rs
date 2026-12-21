@@ -58,7 +58,7 @@ where
     F::Output: Send + 'static,
 {
     let peer = REQUEST_PEER.try_with(|p| *p).ok();
-    let actor = REQUEST_ACTOR.try_with(|a| a.clone()).ok();
+    let actor = current_starter();
     tokio::spawn(async move {
         match (peer, actor) {
             (Some(peer), Some(actor)) => {
@@ -73,15 +73,39 @@ where
     })
 }
 
+/// Who a session request is and where it comes from: the audit actor of the
+/// request, and the starter that a one-off job keeps for its own entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Starter {
+    pub user: String,
+    pub ip: String,
+}
+
+impl Starter {
+    /// The session's principal and the client address of `headers` (the same
+    /// resolution as every audit entry of the request).
+    pub fn new(user: String, headers: &HeaderMap) -> Self {
+        Self {
+            user,
+            ip: extract_client_info(headers).0,
+        }
+    }
+}
+
 tokio::task_local! {
-    /// Principal of the admin session serving this request, set by the
-    /// admin-session middleware (S23: entries used to say just "admin").
-    static REQUEST_ACTOR: String;
+    /// The admin session serving this request, set by the admin-session
+    /// middleware (S23: entries used to say just "admin").
+    static REQUEST_ACTOR: Starter;
 }
 
 /// Run `fut` with `actor` as the audit actor of admin entries in it.
-pub async fn with_actor<F: std::future::Future>(actor: String, fut: F) -> F::Output {
+pub async fn with_actor<F: std::future::Future>(actor: Starter, fut: F) -> F::Output {
     REQUEST_ACTOR.scope(actor, fut).await
+}
+
+/// The session that serves the current request; `None` outside one (a worker, a boot task).
+pub fn current_starter() -> Option<Starter> {
+    REQUEST_ACTOR.try_with(Clone::clone).ok()
 }
 
 /// The user an entry records: the caller's own value, unless it is the
@@ -460,10 +484,7 @@ pub fn audit_traffic_event(ev: &AuditEvent<'_>) {
 
 fn emit(class: AuditClass, ev: &AuditEvent<'_>) {
     let s_action = sanitize(ev.action);
-    let s_user = sanitize(&audit_user(
-        ev.user,
-        REQUEST_ACTOR.try_with(Clone::clone).ok(),
-    ));
+    let s_user = sanitize(&audit_user(ev.user, current_starter().map(|s| s.user)));
     let s_target = sanitize(ev.target);
     let s_ip = sanitize(ev.ip);
     let s_ua = sanitize(ev.ua);
@@ -586,6 +607,29 @@ mod request_peer_tests {
         assert_eq!(ip, "203.0.113.7");
         // Outside a request scope nothing is known.
         assert_eq!(extract_client_info(&headers).0, "unknown");
+    }
+
+    /// A starter keeps the address the request's own entries show.
+    #[tokio::test]
+    async fn a_starter_keeps_the_address_of_its_request() {
+        let peer: std::net::IpAddr = "203.0.113.8".parse().unwrap();
+        let starter = REQUEST_PEER
+            .scope(Some(peer), async {
+                Starter::new("dana".into(), &HeaderMap::new())
+            })
+            .await;
+        assert_eq!(
+            starter,
+            Starter {
+                user: "dana".into(),
+                ip: "203.0.113.8".into()
+            }
+        );
+        assert_eq!(
+            with_actor(starter.clone(), async { current_starter() }).await,
+            Some(starter)
+        );
+        assert_eq!(current_starter(), None);
     }
 }
 

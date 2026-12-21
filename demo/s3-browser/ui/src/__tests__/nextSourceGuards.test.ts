@@ -333,3 +333,22 @@ test('the sidebar drawer is opened only by the kit DrawerToggle', () => {
     .filter((f) => /icon="side"/.test(readFileSync(join(NEXT, f), 'utf8')));
   expect(off).toEqual([]);
 });
+
+// A scan snapshot is a past count: a size line reads the running counter (`counterOf`), or marks the snapshot with ≈ and its age.
+const SNAPSHOT_READS = /summaryFromScan|\boriginalBytes\b|\blast_scan_at\b|[\w)\]]\??\.scan\b/;
+const SNAPSHOT_READERS = new Set(['objectsView.ts', 'dashboardView.ts']);
+
+test('the snapshot rule catches a read of a scan and passes the counter and the queue', () => {
+  expect(SNAPSHOT_READS.test('const s = usage.scan;')).toBe(true);
+  expect(SNAPSHOT_READS.test('u?.scan ?? null')).toBe(true);
+  expect(SNAPSHOT_READS.test('summaryFromScan(x)')).toBe(true);
+  expect(SNAPSHOT_READS.test('counterOf(counters[bucket])')).toBe(false);
+  expect(SNAPSHOT_READS.test('[...scan.queue.slice(0, 1)]')).toBe(false);
+});
+
+test('src/next reads a scan snapshot only in objectsView.ts (≈ and age) and dashboardView.ts (the counter first)', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f) && !SNAPSHOT_READERS.has(f))
+    .filter((f) => SNAPSHOT_READS.test(readFileSync(join(NEXT, f), 'utf8')));
+  expect(off).toEqual([]);
+});

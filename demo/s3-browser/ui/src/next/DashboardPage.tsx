@@ -20,12 +20,14 @@ import { StatusText, type StatusTone } from '../kit/Status';
 import { withParams } from '../nextUi';
 import { noun } from '../utils';
 import { reachability } from './backendsView';
-import { CADENCES, dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, usageFigures, MAX_HISTORY, WARM_UP_POINTS, type Cadence, type HistoryPoint, type Totals } from './dashboardView';
+import { CADENCES, COUNTER_LEAD, dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, scanningText, usageFigures, MAX_HISTORY, WARM_UP_POINTS, type Cadence, type HistoryPoint, type Totals } from './dashboardView';
 import { failureText } from './errorText';
 import { runHeading, runStatusWord, runTimeText } from './jobRunsView';
 import { ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import { formatClockShort } from '../dateTime';
+import { useNow } from '../hooks/useNow';
+import { metricsFreshness } from '../metricsFreshness';
 
 /** The seconds between two scrapes for a cadence choice (React Query does not poll a hidden tab). */
 const pollMs = (c: Cadence) => (CADENCES[c] ?? 0) * 1000;
@@ -60,6 +62,18 @@ function MeterCard({ title, rows, empty, caption, max, mono = true, wide }: { ti
     <Card title={title} caption={caption} list wide={wide}>
       {rows.length > 0 ? <MeterRows rows={rows} max={max} mono={mono} /> : <EmptyRow>{empty}</EmptyRow>}
     </Card>
+  );
+}
+
+/** When the figures are from, and that the last refresh failed when it did (the proxy is down or the session ended). */
+function Freshness({ updatedAt, error }: { updatedAt: number; error: unknown }) {
+  const now = useNow(1000);
+  const f = metricsFreshness(updatedAt, error, now);
+  if (!f) return null;
+  return (
+    <p className="next-caption" role={f.stale ? 'alert' : undefined}>
+      {f.stale ? <StatusText tone="bad">{f.text}</StatusText> : f.text}
+    </p>
   );
 }
 
@@ -112,7 +126,7 @@ function ScanControl({ savings }: { savings: Savings }) {
   if (head !== undefined)
     return (
       <div className="next-hero__scan">
-        <p role="status" className="next-hero__scanning">{`Scanning ${head}${rest.length > 0 ? `. ${rest.length} more ${noun(rest.length, 'bucket')} wait` : ''}`}</p>
+        <p role="status" className="next-hero__scanning">{scanningText(head, rest.length)}</p>
         <Button onPress={scan.stop}>Stop Scan</Button>
       </div>
     );
@@ -131,7 +145,7 @@ function SavingsHero({ savings }: { savings: Savings }) {
   const caption = [
     figures.estimate
       ? `${figures.unscanned} of ${figures.buckets} ${noun(figures.buckets, 'bucket')} ${figures.unscanned === 1 ? 'is' : 'are'} not scanned. Their sizes come from the running counters, so these figures are an estimate. A scan gives the exact figures`
-      : 'The running counter of each bucket, which every write updates and a scan checks against the backend',
+      : COUNTER_LEAD,
     figures.scans,
     figures.reason ? null : figures.note,
     figures.biggest,
@@ -327,6 +341,7 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
   const head = (
     <ListHead title="Dashboard" path="dashboard" refreshing={metrics.isFetching && !metrics.isPending && !auto} onRefresh={refetch}>
       {f.caption && <p className="next-caption">{f.caption}</p>}
+      <Freshness updatedAt={metrics.dataUpdatedAt} error={metrics.error} />
     </ListHead>
   );
   if (metrics.isPending)
@@ -353,6 +368,18 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
     <>
       {head}
       <div className="next-board">
+        <BoxedGroup level={2} title="Updates" caption={auto ? `Every ${CADENCES[cadence]} seconds, while this tab is in view` : undefined}>
+          <SelectRow
+            title="Refresh automatically"
+            value={cadence}
+            onChange={setCadence}
+            options={[
+              { value: '5s', label: 'Every 5 seconds' },
+              { value: '30s', label: 'Every 30 seconds' },
+              { value: 'off', label: 'Off' },
+            ]}
+          />
+        </BoxedGroup>
         <SavingsHero savings={savings} />
 
         <section className="next-board__section" aria-labelledby="next-live-title">
@@ -459,18 +486,6 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
               <MeterRows rows={f.auth.reasons} mono />
             </BoxedGroup>
           )}
-          <BoxedGroup level={2} title="Updates" caption={auto ? `Every ${CADENCES[cadence]} seconds, while this tab is in view` : undefined}>
-            <SelectRow
-              title="Refresh automatically"
-              value={cadence}
-              onChange={setCadence}
-              options={[
-                { value: '5s', label: 'Every 5 seconds' },
-                { value: '30s', label: 'Every 30 seconds' },
-                { value: 'off', label: 'Off' },
-              ]}
-            />
-          </BoxedGroup>
           <BoxedGroup level={2} title="Storage Cost" caption="The price that turns the saved size into a monthly figure">
             <SelectRow title="Price per GiB and month" value={priceChoice(costRate)} onChange={(v) => chooseRate(v === CUSTOM ? costRate : Number(v))} options={priceOptions(costRate)} />
           </BoxedGroup>

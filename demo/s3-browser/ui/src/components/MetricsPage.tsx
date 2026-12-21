@@ -233,6 +233,8 @@ export default function MetricsPage({ search, proxyVersion }: Props) {
         onCadence={setCadence}
         onManualRefresh={fetchMetrics}
         loading={refreshing}
+        updatedAt={metrics.dataUpdatedAt}
+        error={metrics.error}
       />
 
       {activeView === 'analytics' ? (

@@ -1622,6 +1622,7 @@ mod tests {
             via: None,
             bucket: if rule.is_some() { "" } else { "releases" }.into(),
             params: None,
+            started_by: None,
             status,
             phase: phase.into(),
             counters: Default::default(),

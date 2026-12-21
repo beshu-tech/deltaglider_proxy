@@ -61,7 +61,8 @@ import { useUploadFlow } from './useUploadFlow';
 import { useOpenGoTo, useUploadsArrived } from './frameContext';
 import type { NextUploads } from './useNextUploads';
 import { useUploadLimits } from '../queries/uploadLimits';
-import { useAllUsage } from '../queries/bucketScans';
+import { useAllUsage, useInvalidateUsage } from '../queries/bucketScans';
+import { useBucketScanQueue } from '../hooks/useBucketScanQueue';
 import { counterOf } from '../usageCounter';
 import { useBackends } from '../queries/backends';
 import { useAdminConfig } from '../queries/config';
@@ -194,6 +195,16 @@ export default function ObjectsPage({
   const bucketMissing = bucketDoubtful && availability.state !== 'reachable';
   // Admin endpoints: a session that is not an administrator sends none of these.
   const usage = useAllUsage(adminSession);
+  const invalidateUsage = useInvalidateUsage();
+  // A bucket scan replaces the counter and every folder snapshot; the list reads them again when it ends.
+  const rescan = useBucketScanQueue(
+    () => {
+      invalidateUsage();
+      s3.mutate();
+    },
+    (text) => toast({ title: text }),
+  );
+  const rescanning = rescan.queue.length > 0;
   const counters = useMemo(() => indexUsage(usage.data).counters, [usage.data]);
   const backends = useBackends({ enabled: adminSession });
   // The admin config says which buckets anonymous clients read and what each quota is.
@@ -810,6 +821,7 @@ export default function ObjectsPage({
       { id: 'new-folder', label: 'New Folder…', isDisabled: !caps.canWriteFolder, onAction: () => setNewFolder(true) },
       { id: 'search', label: 'Search Bucket…', isDisabled: !bucket, onAction: () => navigate(withSearchView(href({ bucket, prefix }), '')) },
       { id: 'refresh', label: 'Refresh', onAction: () => s3.mutate() },
+      ...(adminSession ? [{ id: 'rescan', label: rescanning ? 'Scanning Bucket…' : 'Rescan Bucket', isDisabled: !bucket || rescanning, onAction: () => rescan.replace([bucket]) }] : []),
       { id: 'path', label: 'Copy Folder Path', isDisabled: !bucket, onAction: () => void copy(`${bucket}/${prefix}`, 'Path copied') },
     ],
     [{ id: 'hidden', label: 'Show System Files', checked: s3.showHidden, onAction: () => s3.setShowHidden(!s3.showHidden) }],
@@ -866,7 +878,7 @@ export default function ObjectsPage({
   });
   const bannerDismissal = useBannerDismissal();
   const bannerShown = banner && !(banner.dismissible && bannerDismissal.dismissed === banner.text);
-  const savings = signInNeeded || s3.error ? null : savingsCaption(s3.deltaSummary ?? null);
+  const savings = signInNeeded || s3.error ? null : savingsCaption(s3.deltaSummary ?? null, prefix);
   // The whole bucket, from its running counter (admin sessions): the folder lines above count one folder.
   const bucketTotal = adminSession && bucket && !signInNeeded && !s3.error ? bucketTotalCaption(counterOf(counters[bucket]), bucketPolicyFor(adminConfig.data, bucket)?.quota_bytes) : null;
 

@@ -13,6 +13,7 @@ vi.mock('../s3client', () => ({ listBuckets: async () => s3.buckets }));
 
 import MetricsPage from '../components/MetricsPage';
 import { DashboardView } from '../next/DashboardPage';
+import { ToastProvider } from '../kit/Toast';
 
 let http: ReturnType<typeof mockFetch>;
 const scrapes = () => http.callsTo('GET', '/_/metrics');
@@ -44,7 +45,7 @@ afterEach(() => {
   focusManager.setFocused(undefined);
 });
 
-const board = () => renderWithQuery(<DashboardView onSessionExpired={vi.fn()} />);
+const board = () => renderWithQuery(<ToastProvider><DashboardView onSessionExpired={vi.fn()} /></ToastProvider>);
 
 describe('Dashboard', () => {
   test('one /metrics scrape shows the same values as the classic dashboard', async () => {
@@ -69,7 +70,9 @@ describe('Dashboard', () => {
   test('the figures: caption, tones in words, meters and the savings by bucket', async () => {
     http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
     board();
-    expect(await screen.findByText('Version 9.9.9 · filesystem storage')).toBeInTheDocument();
+    // The peak memory and the refresh choice sit at the top, not below the fold (UX r6 #11).
+    expect(await screen.findByText('Version 9.9.9 · filesystem storage · peak memory 256.0 MiB')).toBeInTheDocument();
+    expect(document.querySelector('.next-board')!.firstElementChild).toHaveTextContent('Refresh automatically');
     const requests = screen.getByRole('heading', { level: 2, name: 'Requests' }).closest('section')!;
     expect(within(requests).getByText('2.0%').closest('.kit-status')).toHaveAttribute('data-tone', 'warn');
     expect(requests).toHaveTextContent('10 of 500 requests');
@@ -119,9 +122,64 @@ describe('Dashboard', () => {
     board();
     await user.click(await screen.findByRole('button', { name: 'Scan all buckets' }));
     await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs')[0]?.body).toMatchObject({ kind: 'scan', params: { bucket: 'releases' } }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Scanning releases. 1 more bucket wait');
+    expect(await screen.findByText('Scanning releases. 1 more bucket waits')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Stop Scan' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Scan all buckets' })).toBeInTheDocument());
+    // Stop answers: the toast says the scan stopped.
+    expect(await screen.findByText('Scan stopped')).toBeInTheDocument();
+  });
+
+  test('a Stop that comes after the scan ended (409) says the scan already finished, not a console error', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    s3.buckets = [{ name: 'releases' }];
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
+    http.on('POST', '/_/api/admin/jobs', json({ job_id: 5, id: 'maintenance:5' }));
+    http.on('GET', /^\/_\/api\/admin\/usage\/releases/, json({ bucket: 'releases', prefix: '', scan: null, children: [], running: { job_id: 5, status: 'running', objects: 4, original_bytes: 40, stored_bytes: 10, pages_done: 1, started_at: '2026-12-01T00:00:00Z' }, last_run: { job_id: 5, status: 'running' } }));
+    http.on('POST', '/_/api/admin/jobs/maintenance%3A5/cancel', json({ error: 'job is not active (already finished or unknown id)' }, 409));
+    const user = userEvent.setup();
+    board();
+    await user.click(await screen.findByRole('button', { name: 'Scan the bucket' }));
+    await screen.findByText(/^Scanning releases/);
+    await user.click(screen.getByRole('button', { name: 'Stop Scan' }));
+    expect(await screen.findByText('The scan already finished')).toBeInTheDocument();
+  });
+
+  test('every bucket scanned: the caption starts with a full sentence', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    board();
+    const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
+    await within(hero).findByText('75.0%');
+    expect(hero).toHaveTextContent('Each bucket size is its running counter, which every write updates and a scan checks against the backend.');
+    expect(hero).not.toHaveTextContent('The running counter of each bucket');
+  });
+
+  test('Updated <age> shows; a failed refresh keeps the figures and says it failed with the age of the figures (both interfaces)', async () => {
+    let up = true;
+    http.on('GET', '/_/metrics', () => (up ? text(METRICS_FIXTURE) : text('', 503)));
+    const user = userEvent.setup();
+    board();
+    expect(await screen.findByText(/^Updated /)).toBeInTheDocument();
+    up = false;
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/^The last refresh failed\. [^.]+\. These figures are from (.+ ago|just now)$/);
+    // The old figures stay on screen.
+    expect(screen.getByRole('heading', { level: 2, name: 'Requests' })).toBeInTheDocument();
+    up = true;
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+  });
+
+  test('the classic dashboard says the same when a refresh fails', async () => {
+    let up = true;
+    http.on('GET', '/_/metrics', () => (up ? text(METRICS_FIXTURE) : text('', 503)));
+    const user = userEvent.setup();
+    renderWithQuery(<MetricsPage />);
+    expect(await screen.findByText(/^Updated /)).toBeInTheDocument();
+    up = false;
+    await user.click(screen.getByRole('button', { name: 'Refresh now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^The last refresh failed\. /);
   });
 
   test('some buckets scanned: the figures count, the caption says the rest is an estimate, and the button scans the rest', async () => {

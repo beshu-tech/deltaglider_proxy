@@ -13,6 +13,8 @@
  *  - a start that fails moves to the next bucket, with a notice.
  */
 import type { ScanRun } from './adminApi/scanner';
+import { ApiError } from './errorHandling';
+import { plainError } from './plainError';
 import { isActiveJobStatus } from './jobsView';
 import { noun } from './utils';
 
@@ -31,6 +33,7 @@ export type ScanQueueEvent =
   | { type: 'statusLost'; bucket: string }
   | { type: 'startFailed'; bucket: string; error: string }
   | { type: 'stop' }
+  | { type: 'notice'; text: string }
   | { type: 'stopOne'; bucket: string };
 
 export const initialScanQueue: ScanQueueState = { queue: [], notice: null };
@@ -66,9 +69,18 @@ export function scanQueueReducer(state: ScanQueueState, event: ScanQueueEvent): 
       };
     case 'stop':
       return { queue: [], notice: null };
+    case 'notice':
+      return { ...state, notice: event.text };
     case 'stopOne':
       return { ...state, queue: state.queue.filter((b) => b !== event.bucket) };
   }
+}
+
+/** What Stop answers: "Scan stopped", or why not. A 409 means the scan had ended before the click. */
+export function stopNotice(error: unknown): string {
+  if (error === null) return 'Scan stopped';
+  if (error instanceof ApiError && error.status === 409) return 'The scan already finished';
+  return plainError(error, 'The scan could not be stopped').text;
 }
 
 /**

@@ -69,7 +69,7 @@ test('the sidebar offers New Bucket… to an administrator only, and it opens Se
 
 test('the header shows the bucket total and the share of the quota; a bucket with no counter shows none', async () => {
   admin();
-  expect(await screen.findByText('Bucket total 5.0 MiB · 4 objects · 25% of 4.0 MiB quota')).toBeInTheDocument();
+  expect(await screen.findByText('Bucket total 5.0 MiB · 4 objects · 1.0 MiB on disk · 80% saved · 25% of 4.0 MiB quota')).toBeInTheDocument();
 });
 
 test('a filter says "Filtered" and counts the shown objects of all of them; no filter keeps the plain count', async () => {
