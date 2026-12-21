@@ -9,6 +9,7 @@ import { plainError } from '../plainError';
 import StorageTypeTag from './StorageTypeTag';
 import { CARD_RADIUS, SPACE } from './shared-styles';
 import { useRestoreFocus } from '../hooks/useRestoreFocus';
+import { learnBaseline } from '../baselineFacts';
 import { isBaselineObject, savingsColors, summarizeObjectSavings } from '../savings';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
 import type { S3Object } from '../types';
@@ -308,6 +309,8 @@ export default function InspectorPanel({
         if (data) {
           setHeadData(data);
           setHeadReadable(true);
+          // The table reads the same word for this object (its listing may not carry the fact).
+          if (data.storageType === 'delta' && isBaselineObject(data.headers)) learnBaseline(currentBucket, objectKey);
         } else {
           setMissing(true);
           setHeadReadable(false);

@@ -109,3 +109,16 @@ test('a listed object this account cannot read keeps the size the listing gave',
   expect(screen.getByText('Size').closest('.kit-row')).toHaveTextContent('40 B');
   expect(screen.getByText('Custom Metadata').closest('.kit-row')).toHaveTextContent('—');
 });
+
+// R7-22: the HEAD's word is the table's word.
+test('an object whose HEAD hashes match is the baseline, and the table is told', async () => {
+  const { headObject } = await import('../s3client');
+  const { withLearnedBaselines, forgetBaselines } = await import('../baselineFacts');
+  forgetBaselines();
+  const sha = 'a'.repeat(64);
+  vi.mocked(headObject).mockResolvedValueOnce({ headers: { 'x-amz-meta-dg-file-sha256': sha, 'x-amz-meta-dg-ref-sha256': sha }, storageType: 'delta', storedSize: 43 } as never);
+  render(<DetailsPane bucket="releases" object={{ ...obj, storageType: 'delta', storedSize: 43 }} mode="beside" onClose={vi.fn()} canRead canList={false} onShare={vi.fn()} deleteBlock={null} onDelete={vi.fn()} />);
+  expect(await screen.findByText('Baseline')).toBeInTheDocument();
+  expect(withLearnedBaselines('releases', [obj])[0].isBaseline).toBe(true);
+  forgetBaselines();
+});
