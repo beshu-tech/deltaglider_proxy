@@ -195,7 +195,7 @@ fn two_pages() -> Fake {
 
 /// A walk that stores bytes defers while its disk is critical: no item
 /// starts after the refusal (asked before EACH item), the items that ran are
-/// settled, and the page is NOT saved (they are done again on resume).
+/// settled, and the cursor stays on the page (it is done again on resume).
 #[tokio::test]
 async fn a_walk_that_stores_defers_before_the_next_item_and_saves_no_cursor() {
     let d = db();
@@ -217,6 +217,7 @@ async fn a_walk_that_stores_defers_before_the_next_item_and_saves_no_cursor() {
         !log.iter().any(|l| l.starts_with("save ")),
         "the page is not saved: {log:?}"
     );
+    assert_eq!(log.last().unwrap(), "mid None", "progress kept: {log:?}");
     // Several in flight: the ones started finish, none starts after.
     let mut f = two_pages();
     f.object_ms = 20;
@@ -350,7 +351,7 @@ async fn an_item_that_stops_the_walk_starts_no_more_items() {
     };
     let err = w.run(&mut f).await.unwrap_err();
     assert_eq!(err, Stop::Failed("k1 failed".into()));
-    assert_eq!(settled(&f), ["list None", "obj k0", "obj k1"]);
+    assert_eq!(settled(&f), ["list None", "obj k0", "obj k1", "mid None"]);
     assert_eq!(
         f.log().iter().filter(|l| l.starts_with("ran ")).count(),
         2,
@@ -459,13 +460,14 @@ impl Gate for Closed {
 }
 
 /// The gate is asked before each page and before each page's save: a gate
-/// that closes during a page defers the walk with the page unsaved.
+/// that closes during a page defers the walk; the page's progress is saved
+/// with its own cursor, so a resume does the page again.
 #[tokio::test]
 async fn a_gate_that_closes_during_a_page_defers_before_the_save() {
     let d = db();
     for (open_asks, want) in [
         (0, vec![]),
-        (1, vec!["list None", "obj a", "obj b"]),
+        (1, vec!["list None", "obj a", "obj b", "mid None"]),
         (
             3,
             vec![
@@ -475,6 +477,7 @@ async fn a_gate_that_closes_during_a_page_defers_before_the_save() {
                 "save Some(\"b\")",
                 "list Some(\"b\")",
                 "obj c",
+                "mid Some(\"b\")",
             ],
         ),
     ] {
@@ -575,4 +578,33 @@ async fn one_item_at_a_time_settles_each_before_the_next_starts() {
             .collect();
         assert_eq!(order, want, "concurrency {concurrency}");
     }
+}
+
+/// A stop between two saves saves the items settled since the last one,
+/// with the page's own cursor: a cancelled run reports every item it did.
+#[tokio::test]
+async fn a_stop_mid_page_saves_the_items_settled_before_it() {
+    let d = db();
+    let mut f = Fake {
+        stop_at: Some("c"),
+        ..Fake::default()
+    };
+    f.pages
+        .insert(None, page(&["a", "b", "c", "d", "e"], Some("e")));
+    let w = ObjectWalk {
+        concurrency: 1,
+        ..d.walk(None, Some(2))
+    };
+    assert_eq!(w.run(&mut f).await, Err(Stop::Failed("c failed".into())));
+    assert_eq!(
+        settled(&f),
+        [
+            "list None",
+            "obj a",
+            "obj b",
+            "mid None",
+            "obj c",
+            "mid None"
+        ]
+    );
 }

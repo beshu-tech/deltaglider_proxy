@@ -1433,18 +1433,20 @@ async fn test_legacy_key_usage_counts_until_reencrypted() {
 /// for minutes and could not be cancelled. Now it does both every few
 /// objects, with a total from the count next to the walk; a new job then
 /// finishes the rest and skips what the cancelled one rewrote.
+/// A 20-object batch (4 at once) takes 2 s, longer than the 1 s cancel
+/// poll, so the cancel stops the job inside a batch, after its last save.
 #[tokio::test]
 async fn test_reencrypt_cancels_mid_page_and_a_new_job_finishes_the_rest() {
     let bucket = "maintmid";
     let server = TestServer::builder()
         .bucket(bucket)
-        .env("DGP_TEST_MAINTENANCE_OBJECT_STALL_MS", "40")
+        .env("DGP_TEST_MAINTENANCE_OBJECT_STALL_MS", "400")
         .build()
         .await;
     let http = server.http();
     let endpoint = server.endpoint();
     let admin = admin_http_client(&endpoint).await;
-    const N: i64 = 200;
+    const N: i64 = 60;
     for i in 0..N {
         let body = [PLAINTEXT_MARKER, format!(" obj {i}").as_bytes()].concat();
         put_object(
@@ -1461,7 +1463,7 @@ async fn test_reencrypt_cancels_mid_page_and_a_new_job_finishes_the_rest() {
         .as_i64()
         .expect("job id");
 
-    // Progress before the page (all 200 objects) ends, with the total.
+    // Progress before the page (all 60 objects) ends, with the total.
     let mut seen = serde_json::Value::Null;
     for _ in 0..500 {
         seen = newest_job(&admin, &endpoint).await;

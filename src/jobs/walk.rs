@@ -195,16 +195,9 @@ impl<'a> ObjectWalk<'a> {
                     _ => Stop::Failed(e.message),
                 });
             };
-            let chunk = self.check_every.unwrap_or(usize::MAX).max(1);
-            for (i, part) in page.items.chunks(chunk).enumerate() {
-                if i > 0 {
-                    step.mid_page(pager.token()).await?;
-                    self.check().await?;
-                }
-                self.run_items(step, part).await?;
+            if let Err(stop) = self.run_page(step, &page.items, pager.token()).await {
+                return Err(self.save_settled(step, pager.token(), stop).await);
             }
-            self.gate()?;
-            step.end_page().await?;
             let more = pager.advance(page.is_truncated, page.next_token);
             step.save(pager.token()).await?;
             self.check().await?;
@@ -221,6 +214,47 @@ impl<'a> ObjectWalk<'a> {
         Ok(WalkEnd {
             budget_spent: false,
         })
+    }
+
+    /// The items of one listed page, then the page's end.
+    async fn run_page<S: WalkStep>(
+        &self,
+        step: &mut S,
+        items: &[S::Item],
+        page_token: Option<&str>,
+    ) -> Result<(), Stop> {
+        let chunk = self.check_every.unwrap_or(usize::MAX).max(1);
+        for (i, part) in items.chunks(chunk).enumerate() {
+            if i > 0 {
+                step.mid_page(page_token).await?;
+                self.check().await?;
+            }
+            self.run_items(step, part).await?;
+        }
+        self.gate()?;
+        step.end_page().await
+    }
+
+    /// THE stop path of a page: the items settled since the last save are
+    /// saved (with the page's own cursor) before `stop` ends the run, so a
+    /// cancelled or deferred run reports every item it did. A lost lease
+    /// saves nothing: the row belongs to its new holder.
+    async fn save_settled<S: WalkStep>(
+        &self,
+        step: &mut S,
+        page_token: Option<&str>,
+        stop: Stop,
+    ) -> Stop {
+        if stop == Stop::LeaseLost {
+            return stop;
+        }
+        if let Err(e) = step.mid_page(page_token).await {
+            warn!(
+                "{}: the progress before the stop ({stop}) was not saved: {e}",
+                self.name
+            );
+        }
+        stop
     }
 
     async fn check(&self) -> Result<(), Stop> {
