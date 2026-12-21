@@ -243,16 +243,14 @@ export const MAX_LIST_PAGES = 10; // ~10,000 objects max
 interface ListFacts {
   storageType?: string;
   storedSize?: number;
-  /** The delta is its folder's baseline (`x-amz-meta-dg-baseline: true`). */
-  isBaseline?: boolean;
 }
 
 /**
  * The storage facts of each `<Contents>` of a `metadata=true` ListObjectsV2
  * body, by key. The proxy lists them in `<UserMetadata>` with the names
  * HeadObject uses: `x-amz-meta-dg-note` (the storage type) and, for a delta,
- * `x-amz-meta-dg-delta-size` (the stored size); the folder's baseline delta
- * also lists `x-amz-meta-dg-baseline: true`. An entry without them (a
+ * `x-amz-meta-dg-delta-size` (the stored size). The baseline mark of a
+ * filesystem-backend LIST is not read: no surface names the baseline from a listing. An entry without them (a
  * facts miss, an anonymous reader) is absent from the map.
  */
 export function parseListFacts(xml: string): Map<string, ListFacts> {
@@ -272,7 +270,6 @@ export function parseListFacts(xml: string): Map<string, ListFacts> {
     if (!storageType) continue;
     const size = meta['x-amz-meta-dg-delta-size'];
     const fact: ListFacts = { storageType, storedSize: size ? parseInt(size, 10) : undefined };
-    if (meta['x-amz-meta-dg-baseline'] === 'true') fact.isBaseline = true;
     facts.set(key, fact);
   }
   return facts;
@@ -369,7 +366,6 @@ export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LI
         etag: o.ETag || '',
         storageType: listed?.storageType,
         storedSize: listed?.storedSize,
-        isBaseline: listed?.isBaseline,
         headers: {},
       });
     }

@@ -1,4 +1,4 @@
-// On a phone the list drops the Stored As and Modified columns; the baseline/delta marker stays under the name.
+// On a phone the list drops the Stored As and Modified columns; the storage marker stays under the name.
 import { screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { invalidateListBucketsCache, setBucket } from '../s3client';
@@ -8,7 +8,7 @@ import { DELETER, showObjects } from '../test/objectsPage';
 
 const base = { size: 10, lastModified: '2026-12-01T10:00:00.000Z', etag: '"e"', headers: {} };
 const objects = [
-  { ...base, key: 'app-1.0.zip', storageType: 'delta', isBaseline: true },
+  { ...base, key: 'app-1.0.zip', storageType: 'delta' },
   { ...base, key: 'app-1.1.zip', storageType: 'delta' },
   { ...base, key: 'notes.txt', storageType: 'passthrough' },
   { ...base, key: 'odd.bin' },
@@ -37,7 +37,7 @@ test('at 390 px each object row shows its storage marker under the name; an unkn
   showObjects(DELETER, { s3: { objects, folders: [] } });
   await screen.findByRole('table');
   expect(screen.queryByRole('columnheader', { name: 'Stored As' })).toBeNull();
-  expect(within(rowOf('app-1.0.zip')).getByText('Baseline')).toBeInTheDocument();
+  expect(within(rowOf('app-1.0.zip')).getByText('Delta')).toBeInTheDocument();
   expect(within(rowOf('app-1.1.zip')).getByText('Delta')).toBeInTheDocument();
   expect(within(rowOf('notes.txt')).getByText('Original')).toBeInTheDocument();
   expect(within(rowOf('odd.bin')).queryByText('—')).toBeNull();

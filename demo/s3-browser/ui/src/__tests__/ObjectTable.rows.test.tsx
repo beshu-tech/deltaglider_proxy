@@ -27,7 +27,7 @@ function mount() {
         isTruncated: false,
         refreshing: false,
         headCache: {
-          'builds/app-v1.zip': { storageType: 'delta', isBaseline: true },
+          'builds/app-v1.zip': { storageType: 'delta' },
           'builds/app-v2.zip': { storageType: 'delta' },
         },
         virtualFolders: [],

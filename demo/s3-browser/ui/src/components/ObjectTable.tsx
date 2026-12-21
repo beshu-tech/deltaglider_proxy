@@ -90,7 +90,7 @@ interface ObjectTableListing {
    *  auto-refresh reads page 1 only. Null = the folder fits one page. */
   restListedAt?: number | null;
   refreshing: boolean;
-  headCache: Record<string, { storageType?: string; storedSize?: number; isBaseline?: boolean }>;
+  headCache: Record<string, { storageType?: string; storedSize?: number }>;
   /** Folders implied by writable prefixes only (never scanned). */
   virtualFolders: string[];
 }
@@ -542,7 +542,7 @@ export default function ObjectTable({
                 <span data-testid="object-size-subline" style={{ fontSize: 11, color: TEXT_MUTED, fontFamily: 'var(--font-ui)', lineHeight: 1.3 }}>
                   {formatBytes(record.size)}
                   {record.lastModified ? ` · ${relativeTime(new Date(record.lastModified))}` : ''}
-                  {headCache[record.key]?.storageType ? ` · ${storageChip(headCache[record.key].storageType, Boolean(headCache[record.key].isBaseline)).label}` : ''}
+                  {headCache[record.key]?.storageType ? ` · ${storageChip(headCache[record.key].storageType).label}` : ''}
                 </span>
               )}
             </span>
@@ -607,7 +607,7 @@ export default function ObjectTable({
         // ONE chip family (D58): Delta in the savings green; Baseline,
         // Original and unknown neutral.
         return (
-          <StorageTypeTag storageType={facts?.storageType} isBaseline={Boolean(facts?.isBaseline)} />
+          <StorageTypeTag storageType={facts?.storageType} />
         );
       },
     }]),

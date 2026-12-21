@@ -9,7 +9,6 @@ import { plainError } from '../plainError';
 import StorageTypeTag from './StorageTypeTag';
 import { CARD_RADIUS, SPACE } from './shared-styles';
 import { useRestoreFocus } from '../hooks/useRestoreFocus';
-import { learnBaseline } from '../baselineFacts';
 import { isBaselineObject, savingsColors, summarizeObjectSavings } from '../savings';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
 import type { S3Object } from '../types';
@@ -309,8 +308,6 @@ export default function InspectorPanel({
         if (data) {
           setHeadData(data);
           setHeadReadable(true);
-          // The table reads the same word for this object (its listing may not carry the fact).
-          if (data.storageType === 'delta' && isBaselineObject(data.headers)) learnBaseline(currentBucket, objectKey);
         } else {
           setMissing(true);
           setHeadReadable(false);
@@ -659,9 +656,8 @@ export default function InspectorPanel({
                         <div style={{ fontSize: 12, fontWeight: 600, color: TEXT_PRIMARY, fontFamily: "var(--font-mono)" }}>{formatBytes(originalSize)}</div>
                       </div>
                     )}
-                    {/* ONE chip family with the table (D58). The baseline caption
-                        already says "Baseline", so it gets no second chip. */}
-                    {!baselineHeadline && <StorageTypeTag storageType={storageType || 'passthrough'} />}
+                    {/* ONE chip family with the table (D58): the storage form, also for the baseline. */}
+                    <StorageTypeTag storageType={storageType || 'passthrough'} />
                     {storageType === 'delta' && (
                       <div style={{ fontSize: 11, color: TEXT_MUTED, marginTop: SPACE.sm, lineHeight: 1.5, textAlign: 'left', fontFamily: 'var(--font-ui)' }}>
                         {isBaseline

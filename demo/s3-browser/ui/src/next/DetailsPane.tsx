@@ -7,7 +7,6 @@ import type { AdminConfig } from '../adminApi';
 import { passthroughSentence, storedWholeReason } from '../passthroughReason';
 import { settingsHref } from './settingsNav';
 import { isBaselineObject, summarizeObjectSavings } from '../savings';
-import { learnBaseline } from '../baselineFacts';
 import type { S3Object } from '../types';
 import { Button, IconButton } from '../kit/Button';
 import { BoxedGroup, ExpanderRow, PropertyRow, Breakable } from '../kit/BoxedList';
@@ -85,18 +84,15 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
 
   const headers = head?.headers ?? {};
   const storageType = head?.storageType ?? object.storageType;
-  const baseline = storageType === 'delta' && (head ? isBaselineObject(headers) : Boolean(object.isBaseline));
-  // The list reads the same word for this object (its listing may not carry the fact).
-  useEffect(() => {
-    if (head && baseline) learnBaseline(bucket, key);
-  }, [head, baseline, bucket, key]);
+  // Only a HEAD proves the baseline (its hashes); a listing of an S3-backed bucket cannot.
+  const baseline = storageType === 'delta' && head !== null && isBaselineObject(headers);
   // A name opened from the URL has no listing row (no modified time): until a HEAD answers, its size is unknown, not 0.
   const sizeKnown = head !== null || Boolean(object.lastModified);
   const headFailed = !canRead || (head === null && headError !== null);
   const original = headers['x-amz-meta-dg-file-size'] ? Number(headers['x-amz-meta-dg-file-size']) : object.size;
   const stored = head?.storedSize ?? object.storedSize;
   const onDisk = sizeKnown ? bytesOnDisk(storageType, original, stored, baseline) : null;
-  const chip = storageChip(storageType, baseline);
+  const chip = storageChip(storageType);
   const savings = summarizeObjectSavings(original, onDisk);
   const userMeta = metaPairs(headers, false);
   const ownMeta = metaPairs(headers, true);

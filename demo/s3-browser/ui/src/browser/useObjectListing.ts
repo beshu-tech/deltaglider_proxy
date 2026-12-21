@@ -7,7 +7,6 @@ import type { PrefixUsage } from '../adminApi';
 import { virtualWritableChildren } from '../permissions';
 import type { S3Object } from '../types';
 import { mergeFirstPage } from '../listingRefresh';
-import { useBaselineVersion, withLearnedBaselines } from '../baselineFacts';
 
 /** The listed folders plus the virtual ones (the same array when there are none). */
 function withVirtualFolders(listed: string[], virtual: string[]): string[] {
@@ -226,18 +225,11 @@ export function useObjectListing({
   // The storage facts of each row, from the listing (`metadata=true`): no
   // HEAD per row. A row the listing has no facts for gets an empty entry, so
   // the table shows the neutral tag instead of waiting for facts.
-  // A baseline that a HEAD showed (the inspector) shows in the table too: the listing of an S3-backed bucket cannot tell.
-  const learnedVersion = useBaselineVersion();
-  const shown = useMemo(() => withLearnedBaselines(bucket || getBucket(), objects), [objects, bucket, learnedVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const headCache = useMemo(() => {
-    const cache: Record<string, { storageType?: string; storedSize?: number; isBaseline?: boolean }> = {};
-    for (const o of shown) {
-      // `isBaseline`: the listing marks the folder's baseline, so the table
-      // chip says "Baseline" as the inspector does (UX harvest C4).
-      cache[o.key] = { storageType: o.storageType, storedSize: o.storedSize, isBaseline: o.isBaseline };
-    }
+    const cache: Record<string, { storageType?: string; storedSize?: number }> = {};
+    for (const o of objects) cache[o.key] = { storageType: o.storageType, storedSize: o.storedSize };
     return cache;
-  }, [shown]);
+  }, [objects]);
 
   /**
    * After a single delete (the inspector): drop the row and take it off the
@@ -275,7 +267,7 @@ export function useObjectListing({
   }, [resetBrowseState]);
 
   return {
-    objects: shown,
+    objects,
     folders,
     virtualFolders,
     loading,

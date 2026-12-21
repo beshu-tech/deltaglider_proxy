@@ -59,7 +59,7 @@ export function summaryFromScan(scan: UsageScan): DeltaSummary {
  * The folder's baseline is stored whole: it is the reference that the other
  * versions are deltas against. A "0.0% saved" in success green and a
  * "Delta" chip told three contradicting things about it; it gets a neutral
- * "Stored whole" headline and a "Baseline" chip instead.
+ * "Stored whole" headline instead. Its chip stays the list's word, "Delta".
  */
 export type ObjectStorageHeadline =
   | { kind: 'baseline'; title: string; detail: string; chip: string }
@@ -76,33 +76,30 @@ export function objectStorageHeadline(o: {
       kind: 'baseline',
       title: 'Stored whole',
       detail: "Reference for this folder's deltas",
-      chip: storageChip('delta', true).label,
+      chip: storageChip('delta').label,
     };
   }
   return {
     kind: 'savings',
     title: `${o.savingsPct.toFixed(1)}%`,
     detail: `${o.savedBytesText} saved`,
-    chip: storageChip(o.storageType || 'passthrough', false).label,
+    chip: storageChip(o.storageType || 'passthrough').label,
   };
 }
 
 /**
- * THE storage chip of one object, for the object table and the inspector:
- * "Baseline" (neutral: the folder's reference, stored whole), "Delta",
- * "Original" (stored whole, not delta-eligible) or "—" (not known). The
- * table showed "Delta" for a file the inspector called "Baseline".
+ * THE storage chip of one object, for the object table and the inspector: the storage form only
+ * ("Delta", "Original", "Reference", or "—" when not known). A LIST of an S3-backed bucket cannot tell
+ * the folder's baseline from another delta (its facts hold no hashes), so no surface names it here;
+ * the inspector says it in a sentence.
  */
-export function storageChip(storageType: string | undefined, isBaseline: boolean): {
+export function storageChip(storageType: string | undefined): {
   label: string;
-  /** `neutral` = not a storage-type colour (baseline, unknown). */
+  /** `neutral` = not a storage-type colour (unknown). */
   tone: 'neutral' | 'type';
   title?: string;
 } {
   if (!storageType) return { label: '—', tone: 'neutral', title: 'Storage type not known' };
-  if (storageType === 'delta' && isBaseline) {
-    return { label: 'Baseline', tone: 'neutral', title: "Stored whole: the reference for this folder's deltas" };
-  }
   if (storageType === 'passthrough') return { label: 'Original', tone: 'type' };
   return { label: storageType.charAt(0).toUpperCase() + storageType.slice(1), tone: 'type' };
 }

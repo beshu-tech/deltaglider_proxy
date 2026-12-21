@@ -75,10 +75,10 @@ Now back in the browser:
 The folder shows one row:
 
 ```
-fw-1.4.0.tar    5.0 MiB    just now    Baseline
+fw-1.4.0.tar    5.0 MiB    just now    Delta
 ```
 
-This first upload became the folder's *reference baseline*. The baseline is one full copy, and the proxy stores every future version as a tiny diff against it. The proxy also stores the first file as a diff against the baseline, and that diff is almost empty, because the two are the same bytes. The row reads **Baseline** because the file and the baseline have the same SHA-256. The visible savings start with the *second* upload.
+This first upload became the folder's *reference baseline*. The baseline is one full copy, and the proxy stores every future version as a tiny diff against it. The proxy also stores the first file as a diff against the baseline, and that diff is almost empty, because the two are the same bytes. The row reads **Delta** because the proxy stores the file as a diff, like every other version. Select the row to open the details. The details say that later versions in this folder are stored as deltas against this file, because the file and the baseline have the same SHA-256. The visible savings start with the *second* upload.
 
 ## Step 4: make v1.4.1 and upload it from the command line
 

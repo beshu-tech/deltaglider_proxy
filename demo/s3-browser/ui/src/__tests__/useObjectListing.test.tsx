@@ -2,7 +2,6 @@
 // responses, and lists nothing off the browser view.
 import { act, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { forgetBaselines, learnBaseline } from '../baselineFacts';
 import { qk } from '../queries/keys';
 import { renderHookWithQuery } from '../test/render';
 import type { S3Object } from '../types';
@@ -60,7 +59,6 @@ async function answer(prefix: string, listing: Listing) {
 }
 
 beforeEach(() => {
-  forgetBaselines();
   s3.calls = [];
   s3.pending.clear();
 });
@@ -124,16 +122,4 @@ test('every listing reload reloads the totals the Objects header shows', async (
   act(() => result.current.refresh());
   await answer('builds/', { objects: [obj('builds/a.zip'), obj('builds/b.zip')], folders: [], isTruncated: false });
   await waitFor(() => expect(keys()).toContain(JSON.stringify(qk.bucketScans.usage())));
-});
-
-// R7-22: a HEAD that shows the baseline teaches the table the same word (an S3-backed listing carries no hashes).
-test('a baseline that a HEAD showed is a baseline in the rows and in the table facts', async () => {
-  const { result } = mount({ prefix: 'builds/' });
-  await answer('builds/', { objects: [{ ...obj('builds/a.zip'), storageType: 'delta', storedSize: 43 }, { ...obj('builds/b.zip'), storageType: 'delta', storedSize: 87 }], folders: [], isTruncated: false });
-  await waitFor(() => expect(result.current.loading).toBe(false));
-  expect(result.current.headCache['builds/a.zip'].isBaseline).toBeFalsy();
-  act(() => learnBaseline('releases', 'builds/a.zip'));
-  expect(result.current.headCache['builds/a.zip'].isBaseline).toBe(true);
-  expect(result.current.objects.find((o) => o.key === 'builds/a.zip')?.isBaseline).toBe(true);
-  expect(result.current.headCache['builds/b.zip'].isBaseline).toBeFalsy();
 });

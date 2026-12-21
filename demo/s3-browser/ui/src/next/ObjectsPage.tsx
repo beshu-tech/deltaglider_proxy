@@ -527,9 +527,9 @@ export default function ObjectsPage({
 
   // ── Table ──
   const nameOf = (r: BrowserRow) => (r._isFolder ? r.name.replace(/\/$/, '') : r.name);
-  // A phone drops the Stored As column: the marker (Baseline, Delta, Original) moves under the name.
+  // A phone drops the Stored As column: the marker (Delta, Original) moves under the name.
   const withStoredMarker = (name: ReactNode, r: BrowserRow) => {
-    const marker = phone && !r._isFolder && r.storageType ? storageChip(r.storageType, Boolean(r.isBaseline)).label : null;
+    const marker = phone && !r._isFolder && r.storageType ? storageChip(r.storageType).label : null;
     return marker ? (
       <span className="next-marked">
         {name}
@@ -635,7 +635,7 @@ export default function ObjectsPage({
           {
             id: 'stored' as const,
             label: 'Stored As',
-            render: (r: BrowserRow) => (r._isFolder ? NO_VALUE : <span className="next-quiet">{storageChip(r.storageType, Boolean(r.isBaseline)).label}</span>),
+            render: (r: BrowserRow) => (r._isFolder ? NO_VALUE : <span className="next-quiet">{storageChip(r.storageType).label}</span>),
           },
         ]),
     {

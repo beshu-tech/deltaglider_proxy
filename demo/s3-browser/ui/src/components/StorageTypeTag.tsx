@@ -7,8 +7,6 @@ type StorageTypeColor = { bg: string; border: string; text: string };
 
 interface Props {
   storageType?: string;
-  /** The folder's baseline (a delta stored whole): the neutral "Baseline" chip. */
-  isBaseline?: boolean;
 }
 
 /**
@@ -21,11 +19,11 @@ interface Props {
  * the analytics hero); Original and Reference are neutral. Before, the
  * three kinds had three unrelated hues (violet, sky, green).
  */
-export default function StorageTypeTag({ storageType, isBaseline = false }: Props) {
+export default function StorageTypeTag({ storageType }: Props) {
   const colors = useColors();
-  const { label, title } = storageChip(storageType, isBaseline);
+  const { label, title } = storageChip(storageType);
   const c: StorageTypeColor =
-    storageType === 'delta' && !isBaseline
+    storageType === 'delta'
       ? savingsColors(colors)
       : { text: colors.TEXT_SECONDARY, bg: 'transparent', border: colors.BORDER };
   return (

@@ -52,7 +52,7 @@ let http: ReturnType<typeof mockFetch>;
 /** The listing of each folder, by prefix; a page token selects a later page. */
 let folders: Record<string, string[]>;
 /** The facts the table renders from, as the hook last handed them over. */
-let cache: Record<string, { storageType?: string; storedSize?: number; isBaseline?: boolean }> = {};
+let cache: Record<string, { storageType?: string; storedSize?: number }> = {};
 
 const lists = () => http.calls.filter((c) => c.method === 'GET' && /^\/releases\/?\?/.test(c.path));
 const heads = () => http.calls.filter((c) => c.method === 'HEAD');
@@ -169,13 +169,14 @@ test('parseListFacts reads the facts of each Contents, not the Items keys', () =
   expect(facts.get('b.bin')).toEqual({ storageType: 'passthrough', storedSize: undefined });
 });
 
-test('the listing marks the baseline delta, and the row facts carry it to the table', async () => {
+// R7-22: the table's chip is the storage form; a baseline mark in the LIST (filesystem backend only) changes no fact.
+test('a baseline mark in the listing gives the same facts as any delta', async () => {
   const facts = parseListFacts(listXml('', [
     { key: 'v1.zip', note: 'delta', deltaSize: 9, baseline: true },
     { key: 'v2.zip', note: 'delta', deltaSize: 7 },
   ]));
-  expect(facts.get('v1.zip')).toEqual({ storageType: 'delta', storedSize: 9, isBaseline: true });
-  expect(facts.get('v2.zip')?.isBaseline).toBeUndefined();
+  expect(facts.get('v1.zip')).toEqual({ storageType: 'delta', storedSize: 9 });
+  expect(facts.get('v2.zip')).toEqual({ storageType: 'delta', storedSize: 7 });
 
   folders['r/'] = [listXml('r/', [
     { key: 'r/v1.zip', note: 'delta', deltaSize: 9, baseline: true },
@@ -183,8 +184,7 @@ test('the listing marks the baseline delta, and the row facts carry it to the ta
   ])];
   renderWithQuery(<Harness prefix="r/" />);
   await waitFor(() => expect(Object.keys(cache)).toHaveLength(2));
-  // The table's chip reads these facts (storageChip: "Baseline" vs "Delta").
-  expect(cache['r/v1.zip']).toEqual({ storageType: 'delta', storedSize: 9, isBaseline: true });
-  expect(cache['r/v2.zip'].isBaseline).toBeUndefined();
+  expect(cache['r/v1.zip']).toEqual({ storageType: 'delta', storedSize: 9 });
+  expect(cache['r/v2.zip']).toEqual({ storageType: 'delta', storedSize: 7 });
   expect(heads()).toHaveLength(0);
 });
