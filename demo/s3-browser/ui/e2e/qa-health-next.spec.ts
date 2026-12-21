@@ -104,9 +104,16 @@ test('a stopped backend is said by the Dashboard, the System page, the Backends 
 
   await open(page, '/_/browse/' + BUCKET + '/');
   await expect(page.getByText('Backend Does Not Answer')).toBeVisible({ timeout: 15_000 });
+  // Try Again makes one request: the SDK does not retry it, so the answer comes at once (R9-3).
+  const heads: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'HEAD' && new URL(r.url()).pathname.replace(/\/$/, '') === `/${BUCKET}`) heads.push(r.url());
+  });
   await page.getByRole('button', { name: 'Try Again' }).click();
-  await expect(page.getByRole('button', { name: 'Checking…' })).toBeVisible();
-  await expect(page.getByText(/Checked at \d/)).toBeVisible({ timeout: 40_000 });
+  await expect.poll(() => heads.length, { timeout: 10_000 }).toBe(1);
+  await expect(page.getByText(/Checked at \d/)).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(3_000);
+  expect(heads).toHaveLength(1);
 });
 
 test('Add Backend on an empty directory says the missing .dg-root file and what to do', async ({ page }) => {
