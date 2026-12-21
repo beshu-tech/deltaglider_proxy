@@ -773,6 +773,14 @@
   font-variant-numeric: tabular-nums;
 }
 /* The contents line takes its own row: the figure style of the rest, smaller so a sentence stays on one line on a phone. */
+.next-figure__nowrap {
+  white-space: nowrap;
+}
+.next-figure__unit {
+  color: var(--kit-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
 .next-figure--wide {
   grid-column: 1 / -1;
 }

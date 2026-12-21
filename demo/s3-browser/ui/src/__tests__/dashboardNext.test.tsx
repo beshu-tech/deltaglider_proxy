@@ -248,6 +248,18 @@ describe('Dashboard', () => {
     expect(bars).not.toHaveTextContent('None saved');
   });
 
+  test('a monthly figure under a cent keeps its words and unit small and on one line (UX r8 #5)', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [{ bucket: 'photos', object_count: 3, logical_bytes: 5_000, stored_bytes: 3_000, savings_percentage: 40, last_scan_at: 1, never_scanned: false, scan: usageScan({ logical_bytes: 5_000, stored_bytes: 3_000 }), running: null }] }));
+    board();
+    const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
+    const figure = (await within(hero).findByText('Est. Monthly Savings')).closest('.next-figure')!;
+    const value = figure.querySelector('dd')!;
+    expect(value).toHaveTextContent('under $0.01/mo');
+    expect([...value.querySelectorAll('.next-figure__unit')].map((e) => e.textContent)).toEqual(['under ', '/mo']);
+    expect(value).toHaveClass('next-figure__nowrap');
+  });
+
   test('the cost, the bucket that saves the most and the buckets with compression off come back (UX r5 #11)', async () => {
     http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
     s3.buckets = [{ name: 'photos' }, { name: 'raw' }];

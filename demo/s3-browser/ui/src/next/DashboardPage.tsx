@@ -191,7 +191,7 @@ function SavingsHero({ savings }: { savings: Savings }) {
               </div>
               <div className="next-figure">
                 <dt>Est. Monthly Savings</dt>
-                <dd>{figures.total.monthly}</dd>
+                <dd className="next-figure__nowrap"><MoneyPerMonth text={figures.total.monthly} /></dd>
               </div>
               <div className="next-figure next-figure--wide">
                 <dt>Contents</dt>
@@ -491,6 +491,19 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
           </BoxedGroup>
         </div>
       </div>
+    </>
+  );
+}
+
+/** "under $0.01/mo": the amount is big, the words and the unit are small, so the figure fits one line in a half-width column. */
+function MoneyPerMonth({ text }: { text: string }) {
+  const m = /^(under )?(.+?)(\/mo)?$/.exec(text);
+  if (!m) return <>{text}</>;
+  return (
+    <>
+      {m[1] && <span className="next-figure__unit">{m[1]}</span>}
+      {m[2]}
+      {m[3] && <span className="next-figure__unit">{m[3]}</span>}
     </>
   );
 }

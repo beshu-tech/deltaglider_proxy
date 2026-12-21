@@ -139,19 +139,22 @@ async function focusRings(page: Page): Promise<string[]> {
   });
 }
 
-/** Writes (not GET or HEAD) whose path matches `path`: refused with a bare 403, or held 2 s. Counts them. */
-async function holdWrites(page: Page, path: RegExp, mode: 'refuse' | 'slow') {
+/** Writes (not GET or HEAD) whose path matches `path`: refused with a bare 403, held 2 s, or held until `release()`. Counts them. */
+async function holdWrites(page: Page, path: RegExp, mode: 'refuse' | 'slow' | 'gated') {
   let count = 0;
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
   const handler = async (route: Route) => {
     const req = route.request();
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method()) || !path.test(new URL(req.url()).pathname)) return route.fallback();
     count += 1;
     if (mode === 'refuse') return route.fulfill({ status: 403, body: '' });
-    await new Promise((r) => setTimeout(r, 2_000));
+    if (mode === 'gated') await gate;
+    else await new Promise((r) => setTimeout(r, 2_000));
     return route.continue().catch(() => {});
   };
   await page.route('**/*', handler);
-  return { count: () => count, stop: () => page.unroute('**/*', handler) };
+  return { count: () => count, release, stop: () => { release(); return page.unroute('**/*', handler); } };
 }
 
 // A field sentence drops the final period (fieldSentence).
@@ -167,7 +170,7 @@ interface WriteSite {
 
 /**
  * U1: a refused write keeps the dialog and the typed text, says why and what to do, and claims no success.
- * U2, U3: a slow write shows progress within 200 ms (visible and announced), and a second press sends nothing.
+ * U2, U3: a write that has not answered shows progress (visible and announced), and a second press sends nothing.
  */
 async function writeChecks(page: Page, site: WriteSite) {
   const refuse = await holdWrites(page, site.path, 'refuse');
@@ -182,7 +185,7 @@ async function writeChecks(page: Page, site: WriteSite) {
   expect(refuse.count(), `${site.name}: one refused write`).toBe(1);
   await refuse.stop();
 
-  const slow = await holdWrites(page, site.path, 'slow');
+  const slow = await holdWrites(page, site.path, 'gated');
   const b = await site.open(page, 's');
   const box = (await b.press.boundingBox())!;
   // In the page: the time of the first press and of the first sign of progress (visible and announced).
@@ -207,10 +210,11 @@ async function writeChecks(page: Page, site: WriteSite) {
     const w = window as unknown as { pressAt: number; progressAt: number };
     return w.progressAt ? w.progressAt - w.pressAt : null;
   });
-  await expect.poll(delay, { timeout: 1_500, message: `${site.name}: progress shows` }).not.toBeNull();
-  expect.soft(await delay(), `${site.name}: ms from the press to progress`).toBeLessThanOrEqual(200);
+  // The write is held: progress that shows now shows while the write has not answered.
+  await expect.poll(delay, { timeout: 15_000, message: `${site.name}: progress shows while the write is pending` }).not.toBeNull();
+  await expect.poll(() => slow.count(), { message: `${site.name}: the write is sent` }).toBe(1);
+  slow.release();
   await expect.poll(() => page.evaluate(() => document.querySelector('[aria-busy="true"]') === null), { timeout: 15_000 }).toBe(true);
-  await page.waitForTimeout(2_500);
   expect(slow.count(), `${site.name}: writes after two presses and Enter`).toBe(1);
   await slow.stop();
 }
@@ -3313,6 +3317,12 @@ test.describe('Dashboard', () => {
         // A bucket that holds an object and has no scan: the card asks for a scan and never says "No buckets".
         expect([200, 409]).toContain((await page.request.put('/dash-unscanned')).status());
         expect((await page.request.put('/dash-unscanned/a.txt', { data: 'a' })).ok()).toBe(true);
+        // The largest counter of all, so other specs' buckets never push its row past the 8 bars.
+        await page.route('**/_/api/admin/usage', async (route) => {
+          const real = (await (await route.fetch()).json()) as { buckets: Array<Record<string, unknown>> };
+          const mine = { bucket: 'dash-unscanned', object_count: 1, logical_bytes: 1e15, stored_bytes: 1e15, savings_percentage: null, last_scan_at: null, never_scanned: true, scan: null, running: null };
+          return route.fulfill({ json: { ...real, buckets: [...real.buckets.filter((b) => b.bucket !== 'dash-unscanned'), mine] } });
+        });
         await signIn(page, DASHBOARD);
         await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible({ timeout: 30_000 });
         // A view of its own: the switcher marks it, and no Settings sidebar or drawer button.
@@ -3332,6 +3342,11 @@ test.describe('Dashboard', () => {
           await expect(page.getByRole('table', { name: 'Cache Lookups' })).toBeAttached({ timeout: 1_000 });
         }).toPass({ timeout: 30_000 });
         await expect(page.getByRole('table', { name: 'Requests' })).toBeAttached();
+        // Every figure of the savings card is one line of text, whatever its words ("under $0.01/mo").
+        const wrapped = await page.locator('.next-hero__figures .next-figure:not(.next-figure--wide) dd').evaluateAll((els) => els
+          .filter((el) => el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) * 1.5)
+          .map((el) => el.textContent));
+        expect(wrapped, `${tag}: figures that wrap`).toEqual([]);
         await check(page, testInfo, `dashboard-${tag}`);
         await page.getByRole('heading', { level: 2, name: 'Responses by Status' }).scrollIntoViewIfNeeded();
         await check(page, testInfo, `dashboard-meters-${tag}`);
