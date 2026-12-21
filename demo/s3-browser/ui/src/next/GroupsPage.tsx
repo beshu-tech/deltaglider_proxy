@@ -481,7 +481,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         caption={
           readOnly || others.length > 0 || !users.data ? undefined : userList.length === 0 ? (
             <>
-              There are no users. Create one on the <Link href={USERS_HREF}>Users page</Link>
+              There are no users. Create one on the <Link className="kit-link" href={USERS_HREF}>Users page</Link>
             </>
           ) : (
             'Every user is a member'

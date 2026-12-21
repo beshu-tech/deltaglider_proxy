@@ -263,7 +263,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
         {backend && (
           <p className="next-caption">
             {`On backend ${backend}. `}
-            <Link href={withParams(LIST_HREF, { q: q || null, sort: bucketSortValue(sort) || null })}>Show All Backends</Link>
+            <Link className="kit-link" href={withParams(LIST_HREF, { q: q || null, sort: bucketSortValue(sort) || null })}>Show All Backends</Link>
           </p>
         )}
         {rows.length === 0 ? (

@@ -24,7 +24,7 @@ import {
   type SearchStatus,
 } from './searchView';
 import { formatDateTime } from '../dateTime';
-import TruncatedName from '../components/TruncatedName';
+import PathText from '../components/PathText';
 import { BREAKPOINT } from '../components/shared-styles';
 import { useIsNarrow } from '../useIsNarrow';
 
@@ -163,7 +163,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
         <span className={phone ? 'next-marked' : undefined}>
           <Link className="next-name" href={objectHref(m.key)}>
             <Icon name="file" />
-            {phone ? <span className="next-wrap">{m.key}</span> : <TruncatedName text={m.key} />}
+            <PathText text={m.key} />
           </Link>
           {phone && <span className="next-quiet next-caption">{relativeTime(m.last_modified)}</span>}
         </span>

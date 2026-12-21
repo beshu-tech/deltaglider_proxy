@@ -3,6 +3,8 @@ import { Layout, Spin, Grid, message } from 'antd';
 import useS3Browser from './useS3Browser';
 import TopBar from './components/TopBar';
 import { useBucketMaintenance } from './queries/maintenance';
+import { useQueryClient } from '@tanstack/react-query';
+import { useSignedInKey, WHOAMI_KEY } from './queries/config';
 import { bucketWritesBlocked } from './maintenanceStatus';
 import Sidebar from './components/Sidebar';
 import InspectorPanel from './components/InspectorPanel';
@@ -15,7 +17,7 @@ import DropZone from './components/DropZone';
 import ConnectPage from './components/ConnectPage';
 import type { ConnectOutcome } from './hooks/useConnect';
 import { useBucketAvailability } from './hooks/useBucketAvailability';
-import { forgetsRememberedBucket } from './bucketAvailability';
+import { forgetsRememberedBucket, forgetUnseenRememberedBucket } from './bucketAvailability';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
@@ -85,6 +87,14 @@ export default function App() {
   const [firstLoadDone, setFirstLoadDone] = useState(false);
   const [identity, setIdentity] = useState<WhoamiResponse | null>(null);
   const [bucketCount, setBucketCount] = useState<number | null>(null);
+  // The pages read who is signed in from the cache, with no request of their own (`useSignedInKey`).
+  const queries = useQueryClient();
+  // An observer, so the cached answer is not collected while no page reads it.
+  useSignedInKey();
+  useEffect(() => {
+    if (identity) queries.setQueryData(WHOAMI_KEY, identity);
+    else queries.removeQueries({ queryKey: WHOAMI_KEY, exact: true });
+  }, [identity, queries]);
   // The bucket list failed because the keys do not sign in.
   const [bucketsNeedSignIn, setBucketsNeedSignIn] = useState(false);
   // The sidebar's bucket names (null until listed): a linked bucket that is
@@ -334,11 +344,13 @@ export default function App() {
             const resolved = await resolveIamIdentity(creds.accessKeyId, creds.secretAccessKey, signal);
             if (signal.aborted) return;
             if (resolved) {
+              forgetUnseenRememberedBucket(resolved, urlBucketRef.current);
               setIdentity(resolved);
               return;
             }
           }
         }
+        forgetUnseenRememberedBucket(nextIdentity, urlBucketRef.current);
         setIdentity(nextIdentity);
       })();
       return () => controller.abort();
@@ -725,7 +737,8 @@ export default function App() {
 
   return (
     <NavigationContext.Provider value={navValue}>
-    <Layout style={{ minHeight: '100vh', background: colors.BG_BASE }}>
+    {/* A fixed height, not a minimum: the main area scrolls inside it, so the page never gets a second scroll. */}
+    <Layout style={{ height: '100dvh', background: colors.BG_BASE }}>
       {/* Skip to content link */}
       <a href="#main-content" className="sr-only sr-only-focusable">
         Skip to main content

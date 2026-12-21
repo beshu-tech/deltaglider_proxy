@@ -1,4 +1,7 @@
 import { ApiError } from './errorHandling';
+import type { WhoamiResponse } from './adminApi';
+import { knowsNoAccess } from './permissions';
+import { getBucket, setBucket } from './s3client';
 
 /** What a direct request to a bucket that the bucket list does not show tells. */
 export type BucketAvailability = 'checking' | 'reachable' | 'missing' | 'unavailable';
@@ -18,4 +21,9 @@ export function forgetsRememberedBucket(urlBucket: string, listed: readonly stri
 /** Pure: the bucket a bare URL opens: the one used last when it is listed and answers, else the first that answers, else the first. */
 export function defaultBucket<B extends { name: string; unavailable?: string | boolean }>(buckets: readonly B[], last: string): B | undefined {
   return buckets.find((b) => b.name === last && !b.unavailable) ?? buckets.find((b) => !b.unavailable) ?? buckets[0];
+}
+
+/** The remembered bucket is only a hint: an account whose rules reach none of it must not list it (a 403 per page). Run when the identity is known. */
+export function forgetUnseenRememberedBucket(identity: WhoamiResponse | null, urlBucket: string): void {
+  if (!urlBucket && knowsNoAccess(identity, getBucket())) setBucket('');
 }

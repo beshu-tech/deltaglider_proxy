@@ -11,7 +11,8 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { failureText } from './errorText';
 import { useCannedPolicies } from '../queries/cannedPolicies';
-import { useAdminConfig, useIamMode } from '../queries/config';
+import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
+import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { saveGroup, saveUser } from '../queries/rowWrites';
@@ -155,6 +156,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const phone = useIsNarrow(BREAKPOINT.phone);
   const qc = useQueryClient();
   const [deleting, setDeleting] = useState<IamUser | null>(null);
+  const signedInKey = useSignedInKey();
   // A created user's row takes focus once it is in the table (the New User button stays the fallback).
   const [focusUser, setFocusUser] = useState<string | null>(null);
   const { q, sort } = parseUsersQuery(search);
@@ -286,8 +288,8 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         ];
         if (!readOnly)
           sections.push([
-            { id: 'enable', label: u.enabled ? 'Disable' : 'Enable', onAction: () => void setEnabled(u, !u.enabled) },
-            { id: 'delete', label: 'Delete User…', onAction: () => setDeleting(u) },
+            { id: 'enable', label: u.enabled ? 'Disable' : 'Enable', onAction: () => void setEnabled(u, !u.enabled), disabledReason: u.enabled && isSignedInUser(signedInKey, u) ? OWN_USER_REASON.disable : undefined },
+            { id: 'delete', label: 'Delete User…', onAction: () => setDeleting(u), disabledReason: isSignedInUser(signedInKey, u) ? OWN_USER_REASON.delete : undefined },
           ]);
         return <MenuButton label={`${u.name} Menu`} icon="more" sections={sections} />;
       },
@@ -450,6 +452,8 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const [adding, setAdding] = useState(false);
   const [switching, setSwitching] = useState(false);
   const chosen = (users.data ?? []).filter((u) => selected.has(u.id));
+  const signedInKey = useSignedInKey();
+  const ownChosen = chosen.some((u) => u.enabled && isSignedInUser(signedInKey, u));
 
   const setEnabled = async (ids: number[], enabled: boolean, undoable: boolean) => {
     setSwitching(true);
@@ -485,7 +489,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
       <ActionBar label="Actions for Selection">
         <Button isDisabled={(groups.data ?? []).length === 0} onPress={() => setAdding(true)}>Add to Group…</Button>
         <Button isDisabled={!chosen.some((u) => !u.enabled)} isPending={switching} onPress={() => void setEnabled(chosen.map((u) => u.id), true, true)}>Enable</Button>
-        <Button isDisabled={!chosen.some((u) => u.enabled)} isPending={switching} onPress={() => void setEnabled(chosen.map((u) => u.id), false, true)}>Disable</Button>
+        <Button isDisabled={!chosen.some((u) => u.enabled) || ownChosen} reason={ownChosen ? OWN_USER_REASON.disable : null} isPending={switching} onPress={() => void setEnabled(chosen.map((u) => u.id), false, true)}>Disable</Button>
       </ActionBar>
       {adding && (
         <AddToGroupDialog
@@ -524,6 +528,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const signedInKey = useSignedInKey();
   const groupNote = useId();
   const page = usePageWrites(onSessionExpired);
   const found = users.data?.find((u) => u.name === name);
@@ -554,6 +559,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       />
     );
   }
+  const own = isSignedInUser(signedInKey, user);
   const groupList = groups.data ?? [];
   const member = groupsOf(user, groupList).filter((g) => !hiddenGroups.has(g.id));
   const others = groupList.filter((g) => !member.some((m) => m.id === g.id));
@@ -682,9 +688,9 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       <BoxedGroup level={2} title="Account">
         <SwitchRow
           title="Enabled"
-          subtitle="A disabled user keeps its keys, and all its requests are denied"
+          subtitle={own && enabled.value ? OWN_USER_REASON.disable : 'A disabled user keeps its keys, and all its requests are denied'}
           isSelected={enabled.value}
-          isDisabled={readOnly}
+          isDisabled={readOnly || (own && enabled.value)}
           isPending={enabled.isPending}
           onChange={(on) => void enabled.set(on)}
           status={enabled.status}
@@ -724,7 +730,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         caption={
           readOnly || others.length > 0 ? undefined : groupList.length === 0 ? (
             <>
-              There are no groups. Create one on the <Link href={GROUPS_HREF}>Groups page</Link>
+              There are no groups. Create one on the <Link className="kit-link" href={GROUPS_HREF}>Groups page</Link>
             </>
           ) : (
             'The user is in every group'
@@ -749,7 +755,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
 
       {!readOnly && (
         <BoxedGroup level={2}>
-          <ActionRow label="Delete User…" destructive onPress={() => setDeleting(true)} />
+          <ActionRow label="Delete User…" destructive onPress={() => setDeleting(true)} isDisabled={own} reason={own ? OWN_USER_REASON.delete : undefined} />
         </BoxedGroup>
       )}
 

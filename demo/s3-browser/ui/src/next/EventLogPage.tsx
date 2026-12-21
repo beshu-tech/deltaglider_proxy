@@ -37,7 +37,7 @@ import {
   type StatusFilter,
 } from './eventLogView';
 import { formatDateTime } from '../dateTime';
-import TruncatedName from '../components/TruncatedName';
+import PathText from '../components/PathText';
 
 interface PageProps {
   search: string;
@@ -122,7 +122,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
   };
   const object = (r: EventOutboxRecord) => (
     <span className="next-lines">
-      <TruncatedName className="kit-mono" text={`${r.bucket}/${r.key}`} />
+      <PathText className="kit-mono" text={`${r.bucket}/${r.key}`} />
       <span className="next-quiet kit-truncate" data-truncate="" title={`${r.kind} · ${r.source}`}>{phone ? `${r.kind} · ${occurred(r, now)}` : r.kind}</span>
     </span>
   );

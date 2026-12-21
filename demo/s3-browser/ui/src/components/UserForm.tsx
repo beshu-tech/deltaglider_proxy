@@ -5,6 +5,8 @@ import { isStaleVersion, type IamUser, type IamPermission, type CreateUserReques
 import { useCreateUser, useUpdateUser, useDeleteUser } from '../queries/users';
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useGroups } from '../queries/groups';
+import { useSignedInKey } from '../queries/config';
+import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { setCredentials, getCredentials } from '../s3client';
 import { useCardStyles, SPACE } from './shared-styles';
 import { useFieldValidation } from '../validation';
@@ -66,6 +68,8 @@ interface UserFormProps {
 export default function UserForm({ user, readOnly = false, onSaved, onDeleted, onCancel, onCreated, onSavingChange, onNavigateToGroup, firstUser, onReload }: UserFormProps) {
   const uid = useId();
   const isEdit = user !== null;
+  const signedInKey = useSignedInKey();
+  const own = user !== null && isSignedInUser(signedInKey, user);
   const { inputRadius } = useCardStyles();
   const colors = useColors();
 
@@ -348,7 +352,8 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
 
       <div style={{ marginBottom: SPACE.lg, display: 'flex', alignItems: 'center', gap: SPACE.sm }}>
         <label htmlFor={`${uid}-enabled`} style={{ fontSize: 14, fontWeight: 600, color: colors.TEXT_PRIMARY }}>Enabled</label>
-        <Switch id={`${uid}-enabled`} checked={enabled} onChange={setEnabled} size="small" disabled={readOnly} />
+        <Switch id={`${uid}-enabled`} checked={enabled} onChange={setEnabled} size="small" disabled={readOnly || (own && enabled)} />
+        {own && enabled && <span style={{ fontSize: 12, color: colors.TEXT_MUTED }}>{OWN_USER_REASON.disable}</span>}
       </div>
 
       <Divider style={{ margin: `${SPACE.lg}px 0 ${SPACE.sm}px` }}>Permissions</Divider>
@@ -406,11 +411,12 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             {isEdit && (
-              <Button danger loading={deleting} disabled={deleting} onClick={async () => {
+              <Button danger loading={deleting} disabled={deleting || own} title={own ? OWN_USER_REASON.delete : undefined} onClick={async () => {
                 if (!(await confirmDialog({ title: `Delete "${user?.name}"?`, content: 'This cannot be undone.', okText: 'Delete', danger: true }))) return;
                 await handleDelete();
               }}>Delete user</Button>
             )}
+            {own && <div style={{ marginTop: SPACE.xs, fontSize: 12, color: colors.TEXT_MUTED }}>{OWN_USER_REASON.delete}</div>}
             {!isEdit && onCancel && <Button onClick={onCancel}>Cancel</Button>}
           </div>
           <Button data-testid="user-save" aria-label={isEdit ? 'Save user' : 'Create user'} type="primary" onClick={submit} loading={saving}>{isEdit ? 'Save' : 'Create user'}</Button>

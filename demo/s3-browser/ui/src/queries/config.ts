@@ -6,6 +6,7 @@
  * panels adopt them. Keeping unused exports here would just earn knip warnings.
  */
 import { useQuery } from '@tanstack/react-query';
+import { signedInKeyOf } from '../signedInUser';
 import { getAdminConfig, getSection, getSectionVersioned, whoami, type AdminConfig, type AdmissionBlock, type IamMode } from '../adminApi';
 import { normalizeUiError } from '../errorHandling';
 import { findEnvOverride, type EnvOverride } from '../envOverrides';
@@ -92,6 +93,11 @@ export function useAdmissionRules(onSessionExpired?: () => void) {
 
 /** Under the config key, so a config write refreshes it. */
 export const WHOAMI_KEY = [...qk.config(), 'whoami'] as const;
+
+/** The access key id of the user that this session signs in as (null when none): the user that the server refuses to disable or delete. App stores the answer it already has under `WHOAMI_KEY`; this reads it and sends no request. */
+export function useSignedInKey(): string | null {
+  return useQuery({ queryKey: WHOAMI_KEY, queryFn: ({ signal }) => whoami(signal), enabled: false, select: signedInKeyOf }).data ?? null;
+}
 
 /** Whether the proxy has open access (whoami mode "open": auth.rs whoami_mode, IamState::Disabled). */
 export function useOpenAccess() {

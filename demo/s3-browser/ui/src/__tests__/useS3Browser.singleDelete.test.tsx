@@ -40,7 +40,9 @@ beforeEach(() => {
   s3.lists = 0;
   s3.keys = ['a.zip', 'b.zip', 'c.zip'];
   s3.gate = null;
-  mockFetch().on('GET', '/_/api/admin/usage/releases', json(prefixUsage('releases')));
+  const http = mockFetch();
+  http.on('GET', '/_/api/admin/usage/releases', json(prefixUsage('releases')));
+  http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: null }));
   Object.defineProperty(document, 'hidden', { configurable: true, value: false });
 });
 afterEach(() => vi.unstubAllGlobals());

@@ -54,6 +54,7 @@ import { sameScopeRule } from '../ruleClone';
 import VerifyTab from './VerifyTab';
 import LifecyclePreviewTab from './LifecyclePreviewTab';
 import { useBucketNames } from '../../queries/backends';
+import PathText from '../PathText';
 import TruncatedName from '../TruncatedName';
 import { focusDrawerStart } from '../../kit/focus';
 
@@ -512,7 +513,7 @@ export default function JobDrawer({
             <Typography.Text type="secondary" style={{ whiteSpace: 'nowrap' }}>
               scanning
             </Typography.Text>
-            <TruncatedName text={walk.scanning ?? '…'} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
+            <PathText text={walk.scanning ?? '…'} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
           </div>
           <div style={{ marginTop: 2 }}>
             <Typography.Text type="secondary">
@@ -549,7 +550,7 @@ export default function JobDrawer({
           {inFlight.map((f) => (
             <div key={f.key} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
               <Typography.Text type="secondary">copying</Typography.Text>
-              <TruncatedName text={f.key} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
+              <PathText text={f.key} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
               <Typography.Text type="secondary" style={{ whiteSpace: 'nowrap' }}>
                 {formatBytes(f.size)} · <TimeAgo ts={f.started_unix} />
               </Typography.Text>

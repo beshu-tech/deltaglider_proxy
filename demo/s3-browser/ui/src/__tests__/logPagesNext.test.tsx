@@ -219,6 +219,21 @@ describe('Event log', () => {
     expect(navigate).toHaveBeenLastCalledWith('/_/admin/integrations/event-outbox?ui=next&status=failed&sort=key-asc', { replace: true });
   });
 
+  // R10-8: a phone has no room to cut a path in the middle: the whole path wraps.
+  test('at phone width the object path is whole text, not cut in the middle', async () => {
+    const key = 'uploads/2026/very/long/folder/name/that/does/not/fit/a-phone-1-renamed.txt';
+    http.on('GET', '/_/api/admin/event-outbox', json(answer([event(1, 'pending', { key })], 1, 0)));
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      screenOf(page());
+      const path = await screen.findByText(`releases/${key}`);
+      expect(path.closest('[data-truncate]')).toBeNull();
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   test('Requeue on a failed row; a failed request is a toast with Retry; Delete Failed Events asks first', async () => {
     http.on('GET', '/_/api/admin/event-outbox', json(answer([event(1, 'failed'), event(2, 'pending')], 2)));
     http.on('POST', '/_/api/admin/event-outbox/1/requeue', json({ error: 'nope' }, 503));

@@ -70,9 +70,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
           render: (e) => (
             <span className="next-lines">
               <span className="kit-truncate" data-truncate="" title={e.action}>{action(e)}</span>
-              <span className="next-quiet kit-truncate" data-truncate="" title={[auditUser(e), auditWhatTitle(e)].filter(Boolean).join(' · ')}>
-                {[auditUser(e), auditWhat(e)].filter(Boolean).join(' · ')}
-              </span>
+              <span className="next-quiet next-wrap">{[auditUser(e), auditWhat(e)].filter(Boolean).join(' · ')}</span>
             </span>
           ),
         },

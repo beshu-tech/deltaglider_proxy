@@ -100,7 +100,7 @@ export function ConversionRow({ bucket, view, backend, capability, onSessionExpi
   const below = (
     <span className="next-lines">
       <span>{conversionLine(state)}</span>
-      {state.jobId !== null && <Link href={jobHref(state.jobId)}>View Run</Link>}
+      {state.jobId !== null && <Link className="kit-link" href={jobHref(state.jobId)}>View Run</Link>}
       {view.adopted_after_cutoff > 0 && <span>{adoptedText(view.adopted_after_cutoff)}{job ? ' (see the run)' : ''}</span>}
       {blocked && state.kind !== 'running' && <span id={note}>{blocked}</span>}
       {error && <StatusText tone="bad">{error}</StatusText>}

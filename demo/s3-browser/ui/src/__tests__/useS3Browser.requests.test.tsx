@@ -49,6 +49,7 @@ beforeEach(() => {
   s3.lists = 0;
   http = mockFetch();
   http.on('GET', SAVINGS, savings);
+  http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: null }));
   Object.defineProperty(document, 'hidden', { configurable: true, value: false });
   // Only the intervals are fake, and they follow real time too (waitFor polls
   // with one); a test jumps a minute ahead with advanceTimersByTimeAsync.

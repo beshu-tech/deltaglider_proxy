@@ -80,11 +80,13 @@ const ACTION_ROW_CLASS = {
  * A row that runs an action (Add, Remove…). A disabled row names its reason
  * in visible text: pass the id of that text as `describedBy`.
  */
-export function ActionRow({ label, icon, onPress, isDisabled, describedBy, destructive, adds }: {
+export function ActionRow({ label, icon, onPress, isDisabled, reason, describedBy, destructive, adds }: {
   label: string;
   icon?: IconName;
   onPress: () => void;
   isDisabled?: boolean;
+  /** Why the action is off: shown under the label while it is disabled. */
+  reason?: string;
   describedBy?: string;
   destructive?: boolean;
   /** The action adds a row of fields to this box: focus goes to the first new field. */
@@ -106,7 +108,7 @@ export function ActionRow({ label, icon, onPress, isDisabled, describedBy, destr
       aria-describedby={describedBy}
     >
       {icon && <Icon name={icon} />}
-      <span className="kit-row__label">{label}</span>
+      {isDisabled && reason ? <RowText title={label} subtitle={reason} /> : <span className="kit-row__label">{label}</span>}
     </RacButton>
   );
 }

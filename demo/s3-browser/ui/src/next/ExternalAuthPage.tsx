@@ -252,7 +252,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             caption={
               !readOnly && groupList.length === 0 ? (
                 <>
-                  A rule gives a group. Create one on the <Link href={GROUPS_HREF}>Groups page</Link> first
+                  A rule gives a group. Create one on the <Link className="kit-link" href={GROUPS_HREF}>Groups page</Link> first
                 </>
               ) : (
                 'Who may sign in with an external account, and the groups a match gets'

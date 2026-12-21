@@ -132,7 +132,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
               {config && whole.kind !== 'unknown' && (
                 <>
                   {' '}
-                  <Link href={settingsHref({ page: 'bucket', name: bucket })}>Bucket settings</Link>
+                  <Link className="kit-link" href={settingsHref({ page: 'bucket', name: bucket })}>Bucket settings</Link>
                 </>
               )}
             </>

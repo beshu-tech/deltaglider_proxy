@@ -41,7 +41,9 @@ beforeEach(() => {
   s3.page1 = ['b/a-1', 'b/a-2'];
   s3.page2 = ['b/z-1', 'b/z-2'];
   s3.fullGate = null;
-  mockFetch().on('GET', '/_/api/admin/usage/releases', json(prefixUsage('releases')));
+  const http = mockFetch();
+  http.on('GET', '/_/api/admin/usage/releases', json(prefixUsage('releases')));
+  http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: null }));
   Object.defineProperty(document, 'hidden', { configurable: true, value: false });
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true });
 });

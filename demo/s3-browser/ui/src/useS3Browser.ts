@@ -50,7 +50,7 @@ export default function useS3Browser(options: UseS3BrowserOptions) {
   const location = useBrowserLocation({ bucket, prefix, q, object, navigateUrl });
   const selection = useSelection();
   const { clearSelection, reconcile, selectedKeys } = selection;
-  const listing = useObjectListing({ bucket, prefix, active, writablePrefixes, reconcile, clearSelection });
+  const listing = useObjectListing({ bucket, prefix, active, adminSession, writablePrefixes, reconcile, clearSelection });
   const visible = useVisibleEntries(listing.objects, listing.folders, listing.virtualFolders, location.searchQuery);
 
   const { objects: visibleObjects, folders: visibleFolders } = visible;

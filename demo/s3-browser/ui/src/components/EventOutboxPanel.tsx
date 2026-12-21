@@ -23,6 +23,7 @@ import {
 } from '../adminApi';
 import { CARD_RADIUS, contentColumn, CONTENT_WIDE, SPACE, BREAKPOINT } from './shared-styles';
 import { EmptyState, LoadingState, QueryState } from './StatePlaceholders';
+import PathText from './PathText';
 import TruncatedName from './TruncatedName';
 import { plainError } from '../plainError';
 import { useIsNarrow } from '../useIsNarrow';
@@ -297,7 +298,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
               {fmtRelative(row.occurred_at)} · {nextStep(row)}
             </Text>
           </div>
-          <TruncatedName text={`${row.bucket}/${row.key || ''}`} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
+          <PathText wrap text={`${row.bucket}/${row.key || ''}`} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
           <Text type="secondary" style={{ fontSize: 11 }}>{row.kind}</Text>
           {row.last_error && (
             <Text type="danger" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>{row.last_error}</Text>

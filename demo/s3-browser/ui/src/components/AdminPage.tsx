@@ -333,6 +333,8 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
       display: 'flex',
       flexDirection: 'column',
       flex: 1,
+      // The content pane scrolls inside the screen; the header stays.
+      minHeight: 0,
       background: colors.BG_BASE,
     }}>
       <FullScreenHeader

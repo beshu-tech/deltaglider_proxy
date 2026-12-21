@@ -7,6 +7,7 @@ import type { PrefixUsage } from '../adminApi';
 import { virtualWritableChildren } from '../permissions';
 import type { S3Object } from '../types';
 import { mergeFirstPage } from '../listingRefresh';
+import { useDownBackends } from '../queries/backends';
 
 /** The listed folders plus the virtual ones (the same array when there are none). */
 function withVirtualFolders(listed: string[], virtual: string[]): string[] {
@@ -18,6 +19,8 @@ interface ListingOptions {
   prefix: string;
   /** False while another view is shown: list nothing, no auto-refresh. */
   active: boolean;
+  /** An admin session may read the backend health (`GET /backends`); others rely on the flagged bucket list. */
+  adminSession?: boolean;
   writablePrefixes: string[];
   /** Prune the selection to the fresh rows (called with every listing). */
   reconcile: (objects: S3Object[], folders: string[]) => void;
@@ -33,6 +36,7 @@ export function useObjectListing({
   bucket,
   prefix,
   active,
+  adminSession = false,
   writablePrefixes,
   reconcile,
   clearSelection,
@@ -188,6 +192,21 @@ export function useObjectListing({
   }, [active, bucket, prefix, reconcile, queryClient]);
 
   useEffect(load, [load, refreshTrigger]);
+
+  // A failed listing is read again the moment the backends stop being down (not at the next tick).
+  const down = useDownBackends({ enabled: adminSession && active });
+  const wasDown = useRef(false);
+  const failed = error !== null;
+  useEffect(() => {
+    if (down.length > 0) {
+      wasDown.current = true;
+    } else if (wasDown.current && failed) {
+      wasDown.current = false;
+      refresh();
+    } else if (!failed) {
+      wasDown.current = false;
+    }
+  }, [down.length, failed, refresh]);
 
   // Folders the user can write below but that hold no object yet: derived, so
   // whoami resolving after the listing adds them without a second LIST.

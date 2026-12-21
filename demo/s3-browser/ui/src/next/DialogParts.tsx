@@ -19,7 +19,7 @@ export function LinkedText({ text }: { text: string }) {
     <>
       {splitLinkSegments(text).map((seg, i) =>
         seg.kind === 'link' ? (
-          <Link key={i} href={seg.href} target="_blank" rel="noopener noreferrer">{seg.text}</Link>
+          <Link key={i} className="kit-link" href={seg.href} target="_blank" rel="noopener noreferrer">{seg.text}</Link>
         ) : (
           <Fragment key={i}>{seg.text}</Fragment>
         ),
