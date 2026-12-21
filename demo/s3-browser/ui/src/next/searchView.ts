@@ -121,7 +121,10 @@ export function searchPlaceholder(s: SearchState, q: string, scope: string): { t
   if (s.matches.length > 0 || s.status === 'failed') return null;
   switch (s.status) {
     case 'idle':
-      return { title: 'Search Objects', text: `Type part of a name and press Enter to search ${scope}` };
+      // A link or a reload fills the field but starts no scan: say what Enter will search for.
+      return q === ''
+        ? { title: 'Search Objects', text: `Type part of a name and press Enter to search ${scope}` }
+        : { title: 'Search Objects', text: `Press Enter to search ${scope} for “${q}”` };
     case 'running':
       return { title: 'Searching…', text: searchCaption(s) };
     case 'stopped':

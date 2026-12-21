@@ -36,7 +36,7 @@ import { deriveBrowserCapabilities, uploadEntryOffered } from './browserCapabili
 import { useColors } from './ThemeContext';
 import useComputeSize from './useComputeSize';
 import { NavigationContext } from './NavigationContext';
-import { canRequestPrefixUsageScan, canSeeBucket, canUse, writablePrefixesForBucket } from './permissions';
+import { canRequestPrefixUsageScan, canSeeBucket, canUse, knowsNoAccess, writablePrefixesForBucket } from './permissions';
 import { askBeforeDroppingEdits, hasEditsToDrop, useUrlRouter } from './useUrlRouter';
 import { requestRelogin } from './sessionRelogin';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
@@ -180,9 +180,11 @@ export default function App() {
   );
   const bucketUnlisted =
     view === 'browser' && !!browser.bucket && bucketNames !== null && bucketNames.length > 0 && !bucketNames.includes(browser.bucket);
+  // An account whose rules reach no part of the bucket gets a refusal for every request: ask none, show it missing.
+  const noAccess = view === 'browser' && knowsNoAccess(identity, browser.bucket);
   // A bucket that is unlisted, or listed with its backend flagged, asks the server: "missing" and "backend down" differ.
-  const bucketDoubtful = bucketUnlisted || (view === 'browser' && flaggedBuckets.includes(browser.bucket));
-  const availability = useBucketAvailability(browser.bucket, bucketDoubtful, flaggedBuckets.includes(browser.bucket));
+  const bucketDoubtful = bucketUnlisted || noAccess || (view === 'browser' && flaggedBuckets.includes(browser.bucket));
+  const availability = useBucketAvailability(browser.bucket, bucketDoubtful, flaggedBuckets.includes(browser.bucket), noAccess);
   const bucketMissing = bucketDoubtful && availability.state !== 'reachable';
   const s3 = useS3Browser({
     writablePrefixes,
@@ -194,7 +196,8 @@ export default function App() {
     navigateUrl: browserNavigate,
     // Settings, Upload and the docs keep the hook mounted: it lists nothing
     // there, nor for a linked bucket that does not exist.
-    active: view === 'browser' && !bucketMissing,
+    // Nor before the identity is known: an account that may not read the bucket would get a refusal.
+    active: view === 'browser' && !bucketMissing && identity !== null,
   });
 
   const { previewObject, openPreview, closePreview, clearPreview } = useFilePreview(browser, navigate, s3.objects);

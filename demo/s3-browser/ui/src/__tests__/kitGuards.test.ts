@@ -3,7 +3,7 @@
  * (src/next/next.css): spacing is on the SPACE scale and every z-index is a
  * Z value, like the inline styles of src/components (layoutTokens.test.ts).
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { SPACING_SCALE } from '../components/shared-styles';
@@ -188,4 +188,15 @@ test('a checkbox is a 44 px target at phone width, in a table cell too', () => {
 test('the top bar sides never shrink below their controls', () => {
   const bar = styleRules(SHEETS[0][1]).find((r) => r.selector === '.kit-topbar' && r.at.length === 0);
   expect(bar?.body).toMatch(/grid-template-columns:\s*minmax\(max-content,\s*1fr\)\s+minmax\(0,\s*auto\)\s+minmax\(max-content,\s*1fr\)/);
+});
+
+// R8-1: a popover that sizes itself against the whole viewport lands under a fixed bar; Menu.tsx is the one place that bounds it.
+test('only the kit menu opens a react-aria Popover (it keeps clear of the fixed bars)', () => {
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx$/.test(e.name) ? [join(dir, e.name)] : []));
+  const users = walk(join(__dirname, '..'))
+    .filter((f) => !f.includes('__tests__') && /import\s*\{[^}]*\bPopover\b[^}]*\}\s*from\s*'react-aria-components'/.test(readFileSync(f, 'utf8')))
+    .map((f) => f.slice(join(__dirname, '..').length + 1));
+  expect(users).toEqual(['kit/Menu.tsx']);
+  expect(readFileSync(join(__dirname, '..', 'kit/Menu.tsx'), 'utf8')).toContain('boundaryElement={bounds}');
 });

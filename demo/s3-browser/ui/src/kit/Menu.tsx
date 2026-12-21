@@ -1,4 +1,5 @@
-import { Fragment, useContext, type ReactNode } from 'react';
+import { Fragment, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Button as RacButton,
   Header,
@@ -13,22 +14,35 @@ import {
   type Selection,
 } from 'react-aria-components';
 import { Tooltip } from './Button';
-import { checkedKeys, type MenuEntry } from './logic';
+import { checkedKeys, toastLift, type MenuEntry } from './logic';
 import { Icon, type IconName } from './Icon';
 
 
-/** The room a menu keeps from the viewport's edge (react-aria's default). */
-const EDGE = 12;
+/** The height that the fixed bars (a phone's tab bar, an action bar) take at the bottom of the viewport. */
+function barsHeight(): number {
+  return toastLift([...document.querySelectorAll('.kit-switcher--bottom, .kit-actionbar')].map((b) => b.getBoundingClientRect()), window.innerHeight);
+}
 
-/** The popover of every kit menu: it opens in the room the bottom tab bar of a phone leaves (measured when it opens, not on every render of a row). */
+/** The popover of every kit menu: it keeps to the visible area above the fixed bars, flips to the side with more room and scrolls inside when neither fits. */
 function MenuPopover({ placement, children }: { placement: 'bottom end' | 'bottom start' | 'top end'; children: ReactNode }) {
   const open = useContext(OverlayTriggerStateContext)?.isOpen;
+  const [bounds, setBounds] = useState<HTMLDivElement | null>(null);
+  // Measured when the menu opens, not on every render of a row. One object literal names the property: the flag guard of codeTokens.test.ts reads `'--x':` as a CSS property.
+  const mark = useCallback((el: HTMLDivElement | null) => {
+    if (el) Object.entries({ '--kit-bar-lift': `${barsHeight()}px` }).forEach(([name, value]) => el.style.setProperty(name, value));
+    setBounds(el);
+  }, []);
   if (!open) return null;
-  const bar = document.querySelector('.kit-switcher--bottom')?.getBoundingClientRect().height ?? 0;
   return (
-    <Popover placement={placement} containerPadding={EDGE + bar} className="kit-popover kit-overlay">
-      {children}
-    </Popover>
+    <>
+      {/* The boundary of the popover: the viewport without the bars, so only its bottom edge gives way to them. */}
+      {createPortal(<div ref={mark} aria-hidden="true" className="kit-popover-bounds" />, document.body)}
+      {bounds && (
+        <Popover placement={placement} boundaryElement={bounds} className="kit-popover kit-overlay">
+          {children}
+        </Popover>
+      )}
+    </>
   );
 }
 

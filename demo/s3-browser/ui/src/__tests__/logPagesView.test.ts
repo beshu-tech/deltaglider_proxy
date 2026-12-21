@@ -15,7 +15,7 @@ import {
   statusChoices,
 } from '../next/eventLogView';
 import { listSort, listSortValue } from '../next/listQuery';
-import { identitySignOut, identitySignOutResult, parseSessionsQuery, sessionSortValue, signOutText, visibleSessions } from '../next/sessionsView';
+import { identitySignOut, identitySignOutResult, parseSessionsQuery, phoneDetails, sessionSortValue, signOutText, visibleSessions } from '../next/sessionsView';
 
 describe('the sort of a list in the URL', () => {
   const fallback = { column: 'a', order: 'ascend' } as const;
@@ -48,6 +48,12 @@ describe('Sessions', () => {
     expect(visibleSessions(rows, 'aaaaaa', byWho).map((r) => r.who)).toEqual(['AKBOB']);
     const [row] = visibleSessions(rows, 'ccc', byWho);
     expect(row).toMatchObject({ method: 'Bootstrap password', since: '10m ago', from: null, where: 'File browser', shortId: 'cccccc' });
+  });
+
+  test('on a phone the lines under a name hold how, when and the address; no address, no line', () => {
+    const sort = parseSessionsQuery('').sort;
+    expect(phoneDetails(visibleSessions(rows, 'AKBOB', sort)[0])).toEqual([expect.stringMatching(/ · 1h ago$/), 'From 10.0.0.1']);
+    expect(phoneDetails(visibleSessions(rows, 'ccc', sort)[0])).toEqual(['Bootstrap password · 10m ago']);
   });
 
   test('the confirmation says whose session, since when and from where', () => {

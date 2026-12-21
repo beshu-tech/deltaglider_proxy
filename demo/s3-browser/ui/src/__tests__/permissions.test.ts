@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { canSeeBucket, canUse } from '../permissions';
+import { canSeeBucket, canUse, knowsNoAccess } from '../permissions';
 import type { WhoamiResponse } from '../adminApi/whoami';
 
 const identity: WhoamiResponse = {
@@ -99,4 +99,22 @@ test('canSeeBucket: an Allow rule on the bucket or on a prefix of it, an admin, 
   assert.equal(canSeeBucket(null, 'releases'), false);
   assert.equal(canSeeBucket({ mode: 'open', user: null }, 'releases'), true);
   assert.equal(canSeeBucket({ mode: 'bootstrap', user: { name: 'a', access_key_id: 'K', is_admin: true } } as never, 'releases'), true);
+});
+
+// R8-15: an account whose known rules reach no part of the bucket asks nothing; unknown rules ask.
+test('knowsNoAccess: only an IAM user with known rules and no Allow rule that reaches the bucket', () => {
+  const user = (permissions: unknown[] | undefined, is_admin = false) =>
+    ({ mode: 'iam', user: { name: 'x', access_key_id: 'K', is_admin, permissions } }) as never;
+  const allow = (resources: string[]) => [{ id: 1, effect: 'Allow', actions: ['read'], resources }];
+  assert.equal(knowsNoAccess(user([]), 'releases'), true);
+  assert.equal(knowsNoAccess(user(allow(['other/*'])), 'releases'), true);
+  assert.equal(knowsNoAccess(user(allow(['releases/ci/*'])), 'releases'), false);
+  assert.equal(knowsNoAccess(user(allow(['*'])), 'releases'), false);
+  assert.equal(knowsNoAccess(user(undefined), 'releases'), false);
+  assert.equal(knowsNoAccess(user([], true), 'releases'), false);
+  assert.equal(knowsNoAccess({ mode: 'iam', user: null }, 'releases'), false);
+  assert.equal(knowsNoAccess({ mode: 'bootstrap', user: null }, 'releases'), false);
+  assert.equal(knowsNoAccess({ mode: 'open', user: null }, 'releases'), false);
+  assert.equal(knowsNoAccess(null, 'releases'), false);
+  assert.equal(knowsNoAccess(user([]), ''), false);
 });

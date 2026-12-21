@@ -118,6 +118,17 @@ export function canSeeBucket(identity: WhoamiResponse | null, bucket: string): b
   );
 }
 
+/**
+ * True when the account's rules are known and none reaches the bucket: every request for it is refused,
+ * so the page asks nothing (a refused request is a red error in the console). Unknown rules answer false.
+ */
+export function knowsNoAccess(identity: WhoamiResponse | null, bucket: string): boolean {
+  if (!identity || !bucket || identity.mode !== 'iam') return false;
+  const user = identity.user;
+  if (!user || user.is_admin || user.permissions === undefined) return false;
+  return !canSeeBucket(identity, bucket);
+}
+
 /** Derive writable folder roots for this user in a bucket. */
 export function writablePrefixesForBucket(identity: WhoamiResponse | null, bucket: string): string[] {
   if (!identity || !bucket) return [];

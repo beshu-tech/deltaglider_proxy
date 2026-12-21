@@ -65,9 +65,9 @@ export const CONTENT_FORM = 880;
  *   phone  600  one column, icon buttons
  *   tablet 769  the docs sidebar hides; theme.css grids collapse
  *   shell  900  the admin sidebar becomes a drawer
- *   wide   1100 the Objects screen's details pane sits beside the table (below: over it)
+ *   wide   1260 the Objects screen's details pane sits beside the table (below: over it); the Name column keeps 240 px there
  */
-export const BREAKPOINT = { phone: 600, tablet: 769, shell: 900, wide: 1100 } as const;
+export const BREAKPOINT = { phone: 600, tablet: 769, shell: 900, wide: 1260 } as const;
 export const CONTENT_WIDE = 1140;
 
 export function contentColumn(width: number): React.CSSProperties {

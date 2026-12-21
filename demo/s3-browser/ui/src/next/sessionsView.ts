@@ -31,6 +31,11 @@ export interface SessionRow {
   shortId: string;
 }
 
+/** The lines under a name on a phone, where the From and Where columns are gone: how and when, then the address. */
+export function phoneDetails(r: SessionRow): string[] {
+  return [`${r.method} · ${r.since}`, ...(r.from ? [`From ${r.from}`] : [])];
+}
+
 function sessionRow(s: SessionSummary, names?: UserNames): SessionRow {
   return {
     session: s,

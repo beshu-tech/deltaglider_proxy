@@ -15,6 +15,7 @@ import { docHref } from './docsView';
 import { useDemoData } from '../hooks/useDemoData';
 import { useBucketAvailability } from '../hooks/useBucketAvailability';
 import { defaultBucket } from '../bucketAvailability';
+import { knowsNoAccess } from '../permissions';
 import { getBucket, getCredentials } from '../s3client';
 import { deleteJobMessage, deleteTarget } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
@@ -192,8 +193,9 @@ export default function ObjectsPage({
   }, [bucket, buckets, href, navigate]);
   const bucketUnlisted = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
   // A bucket that is unlisted, or listed with its backend flagged, asks the server: "missing" and "backend down" differ.
-  const bucketDoubtful = bucketUnlisted || Boolean(buckets?.some((b) => b.name === bucket && b.unavailable));
-  const availability = useBucketAvailability(bucket, bucketDoubtful, Boolean(buckets?.some((b) => b.name === bucket && b.unavailable)));
+  const noAccess = knowsNoAccess(identity, bucket);
+  const bucketDoubtful = bucketUnlisted || noAccess || Boolean(buckets?.some((b) => b.name === bucket && b.unavailable));
+  const availability = useBucketAvailability(bucket, bucketDoubtful, Boolean(buckets?.some((b) => b.name === bucket && b.unavailable)), noAccess);
   const bucketMissing = bucketDoubtful && availability.state !== 'reachable';
   // Admin endpoints: a session that is not an administrator sends none of these.
   const usage = useAllUsage(adminSession);
@@ -727,6 +729,7 @@ export default function ObjectsPage({
         action={narrowShell ? <Button variant="pill" onPress={() => setDrawerOpen(true)}>Show Buckets</Button> : undefined}
       />
     );
+  else if (identity === null) content = <LoadingState label="Listing objects" />;
   else if (s3.error && !s3.loading)
     content = (
       <Placeholder

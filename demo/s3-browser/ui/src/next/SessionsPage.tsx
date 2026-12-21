@@ -24,6 +24,7 @@ import {
   identitySignOut,
   identitySignOutResult,
   parseSessionsQuery,
+  phoneDetails,
   sessionSortValue,
   signOutText,
   visibleSessions,
@@ -102,7 +103,11 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
       render: (r) => (
         <span className="next-lines">
           <TruncatedName text={r.who} />
-          <span className="next-quiet kit-truncate" data-truncate="" title={`Session ID ${r.session.id}`}>{phone ? `${r.method} · ${r.since}` : r.method}</span>
+          {phone ? (
+            phoneDetails(r).map((line) => <span key={line} className="next-quiet next-wrap" title={`Session ID ${r.session.id}`}>{line}</span>)
+          ) : (
+            <span className="next-quiet kit-truncate" data-truncate="" title={`Session ID ${r.session.id}`}>{r.method}</span>
+          )}
         </span>
       ),
     },

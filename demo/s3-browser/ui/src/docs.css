@@ -143,6 +143,8 @@
   /* Slightly tighter relative to body so ascenders/descenders don't
    * punch the line height up when inline code appears. */
   font-size: 0.88em;
+  /* A long path or flag wraps at any character on a phone instead of widening the page. */
+  overflow-wrap: anywhere;
 }
 
 /* The docs view fills the viewport; only its content pane scrolls. */

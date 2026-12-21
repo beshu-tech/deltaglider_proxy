@@ -75,6 +75,12 @@ describe('the state of a scan', () => {
     expect(searchPlaceholder(states[3][0], 'x', scope)?.text).toBe('No object in releases/, including subfolders holds “x”');
   });
 
+  test('an idle view of a link names the text that Enter searches for; an empty field asks for a text', () => {
+    const scope = 'in releases/, including subfolders';
+    expect(searchPlaceholder(IDLE, 'build', scope)?.text).toBe('Press Enter to search in releases/, including subfolders for “build”');
+    expect(searchPlaceholder(IDLE, '', scope)?.text).toBe('Type part of a name and press Enter to search in releases/, including subfolders');
+  });
+
   test('Stop keeps the cursor; a late page is dropped; Retry and Continue resume from the cursor', () => {
     let s = run({ type: 'start' }, { type: 'page', page: page(['a'], { cursor: 'c1' }) }, { type: 'stop' });
     expect(s).toMatchObject({ status: 'stopped', cursor: 'c1' });

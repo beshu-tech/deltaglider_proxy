@@ -97,7 +97,8 @@ test('the browser view lists the folder once, then once per minute', async () =>
   await waitFor(() => expect(s3.lists).toBe(3), SLOW);
 });
 
-test('whoami answering after the first listing adds no second LIST', async () => {
+// R8-15: an account without access to the bucket must not get a refused LIST first, so the listing waits for the identity.
+test('the listing waits for whoami, then lists once', async () => {
   let answer: (r: Response) => void = () => {};
   const whoami = new Promise<Response>((r) => (answer = r));
   // The session gate asks first and gets its answer at once; the identity request answers late.
@@ -105,9 +106,13 @@ test('whoami answering after the first listing adds no second LIST', async () =>
   http.on('GET', '/_/api/whoami', () => (asked++ === 0 ? json({ mode: 'bootstrap', version: '2.3.3', user: null }) : whoami));
   window.history.replaceState(null, '', '/_/browse/releases/');
   renderWithQuery(<ThemeProvider><Root /></ThemeProvider>);
-  await waitFor(() => expect(s3.lists).toBe(1), SLOW);
-  // An admin can write everywhere: the writable prefixes change from [] to [''].
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/whoami').length).toBeGreaterThan(1), SLOW);
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 300));
+  });
+  expect(s3.lists).toBe(0);
   answer(json({ mode: 'bootstrap', version: '2.3.3', user: { name: 'admin', is_admin: true, permissions: [] } }));
+  await waitFor(() => expect(s3.lists).toBe(1), SLOW);
   await whoamiSettles();
   expect(s3.lists).toBe(1);
 });

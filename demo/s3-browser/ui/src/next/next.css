@@ -144,6 +144,11 @@
   flex-direction: column;
   min-width: 0;
 }
+/* A line under a name that wraps instead of being cut: facts a phone has no column for. */
+.next-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* A name with a marker under it keeps the one row height: an 18 px name and a 14 px line fit the 32 px of the cell. */
 .next-marked {
   display: flex;
@@ -634,10 +639,11 @@
 }
 .next-docs__shots {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .next-docs__shots img {
+  box-sizing: border-box;
   width: 100%;
   aspect-ratio: 16 / 10;
   object-fit: cover;
@@ -652,7 +658,7 @@
 }
 @media (max-width: 768px) {
   .next-docs__shots {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

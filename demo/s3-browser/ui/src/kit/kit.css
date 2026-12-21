@@ -611,7 +611,17 @@
 }
 
 /* ── Menus and popovers ── */
+/* The room a menu keeps from the viewport's edge (react-aria's default padding) is left to the popover; this box only marks the area. */
+.kit-popover-bounds {
+  position: fixed;
+  inset: 0 0 var(--kit-bar-lift);
+  visibility: hidden;
+  pointer-events: none;
+}
 .kit-popover {
+  /* react-aria sizes it as a border box: a content box made it 10 px taller than the room it measured. */
+  box-sizing: border-box;
+  overscroll-behavior: contain;
   z-index: 1010;
   min-width: 200px;
   max-width: min(320px, calc(100vw - 16px));
