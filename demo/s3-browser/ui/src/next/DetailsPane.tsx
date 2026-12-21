@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { headOpened, type ObjectHead } from '../objectExists';
+import { headOpened, objectExists, type ObjectHead } from '../objectExists';
 import { formatBytes, getFileName, relativeTime } from '../utils';
 import { failureText } from './errorText';
 import { storageChip } from '../deltaSummary';
@@ -60,6 +60,13 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
     setHead(null);
     setHeadError(null);
     setMissing(false);
+    // An account that cannot read the object gets only a 403 from a HEAD (a red line in the console): ask nothing.
+    if (!canRead) {
+      if (!object.lastModified && canList) {
+        objectExists(key, bucket, true).then((there) => !ctl.signal.aborted && !there && setMissing(true), () => undefined);
+      }
+      return () => ctl.abort();
+    }
     headOpened(object, bucket, canList, ctl.signal)
       .then((h) => {
         if (ctl.signal.aborted) return;
@@ -80,7 +87,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
   const baseline = storageType === 'delta' && (head ? isBaselineObject(headers) : Boolean(object.isBaseline));
   // A name opened from the URL has no listing row (no modified time): until a HEAD answers, its size is unknown, not 0.
   const sizeKnown = head !== null || Boolean(object.lastModified);
-  const headFailed = head === null && headError !== null;
+  const headFailed = !canRead || (head === null && headError !== null);
   const original = headers['x-amz-meta-dg-file-size'] ? Number(headers['x-amz-meta-dg-file-size']) : object.size;
   const stored = head?.storedSize ?? object.storedSize;
   const onDisk = sizeKnown ? bytesOnDisk(storageType, original, stored, baseline) : null;
@@ -153,13 +160,13 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
 
       {/* An account that cannot read the object gets its reason once, under the buttons. */}
       <BoxedGroup title="Metadata" caption={canRead ? headError ?? undefined : undefined}>
-        {head === null && headError === null ? (
-          <LoadingState label="Reading metadata" />
-        ) : headFailed ? (
+        {headFailed ? (
           <>
             <PropertyRow label="Custom Metadata" value={NO_VALUE} />
             <PropertyRow label="DeltaGlider Metadata" value={NO_VALUE} />
           </>
+        ) : head === null ? (
+          <LoadingState label="Reading metadata" />
         ) : (
           <>
             {userMeta.length === 0 ? (

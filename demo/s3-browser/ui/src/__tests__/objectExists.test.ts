@@ -60,17 +60,26 @@ test.each([
   ['a listing that does not', true, 'free'],
 ])('nameState: %s', async (_c, list, want) => {
   firstKeyFrom.mockResolvedValue(want === 'taken' ? 'a.zip' : null);
-  expect(await nameState('a.zip', 'releases', list)).toBe(want);
+  expect(await nameState('a.zip', 'releases', list, true)).toBe(want);
 });
 
 test('nameState: a refused HEAD is unknown, not denied (an account that may only write cannot look)', async () => {
   headObject.mockRejectedValue(new ApiError('Forbidden', 403, 'AccessDenied'));
-  expect(await nameState('a.zip', 'releases', false)).toBe('unknown');
+  expect(await nameState('a.zip', 'releases', false, true)).toBe('unknown');
   firstKeyFrom.mockRejectedValue(new ApiError('Forbidden', 403, 'AccessDenied'));
-  expect(await nameState('a.zip', 'releases', true)).toBe('unknown');
+  expect(await nameState('a.zip', 'releases', true, true)).toBe('unknown');
 });
 
 test('nameState: any other failure still throws', async () => {
   headObject.mockRejectedValue(new ApiError('Boom', 500, 'InternalError'));
-  await expect(nameState('a.zip', 'releases', false)).rejects.toMatchObject({ status: 500 });
+  await expect(nameState('a.zip', 'releases', false, true)).rejects.toMatchObject({ status: 500 });
+});
+
+// R7-8: an account that may neither list nor read the name asks nothing; the HEAD is a sure 403 (a red line in the console).
+test('nameState: an account that may neither list nor read sends no request', async () => {
+  headObject.mockClear();
+  firstKeyFrom.mockClear();
+  expect(await nameState('a.zip', 'releases', false, false)).toBe('unknown');
+  expect(headObject).not.toHaveBeenCalled();
+  expect(firstKeyFrom).not.toHaveBeenCalled();
 });

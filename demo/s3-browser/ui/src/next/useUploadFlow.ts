@@ -21,13 +21,13 @@ const RUNNING = new Set(['queued', 'uploading', 'completing']);
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 /** Check each key, at most `limit` at a time. */
-async function nameStates(keys: string[], bucket: string, canList: (key: string) => boolean, limit = 4): Promise<Map<string, NameState>> {
+async function nameStates(keys: string[], bucket: string, canList: (key: string) => boolean, canRead: (key: string) => boolean, limit = 4): Promise<Map<string, NameState>> {
   const states = new Map<string, NameState>();
   let next = 0;
   const worker = async () => {
     while (next < keys.length) {
       const key = keys[next++];
-      states.set(key, await nameState(key, bucket, canList(key)));
+      states.set(key, await nameState(key, bucket, canList(key), canRead(key)));
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, keys.length) }, worker));
@@ -53,7 +53,7 @@ interface Unsure {
  * that may only write) is "unknown", not "denied": that write goes out with `If-None-Match: *`, and a
  * 412 asks the same question then. NextFrame shows one toast per batch.
  */
-export function useUploadFlow({ uploads, bucket, prefix, limits, canList, question, failed, told }: {
+export function useUploadFlow({ uploads, bucket, prefix, limits, canList, canRead, question, failed, told }: {
   uploads: NextUploads | undefined;
   bucket: string;
   /** The folder on screen: '' or ends with '/'. */
@@ -61,6 +61,8 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
   limits: UploadLimits;
   /** Whether the account may list this exact name (else the check asks the object itself). */
   canList: (key: string) => boolean;
+  /** Whether the account may read this exact name (else the check asks nothing: a HEAD is a sure 403). */
+  canRead: (key: string) => boolean;
   question: Question;
   failed: (e: unknown, fallback: string) => void;
   /** A toast for a result that has no batch to report it (every file skipped). */
@@ -85,7 +87,7 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
     const keyOf = (f: File) => `${folder}${relativePath(f)}`;
     let states: Map<string, NameState>;
     try {
-      states = await nameStates(accepted.map(keyOf), bucket, canList);
+      states = await nameStates(accepted.map(keyOf), bucket, canList, canRead);
     } catch (e) {
       failed(e, 'The upload cannot check the folder');
       return false;
@@ -114,9 +116,12 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
     const ids = uploads.addFiles(send, { bucket, destination: folder, ifNoneMatch: (key) => !replace.has(key) });
     const guess = new Set(ids.filter((_, i) => states.get(keyOf(send[i])) === 'unknown'));
     if (guess.size === 0) uploads.track({ ids, bucket, prefix: folder, skipped });
-    else unsure.current.push({ ids, unsure: guess, bucket, folder, skipped, seen: new Set() });
+    else {
+      uploads.holdForAnswer(ids.filter((id) => guess.has(id)));
+      unsure.current.push({ ids, unsure: guess, bucket, folder, skipped, seen: new Set() });
+    }
     return true;
-  }, [uploads, limits, prefix, bucket, canList, question, failed, told]);
+  }, [uploads, limits, prefix, bucket, canList, canRead, question, failed, told]);
 
   // A batch with names nobody could look up waits for its writes: a 412 means the object exists, so ask then.
   const queue = uploads?.queue;
@@ -130,6 +135,7 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
     const taken = batch.ids.filter((id) => batch.unsure.has(id) && lostRace(byId.get(id)?.error));
     if (taken.length === 0) {
       unsure.current.splice(at, 1);
+      latest.current.uploads?.releaseAnswer(batch.ids);
       latest.current.uploads?.trackSettled({ ids: batch.ids, bucket: batch.bucket, prefix: batch.folder, skipped: batch.skipped });
       return;
     }
@@ -141,6 +147,7 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
       const now = latest.current.uploads;
       unsure.current = unsure.current.filter((b) => b !== batch);
       if (now) {
+        now.releaseAnswer(batch.ids);
         if (choice === 'action') {
           for (const id of taken) now.retryUpload(id, { replace: true });
           now.track({ ids: batch.ids, bucket: batch.bucket, prefix: batch.folder, skipped: batch.skipped });

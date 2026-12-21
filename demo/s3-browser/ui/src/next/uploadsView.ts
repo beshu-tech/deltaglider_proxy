@@ -11,7 +11,7 @@ import { formatBytes, getFileName, quantity } from '../utils';
 import { NEXT_ANSWERS, overwriteBody } from '../overwriteWords';
 import { failureText } from './errorText';
 
-type Row = Pick<UploadQueueItem, 'key' | 'status' | 'percent' | 'transferredBytes' | 'totalBytes' | 'error' | 'retry'>;
+type Row = Pick<UploadQueueItem, 'id' | 'key' | 'status' | 'percent' | 'transferredBytes' | 'totalBytes' | 'error' | 'retry'>;
 
 const files = (n: number) => quantity(n, 'file');
 
@@ -56,8 +56,14 @@ export function lostRace(e: unknown): boolean {
   return e instanceof ApiError && e.status === 412;
 }
 
+/** A file whose write found the name taken, while the question about it is open: it is neither failed nor done. */
+export function awaitsAnswer(item: Row, awaiting: ReadonlySet<string>): boolean {
+  return awaiting.has(item.id) && item.status === 'error' && lostRace(item.error);
+}
+
 /** What one row says about its upload. */
-export function uploadRowStatus(item: Row): string {
+export function uploadRowStatus(item: Row, awaiting: ReadonlySet<string>): string {
+  if (awaitsAnswer(item, awaiting)) return 'Waiting for your answer';
   switch (item.status) {
     case 'queued':
       return 'Waiting';
@@ -88,7 +94,9 @@ function counts(items: Row[], skipped = 0): string {
 }
 
 /** The live line under the Uploads list. */
-export function uploadsSummary(items: Row[], refused: number, skipped = 0): string {
+export function uploadsSummary(rows: Row[], refused: number, skipped: number, awaiting: ReadonlySet<string>): string {
+  // A file that waits for the answer counts as still running.
+  const items = rows.map((i) => (awaitsAnswer(i, awaiting) ? { ...i, status: 'queued' as const } : i));
   const parts = items.length > 0 ? [counts(items, skipped)] : skipped > 0 ? [`No files were uploaded, ${skipped.toLocaleString()} skipped`] : [];
   if (refused > 0) parts.push(items.length > 0 || skipped > 0 ? `${refused.toLocaleString()} refused` : `${files(refused)} refused`);
   return parts.join(', ');

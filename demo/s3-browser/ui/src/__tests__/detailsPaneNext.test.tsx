@@ -81,10 +81,12 @@ test('with no admin config the reason is the plain sentence, with no settings li
 // R7-4: an account that cannot read the object knows nothing of its size or metadata.
 async function unreadable(object: S3Object) {
   const { headObject } = await import('../s3client');
-  vi.mocked(headObject).mockRejectedValueOnce(new ApiError('Forbidden', 403, 'AccessDenied'));
+  vi.mocked(headObject).mockClear();
   render(<DetailsPane bucket="releases" object={object} mode="beside" onClose={vi.fn()} canRead={false} canList={false} onShare={vi.fn()} deleteBlock={null} onDelete={vi.fn()} />);
   await screen.findByText('This account cannot read the object');
-  await vi.waitFor(() => expect(screen.queryByText('Reading metadata')).toBeNull());
+  // A HEAD of an object the account cannot read is a certain 403: none goes out.
+  expect(headObject).not.toHaveBeenCalled();
+  expect(screen.queryByText('Reading metadata')).toBeNull();
 }
 
 test('an object this account cannot read shows "—" for every unknown value, and says why once', async () => {

@@ -2,24 +2,25 @@ import { BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { uploadDisplayPath } from '../uploadTelemetry';
 import type { UploadQueueItem } from '../useUploadQueue';
-import { uploadCanRetry, uploadRowStatus, uploadsSummary } from './uploadsView';
+import { awaitsAnswer, uploadCanRetry, uploadRowStatus, uploadsSummary } from './uploadsView';
 import type { NextUploads } from './useNextUploads';
 
 const RUNNING = new Set(['queued', 'uploading', 'completing']);
 
 function UploadRow({ item, uploads, onRetry }: { item: UploadQueueItem; uploads: NextUploads; onRetry: (id: string) => void }) {
   const path = uploadDisplayPath(item.key, item.destination);
+  const waiting = awaitsAnswer(item, uploads.awaiting);
   const running = RUNNING.has(item.status);
   return (
     <PropertyRow
       label={path}
-      below={uploadRowStatus(item)}
+      below={uploadRowStatus(item, uploads.awaiting)}
       value={item.status === 'uploading' ? <progress className="next-upload-bar" value={item.percent} max={100} aria-label={`${path} progress`} /> : undefined}
       action={
         <span className="next-upload-actions">
           {running && <Button aria-label={`Cancel ${path}`} onPress={() => uploads.cancelUpload(item.id)}>Cancel</Button>}
-          {!running && uploadCanRetry(item) && <Button aria-label={`Retry ${path}`} onPress={() => onRetry(item.id)}>Retry</Button>}
-          {!running && <Button aria-label={`Remove ${path}`} onPress={() => uploads.removeUpload(item.id)}>Remove</Button>}
+          {!running && !waiting && uploadCanRetry(item) && <Button aria-label={`Retry ${path}`} onPress={() => onRetry(item.id)}>Retry</Button>}
+          {!running && !waiting && <Button aria-label={`Remove ${path}`} onPress={() => uploads.removeUpload(item.id)}>Remove</Button>}
         </span>
       }
     />
@@ -28,12 +29,12 @@ function UploadRow({ item, uploads, onRetry }: { item: UploadQueueItem; uploads:
 
 /** The uploads of this visit: a row per file with its state, Cancel, Retry and Remove. */
 export function UploadList({ uploads, onRetry }: { uploads: NextUploads; onRetry: (id: string) => void }) {
-  const { queue, refused, skipped } = uploads;
+  const { queue, refused, skipped, awaiting } = uploads;
   if (queue.length === 0 && refused.length === 0 && skipped.length === 0) return null;
-  const settled = refused.length > 0 || skipped.length > 0 || queue.some((i) => !RUNNING.has(i.status));
+  const settled = refused.length > 0 || skipped.length > 0 || queue.some((i) => !RUNNING.has(i.status) && !awaitsAnswer(i, awaiting));
   return (
     <div className="next-uploads">
-      <BoxedGroup title="Uploads" level={2} caption={<span role="status">{uploadsSummary(queue, refused.length, skipped.length)}</span>}>
+      <BoxedGroup title="Uploads" level={2} caption={<span role="status">{uploadsSummary(queue, refused.length, skipped.length, uploads.awaiting)}</span>}>
         {refused.map((r) => (
           <PropertyRow
             key={r.id}

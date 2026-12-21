@@ -30,8 +30,12 @@ export async function objectExists(key: string, bucket: string, canList: boolean
 /** What a name check learns: taken, free, or unknown (the account may not look: the write decides). */
 export type NameState = 'taken' | 'free' | 'unknown';
 
-/** `objectExists`, but a refusal is "unknown", not an error: an account that may only write cannot look. */
-export async function nameState(key: string, bucket: string, canList: boolean): Promise<NameState> {
+/**
+ * `objectExists`, but a refusal is "unknown", not an error: an account that may only write cannot look.
+ * An account that may neither list nor read the name gets only a 403 (a red line in the console): no request.
+ */
+export async function nameState(key: string, bucket: string, canList: boolean, canRead: boolean): Promise<NameState> {
+  if (!canList && !canRead) return 'unknown';
   try {
     return (await objectExists(key, bucket, canList)) ? 'taken' : 'free';
   } catch (e) {

@@ -50,6 +50,11 @@ export function useNextUploads() {
     setTracked((n) => n + 1);
   }, []);
 
+  // Files whose write answered "this name exists" and whose question is not answered yet: no failure to show.
+  const [awaiting, setAwaiting] = useState<ReadonlySet<string>>(new Set());
+  const holdForAnswer = useCallback((ids: string[]) => setAwaiting((s) => new Set([...s, ...ids])), []);
+  const releaseAnswer = useCallback((ids: string[]) => setAwaiting((s) => new Set([...s].filter((id) => !ids.includes(id)))), []);
+
   const refuse = useCallback((rows: RefusedUpload[]) => setRefused((r) => [...r, ...rows]), []);
   const removeRefused = useCallback((id: string) => setRefused((r) => r.filter((x) => x.id !== id)), []);
   const skip = useCallback((rows: RefusedUpload[]) => setSkipped((r) => [...r, ...rows]), []);
@@ -61,8 +66,8 @@ export function useNextUploads() {
   }, [clearCompleted]);
 
   return useMemo(
-    () => ({ ...queue, refused, refuse, removeRefused, skipped, skip, removeSkipped, clearFinished, batches, track, trackSettled, tracked }),
-    [queue, refused, refuse, removeRefused, skipped, skip, removeSkipped, clearFinished, track, trackSettled, tracked],
+    () => ({ ...queue, refused, refuse, removeRefused, skipped, skip, removeSkipped, clearFinished, batches, track, trackSettled, tracked, awaiting, holdForAnswer, releaseAnswer }),
+    [queue, refused, refuse, removeRefused, skipped, skip, removeSkipped, clearFinished, track, trackSettled, tracked, awaiting, holdForAnswer, releaseAnswer],
   );
 }
 

@@ -293,6 +293,7 @@ export default function ObjectsPage({
     prefix,
     limits: uploadLimits,
     canList: caps.canListObject,
+    canRead: caps.canReadObject,
     question,
     failed,
     told: (title) => toast({ title }),
@@ -1120,6 +1121,7 @@ export default function ObjectsPage({
           bucket={bucket}
           objectKey={rename}
           canList={caps.canListObject}
+          canRead={caps.canReadObject}
           onClose={() => setRename(null)}
           onFailure={(e) => {
             if (!isSessionExpired(e) && !needsSignIn(e)) return false;

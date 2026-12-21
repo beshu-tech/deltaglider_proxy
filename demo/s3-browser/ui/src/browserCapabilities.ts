@@ -35,6 +35,8 @@ export interface BrowserCapabilities {
   canListFolder: boolean;
   /** List this exact name: a listing of a name that the account may not list is empty, so it proves nothing. */
   canListObject: (key: string) => boolean;
+  /** Read this exact name: a HEAD of a name the account may not read is a sure 403. */
+  canReadObject: (key: string) => boolean;
   /** Write into the current folder (drop zone). */
   canWriteFolder: boolean;
   /** Write into any folder of the bucket (the upload dialog's destination): the permission, and no job holds the bucket. */
@@ -126,6 +128,7 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
     canReadFolder: !hasBucket || canUse(identity, 'read', bucket, prefix) || canUse(identity, 'list', bucket, prefix),
     canListFolder: !hasBucket || canUse(identity, 'list', bucket, prefix),
     canListObject: (key) => !hasBucket || canUse(identity, 'list', bucket, key),
+    canReadObject: (key) => !hasBucket || may('read', key),
     canWriteFolder,
     canWriteAt: (folder) => writeBlockAt(folder) === null,
     canUpload,

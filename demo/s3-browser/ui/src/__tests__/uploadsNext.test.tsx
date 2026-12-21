@@ -331,6 +331,12 @@ test('a write-only upload that the server answers with 412 asks the overwrite qu
   act(() => uploads[0].reject(exists412()));
   const ask = await screen.findByRole('alertdialog', { name: '“taken.txt” already exists here' });
   expect(uploads).toHaveLength(1);
+  // R7-8: while the question is open the list shows a waiting file, not a failure; the name check sent no HEAD (a sure 403).
+  const panel = document.querySelector('.next-uploads') as HTMLElement;
+  expect(panel).toHaveTextContent('Waiting for your answer');
+  expect(panel).toHaveTextContent('0 of 1 file uploaded');
+  expect(panel).not.toHaveTextContent(/appeared during the upload|failed/);
+  expect(headObject).not.toHaveBeenCalled();
   await user.click(within(ask).getByRole('button', { name: 'Replace Existing' }));
   await vi.waitFor(() => expect(uploads).toHaveLength(2));
   expect(uploads[1]).toMatchObject({ key: 'uploads/taken.txt', options: { ifNoneMatch: false } });

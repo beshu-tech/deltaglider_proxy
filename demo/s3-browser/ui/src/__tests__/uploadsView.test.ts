@@ -3,7 +3,8 @@ import { expect, test, vi } from 'vitest';
 import { ApiError } from '../errorHandling';
 import { uploadActionLabel, uploadBatchToast, uploadFolder, uploadFolderCaption, uploadQuestion, uploadRowStatus, uploadsSummary } from '../next/uploadsView';
 
-const item = (status: string, over: Record<string, unknown> = {}) => ({ key: `docs/${status}.txt`, status, percent: 0, transferredBytes: 0, totalBytes: 2048, ...over }) as never;
+const NONE: ReadonlySet<string> = new Set();
+const item = (status: string, over: Record<string, unknown> = {}) => ({ id: status, key: `docs/${status}.txt`, status, percent: 0, transferredBytes: 0, totalBytes: 2048, ...over }) as never;
 
 test('the question names the existing keys and what each answer does', () => {
   // The dialog names the folder and its buttons: the text says neither the place nor another name for an answer (R7-6, R7-7).
@@ -18,23 +19,23 @@ test('the question names the existing keys and what each answer does', () => {
 });
 
 test('a row says where its upload is, and why it failed in plain words', () => {
-  expect(uploadRowStatus(item('queued'))).toBe('Waiting');
-  expect(uploadRowStatus(item('uploading', { percent: 50, transferredBytes: 1024 }))).toBe('50% · 1.0 KiB of 2.0 KiB');
-  expect(uploadRowStatus(item('completing'))).toBe('Finishing…');
-  expect(uploadRowStatus(item('success'))).toBe('Uploaded');
-  expect(uploadRowStatus(item('cancelled'))).toBe('Cancelled');
-  expect(uploadRowStatus(item('error', { error: new ApiError('Precondition Failed', 412, 'PreconditionFailed') }))).toBe('An object with this name appeared during the upload, so this file was not uploaded');
-  expect(uploadRowStatus(item('error', { error: new Error('boom') }))).toMatch(/\S/);
+  expect(uploadRowStatus(item('queued'), NONE)).toBe('Waiting');
+  expect(uploadRowStatus(item('uploading', { percent: 50, transferredBytes: 1024 }), NONE)).toBe('50% · 1.0 KiB of 2.0 KiB');
+  expect(uploadRowStatus(item('completing'), NONE)).toBe('Finishing…');
+  expect(uploadRowStatus(item('success'), NONE)).toBe('Uploaded');
+  expect(uploadRowStatus(item('cancelled'), NONE)).toBe('Cancelled');
+  expect(uploadRowStatus(item('error', { error: new ApiError('Precondition Failed', 412, 'PreconditionFailed') }), NONE)).toBe('An object with this name appeared during the upload, so this file was not uploaded');
+  expect(uploadRowStatus(item('error', { error: new Error('boom') }), NONE)).toMatch(/\S/);
 });
 
 test('the summary counts the batch for the live region', () => {
-  expect(uploadsSummary([item('success'), item('uploading'), item('queued')], 0)).toBe('1 of 3 files uploaded');
-  expect(uploadsSummary([item('success'), item('success')], 0)).toBe('2 files uploaded');
-  expect(uploadsSummary([item('success'), item('error')], 1)).toBe('1 of 2 files uploaded, 1 failed, 1 refused');
-  expect(uploadsSummary([], 1)).toBe('1 file refused');
-  expect(uploadsSummary([item('success')], 0, 1)).toBe('1 file uploaded, 1 skipped');
-  expect(uploadsSummary([], 0, 2)).toBe('No files were uploaded, 2 skipped');
-  expect(uploadsSummary([item('success')], 1, 1)).toBe('1 file uploaded, 1 skipped, 1 refused');
+  expect(uploadsSummary([item('success'), item('uploading'), item('queued')], 0, 0, NONE)).toBe('1 of 3 files uploaded');
+  expect(uploadsSummary([item('success'), item('success')], 0, 0, NONE)).toBe('2 files uploaded');
+  expect(uploadsSummary([item('success'), item('error')], 1, 0, NONE)).toBe('1 of 2 files uploaded, 1 failed, 1 refused');
+  expect(uploadsSummary([], 1, 0, NONE)).toBe('1 file refused');
+  expect(uploadsSummary([item('success')], 0, 1, NONE)).toBe('1 file uploaded, 1 skipped');
+  expect(uploadsSummary([], 0, 2, NONE)).toBe('No files were uploaded, 2 skipped');
+  expect(uploadsSummary([item('success')], 1, 1, NONE)).toBe('1 file uploaded, 1 skipped, 1 refused');
 });
 
 test('the toast after a batch opens the folder when something arrived', () => {
@@ -58,7 +59,7 @@ test('the toast after a batch opens the folder when something arrived', () => {
 
 test('a paused upload row says it in words: no status code, no error code (#204)', () => {
   const paused = new ApiError('Upload object x failed (503) [SlowDown]: Reduce your request rate', 503, 'SlowDown', undefined, 'uploads-paused');
-  const text = uploadRowStatus(item('error', { error: paused }));
+  const text = uploadRowStatus(item('error', { error: paused }), NONE);
   expect(text).toBe("Uploads are paused. The server's disk is full. Try again later.");
   expect(text).not.toMatch(/503|SlowDown|uploads-paused/);
 });
@@ -82,4 +83,16 @@ test('the dialog words: the folder caption and the Upload button', () => {
   expect(uploadFolderCaption('releases', 'docs/')).toBe('Files go in releases/docs/. A folder that does not exist is created.');
   expect(uploadFolderCaption('releases', '')).toBe('Files go in the root of releases.');
   expect([0, 1, 3, 1200].map(uploadActionLabel)).toEqual(['Upload', 'Upload 1 File', 'Upload 3 Files', 'Upload 1,200 Files']);
+});
+
+// R7-8: a write-only account's file that found the name taken waits for the answer: no failure while the question is open.
+test('a file that waits for the answer to the overwrite question is neither failed nor done', () => {
+  const lost = item('error', { id: 'x', error: new ApiError('Precondition Failed', 412, 'PreconditionFailed') });
+  const waiting: ReadonlySet<string> = new Set(['x']);
+  expect(uploadRowStatus(lost, waiting)).toBe('Waiting for your answer');
+  expect(uploadsSummary([lost], 0, 0, waiting)).toBe('0 of 1 file uploaded');
+  // After the answer the same row says what happened.
+  expect(uploadsSummary([lost], 0, 0, NONE)).toBe('No files were uploaded, 1 failed');
+  // Another failure of a file in that batch still shows.
+  expect(uploadRowStatus(item('error', { id: 'x', error: new Error('boom') }), waiting)).not.toBe('Waiting for your answer');
 });

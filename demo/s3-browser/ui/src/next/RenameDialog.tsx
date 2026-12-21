@@ -17,11 +17,13 @@ import { fieldSentence } from './usersView';
  * `no_overwrite`. A name that is taken asks first, in this dialog; a failure
  * keeps the dialog, the name and the cause (the source stays).
  */
-export default function RenameDialog({ bucket, objectKey, canList, onClose, onRenamed, onFailure }: {
+export default function RenameDialog({ bucket, objectKey, canList, canRead, onClose, onRenamed, onFailure }: {
   bucket: string;
   objectKey: string;
   /** Whether the account may list the new name (else the check asks the object itself). */
   canList: (key: string) => boolean;
+  /** Whether the account may read the new name (else a HEAD of it is a sure 403). */
+  canRead: (key: string) => boolean;
   onClose: () => void;
   onRenamed: (newKey: string, name: string) => void;
   /** A failure the dialog cannot show (an expired session): true when handled elsewhere. */
@@ -50,7 +52,7 @@ export default function RenameDialog({ bucket, objectKey, canList, onClose, onRe
     setError(null);
     try {
       // A refused check is "unknown": the move job (no_overwrite) decides.
-      if (!replace && (await nameState(newKey, bucket, canList(newKey))) === 'taken') {
+      if (!replace && (await nameState(newKey, bucket, canList(newKey), canRead(newKey))) === 'taken') {
         setBusy(false);
         // On a case-insensitive storage the "other" object is this one: a replace would delete it.
         if (caseOnlyRename(objectKey, newKey)) setError(`“${name}” already exists, or this storage does not tell names apart by case. Rename the object to another name first`);
