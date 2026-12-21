@@ -11,7 +11,7 @@ const VARIANT_CLASS: Record<ButtonVariant, string> = {
   normal: 'kit-btn kit-btn--normal',
   suggested: 'kit-btn kit-btn--suggested',
   destructive: 'kit-btn kit-btn--destructive',
-  dangerQuiet: 'kit-btn kit-btn--normal kit-btn--danger-quiet',
+  dangerQuiet: 'kit-btn kit-btn--flat kit-btn--danger-quiet',
   pill: 'kit-btn kit-btn--pill',
 };
 
