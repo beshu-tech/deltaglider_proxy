@@ -22,6 +22,7 @@ import type { S3Object, ListResult, BucketInfo } from './types';
 import { codePointCompare, detectDefaultEndpoint, numericCompare } from './utils';
 import { createBucketOnBackend, getBucketOrigins } from './adminApi';
 import { ApiError, normalizeS3Error, requestIdSuffix } from './errorHandling';
+import { noteBackendTrouble, showsBackendTrouble } from './backendTrouble';
 import { queryClient } from './queries/client';
 import { qk } from './queries/keys';
 import {
@@ -900,6 +901,8 @@ async function listBucketsUncached(opts?: ListBucketsOptions): Promise<BucketInf
   });
   if (!respSettled.ok) {
     const flagged = (origins?.buckets || []).filter((b) => b.unavailable);
+    // A listing that fails for want of an answer shows a backend that fails: the health of the backends is read again at once.
+    if (flagged.length > 0 || showsBackendTrouble(respSettled.e)) noteBackendTrouble();
     if (flagged.length === 0) throw respSettled.e;
     return flagged
       .map((o) => ({
@@ -938,6 +941,7 @@ async function listBucketsUncached(opts?: ListBucketsOptions): Promise<BucketInf
     });
   }
   merged.sort((a, b) => numericCompare(a.name, b.name));
+  if (merged.some((b) => b.unavailable)) noteBackendTrouble();
   return merged;
 }
 

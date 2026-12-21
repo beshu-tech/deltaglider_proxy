@@ -95,7 +95,7 @@ test('a non-admin session sends no /usage and no /backends request', async () =>
 test('the backend of the open bucket gates: one banner with Open Backends, above a job banner', async () => {
   http.on('GET', '/_/api/admin/backends', json(backend({ status: 'unreachable', detail: 'connect refused', probed_at: 1 })));
   showObjects(ADMIN, { writesBlocked: true, props: { adminSession: true } });
-  const banner = await screen.findByText('The backend of this bucket, “local-disk”, cannot be reached.');
+  const banner = await screen.findByText('The backend of this bucket, “local-disk”, does not answer.');
   const strip = banner.closest('.kit-banner') as HTMLElement;
   expect(within(strip).getByRole('link', { name: 'Open Backends' })).toHaveAttribute('href', '/_/admin/storage/backends?ui=next');
   expect(document.querySelectorAll('.kit-banner')).toHaveLength(1);

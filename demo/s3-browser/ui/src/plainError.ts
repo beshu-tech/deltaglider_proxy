@@ -33,6 +33,16 @@ const DURATION_PARSE_ERROR = /expected number at \d+|unknown time unit|invalid c
 /** Pure: the plain sentence for the cause of a failed backend probe
  *  (`HealthVerdict::cause`: "<kind> (<detail>) — <advice>"). */
 function probeCauseSentence(kind: string, detail: string): string {
+  // A filesystem root that is not served (`storage/filesystem/root.rs`: "the data directory '<path>' <why>").
+  const root = /^the data directory '(.+?)' (is missing|is not a directory|is empty and has no \.dg-root file|lost its \.dg-root file|holds its \.dg-root file, but its set-up failed: (.*))/.exec(detail);
+  if (root) {
+    const [, path, why, failure] = root;
+    if (why === 'is missing') return `The directory ${path} does not exist.`;
+    if (why === 'is not a directory') return `${path} is not a directory.`;
+    if (why.startsWith('lost')) return `The directory ${path} lost its .dg-root file. A volume may be unmounted: mount it again.`;
+    if (why.startsWith('holds')) return `The directory ${path} has its .dg-root file, but the proxy cannot set it up: ${failure.replace(/\s*\(os error \d+\)/, '').replace(/\.$/, '')}.`;
+    return `The directory ${path} has no .dg-root file. To use it as a new data directory, create an empty file with that name in it. If a volume belongs there, mount it.`;
+  }
   // A filesystem probe reports "<path>: <io error> (os error N)".
   const io = /^(\/.*?): (.+?)(?: \(os error \d+\))?$/.exec(detail);
   if (io) {
@@ -63,14 +73,14 @@ export function backendHealthSentence(status: 'auth-rejected' | 'unreachable' | 
 
 /** Pure: the plain sentence for a server health cause ("<kind> (<detail>) — <advice>", `HealthVerdict::cause`), or the text as a sentence when it has another shape. */
 export function healthCauseSentence(cause: string): string {
-  const m = /^(credentials rejected|endpoint unreachable|backend erroring) \(([\s\S]*)\) — /.exec(cause);
+  const m = /^(credentials rejected|endpoint unreachable|backend erroring|data directory not served) \(([\s\S]*)\) — /.exec(cause);
   return m ? probeCauseSentence(m[1], m[2]) : asSentence(cause);
 }
 
 /** Pure: one plain sentence for a server error text, or null when the
  *  text has no known shape (the caller then shows it as it is). */
 function knownErrorSentence(text: string): string | null {
-  const probe = /failed its connection probe — (credentials rejected|endpoint unreachable|backend erroring) \((.*)\) — /.exec(text);
+  const probe = /failed its connection probe — (credentials rejected|endpoint unreachable|backend erroring|data directory not served) \((.*)\) — /.exec(text);
   if (probe) {
     const unchanged = /nothing was changed/i.test(text) ? ' Nothing was changed.' : '';
     return `${probeCauseSentence(probe[1], probe[2])}${unchanged}`;

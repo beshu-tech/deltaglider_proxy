@@ -12,9 +12,15 @@ vi.mock('../adminApi', () => ({
   getBucketOrigins: async () => ({ buckets: [] }),
 }));
 
-import { BACKENDS_REFRESH_MS, useBackends } from '../queries/backends';
+import { noteBackendTrouble } from '../backendTrouble';
+import { queryClient } from '../queries/client';
+import { BACKENDS_REFRESH_MS, BACKENDS_TROUBLE_REFRESH_MS, useBackends } from '../queries/backends';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  getBackends.mockReset();
+  queryClient.clear();
+});
 
 describe('useBackends', () => {
   test('refetches every BACKENDS_REFRESH_MS', async () => {
@@ -29,5 +35,20 @@ describe('useBackends', () => {
     await waitFor(() =>
       expect(result.current.data?.backends[0].health?.status).toBe('unreachable'),
     );
+  });
+
+  test('a failed request shows trouble: the list is read again at once and then every BACKENDS_TROUBLE_REFRESH_MS (UX r8 #3)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    getBackends.mockResolvedValue({ backends: [{ name: 'minio', health: { status: 'healthy' } }] });
+    const { result } = renderHookWithQuery(() => useBackends(), queryClient);
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(getBackends).toHaveBeenCalledTimes(1);
+    getBackends.mockResolvedValue({ backends: [{ name: 'minio', health: { status: 'unreachable' } }] });
+    noteBackendTrouble();
+    await waitFor(() => expect(result.current.data?.backends[0].health?.status).toBe('unreachable'));
+    const after = getBackends.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(BACKENDS_TROUBLE_REFRESH_MS * 2 + 50);
+    expect(getBackends.mock.calls.length).toBeGreaterThan(after);
+    expect(BACKENDS_TROUBLE_REFRESH_MS).toBeLessThan(BACKENDS_REFRESH_MS);
   });
 });

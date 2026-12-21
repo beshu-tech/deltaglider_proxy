@@ -12,6 +12,8 @@ import {
   type StorageTone,
 } from '../storageStatusView';
 import { clearCachedFiles, isAdminStatus, plainError, removeUnfinishedUploads } from '../adminApi';
+import { downBackendsSentences } from '../backendHealth';
+import { useDownBackends } from '../queries/backends';
 import { useStorageStatus } from '../queries/storageStatus';
 import { qk } from '../queries/keys';
 import { StorageLimitEditor } from './advancedPanels';
@@ -48,7 +50,7 @@ function Line({ text, paths }: { text: string; paths: string[] }) {
 export default function StorageCard({ onSessionExpired }: { onSessionExpired?: () => void }) {
   const { data } = useStorageStatus();
   const { cardStyle } = useCardStyles();
-  const { TEXT_PRIMARY, TEXT_MUTED, BORDER } = useColors();
+  const { TEXT_PRIMARY, TEXT_MUTED, BORDER, ACCENT_RED } = useColors();
   const [editing, setEditing] = useState(false);
   const queryClient = useQueryClient();
   // One request at a time: both buttons read the same status afterwards.
@@ -61,6 +63,7 @@ export default function StorageCard({ onSessionExpired }: { onSessionExpired?: (
     onError: (e) => void message.error(plainError(e, 'The proxy could not clean up.').text),
     onSettled: () => queryClient.invalidateQueries({ queryKey: qk.storageStatus() }),
   });
+  const down = useDownBackends({ enabled: Boolean(data && isAdminStatus(data)) });
   if (!data || !isAdminStatus(data)) return null;
   const copy = storageCardCopy(data);
   const buttons = cleanupButtons(data);
@@ -83,6 +86,7 @@ export default function StorageCard({ onSessionExpired }: { onSessionExpired?: (
             <Line key={line} text={line} paths={copy.paths} />
           ))}
           {copy.hint && <div style={{ color: TEXT_MUTED }}>{copy.hint}</div>}
+          {down.length > 0 && <div style={{ color: ACCENT_RED }}>{downBackendsSentences(down)}</div>}
           {(buttons.uploads || buttons.cache) && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: SPACE.sm, marginTop: SPACE.xs }}>
               {buttons.uploads && (

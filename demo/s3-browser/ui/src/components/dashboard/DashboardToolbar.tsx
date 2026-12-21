@@ -17,7 +17,8 @@ import { useColors } from '../../ThemeContext';
 import { SPACE } from '../shared-styles';
 import { tint } from '../../themeVars';
 import { useNow } from '../../hooks/useNow';
-import { metricsFreshness, type DownBackend } from '../../metricsFreshness';
+import type { DownBackend } from '../../backendHealth';
+import { metricsFreshness } from '../../metricsFreshness';
 
 export type RefreshCadence = 'off' | '5s' | '30s';
 

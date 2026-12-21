@@ -33,6 +33,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/config', config());
   http.on('GET', '/_/api/admin/storage/status', json({ state: 'healthy', largest_file: 5 * 1024 ** 3 }));
   http.on('GET', '/_/api/admin/encryption-witness', json(null));
+  http.on('GET', '/_/api/admin/backends', json({ default_backend: 'local', backends: [] }));
   http.on('POST', `${SECTION}/validate`, json({ ok: true, warnings: [], requires_restart: false }));
   http.on('PUT', SECTION, json({ ok: true, warnings: [], requires_restart: false }));
 });
@@ -45,6 +46,14 @@ const view = () =>
       </ToastProvider>
     </RouterProvider>,
   );
+
+test('a backend that does not answer is named in the Storage group, beside the disk status (UX r8 #6)', async () => {
+  http.on('GET', '/_/api/admin/backends', json({ default_backend: 'minio', backends: [{ name: 'minio', backend_type: 's3', path: null, health: { status: 'unreachable', detail: 'no connection', probed_at: 1 }, encryption: { mode: 'none', has_key: false, shim_active: false } }] }));
+  view();
+  expect(await screen.findByText('Disk space is healthy')).toBeInTheDocument();
+  expect(await screen.findByText('The backend “minio” does not answer.')).toBeInTheDocument();
+  expect(screen.getByText('One does not answer')).toBeInTheDocument();
+});
 
 test('the page names every group of the classic System page', async () => {
   view();

@@ -23,6 +23,8 @@ const hexToRgb = (hex: string) => {
   return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`;
 };
 const STATUS = '/_/api/admin/storage/status';
+/** The card also asks which backends do not answer. */
+const withBackends = () => mockFetch().on('GET', '/_/api/admin/backends', json({ default_backend: 'local', backends: [] }));
 afterEach(() => {
   sessionStorage.clear();
   vi.unstubAllGlobals();
@@ -32,7 +34,7 @@ afterEach(() => {
 const NOTHING = { unfinished_uploads: { count: 0, bytes: 0 }, cached_bytes: 0 };
 const disk = { path: '/var/lib/dgp', free_bytes: 41 * GB, total_bytes: 500 * GB };
 const cases: [string, object, string[]][] = [
-  ['healthy', { state: 'healthy', largest_file: 37 * GB, cleanup: NOTHING }, ['Storage is healthy', 'You can upload files up to 37 GiB.', 'Change the limit']],
+  ['healthy', { state: 'healthy', largest_file: 37 * GB, cleanup: NOTHING }, ['Disk space is healthy', 'You can upload files up to 37 GiB.', 'Change the limit']],
   ['checking', { state: 'checking', largest_file: 37 * GB, cleanup: NOTHING }, ['Checking the disk', 'You can upload files up to 37 GiB.']],
   [
     'filling_up',
@@ -70,7 +72,7 @@ const cases: [string, object, string[]][] = [
 
 describe('the Storage card', () => {
   test.each(cases)('%s shows exactly its copy', async (_name, body, copy) => {
-    mockFetch().on('GET', STATUS, json(body));
+    withBackends().on('GET', STATUS, json(body));
     renderWithQuery(<StorageCard />);
     await screen.findByText(copy[0]);
     const card = screen.getByTestId('storage-card');
@@ -87,15 +89,24 @@ describe('the Storage card', () => {
     ['filling_up', 'ACCENT_AMBER'],
     ['large_paused', 'ACCENT_RED'],
   ] as const)('the icon of the %s card has the colour %s', async (state, tone) => {
-    mockFetch().on('GET', STATUS, json({ state, largest_file: 37 * GB, disk, measured_secs_ago: 3, cleanup: NOTHING }));
+    withBackends().on('GET', STATUS, json({ state, largest_file: 37 * GB, disk, measured_secs_ago: 3, cleanup: NOTHING }));
     renderWithQuery(<StorageCard />);
     const card = await screen.findByTestId('storage-card');
     const chip = card.querySelector('.anticon')?.parentElement as HTMLElement;
     expect(chip.style.color).toBe(hexToRgb(darkColors[tone]));
   });
 
+  test('a backend that does not answer is named in the card, so "Disk space is healthy" is not the whole story (UX r8 #6)', async () => {
+    mockFetch()
+      .on('GET', STATUS, json({ state: 'healthy', largest_file: 37 * GB, cleanup: NOTHING }))
+      .on('GET', '/_/api/admin/backends', json({ default_backend: 'minio', backends: [{ name: 'minio', backend_type: 's3', path: null, health: { status: 'unreachable', detail: 'x', probed_at: 1 }, encryption: { mode: 'none', has_key: false, shim_active: false } }] }));
+    renderWithQuery(<StorageCard />);
+    expect(await screen.findByText('Disk space is healthy')).toBeInTheDocument();
+    expect(await screen.findByText('The backend “minio” does not answer.')).toBeInTheDocument();
+  });
+
   test('the browser view renders no card', async () => {
-    const http = mockFetch().on('GET', STATUS, json({ largest_file: GB, uploads_paused: false }));
+    const http = withBackends().on('GET', STATUS, json({ largest_file: GB, uploads_paused: false }));
     const { container } = renderWithQuery(<StorageCard />);
     await waitFor(() => expect(http.callsTo('GET', STATUS)).toHaveLength(1));
     expect(container).toBeEmptyDOMElement();
@@ -103,7 +114,7 @@ describe('the Storage card', () => {
 
   test('"Change the limit" opens the one-field editor inside the card, and Close hides it', async () => {
     const SECTION = '/_/api/admin/config/section/advanced';
-    mockFetch()
+    withBackends()
       .on('GET', STATUS, json(cases[0][1]))
       .on('GET', SECTION, json({}))
       .on('GET', '/_/api/admin/config', json({}));
@@ -127,38 +138,38 @@ describe('the cleanup buttons', () => {
 
   test.each(['filling_up', 'large_paused', 'backend_paused'])('%s shows both buttons with their counts', async (state) => {
     const body = cases.find(([n]) => n === state)![1];
-    mockFetch().on('GET', STATUS, json(withCleanup(body, both)));
+    withBackends().on('GET', STATUS, json(withCleanup(body, both)));
     renderWithQuery(<StorageCard />);
     expect(await screen.findByRole('button', { name: 'Remove 3 unfinished uploads (3 GiB)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear cached files (2 GiB)' })).toBeInTheDocument();
   });
 
   test('filling up asks to free space or clean up here, only while a button shows', async () => {
-    mockFetch().on('GET', STATUS, json(withCleanup(filling, both)));
+    withBackends().on('GET', STATUS, json(withCleanup(filling, both)));
     const { unmount } = renderWithQuery(<StorageCard />);
     expect(await screen.findByText('Free up space on that disk, or clean up here:')).toBeInTheDocument();
     unmount();
     queryClient.clear();
-    mockFetch().on('GET', STATUS, json(filling));
+    withBackends().on('GET', STATUS, json(filling));
     renderWithQuery(<StorageCard />);
     expect(await screen.findByText('Free up space on that disk.')).toBeInTheDocument();
   });
 
   test('a button is hidden when its count is 0, and healthy shows none', async () => {
-    mockFetch().on('GET', STATUS, json(withCleanup(filling, { unfinished_uploads: { count: 1, bytes: GB }, cached_bytes: 0 })));
+    withBackends().on('GET', STATUS, json(withCleanup(filling, { unfinished_uploads: { count: 1, bytes: GB }, cached_bytes: 0 })));
     const { unmount } = renderWithQuery(<StorageCard />);
     expect(await screen.findByRole('button', { name: 'Remove 1 unfinished upload (1 GiB)' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Clear cached files/ })).not.toBeInTheDocument();
     unmount();
     queryClient.clear();
-    mockFetch().on('GET', STATUS, json(withCleanup(cases[0][1], both)));
+    withBackends().on('GET', STATUS, json(withCleanup(cases[0][1], both)));
     renderWithQuery(<StorageCard />);
-    await screen.findByText('Storage is healthy');
+    await screen.findByText('Disk space is healthy');
     expect(screen.queryByRole('button', { name: /^(Remove|Clear)/ })).not.toBeInTheDocument();
   });
 
   test('a click posts with no body and no id, then reads the status again', async () => {
-    const http = mockFetch()
+    const http = withBackends()
       .on('GET', STATUS, json(withCleanup(filling, both)))
       .on('POST', UPLOADS, json({ removed: 3, freed_bytes: 3 * GB }))
       .on('POST', CACHE, json({ removed: 0, freed_bytes: 2 * GB }));
@@ -174,7 +185,7 @@ describe('the cleanup buttons', () => {
   });
 
   test('nothing to remove says so', async () => {
-    mockFetch()
+    withBackends()
       .on('GET', STATUS, json(withCleanup(filling, both)))
       .on('POST', UPLOADS, json({ removed: 0, freed_bytes: 0 }));
     const user = userEvent.setup();
@@ -191,7 +202,7 @@ describe('the admin banner', () => {
     ['backend_paused', 'Uploads are paused: the disk is full.'],
   ])('%s says its line and links to the fix', async (state, text) => {
     const body = cases.find(([n]) => n === state)![1];
-    mockFetch().on('GET', STATUS, json(body));
+    withBackends().on('GET', STATUS, json(body));
     const onFix = vi.fn();
     renderWithQuery(<StorageBanner enabled onFix={onFix} />);
     expect(await screen.findByText(text)).toBeInTheDocument();
@@ -201,34 +212,34 @@ describe('the admin banner', () => {
 
   test('a filling disk can be dismissed, a pause cannot (R3-31)', async () => {
     const filling = cases.find(([n]) => n === 'filling_up')![1];
-    mockFetch().on('GET', STATUS, json(filling));
+    withBackends().on('GET', STATUS, json(filling));
     const user = userEvent.setup();
     const { container } = renderWithQuery(<StorageBanner enabled onFix={() => {}} />);
     await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
     expect(container).toBeEmptyDOMElement();
     queryClient.clear();
-    mockFetch().on('GET', STATUS, json(cases.find(([n]) => n === 'backend_paused')![1]));
+    withBackends().on('GET', STATUS, json(cases.find(([n]) => n === 'backend_paused')![1]));
     renderWithQuery(<StorageBanner enabled onFix={() => {}} />);
     await screen.findByText('Uploads are paused: the disk is full.');
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });
 
   test.each(['healthy', 'checking'])('is absent for %s', async (state) => {
-    const http = mockFetch().on('GET', STATUS, json(cases.find(([n]) => n === state)![1]));
+    const http = withBackends().on('GET', STATUS, json(cases.find(([n]) => n === state)![1]));
     const { container } = renderWithQuery(<StorageBanner enabled onFix={() => {}} />);
     await waitFor(() => expect(http.callsTo('GET', STATUS)).toHaveLength(1));
     expect(container).toBeEmptyDOMElement();
   });
 
   test('is absent for the browser view, even when paused', async () => {
-    const http = mockFetch().on('GET', STATUS, json({ largest_file: GB, uploads_paused: true }));
+    const http = withBackends().on('GET', STATUS, json({ largest_file: GB, uploads_paused: true }));
     const { container } = renderWithQuery(<StorageBanner enabled onFix={() => {}} />);
     await waitFor(() => expect(http.callsTo('GET', STATUS)).toHaveLength(1));
     expect(container).toBeEmptyDOMElement();
   });
 
   test('asks nothing of a session that is not an admin', () => {
-    const http = mockFetch();
+    const http = withBackends();
     const { container } = renderWithQuery(<StorageBanner enabled={false} onFix={() => {}} />);
     expect(container).toBeEmptyDOMElement();
     expect(http.calls).toHaveLength(0);
@@ -269,7 +280,7 @@ describe('plain upload refusals', () => {
 
 describe('the upload pre-check limit', () => {
   test('a non-admin session reads largest_file and ignores uploads_paused', async () => {
-    mockFetch().on('GET', STATUS, json({ largest_file: 10 * GB, uploads_paused: true }));
+    withBackends().on('GET', STATUS, json({ largest_file: 10 * GB, uploads_paused: true }));
     const { result } = renderHookWithQuery(() => useUploadLimits('releases', false));
     await waitFor(() => expect(result.current.maxObjectSize).toBe(10 * GB));
     const r = precheckUpload([{ name: 'a', size: 1 }], result.current);

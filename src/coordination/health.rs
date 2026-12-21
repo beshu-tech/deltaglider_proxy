@@ -91,6 +91,10 @@ pub enum HealthVerdict {
     AuthRejected { detail: String },
     /// The endpoint could not be reached (DNS / connect / TLS / timeout).
     Unreachable { detail: String },
+    /// A filesystem root that the proxy does not serve: missing, not a
+    /// directory, or without its `.dg-root` marker. Shown as `unreachable`.
+    #[serde(rename = "unreachable")]
+    RootNotServed { detail: String },
     /// Reachable, but answering with server errors (5xx / persistent throttle).
     Erroring { detail: String },
 }
@@ -108,7 +112,9 @@ impl HealthVerdict {
     pub fn is_gating(&self) -> bool {
         matches!(
             self,
-            HealthVerdict::AuthRejected { .. } | HealthVerdict::Unreachable { .. }
+            HealthVerdict::AuthRejected { .. }
+                | HealthVerdict::Unreachable { .. }
+                | HealthVerdict::RootNotServed { .. }
         )
     }
 
@@ -123,6 +129,10 @@ impl HealthVerdict {
             HealthVerdict::Unreachable { detail } => {
                 format!("endpoint unreachable ({detail}) — check endpoint / network / DNS")
             }
+            HealthVerdict::RootNotServed { detail } => format!(
+                "data directory not served ({detail}) — for a new directory, create the empty \
+                 file .dg-root in it; for a volume, mount it"
+            ),
             HealthVerdict::Erroring { detail } => {
                 format!("backend erroring ({detail}) — the service is up but failing requests")
             }
@@ -879,7 +889,7 @@ async fn probe_with(
             // The engine's own rule: adoption before it goes live, the marker after.
             match crate::storage::probe_root(path, create_root).await {
                 Ok(()) => HealthVerdict::Healthy,
-                Err(detail) => HealthVerdict::Unreachable { detail },
+                Err(detail) => HealthVerdict::RootNotServed { detail },
             }
         }
         BackendConfig::S3 { .. } => {
@@ -1401,6 +1411,21 @@ mod tests {
         (cfg.into_shared(), backend)
     }
 
+    /// R8-4: an empty directory without `.dg-root` answers as `unreachable` on the wire,
+    /// and its cause says what to do, not "check endpoint / network / DNS".
+    #[tokio::test]
+    async fn a_root_without_its_marker_says_so_and_what_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_config, cfg) = fs_backend("local-disk", dir.path());
+        let v = probe_running_backend_health(&cfg, None).await;
+        assert!(v.is_gating(), "{v:?}");
+        assert_eq!(serde_json::to_value(&v).unwrap()["status"], "unreachable");
+        let cause = v.cause();
+        assert!(cause.contains(".dg-root"), "{cause}");
+        assert!(cause.contains("create the empty file"), "{cause}");
+        assert!(!cause.contains("DNS"), "{cause}");
+    }
+
     /// R1-17: a filesystem root that vanished under a running proxy was
     /// re-created by the re-probe and shown as reachable.
     #[tokio::test]
@@ -1409,7 +1434,7 @@ mod tests {
         let root = dir.path().join("moved-away");
         let (_config, cfg) = fs_backend("local-disk", &root);
         let v = probe_running_backend_health(&cfg, None).await;
-        assert!(matches!(v, HealthVerdict::Unreachable { .. }), "{v:?}");
+        assert!(matches!(v, HealthVerdict::RootNotServed { .. }), "{v:?}");
         assert!(!root.exists(), "the running probe created the root");
         // A backend about to go live still gets its root (as the engine does).
         assert_eq!(

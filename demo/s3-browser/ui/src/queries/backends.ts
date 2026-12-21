@@ -7,10 +7,12 @@
  * else that reads backends. Mutations invalidate this key + `qk.config()` after
  * a write so the list and the cached config both refresh.
  */
+import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getBackends, getBucketOrigins, getLegacyKeyUsage } from '../adminApi';
-import { isGated } from '../backendFacts';
-import type { DownBackend } from '../metricsFreshness';
+import { downBackends, type DownBackend } from '../backendHealth';
+import { inBackendTrouble } from '../backendTrouble';
+import { useUnavailableBuckets } from './bucketScans';
 import { qk } from './keys';
 import { conversionPollMs } from '../conversionView';
 
@@ -20,20 +22,26 @@ import { conversionPollMs } from '../conversionView';
  * their own while the page is open.
  */
 export const BACKENDS_REFRESH_MS = 15_000;
+/** While a backend is closed, or a request has just failed, the list is read this often: the server re-checks a closed backend every 2 s. */
+export const BACKENDS_TROUBLE_REFRESH_MS = 2_000;
 
 export function useBackends(opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: qk.backends.list(),
     queryFn: getBackends,
     enabled: opts?.enabled ?? true,
-    refetchInterval: BACKENDS_REFRESH_MS,
+    refetchInterval: (query) => (inBackendTrouble() || downBackends(query.state.data?.backends ?? [], []).length > 0 ? BACKENDS_TROUBLE_REFRESH_MS : BACKENDS_REFRESH_MS),
   });
 }
 
-/** The backends the proxy cannot use now (unreachable, or credentials rejected), from its last health check of each. */
-export function useDownBackends(): DownBackend[] {
-  const backends = useBackends();
-  return (backends.data?.backends ?? []).flatMap((b) => (isGated(b.health) ? [{ name: b.name, status: b.health?.status === 'unreachable' ? ('unreachable' as const) : ('auth-rejected' as const) }] : []));
+/**
+ * THE answer to "which backends do not answer?" for every page of both interfaces: the server's health of each backend
+ * (`GET /backends`) and the buckets that its list flags. A page never reads a health entry on its own.
+ */
+export function useDownBackends(opts?: { enabled?: boolean }): DownBackend[] {
+  const backends = useBackends(opts);
+  const flagged = useUnavailableBuckets();
+  return useMemo(() => downBackends(backends.data?.backends ?? [], flagged), [backends.data, flagged]);
 }
 
 /**

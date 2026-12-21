@@ -986,8 +986,8 @@ impl EffectiveLimits {
             "{default}The largest reference is {}: the lower of max_object_size and the delta \
              ceiling. The cache holds {fit} of that size. The files stay on disk across restarts. \
              The proxy removes the least recently used file first, and removes files when another \
-             request needs the spool space. Only S3 backends use the cache, and no bucket that can \
-             hold objects that the proxy encrypted.",
+             request needs the spool space. Only S3 backends use the cache. A bucket that can hold \
+             objects that the proxy encrypted does not use it.",
             human_bytes(largest),
         )
     }

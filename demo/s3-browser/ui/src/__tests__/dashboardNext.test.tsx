@@ -8,7 +8,7 @@ import { renderWithQuery } from '../test/render';
 import { FIXTURE_TEXTS, METRICS_FIXTURE } from '../test/metrics';
 import type { RunEntry } from '../adminApi';
 
-const s3 = vi.hoisted(() => ({ buckets: [] as Array<{ name: string }> }));
+const s3 = vi.hoisted(() => ({ buckets: [] as Array<{ name: string; unavailable?: string; backend?: { backendName: string } }> }));
 vi.mock('../s3client', () => ({ listBuckets: async () => s3.buckets }));
 
 import MetricsPage from '../components/MetricsPage';
@@ -187,6 +187,18 @@ describe('Dashboard', () => {
     await within(hero).findByText('The buckets cannot be listed. The backend “local” does not answer.');
     expect(screen.queryByText('No buckets')).toBeNull();
     expect(screen.queryByText(/^Updated /)).toBeNull();
+  });
+
+  test('the server has not closed the backend yet, but its bucket list flags the bucket: the Dashboard says so, never "No buckets" (UX r8 #3)', async () => {
+    http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
+    http.on('GET', '/_/api/admin/backends', backendsWith(UP, UP));
+    s3.buckets = [{ name: 'photos', unavailable: 'endpoint unreachable (no connection) — check endpoint / network / DNS', backend: { backendName: 'offsite' } }];
+    http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
+    board();
+    const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
+    await within(hero).findByText('The buckets cannot be listed. The backend “offsite” does not answer.');
+    expect(screen.queryByText('No buckets')).toBeNull();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^The backend “offsite” does not answer\./);
   });
 
   test('the classic dashboard says the same when a backend does not answer', async () => {

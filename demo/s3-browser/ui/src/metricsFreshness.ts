@@ -1,21 +1,11 @@
 import { plainError } from './plainError';
+import { downBackendsSentences, type DownBackend } from './backendHealth';
 import { relativeTime } from './utils';
 
 /** What a dashboard says about the age of its figures; `stale`: the last refresh failed and the figures are old. */
 export interface Freshness {
   text: string;
   stale: boolean;
-}
-
-/** A backend that the proxy cannot use: it does not answer, or it refuses the proxy's credentials. */
-export interface DownBackend {
-  name: string;
-  status: 'unreachable' | 'auth-rejected';
-}
-
-/** Pure: one sentence per down backend. */
-export function downBackendsSentences(down: DownBackend[]): string {
-  return down.map((b) => `The backend “${b.name}” ${b.status === 'unreachable' ? 'does not answer' : 'refuses the proxy’s credentials'}.`).join(' ');
 }
 
 /** Pure: what the down backends do and that their buckets are not in the storage figures. */

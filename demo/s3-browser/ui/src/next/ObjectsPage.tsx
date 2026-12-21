@@ -67,14 +67,14 @@ import { useUploadLimits } from '../queries/uploadLimits';
 import { useAllUsage, useInvalidateUsage } from '../queries/bucketScans';
 import { useBucketScanQueue } from '../hooks/useBucketScanQueue';
 import { counterOf } from '../usageCounter';
-import { useBackends } from '../queries/backends';
+import { formatClockShort } from '../dateTime';
+import { useDownBackends } from '../queries/backends';
 import { useAdminConfig } from '../queries/config';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
 import { publicScope, publicScopeText, type PublicScope } from '../bucketPublic';
 import { useStorageStatus } from '../queries/storageStatus';
 import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
-import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
 import { useBannerDismissal } from '../bannerDismissal';
 import { ROWS_PER_PAGE, barReasons, bucketSavingsText, bucketTotalCaption, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
@@ -211,7 +211,7 @@ export default function ObjectsPage({
   );
   const rescanning = rescan.queue.length > 0;
   const counters = useMemo(() => indexUsage(usage.data).counters, [usage.data]);
-  const backends = useBackends({ enabled: adminSession });
+  const down = useDownBackends({ enabled: adminSession });
   // The admin config says which buckets anonymous clients read and what each quota is.
   const adminConfig = useAdminConfig({ enabled: adminSession });
   const storageStatus = useStorageStatus(adminSession);
@@ -715,8 +715,8 @@ export default function ObjectsPage({
       <Placeholder
         icon="warning"
         title="Backend Does Not Answer"
-        description={`The storage backend of “${bucket}” is not available now. The bucket and its objects are not lost`}
-        action={<Button variant="pill" onPress={availability.recheck}>Try Again</Button>}
+        description={`The storage backend of “${bucket}” is not available now. The bucket and its objects are not lost${availability.checkedAt && !availability.busy ? `. Checked at ${formatClockShort(availability.checkedAt)}` : ''}`}
+        action={<Button variant="pill" isPending={availability.busy} onPress={availability.recheck}>{availability.busy ? 'Checking…' : 'Try Again'}</Button>}
       />
     );
   else if (bucketMissing && availability.state === 'checking') content = <LoadingState label="Checking bucket" />;
@@ -875,10 +875,10 @@ export default function ObjectsPage({
 
   // One banner slot: the state that matters most.
   const openBackend = buckets?.find((b) => b.name === bucket)?.backend?.backendName;
-  const health = backends.data?.backends.find((b) => b.name === openBackend)?.health;
+  const openDown = down.find((d) => d.name === openBackend);
   const storageCopy = storageStatus.data && isAdminStatus(storageStatus.data) ? storageBannerCopy(storageStatus.data) : null;
   const banner = objectsBanner({
-    backendDown: openBackend && health && isGating(health) ? { backend: openBackend, status: health.status === 'unreachable' ? 'unreachable' : 'auth-rejected' } : null,
+    backendDown: openDown ? { backend: openDown.name, status: openDown.status } : null,
     storage: storageCopy && { text: storageCopy.text, paused: storageCopy.tone === 'ACCENT_RED' },
     writesBlocked,
     runningJobs,

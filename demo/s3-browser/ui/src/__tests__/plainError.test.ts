@@ -36,6 +36,18 @@ describe('plainError: a failed backend probe', () => {
       'The endpoint refuses the connection. Nothing was changed.',
     ],
     [
+      "data directory not served (the data directory '/tmp/new' is empty and has no .dg-root file, on the same device as its parent: it is either new or an unmounted volume) — for a new directory, create the empty file .dg-root in it; for a volume, mount it",
+      'The directory /tmp/new has no .dg-root file. To use it as a new data directory, create an empty file with that name in it. If a volume belongs there, mount it. Nothing was changed.',
+    ],
+    [
+      "data directory not served (the data directory '/mnt/vol' lost its .dg-root file after this process served it (an unmounted volume?)) — for a new directory, create the empty file .dg-root in it; for a volume, mount it",
+      'The directory /mnt/vol lost its .dg-root file. A volume may be unmounted: mount it again. Nothing was changed.',
+    ],
+    [
+      "data directory not served (the data directory '/x/y' is not a directory) — for a new directory, create the empty file .dg-root in it; for a volume, mount it",
+      '/x/y is not a directory. Nothing was changed.',
+    ],
+    [
       'credentials rejected (InvalidAccessKeyId) — check access_key_id / secret_access_key',
       'The backend refuses the access key or the secret key. Nothing was changed.',
     ],
@@ -45,6 +57,14 @@ describe('plainError: a failed backend probe', () => {
     // The raw text stays available, for a support request.
     expect(out.details).toContain(cause);
     expect(out.text).not.toMatch(/\(400\)|os error|\/_\/api/);
+  });
+});
+
+describe('plainError: a health entry of a filesystem root that the proxy does not serve', () => {
+  test('the Backends page says the missing file and what to do, not "cannot reach the endpoint"', () => {
+    const detail = "the data directory '/tmp/new' is empty and has no .dg-root file, on the same device as its parent: it is either new or an unmounted volume";
+    expect(backendHealthSentence('unreachable', detail)).toMatch(/^The directory \/tmp\/new has no \.dg-root file\. .*create an empty file/);
+    expect(backendHealthSentence('unreachable', detail)).not.toMatch(/endpoint/);
   });
 });
 

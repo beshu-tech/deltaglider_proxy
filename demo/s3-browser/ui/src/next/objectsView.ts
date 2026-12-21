@@ -2,6 +2,7 @@
  * Pure rules of the Objects screen: row order, the words of the counts and
  * of the destructive dialogs. React-free (objectsView.test.ts).
  */
+import { downBackendVerb } from '../backendHealth';
 import { buildRows, sortRows, type BrowserRow, type SortState } from '../browserNav';
 import { count } from '../bulkBatches';
 import type { DeletePlanSummary } from '../bulkDelete';
@@ -192,8 +193,7 @@ export interface ObjectsBanner {
 export function objectsBanner(s: BannerInputs): ObjectsBanner | null {
   const storage = s.storage && { kind: 'storage' as const, text: s.storage.text, action: 'storage' as const, urgent: s.storage.paused, dismissible: !s.storage.paused };
   if (s.backendDown) {
-    const what = s.backendDown.status === 'unreachable' ? 'cannot be reached' : 'refuses the proxy’s credentials';
-    return { kind: 'backend-down', text: `The backend of this bucket, “${s.backendDown.backend}”, ${what}.`, action: 'backends', urgent: true };
+    return { kind: 'backend-down', text: `The backend of this bucket, “${s.backendDown.backend}”, ${downBackendVerb(s.backendDown.status)}.`, action: 'backends', urgent: true };
   }
   if (storage && s.storage?.paused) return storage;
   if (s.writesBlocked) return { kind: 'writes-blocked', text: 'Uploads and deletes in this bucket wait until its job ends.', urgent: false };

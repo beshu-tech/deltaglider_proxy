@@ -1,7 +1,7 @@
 // #212: the savings words and the one banner slot of the Objects screen. Pure.
 import { describe, expect, test } from 'vitest';
 import type { DeltaSummary } from '../deltaSummary';
-import { isGating } from '../next/backendsView';
+import { isGated } from '../backendFacts';
 import { bucketSavingsText, objectsBanner, savingsCaption, type BannerInputs } from '../next/objectsView';
 
 const NOW = Date.parse('2026-12-13T12:00:00Z');
@@ -67,11 +67,11 @@ describe('savings of a bucket in the sidebar', () => {
 
 describe('the gating verdict (the server: HealthVerdict::is_gating)', () => {
   test('only unreachable and rejected credentials gate; erroring and no probe do not', () => {
-    expect(isGating({ status: 'unreachable', detail: 'x', probed_at: 1 })).toBe(true);
-    expect(isGating({ status: 'auth-rejected', detail: 'x', probed_at: 1 })).toBe(true);
-    expect(isGating({ status: 'erroring', detail: 'x', probed_at: 1 })).toBe(false);
-    expect(isGating({ status: 'healthy', probed_at: 1 })).toBe(false);
-    expect(isGating(undefined)).toBe(false);
+    expect(isGated({ status: 'unreachable', detail: 'x', probed_at: 1 })).toBe(true);
+    expect(isGated({ status: 'auth-rejected', detail: 'x', probed_at: 1 })).toBe(true);
+    expect(isGated({ status: 'erroring', detail: 'x', probed_at: 1 })).toBe(false);
+    expect(isGated({ status: 'healthy', probed_at: 1 })).toBe(false);
+    expect(isGated(undefined)).toBe(false);
   });
 });
 
@@ -93,7 +93,7 @@ describe('one banner slot, fixed precedence', () => {
     expect(objectsBanner({ ...none, runningJobs: 1 })?.kind).toBe('bulk-job');
   });
   test('words: the backend by name and what fails; every banner ends with a full stop', () => {
-    expect(objectsBanner({ ...none, backendDown: down })).toMatchObject({ text: 'The backend of this bucket, “hetzner-fsn1”, cannot be reached.', action: 'backends' });
+    expect(objectsBanner({ ...none, backendDown: down })).toMatchObject({ text: 'The backend of this bucket, “hetzner-fsn1”, does not answer.', action: 'backends' });
     expect(objectsBanner({ ...none, backendDown: { backend: 'aws-dr', status: 'auth-rejected' } })?.text).toBe('The backend of this bucket, “aws-dr”, refuses the proxy’s credentials.');
     expect(objectsBanner({ ...none, storage: paused })).toMatchObject({ text: paused.text, action: 'storage' });
     expect(objectsBanner({ ...none, storage: filling })?.text).toBe(filling.text);

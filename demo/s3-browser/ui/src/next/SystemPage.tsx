@@ -16,12 +16,14 @@ import { NO_VALUE } from '../kit/logic';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useEncryptionWitness, usePublishEncryptionWitness } from '../queries/encryptionWitness';
 import { qk } from '../queries/keys';
+import { downBackendsSentences } from '../backendHealth';
+import { useDownBackends } from '../queries/backends';
 import { useStorageStatus } from '../queries/storageStatus';
 import { DECLARATIVE_IMPORT_BLOCKED } from '../iamImportSummary';
 import { CachesDialog, LargestFileDialog, ListenDialog, LogLevelDialog, SyncBucketDialog, TlsDialog } from './SystemDialogs';
 import { ExportYamlDialog, ImportIamDialog, ImportSettingsDialog, RestoreBackupDialog, RestoredDialog, SectionYamlDialog } from './SystemYamlDialogs';
 import { failureText } from './errorText';
-import { leafCaption } from './settingsNav';
+import { leafCaption, titleCase } from './settingsNav';
 import { type WriteAnswer } from './settingWrite';
 import {
   BACKUP_NOTE,
@@ -70,6 +72,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
   const config = useAdminConfig({ onSessionExpired });
   const advanced = useQuery({ queryKey: ADVANCED_KEY, queryFn: () => getSectionVersioned<AdvancedBody | null>('advanced'), retry: false });
   const status = useStorageStatus();
+  const down = useDownBackends();
   const witness = useEncryptionWitness();
   const publish = usePublishEncryptionWitness();
   const { readOnly: iamWritesOff } = useIamMode(onSessionExpired);
@@ -210,6 +213,9 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
         ) : (
           <PropertyRow label="Status" value={status.isError ? NO_VALUE : 'Checking the disk'} below={status.isError ? 'The proxy did not answer. The next check is in a few seconds' : undefined} />
         )}
+        {down.length > 0 && (
+          <PropertyRow label="Backends" value={<StatusText tone="bad">{down.length === 1 ? 'One does not answer' : `${down.length} do not answer`}</StatusText>} below={downBackendsSentences(down)} />
+        )}
         <PropertyRow label="Largest File" value={largest.value} below={largest.source || undefined} />
         <ActionRow label="Change Largest File…" onPress={() => setOpen('size')} isDisabled={sizeEnv !== null} describedBy={sizeEnv ? sizeNote : undefined} />
       </BoxedGroup>
@@ -223,7 +229,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
           <PropertyRow label="Spool Directory" mono value={limits.spool_dir ?? NO_VALUE} />
           {limits.free_bytes !== undefined && <PropertyRow label="Free Space" value={limitFree(limits.free_bytes)} />}
           {limitRows.map((r) => (
-            <PropertyRow key={r.id} label={r.label} value={r.value} below={limitBelow(r.source, r.help, r.envVar)} />
+            <PropertyRow key={r.id} label={titleCase(r.label)} value={r.value} below={limitBelow(r.source, r.help, r.envVar)} />
           ))}
           {(limits.warnings ?? []).map((m) => (
             <PropertyRow key={m} label="Warning" below={<StatusText tone="warn">{m}</StatusText>} />

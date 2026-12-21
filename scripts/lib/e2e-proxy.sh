@@ -3,7 +3,7 @@
 # DeltaGlider proxy (filesystem backend, free port) for a Playwright run.
 #
 #   source scripts/lib/e2e-proxy.sh
-#   e2e_start_proxy open|bootstrap|qa-jobs|docs   # exports PLAYWRIGHT_BASE_URL, sets an EXIT trap
+#   e2e_start_proxy open|bootstrap|qa-jobs|qa-s3|docs   # exports PLAYWRIGHT_BASE_URL, sets an EXIT trap
 #
 # bootstrap mode: SigV4 bootstrap creds in `access:` (E2E_ACCESS_KEY /
 # E2E_SECRET_KEY) and the `qa-public` bucket with `public_prefixes: ["pub/"]`,
@@ -11,6 +11,8 @@
 # qa-jobs mode: the same as bootstrap, but with TWO named filesystem backends,
 # `local-disk` (the default, data in $E2E_DIR/data) and `qa-target`, so a
 # migrate has somewhere to go (e2e/qa-jobs-maintenance.spec.ts).
+# qa-s3 mode: the same as bootstrap, with the connection probe on, and loopback S3 backends are allowed: a spec adds a MinIO
+# of its own and stops it (e2e/qa-health-next.spec.ts).
 # docs mode (scripts/docs-screenshots.sh): bootstrap creds and ONE backend,
 # `local-disk`; the screenshot seed adds the rest of the fixed cast through
 # the admin API. Its state dir is fixed (E2E_STATE_DIR, default
@@ -70,7 +72,7 @@ advanced:
   listen_addr: "127.0.0.1:$port"
 YAML
       ;;
-    bootstrap)
+    bootstrap|qa-s3)
       cat > "$config" <<YAML
 access:
   access_key_id: "$E2E_ACCESS_KEY"
@@ -125,7 +127,7 @@ advanced:
 YAML
       ;;
     *)
-      echo "error: unknown e2e auth mode '$mode' (open|bootstrap|qa-jobs|docs)" >&2
+      echo "error: unknown e2e auth mode '$mode' (open|bootstrap|qa-jobs|qa-s3|docs)" >&2
       exit 2
       ;;
   esac
@@ -142,11 +144,13 @@ YAML
     else
       # Not for docs: RUST_LOG locks the Log level card of the System page.
       export RUST_LOG="${E2E_RUST_LOG:-deltaglider_proxy=info}"
+      # qa-s3 keeps the connection probe on (Add Backend refuses a bad backend; the loop marks a stopped one within 3 s).
+      if [[ "$mode" == qa-s3 ]]; then export DGP_BACKEND_ALLOW_LOCAL=true DGP_BACKEND_HEALTH_INTERVAL_SECS=3; boot_probe=enforce; fi
     fi
     # Deterministic admin password `testpass` (same hash as tests/common/mod.rs).
     DGP_CONFIG="$config" \
       DGP_BOOTSTRAP_PASSWORD_HASH='$2b$04$s7/yy6Z363jZoQodArpuDeP00U.zE1QPi0bxM/o9BOZDs6tDbss5q' \
-      DGP_BOOT_BACKEND_PROBE=off \
+      DGP_BOOT_BACKEND_PROBE="${boot_probe:-off}" \
       exec "$E2E_BIN" > "$E2E_DIR/proxy.log" 2>&1
   ) &
   E2E_PID=$!

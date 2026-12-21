@@ -8,6 +8,7 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { getAllUsage } from '../adminApi';
 import { listBuckets } from '../s3client';
+import type { BucketInfo } from '../types';
 import { qk } from './keys';
 
 export function useAllUsage(enabled = true) {
@@ -38,11 +39,21 @@ export function useInvalidateUsage() {
   return () => void qc.invalidateQueries({ queryKey: qk.bucketScans.usage() });
 }
 
+const scannable = (rows: BucketInfo[]) => rows.filter((b) => !b.unavailable).map((b) => b.name);
+const flaggedRows = (rows: BucketInfo[]) => rows.filter((b) => b.unavailable);
+const bucketRows = {
+  queryKey: qk.bucketScans.buckets(),
+  queryFn: () => listBuckets(),
+  retry: false,
+};
+
 /** Names of the buckets a scan can run on (an unavailable backend's are left out). */
 export function useScannableBuckets() {
-  return useQuery({
-    queryKey: qk.bucketScans.buckets(),
-    queryFn: async () => (await listBuckets()).filter((b) => !b.unavailable).map((b) => b.name),
-    retry: false,
-  });
+  return useQuery({ ...bucketRows, select: scannable });
 }
+
+/** The buckets that the server's list flags as unavailable. It reads what other pages fetched and fetches nothing itself. */
+export function useUnavailableBuckets(): BucketInfo[] {
+  return useQuery({ ...bucketRows, enabled: false, select: flaggedRows }).data ?? NONE;
+}
+const NONE: BucketInfo[] = [];

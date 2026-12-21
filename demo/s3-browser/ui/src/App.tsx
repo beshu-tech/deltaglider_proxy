@@ -682,6 +682,8 @@ export default function App() {
         onOpenBucket={handleBucketChange}
         availability={availability.state}
         onRetry={availability.recheck}
+        busy={availability.busy}
+        checkedAt={availability.checkedAt}
       />
     );
   } else {

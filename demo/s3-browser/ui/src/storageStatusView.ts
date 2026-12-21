@@ -36,7 +36,7 @@ export function storageCardCopy(s: AdminStorageStatus): StorageCardCopy {
   const limit = `You can upload files up to ${sizeWords(s.largest_file)}.`;
   switch (s.state) {
     case 'healthy':
-      return { title: 'Storage is healthy', tone: 'ACCENT_GREEN', lines: [limit], changeLimit: true, paths: [] };
+      return { title: 'Disk space is healthy', tone: 'ACCENT_GREEN', lines: [limit], changeLimit: true, paths: [] };
     case 'checking':
       return { title: 'Checking the disk', tone: 'ACCENT_BLUE', lines: [limit], changeLimit: false, paths: [] };
     case 'filling_up':

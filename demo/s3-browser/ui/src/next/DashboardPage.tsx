@@ -28,7 +28,8 @@ import { ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import { formatClockShort } from '../dateTime';
 import { useNow } from '../hooks/useNow';
-import { downBackendsSentences, metricsFreshness, type DownBackend } from '../metricsFreshness';
+import { downBackendsSentences, type DownBackend } from '../backendHealth';
+import { metricsFreshness } from '../metricsFreshness';
 
 /** The seconds between two scrapes for a cadence choice (React Query does not poll a hidden tab). */
 const pollMs = (c: Cadence) => (CADENCES[c] ?? 0) * 1000;

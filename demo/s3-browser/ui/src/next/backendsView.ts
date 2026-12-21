@@ -19,11 +19,6 @@ export function reachability(health: BackendHealthEntry | undefined): { tone: St
   }
 }
 
-/** The verdict gates requests (the server's `HealthVerdict::is_gating`): unreachable or credentials rejected. Pure. */
-export function isGating(health: BackendHealthEntry | undefined): boolean {
-  return health?.status === 'unreachable' || health?.status === 'auth-rejected';
-}
-
 /** How new writes on the backend are encrypted, in sentence case. */
 export function encryptionWords(enc: BackendEncryptionSummary): string {
   switch (enc.mode) {
