@@ -41,3 +41,14 @@ test('crumbSegments: the middle becomes one link to the parent folder', () => {
   expect(crumbSegments(all, false)).toEqual(all);
   expect(crumbSegments(all, true)).toEqual([{ label: '…', prefix: 'a/b/', collapsed: true }, { label: 'c', prefix: 'a/b/c/' }]);
 });
+
+// R7-13: jsdom has no layout; the class that drops the floor of a short crumb is the contract.
+test('a short crumb has no width floor, a long one keeps it', async () => {
+  const { PathBar, isShortCrumb } = await import('../kit/PathBar');
+  expect(isShortCrumb('Objects')).toBe(true);
+  expect(isShortCrumb('releases-production-eu')).toBe(false);
+  renderWithQuery(<PathBar crumbs={[{ label: 'Objects', href: '/a' }, { label: 'releases-production-eu', href: '/b' }]} />);
+  const items = document.querySelectorAll('.kit-path__item');
+  expect(items[0]).toHaveClass('kit-path__item--short');
+  expect(items[1]).not.toHaveClass('kit-path__item--short');
+});

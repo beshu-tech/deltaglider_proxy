@@ -12,12 +12,12 @@ const PASSWORD = 'testpass';
 const BUCKET = 'list-r5-abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefgh';
 const DEEP = 'deep-folder-one/deep-folder-two/deep-folder-three/';
 
-async function seed(page: Page, baseURL: string | undefined) {
+async function seed(page: Page, baseURL: string | undefined, bucket = BUCKET) {
   const login = await page.context().request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: baseURL ?? '' } });
   expect(login.ok()).toBe(true);
   const http = page.context().request;
-  await http.put(`/${BUCKET}`);
-  for (const key of ['a.txt', 'b.txt', 'c.txt', `${DEEP}x.txt`]) expect((await http.put(`/${BUCKET}/${key}`, { data: `body of ${key}` })).ok()).toBe(true);
+  await http.put(`/${bucket}`);
+  for (const key of ['a.txt', 'b.txt', 'c.txt', `${DEEP}x.txt`]) expect((await http.put(`/${bucket}/${key}`, { data: `body of ${key}` })).ok()).toBe(true);
   await page.addInitScript(() => localStorage.setItem('dg-ui', 'next'));
 }
 
@@ -26,6 +26,20 @@ async function open(page: Page, path: string, ready: string) {
   await expect(page.locator(ready).first()).toBeVisible({ timeout: 30_000 });
   await page.evaluate(() => document.fonts.ready);
 }
+
+// R7-13: a short first crumb sits next to its chevron; a floor on the item padded it with ~50 px.
+test('a short first crumb has no gap before its chevron', async ({ page, baseURL }) => {
+  await seed(page, baseURL, 'crumb-r7');
+  await open(page, `/_/browse/crumb-r7/${DEEP}`, '.kit-path__list');
+  const gap = await page.evaluate(() => {
+    const link = document.querySelector('.kit-path__item .kit-path__link')!;
+    const range = document.createRange();
+    range.selectNodeContents(link);
+    const textRight = Math.max(...[...range.getClientRects()].map((r) => r.right));
+    return document.querySelector('.kit-path__sep')!.getBoundingClientRect().left - textRight;
+  });
+  expect(gap, 'pixels between the first crumb and its chevron').toBeLessThanOrEqual(16);
+});
 
 test.describe('at 390 px', () => {
   test.use({ viewport: { width: 390, height: 844 } });

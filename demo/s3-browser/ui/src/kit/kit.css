@@ -412,6 +412,12 @@
   flex-shrink: 1;
   min-width: min(100%, 10ch);
 }
+.kit-path__item--short,
+.kit-path__item--short:first-child:not(:last-child),
+.kit-path__item--short:last-child {
+  flex-shrink: 0;
+  min-width: 0;
+}
 .kit-path__sep {
   display: flex;
   flex: none;
