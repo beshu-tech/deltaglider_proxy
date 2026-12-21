@@ -17,18 +17,18 @@ async function seed(page: Page, baseURL: string | undefined) {
 }
 
 const PAGES = [
-  { toggle: 'Buckets', path: `/_/browse/${BUCKET}/?ui=next`, ready: '.kit-path__list, .kit-table' },
-  { toggle: 'Settings Sections', path: '/_/admin/diagnostics/logs?ui=next', ready: 'h1' },
+  { toggle: 'Buckets', path: `/_/browse/${BUCKET}/?ui=next` },
+  { toggle: 'Settings Sections', path: '/_/admin/diagnostics/logs?ui=next' },
 ];
 
 for (const width of [390, 820]) {
-  for (const { toggle: name, path, ready } of PAGES) {
+  for (const { toggle: name, path } of PAGES) {
     test(`at ${width} px the ${name} drawer keeps Tab inside and Esc returns focus to its toggle`, async ({ page, baseURL }) => {
       await page.setViewportSize({ width, height: 900 });
       await seed(page, baseURL);
       await page.goto(path);
-      await expect(page.locator(ready).first()).toBeVisible({ timeout: 30_000 });
       const toggle = page.getByRole('button', { name, exact: true });
+      await expect(toggle).toBeVisible({ timeout: 30_000 });
       await toggle.click();
       const drawer = page.locator('.kit-drawer');
       await expect(drawer).toBeVisible();

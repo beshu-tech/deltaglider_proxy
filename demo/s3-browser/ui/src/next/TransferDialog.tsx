@@ -52,9 +52,9 @@ export default function TransferDialog({ action, selection, selectionKeys, bucke
       cancel={busy ? { label: 'Stop', onPress: onStop } : { label: 'Cancel', onPress: onCancel }}
       action={{ label: transferActionLabel(action, selection), onPress: () => void run(), isDisabled: refused, isPending: busy }}
     >
-      <BoxedGroup title="Destination">
+      <BoxedGroup title="Destination" intro="An object that already exists there is never replaced without a question">
         <SelectRow title="Bucket" value={dest} onChange={setDest} autoFocus options={buckets.map((b) => ({ value: b, label: b }))} />
-        <EntryRow label="Folder" help={same ? <StatusText tone="bad">{`The selected objects are already in this folder. Choose another folder or bucket to ${action} them`}</StatusText> : 'An object that already exists there is never replaced without a question'} mono placeholder="Bucket root" value={folder} onChange={setFolder} isInvalid={same} />
+        <EntryRow label="Folder" help={same ? <StatusText tone="bad">{`The selected objects are already in this folder. Choose another folder or bucket to ${action} them`}</StatusText> : undefined} mono placeholder="Bucket root" value={folder} onChange={setFolder} isInvalid={same} />
       </BoxedGroup>
       <DialogStatus busy={busy} busyText={progress ?? (action === 'copy' ? 'Copying…' : 'Moving…')} error={error ?? (inside !== null ? `The destination is inside ${inside}, which you selected. A folder cannot go into itself` : null)} />
     </ActionDialog>

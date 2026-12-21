@@ -1810,9 +1810,9 @@ test.describe('Settings', () => {
         const dialog = page.getByRole('dialog', { name: `Edit Connection of ${S3}` });
         await expect(dialog.getByRole('textbox', { name: 'Region' })).toHaveValue('eu-central-1');
         await expect(dialog.getByRole('textbox', { name: 'Endpoint' })).toBeFocused();
-        // A note in the dialog starts where the group captions start.
+        // A note in the dialog starts where the help of a field starts.
         const textStart = (sel: string) => dialog.locator(sel).first().evaluate((el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft));
-        expect.soft(await textStart('.next-dialog-note'), `${tag}: note inset`).toBe(await textStart('.kit-group__caption'));
+        expect.soft(await textStart('.next-dialog-note'), `${tag}: note inset`).toBe(await textStart('.kit-erow__help'));
         await check(page, testInfo, `edit-connection-${tag}`);
         await dialog.getByRole('button', { name: 'Cancel' }).click();
         await expect(dialog).toBeHidden();
@@ -2354,7 +2354,7 @@ test.describe('Request Rules', () => {
         await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'rc-zips Menu' }).click();
         await page.getByRole('menuitem', { name: 'Delete Rule…' }).click();
-        await expect(page.getByRole('alertdialog', { name: 'Delete Rule?' })).toBeVisible();
+        await expect(page.getByRole('alertdialog', { name: 'Delete Rule rc-zips?' })).toBeVisible();
         await check(page, testInfo, `delete-request-rule-${tag}`);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('alertdialog')).toHaveCount(0);
