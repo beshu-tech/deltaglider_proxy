@@ -662,7 +662,13 @@ pub async fn run_rule_gated(
             objects_copied: totals.objects_copied,
             truncated,
         });
-        let mut next_due = next_due_after(&flags, truncated, rule, finished_at);
+        // The failed runs just before this one (from the run history, so a restart keeps the count).
+        let failed_before = db
+            .jobs()
+            .rule_recent_runs(RuleKind::Replication, &rule.name, FAILED_STREAK_WINDOW)
+            .map(|runs| consecutive_failed_before(&runs, run_id))
+            .unwrap_or(0);
+        let mut next_due = next_due_after(&flags, truncated, rule, finished_at, failed_before);
         // A run that continued from a pause stop saw nothing written during
         // the pause below its cursor (the consumer drops a paused rule's
         // events): once it finishes the pass, the rule is due again at once,
@@ -1154,23 +1160,53 @@ fn overlap_refusal(rule: &ReplicationRule) -> String {
 /// again (5 minutes), however short its interval.
 pub(crate) const DISK_RETRY_FLOOR_SECS: i64 = 300;
 
+/// How many recent runs [`consecutive_failed_before`] reads; the backoff is at its cap long before.
+const FAILED_STREAK_WINDOW: u32 = 32;
+
+/// The soonest that a failed run is retried (the first step of the backoff).
+const FAILED_RETRY_FLOOR_SECS: i64 = 60;
+
+/// Pure: how many runs ended `failed` right before run `current` (newest
+/// first in `runs`). Any other status ends the streak.
+fn consecutive_failed_before(runs: &[crate::config_db::job_store::JobRun], current: i64) -> u32 {
+    runs.iter()
+        .filter(|r| r.id < current)
+        .take_while(|r| r.status == RunStatus::Failed)
+        .count() as u32
+}
+
+/// Pure: the wait after a failed run, when `failed_before` runs failed just
+/// before it: 60 s, 2 min, 4 min, … doubling, never more than the rule's
+/// interval (and never less than 60 s).
+fn failed_run_backoff_secs(rule: &ReplicationRule, failed_before: u32) -> i64 {
+    let interval = compute_next_due(rule, 0).max(FAILED_RETRY_FLOOR_SECS);
+    FAILED_RETRY_FLOOR_SECS
+        .saturating_mul(1i64 << failed_before.min(30))
+        .min(interval)
+}
+
 /// Pure: when the rule is next due after this run.
 fn next_due_after(
     flags: &driver::RunFlags,
     truncated: bool,
     rule: &ReplicationRule,
     finished_at: i64,
+    failed_before: u32,
 ) -> i64 {
     if flags.disk_deferred {
         // A full destination disk does not recover in a minute, and each run
         // lists both sides from the first deferred key: the rule's own cadence,
         // and never faster than DISK_RETRY_FLOOR_SECS.
         compute_next_due(rule, finished_at).max(finished_at + DISK_RETRY_FLOOR_SECS)
-    } else if flags.hit_fatal_error || flags.dest_unusable || flags.backend_throttled {
-        // A failed run waits the rule's own cadence, never faster than 60s: a
-        // dead destination or a missing bucket does not recover in a minute,
-        // and a 24h rule must not run every minute.
+    } else if flags.dest_unusable || flags.backend_throttled {
+        // Dead dest won't recover in a minute, and a throttling backend
+        // needs breathing room — back off to the rule's normal cadence
+        // (but never faster than 60s) instead of hammering every minute.
         compute_next_due(rule, finished_at).max(finished_at + 60)
+    } else if flags.hit_fatal_error {
+        // A failed run backs off: a transient error retries soon, a dead
+        // source settles at the rule's interval after a few hours.
+        finished_at + failed_run_backoff_secs(rule, failed_before)
     } else if truncated || flags.stopped_deferred {
         // Tight retry on budget truncation AND a gate stop: the persisted
         // cursor resumes the tail promptly instead of waiting a full cadence
@@ -1759,49 +1795,110 @@ mod tests {
         let rule = mk_rule(); // interval 1h
         let at = 1000;
         let clean = driver::RunFlags::default();
-        assert_eq!(next_due_after(&clean, false, &rule, at), at + 3600);
-        assert_eq!(next_due_after(&clean, true, &rule, at), at + 60);
+        assert_eq!(next_due_after(&clean, false, &rule, at, 0), at + 3600);
+        assert_eq!(next_due_after(&clean, true, &rule, at, 0), at + 60);
         let fatal = driver::RunFlags {
             hit_fatal_error: true,
             ..Default::default()
         };
-        // A failed run waits the rule's cadence (R10-2: a 24h rule ran every minute).
-        assert_eq!(next_due_after(&fatal, false, &rule, at), at + 3600);
+        // A failed run retries after 60 s first, then backs off (see the backoff test).
+        assert_eq!(next_due_after(&fatal, false, &rule, at, 0), at + 60);
         let mut daily = mk_rule();
-        daily.interval = "24h".into();
-        assert_eq!(next_due_after(&fatal, false, &daily, at), at + 86_400);
         daily.interval = "10s".into();
-        assert_eq!(next_due_after(&fatal, false, &daily, at), at + 60);
+        assert_eq!(next_due_after(&fatal, false, &daily, at, 5), at + 60);
         let dead = driver::RunFlags {
             hit_fatal_error: true,
             dest_unusable: true,
             ..Default::default()
         };
-        assert_eq!(next_due_after(&dead, false, &rule, at), at + 3600);
+        assert_eq!(next_due_after(&dead, false, &rule, at, 0), at + 3600);
         let throttled = driver::RunFlags {
             hit_fatal_error: true,
             backend_throttled: true,
             ..Default::default()
         };
-        assert_eq!(next_due_after(&throttled, true, &rule, at), at + 3600);
+        assert_eq!(next_due_after(&throttled, true, &rule, at, 0), at + 3600);
         // A gate stop is due again soon, not one interval later.
         let deferred = driver::RunFlags {
             stopped_deferred: true,
             ..Default::default()
         };
-        assert_eq!(next_due_after(&deferred, false, &rule, at), at + 60);
+        assert_eq!(next_due_after(&deferred, false, &rule, at, 0), at + 60);
         // A full destination disk: the rule's own cadence, floor 5 minutes.
         let full_disk = driver::RunFlags {
             stopped_deferred: true,
             disk_deferred: true,
             ..Default::default()
         };
-        assert_eq!(next_due_after(&full_disk, false, &rule, at), at + 3600);
+        assert_eq!(next_due_after(&full_disk, false, &rule, at, 0), at + 3600);
         let mut quick = mk_rule();
         quick.interval = "1m".into();
-        assert_eq!(next_due_after(&full_disk, false, &quick, at), at + 300);
+        assert_eq!(next_due_after(&full_disk, false, &quick, at, 0), at + 300);
         quick.interval = "1d".into();
-        assert_eq!(next_due_after(&full_disk, false, &quick, at), at + 86_400);
+        assert_eq!(
+            next_due_after(&full_disk, false, &quick, at, 0),
+            at + 86_400
+        );
+    }
+
+    /// R10-2: consecutive failed runs retry after 60 s, 2 min, 4 min, …, never
+    /// beyond the interval; a success resets the streak.
+    #[test]
+    fn failed_runs_back_off_by_doubling_up_to_the_interval() {
+        let fatal = driver::RunFlags {
+            hit_fatal_error: true,
+            ..Default::default()
+        };
+        let at = 1000;
+        let mut rule = mk_rule();
+        rule.interval = "24h".into();
+        let waits: Vec<i64> = (0..6)
+            .map(|n| next_due_after(&fatal, false, &rule, at, n) - at)
+            .collect();
+        assert_eq!(waits, [60, 120, 240, 480, 960, 1920]);
+        // The cap is the interval, also for a huge streak.
+        assert_eq!(next_due_after(&fatal, false, &rule, at, 11) - at, 86_400);
+        assert_eq!(next_due_after(&fatal, false, &rule, at, 500) - at, 86_400);
+        rule.interval = "10m".into();
+        assert_eq!(next_due_after(&fatal, false, &rule, at, 3) - at, 480);
+        assert_eq!(next_due_after(&fatal, false, &rule, at, 4) - at, 600);
+        // A truncated run or a gate stop is not a failure: 60 s, whatever the streak.
+        let truncated = driver::RunFlags::default();
+        assert_eq!(next_due_after(&truncated, true, &rule, at, 9) - at, 60);
+    }
+
+    #[test]
+    fn the_failed_streak_comes_from_the_run_history_and_resets_after_a_success() {
+        let db = JobsDb::in_memory("t").unwrap();
+        let jobs = db.jobs();
+        let end = |status: RunStatus, at: i64| {
+            let id = jobs
+                .rule_run_begin(RuleKind::Replication, "r", at, "scheduler")
+                .unwrap();
+            jobs.rule_run_finish(id, status, at + 1, Default::default(), at + 100)
+                .unwrap();
+            id
+        };
+        let streak = |current: i64| {
+            let runs = jobs
+                .rule_recent_runs(RuleKind::Replication, "r", FAILED_STREAK_WINDOW)
+                .unwrap();
+            consecutive_failed_before(&runs, current)
+        };
+        end(RunStatus::Failed, 10);
+        end(RunStatus::Failed, 20);
+        end(RunStatus::Failed, 30);
+        let running = jobs
+            .rule_run_begin(RuleKind::Replication, "r", 40, "scheduler")
+            .unwrap();
+        assert_eq!(streak(running), 3);
+        // A completed run ends the streak.
+        jobs.rule_run_finish(running, RunStatus::Completed, 41, Default::default(), 99)
+            .unwrap();
+        let next = jobs
+            .rule_run_begin(RuleKind::Replication, "r", 50, "scheduler")
+            .unwrap();
+        assert_eq!(streak(next), 0);
     }
 
     #[test]

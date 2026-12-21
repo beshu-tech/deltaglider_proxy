@@ -142,6 +142,8 @@ On **Storage → Replication**, the row of `releases-to-dr` shows the status of 
 
 The Jobs page hides the runs that changed nothing, because a rule that runs every hour makes such a run most hours. Turn on **Show runs that changed nothing** to see them. The drawer of the rule on the Replication page also has a **Runs** tab and a **Failures** tab. A few failed objects do not fail the run, because the next pass copies them.
 
+When a run fails as a whole, for example because the source bucket is gone, the rule does not wait for its interval. The proxy runs it again after 1 minute, then after 2, 4, 8 minutes and so on, and each wait is twice the one before. The wait never grows beyond the interval of the rule, so a rule with an interval of 24 hours settles at one run a day after 12 failed runs, about a day and a half. The proxy reads the number of failed runs in a row from the run history, so a restart does not reset it. A run that ends as `completed` or `cancelled` resets the count.
+
 The same data with the admin API:
 
 ```bash

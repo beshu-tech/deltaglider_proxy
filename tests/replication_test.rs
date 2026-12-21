@@ -498,11 +498,11 @@ async fn test_replication_rule_inside_its_source_is_refused_in_one_short_message
     assert!(text.len() < 1500, "{} bytes: {text}", text.len());
 }
 
-/// UX r10 #2: a run that fails waits the rule's own interval. A failing 24h
-/// rule ran every minute. The rule here (destination holds its source) loads
+/// UX r10 #2: failed runs back off (60 s, 2 min, …, capped at the interval). A
+/// failing 24h rule ran every minute. The rule here (destination holds its source) loads
 /// with a warning, and every run of it ends fatal.
 #[tokio::test]
-async fn test_replication_failed_run_waits_the_rule_interval() {
+async fn test_replication_failed_runs_back_off_up_to_the_interval() {
     let server = TestServer::builder()
         .auth("bootstrap_key", "bootstrap_secret")
         .extra_yaml_storage_section(
@@ -528,18 +528,25 @@ replication:
         .await
         .ok();
     let admin = admin_http_client(&server.endpoint()).await;
-    let run = fire_run_now(&admin, &server.endpoint(), "r10-failing-rule").await;
-    assert_eq!(run["status"], "failed", "{run}");
-    let row = job_row(&admin, &server.endpoint(), "replication:r10-failing-rule").await;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    let wait = row["next_due_at"].as_i64().unwrap() - now;
-    assert!(
-        wait > 86_000,
-        "a failed 24h rule is due again in {wait}s: {row}"
-    );
+    let wait_after_run = || async {
+        let run = fire_run_now(&admin, &server.endpoint(), "r10-failing-rule").await;
+        assert_eq!(run["status"], "failed", "{run}");
+        let row = job_row(&admin, &server.endpoint(), "replication:r10-failing-rule").await;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        row["next_due_at"].as_i64().unwrap() - now
+    };
+    // 1st failure: 60 s. 2nd: 2 min. 3rd: 4 min.
+    for (n, expected) in [60, 120, 240].into_iter().enumerate() {
+        let wait = wait_after_run().await;
+        assert!(
+            (expected - 10..=expected + 5).contains(&wait),
+            "failure {}: due again in {wait}s, expected about {expected}s",
+            n + 1
+        );
+    }
 }
 
 /// Scheduler regression: a rule added via the storage section should run
