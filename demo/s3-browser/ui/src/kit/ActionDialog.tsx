@@ -59,7 +59,7 @@ function emptyRequired(form: HTMLFormElement): string[] {
 }
 
 /** A title longer than this does not fit between the two buttons of a phone header: it takes a row of its own. */
-export const INLINE_TITLE_MAX = 24;
+const INLINE_TITLE_MAX = 24;
 
 const joinWords = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 

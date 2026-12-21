@@ -915,7 +915,7 @@ test('Objects screen: delete with Undo: a double press starts one job; a slow st
 });
 
 /** Upload… opens the dialog, Select Files… the chooser; the dialog lists the files, Upload sends them. */
-async function uploadViaDialog(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[], opts: { keyboard?: boolean; checkDialog?: () => Promise<void> } = {}) {
+async function uploadViaDialog(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[], opts: { keyboard?: boolean; checkDialog?: () => Promise<void>; asks?: boolean } = {}) {
   const upload = page.getByRole('button', { name: /^Upload/ }).first();
   if (opts.keyboard) {
     await upload.focus();
@@ -943,7 +943,8 @@ async function uploadViaDialog(page: Page, files: { name: string; mimeType: stri
   } else {
     await send.click();
   }
-  await expect(dialog).toHaveCount(0);
+  // A question about an existing name keeps the dialog behind it until it is answered.
+  if (!opts.asks) await expect(dialog).toHaveCount(0);
 }
 
 /** Controls whose hit area is under 44 px on a side: a press 21 px from the centre misses them. */
@@ -1497,15 +1498,16 @@ test.describe('Objects workflow', () => {
             { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not this') },
             { name: `up-${tag}-big.bin`, mimeType: 'application/octet-stream', buffer: Buffer.alloc(2000) },
           ],
-          { checkDialog: () => check(page, testInfo, `objects-upload-dialog-${tag}`) },
+          { checkDialog: () => check(page, testInfo, `objects-upload-dialog-${tag}`), asks: true },
         );
         const ask = page.getByRole('alertdialog', { name: '“notes.txt” already exists here' });
         await expect(ask).toBeVisible();
         await check(page, testInfo, `objects-upload-ask-${tag}`);
         expect.soft(await keyboardDefects(page, 10), `${tag}: upload question tab stops`).toEqual([]);
         await ask.getByRole('button', { name: 'Skip Existing' }).click();
+        await expect(page.getByRole('dialog', { name: 'Upload Files' })).toHaveCount(0);
         const list = page.getByRole('heading', { name: 'Uploads' }).locator('xpath=..');
-        await expect(list.getByRole('status')).toHaveText('2 files uploaded, 1 refused', { timeout: 30_000 });
+        await expect(list.getByRole('status')).toHaveText('2 files uploaded, 1 skipped, 1 refused', { timeout: 30_000 });
         await expect(list.getByText(/This file is too large\. The limit is/)).toBeVisible();
         await check(page, testInfo, `objects-upload-list-${tag}`);
         const main = page.getByRole('main');
@@ -1653,7 +1655,7 @@ test.describe('Objects workflow', () => {
         { name: 'other.txt', mimeType: 'text/plain', buffer: Buffer.from('replaced by upload') },
         { name: 'kb-new.txt', mimeType: 'text/plain', buffer: Buffer.from('new') },
       ],
-      { keyboard: true },
+      { keyboard: true, asks: true },
     );
     const ask = page.getByRole('alertdialog', { name: '“other.txt” already exists here' });
     await expect(ask).toBeVisible();
