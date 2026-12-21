@@ -6,14 +6,15 @@ import { uploadActionLabel, uploadBatchToast, uploadFolder, uploadFolderCaption,
 const item = (status: string, over: Record<string, unknown> = {}) => ({ key: `docs/${status}.txt`, status, percent: 0, transferredBytes: 0, totalBytes: 2048, ...over }) as never;
 
 test('the question names the existing keys and what each answer does', () => {
-  expect(uploadQuestion(['docs/a.txt'], 'releases', 'docs/', 3)).toEqual({
+  // The dialog names the folder and its buttons: the text says neither the place nor another name for an answer (R7-6, R7-7).
+  expect(uploadQuestion(['docs/a.txt'], 3)).toEqual({
     title: '“a.txt” already exists here',
-    body: ['In releases/docs/.', 'Skip existing: “a.txt” is not uploaded; the other 2 files are.', 'Replace existing: the object is replaced and cannot be restored.'],
+    body: ['Skip Existing: the existing object stays as it is; the other 2 files are uploaded.', 'Replace Existing: the existing object is replaced and cannot be restored.'],
   });
-  const many = uploadQuestion(['a', 'b', 'c', 'd', 'e'], 'releases', '', 5);
+  const many = uploadQuestion(['a', 'b', 'c', 'd', 'e'], 5);
   expect(many.title).toBe('5 objects already exist here');
-  expect(many.body[0]).toBe('In releases/: a, b, c and 2 more.');
-  expect(many.body[1]).toBe('Skip existing: these 5 files are not uploaded.');
+  expect(many.body[0]).toBe('Already there: a, b, c and 2 more.');
+  expect(many.body[1]).toBe('Skip Existing: the 5 existing objects stay as they are; nothing is uploaded.');
 });
 
 test('a row says where its upload is, and why it failed in plain words', () => {

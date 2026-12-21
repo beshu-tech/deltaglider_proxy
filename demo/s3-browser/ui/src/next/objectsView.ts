@@ -149,12 +149,14 @@ export function folderNameError(name: string, prefix: string, folders: string[])
  * The savings of a folder from its newest scan (`GET /usage/{bucket}?prefix`): original size, size on
  * disk, saving. A scan is a past count and a write after it is not in it, so every figure says ≈ and
  * the age of the scan. The bucket root has no line: its sizes come from the running counter
- * (`bucketTotalCaption`), the one reader. No snapshot or an empty one: null. Pure.
+ * (`bucketTotalCaption`), the one reader. No snapshot or an empty one: null. A folder with no subfolders
+ * has the sizes of the listing line already: its line keeps only the saving, and only when it saves. Pure.
  */
-export function savingsCaption(summary: DeltaSummary | null, prefix: string, now = Date.now()): string | null {
+export function savingsCaption(summary: DeltaSummary | null, prefix: string, subfolders: boolean, now = Date.now()): string | null {
   if (!summary || !prefix) return null;
   const view = summarizeScopeSavings(summary.originalBytes, summary.storedBytes);
   if (view.empty) return null;
+  if (!subfolders) return view.pct > 0 ? `≈ ${formatBytes(summary.storedBytes)} on disk · ≈ ${view.pct}% saved · scanned ${relativeTime(summary.scannedAt, { now })}` : null;
   return `With subfolders: ≈ ${formatBytes(summary.originalBytes)} · ≈ ${formatBytes(summary.storedBytes)} on disk · ≈ ${view.pct}% saved · scanned ${relativeTime(summary.scannedAt, { now })}`;
 }
 

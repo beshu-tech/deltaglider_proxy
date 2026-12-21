@@ -12,6 +12,7 @@
 import type { ExpandedItem, PrefixLister } from './bulkSelection';
 import { count } from './bulkBatches';
 import { noun } from './utils';
+import { overwriteBody, type OverwriteAnswers } from './overwriteWords';
 
 /** What the user answers when objects already exist at the destination. */
 export type ConflictChoice = 'skip' | 'overwrite' | 'cancel';
@@ -152,19 +153,30 @@ export function overwriteSources(
   return choice === 'overwrite' ? new Set(conflicts.map((c) => c.source)) : new Set();
 }
 
-/** The words of the question: what exists, three examples, and what each answer does. */
-export function conflictConfirm(c: TransferConflicts): { title: string; body: string[] } {
+/** The classic dialog's buttons. */
+export const CLASSIC_ANSWERS: OverwriteAnswers = { skip: 'Skip existing', replace: 'Overwrite' };
+
+/**
+ * The words of the question: what exists, three examples, and what each answer does. `dialogNamesDestination`:
+ * the dialog itself names the destination (the new interface), so the text does not say it again.
+ */
+export function conflictConfirm(c: TransferConflicts, answers: OverwriteAnswers = CLASSIC_ANSWERS, dialogNamesDestination = false): { title: string; body: string[] } {
   const n = c.conflicts.length;
-  const verb = c.action === 'copy' ? 'copy' : 'move';
-  const examples = c.conflicts.slice(0, 3).map((x) => x.dest);
-  const more = n > examples.length ? ` and ${count(n - examples.length)} more` : '';
+  const done = c.action === 'copy' ? 'copied' : 'moved';
   return {
     title: `${count(n)} ${noun(n, 'object')} already ${n === 1 ? 'exists' : 'exist'} at the destination`,
     body: [
-      `In ${c.destBucket}: ${examples.join(', ')}${more}.`,
-      `Skip existing: the ${count(n)} ${noun(n, 'object')} stay as they are${c.action === 'move' ? ' and their sources are not deleted' : ''}; the other ${count(Math.max(0, c.total - n))} are ${c.action === 'copy' ? 'copied' : 'moved'}.`,
-      `Overwrite: the ${count(n)} existing ${noun(n, 'object')} are replaced and cannot be restored${c.action === 'move' ? '; their sources are deleted' : ''}.`,
-      `Cancel: nothing is ${verb === 'copy' ? 'copied' : 'moved'}.`,
+      ...overwriteBody({
+        existing: n,
+        rest: Math.max(0, c.total - n),
+        thing: 'object',
+        done,
+        moves: c.action === 'move',
+        examples: c.conflicts.map((x) => x.dest),
+        where: dialogNamesDestination ? null : c.destBucket,
+        answers,
+      }),
+      `Cancel: nothing is ${done}.`,
     ],
   };
 }

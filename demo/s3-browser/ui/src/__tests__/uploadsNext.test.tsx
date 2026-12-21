@@ -289,7 +289,9 @@ test('the existing-name question names the destination folder, not the folder on
   await user.type(folder, 'other');
   await user.click(sendButton());
   const ask = await screen.findByRole('alertdialog', { name: '“x.txt” already exists here' });
-  expect(ask).toHaveTextContent('In releases/other/.');
+  // The dialog names the folder once, in its target line.
+  expect(ask).toHaveTextContent('releases/other/');
+  expect(ask.textContent?.match(/releases\/other\//g)).toHaveLength(1);
 });
 
 test.each([

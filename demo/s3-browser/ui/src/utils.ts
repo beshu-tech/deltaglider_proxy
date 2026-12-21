@@ -57,6 +57,16 @@ export function noun(count: number, singular: string, plural = singular + 's'): 
   return count === 1 ? singular : plural;
 }
 
+/** "1 object" / "1,200 objects": the number grouped, the noun agreeing with it. */
+export function quantity(count: number, singular: string, plural = singular + 's'): string {
+  return `${count.toLocaleString('en-US')} ${noun(count, singular, plural)}`;
+}
+
+/** One word of a sentence that agrees with `count`: `agree(n, 'is', 'are')`. */
+export function agree<T>(count: number, one: T, many: T): T {
+  return count === 1 ? one : many;
+}
+
 /** Split a prefix path into breadcrumb segments */
 export function prefixSegments(prefix: string): { label: string; prefix: string }[] {
   if (!prefix) return [];

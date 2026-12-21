@@ -78,9 +78,12 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
   const headers = head?.headers ?? {};
   const storageType = head?.storageType ?? object.storageType;
   const baseline = storageType === 'delta' && (head ? isBaselineObject(headers) : Boolean(object.isBaseline));
+  // A name opened from the URL has no listing row (no modified time): until a HEAD answers, its size is unknown, not 0.
+  const sizeKnown = head !== null || Boolean(object.lastModified);
+  const headFailed = head === null && headError !== null;
   const original = headers['x-amz-meta-dg-file-size'] ? Number(headers['x-amz-meta-dg-file-size']) : object.size;
   const stored = head?.storedSize ?? object.storedSize;
-  const onDisk = bytesOnDisk(storageType, original, stored, baseline);
+  const onDisk = sizeKnown ? bytesOnDisk(storageType, original, stored, baseline) : null;
   const chip = storageChip(storageType, baseline);
   const savings = summarizeObjectSavings(original, onDisk);
   const userMeta = metaPairs(headers, false);
@@ -129,7 +132,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
         }
       >
         <PropertyRow label="Stored As" value={chip.label} />
-        <PropertyRow label="Size" value={formatBytes(original)} />
+        <PropertyRow label="Size" value={sizeKnown ? formatBytes(original) : NO_VALUE} />
         <PropertyRow
           label="On Disk"
           value={onDisk == null ? NO_VALUE : savings.empty || baseline || savings.savedBytes === 0 ? formatBytes(onDisk) : `${formatBytes(onDisk)} · ${savings.pct.toFixed(1)}% saved`}
@@ -144,13 +147,19 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
           action={<IconButton label="Copy Path" icon="copy" onPress={() => void copy(key, 'Path copied')} />}
         />
         <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? formatDateTime(modified) : NO_VALUE} />
-        <PropertyRow label="Content Type" below={headers['content-type'] ?? (head ? NO_VALUE : '…')} mono />
+        <PropertyRow label="Content Type" below={headers['content-type'] ?? (head || headFailed ? NO_VALUE : '…')} mono />
         <PropertyRow label="Tags" value="Not supported" />
       </BoxedGroup>
 
-      <BoxedGroup title="Metadata" caption={headError ?? undefined}>
+      {/* An account that cannot read the object gets its reason once, under the buttons. */}
+      <BoxedGroup title="Metadata" caption={canRead ? headError ?? undefined : undefined}>
         {head === null && headError === null ? (
           <LoadingState label="Reading metadata" />
+        ) : headFailed ? (
+          <>
+            <PropertyRow label="Custom Metadata" value={NO_VALUE} />
+            <PropertyRow label="DeltaGlider Metadata" value={NO_VALUE} />
+          </>
         ) : (
           <>
             {userMeta.length === 0 ? (

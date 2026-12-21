@@ -77,3 +77,33 @@ test('with no admin config the reason is the plain sentence, with no settings li
   expect(await screen.findByText('Stored whole, without a delta.')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Bucket settings' })).toBeNull();
 });
+
+// R7-4: an account that cannot read the object knows nothing of its size or metadata.
+async function unreadable(object: S3Object) {
+  const { headObject } = await import('../s3client');
+  vi.mocked(headObject).mockRejectedValueOnce(new ApiError('Forbidden', 403, 'AccessDenied'));
+  render(<DetailsPane bucket="releases" object={object} mode="beside" onClose={vi.fn()} canRead={false} canList={false} onShare={vi.fn()} deleteBlock={null} onDelete={vi.fn()} />);
+  await screen.findByText('This account cannot read the object');
+  await vi.waitFor(() => expect(screen.queryByText('Reading metadata')).toBeNull());
+}
+
+test('an object this account cannot read shows "—" for every unknown value, and says why once', async () => {
+  await unreadable({ key: 'uploads/seed.bin', size: 0, lastModified: '', etag: '', headers: {} });
+  const row = (label: string) => screen.getByText(label).closest('.kit-row') as HTMLElement;
+  expect(row('Size')).toHaveTextContent('—');
+  expect(row('On Disk')).toHaveTextContent('—');
+  expect(row('Content Type')).toHaveTextContent('—');
+  expect(row('Custom Metadata')).toHaveTextContent('—');
+  expect(row('DeltaGlider Metadata')).toHaveTextContent('—');
+  expect(screen.queryByText('0 B')).toBeNull();
+  expect(screen.queryByText('None')).toBeNull();
+  expect(screen.queryByText('…')).toBeNull();
+  expect(screen.queryByText(/You do not have permission/)).toBeNull();
+  expect(screen.getAllByText(/cannot read/i)).toHaveLength(1);
+});
+
+test('a listed object this account cannot read keeps the size the listing gave', async () => {
+  await unreadable(obj);
+  expect(screen.getByText('Size').closest('.kit-row')).toHaveTextContent('40 B');
+  expect(screen.getByText('Custom Metadata').closest('.kit-row')).toHaveTextContent('—');
+});

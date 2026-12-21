@@ -7,27 +7,21 @@ import { ApiError } from '../errorHandling';
 import type { ToastMessage } from '../kit/logic';
 import { canRetry, queueOutcome } from '../uploadOutcome';
 import type { UploadQueueItem } from '../useUploadQueue';
-import { formatBytes, getFileName } from '../utils';
+import { formatBytes, getFileName, quantity } from '../utils';
+import { NEXT_ANSWERS, overwriteBody } from '../overwriteWords';
 import { failureText } from './errorText';
 
 type Row = Pick<UploadQueueItem, 'key' | 'status' | 'percent' | 'transferredBytes' | 'totalBytes' | 'error' | 'retry'>;
 
-const files = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'}`;
+const files = (n: number) => quantity(n, 'file');
 
-/** The question before an upload replaces `existing` keys of a batch of `total` files. */
-export function uploadQuestion(existing: string[], bucket: string, prefix: string, total: number): { title: string; body: string[] } {
+/** The question before an upload replaces `existing` keys of a batch of `total` files. The dialog names the folder. */
+export function uploadQuestion(existing: string[], total: number): { title: string; body: string[] } {
   const n = existing.length;
   const names = existing.map(getFileName);
-  const shown = names.slice(0, 3).join(', ');
-  const more = n > 3 ? ` and ${(n - 3).toLocaleString()} more` : '';
-  const rest = total - n;
   return {
     title: n === 1 ? `“${names[0]}” already exists here` : `${n.toLocaleString()} objects already exist here`,
-    body: [
-      n === 1 ? `In ${bucket}/${prefix}.` : `In ${bucket}/${prefix}: ${shown}${more}.`,
-      `Skip existing: ${n === 1 ? `“${names[0]}” is` : `these ${files(n)} are`} not uploaded${rest > 0 ? `; the other ${files(rest)} ${rest === 1 ? 'is' : 'are'}` : ''}.`,
-      `Replace existing: the ${n === 1 ? 'object is' : `${n.toLocaleString()} objects are`} replaced and cannot be restored.`,
-    ],
+    body: overwriteBody({ existing: n, rest: total - n, thing: 'file', done: 'uploaded', moves: false, examples: n === 1 ? [] : names, where: null, answers: NEXT_ANSWERS }),
   };
 }
 

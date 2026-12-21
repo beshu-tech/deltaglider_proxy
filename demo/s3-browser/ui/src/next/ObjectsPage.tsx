@@ -19,6 +19,7 @@ import { getBucket, getCredentials } from '../s3client';
 import { deleteJobMessage, deleteTarget } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
+import { NEXT_ANSWERS } from '../overwriteWords';
 import { storageChip } from '../deltaSummary';
 import { isSessionExpired } from '../errorHandling';
 import { needsSignIn } from '../plainError';
@@ -371,8 +372,8 @@ export default function ObjectsPage({
     }
   };
   const resolveConflicts: ConflictResolver = async (c) => {
-    const words = conflictConfirm(c);
-    const choice = await question({ title: words.title, body: words.body, actionLabel: 'Replace Existing', destructive: true, target: { kind: 'Destination', name: c.destBucket }, extraLabel: 'Skip Existing' });
+    const words = conflictConfirm(c, NEXT_ANSWERS, true);
+    const choice = await question({ title: words.title, body: words.body, actionLabel: NEXT_ANSWERS.replace, destructive: true, target: { kind: 'Destination', name: c.destBucket }, extraLabel: NEXT_ANSWERS.skip });
     return choice === 'action' ? 'overwrite' : choice === 'extra' ? 'skip' : 'cancel';
   };
   // Null when the dialog can close; else the reason, which the dialog shows with the form kept.
@@ -878,7 +879,7 @@ export default function ObjectsPage({
   });
   const bannerDismissal = useBannerDismissal();
   const bannerShown = banner && !(banner.dismissible && bannerDismissal.dismissed === banner.text);
-  const savings = signInNeeded || s3.error ? null : savingsCaption(s3.deltaSummary ?? null, prefix);
+  const savings = signInNeeded || s3.error ? null : savingsCaption(s3.deltaSummary ?? null, prefix, s3.unfiltered.folders.length > 0 || s3.isTruncated);
   // The whole bucket, from its running counter (admin sessions): the folder lines above count one folder.
   const bucketTotal = adminSession && bucket && !signInNeeded && !s3.error ? bucketTotalCaption(counterOf(counters[bucket]), bucketPolicyFor(adminConfig.data, bucket)?.quota_bytes) : null;
 

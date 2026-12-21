@@ -49,6 +49,7 @@ test('the classic browser keys are off while the Objects screen runs its own', (
 const ONE_NAME = [
   { concept: 'the folder baseline (storageChip)', banned: /Whole · reference|['"`]Reference['"`]/ },
   { concept: 'the all-access preset (FULL_ACCESS_PRESET)', banned: /Full admin|['"`]Full access/ },
+  { concept: 'the answers of the overwrite question (NEXT_ANSWERS)', banned: /['"`](Replace|Skip) Existing['"`]/ },
 ];
 test('src/next names a stored baseline and the all-access preset only through their shared source', () => {
   const off = readdirSync(NEXT)

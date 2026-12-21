@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { DialogTarget } from '../kit/Dialog';
 import { precheckUpload, type UploadLimits } from '../uploadPrecheck';
 import { nameState, type NameState } from '../objectExists';
+import { NEXT_ANSWERS } from '../overwriteWords';
 import { allSkippedTitle, lostRace, SKIPPED_REASON, uploadQuestion } from './uploadsView';
 import type { NextUploads } from './useNextUploads';
 
@@ -94,8 +95,8 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
     let replace = new Set<string>();
     let skipped = 0;
     if (existing.length > 0) {
-      const words = uploadQuestion(existing, bucket, folder, accepted.length);
-      const choice = await question({ ...words, actionLabel: 'Replace Existing', destructive: true, target: { kind: 'Folder', name: `${bucket}/${folder}` }, extraLabel: 'Skip Existing' });
+      const words = uploadQuestion(existing, accepted.length);
+      const choice = await question({ ...words, actionLabel: NEXT_ANSWERS.replace, destructive: true, target: { kind: 'Folder', name: `${bucket}/${folder}` }, extraLabel: NEXT_ANSWERS.skip });
       if (choice === 'cancel') return false;
       if (choice === 'action') replace = new Set(existing);
       else {
@@ -135,8 +136,8 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, questi
     asking.current = true;
     const keys = taken.map((id) => byId.get(id)!.key);
     void (async () => {
-      const words = uploadQuestion(keys, batch.bucket, batch.folder, keys.length);
-      const choice = await latest.current.question({ ...words, actionLabel: 'Replace Existing', destructive: true, target: { kind: 'Folder', name: `${batch.bucket}/${batch.folder}` }, extraLabel: 'Skip Existing' });
+      const words = uploadQuestion(keys, keys.length);
+      const choice = await latest.current.question({ ...words, actionLabel: NEXT_ANSWERS.replace, destructive: true, target: { kind: 'Folder', name: `${batch.bucket}/${batch.folder}` }, extraLabel: NEXT_ANSWERS.skip });
       const now = latest.current.uploads;
       unsure.current = unsure.current.filter((b) => b !== batch);
       if (now) {

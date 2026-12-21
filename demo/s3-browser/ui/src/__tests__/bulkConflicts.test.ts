@@ -12,6 +12,7 @@ import {
 } from '../bulkConflicts';
 import type { ExpandedItem, PrefixLister } from '../bulkSelection';
 import { bulkTransferOutcomeMessage, type BulkTransferOutcome } from '../bulkTransfer';
+import { NEXT_ANSWERS } from '../overwriteWords';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 
 const item = (source: string, relative: string): ExpandedItem => ({ source, relative });
@@ -137,9 +138,28 @@ test('conflictConfirm: names the existing keys and what each answer does', () =>
   const { title, body } = conflictConfirm(c);
   assert.equal(title, '4 objects already exist at the destination');
   assert.match(body[0], /archive: out\/a, out\/b, out\/c and 1 more\./);
-  assert.match(body[1], /their sources are not deleted.*other 6 are moved/);
+  assert.match(body[1], /their sources are not deleted.*other 6 objects are moved/);
   assert.match(body[2], /replaced and cannot be restored; their sources are deleted/);
   assert.match(body[3], /nothing is moved/);
+});
+
+// R7-6, R7-7: one object says "stays", none left says "nothing", the next interface names its own buttons and not the destination twice.
+test('conflictConfirm: agrees with the count, and names the buttons of the interface that asks', () => {
+  const one = (action: 'copy' | 'move', total: number): TransferConflicts => ({ action, destBucket: 'archive', total, conflicts: [{ source: 's/a', relative: 'a', dest: 'out/a' }] });
+  const next = conflictConfirm(one('move', 1), NEXT_ANSWERS, true);
+  assert.equal(next.title, '1 object already exists at the destination');
+  assert.deepEqual(next.body, [
+    'Already there: out/a.',
+    'Skip Existing: the existing object stays as it is and its source is not deleted; nothing is moved.',
+    'Replace Existing: the existing object is replaced and cannot be restored; its source is deleted.',
+    'Cancel: nothing is moved.',
+  ]);
+  const classic = conflictConfirm(one('copy', 3));
+  assert.deepEqual(classic.body.slice(0, 3), [
+    'In archive: out/a.',
+    'Skip existing: the existing object stays as it is; the other 2 objects are copied.',
+    'Overwrite: the existing object is replaced and cannot be restored.',
+  ]);
 });
 
 test('the outcome message says how many existing objects were skipped', () => {
