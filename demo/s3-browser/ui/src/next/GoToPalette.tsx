@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { WhoamiResponse } from '../adminApi';
+import { searchBlock } from '../browserCapabilities';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { Palette } from '../kit/Palette';
 import { useBackends } from '../queries/backends';
@@ -42,11 +44,13 @@ function folderOnScreen(): { bucket: string; prefix: string } | null {
 }
 
 /** Go To…: buckets, folder paths, settings pages, users, backends and recent places by name. Mounted only while open. */
-export default function GoToPalette({ canAdmin, adminSession, includeOrigins, onClose }: {
+export default function GoToPalette({ canAdmin, adminSession, includeOrigins, identity = null, onClose }: {
   canAdmin: boolean;
   /** Users and backends are asked for only with an admin session. */
   adminSession: boolean;
   includeOrigins: boolean;
+  /** Who asks: Search Bucket… needs the right to list the folder on screen. */
+  identity?: WhoamiResponse | null;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -75,7 +79,9 @@ export default function GoToPalette({ canAdmin, adminSession, includeOrigins, on
     (bucket: string, prefix: string, text: string) => withSearchView(objectsHref(bucket, prefix), text),
     [objectsHref],
   );
-  const search = searchItem(onScreen, query, searchHref);
+  // A bucket the account cannot see, or cannot list, has no search.
+  const searchable = onScreen && (buckets ?? []).some((b) => b.name === onScreen.bucket) && searchBlock(identity, onScreen.bucket, onScreen.prefix) === null;
+  const search = searchItem(searchable ? onScreen : null, query, searchHref);
   const sections = goToSections(query, [...items, ...recentPaths], recentIds, folders, search);
   const q = query.trim();
   const where = path && `${path.bucket}/${path.prefix}`;

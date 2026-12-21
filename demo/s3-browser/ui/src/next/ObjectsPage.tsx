@@ -823,7 +823,7 @@ export default function ObjectsPage({
   const folderMenu: MenuEntry[][] = [
     [
       { id: 'new-folder', label: 'New Folder…', isDisabled: !caps.canWriteFolder, onAction: () => setNewFolder(true) },
-      { id: 'search', label: 'Search Bucket…', isDisabled: !bucket, onAction: () => navigate(withSearchView(href({ bucket, prefix }), '')) },
+      { id: 'search', label: 'Search Bucket…', isDisabled: caps.why.search !== null, reason: caps.why.search ?? undefined, onAction: () => navigate(withSearchView(href({ bucket, prefix }), '')) },
       { id: 'refresh', label: 'Refresh', onAction: () => s3.mutate() },
       ...(adminSession ? [{ id: 'rescan', label: rescanning ? 'Scanning Bucket…' : 'Rescan Bucket', isDisabled: !bucket || rescanning, onAction: () => rescan.replace([bucket]) }] : []),
       { id: 'path', label: 'Copy Folder Path', isDisabled: !bucket, onAction: () => void copy(`${bucket}/${prefix}`, 'Path copied') },

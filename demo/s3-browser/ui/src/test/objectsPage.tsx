@@ -58,7 +58,7 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
 /** The screen in its frame, as App shows it. */
 export function Framed(props: ObjectsPageProps) {
   return (
-    <NextFrame uploads={props.uploads} navigate={props.navigate} canAdmin={props.caps.canAdmin} adminSession={props.adminSession} includeOrigins={props.includeBucketOrigins}>
+    <NextFrame uploads={props.uploads} navigate={props.navigate} canAdmin={props.caps.canAdmin} adminSession={props.adminSession} includeOrigins={props.includeBucketOrigins} identity={props.identity}>
       <ObjectsPage {...props} />
     </NextFrame>
   );

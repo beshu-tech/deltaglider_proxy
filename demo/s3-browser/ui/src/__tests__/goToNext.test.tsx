@@ -9,7 +9,7 @@ import ShortcutsDialog from '../next/ShortcutsDialog';
 import { invalidateListBucketsCache } from '../s3client';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
-import { DELETER, showObjects } from '../test/objectsPage';
+import { DELETER, NO_LIST_DELETER, showObjects } from '../test/objectsPage';
 import { renderWithQuery } from '../test/render';
 import { queryClient } from '../queries/client';
 import { clearSearchStart, wantsSearchStart } from '../next/searchView';
@@ -280,6 +280,25 @@ test('on a bucket, Go To offers Search Bucket… for the folder; Enter there sta
     expect(wantsSearchStart('releases', 'v1/', 'linux')).toBe(true);
   } finally {
     clearSearchStart();
+    window.history.pushState({}, '', '/');
+  }
+});
+
+test('an account that cannot list the folder gets no Search Bucket… in Go To and a reason in the Folder Menu', async () => {
+  window.history.pushState({}, '', '/_/browse/releases/?ui=next');
+  try {
+    showObjects(NO_LIST_DELETER);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Folder Menu' }));
+    const item = await screen.findByRole('menuitem', { name: /Search Bucket/ });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item).toHaveAccessibleDescription('This account cannot list here');
+    await user.keyboard('{Escape}');
+    await user.keyboard('{Control>}k{/Control}');
+    await within(palette()).findByRole('option', { name: 'releases' });
+    expect(within(palette()).queryByRole('group', { name: 'Search' })).toBeNull();
+    expect(within(palette()).queryByText(/Search Bucket/)).toBeNull();
+  } finally {
     window.history.pushState({}, '', '/');
   }
 });

@@ -57,6 +57,8 @@ export interface BrowserCapabilities {
     deleteObject: (key: string) => string | null;
     bulk: { delete: string | null; copy: string | null; move: string | null; zip: string | null };
     transferOne: (rowKey: RowKey) => { copy: string | null; move: string | null };
+    /** Search Bucket… (the Folder Menu and Go To…). */
+    search: string | null;
   };
 }
 
@@ -64,9 +66,16 @@ const NO_BUCKET = 'Open a bucket first';
 const NO_SELECTION = 'Select an object first';
 const NO_READ = 'This account cannot read here';
 const NO_WRITE = 'This account cannot write to this folder';
+const NO_LIST = 'This account cannot list here';
 const NO_DELETE = 'This account cannot delete here';
 const BUSY = 'A job holds this bucket until it ends';
 const NO_BULK = 'Sign in again to use this';
+
+/** Why Search Bucket… is off for a folder: the account cannot list it. Null: it is on. */
+export function searchBlock(identity: WhoamiResponse | null, bucket: string, prefix: string): string | null {
+  if (!bucket) return NO_BUCKET;
+  return canUse(identity, 'list', bucket, prefix) ? null : NO_LIST;
+}
 
 /** The first reason that applies; null when none does. */
 const first = (...reasons: (string | null)[]): string | null => reasons.find((r) => r !== null) ?? null;
@@ -145,6 +154,6 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
       const why = transferWhy(rowKey);
       return { copy: why.copy === null, move: why.move === null };
     },
-    why: { deleteObject: deleteBlock, bulk: bulkWhy, transferOne: transferWhy },
+    why: { deleteObject: deleteBlock, bulk: bulkWhy, transferOne: transferWhy, search: searchBlock(identity, bucket, prefix) },
   };
 }

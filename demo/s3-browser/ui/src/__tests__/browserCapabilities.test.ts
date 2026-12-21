@@ -193,6 +193,12 @@ describe('canWriteAt: the upload dialog\'s destination', () => {
 
 // The words of a refused action come from the rule that refuses it: a flag and its reason never disagree.
 describe('why: the reason of every action that is off', () => {
+  test('Search Bucket… needs the right to list the folder, and says so', () => {
+    expect(deriveBrowserCapabilities(input({ identity: READER })).why.search).toBeNull();
+    const noList = iam([{ actions: ['read', 'write'], resources: ['releases/*'] }]);
+    expect(deriveBrowserCapabilities(input({ identity: noList })).why.search).toBe('This account cannot list here');
+    expect(deriveBrowserCapabilities(input({ identity: READER, bucket: '' })).why.search).toBe('Open a bucket first');
+  });
   const SEL = [objectRowKey('a.zip'), folderRowKey('docs/')];
   test('a reader may do nothing that changes an object, and each refusal says why', () => {
     const caps = deriveBrowserCapabilities(input({ identity: READER, selectedKeys: SEL }));

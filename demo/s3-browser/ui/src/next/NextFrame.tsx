@@ -12,6 +12,7 @@ import { isApplePlatform } from '../platform';
 import { isTextEntry, useRevealFocus } from '../kit/focus';
 import { isGoToKey } from './shortcuts';
 import { uploadBatchToast } from './uploadsView';
+import type { WhoamiResponse } from '../adminApi';
 import type { IdentitySummary } from '../identitySummary';
 import { FrameContext } from './frameContext';
 import GoToPalette from './GoToPalette';
@@ -22,7 +23,7 @@ import { invalidateBucketTotals } from '../queries/bucketScans';
  * What every screen of the new interface shares, mounted once around them: the toast
  * region, so a result that ends on any screen shows once, and Go To… with its keys.
  */
-export default function NextFrame({ uploads, navigate, canAdmin = false, adminSession = false, includeOrigins = false, who = null, notice, children }: {
+export default function NextFrame({ uploads, navigate, canAdmin = false, adminSession = false, includeOrigins = false, who = null, identity = null, notice, children }: {
   /** The upload queue App owns. */
   uploads?: NextUploads;
   /** The app router's navigate (full URLs). */
@@ -35,6 +36,8 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
   includeOrigins?: boolean;
   /** Who is signed in: the main menu of every screen names them. */
   who?: IdentitySummary | null;
+  /** Go To… offers Search Bucket… only where this account can list. */
+  identity?: WhoamiResponse | null;
   /** A message from App (a sign-in that could not save its keys): one toast for each new `id`. */
   notice?: { id: number; title: string };
   children: ReactNode;
@@ -75,7 +78,7 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
       <FrameContext.Provider value={frame}>{children}</FrameContext.Provider>
       {goTo && (
         <RouterProvider navigate={(to: string) => navigate(to)}>
-          <GoToPalette canAdmin={canAdmin} adminSession={adminSession} includeOrigins={includeOrigins} onClose={() => setGoTo(false)} />
+          <GoToPalette canAdmin={canAdmin} adminSession={adminSession} includeOrigins={includeOrigins} identity={identity} onClose={() => setGoTo(false)} />
         </RouterProvider>
       )}
     </ToastProvider>
