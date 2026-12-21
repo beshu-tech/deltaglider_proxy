@@ -300,7 +300,7 @@ async function smallTargets(page: Page, min: number): Promise<string[]> {
     const targets: { el: Element; r: DOMRect }[] = [];
     for (const el of document.querySelectorAll('button, a[href], [role="menuitem"], [role="radio"], [role="switch"], [role="checkbox"], input:not([type="hidden"]), select')) {
       // A link inside a sentence, and anything behind a modal (hidden from the user), is exempt.
-      if ((el.tagName === 'A' && el.closest('p, .kit-group__caption')) || el.closest('[aria-hidden="true"], [inert]')) continue;
+      if ((el.tagName === 'A' && el.closest('p, .kit-group__caption, .kit-erow__help')) || el.closest('[aria-hidden="true"], [inert]')) continue;
       // A native box inside a kit row or label, or a field with its label: the row, label or field is the target.
       const target = el.matches('input[type="checkbox"], input[type="radio"]')
         ? (el.closest('label, .kit-row') ?? el)
@@ -840,6 +840,9 @@ test('Objects screen: Copy To… from a row menu copies that one object; the dro
   const dialog = page.getByRole('dialog', { name: 'Copy To' });
   const bucket = dialog.getByRole('combobox', { name: 'Bucket' });
   await expect(bucket).toBeFocused();
+  // A folder that differs from the source: the entry row carries no error line, so it has its usual height.
+  await dialog.getByRole('textbox', { name: 'Folder' }).fill('row-copies');
+  await bucket.focus();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Shift+Tab');
   await expect(bucket).toBeFocused();
@@ -952,7 +955,7 @@ async function smallTouchTargets(page: Page, within?: string): Promise<string[]>
   return page.evaluate((within) => {
     const out: string[] = [];
     for (const el of (within ? document.querySelector(within) ?? document.body : document).querySelectorAll('button, a[href], summary, [role="menuitem"], [role="option"], input:not([type="hidden"]), select')) {
-      if (el.closest('[aria-hidden="true"], [inert], .kit-sr-only') || (el.tagName === 'A' && el.closest('p, .kit-group__caption'))) continue;
+      if (el.closest('[aria-hidden="true"], [inert], .kit-sr-only') || (el.tagName === 'A' && el.closest('p, .kit-group__caption, .kit-erow__help'))) continue;
       const target = el.matches('input[type="checkbox"], input[type="radio"]') ? (el.closest('label, .kit-row') ?? el) : el.matches('input, select') ? (el.closest('.kit-row, label') ?? el) : el;
       const r = target.getBoundingClientRect();
       const s = getComputedStyle(target);
@@ -1810,9 +1813,9 @@ test.describe('Settings', () => {
         const dialog = page.getByRole('dialog', { name: `Edit Connection of ${S3}` });
         await expect(dialog.getByRole('textbox', { name: 'Region' })).toHaveValue('eu-central-1');
         await expect(dialog.getByRole('textbox', { name: 'Endpoint' })).toBeFocused();
-        // A note in the dialog starts where the help of a field starts.
+        // A note in the dialog starts where the group titles start.
         const textStart = (sel: string) => dialog.locator(sel).first().evaluate((el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft));
-        expect.soft(await textStart('.next-dialog-note'), `${tag}: note inset`).toBe(await textStart('.kit-erow__help'));
+        expect.soft(await textStart('.next-dialog-note'), `${tag}: note inset`).toBe(await textStart('.kit-group__title'));
         await check(page, testInfo, `edit-connection-${tag}`);
         await dialog.getByRole('button', { name: 'Cancel' }).click();
         await expect(dialog).toBeHidden();

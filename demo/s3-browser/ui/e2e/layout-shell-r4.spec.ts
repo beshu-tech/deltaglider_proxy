@@ -108,7 +108,7 @@ test.describe('open access', () => {
       await ready(page, '/_/admin/system');
       const bad = await page.evaluate(() => {
         const out: string[] = [];
-        for (const el of document.querySelectorAll('.kit-row__below, .kit-row__sub, .kit-group__caption')) {
+        for (const el of document.querySelectorAll('.kit-row__below, .kit-row__sub, .kit-group__caption, .kit-group__intro, .kit-erow__help')) {
           const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
           for (let n = walker.nextNode(); n; n = walker.nextNode()) {
             const text = n.textContent ?? '';
