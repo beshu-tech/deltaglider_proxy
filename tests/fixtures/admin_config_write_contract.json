@@ -70,7 +70,6 @@
     "body": {
       "applied": true,
       "persisted": true,
-      "persisted_path": "<normalised>",
       "requires_restart": false
     },
     "etag": true,
@@ -166,7 +165,7 @@
         }
       },
       "ok": true,
-      "persisted_path": "<normalised>",
+      "persisted": true,
       "requires_restart": false
     },
     "etag": true,
@@ -231,7 +230,7 @@
         }
       },
       "ok": true,
-      "persisted_path": "<normalised>",
+      "persisted": true,
       "requires_restart": false
     },
     "etag": true,

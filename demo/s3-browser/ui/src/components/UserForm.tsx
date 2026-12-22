@@ -1,5 +1,5 @@
 import { useState, useId } from 'react';
-import { Input, Switch, Button, Space, Divider, Typography } from 'antd';
+import { Input, Switch, Button, Space, Divider, Typography, message } from 'antd';
 import { ThunderboltOutlined, CheckCircleFilled, MinusCircleFilled, CrownFilled } from '@ant-design/icons';
 import { isStaleVersion, type IamUser, type IamPermission, type CreateUserRequest, type UpdateUserRequest } from '../adminApi';
 import { useCreateUser, useUpdateUser, useDeleteUser } from '../queries/users';
@@ -29,6 +29,7 @@ import PillButton from './PillButton';
 import { confirmDialog } from '../confirmDialog';
 import { generateId, generateSecret } from '../credentialGeneration';
 import { ApiError } from '../errorHandling';
+import { focusFirstInvalid } from '../kit/focus';
 import { IAM_DIRTY_KEYS, useDirtyFlag, useFormBaseline } from '../useDirtyFlag';
 import { IAM_NAME_HELP, iamNameError, serverNameErrorText } from '../userName';
 import { firstUserSwitchText } from '../firstUser';
@@ -165,6 +166,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
         // A secret goes with one save: the next one must not rotate it again.
         setSecretKey('');
         markClean({ ...values, secretKey: '' });
+        message.success(`User "${name.trim()}" saved`);
         onSaved();
       } else {
         const req: CreateUserRequest = {
@@ -183,8 +185,10 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       // The server's name refusal (400 rule, 409 exists) belongs on the field.
       const fieldError = e instanceof ApiError ? serverNameErrorText('user', e.status, e.detail ?? '') : null;
       if (isStaleVersion(e)) setStale(true);
-      else if (fieldError) setServerNameError(fieldError);
-      else setError(plainError(e, isEdit ? 'The proxy could not save the user.' : 'The proxy could not create the user.'));
+      else if (fieldError) {
+        setServerNameError(fieldError);
+        focusFirstInvalid();
+      } else setError(plainError(e, isEdit ? 'The proxy could not save the user.' : 'The proxy could not create the user.'));
     } finally {
       setSaving(false);
     }

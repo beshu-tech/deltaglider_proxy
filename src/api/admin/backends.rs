@@ -557,8 +557,8 @@ pub async fn create_bucket_on_backend(
     .await;
     match applied {
         Ok(a) => {
-            if let Err((path, e)) = a.persist {
-                tracing::warn!("Failed to persist config to {}: {}", path, e);
+            if let Err(e) = a.persist {
+                tracing::warn!("Failed to persist config: {e}");
             }
         }
         Err(HeldRefusal::Edit(e)) => return Err(e),
@@ -693,8 +693,8 @@ async fn apply_backend_edit(
     .await;
     match applied {
         Ok(a) => {
-            if let Err((path, e)) = a.persist {
-                tracing::warn!("Failed to persist config to {}: {}", path, e);
+            if let Err(e) = a.persist {
+                tracing::warn!("Failed to persist config: {e}");
             }
             let (status, Json(mut body)) = mutation(ok, None);
             body.warnings = a.warnings;

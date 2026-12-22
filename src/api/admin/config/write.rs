@@ -231,7 +231,7 @@ pub(super) enum Outcome {
         /// One line per changed restart-required field; empty = none.
         restart: Vec<String>,
         diff: Option<serde_json::Value>,
-        persist: Result<String, (String, String)>,
+        persist: Result<(), String>,
         /// The version after the write (of the section, for a section PUT).
         version: String,
         /// The conversions the write started, with their jobs.
@@ -331,12 +331,8 @@ pub(super) async fn run(
         build,
     )
     .await;
-    if let Outcome::Applied {
-        persist: Ok(path) | Err((path, _)),
-        ..
-    } = &outcome
-    {
-        audit_write(&write, path);
+    if matches!(outcome, Outcome::Applied { .. }) {
+        audit_write(&write);
     }
     drop(cfg);
     if matches!(outcome, Outcome::Applied { .. }) && write.job_rules == JobRules::Now {
@@ -415,18 +411,23 @@ pub(crate) async fn reconcile_job_rules(state: &Arc<AdminState>) {
     }
 }
 
+/// What the audit entry of a config file write names: never the path on the server.
+const CONFIG_FILE_TARGET: &str = "config file";
+
 /// The audit entry of an applied write.
-fn audit_write(write: &ConfigWrite<'_>, path: &str) {
+fn audit_write(write: &ConfigWrite<'_>) {
     let no_headers = HeaderMap::new();
     let headers = write.headers.unwrap_or(&no_headers);
     match write.surface {
         Surface::Section { section, .. } if write.headers.is_some() => super::super::audit_log(
             &format!("apply_config_section:{}", section.as_str()),
             "admin",
-            path,
+            CONFIG_FILE_TARGET,
             headers,
         ),
-        Surface::Document { .. } => super::super::audit_log("apply_config", "admin", path, headers),
+        Surface::Document { .. } => {
+            super::super::audit_log("apply_config", "admin", CONFIG_FILE_TARGET, headers)
+        }
         Surface::Internal { action, target } => {
             super::super::audit_log(action, "admin", target, headers)
         }
@@ -598,16 +599,13 @@ pub(super) fn persist_failure_text(detail: &str) -> &'static str {
     }
 }
 
-/// THE config file write of a running-config change. The error is the client's words (see `persist_failure_text`).
-fn persist(state: &Arc<AdminState>, cfg: &Config) -> Result<String, (String, String)> {
+/// THE config file write of a running-config change. The path stays in the log; the error is the client's words (see `persist_failure_text`).
+fn persist(state: &Arc<AdminState>, cfg: &Config) -> Result<(), String> {
     let path = super::active_config_path(state);
-    match cfg.persist_to_file(&path) {
-        Ok(()) => Ok(path),
-        Err(e) => {
-            tracing::error!("config file write to {path} failed: {e}");
-            Err((path, persist_failure_text(&e.to_string()).to_string()))
-        }
-    }
+    cfg.persist_to_file(&path).map_err(|e| {
+        tracing::error!("config file write to {path} failed: {e}");
+        persist_failure_text(&e.to_string()).to_string()
+    })
 }
 
 /// Steps 3a–3h: turn `incoming` into the config the transition gets, with
@@ -813,9 +811,9 @@ pub(super) fn prepare_with_refs(
 pub(crate) struct InternalApplied {
     /// Env re-apply, new check warnings, then the transition's.
     pub warnings: Vec<String>,
-    /// `Ok(path)`, or `Err((path, error))` when the file write failed (the
-    /// config is live in memory either way).
-    pub persist: Result<String, (String, String)>,
+    /// `Err(error)` when the file write failed (the config is live in
+    /// memory either way).
+    pub persist: Result<(), String>,
     /// The conversions the write started, with their jobs.
     pub conversions: Vec<ConversionStarted>,
 }
@@ -916,7 +914,6 @@ pub(crate) enum HeldRefusal<E> {
     /// The file write failed and [`OnPersistError::RollBack`] put the old
     /// config back.
     Persist {
-        path: String,
         error: String,
     },
 }
@@ -1015,11 +1012,10 @@ where
         // The engine that opened this write's conversions: a roll back
         // removes the markers it wrote.
         let opened_by = state.s3_state.engine.load_full();
-        if let (Err((path, error)), OnPersistError::RollBack) = (&persist, write.on_persist_error) {
+        if let (Err(error), OnPersistError::RollBack) = (&persist, write.on_persist_error) {
             roll_back(state, &mut cfg, write.headers, old, false, &mut discoveries).await;
             super::conversion_start::compensate(&opened_by, &conversions, write.headers).await;
             break 'locked Err(HeldRefusal::Persist {
-                path: path.clone(),
                 error: scrub(error.clone()),
             });
         }
@@ -1036,14 +1032,13 @@ where
             super::conversion_start::compensate(&opened_by, &conversions, write.headers).await;
             break 'locked Err(HeldRefusal::Edit(e));
         }
-        let (Ok(path) | Err((path, _))) = &persist;
-        audit_write(&config_write, path);
+        audit_write(&config_write);
         let mut all = warnings.env;
         all.extend(warnings.check_new);
         all.extend(warnings.transition);
         Ok(InternalApplied {
             warnings: all.into_iter().map(scrub).collect(),
-            persist: persist.map_err(|(p, e)| (p, scrub(e))),
+            persist: persist.map_err(scrub),
             conversions,
         })
     };
@@ -1084,9 +1079,9 @@ pub(crate) async fn put_back_config(
             discoveries.extend(report.discovery);
             persist(state, &cfg)
                 .map(|_| super::super::audit_log("restore_rollback", "admin", "config", headers))
-                .map_err(|(path, e)| {
+                .map_err(|e| {
                     let e = crate::config::scrub_env_values(&e, &cfg.env_refs);
-                    format!("config file {path} not restored: {e}")
+                    format!("the config file is not restored: {e}")
                 })
         }
         Err(e) => Err(format!(
@@ -1124,8 +1119,8 @@ async fn roll_back(
         }
     }
     if re_persist {
-        if let Err((path, e)) = persist(state, cfg) {
-            tracing::error!("config write rollback: persist to {path} failed: {e}");
+        if let Err(e) = persist(state, cfg) {
+            tracing::error!("config write rollback: the config file write failed: {e}");
         }
     }
 }

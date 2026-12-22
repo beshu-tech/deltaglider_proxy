@@ -98,8 +98,8 @@ describe('storage savings from the scans and the usage counters', () => {
     expect(f.share).toBeCloseTo(0.7);
     expect(f.total).toEqual({ stored: '1.5 KiB', original: '5.0 KiB', saved: '3.5 KiB', share: '70.0%', contents: '3 objects in 3 buckets', monthly: 'under $0.01/mo' });
     expect(f.bars.map((b) => [b.name, b.parts, b.text, b.detail])).toEqual([
-      ['big', [1024, 3072], '75.0% saved', '1.0 KiB stored of 4.0 KiB · scanned 59m ago'],
-      ['small', [512, 512], '50.0% saved', '512 B stored of 1.0 KiB · scanned 59m ago'],
+      ['big', [1024, 3072], '75.0% saved', '1.0 KiB stored of 4.0 KiB · scanned 59m ago'],
+      ['small', [512, 512], '50.0% saved', '512 B stored of 1.0 KiB · scanned 59m ago'],
       ['empty', [0, 0], 'Empty', undefined],
     ]);
     expect([f.more, f.reason, f.phase, f.unscanned, f.estimate]).toEqual([0, null, 'measured', 0, false]);
@@ -158,7 +158,7 @@ describe('storage savings from the scans and the usage counters', () => {
     expect(f.total).toMatchObject({ original: '2.9 KiB', stored: '1.2 KiB' });
     expect(f.bars.map((b) => [b.name, b.text, b.detail])).toEqual([
       ['b', 'Not scanned', '≈ 1000 B stored of 2.0 KiB'],
-      ['a', '75.0% saved', '250 B stored of 1000 B · scanned 59m ago'],
+      ['a', '75.0% saved', '250 B stored of 1000 B · scanned 59m ago'],
       ['c', 'Not scanned', undefined],
     ]);
   });
@@ -173,8 +173,8 @@ describe('storage savings from the scans and the usage counters', () => {
     const list = [stale(), bucket('releases', 6000, 2000)];
     const f = figures(list);
     expect(f.bars.map((b) => [b.name, b.text, b.detail])).toEqual([
-      ['db-archive', '66.0% saved', '332.0 KiB stored of 976.6 KiB · scanned 22m ago'],
-      ['releases', '66.6% saved', '2.0 KiB stored of 5.9 KiB · scanned 59m ago'],
+      ['db-archive', '66.0% saved', '332.0 KiB stored of 976.6 KiB · scanned 22m ago'],
+      ['releases', '66.6% saved', '2.0 KiB stored of 5.9 KiB · scanned 59m ago'],
     ]);
     expect(f.total.contents).toBe('306 objects in 2 buckets');
     // One reading: each bar says what the bucket page says for the same row.
@@ -188,8 +188,8 @@ describe('storage savings from the scans and the usage counters', () => {
   });
 
   test('the scan age is said once for the whole: the newest, and the oldest when they differ', () => {
-    expect(figures([stale(), bucket('releases', 6000, 2000)]).scans).toBe('Newest scan 22m ago, oldest 59m ago');
-    expect(figures([stale()]).scans).toBe('Newest scan 22m ago');
+    expect(figures([stale(), bucket('releases', 6000, 2000)]).scans).toBe('Newest scan 22m ago, oldest 59m ago');
+    expect(figures([stale()]).scans).toBe('Newest scan 22m ago');
     expect(figures([counted('a', 10, 5)]).scans).toBeNull();
   });
 
@@ -358,7 +358,7 @@ describe('disks and live tiles', () => {
   test('idle: no request since the start is one note and no tile', () => {
     const l = liveFigures(parsePrometheus(START), [], 6_400_000, 5);
     expect([l.state, l.tiles]).toEqual(['idle', []]);
-    expect(l.note).toBe('No requests since the proxy started 1h 30m ago. The live figures start with the first request.');
+    expect(l.note).toBe('No requests since the proxy started 1h 30m ago. The live figures start with the first request.');
   });
 
   test('a stacked series is the running sum; a ring share is clamped to 0–100', () => {

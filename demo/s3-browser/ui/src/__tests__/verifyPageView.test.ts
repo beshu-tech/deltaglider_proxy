@@ -98,7 +98,7 @@ describe('the verdict', () => {
 
   test('provenance: when it was checked, a re-check, and how the sides were compared', () => {
     const now = 1_000_000 + 7_200_000;
-    expect(provenanceLines(outcome({ scanned_at: 1_000, regime: 'pure_mirror' }), now)).toEqual(['Checked 2h ago', 'Compared sizes and checksums from the object listing, with no downloads']);
+    expect(provenanceLines(outcome({ scanned_at: 1_000, regime: 'pure_mirror' }), now)).toEqual(['Checked 2h ago', 'Compared sizes and checksums from the object listing, with no downloads']);
     expect(provenanceLines(outcome({ scanned_at: 1_000, rechecked_at: 1_000 }), now)[1]).toMatch(/^Objects that could not be read were re-checked/);
   });
 

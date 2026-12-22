@@ -258,8 +258,7 @@ export interface AdminConfig {
   iam_mode: IamMode;
   /** Fields a `DGP_*` environment variable controls (secrets carry no value). */
   env_overrides?: EnvOverride[];
-  /** The file an apply persists to, and whether that write can work. */
-  config_file_path?: string;
+  /** Whether the config file can be written (an apply persists to it). */
   config_file_writable?: boolean;
   /** The OAuth callback URL that `advanced.public_url` pins; null when unset. */
   oauth_callback_url?: string | null;
@@ -589,7 +588,6 @@ export interface ConfigApplyResponse {
   requires_restart: boolean;
   warnings: string[];
   error?: string;
-  persisted_path?: string;
   /** Set when the apply worked in memory but the file write failed. */
   persist_error?: string;
 }
@@ -715,7 +713,8 @@ export interface SectionApplyResponse {
   requires_restart?: boolean;
   /** One line per changed restart-required field (what `requires_restart` is about). */
   restart_reasons?: string[];
-  persisted_path?: string;
+  /** The config file holds the change. */
+  persisted?: boolean;
   /** Set when the PUT applied in memory but the config file write failed
    *  (HTTP 500, `ok: true`): the change is lost at the next restart. */
   persist_error?: string;

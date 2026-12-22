@@ -1184,7 +1184,6 @@ async fn test_apply_response_has_persisted_field() {
         body["persisted"], true,
         "happy-path apply must set persisted: true"
     );
-    assert!(body["persisted_path"].is_string());
 }
 
 #[tokio::test]
@@ -1710,9 +1709,7 @@ async fn config_write_surfaces_answer_as_the_golden_file() {
             serde_json::Value::Object(m) => m
                 .into_iter()
                 .map(|(k, v)| match k.as_str() {
-                    "persisted_path" | "current_version" if !v.is_null() => {
-                        (k, json!("<normalised>"))
-                    }
+                    "current_version" if !v.is_null() => (k, json!("<normalised>")),
                     _ => (k, normalise(v)),
                 })
                 .collect(),

@@ -1535,9 +1535,9 @@ async fn delete_rule_locked(
     match applied {
         Ok(_) => Ok(()),
         Err(HeldRefusal::Edit(e)) => Err(e),
-        Err(HeldRefusal::Persist { path, error }) => Err(AdminError::internal_explained(
+        Err(HeldRefusal::Persist { error }) => Err(AdminError::internal_explained(
             "the rule delete could not be saved to the config file (rolled back, no change)",
-            format_args!("persist to {path}: {error}"),
+            format_args!("persist: {error}"),
         )),
         Err(HeldRefusal::Pipeline(InternalRefusal::Invalid { status, error })) => {
             Err(AdminError::status(status, error))

@@ -480,7 +480,7 @@ export function liveFigures(m: Metrics, history: HistoryPoint[], now: number, sa
   if (requests === 0)
     return {
       state: 'idle' as const,
-      note: `No requests since the proxy started${uptime ? ` ${uptime} ago` : ''}. The live figures start with the first request.`,
+      note: `No requests since the proxy started${uptime ? ` ${uptime.replace(/ /g, '\u00A0')}\u00A0ago` : ''}. The live figures start with the first request.`,
       window: '',
       tiles: [] as LiveTile[],
     };

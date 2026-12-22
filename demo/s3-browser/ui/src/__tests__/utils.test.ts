@@ -31,6 +31,14 @@ test('clamp', () => {
   assert.equal(clamp(0.5, 1, 2), 1);
 });
 
+test('a relative time never breaks across lines: no orphan "ago"', () => {
+  const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
+  const text = relativeTime(NOW - (2 * 3600_000 + 21 * 60_000), { now: NOW });
+  assert.equal(text, '2h\u00A021m\u00A0ago');
+  assert.equal(text.includes(' '), false);
+  assert.equal(relativeTime(NOW - 43 * 60_000, { now: NOW }), '43m\u00A0ago');
+});
+
 test('formatDuration + relativeTime (the ONE relative-time vocabulary)', () => {
   // Units: s / m / h (+ m) / d / mo / y. Past: "<dur> ago". Future: "in <dur>"
   // only when asked (scheduled times); otherwise a future instant is clock skew
@@ -49,19 +57,19 @@ test('formatDuration + relativeTime (the ONE relative-time vocabulary)', () => {
   const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
   const ago = (ms: number) => new Date(NOW - ms).toISOString();
   assert.equal(relativeTime(ago(0), { now: NOW }), 'just now');
-  assert.equal(relativeTime(ago(5_000), { now: NOW }), '5s ago');
-  assert.equal(relativeTime(ago(90_000), { now: NOW }), '1m ago');
-  assert.equal(relativeTime(ago(2 * 3600_000), { now: NOW }), '2h ago');
-  assert.equal(relativeTime(ago(2 * 3600_000 + 21 * 60_000), { now: NOW }), '2h 21m ago');
-  assert.equal(relativeTime(ago(3 * 86400_000), { now: NOW }), '3d ago');
-  assert.equal(relativeTime(ago(400 * 86400_000), { now: NOW }), '1y ago');
+  assert.equal(relativeTime(ago(5_000), { now: NOW }), '5s ago');
+  assert.equal(relativeTime(ago(90_000), { now: NOW }), '1m ago');
+  assert.equal(relativeTime(ago(2 * 3600_000), { now: NOW }), '2h ago');
+  assert.equal(relativeTime(ago(2 * 3600_000 + 21 * 60_000), { now: NOW }), '2h 21m ago');
+  assert.equal(relativeTime(ago(3 * 86400_000), { now: NOW }), '3d ago');
+  assert.equal(relativeTime(ago(400 * 86400_000), { now: NOW }), '1y ago');
   // accepts Date, ISO string, epoch ms; `now` as Date or ms
-  assert.equal(relativeTime(new Date(NOW - 5_000), { now: new Date(NOW) }), '5s ago');
-  assert.equal(relativeTime(NOW - 5_000, { now: NOW }), '5s ago');
+  assert.equal(relativeTime(new Date(NOW - 5_000), { now: new Date(NOW) }), '5s ago');
+  assert.equal(relativeTime(NOW - 5_000, { now: NOW }), '5s ago');
   // future: clock skew → "just now" by default, "in 5m" when scheduled
   assert.equal(relativeTime(NOW + 300_000, { now: NOW }), 'just now');
   assert.equal(relativeTime(NOW + 300_000, { now: NOW, future: true }), 'in 5m');
-  assert.equal(relativeTime(NOW - 300_000, { now: NOW, future: true }), '5m ago');
+  assert.equal(relativeTime(NOW - 300_000, { now: NOW, future: true }), '5m ago');
   // missing / unparseable
   assert.equal(relativeTime(null), '—');
   assert.equal(relativeTime(undefined), '—');

@@ -85,7 +85,7 @@ test('one apply shows one toast, and the drawer closes', async () => {
   http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: { storage: { 'lifecycle.rules': { before: null, after: [{ name: 'expire-old', bucket: 'releases' }] } } } }));
   http.on('PUT', SECTION, (call) => {
     saved = (call.body as { lifecycle: { rules: unknown[] } }).lifecycle.rules;
-    return json({ ok: true, persisted_path: 'dg.yaml' });
+    return json({ ok: true, persisted: true });
   });
   const user = userEvent.setup();
   renderWithQuery(<LifecycleRulesPanel />);

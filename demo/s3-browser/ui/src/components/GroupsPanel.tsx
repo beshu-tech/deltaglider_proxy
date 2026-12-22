@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useId } from 'react';
-import { Button, Typography, Alert, Input, Divider, Checkbox, message } from 'antd';
+import { Button, Typography, Input, Divider, Checkbox, message } from 'antd';
 import { TeamOutlined, CopyOutlined } from '@ant-design/icons';
 import { isStaleVersion, memberDelta, type IamGroup, type IamUser } from '../adminApi';
 import { useIamMode } from '../queries/config';
@@ -20,7 +20,9 @@ import { groupPermissionSummary, filterItems } from '../masterDetailFilter';
 import MasterDetailPanel from './MasterDetailPanel';
 import IamSourceBanner from './IamSourceBanner';
 import { ApiError, isSessionExpired } from '../errorHandling';
-import { plainError } from '../plainError';
+import { plainError, type PlainError } from '../plainError';
+import PlainErrorAlert from './PlainErrorAlert';
+import { focusFirstInvalid } from '../kit/focus';
 import { IAM_NAME_HELP, iamNameError, serverNameErrorText } from '../userName';
 import { useFieldValidation } from '../validation';
 import { useNavigation } from '../NavigationContext';
@@ -344,7 +346,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
   const [memberIds, setMemberIds] = useState<Set<number>>(() => new Set(startMemberIds));
   const [saving, setSavingState] = useState(false);
   const [deleting, setDeletingState] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<PlainError | null>(null);
   // The name error shows on blur or after the first submit, then follows
   // each keystroke (UX harvest D46: it was submit-only, unlike users).
   // The rule is THE IAM name rule (the same as for users, and the server's).
@@ -372,7 +374,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
   const handleSave = async () => {
     if (!form.submit()) return;
     setSaving(true);
-    setError('');
+    setError(null);
     setServerNameError(null);
     try {
       if (isEdit) {
@@ -394,6 +396,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
         // The next save sends its member change against what this one stored.
         setStartMemberIds([...memberIds]);
         markClean();
+        message.success(`Group "${name.trim()}" saved`);
       } else {
         const created = await createGroupMutation.mutateAsync({
           name: name.trim(),
@@ -404,6 +407,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
         // member-add failure edits this group instead of re-creating it (which
         // hits the UNIQUE name constraint).
         onSaved(created.id);
+        message.success(`Group "${created.name}" created`);
         const failed: string[] = [];
         for (const uid of memberIds) {
           try {
@@ -422,8 +426,10 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       // The server's name refusal (400 rule, 409 exists) belongs on the field.
       const fieldError = e instanceof ApiError ? serverNameErrorText('group', e.status, e.detail ?? '') : null;
       if (isStaleVersion(e)) setStale(true);
-      else if (fieldError) setServerNameError(fieldError);
-      else setError(plainError(e, 'The proxy could not save the group.').text);
+      else if (fieldError) {
+        setServerNameError(fieldError);
+        focusFirstInvalid();
+      } else setError(plainError(e, 'The proxy could not save the group.'));
     } finally {
       setSaving(false);
     }
@@ -437,7 +443,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       onDeleted?.();
     } catch (e) {
       if (isStaleVersion(e)) setStale(true);
-      else setError(plainError(e, 'The proxy could not delete the group.').text);
+      else setError(plainError(e, 'The proxy could not delete the group.'));
     } finally {
       setDeleting(false);
     }
@@ -462,7 +468,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       </Title>
 
       {stale && <StaleRowAlert what="group" onReload={onReload} />}
-      {error && <Alert type="error" title={error} showIcon closable={{ onClose: () => setError('') }} style={{ marginBottom: 16 }} />}
+      {error && <PlainErrorAlert error={error} style={{ marginBottom: 16 }} />}
 
       <FormField label="Name" helpText={readOnly ? undefined : IAM_NAME_HELP} error={nameError} style={{ marginBottom: 24 }}>
         <Input data-testid="group-name" autoFocus={!isEdit} {...nameField.inputProps} placeholder="e.g. developers" disabled={readOnly} style={{ ...inputRadius }} />

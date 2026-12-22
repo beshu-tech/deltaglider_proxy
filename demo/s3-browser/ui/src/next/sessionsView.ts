@@ -3,7 +3,7 @@ import type { RevokeUserResult, SessionSummary } from '../adminApi';
 import { sessionMethod, sessionPrincipal, shortSessionId, type UserNames } from '../components/sessionGroups';
 import type { TableSort } from '../kit/logic';
 import { filterItems } from '../masterDetailFilter';
-import { formatDuration } from '../utils';
+import { agoText } from '../utils';
 import { listSort, listSortValue } from './listQuery';
 
 export type SessionColumn = 'who' | 'age';
@@ -41,7 +41,7 @@ function sessionRow(s: SessionSummary, names?: UserNames): SessionRow {
     session: s,
     who: sessionPrincipal(s, names).label,
     method: sessionMethod(s.auth),
-    since: `${formatDuration(s.age_secs)} ago`,
+    since: agoText(s.age_secs),
     from: s.ip,
     where: s.admin_gui ? 'Admin settings' : 'File browser',
     shortId: shortSessionId(s.id),

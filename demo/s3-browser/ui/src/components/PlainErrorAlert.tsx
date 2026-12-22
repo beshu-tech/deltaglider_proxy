@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { Alert } from 'antd';
 import type { PlainError } from '../adminApi';
 import { LinkifiedText } from './LinkifiedText';
@@ -6,10 +6,16 @@ import { LinkifiedText } from './LinkifiedText';
 /**
  * An error Alert for a `PlainError` (see `plainError` in adminApi/core):
  * the plain sentence as the title, and the raw server text folded away
- * under "Details" for a support request or a log search.
+ * under "Details" for a support request or a log search. It scrolls into view
+ * when it shows: a form that scrolls would keep it above the viewport.
  */
 export default function PlainErrorAlert({ error, style }: { error: PlainError; style?: CSSProperties }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   return (
+    <div ref={ref} style={style}>
     <Alert
       type="error"
       showIcon
@@ -25,7 +31,7 @@ export default function PlainErrorAlert({ error, style }: { error: PlainError; s
           </details>
         ) : undefined
       }
-      style={style}
     />
+    </div>
   );
 }

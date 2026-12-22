@@ -47,18 +47,18 @@ describe('Sessions', () => {
     expect(visibleSessions(rows, 'bootstrap', byWho).map((r) => r.session.id)).toEqual(['cccccccccc']);
     expect(visibleSessions(rows, 'aaaaaa', byWho).map((r) => r.who)).toEqual(['AKBOB']);
     const [row] = visibleSessions(rows, 'ccc', byWho);
-    expect(row).toMatchObject({ method: 'Bootstrap password', since: '10m ago', from: null, where: 'File browser', shortId: 'cccccc' });
+    expect(row).toMatchObject({ method: 'Bootstrap password', since: '10m ago', from: null, where: 'File browser', shortId: 'cccccc' });
   });
 
   test('on a phone the lines under a name hold how, when and the address; no address, no line', () => {
     const sort = parseSessionsQuery('').sort;
-    expect(phoneDetails(visibleSessions(rows, 'AKBOB', sort)[0])).toEqual([expect.stringMatching(/ · 1h ago$/), 'From 10.0.0.1']);
-    expect(phoneDetails(visibleSessions(rows, 'ccc', sort)[0])).toEqual(['Bootstrap password · 10m ago']);
+    expect(phoneDetails(visibleSessions(rows, 'AKBOB', sort)[0])).toEqual([expect.stringMatching(/ · 1h ago$/), 'From 10.0.0.1']);
+    expect(phoneDetails(visibleSessions(rows, 'ccc', sort)[0])).toEqual(['Bootstrap password · 10m ago']);
   });
 
   test('the confirmation says whose session, since when and from where', () => {
     const [bob] = visibleSessions(rows, 'AKBOB', parseSessionsQuery('').sort);
-    expect(signOutText(bob)).toBe('AKBOB, signed in 1h ago from 10.0.0.1. Its browser goes back to the sign-in screen at its next request');
+    expect(signOutText(bob)).toBe('AKBOB, signed in 1h ago from 10.0.0.1. Its browser goes back to the sign-in screen at its next request');
   });
 
   test('Sign Out Every Session: the sessions here, else the other instances, else nothing to do', () => {
@@ -171,11 +171,11 @@ describe('Event log', () => {
 
   test('what happens next, at any hour: the time is relative to the now it gets', () => {
     const now = 2_000_000;
-    expect(nextStep(event(1, { delivered_at: 1_990 }), now)).toBe('Delivered 10s ago');
+    expect(nextStep(event(1, { delivered_at: 1_990 }), now)).toBe('Delivered 10s ago');
     expect(nextStep(event(1, { status: 'failed' }), now)).toBe('Retries used up');
     expect(nextStep(event(1, { next_attempt_at: 2_300 }), now)).toBe('Next try in 5m');
     expect(nextStep(event(1, { next_attempt_at: 1_900 }), now)).toBe('Next try due now');
-    expect(nextStep(event(1, { created_at: 1_940 }), now)).toBe('Queued 1m ago');
+    expect(nextStep(event(1, { created_at: 1_940 }), now)).toBe('Queued 1m ago');
   });
 
   test('the filter reads the loaded page; paging words; status choices carry the counts', () => {

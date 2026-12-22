@@ -21,7 +21,7 @@ const summary = (over: Partial<DeltaSummary> = {}): DeltaSummary => ({
 
 describe('savings caption of a folder', () => {
   test('a snapshot shows the original size, the size on disk and the saving, each as an estimate, and the age of the scan', () => {
-    expect(savingsCaption(summary(), 'app/', true, NOW)).toBe('With subfolders: ≈ 10.0 MiB · ≈ 2.0 MiB on disk · ≈ 80% saved · scanned 3h ago');
+    expect(savingsCaption(summary(), 'app/', true, NOW)).toBe('With subfolders: ≈ 10.0 MiB · ≈ 2.0 MiB on disk · ≈ 80% saved · scanned 3h ago');
     // A snapshot that no write could change is not told apart from one a write changed: both say so.
     expect(savingsCaption(summary({ estimated: true }), 'app/', true, NOW)).toBe(savingsCaption(summary(), 'app/', true, NOW));
   });
@@ -30,7 +30,7 @@ describe('savings caption of a folder', () => {
   });
   // R7-5: the listing line above already gives the size of a folder that holds no subfolder.
   test('a folder with no subfolders never says "With subfolders", and keeps only a saving', () => {
-    expect(savingsCaption(summary(), 'app/', false, NOW)).toBe('≈ 2.0 MiB on disk · ≈ 80% saved · scanned 3h ago');
+    expect(savingsCaption(summary(), 'app/', false, NOW)).toBe('≈ 2.0 MiB on disk · ≈ 80% saved · scanned 3h ago');
     expect(savingsCaption(summary({ originalBytes: 1000, storedBytes: 1000 }), 'app/', false, NOW)).toBeNull();
   });
   test('no snapshot, or an empty one: no caption', () => {

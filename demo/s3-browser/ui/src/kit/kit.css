@@ -2122,6 +2122,24 @@ a.kit-chip:focus-visible {
   .kit-table--stack td {
     display: block;
   }
+  .kit-table--stack {
+    position: relative;
+  }
+  /* The header labels nothing over cards: out of sight, in the page for a screen reader, in sight while a sort button has focus. */
+  .kit-table--stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .kit-table--stack thead:focus-within {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
   .kit-table--stack thead tr {
     display: flex;
     flex-wrap: wrap;

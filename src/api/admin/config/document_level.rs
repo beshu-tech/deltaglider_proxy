@@ -97,11 +97,8 @@ pub struct ConfigApplyResponse {
     /// On a `409` (stale `If-Match`): the document's current version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_version: Option<String>,
-    /// Path the config was written to. `None` when persist failed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub persisted_path: Option<String>,
     /// Set when the apply worked in memory but the file write failed
-    /// (`<path>: <error>`); the GUI explains that the change is lost at restart.
+    /// (the reason, never the path); the GUI explains that the change is lost at restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persist_error: Option<String>,
     /// The conversions that the apply started, with their re-encrypt jobs.
@@ -589,7 +586,6 @@ fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse) {
         existing_warnings: Vec::new(),
         error: Some(error),
         current_version: None,
-        persisted_path: None,
         persist_error: None,
         conversions: Vec::new(),
     };
@@ -626,10 +622,10 @@ fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse) {
             // `persist_to_file` is atomic (tempfile + rename); the write can
             // still fail (permissions, disk full): `persisted: false` + 500,
             // so a GitOps pipeline never mistakes it for a clean apply.
-            let (persisted_path, status, persist_error, persist_warning) = match persist {
-                Ok(path) => (Some(path), StatusCode::OK, None, None),
-                Err((_, e)) => (
-                    None,
+            let (persisted, status, persist_error, persist_warning) = match persist {
+                Ok(()) => (true, StatusCode::OK, None, None),
+                Err(e) => (
+                    false,
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Some(e.clone()),
                     Some(format!(
@@ -640,7 +636,7 @@ fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse) {
             let resp = ConfigApplyResponse {
                 atomic_writes: None,
                 applied: true,
-                persisted: persisted_path.is_some(),
+                persisted,
                 requires_restart: !restart.is_empty(),
                 warnings: [w.check_new, w.preserve, w.env, w.transition]
                     .concat()
@@ -650,7 +646,6 @@ fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse) {
                 existing_warnings: w.existing,
                 error: None,
                 current_version: None,
-                persisted_path,
                 persist_error,
                 conversions,
             };

@@ -361,7 +361,7 @@ export function useSectionEditor<Wire, Local = Wire>(
       if (resp.version) versionRef.current = resp.version;
       const lost = persistFailureText(resp);
       if (lost) message.warning(lost, 10);
-      else message.success(resp.persisted_path ? 'Applied and saved' : 'Applied');
+      else message.success(resp.persisted ? 'Applied and saved' : 'Applied');
       markApplied(pendingLocalRef.current ?? undefined);
       setApplyOpen(false);
       setPendingBody(null);

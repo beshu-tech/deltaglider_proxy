@@ -1472,11 +1472,9 @@ async fn import_zip_full_backup(
                 StatusCode::CONFLICT,
                 "config_file_read_only",
                 "config.yaml",
-                format!(
-                    "the config file {path} is read-only, so a restore that includes the \
-                     config cannot be saved and nothing is restored. Make the file writable, \
-                     or restore only users and groups (mode=iam-only)."
-                ),
+                "the config file is read-only, so a restore that includes the \
+                 config cannot be saved and nothing is restored. Make the file writable, \
+                 or restore only users and groups (mode=iam-only).",
             ));
         }
     }
@@ -1944,11 +1942,11 @@ async fn apply_secrets(
         Ok(a) => {
             // Without the file write the restore "works" until the next
             // restart, then silently reverts.
-            if let Err((path, e)) = a.persist {
-                tracing::error!("Full-backup import: persist merged config to {path} failed: {e}");
+            if let Err(e) = a.persist {
+                tracing::error!("Full-backup import: persist merged config failed: {e}");
                 return Err(BackupSecretApplyError::new(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("failed to persist merged config to {path}"),
+                    "failed to persist the merged config to the config file",
                 ));
             }
         }

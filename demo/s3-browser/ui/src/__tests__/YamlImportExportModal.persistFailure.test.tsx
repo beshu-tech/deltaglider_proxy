@@ -36,7 +36,7 @@ test('a document apply that did not persist says the change is lost at restart',
 
 // S11-2: no result of an apply shows the path of the config file on the server.
 test.each([
-  ['saved', { applied: true, persisted: true, persisted_path: '/home/op/cfg.yaml', requires_restart: false, warnings: [] }, 200],
+  ['saved', { applied: true, persisted: true, requires_restart: false, warnings: [] }, 200],
   ['not saved', { applied: true, persisted: false, requires_restart: false, warnings: [], persist_error: '/home/op/cfg.yaml: No space left on device (os error 28)' }, 500],
 ] as const)('a document apply that is %s shows no server path', async (_name, body, status) => {
   const http = mockFetch();

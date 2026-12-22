@@ -413,7 +413,7 @@ pub async fn remove_bootstrap_credentials(
     let mut warnings = match applied {
         Ok(a) => {
             let mut w = a.warnings;
-            if let Err((_, e)) = a.persist {
+            if let Err(e) = a.persist {
                 w.push(format!("{e}, so the change is lost at the next restart"));
             }
             w

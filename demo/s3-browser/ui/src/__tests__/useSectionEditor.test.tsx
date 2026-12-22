@@ -109,7 +109,7 @@ describe('dirty → validate → apply', () => {
 
   test('the PUT sends the body that was validated, not later edits (§F5)', async () => {
     http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: {} }));
-    http.on('PUT', SECTION, json({ ok: true, persisted_path: '/etc/dgp.yaml' }));
+    http.on('PUT', SECTION, json({ ok: true, persisted: true }));
     const { result, client } = await loaded();
     const invalidate = vi.spyOn(client, 'invalidateQueries');
 

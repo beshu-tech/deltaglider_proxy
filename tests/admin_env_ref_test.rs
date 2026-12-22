@@ -1468,7 +1468,7 @@ async fn one_secret_value_at_two_paths_blocks_no_save() {
     let (status, body) = (resp.status(), resp.text().await.unwrap());
     assert!(status.is_success(), "section PUT: {status} {body}");
     let body: Value = serde_json::from_str(&body).unwrap();
-    assert!(body["persisted_path"].is_string(), "{body}");
+    assert_eq!(body["persisted"], true, "{body}");
 
     let extra = crate::common::data_dir();
     let resp = admin

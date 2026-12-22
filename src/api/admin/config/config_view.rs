@@ -72,10 +72,9 @@ pub struct ConfigResponse {
     // (secrets carry no value). The GUI shows them read-only with a
     // "from env" badge instead of an empty, editable-looking input.
     env_overrides: Vec<crate::config::env_overrides::EnvOverride>,
-    // The file an apply persists to, and whether that write can work. A
+    // Whether the config file can be written (an apply persists to it). A
     // read-only file (Docker `:ro`, a Kubernetes `subPath`) keeps an apply
     // live only until the next restart; the GUI warns about it.
-    config_file_path: String,
     config_file_writable: bool,
     // The OAuth callback URI that `advanced.public_url` pins; `None` when
     // unset (the URI then follows the request's host). The SSO page shows
@@ -332,9 +331,8 @@ pub async fn get_config(State(state): State<Arc<AdminState>>) -> impl IntoRespon
     let tuning = &cfg.tuning;
     let (rate_limit_max_attempts, rate_limit_window, rate_limit_lockout) =
         state.rate_limiter.per_ip_policy();
-    let config_file_path = active_config_path(&state);
     let config_file_writable =
-        crate::config::config_file_writable(std::path::Path::new(&config_file_path));
+        crate::config::config_file_writable(std::path::Path::new(&active_config_path(&state)));
 
     let backends_info: Vec<BackendInfoResponse> =
         cfg.backends.iter().map(BackendInfoResponse::from).collect();
@@ -386,7 +384,6 @@ pub async fn get_config(State(state): State<Arc<AdminState>>) -> impl IntoRespon
             // UI can drive the `iam_mode: declarative` banner + toggle.
             iam_mode: cfg.iam_mode,
             env_overrides: crate::config::env_overrides::process_env_overrides(&cfg),
-            config_file_path,
             config_file_writable,
             oauth_callback_url: crate::api::admin::external_auth::pinned_callback_uri(
                 cfg.public_url.as_deref(),

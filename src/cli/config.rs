@@ -616,12 +616,7 @@ async fn apply_async(
     }
 
     eprintln!("applied: yes");
-    eprintln!(
-        "persisted: {}",
-        body.get("persisted_path")
-            .and_then(|v| v.as_str())
-            .unwrap_or("(path unknown)")
-    );
+    eprintln!("persisted: yes");
     if requires_restart {
         eprintln!("restart: required for some fields (see warnings)");
     }

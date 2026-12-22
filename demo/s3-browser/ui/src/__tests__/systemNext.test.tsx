@@ -187,7 +187,7 @@ test('R1-55: the paused disk strip has no Dismiss', async () => {
 });
 
 test('a read-only config file shows a banner without the server path', async () => {
-  http.on('GET', '/_/api/admin/config', config({ config_file_writable: false, config_file_path: '/etc/dgp.yaml' }));
+  http.on('GET', '/_/api/admin/config', config({ config_file_writable: false }));
   renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);
   expect(await screen.findByText(/The config file is read-only/)).toBeInTheDocument();
   expect(document.body.textContent).not.toContain('/etc/dgp.yaml');

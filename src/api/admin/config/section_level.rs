@@ -94,10 +94,10 @@ pub struct SectionApplyResponse {
     /// restart-required field, so the Apply dialog can name them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub restart_reasons: Vec<String>,
-    /// Only set on PUT success — path the persisted YAML was written to.
+    /// Only set on a PUT: whether the config file holds the change.
     /// Absent for dry-run (validate) responses.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub persisted_path: Option<String>,
+    pub persisted: Option<bool>,
     /// Only set when a PUT applied in memory but the file write failed
     /// (HTTP 500, `ok: true`): the change is lost at the next restart.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,7 +149,7 @@ fn reject(status: StatusCode, error: impl Into<String>) -> Response {
             warnings: vec![],
             requires_restart: false,
             restart_reasons: Vec::new(),
-            persisted_path: None,
+            persisted: None,
             persist_error: None,
             error: Some(error.into()),
             diff: None,
@@ -361,7 +361,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
                 existing_warnings: existing,
                 requires_restart: false,
                 restart_reasons: Vec::new(),
-                persisted_path: None,
+                persisted: None,
                 persist_error: None,
                 error: Some(error),
                 diff,
@@ -383,7 +383,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
                 existing_warnings: w.existing,
                 requires_restart: !restart.is_empty(),
                 restart_reasons: restart,
-                persisted_path: None,
+                persisted: None,
                 persist_error: None,
                 error: None,
                 diff,
@@ -402,10 +402,10 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
         } => {
             // The persist outcome is the HTTP status (200 vs. 500), the
             // warning text, and `persist_error` for the GUI.
-            let (persisted_path, status, persist_error, persist_warning) = match persist {
-                Ok(path) => (Some(path), StatusCode::OK, None, None),
-                Err((_, e)) => (
-                    None,
+            let (persisted, status, persist_error, persist_warning) = match persist {
+                Ok(()) => (true, StatusCode::OK, None, None),
+                Err(e) => (
+                    false,
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Some(e.clone()),
                     Some(format!(
@@ -425,7 +425,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
                 existing_warnings: w.existing,
                 requires_restart: !restart.is_empty(),
                 restart_reasons: restart,
-                persisted_path,
+                persisted: Some(persisted),
                 persist_error,
                 error: None,
                 diff,

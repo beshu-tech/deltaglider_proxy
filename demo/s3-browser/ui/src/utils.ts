@@ -132,7 +132,12 @@ export function relativeTime(
   const secs = Math.floor((now - t) / 1000);
   if (secs < 0) return opts.future ? `in ${formatDuration(-secs)}` : 'just now';
   if (secs < 1) return 'just now';
-  return `${formatDuration(secs)} ago`;
+  return agoText(secs);
+}
+
+/** "2h 21m ago" with non-breaking spaces: a row never wraps it to leave "ago" alone on a line. */
+export function agoText(secs: number): string {
+  return `${formatDuration(secs)} ago`.replace(/ /g, '\u00A0');
 }
 
 /** Detect the S3 endpoint from the current browser URL (same origin in single-port mode) */

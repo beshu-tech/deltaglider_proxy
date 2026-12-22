@@ -329,6 +329,8 @@ export default function JobDrawer({
         />
       );
     }
+    // A closed drawer (no job) is sliding shut: it shows no missing-rule state.
+    if (!jobId) return null;
     // A rule-kind jobId that resolves to NEITHER a live editor rule NOR a server
     // row is a stale draft reference (the draft was discarded or renamed while
     // the drawer pointed at it). Don't auto-close: show "this job no longer

@@ -51,7 +51,7 @@ test('the admin page shows a banner while the config file is read-only', async (
   http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: true }));
   http.on('GET', '/_/api/admin/config', json({
     iam_mode: 'gui', env_overrides: [],
-    config_file_writable: false, config_file_path: '/etc/deltaglider_proxy/config.yaml',
+    config_file_writable: false,
   }));
   renderWithQuery(<AdminPage onBack={() => {}} onShowShortcuts={() => {}} subPath="dashboard" canAdmin />);
   expect(await screen.findByText(/The config file is read-only/)).toBeInTheDocument();

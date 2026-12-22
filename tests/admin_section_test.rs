@@ -148,6 +148,75 @@ async fn section_get_storage_yaml_format_emits_section_key() {
 // PUT /config/section/:name
 // ═══════════════════════════════════════════════════
 
+/// No answer of the admin API names the server path of the config file; the audit says "config file".
+#[tokio::test]
+async fn an_applied_section_names_no_server_path() {
+    let server = TestServer::builder()
+        .auth("SECKEYP", "SECSECRETP")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let base = format!("{}/_/api/admin", server.endpoint());
+    let path = server.config_path().display().to_string();
+    let dir = server.config_path().parent().unwrap().display().to_string();
+
+    let put = admin
+        .put(format!("{base}/config/section/advanced"))
+        .json(&json!({ "max_delta_ratio": 0.42 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), StatusCode::OK);
+    let put = put.text().await.unwrap();
+    let body: serde_json::Value = serde_json::from_str(&put).unwrap();
+    assert_eq!(body["persisted"], true, "{put}");
+
+    let apply = admin
+        .post(format!("{base}/config/apply"))
+        .json(&json!({ "yaml": std::fs::read_to_string(server.config_path()).unwrap() }))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let config = admin
+        .get(format!("{base}/config"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let audit = admin
+        .get(format!("{base}/audit?limit=200"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for (what, text) in [
+        ("section put", &put),
+        ("document apply", &apply),
+        ("config", &config),
+        ("audit", &audit),
+    ] {
+        assert!(
+            !text.contains(&path),
+            "{what} names the config file: {text}"
+        );
+        // The runtime config reports the spool directory, which can share the folder.
+        if what != "config" {
+            assert!(!text.contains(&dir), "{what} names the config dir: {text}");
+        }
+    }
+    assert!(
+        audit.contains("\"target\":\"config file\""),
+        "audit target: {audit}"
+    );
+}
+
 #[tokio::test]
 async fn section_put_advanced_max_delta_ratio_persists_and_diffs() {
     // Start from a non-default ratio so the diff has both `before` and
@@ -174,9 +243,9 @@ async fn section_put_advanced_max_delta_ratio_persists_and_diffs() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(body["ok"], true);
-    assert!(
-        body["persisted_path"].is_string(),
-        "persisted_path must be set on PUT success, got: {body}"
+    assert_eq!(
+        body["persisted"], true,
+        "persisted must be set on PUT success, got: {body}"
     );
 
     // The diff must surface max_delta_ratio's before/after. f32 → JSON
@@ -575,7 +644,7 @@ async fn section_validate_is_dry_run_no_state_change() {
             < 1e-3
     );
     // No persist happened.
-    assert!(body["persisted_path"].is_null());
+    assert!(body["persisted"].is_null());
 
     // Field-level GET still shows the original value — state wasn't mutated.
     let resp = admin
