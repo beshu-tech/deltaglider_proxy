@@ -323,7 +323,7 @@ pub async fn list_bucket_origins(
     let mut bucket_list = engine
         .list_bucket_origins()
         .await
-        .map_err(|e| AdminError::internal(format!("failed to list bucket origins: {e}")))?;
+        .map_err(AdminError::from)?;
     {
         let cfg = state.config.read().await;
         flag_gated_backends(
@@ -477,7 +477,7 @@ pub async fn create_bucket_on_backend(
         .load()
         .list_bucket_origins()
         .await
-        .map_err(|e| AdminError::internal(format!("failed to list buckets: {e}")))?;
+        .map_err(AdminError::from)?;
     if existing
         .iter()
         .any(|b| b.name.eq_ignore_ascii_case(&bucket_key))
@@ -551,7 +551,16 @@ pub async fn create_bucket_on_backend(
                 .load()
                 .create_bucket(&bucket_key)
                 .await
-                .map_err(|e| AdminError::invalid(e.to_string()))
+                .map_err(|e| {
+                    // An outage stays 503 and a request fault 4xx; any other failure keeps its text.
+                    let text = e.to_string();
+                    let mapped = AdminError::from(e);
+                    if mapped.status_code() == StatusCode::INTERNAL_SERVER_ERROR {
+                        AdminError::invalid(text)
+                    } else {
+                        mapped
+                    }
+                })
         },
     )
     .await;
@@ -1095,7 +1104,7 @@ pub async fn legacy_key_usage(
     let origins = engine
         .list_bucket_origins()
         .await
-        .map_err(|e| AdminError::internal(format!("failed to list buckets: {e}")))?;
+        .map_err(AdminError::from)?;
     let mut usage = LegacyKeyUsage {
         backend: name.clone(),
         limit,

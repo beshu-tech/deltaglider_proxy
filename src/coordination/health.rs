@@ -912,8 +912,10 @@ pub async fn reprobe_all(health: &Arc<BackendHealthCache>, config: &crate::confi
         );
         targets
     };
+    // A backend that the recheck task owns is probed by it alone: its pace is `RecheckPace`.
     let mut probes: futures::stream::FuturesUnordered<_> = targets
         .into_iter()
+        .filter(|(name, _, _)| !health.rechecking.lock().contains(name))
         .map(|(name, backend, fallback)| async move {
             let started = std::time::Instant::now();
             let verdict = probe_running_backend_health(&backend, fallback.as_deref()).await;
@@ -992,6 +994,10 @@ async fn probe_with(
     create_root: bool,
     attempts: u32,
 ) -> HealthVerdict {
+    #[cfg(test)]
+    if let Some(verdict) = probe_count::answer(config) {
+        return verdict;
+    }
     match config {
         BackendConfig::Filesystem { path, .. } => {
             // The engine's own rule: adoption before it goes live, the marker after.
@@ -1029,6 +1035,36 @@ async fn probe_with(
             }
             last
         }
+    }
+}
+
+/// Test seam: counts the probes of a registered definition and answers `Unreachable` at once.
+#[cfg(test)]
+pub(crate) mod probe_count {
+    use super::*;
+
+    static COUNTS: std::sync::LazyLock<parking_lot::Mutex<HashMap<String, usize>>> =
+        std::sync::LazyLock::new(Default::default);
+
+    pub(crate) fn register(config: &BackendConfig) {
+        COUNTS.lock().insert(fingerprint(config), 0);
+    }
+
+    pub(crate) fn probes(config: &BackendConfig) -> usize {
+        COUNTS
+            .lock()
+            .get(&fingerprint(config))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(super) fn answer(config: &BackendConfig) -> Option<HealthVerdict> {
+        let mut counts = COUNTS.lock();
+        let n = counts.get_mut(&fingerprint(config))?;
+        *n += 1;
+        Some(HealthVerdict::Unreachable {
+            detail: "probe counted".into(),
+        })
     }
 }
 
@@ -1376,15 +1412,19 @@ pub fn health_refusal(
         gated_backend(&cfg, bucket, routed)?
     };
     let verdict = health.get(&backend_name, &backend_cfg)?;
-    verdict.is_gating().then(|| {
-        format!(
-            "bucket '{bucket}' is on backend '{backend_name}', which is currently \
-             unavailable: {}. Requests are blocked until the backend recovers \
-             (re-checked every {}s); see Storage → Backends for live status",
-            verdict.cause(),
-            health_probe_interval().map_or(30, |d| d.as_secs())
-        )
-    })
+    verdict
+        .is_gating()
+        .then(|| blocked_message(bucket, &backend_name, &verdict.cause()))
+}
+
+/// Pure: what a request to a bucket of a gated backend is told. It names no interval: the pace
+/// of the recheck is [`RecheckPace`], and a number here would drift from it.
+fn blocked_message(bucket: &str, backend: &str, cause: &str) -> String {
+    format!(
+        "bucket '{bucket}' is on backend '{backend}', which is currently unavailable: {cause}. \
+         Requests are blocked until the backend recovers. The proxy checks it again by itself; \
+         see Storage → Backends for live status"
+    )
 }
 
 /// The backend whose health gates `bucket`: where the router sends it
@@ -1441,6 +1481,14 @@ pub async fn hot_apply_health_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text of a gated request names no interval: it cannot drift from `RecheckPace`.
+    #[test]
+    fn the_blocked_message_names_no_interval() {
+        let text = blocked_message("b", "n", "c");
+        assert!(!text.chars().any(|c| c.is_ascii_digit()), "{text}");
+        assert!(text.contains("checks it again by itself"), "{text}");
+    }
 
     #[test]
     fn classify_probe_signal_truth_table() {
@@ -1673,6 +1721,41 @@ mod tests {
         assert!(cache.rechecking.lock().contains("hetzner-fsn1"));
         spawn_recheck(&cache, &config, "hetzner-fsn1", &fp);
         assert_eq!(cache.rechecking.lock().len(), 1);
+    }
+
+    /// A down backend has ONE probe loop: the health round leaves a backend that the recheck task owns alone.
+    /// 4 minutes on paused time: 120 probes at 1 s, then 24 at 5 s (the round adds 8 more when it also probes).
+    #[tokio::test(start_paused = true)]
+    async fn a_down_backend_is_probed_by_one_loop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, cfg) = fs_backend("hetzner-fsn1", &dir.path().join("root"));
+        let fp = fingerprint(&cfg);
+        probe_count::register(&cfg);
+        let cache = Arc::new(BackendHealthCache::default());
+        cache.set(
+            "hetzner-fsn1",
+            &cfg,
+            HealthVerdict::Unreachable { detail: "x".into() },
+        );
+        spawn_recheck(&cache, &config, "hetzner-fsn1", &fp);
+        // The health loop of main.rs: a round every 30 s, the first at once.
+        let rounds = tokio::spawn({
+            let (cache, config) = (cache.clone(), config.clone());
+            async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+                loop {
+                    tick.tick().await;
+                    reprobe_all(&cache, &config).await;
+                }
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_secs(240)).await;
+        rounds.abort();
+        let probes = probe_count::probes(&cfg);
+        assert!(
+            (143..=145).contains(&probes),
+            "{probes} probes in 4 minutes"
+        );
     }
 
     /// A closed backend is probed once a second at most, and each recheck is one request.

@@ -3502,6 +3502,31 @@ async fn test_filter_preview_classifies_real_keys() {
     assert_eq!(one["keys"][0]["glob"], "*.tmp", "{one}");
 }
 
+/// A bucket that the S3 backend does not have is the caller's 404 with a plain sentence, never a scrubbed 500. Needs MinIO.
+#[tokio::test]
+async fn test_filter_preview_of_a_missing_bucket_is_a_404() {
+    skip_unless_minio!();
+    let server = TestServer::builder()
+        .s3_endpoint(&common::minio_endpoint_url())
+        .env("DGP_BACKEND_ALLOW_LOCAL", "true")
+        .build()
+        .await;
+    let admin = common::admin_http_client(&server.endpoint()).await;
+    let resp = admin
+        .post(format!(
+            "{}/_/api/admin/jobs/filter-preview",
+            server.endpoint()
+        ))
+        .json(&serde_json::json!({ "bucket": "abc", "include_globs": ["*.zip"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 404);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["error"], "not_found", "{body}");
+    assert_eq!(body["message"], "Bucket abc does not exist.", "{body}");
+}
+
 /// `GET /jobs/runs`: rule runs and one-offs on one list, newest first,
 /// with filters and a cursor. A run that changed nothing shows only on
 /// request.

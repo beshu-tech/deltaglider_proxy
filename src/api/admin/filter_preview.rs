@@ -294,7 +294,10 @@ pub async fn filter_preview(
                 .await
                 .map_err(|e| match &*e {
                     crate::iam::listing::ListingError::Engine(e) => AdminError::engine(e),
-                    other => AdminError::invalid(format!("{other:?}")),
+                    crate::iam::listing::ListingError::ScanBudgetSpent => AdminError::invalid(
+                        "the folder holds more objects you cannot see than one listing may read; \
+                         use a narrower prefix",
+                    ),
                 })?;
             let truncated = sample.1;
             (sample, truncated)

@@ -328,7 +328,10 @@ impl AdminError {
             tracing::warn!("admin API 503: {e}");
             return Self::unavailable(BACKEND_DOWN_MESSAGE);
         }
-        Self::internal(e.to_string())
+        match client_fault(e) {
+            Some((status, message)) => Self::status(status, message),
+            None => Self::internal(e.to_string()),
+        }
     }
 
     /// [`From<EngineError>`], for an error that the caller only borrows.
@@ -337,6 +340,28 @@ impl AdminError {
             crate::deltaglider::EngineError::Storage(s) => Self::storage(s),
             other => Self::internal(other.to_string()),
         }
+    }
+}
+
+/// Pure: a storage failure that the request caused (a bucket that does not exist, a name the
+/// backend refuses): its 4xx and a plain sentence. `None` = the server's fault.
+fn client_fault(e: &StorageError) -> Option<(StatusCode, String)> {
+    match e {
+        StorageError::BucketNotFound(b) => {
+            Some((StatusCode::NOT_FOUND, format!("Bucket {b} does not exist.")))
+        }
+        StorageError::InvalidBucketName(_) => Some((StatusCode::BAD_REQUEST, e.to_string())),
+        StorageError::BucketNotEmpty(_) | StorageError::BucketReserved(_) => {
+            Some((StatusCode::CONFLICT, e.to_string()))
+        }
+        StorageError::ClientRefused { status, code } => {
+            let status = StatusCode::from_u16(*status)
+                .ok()
+                .filter(|s| s.is_client_error())
+                .unwrap_or(StatusCode::BAD_REQUEST);
+            Some((status, format!("The backend refused the request ({code}).")))
+        }
+        _ => None,
     }
 }
 
@@ -626,6 +651,40 @@ mod tests {
         ] {
             assert_eq!(e.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /// A failure that the request caused is a 4xx with a plain sentence, on every path.
+    #[tokio::test]
+    async fn a_storage_failure_that_the_request_caused_is_a_4xx() {
+        use crate::deltaglider::EngineError;
+        let missing = || StorageError::BucketNotFound("abc".into());
+        for e in [
+            AdminError::from(missing()),
+            AdminError::from(EngineError::Storage(missing())),
+        ] {
+            let (st, _, body) = parts(e.into_response()).await;
+            assert_eq!(st, StatusCode::NOT_FOUND);
+            assert_eq!(
+                body,
+                serde_json::json!({ "error": "not_found", "message": "Bucket abc does not exist." })
+            );
+        }
+        let status = |e: StorageError| AdminError::from(e).status_code();
+        assert_eq!(
+            status(StorageError::InvalidBucketName("x".into())),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(StorageError::BucketNotEmpty("x".into())),
+            StatusCode::CONFLICT
+        );
+        let refused = |status| StorageError::ClientRefused {
+            status,
+            code: "InvalidLocationConstraint".into(),
+        };
+        assert_eq!(status(refused(400)), StatusCode::BAD_REQUEST);
+        assert_eq!(status(refused(409)), StatusCode::CONFLICT);
+        assert_eq!(status(refused(500)), StatusCode::BAD_REQUEST);
     }
 
     #[test]
