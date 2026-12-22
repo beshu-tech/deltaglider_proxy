@@ -16,6 +16,7 @@ import { Icon, LeaveMark, type IconName } from './Icon';
 import { breakable } from './Breakable';
 import { Paragraphs } from './Paragraphs';
 import { FIELD, focusWhenPresent } from './focus';
+import { isLongChoice } from './logic';
 
 /**
  * A group of rows in a rounded box; the caption below explains the group.
@@ -350,7 +351,7 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
 }) {
   const id = useId();
   return (
-    <div className="kit-row kit-srow">
+    <div className="kit-row kit-srow" data-long-choice={isLongChoice(options.find((o) => o.value === value)?.label ?? '') || undefined}>
       <span className="kit-row__text">
         <label htmlFor={id} className="kit-row__label">{title}</label>
         {subtitle !== undefined && <span className="kit-row__sub">{breakable(subtitle)}</span>}

@@ -9,6 +9,7 @@ import { Modal, message } from 'antd';
 import {
   exportBackup,
   importBackup,
+  restoreFileSentence,
   ImportBackupError,
   type ImportBackupMode,
   type ImportIamMode,
@@ -60,7 +61,7 @@ export function useBackupImportExport() {
           status: e.status,
           response: e.response,
         });
-        message.error(e.message, 8);
+        message.error(restoreFileSentence(e) ?? e.message, 8);
       } else {
         console.error('Full backup restore failed before request', e);
         message.error('Import failed: ' + normalizeUiError(e, 'invalid file'));

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { checkedKeys, collapseCrumbs, nextSort, paneMode, secondsLeft, toastLift, toastTimeout } from '../kit/logic';
+import { checkedKeys, collapseCrumbs, isLongChoice, nextSort, paneMode, secondsLeft, toastLift, toastTimeout } from '../kit/logic';
 import { BREAKPOINT } from '../components/shared-styles';
 
 describe('kit logic', () => {
@@ -10,6 +10,14 @@ describe('kit logic', () => {
     expect(s).toEqual({ column: 'size', order: 'descend' });
     s = nextSort(s, 'size');
     expect(s).toEqual({ column: 'size', order: 'ascend' });
+  });
+
+  test('a select on a phone stacks under its label only when the chosen value is long, whatever the longest option is', () => {
+    expect(isLongChoice('Every bucket')).toBe(false);
+    expect(isLongChoice('Every status')).toBe(false);
+    expect(isLongChoice('r'.repeat(18))).toBe(false);
+    expect(isLongChoice('r'.repeat(19))).toBe(true);
+    expect(isLongChoice('releases-mirror-of-the-long-name-bucket')).toBe(true);
   });
 
   test('crumbs: short paths show whole; long paths keep the first and the last two', () => {

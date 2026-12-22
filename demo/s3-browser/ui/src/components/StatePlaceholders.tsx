@@ -181,6 +181,9 @@ export function EmptyState({
             lineHeight: 1.45,
             marginTop: compact ? SPACE.xxs : SPACE.xs,
             maxWidth: 420,
+            // A long path or name in the hint breaks anywhere rather than past the page edge.
+            overflowWrap: 'anywhere',
+            minWidth: 0,
           }}
         >
           {hint}

@@ -1535,12 +1535,12 @@
 .kit-select:focus-visible {
   outline: none;
 }
-/* A phone: a long choice never clips; the dropdown drops to its own line, the full row wide. */
+/* A phone: a long chosen value never clips; its dropdown drops to its own line, the full row wide. The longest option does not decide: a short value stays beside its label. */
 @media (max-width: 599px) {
-  .kit-srow {
+  .kit-srow[data-long-choice] {
     flex-wrap: wrap;
   }
-  .kit-select {
+  .kit-srow[data-long-choice] .kit-select {
     max-width: 100%;
   }
 }

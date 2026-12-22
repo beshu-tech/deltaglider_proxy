@@ -1,6 +1,7 @@
 import { Button, Modal } from 'antd';
 import { type ConflictChoice, type TransferConflicts, conflictConfirm } from '../bulkConflicts';
 import { OVERWRITE_ANSWERS } from '../overwriteWords';
+import { AnswerFooter } from './AnswerFooter';
 
 /**
  * THE question of a write that would replace existing objects (bulk copy, move, upload): skip them,
@@ -24,7 +25,7 @@ export function askOverwrite({ title, body }: { title: string; body: string[] })
       keyboard: true,
       onCancel: () => resolve('cancel'),
       footer: (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+        <AnswerFooter>
           <Button onClick={() => answer('cancel')}>Cancel</Button>
           <Button danger onClick={() => answer('overwrite')}>
             {OVERWRITE_ANSWERS.replace}
@@ -32,7 +33,7 @@ export function askOverwrite({ title, body }: { title: string; body: string[] })
           <Button type="primary" onClick={() => answer('skip')}>
             {OVERWRITE_ANSWERS.skip}
           </Button>
-        </div>
+        </AnswerFooter>
       ),
     });
   });

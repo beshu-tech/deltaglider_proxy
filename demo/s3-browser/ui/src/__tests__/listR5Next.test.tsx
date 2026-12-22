@@ -1,5 +1,6 @@
 // UX hunt r5 on the Objects screen: the sidebar's public marker and New Bucket, the bucket total with its quota, the filtered count, columns that stay put in selection mode.
 import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test } from 'vitest';
 import type { WhoamiResponse } from '../adminApi';
 import { queryClient } from '../queries/client';
@@ -57,14 +58,15 @@ test('a session that is not an administrator sees no public marker and sends no 
   expect(http.calls.filter((c) => c.path.startsWith('/_/api/admin/config'))).toEqual([]);
 });
 
-test('the sidebar offers New Bucket… to an administrator only, and it opens Settings › Buckets with the dialog', async () => {
+test('the sidebar offers New Bucket… to an administrator only, and it opens the dialog on the Objects page', async () => {
   const { unmount } = admin();
-  const link = await within(await sidebar()).findByRole('link', { name: 'New Bucket…' });
-  expect(link).toHaveAttribute('href', '/_/admin/storage/buckets?ui=next&new=bucket');
+  const button = await within(await sidebar()).findByRole('button', { name: 'New Bucket…' });
+  await userEvent.setup().click(button);
+  expect(await screen.findByRole('dialog', { name: 'New Bucket' })).toBeInTheDocument();
   unmount();
   showObjects(DELETER, { props: { adminSession: false, includeBucketOrigins: false } });
   await within(await sidebar()).findByRole('link', { name: /^releases/ });
-  expect(screen.queryByRole('link', { name: 'New Bucket…' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New Bucket…' })).toBeNull();
 });
 
 test('the header shows the bucket total and the share of the quota; a bucket with no counter shows none', async () => {

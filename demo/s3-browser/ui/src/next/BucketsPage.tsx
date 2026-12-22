@@ -178,16 +178,38 @@ function useDeleteBucket(after: (name: string) => void) {
   };
 }
 
+/** The New Bucket dialog with the reads it needs and the create; it shows once they are loaded, from Settings › Buckets and from the Objects sidebar. */
+export function NewBucketFlow({ navigate, onClose, onSessionExpired }: Pick<PageProps, 'navigate' | 'onSessionExpired'> & { onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { config, rows: all } = useBucketData(onSessionExpired);
+  const backends = useBackends();
+  if (!all || !backends.data) return null;
+  return (
+    <NewBucketDialog
+      existing={all.map((r) => r.name)}
+      backends={backends.data.backends}
+      defaultBackend={config.data?.default_backend ?? backends.data.default_backend}
+      onClose={onClose}
+      onSessionExpired={onSessionExpired}
+      create={async (name, on) => {
+        await createBucket(name, on);
+        await refetchBuckets(qc);
+        onClose();
+        toast({ title: `Bucket ${name} created` });
+        navigate(bucketHref(name));
+      }}
+    />
+  );
+}
+
 /** Settings › Buckets: a filtered, sorted table of the buckets; New Bucket… is in the top bar. */
 export function BucketsList({ search, navigate, onSessionExpired, creating, onCreatingChange }: PageProps & {
   search: string;
   creating: boolean;
   onCreatingChange: (open: boolean) => void;
 }) {
-  const toast = useToast();
-  const qc = useQueryClient();
   const { config, rows: all, loading, error, retry } = useBucketData(onSessionExpired);
-  const backends = useBackends();
   const phone = useIsNarrow(BREAKPOINT.phone);
   const [deleting, setDeleting] = useState<string | null>(null);
   const remove = useDeleteBucket(() => setDeleting(null));
@@ -291,22 +313,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
         <p className="next-caption">{leafCaption('storage/buckets')}</p>
       </header>
       <div className="next-stack">{content}</div>
-      {creating && all && backends.data && (
-        <NewBucketDialog
-          existing={all.map((r) => r.name)}
-          backends={backends.data.backends}
-          defaultBackend={config.data?.default_backend ?? backends.data.default_backend}
-          onClose={() => onCreatingChange(false)}
-          onSessionExpired={onSessionExpired}
-          create={async (name, on) => {
-            await createBucket(name, on);
-            await refetchBuckets(qc);
-            onCreatingChange(false);
-            toast({ title: `Bucket ${name} created` });
-            navigate(bucketHref(name));
-          }}
-        />
-      )}
+      {creating && <NewBucketFlow navigate={navigate} onClose={() => onCreatingChange(false)} onSessionExpired={onSessionExpired} />}
       <DeleteBucketDialog
         bucket={deleting}
         hasSettings={Boolean(deleting) && hasStoredSettings(config.data?.bucket_policies, deleting ?? '')}

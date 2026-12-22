@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { ADMIN_IA } from '../components/adminNavigation';
-import { classicAdminHref, leafCaption, newBucketHref, wantsNewBucket, withoutNewBucket, settingsGroups, titleCase, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
+import { classicAdminHref, leafCaption, settingsGroups, titleCase, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
 
 describe('settingsNav', () => {
   test('the sidebar is the admin IA: every group as a category, every leaf in order, but a view of the switcher', () => {
@@ -81,11 +81,4 @@ describe('settingsNav', () => {
     expect(leafCaption('storage/backends')).toBe('Storage backends, connection tests, encryption at rest');
     expect(leafCaption('no/such/leaf')).toBeUndefined();
   });
-});
-
-test('the New Bucket link opens the dialog on Settings › Buckets, and closing it takes the request out of the URL', () => {
-  expect(newBucketHref()).toBe('/_/admin/storage/buckets?ui=next&new=bucket');
-  expect(wantsNewBucket('?ui=next&new=bucket')).toBe(true);
-  expect(wantsNewBucket('?ui=next')).toBe(false);
-  expect(withoutNewBucket(newBucketHref())).toBe('/_/admin/storage/buckets?ui=next');
 });

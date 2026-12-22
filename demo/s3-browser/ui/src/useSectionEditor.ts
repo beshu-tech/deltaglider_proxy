@@ -38,7 +38,8 @@
  * leave it off for whole-section editing.
  */
 import { createElement, useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Modal, Space, Typography, message } from 'antd';
+import { Button, Modal, Typography, message } from 'antd';
+import { AnswerFooter } from './components/AnswerFooter';
 import { useQueryClient } from '@tanstack/react-query';
 import type { SectionApplyResponse, SectionName } from './adminApi';
 import { ConfigConflictError, getSectionVersioned, validateSection } from './adminApi';
@@ -312,27 +313,30 @@ export function useSectionEditor<Wire, Local = Wire>(
     const dialog = Modal.confirm({
       title: SECTION_CONFLICT_TITLE,
       content: createElement(
-        Space,
-        { orientation: 'vertical', size: 8 },
-        createElement(
-          Typography.Text,
-          null,
-          'Your edits are not applied, and they are still here. Review them against the new version (the next dialog shows what your apply changes now), or reload the section and lose your edits.'
-        ),
-        createElement(
-          Button,
-          {
-            danger: true,
-            onClick: () => {
-              dialog.destroy();
-              void refresh();
-            },
-          },
-          'Reload (discard my edits)'
-        )
+        Typography.Text,
+        null,
+        'Your edits are not applied, and they are still here. Review them against the new version (the next dialog shows what your apply changes now), or reload the section and lose your edits.'
       ),
       okText: 'Review my edits against the new version',
       cancelText: 'Keep editing',
+      footer: (_, { OkBtn, CancelBtn }) =>
+        createElement(
+          AnswerFooter,
+          null,
+          createElement(CancelBtn),
+          createElement(
+            Button,
+            {
+              danger: true,
+              onClick: () => {
+                dialog.destroy();
+                void refresh();
+              },
+            },
+            'Reload (discard my edits)'
+          ),
+          createElement(OkBtn)
+        ),
       onOk: async () => {
         try {
           versionRef.current = (await getSectionVersioned<Wire>(section)).version;

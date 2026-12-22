@@ -10,7 +10,7 @@ import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { useMainMenu } from './interfaceMenu';
-import { SETTINGS_HOME, newBucketHref, settingsHref, switcherViews } from './settingsNav';
+import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { docHref } from './docsView';
 import { useDemoData } from '../hooks/useDemoData';
 import { useBucketAvailability } from '../hooks/useBucketAvailability';
@@ -55,6 +55,7 @@ import { useCopy, useDownload } from './useObjectActions';
 import TransferDialog from './TransferDialog';
 import ShareDialog from './ShareDialog';
 import NewFolderDialog from './NewFolderDialog';
+import { NewBucketFlow } from './BucketsPage';
 import RenameDialog from './RenameDialog';
 import SearchPanel from './SearchPanel';
 import { folderOf, parseSearchView, requestSearchStart, withSearchView } from './searchView';
@@ -272,6 +273,7 @@ export default function ObjectsPage({
   const [about, setAbout] = useState(false);
   const [share, setShare] = useState<string | null>(null);
   const [newFolder, setNewFolder] = useState(false);
+  const [creatingBucket, setCreatingBucket] = useState(false);
   const [rename, setRename] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
@@ -282,7 +284,7 @@ export default function ObjectsPage({
   const mainRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const dialogOpen = ask !== null || transfer !== null || about || share !== null || newFolder || rename !== null || uploadOpen;
+  const dialogOpen = ask !== null || transfer !== null || about || share !== null || newFolder || creatingBucket || rename !== null || uploadOpen;
 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
@@ -863,10 +865,9 @@ export default function ObjectsPage({
             </div>
           )}
           {caps.canCreateBucket && (
-            <Link className="kit-btn kit-btn--flat next-side-new" href={newBucketHref()}>
-              <Icon name="add" />
-              New Bucket…
-            </Link>
+            <div className="next-side-new">
+              <IconButton label="New Bucket" icon="add" text="New Bucket…" onPress={() => setCreatingBucket(true)} />
+            </div>
           )}
         </>
       }
@@ -1102,6 +1103,7 @@ export default function ObjectsPage({
           }}
         />
       )}
+      {creatingBucket && <NewBucketFlow navigate={navigate} onClose={() => setCreatingBucket(false)} onSessionExpired={onSessionExpired} />}
       {newFolder && (
         <NewFolderDialog
           bucket={bucket}

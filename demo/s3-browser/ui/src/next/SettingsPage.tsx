@@ -38,7 +38,7 @@ import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
 import { docHref } from './docsView';
-import { classicAdminHref, SETTINGS_HOME, settingsGroups, settingsHref, switcherViews, wantsNewBucket, withoutNewBucket } from './settingsNav';
+import { classicAdminHref, SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
 export interface SettingsPageProps {
   route: SettingsRoute;
@@ -77,12 +77,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
   const [about, setAbout] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
   const [creatingGroup, setCreatingGroup] = useState(false);
-  // The Objects sidebar's New Bucket… opens the dialog through the URL; closing it takes the request out.
-  const [creatingBucket, setCreatingBucket] = useState(() => route.page === 'buckets' && wantsNewBucket(search));
-  const creatingBucketChange = (open: boolean) => {
-    setCreatingBucket(open);
-    if (!open && wantsNewBucket(search)) navigate(withoutNewBucket(window.location.pathname + window.location.search), { replace: true });
-  };
+  const [creatingBucket, setCreatingBucket] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState<Set<number>>(() => new Set());
   const selecting = route.page === 'users' && selectedUsers.size > 0;
   const mainRef = useRef<HTMLElement>(null);
@@ -148,7 +143,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
               {route.page === 'backends' && <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'backend' && <BackendDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'buckets' && (
-                <BucketsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} creating={creatingBucket} onCreatingChange={creatingBucketChange} />
+                <BucketsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} creating={creatingBucket} onCreatingChange={setCreatingBucket} />
               )}
               {route.page === 'bucket' && <BucketDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'users' && (

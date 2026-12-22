@@ -2415,3 +2415,20 @@ code, kbd, pre, samp, .ant-typography code,
 .ant-switch.ant-switch-disabled:not(.ant-switch-loading) {
   opacity: 0.45;
 }
+
+/* The footer of a classic dialog with several answers: one row, each button grows, one that does not fit wraps whole. */
+.dg-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dg-answers > .ant-btn {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+/* A dialog title is a block whose text area stops before the close button in the corner, at every width and every line. */
+.ant-modal-container:has(> .ant-modal-close) :is(.ant-modal-title, .ant-modal-confirm-title) {
+  display: block;
+  padding-inline-end: 32px;
+}

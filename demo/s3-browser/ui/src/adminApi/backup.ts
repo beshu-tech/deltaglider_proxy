@@ -90,6 +90,12 @@ export class ImportBackupError extends Error {
   }
 }
 
+/** The plain sentence of a refused restore file ("not a valid zip" from the unpack stage), or null when the text needs no rewrite. */
+export function restoreFileSentence(e: unknown): string | null {
+  if (!(e instanceof ImportBackupError) || e.response?.stage !== 'parse_zip') return null;
+  return /not a valid zip/i.test(e.response.detail ?? '') ? 'This file is not a backup zip.' : null;
+}
+
 async function parseImportBackupError(res: Response): Promise<ImportBackupError> {
   const text = await res.text().catch(() => '');
   try {

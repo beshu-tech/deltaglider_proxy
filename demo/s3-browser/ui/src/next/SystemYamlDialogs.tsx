@@ -5,6 +5,7 @@ import {
   exportFullIamYaml,
   getSectionYaml,
   importBackup,
+  restoreFileSentence,
   type IamImportSummary,
   type ImportBackupMode,
   type ImportBackupResult,
@@ -255,7 +256,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
       return;
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(failureText(e, 'The proxy did not restore the backup')));
+      else setError(restoreFileSentence(e) ?? fieldSentence(failureText(e, 'The proxy did not restore the backup')));
     }
     setBusy(false);
   };
