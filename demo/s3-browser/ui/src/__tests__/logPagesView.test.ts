@@ -52,7 +52,7 @@ describe('Sessions', () => {
 
   test('on a phone the lines under a name hold how, when and the address; no address, no line', () => {
     const sort = parseSessionsQuery('').sort;
-    expect(phoneDetails(visibleSessions(rows, 'AKBOB', sort)[0])).toEqual([expect.stringMatching(/ · 1h ago$/), 'From 10.0.0.1']);
+    expect(phoneDetails(visibleSessions(rows, 'AKBOB', sort)[0])).toEqual([expect.stringMatching(/ · 1h\u00A0ago$/), 'From 10.0.0.1']);
     expect(phoneDetails(visibleSessions(rows, 'ccc', sort)[0])).toEqual(['Bootstrap password · 10m ago']);
   });
 

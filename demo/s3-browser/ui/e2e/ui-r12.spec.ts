@@ -55,7 +55,7 @@ test.describe('390 px', () => {
   test('next Sessions: no line of a row starts with "ago"', async ({ page, baseURL }) => {
     await signIn(page, baseURL, 'next');
     const sessions = [43, 2, 17, 59].map((m, i) => ({
-      id: `sess-${i}-0123456789abcdef`, ip: `10.0.0.${i + 1}`, age_secs: m * 60 + (i === 1 ? 7200 : 0), admin_gui: true, auth: 'password', identity: null, current: i === 0,
+      id: `sess-${i}-0123456789abcdef`, ip: `10.0.0.${i + 1}`, age_secs: m * 60 + (i === 1 ? 7200 : 0), admin_gui: false, auth: 'iam_browser', identity: 'AKDANA', current: i === 0,
     }));
     await page.route('**/_/api/admin/sessions', (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { sessions: sessions } }) : route.continue()));
     await page.goto('/_/admin/access/sessions?ui=next');
@@ -91,7 +91,8 @@ test('classic New user: a name that exists is in view and has focus after Create
   await page.setViewportSize({ width: 1280, height: 560 });
   await page.route('**/_/api/admin/users', (route) => {
     if (route.request().method() === 'POST') return route.fulfill({ status: 409, json: { error: 'conflict', message: 'A user with this name exists' } });
-    return route.fulfill({ json: [] });
+    // One user exists, so the first-user question does not come before the create.
+    return route.fulfill({ json: [{ id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [], auth_source: 'local', version: 'v1' }] });
   });
   await page.goto('/_/admin/access/users?ui=classic');
   await page.getByTestId('md-new-users').click();

@@ -12,7 +12,7 @@ test('a good scrape says when it was read; none says nothing', () => {
 test('a failed refresh says so and gives the age of the figures on screen', () => {
   const f = metricsFreshness(NOW - 125_000, new ApiError('Metrics scrape failed', 503), NOW);
   expect(f?.stale).toBe(true);
-  expect(f?.text).toMatch(/^The last refresh failed\. [^.]+\. These figures are from 2m.* ago$/);
+  expect(f?.text).toMatch(/^The last refresh failed\. [^.]+\. These figures are from 2m.*\u00A0ago$/);
 });
 
 test('a down backend is said instead of "Updated", and a failed refresh still wins', () => {

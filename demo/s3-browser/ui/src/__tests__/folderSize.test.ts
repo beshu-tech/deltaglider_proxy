@@ -18,5 +18,5 @@ test('folderSizeTitle: hover text wording and the age of the scan', () => {
   assert.match(folderSizeTitle(2, 'about'), /^2 files\. About this size/);
   assert.doesNotMatch(folderSizeTitle(2, 'exact'), /Scanned/);
   const now = Date.parse('2026-12-01T01:00:00Z');
-  assert.match(folderSizeTitle(2, 'exact', '2026-12-01T00:00:00Z', now), /Scanned 1h ago\.$/);
+  assert.match(folderSizeTitle(2, 'exact', '2026-12-01T00:00:00Z', now), /Scanned 1h\u00A0ago\.$/);
 });
