@@ -10,7 +10,7 @@ import { BoxedGroup, EmptyRow, EntryRow, LinkRow, PropertyRow, RadioRows, Switch
 import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { durationError, TICK_MIN } from '../components/jobs/humanDuration';
+import { durationError, LIMITS, limitText } from '../components/jobs/humanDuration';
 import { relativeTime } from '../utils';
 import { Callout, DialogError, DialogStatus, Note } from './DialogParts';
 import { failureText } from './errorText';
@@ -225,8 +225,8 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
 }
 
 const TICK_TEXT: Record<RuleKind, { title: string; caption: string; example: string }> = {
-  replication: { title: 'Check Every', caption: 'How often the proxy looks for due rules and copies new writes. A duration such as 30s, at least 5s', example: '30s' },
-  lifecycle: { title: 'Run Each Rule Every', caption: 'A rule runs again this long after its last run ended. A duration such as 1h or 1d, at least 1m', example: '1h' },
+  replication: { title: 'Check Every', caption: `How often the proxy looks for due rules and copies new writes. A duration such as 30s, from ${limitText(LIMITS.replicationTick.min)} to ${limitText(LIMITS.replicationTick.max)}`, example: '30s' },
+  lifecycle: { title: 'Run Each Rule Every', caption: `A rule runs again this long after its last run ended. A duration such as 1h or 1d, from ${limitText(LIMITS.lifecycleTick.min)} to ${limitText(LIMITS.lifecycleTick.max)}`, example: '1h' },
 };
 
 /** The tick of a kind: a duration, sent alone. */
@@ -235,7 +235,7 @@ export function TickDialog({ kind, value, save, onClose, onSessionExpired }: { k
   const [text, setText] = useState(value);
   const { touch, shown } = useTouched<'tick'>();
   const t = text.trim();
-  const error = durationError(t, { min: TICK_MIN[kind] }) ?? undefined;
+  const error = durationError(t, { limit: kind === 'replication' ? LIMITS.replicationTick : LIMITS.lifecycleTick }) ?? undefined;
   const s = useSave(() => save(t), onSessionExpired);
   return (
     <ActionDialog

@@ -6,6 +6,7 @@ import { AdvancedDisclosure, RuleNumberInput } from './ruleEditorFields';
 import RuleFilterFields from './RuleFilterFields';
 import { ruleFolderPrefix } from '../ruleFilterPreview';
 import type { RuleFieldErrors } from './jobs/ruleFieldErrors';
+import { LIMITS, limitText } from './jobs/humanDuration';
 import { SPACE } from './shared-styles';
 
 const { Text } = Typography;
@@ -98,7 +99,7 @@ export default function ReplicationRuleFields({
         <FormField
           label="Interval"
           yamlPath="storage.replication.rules[].interval"
-          helpText="How often the full sweep of this rule runs. Events copy changes as they happen; the sweep copies what an event missed. A duration such as 6h or 24h (the default). The minimum is 30s."
+          helpText={`How often the full sweep of this rule runs. Events copy changes as they happen; the sweep copies what an event missed. A duration such as 6h or 24h (the default), from ${limitText(LIMITS.ruleInterval.min)} to ${limitText(LIMITS.ruleInterval.max)}.`}
           error={errors.interval}
         >
           <Input

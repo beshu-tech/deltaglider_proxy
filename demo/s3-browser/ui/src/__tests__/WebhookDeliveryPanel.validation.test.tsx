@@ -45,6 +45,24 @@ test('a max attempts of -1 stays as typed, with an error the bar counts', async 
   expect(screen.getByText('1 issue to fix')).toBeInTheDocument();
 });
 
+test('a duration above its most, or below its least, says so under the field', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<WebhookDeliveryPanel />);
+  await user.click(await screen.findByText('Delivery tuning'));
+  const retention = screen.getByRole('textbox', { name: 'Delivered retention' });
+  await user.clear(retention);
+  await user.type(retention, '99999999999y');
+  await user.tab();
+  expect(retention).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getByText('Enter 3650d or less.')).toBeInTheDocument();
+  const tick = screen.getByRole('textbox', { name: 'Tick interval' });
+  await user.clear(tick);
+  await user.type(tick, '0s');
+  await user.tab();
+  expect(tick).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getByText('Enter 1s or more.')).toBeInTheDocument();
+});
+
 test('a bad endpoint URL is named under its field', async () => {
   const user = userEvent.setup();
   renderWithQuery(<WebhookDeliveryPanel />);

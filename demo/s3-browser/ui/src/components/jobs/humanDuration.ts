@@ -46,26 +46,65 @@ export function durationSeconds(text: string): number | null {
 /** The words of the server's `DURATION_EXAMPLE` (config_sections.rs): every duration message ends with them. */
 export const DURATION_HINT = 'Write a number and a unit, for example 30s, 5m or 1h.';
 
-/** The server's minimum of the tick of each rule kind (`MIN_TICK_INTERVAL_SECS`, `MIN_LIFECYCLE_TICK_INTERVAL_SECS`). */
-export const TICK_MIN = {
-  replication: { seconds: 5, text: '5s' },
-  lifecycle: { seconds: 60, text: '1m' },
-} as const;
+/** What the proxy can use of one duration setting, in seconds (0.5 = 500 ms). */
+export interface DurationLimit {
+  min: number;
+  max: number;
+}
+
+const DAY = 86_400;
+
+/**
+ * The range of every operator-set duration: the table `config_sections::ranges` of the server, one row each
+ * (`src/__tests__/durationWords.test.ts` holds each row to its Rust line).
+ */
+export const LIMITS = {
+  replicationTick: { min: 5, max: DAY },
+  lifecycleTick: { min: 60, max: 7 * DAY },
+  ruleInterval: { min: 30, max: 365 * DAY },
+  eventTick: { min: 1, max: 3600 },
+  eventRequestTimeout: { min: 0.5, max: 600 },
+  eventRetry: { min: 1, max: DAY },
+  eventStaleClaim: { min: 1, max: DAY },
+  eventRetention: { min: 0, max: 3650 * DAY },
+  age: { min: 0, max: 36_500 * DAY },
+} as const satisfies Record<string, DurationLimit>;
+
+/** Pure: a length of time in the shortest whole unit, such as `500ms`, `30s`, `1m`, `1h` or `7d`. */
+export function limitText(seconds: number): string {
+  if (seconds < 1) return `${Math.round(seconds * 1000)}ms`;
+  for (const [unit, size] of [['d', DAY], ['h', 3600], ['m', 60]] as const) {
+    if (seconds % size === 0) return `${seconds / size}${unit}`;
+  }
+  return `${seconds}s`;
+}
+
+const SUBSECOND: Record<string, number> = { ms: 1e-3, msec: 1e-3, millis: 1e-3, us: 1e-6, usec: 1e-6, µs: 1e-6, ns: 1e-9, nsec: 1e-9, nanos: 1e-9 };
+
+/** Pure: the length of a valid duration in seconds with its sub-second parts, or null when the server would refuse the text. */
+export function preciseSeconds(text: string): number | null {
+  const whole = durationSeconds(text);
+  if (whole === null) return null;
+  let extra = 0;
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*([A-Za-zµ]+)/g)) extra += Number(m[1]) * (SUBSECOND[m[2]] ?? 0);
+  return whole + extra;
+}
 
 /**
  * Pure: the error sentence of a duration field, or null when the value is
  * good. `optional`: an empty value is good (the field has a default or
- * means "no filter"). `minSeconds`: the server's minimum, with its words.
+ * means "no filter"). `limit`: the range of the server; `minHint` replaces the sentence of the minimum.
  */
 export function durationError(
   value: string | null | undefined,
-  opts: { optional?: boolean; min?: { seconds: number; text: string; hint?: string } } = {},
+  opts: { optional?: boolean; limit?: DurationLimit; minHint?: string } = {},
 ): string | null {
   const text = (value ?? '').trim();
   if (!text) return opts.optional ? null : `Enter a duration. ${DURATION_HINT}`;
-  const secs = durationSeconds(text);
+  const secs = preciseSeconds(text);
   if (secs === null) return `"${text}" is not a duration. ${DURATION_HINT}`;
-  if (opts.min && secs < opts.min.seconds) return opts.min.hint ?? `Enter ${opts.min.text} or more.`;
+  if (opts.limit && secs < opts.limit.min) return opts.minHint ?? `Enter ${limitText(opts.limit.min)} or more.`;
+  if (opts.limit && secs > opts.limit.max) return `Enter ${limitText(opts.limit.max)} or less.`;
   return null;
 }
 
@@ -76,24 +115,21 @@ export function lifecycleRuleFieldErrors(rule: LifecycleRuleConfig): Partial<Rec
   const out: Partial<Record<LifecycleDurationField, string>> = {};
   const action = typeof rule.action === 'object' ? rule.action : null;
   if (action?.type === 'retain-newest') {
-    const minAge = durationError(action.qualify?.min_age, { optional: true });
+    const minAge = durationError(action.qualify?.min_age, { optional: true, limit: LIMITS.age });
     if (minAge) out.min_age = minAge;
-    const protect = durationError(action.protect_younger_than, { optional: true });
+    const protect = durationError(action.protect_younger_than, { optional: true, limit: LIMITS.age });
     if (protect) out.protect_younger_than = protect;
   } else {
     // 0 would expire every object at once: the server refuses it.
-    const expire = durationError(rule.expire_after, { min: { seconds: 1, text: '1s', hint: 'Enter an age greater than zero, such as 30d.' } });
+    const expire = durationError(rule.expire_after, { limit: { min: 1, max: LIMITS.age.max }, minHint: 'Enter an age greater than zero, such as 30d.' });
     if (expire) out.expire_after = expire;
   }
   return out;
 }
 
-/** The server's minimum of a replication rule's interval (`MIN_INTERVAL`). */
-const REPLICATION_MIN_INTERVAL = { seconds: 30, text: '30s' };
-
 /** Pure: the duration errors of one replication rule, by field. */
 export function replicationRuleFieldErrors(rule: ReplicationRuleConfig): Partial<Record<'interval', string>> {
-  const interval = durationError(rule.interval, { optional: true, min: REPLICATION_MIN_INTERVAL });
+  const interval = durationError(rule.interval, { optional: true, limit: LIMITS.ruleInterval });
   return interval ? { interval } : {};
 }
 

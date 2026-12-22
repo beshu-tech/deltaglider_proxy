@@ -15,30 +15,33 @@ use std::time::Duration;
 use tracing::warn;
 
 use crate::config_db::job_store::{keeper_step, KeeperStep};
+use crate::config_sections::DurationRange;
 use crate::coordination::LeaseError;
 
 pub(crate) fn parse_duration_or(
     value: &str,
     default: Duration,
-    minimum: Duration,
+    range: DurationRange,
     label: &str,
 ) -> Duration {
     match humantime::parse_duration(value) {
-        Ok(duration) if duration >= minimum => duration,
+        Ok(duration) if range.contains(duration) => duration,
         Ok(duration) => {
+            let used = range.clamp(duration);
             warn!(
-                "{}={} below minimum {}; using {}",
+                "{}={} is outside {} to {}; using {}",
                 label,
                 humantime::format_duration(duration),
-                humantime::format_duration(minimum),
-                humantime::format_duration(minimum),
+                humantime::format_duration(range.min),
+                humantime::format_duration(range.max),
+                humantime::format_duration(used),
             );
-            minimum
+            used
         }
         Err(_) => {
             warn!(
                 "{} The proxy uses {} instead.",
-                crate::config_sections::duration_problem(label, value, 0).unwrap_or_default(),
+                crate::config_sections::duration_problem(label, value, range).unwrap_or_default(),
                 humantime::format_duration(default),
             );
             default

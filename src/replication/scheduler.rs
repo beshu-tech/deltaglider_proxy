@@ -11,6 +11,7 @@ use crate::background::parse_duration_or;
 use crate::config::SharedConfig;
 use crate::config_db::job_store::RuleKind;
 use crate::config_db::JobsDb;
+use crate::config_sections::ranges;
 use crate::config_sections::ReplicationConfig;
 use crate::coordination::CoordinationLease;
 use crate::coordination::DynCoordinationLease;
@@ -23,7 +24,6 @@ use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
 const DEFAULT_TICK: Duration = Duration::from_secs(30);
-const MIN_TICK: Duration = Duration::from_secs(5);
 const DEFAULT_LEASE_TTL_SECS: i64 = 300;
 const DEFAULT_HEARTBEAT_SECS: i64 = 60;
 
@@ -236,7 +236,7 @@ pub(crate) fn scheduler_tick(replication: &ReplicationConfig) -> Duration {
     parse_duration_or(
         &replication.tick_interval,
         DEFAULT_TICK,
-        MIN_TICK,
+        ranges::REPLICATION_TICK,
         "replication.tick_interval",
     )
 }
@@ -245,7 +245,7 @@ pub(crate) fn lease_ttl_secs(replication: &ReplicationConfig) -> i64 {
     parse_duration_or(
         &replication.lease_ttl,
         Duration::from_secs(DEFAULT_LEASE_TTL_SECS as u64),
-        Duration::from_secs(1),
+        ranges::LEASE_TTL.with_min_secs(1),
         "replication.lease_ttl",
     )
     .as_secs() as i64
@@ -255,7 +255,7 @@ pub(crate) fn heartbeat_secs(replication: &ReplicationConfig) -> i64 {
     let heartbeat = parse_duration_or(
         &replication.heartbeat_interval,
         Duration::from_secs(DEFAULT_HEARTBEAT_SECS as u64),
-        Duration::from_secs(1),
+        ranges::HEARTBEAT.with_min_secs(1),
         "replication.heartbeat_interval",
     )
     .as_secs() as i64;
@@ -316,7 +316,7 @@ mod tests {
             tick_interval: "1s".to_string(),
             ..ReplicationConfig::default()
         };
-        assert_eq!(scheduler_tick(&cfg), MIN_TICK);
+        assert_eq!(scheduler_tick(&cfg), ranges::REPLICATION_TICK.min);
     }
 
     #[test]

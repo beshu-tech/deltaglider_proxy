@@ -62,8 +62,8 @@ const FACTS = {
   test: fact('POST event-delivery/test posts one DeliveryTest event to a saved destination, also while it or delivery is off, and writes no event row', ['event_delivery.rs', 'pub async fn send_test('], ['api/admin/event_outbox.rs', 'pub async fn delivery_test('], ['event_delivery.rs', 'pub const TEST_EVENT_KIND: &str = "DeliveryTest";']),
   requeue: fact('a requeue sets a failed event pending, due now, with attempts 0, so it gets every attempt again; it posts the stored event (same id) to the destinations that did not take it', ['event_outbox.rs', 'const SQL_REQUEUE_FAILED: &str = "UPDATE event_outbox']),
   perNode: fact('the jobs DB that holds the event log is never synced; the config sync moves only the IAM database, so each instance appends and sends the events of the writes it served, with the YAML of this instance', ['config_db/jobs_db.rs', '.with_file_name("deltaglider_jobs.db")'], ['config_db_sync.rs', 'pub async fn upload(&self, data: Vec<u8>)']),
-  tick: fact('the dispatcher checks every tick_interval (default 10s, at least 1s)', ['event_delivery.rs', 'const DEFAULT_TICK: Duration = Duration::from_secs(10);'], ['event_delivery.rs', 'const MIN_TICK: Duration = Duration::from_secs(1);']),
-  timeout: fact('each request has request_timeout (default 5s, at least 500ms)', ['event_delivery.rs', 'const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);'], ['event_delivery.rs', 'const MIN_TIMEOUT: Duration = Duration::from_millis(500);']),
+  tick: fact('the dispatcher checks every tick_interval (default 10s, at least 1s)', ['event_delivery.rs', 'const DEFAULT_TICK: Duration = Duration::from_secs(10);'], ['config_sections.rs', 'EVENT_TICK: DurationRange = DurationRange::secs(1, 3600);']),
+  timeout: fact('each request has request_timeout (default 5s, at least 500ms)', ['event_delivery.rs', 'const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);'], ['config_sections.rs', 'EVENT_REQUEST_TIMEOUT: DurationRange = DurationRange::millis(500, 600000);']),
   targetRule: fact('a webhook needs a url; a Slack destination needs a url or a channel with a bot token, and no headers; delivery is active when on with one valid destination that is not enabled: false', ['config_sections.rs', '(webhook) needs a `url`'], ['config_sections.rs', '`headers` are for type webhook'], ['config_sections.rs', 'self.enabled && self.enabled_destinations().any(|d| d.target().is_ok())']),
   ifMatch: fact('the ETag of the advanced section holds one hash per field, and a PUT with If-Match is refused (409) only when a field that it sends changed, here event_delivery', ['api/admin/config/version.rs', 'pub(in crate::api::admin) fn if_match_conflicts(']),
   prune: fact('a check runs at most 50 rounds of prune_batch rows per prune; prune_batch 0 runs none', ['event_delivery.rs', 'const PRUNE_MAX_ROUNDS: u32 = 50;'], ['event_delivery.rs', 'Ok(n) if (n as u32) >= batch && batch > 0 => {}']),
@@ -104,6 +104,7 @@ describe('deliveryView: settings and rows', () => {
     expect(effectiveTick({ tick: 'junk' })).toBe('10s');
     expect(effectiveTick({ tick: '200ms' })).toBe('1s');
     expect(effectiveTick({ tick: '30s' })).toBe('30s');
+    expect(effectiveTick({ tick: '2h' })).toBe('1h');
   });
 
   test('a destination has a target only by the server rule; delivery is active only when on with one', () => {
@@ -330,6 +331,10 @@ describe('deliveryView: tuning', () => {
     expect(tuningErrors({ ...f, maxAttempts: '1000001' }).maxAttempts).toBe('Enter a whole number from 1 to 1,000,000');
     expect(tuningErrors({ ...f, pruneBatch: '-1' }).pruneBatch).toBe('Enter a whole number from 0 to 4,294,967,295');
     expect(tuningErrors({ ...f, tick: 'soon' }).tick).toMatch(/duration/);
+    expect(tuningErrors({ ...f, tick: '0s' }).tick).toBe('Enter 1s or more.');
+    expect(tuningErrors({ ...f, retryMax: '0' }).retryMax).toBe('Enter 1s or more.');
+    expect(tuningErrors({ ...f, tick: '2h' }).tick).toBe('Enter 1h or less.');
+    expect(tuningErrors({ ...f, deliveredRetention: '99999999999y' }).deliveredRetention).toBe('Enter 3650d or less.');
     expect(tuningErrors({ ...f, deliveredRetention: '0s' })).toEqual({});
     expect(tuningPatch({ ...f, maxAttempts: '3', tick: ' 1s ' }, s)).toEqual({ max_attempts: 3, tick_interval: '1s' });
     expect(tuningPatch(f, s)).toEqual({});

@@ -291,9 +291,11 @@ describe('rulesView: rows', () => {
     ['replication', '1s', '5s'],
     ['replication', 'x', '30s'],
     ['replication', '10s', '10s'],
+    ['replication', '2d', '1d'],
     // lifecycle/scheduler.rs:312-319
     ['lifecycle', '10s', '1m'],
     ['lifecycle', '', '1h'],
+    ['lifecycle', '30d', '7d'],
   ] as const)('%s tick %s runs as %s', (kind, raw, eff) => {
     expect(effectiveTick(kind, raw)).toBe(eff);
   });

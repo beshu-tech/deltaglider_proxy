@@ -15,7 +15,7 @@ Lifecycle is disabled by default. A rule has to be present, the global switch mu
 storage:
   lifecycle:
     enabled: false                 # default; must be true for run-now/scheduler
-    tick_interval: "1h"            # how often each rule runs, min 60s
+    tick_interval: "1h"            # how often each rule runs, min 1m
     max_failures_retained: 100     # cap returned failure/candidate details
 
     rules:
@@ -139,7 +139,7 @@ A run reads the creation time and the logical size of each delta object with a `
 
 ## Schedule
 
-`tick_interval` must be a duration of at least 60s: the proxy refuses a change that sets any other value, with the name of the field and the allowed values, and stores nothing. `tick_interval` sets how often each rule runs: a rule is due again one `tick_interval` after its last run ended (a run-now also counts). The scheduler checks every 30 seconds which rules are due, so a rule runs at most 30 seconds after its due time. The first check after a boot comes 30 seconds after the start.
+`tick_interval` must be a duration from 1m to 7d: the proxy refuses a change that sets any other value, with the name of the field and the allowed values, and stores nothing. `tick_interval` sets how often each rule runs: a rule is due again one `tick_interval` after its last run ended (a run-now also counts). The scheduler checks every 30 seconds which rules are due, so a rule runs at most 30 seconds after its due time. The first check after a boot comes 30 seconds after the start.
 
 A new enabled rule does not run at the next check. The proxy schedules its first run one `tick_interval` after it first sees the rule: the apply that adds or enables the rule, or the boot. The row of the rule shows when (`next_due_at`), and the review step of the Lifecycle page says so before you apply. Use that time to open the Preview tab of the rule and see what it will do. A rule that ran before keeps its schedule when you disable it and enable it again, so it can run at the next check.
 

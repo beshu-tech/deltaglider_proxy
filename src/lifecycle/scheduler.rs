@@ -7,6 +7,7 @@ use crate::background::parse_duration_or;
 use crate::config::SharedConfig;
 use crate::config_db::job_store::RuleKind;
 use crate::config_db::JobsDb;
+use crate::config_sections::ranges;
 use crate::config_sections::{JobsConfig, LeaseTiming, LifecycleConfig};
 use crate::coordination::{CoordinationLease, DynCoordinationLease};
 use crate::jobs::{Kind, RuleLease};
@@ -16,7 +17,6 @@ use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
 const DEFAULT_TICK: Duration = Duration::from_secs(3600);
-const MIN_TICK: Duration = Duration::from_secs(60);
 /// How often the scheduler checks which rules are due. The tick is how
 /// often a RULE runs (its `next_due_at` = the end of its last run plus one
 /// tick); the scheduler wakes far more often, so a rule runs at most one
@@ -30,7 +30,7 @@ fn check_interval(tick: Duration) -> Duration {
     tick.min(CHECK_INTERVAL)
 }
 // Lifecycle leases default to 5x maintenance's (`LeaseTiming::LIFECYCLE`,
-// 300s/60s): lifecycle wakes at most once a minute (MIN_TICK) and typically
+// 300s/60s): lifecycle wakes at most once a minute (the tick minimum) and typically
 // hourly (DEFAULT_TICK), and one run does full prefix scans + deletes, so a
 // longer TTL keeps the lease alive across a slow run without a peer stealing
 // it mid-flight. The tradeoff: a crashed holder blocks a peer for up to one
@@ -313,7 +313,7 @@ pub(crate) fn scheduler_tick(lifecycle: &LifecycleConfig) -> Duration {
     parse_duration_or(
         &lifecycle.tick_interval,
         DEFAULT_TICK,
-        MIN_TICK,
+        ranges::LIFECYCLE_TICK,
         "lifecycle.tick_interval",
     )
 }
@@ -343,7 +343,7 @@ mod tests {
             tick_interval: "1s".to_string(),
             ..LifecycleConfig::default()
         };
-        assert_eq!(scheduler_tick(&cfg), MIN_TICK);
+        assert_eq!(scheduler_tick(&cfg), ranges::LIFECYCLE_TICK.min);
     }
 
     #[test]

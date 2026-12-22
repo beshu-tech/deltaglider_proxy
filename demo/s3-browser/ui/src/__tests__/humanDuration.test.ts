@@ -43,8 +43,9 @@ describe('durationError', () => {
     expect(durationError('notaduration')).toBe('"notaduration" is not a duration. Write a number and a unit, for example 30s, 5m or 1h.');
   });
   test('below the minimum', () => {
-    expect(durationError('10s', { min: { seconds: 30, text: '30s' } })).toBe('Enter 30s or more.');
-    expect(durationError('30s', { min: { seconds: 30, text: '30s' } })).toBeNull();
+    expect(durationError('10s', { limit: { min: 30, max: 86_400 } })).toBe('Enter 30s or more.');
+    expect(durationError('30s', { limit: { min: 30, max: 86_400 } })).toBeNull();
+    expect(durationError('2d', { limit: { min: 30, max: 86_400 } })).toBe('Enter 1d or less.');
   });
 });
 

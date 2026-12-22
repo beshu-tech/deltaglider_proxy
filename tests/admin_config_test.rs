@@ -2200,7 +2200,7 @@ async fn an_unusable_duration_or_count_is_refused_and_never_stored() {
         (
             "storage",
             json!({ "lifecycle": { "tick_interval": "10s" } }),
-            "below the minimum of 60s",
+            "below the minimum of 1m",
         ),
         (
             "storage",

@@ -1,7 +1,7 @@
 // Pure logic of Settings › Event Delivery on the new interface: settings, destination forms, list edits, rows and the words of each change. No React, no I/O.
 // Server facts (file:line) are in deliveryView.test.ts, which drives the text tests from them.
 import { EMPTY_FORM, EVENT_KINDS, type EventDeliveryWire, type EventDestinationWire } from '../components/webhookDeliveryPayload';
-import { durationSeconds } from '../components/jobs/humanDuration';
+import { durationError, durationSeconds, LIMITS, limitText, preciseSeconds, type DurationLimit } from '../components/jobs/humanDuration';
 import { globError } from '../components/jobs/lifecycleText';
 import type { SlackMode } from '../slackView';
 import { needsAllowLocal } from './outboundAddress';
@@ -63,13 +63,14 @@ export function settingsOf(w: EventDeliveryWire | undefined): DeliverySettings {
   };
 }
 
-/** The duration the dispatcher uses: an invalid one falls back to the default, a short one to the minimum (background.rs parse_duration_or). */
-function effective(raw: string, fallback: string, minSecs: number, minText: string): string {
-  const secs = durationSeconds(raw.trim());
+/** The duration the dispatcher uses: an invalid one falls back to the default, one outside the range to its nearest end (background.rs parse_duration_or). */
+function effective(raw: string, fallback: string, limit: DurationLimit): string {
+  const secs = preciseSeconds(raw.trim());
   if (secs === null) return fallback;
-  return secs < minSecs ? minText : raw.trim();
+  if (secs < limit.min) return limitText(limit.min);
+  return secs > limit.max ? limitText(limit.max) : raw.trim();
 }
-export const effectiveTick = (s: Pick<DeliverySettings, 'tick'>) => effective(s.tick, '10s', 1, '1s');
+export const effectiveTick = (s: Pick<DeliverySettings, 'tick'>) => effective(s.tick, '10s', LIMITS.eventTick);
 
 /** Does a destination name a place to post (EventDestination::target)? A delivery with none is inactive. */
 export function hasTarget(d: Destination): boolean {
@@ -569,28 +570,17 @@ export function tuningFormOf(s: DeliverySettings): TuningForm {
   };
 }
 
-const DURATIONS: Array<[TuningField, number]> = [['tick', 1], ['requestTimeout', 0.5], ['retryBase', 1], ['retryMax', 1], ['staleClaimAfter', 1], ['deliveredRetention', 0]];
+const DURATIONS: Array<[TuningField, DurationLimit]> = [['tick', LIMITS.eventTick], ['requestTimeout', LIMITS.eventRequestTimeout], ['retryBase', LIMITS.eventRetry], ['retryMax', LIMITS.eventRetry], ['staleClaimAfter', LIMITS.eventStaleClaim], ['deliveredRetention', LIMITS.eventRetention]];
 const INTEGERS: Array<[TuningField, number, number]> = [['batchSize', 1, 500], ['maxAttempts', 1, 1_000_000], ['deliveredMaxRows', 0, 4_294_967_295], ['pruneBatch', 0, 4_294_967_295]];
 
 /** Prune rounds per check (event_delivery.rs PRUNE_MAX_ROUNDS). */
 const PRUNE_ROUNDS = 50;
 
-const SUBSECOND: Record<string, number> = { ms: 1e-3, msec: 1e-3, millis: 1e-3, us: 1e-6, usec: 1e-6, µs: 1e-6, ns: 1e-9, nsec: 1e-9, nanos: 1e-9 };
-/** Seconds with the sub-second parts that durationSeconds counts as 0. */
-function preciseSeconds(text: string): number | null {
-  const whole = durationSeconds(text);
-  if (whole === null) return null;
-  let extra = 0;
-  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*([A-Za-zµ]+)/g)) extra += Number(m[1]) * (SUBSECOND[m[2]] ?? 0);
-  return whole + extra;
-}
-
 export function tuningErrors(f: TuningForm): Partial<Record<TuningField, string>> {
   const out: Partial<Record<TuningField, string>> = {};
-  for (const [k, min] of DURATIONS) {
-    const secs = preciseSeconds(f[k].trim());
-    if (secs === null) out[k] = 'Enter a duration such as 30s, 5m or 24h';
-    else if (secs < min) out[k] = min === 0.5 ? 'Enter 500ms or more' : `Enter ${min}s or more`;
+  for (const [k, limit] of DURATIONS) {
+    const problem = durationError(f[k], { limit });
+    if (problem) out[k] = problem;
   }
   for (const [k, min, max] of INTEGERS) {
     const t = f[k].trim();

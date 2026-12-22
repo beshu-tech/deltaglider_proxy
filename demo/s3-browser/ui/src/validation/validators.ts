@@ -15,7 +15,7 @@
  */
 import { iamNameError } from '../userName';
 import { bucketNameError } from '../bucketName';
-import { durationError } from '../components/jobs/humanDuration';
+import { durationError, type DurationLimit } from '../components/jobs/humanDuration';
 import { isIpv4, isIpv6, sourceIpEntryError } from '../sourceIpField';
 
 export type Validator = (text: string) => string | null;
@@ -77,8 +77,8 @@ export function bucketName(): Validator {
   return (text) => (text === '' ? 'Enter a bucket name.' : bucketNameError(text));
 }
 
-/** A duration such as 30d, 12h or 90m (humantime); `min` = the server's minimum. */
-export function duration(opts: { min?: { seconds: number; text: string } } = {}): Validator {
+/** A duration such as 30d, 12h or 90m (humantime); `limit` = the range of the server. */
+export function duration(opts: { limit?: DurationLimit } = {}): Validator {
   return (text) => durationError(text, opts);
 }
 

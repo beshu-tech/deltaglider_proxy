@@ -28,6 +28,7 @@ import EventDestinationCard from './EventDestinationCard';
 import StickyDirtyBar from './StickyDirtyBar';
 import { useFieldValidation, v, type FieldValidation } from '../validation';
 import RowListEditor from './RowListEditor';
+import { LIMITS, limitText, type DurationLimit } from './jobs/humanDuration';
 import {
   EMPTY_FORM,
   formFromWire,
@@ -234,6 +235,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               fv={inline}
               label="Tick interval"
               yamlPath="advanced.event_delivery.tick_interval"
+              limit={LIMITS.eventTick}
               help="How often the dispatcher wakes to deliver due events."
               value={form.tick_interval}
               placeholder="10s"
@@ -253,6 +255,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               fv={inline}
               label="Request timeout"
               yamlPath="advanced.event_delivery.request_timeout"
+              limit={LIMITS.eventRequestTimeout}
               help="HTTP timeout of each request to a destination."
               value={form.request_timeout}
               placeholder="5s"
@@ -271,6 +274,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               fv={inline}
               label="Retry base"
               yamlPath="advanced.event_delivery.retry_base"
+              limit={LIMITS.eventRetry}
               help="Initial retry delay; exponential backoff doubles it per attempt."
               value={form.retry_base}
               placeholder="5s"
@@ -281,6 +285,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               fv={inline}
               label="Retry max"
               yamlPath="advanced.event_delivery.retry_max"
+              limit={LIMITS.eventRetry}
               help="Ceiling for the backoff delay."
               value={form.retry_max}
               placeholder="5m"
@@ -291,6 +296,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               fv={inline}
               label="Stale claim after"
               yamlPath="advanced.event_delivery.stale_claim_after"
+              limit={LIMITS.eventStaleClaim}
               help="In-progress claims older than this are reclaimable (crash recovery)."
               value={form.stale_claim_after}
               placeholder="60s"
@@ -301,6 +307,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               fv={inline}
               label="Delivered retention"
               yamlPath="advanced.event_delivery.delivered_retention"
+              limit={LIMITS.eventRetention}
               help={RETENTION_HELP}
               value={form.delivered_retention}
               placeholder="24h"
@@ -389,15 +396,16 @@ function DurationField(props: {
   help: string;
   value: string;
   placeholder: string;
+  limit: DurationLimit;
   onChange: (v: string) => void;
   inputRadius: React.CSSProperties;
 }) {
-  const field = props.fv.text(props.yamlPath, props.value, props.onChange, v.optional(v.duration()));
+  const field = props.fv.text(props.yamlPath, props.value, props.onChange, v.optional(v.duration({ limit: props.limit })));
   return (
     <FormField
       label={props.label}
       yamlPath={props.yamlPath}
-      helpText={`${props.help} Format: 30s, 5m, 24h (compound like 1h30m ok).`}
+      helpText={`${props.help} Format: 30s, 5m, 24h (compound like 1h30m ok), from ${limitText(props.limit.min)} to ${limitText(props.limit.max)}.`}
       error={field.error}
     >
       <Input

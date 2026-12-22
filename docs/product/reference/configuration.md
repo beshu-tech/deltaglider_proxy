@@ -1055,7 +1055,7 @@ A destination that the proxy cannot use (no URL, a bad selector, a duplicate
 name) is a warning at startup. The proxy then skips that destination. An apply
 that changes the destination list refuses such a destination.
 
-A duration of event delivery that does not parse, a `batch_size` outside `[1, 500]` and a `max_attempts` of 0 are refused when a change sets them. The error names the field and the allowed values, and nothing is stored.
+A duration of event delivery that does not parse or lies outside its range, a `batch_size` outside `[1, 500]` and a `max_attempts` of 0 are refused when a change sets them. The error names the field and the allowed values, and nothing is stored. The ranges are: `tick_interval` from 1s to 1h, `request_timeout` from 500ms to 10m, `retry_base` and `retry_max` from 1s to 1d, `stale_claim_after` from 1s to 1d, and `delivered_retention` from 0s to 10 years.
 
 `batch_size` is the number of rows that the dispatcher claims at one time, not
 the most rows that one tick delivers. Every `tick_interval`, the dispatcher

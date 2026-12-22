@@ -14,6 +14,7 @@
  * the value again.
  */
 import type { SlackMode } from '../slackView';
+import { durationError, LIMITS, type DurationLimit } from './jobs/humanDuration';
 
 const REDACTED_SENTINEL = '__redacted__';
 
@@ -244,9 +245,6 @@ export function changeType(row: DestinationRow, type: DestinationType): Partial<
   return patch;
 }
 
-// Compound humantime, as `humantime::parse_duration` accepts it.
-const DURATION_RE =
-  /^\s*(\d+\s*(ns|us|µs|ms|sec|secs|s|min|mins|m|hr|hrs|h|day|days|d|week|weeks|w)\s*)+$/i;
 const URL_RE = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
 // RFC 7230 token chars for header names.
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -359,16 +357,17 @@ export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
   const names = form.destinations.map((d) => d.name.trim());
   for (const d of form.destinations) errors.push(...destinationErrors(d, form.allow_local, names));
 
-  const durations: Array<[string, string]> = [
-    ['tick_interval', form.tick_interval],
-    ['request_timeout', form.request_timeout],
-    ['retry_base', form.retry_base],
-    ['retry_max', form.retry_max],
-    ['stale_claim_after', form.stale_claim_after],
-    ['delivered_retention', form.delivered_retention],
+  const durations: Array<[string, string, DurationLimit]> = [
+    ['tick_interval', form.tick_interval, LIMITS.eventTick],
+    ['request_timeout', form.request_timeout, LIMITS.eventRequestTimeout],
+    ['retry_base', form.retry_base, LIMITS.eventRetry],
+    ['retry_max', form.retry_max, LIMITS.eventRetry],
+    ['stale_claim_after', form.stale_claim_after, LIMITS.eventStaleClaim],
+    ['delivered_retention', form.delivered_retention, LIMITS.eventRetention],
   ];
-  for (const [field, v] of durations) {
-    if (!DURATION_RE.test(v)) errors.push(`${field} "${v}" is not a duration like 30s, 5m, or 24h.`);
+  for (const [field, text, limit] of durations) {
+    const problem = durationError(text, { limit });
+    if (problem) errors.push(`${field}: ${problem}`);
   }
   const numbers: Array<[string, number, number]> = [
     ['batch_size', form.batch_size, 1],

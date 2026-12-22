@@ -5,7 +5,7 @@ import { actionKind, buildLifecyclePayload, normalizeLifecycle } from '../compon
 import { buildReplicationPayload, normalizeReplication } from '../components/replicationPayload';
 import { lifecycleRuleErrors, replicationRuleErrors } from '../components/jobs/ruleFieldErrors';
 import { ruleGlobError } from '../components/jobs/lifecycleText';
-import { durationSeconds } from '../components/jobs/humanDuration';
+import { durationSeconds, LIMITS, limitText } from '../components/jobs/humanDuration';
 import type { LifecyclePreview } from '../adminApi';
 import { isActiveJobStatus, liveCopySummary, nextRunText, type JobRow } from '../jobsView';
 import { formatBytes, relativeTime } from '../utils';
@@ -440,8 +440,10 @@ export function switchOnEffect(kind: RuleKind, rules: readonly (ReplicationRuleC
 /** The tick the server uses: it clamps a short one and falls back on an invalid one (replication/scheduler.rs:235-242, lifecycle/scheduler.rs:312-319). */
 export function effectiveTick(kind: RuleKind, raw: string): string {
   const secs = durationSeconds(raw.trim());
-  if (kind === 'replication') return secs === null ? '30s' : secs < 5 ? '5s' : raw.trim();
-  return secs === null ? '1h' : secs < 60 ? '1m' : raw.trim();
+  const [fallback, limit] = kind === 'replication' ? (['30s', LIMITS.replicationTick] as const) : (['1h', LIMITS.lifecycleTick] as const);
+  if (secs === null) return fallback;
+  if (secs < limit.min) return limitText(limit.min);
+  return secs > limit.max ? limitText(limit.max) : raw.trim();
 }
 
 type RowFacts = Pick<JobRow, 'status' | 'enabled' | 'paused' | 'pause_waived' | 'detail'>;

@@ -359,26 +359,25 @@ impl LeaseTiming {
 }
 
 /// Pure: a job-lease duration in whole seconds, or `None` when the value
-/// does not parse or is below `min_secs` (`validate_jobs` warns for both).
-fn job_lease_secs(value: Option<&str>, min_secs: u64) -> Option<i64> {
+/// does not parse or is outside `range` (`validate_jobs` warns for both).
+fn job_lease_secs(value: Option<&str>, range: DurationRange) -> Option<i64> {
     let d = humantime::parse_duration(value?).ok()?;
-    (d.as_secs() >= min_secs).then(|| d.as_secs().min(i64::MAX as u64) as i64)
+    range
+        .contains(d)
+        .then(|| d.as_secs().min(i64::MAX as u64) as i64)
 }
 
 impl JobsConfig {
     /// Pure: the lease timing of a subsystem whose own default is `default`.
     /// The heartbeat always stays below the TTL (else half the TTL).
     pub fn lease_timing(&self, default: LeaseTiming) -> LeaseTiming {
-        let ttl = job_lease_secs(self.lease_ttl.as_deref(), MIN_LEASE_TTL_SECS);
+        let ttl = job_lease_secs(self.lease_ttl.as_deref(), ranges::LEASE_TTL);
         let ttl_secs = ttl.unwrap_or(default.ttl_secs);
-        let heartbeat_secs = job_lease_secs(
-            self.heartbeat_interval.as_deref(),
-            MIN_HEARTBEAT_INTERVAL_SECS,
-        )
-        .unwrap_or(match ttl {
-            Some(t) => (t / 3).max(1),
-            None => default.heartbeat_secs,
-        });
+        let heartbeat_secs = job_lease_secs(self.heartbeat_interval.as_deref(), ranges::HEARTBEAT)
+            .unwrap_or(match ttl {
+                Some(t) => (t / 3).max(1),
+                None => default.heartbeat_secs,
+            });
         LeaseTiming {
             ttl_secs,
             heartbeat_secs: if heartbeat_secs < ttl_secs {
@@ -394,29 +393,22 @@ impl JobsConfig {
 /// names is ignored at run time (the subsystem default applies).
 pub fn validate_jobs(cfg: &JobsConfig) -> Vec<String> {
     let mut warnings = Vec::new();
-    for (label, value, min) in [
-        (
-            "advanced.jobs.lease_ttl",
-            &cfg.lease_ttl,
-            MIN_LEASE_TTL_SECS,
-        ),
+    for (label, value, range) in [
+        ("advanced.jobs.lease_ttl", &cfg.lease_ttl, ranges::LEASE_TTL),
         (
             "advanced.jobs.heartbeat_interval",
             &cfg.heartbeat_interval,
-            MIN_HEARTBEAT_INTERVAL_SECS,
+            ranges::HEARTBEAT,
         ),
     ] {
         let Some(v) = value.as_deref() else { continue };
-        if let Some(problem) = duration_problem(label, v, min) {
+        if let Some(problem) = duration_problem(label, v, range) {
             warnings.push(format!("{problem} The default applies."));
         }
     }
     if let (Some(ttl), Some(hb)) = (
-        job_lease_secs(cfg.lease_ttl.as_deref(), MIN_LEASE_TTL_SECS),
-        job_lease_secs(
-            cfg.heartbeat_interval.as_deref(),
-            MIN_HEARTBEAT_INTERVAL_SECS,
-        ),
+        job_lease_secs(cfg.lease_ttl.as_deref(), ranges::LEASE_TTL),
+        job_lease_secs(cfg.heartbeat_interval.as_deref(), ranges::HEARTBEAT),
     ) {
         if hb >= ttl {
             warnings.push(format!(
@@ -561,9 +553,11 @@ pub fn parse_object_timeout(text: &str) -> Result<ObjectTimeout, String> {
     if text.eq_ignore_ascii_case("auto") {
         return Ok(ObjectTimeout::Auto);
     }
-    match parse_duration_setting("replication.object_timeout", text, 0) {
+    match parse_duration_setting("replication.object_timeout", text, ranges::OBJECT_TIMEOUT) {
         Ok(d) if d.is_zero() => Ok(ObjectTimeout::Off),
         Ok(d) => Ok(ObjectTimeout::Total(d)),
+        // A duration that parses is outside the range: say so.
+        Err(problem) if humantime::parse_duration(text).is_ok() => Err(problem),
         Err(_) => Err(format!(
             "replication.object_timeout is \"{text}\". Write auto, or a number and a unit, for example 30s or 10m."
         )),
@@ -2024,16 +2018,6 @@ fn is_valid_replication_rule_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-/// Minimum legal `interval` per rule. Anything tighter would thrash
-/// the scheduler and the destination backend's rate limits.
-const MIN_RULE_INTERVAL_SECS: u64 = 30;
-
-/// Minimum legal global `tick_interval`. The scheduler wakes up every
-/// tick; too-frequent ticks burn CPU for no benefit.
-const MIN_TICK_INTERVAL_SECS: u64 = 5;
-const MIN_LEASE_TTL_SECS: u64 = 15;
-const MIN_HEARTBEAT_INTERVAL_SECS: u64 = 5;
-
 /// Maximum batch size per rule. Above this and the worker's yield
 /// becomes coarse enough that other due rules get starved.
 const MAX_BATCH_SIZE: u32 = 10_000;
@@ -2292,19 +2276,19 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
         &mut warnings,
         "replication.tick_interval",
         &cfg.tick_interval,
-        MIN_TICK_INTERVAL_SECS,
+        ranges::REPLICATION_TICK,
     );
     let lease_ttl = checked_secs(
         &mut warnings,
         "replication.lease_ttl",
         &cfg.lease_ttl,
-        MIN_LEASE_TTL_SECS,
+        ranges::LEASE_TTL,
     );
     let heartbeat = checked_secs(
         &mut warnings,
         "replication.heartbeat_interval",
         &cfg.heartbeat_interval,
-        MIN_HEARTBEAT_INTERVAL_SECS,
+        ranges::HEARTBEAT,
     );
 
     if let (Some(lease_ttl), Some(heartbeat)) = (lease_ttl, heartbeat) {
@@ -2387,7 +2371,7 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
             &mut warnings,
             &format!("replication rule '{}' interval", rule.name),
             &rule.interval,
-            MIN_RULE_INTERVAL_SECS,
+            ranges::RULE_INTERVAL,
         );
 
         if rule.batch_size == 0 || rule.batch_size > MAX_BATCH_SIZE {
@@ -2430,6 +2414,79 @@ pub(crate) struct Setting {
     pub problem: Option<String>,
 }
 
+/// What the proxy can use of one duration setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DurationRange {
+    pub min: std::time::Duration,
+    pub max: std::time::Duration,
+}
+
+impl DurationRange {
+    const fn secs(min: u64, max: u64) -> Self {
+        Self {
+            min: std::time::Duration::from_secs(min),
+            max: std::time::Duration::from_secs(max),
+        }
+    }
+
+    const fn millis(min: u64, max: u64) -> Self {
+        Self {
+            min: std::time::Duration::from_millis(min),
+            max: std::time::Duration::from_millis(max),
+        }
+    }
+
+    /// The same range with another minimum: a run path that accepts what the checker warns about.
+    pub(crate) const fn with_min_secs(self, min: u64) -> Self {
+        Self {
+            min: std::time::Duration::from_secs(min),
+            ..self
+        }
+    }
+
+    /// Pure: `d` moved to the nearest end of the range.
+    pub(crate) fn clamp(&self, d: std::time::Duration) -> std::time::Duration {
+        d.clamp(self.min, self.max)
+    }
+
+    pub(crate) fn contains(&self, d: std::time::Duration) -> bool {
+        (self.min..=self.max).contains(&d)
+    }
+}
+
+/// THE table of the operator-set durations: every checker, the write gate and the run paths read it.
+/// The UI holds a copy of each row (`LIMITS` in `humanDuration.ts`) that a test pins to its line here.
+pub(crate) mod ranges {
+    use super::DurationRange;
+
+    pub(crate) const REPLICATION_TICK: DurationRange = DurationRange::secs(5, 86400);
+    pub(crate) const LIFECYCLE_TICK: DurationRange = DurationRange::secs(60, 604800);
+    pub(crate) const RULE_INTERVAL: DurationRange = DurationRange::secs(30, 31536000);
+    pub(crate) const LEASE_TTL: DurationRange = DurationRange::secs(15, 86400);
+    pub(crate) const HEARTBEAT: DurationRange = DurationRange::secs(5, 86400);
+    pub(crate) const OBJECT_TIMEOUT: DurationRange = DurationRange::secs(0, 604800);
+    pub(crate) const EVENT_TICK: DurationRange = DurationRange::secs(1, 3600);
+    pub(crate) const EVENT_REQUEST_TIMEOUT: DurationRange = DurationRange::millis(500, 600000);
+    pub(crate) const EVENT_RETRY: DurationRange = DurationRange::secs(1, 86400);
+    pub(crate) const EVENT_STALE_CLAIM: DurationRange = DurationRange::secs(1, 86400);
+    pub(crate) const EVENT_RETENTION: DurationRange = DurationRange::secs(0, 315360000);
+    pub(crate) const AGE: DurationRange = DurationRange::secs(0, 3153600000);
+}
+
+/// Pure: a length of time in the shortest whole unit: `500ms`, `30s`, `1m`, `1h` or `7d`.
+fn limit_text(d: std::time::Duration) -> String {
+    if d.subsec_nanos() != 0 {
+        return format!("{}ms", d.as_millis());
+    }
+    let secs = d.as_secs();
+    for (unit, size) in [("d", 86400), ("h", 3600), ("m", 60)] {
+        if secs != 0 && secs.is_multiple_of(size) {
+            return format!("{}{unit}", secs / size);
+        }
+    }
+    format!("{secs}s")
+}
+
 /// What every message about an unusable duration tells the operator to write.
 pub(crate) const DURATION_EXAMPLE: &str = "Write a number and a unit, for example 30s, 5m or 1h.";
 
@@ -2441,13 +2498,20 @@ pub(crate) const DURATION_TOO_LONG: &str = "which is longer than the proxy can u
 pub(crate) fn parse_duration_setting(
     label: &str,
     text: &str,
-    min_secs: u64,
+    range: DurationRange,
 ) -> Result<std::time::Duration, String> {
     let d = humantime::parse_duration(text)
         .map_err(|_| format!("{label} is \"{text}\". {DURATION_EXAMPLE}"))?;
-    if d.as_secs() < min_secs {
+    if d < range.min {
         return Err(format!(
-            "{label} is {text}, below the minimum of {min_secs}s."
+            "{label} is {text}, below the minimum of {}.",
+            limit_text(range.min)
+        ));
+    }
+    if d > range.max {
+        return Err(format!(
+            "{label} is {text}, {DURATION_TOO_LONG} The most is {}.",
+            limit_text(range.max)
         ));
     }
     Ok(d)
@@ -2455,23 +2519,28 @@ pub(crate) fn parse_duration_setting(
 
 /// [`parse_duration_setting`] for the age of an object.
 pub(crate) fn chrono_duration_setting(label: &str, text: &str) -> Result<chrono::Duration, String> {
-    let d = parse_duration_setting(label, text, 0)?;
+    let d = parse_duration_setting(label, text, ranges::AGE)?;
     chrono::Duration::from_std(d).map_err(|_| format!("{label} is {text}, {DURATION_TOO_LONG}"))
 }
 
 /// The plain problem of a duration, or `None` when the proxy can use it.
-pub(crate) fn duration_problem(label: &str, text: &str, min_secs: u64) -> Option<String> {
-    parse_duration_setting(label, text, min_secs).err()
+pub(crate) fn duration_problem(label: &str, text: &str, range: DurationRange) -> Option<String> {
+    parse_duration_setting(label, text, range).err()
 }
 
 /// Pure: the whole seconds of a duration that parses; its problem (if any) goes to `warnings`.
-fn checked_secs(warnings: &mut Vec<String>, label: &str, text: &str, min_secs: u64) -> Option<u64> {
-    warnings.extend(duration_problem(label, text, min_secs));
+fn checked_secs(
+    warnings: &mut Vec<String>,
+    label: &str,
+    text: &str,
+    range: DurationRange,
+) -> Option<u64> {
+    warnings.extend(duration_problem(label, text, range));
     humantime::parse_duration(text).ok().map(|d| d.as_secs())
 }
 
-fn duration_setting(label: String, text: &str, min_secs: u64) -> Setting {
-    let problem = duration_problem(&label, text, min_secs);
+fn duration_setting(label: String, text: &str, range: DurationRange) -> Setting {
+    let problem = duration_problem(&label, text, range);
     Setting {
         label,
         text: text.to_string(),
@@ -2501,50 +2570,70 @@ pub(crate) fn settings(cfg: &crate::config::Config) -> Vec<Setting> {
         &cfg.event_delivery,
     );
     let mut out = Vec::new();
-    for (label, text, min) in [
+    for (label, text, range) in [
         (
             "replication.tick_interval",
             &repl.tick_interval,
-            MIN_TICK_INTERVAL_SECS,
+            ranges::REPLICATION_TICK,
         ),
-        ("replication.lease_ttl", &repl.lease_ttl, MIN_LEASE_TTL_SECS),
+        ("replication.lease_ttl", &repl.lease_ttl, ranges::LEASE_TTL),
         (
             "replication.heartbeat_interval",
             &repl.heartbeat_interval,
-            MIN_HEARTBEAT_INTERVAL_SECS,
+            ranges::HEARTBEAT,
         ),
         (
             "lifecycle.tick_interval",
             &life.tick_interval,
-            MIN_LIFECYCLE_TICK_INTERVAL_SECS,
+            ranges::LIFECYCLE_TICK,
         ),
-        ("event_delivery.tick_interval", &ev.tick_interval, 0),
-        ("event_delivery.request_timeout", &ev.request_timeout, 0),
-        ("event_delivery.retry_base", &ev.retry_base, 0),
-        ("event_delivery.retry_max", &ev.retry_max, 0),
-        ("event_delivery.stale_claim_after", &ev.stale_claim_after, 0),
+        (
+            "event_delivery.tick_interval",
+            &ev.tick_interval,
+            ranges::EVENT_TICK,
+        ),
+        (
+            "event_delivery.request_timeout",
+            &ev.request_timeout,
+            ranges::EVENT_REQUEST_TIMEOUT,
+        ),
+        (
+            "event_delivery.retry_base",
+            &ev.retry_base,
+            ranges::EVENT_RETRY,
+        ),
+        (
+            "event_delivery.retry_max",
+            &ev.retry_max,
+            ranges::EVENT_RETRY,
+        ),
+        (
+            "event_delivery.stale_claim_after",
+            &ev.stale_claim_after,
+            ranges::EVENT_STALE_CLAIM,
+        ),
         (
             "event_delivery.delivered_retention",
             &ev.delivered_retention,
-            0,
+            ranges::EVENT_RETENTION,
         ),
     ] {
-        out.push(duration_setting(label.to_string(), text, min));
+        out.push(duration_setting(label.to_string(), text, range));
     }
-    for (label, text, min) in [
+    for (label, text, range) in [
         (
             "advanced.jobs.lease_ttl",
             &jobs.lease_ttl,
-            MIN_LEASE_TTL_SECS,
+            ranges::LEASE_TTL,
         ),
         (
             "advanced.jobs.heartbeat_interval",
             &jobs.heartbeat_interval,
-            MIN_HEARTBEAT_INTERVAL_SECS,
+            ranges::HEARTBEAT,
         ),
     ] {
         if let Some(text) = text {
-            out.push(duration_setting(label.to_string(), text, min));
+            out.push(duration_setting(label.to_string(), text, range));
         }
     }
     let timeout = repl.object_timeout.trim();
@@ -2576,7 +2665,7 @@ pub(crate) fn settings(cfg: &crate::config::Config) -> Vec<Setting> {
         out.push(duration_setting(
             format!("replication rule '{name}' interval"),
             &rule.interval,
-            MIN_RULE_INTERVAL_SECS,
+            ranges::RULE_INTERVAL,
         ));
         out.push(count_setting(
             format!("replication rule '{name}' batch_size"),
@@ -2620,7 +2709,6 @@ pub(crate) fn refused_settings(
 // Lifecycle config validation — pure, unit-testable, no I/O.
 // ────────────────────────────────────────────────────────────────────────
 
-const MIN_LIFECYCLE_TICK_INTERVAL_SECS: u64 = 60;
 const MAX_LIFECYCLE_BATCH_SIZE: u32 = 10_000;
 
 /// Validate delete-only lifecycle config. Warning-only to preserve the
@@ -2633,7 +2721,7 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
         &mut warnings,
         "lifecycle.tick_interval",
         &cfg.tick_interval,
-        MIN_LIFECYCLE_TICK_INTERVAL_SECS,
+        ranges::LIFECYCLE_TICK,
     );
 
     if cfg.max_failures_retained == 0 {
@@ -2707,14 +2795,14 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
                     warnings.extend(duration_problem(
                         &format!("lifecycle rule '{}' qualify.min_age", rule.name),
                         min_age,
-                        0,
+                        ranges::AGE,
                     ));
                 }
                 if let Some(protect) = &action.protect_younger_than {
                     warnings.extend(duration_problem(
                         &format!("lifecycle rule '{}' protect_younger_than", rule.name),
                         protect,
-                        0,
+                        ranges::AGE,
                     ));
                 }
                 if rule.expire_after.is_some() {
@@ -2733,7 +2821,7 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
                     )),
                     Some(expire_after) => {
                         let label = format!("lifecycle rule '{}' expire_after", rule.name);
-                        match parse_duration_setting(&label, expire_after, 0) {
+                        match parse_duration_setting(&label, expire_after, ranges::AGE) {
                             Ok(d) if d.as_secs() == 0 => warnings.push(format!(
                                 "{label} is {expire_after}, which would expire everything immediately."
                             )),
@@ -2793,18 +2881,39 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
         ));
     }
 
-    for (label, value) in [
-        ("event_delivery.tick_interval", &cfg.tick_interval),
-        ("event_delivery.request_timeout", &cfg.request_timeout),
-        ("event_delivery.retry_base", &cfg.retry_base),
-        ("event_delivery.retry_max", &cfg.retry_max),
-        ("event_delivery.stale_claim_after", &cfg.stale_claim_after),
+    for (label, value, range) in [
+        (
+            "event_delivery.tick_interval",
+            &cfg.tick_interval,
+            ranges::EVENT_TICK,
+        ),
+        (
+            "event_delivery.request_timeout",
+            &cfg.request_timeout,
+            ranges::EVENT_REQUEST_TIMEOUT,
+        ),
+        (
+            "event_delivery.retry_base",
+            &cfg.retry_base,
+            ranges::EVENT_RETRY,
+        ),
+        (
+            "event_delivery.retry_max",
+            &cfg.retry_max,
+            ranges::EVENT_RETRY,
+        ),
+        (
+            "event_delivery.stale_claim_after",
+            &cfg.stale_claim_after,
+            ranges::EVENT_STALE_CLAIM,
+        ),
         (
             "event_delivery.delivered_retention",
             &cfg.delivered_retention,
+            ranges::EVENT_RETENTION,
         ),
     ] {
-        warnings.extend(duration_problem(label, value, 0));
+        warnings.extend(duration_problem(label, value, range));
     }
 
     if cfg.batch_size == 0 || cfg.batch_size > 500 {
@@ -2907,7 +3016,7 @@ mod tests {
                 Box::new(|c| c.lifecycle.tick_interval = "banana".into()),
             ),
             (
-                "lifecycle.tick_interval is 10s, below the minimum of 60s",
+                "lifecycle.tick_interval is 10s, below the minimum of 1m",
                 Box::new(|c| c.lifecycle.tick_interval = "10s".into()),
             ),
             (
@@ -2969,6 +3078,183 @@ mod tests {
             );
             // An unchanged value is not refused again.
             assert!(refused_settings(&new, &new).is_empty(), "{said}");
+        }
+    }
+
+    /// Every duration setting has a most: a write of a huge value is refused with the same words, whatever the setting.
+    #[test]
+    fn a_huge_duration_is_refused_in_every_setting() {
+        use crate::config::Config;
+        type Edit = Box<dyn Fn(&mut Config, &str)>;
+        let huge = "99999999999y";
+        let old = Config::default();
+        let edits: Vec<(&str, Edit)> = vec![
+            (
+                "replication.tick_interval",
+                Box::new(|c, v| c.replication.tick_interval = v.into()),
+            ),
+            (
+                "replication.lease_ttl",
+                Box::new(|c, v| c.replication.lease_ttl = v.into()),
+            ),
+            (
+                "replication.heartbeat_interval",
+                Box::new(|c, v| c.replication.heartbeat_interval = v.into()),
+            ),
+            (
+                "replication.object_timeout",
+                Box::new(|c, v| c.replication.object_timeout = v.into()),
+            ),
+            (
+                "lifecycle.tick_interval",
+                Box::new(|c, v| c.lifecycle.tick_interval = v.into()),
+            ),
+            (
+                "event_delivery.tick_interval",
+                Box::new(|c, v| c.event_delivery.tick_interval = v.into()),
+            ),
+            (
+                "event_delivery.request_timeout",
+                Box::new(|c, v| c.event_delivery.request_timeout = v.into()),
+            ),
+            (
+                "event_delivery.retry_base",
+                Box::new(|c, v| c.event_delivery.retry_base = v.into()),
+            ),
+            (
+                "event_delivery.retry_max",
+                Box::new(|c, v| c.event_delivery.retry_max = v.into()),
+            ),
+            (
+                "event_delivery.stale_claim_after",
+                Box::new(|c, v| c.event_delivery.stale_claim_after = v.into()),
+            ),
+            (
+                "event_delivery.delivered_retention",
+                Box::new(|c, v| c.event_delivery.delivered_retention = v.into()),
+            ),
+            (
+                "advanced.jobs.lease_ttl",
+                Box::new(|c, v| c.jobs.lease_ttl = Some(v.into())),
+            ),
+            (
+                "advanced.jobs.heartbeat_interval",
+                Box::new(|c, v| c.jobs.heartbeat_interval = Some(v.into())),
+            ),
+        ];
+        for (label, edit) in &edits {
+            let mut new = old.clone();
+            edit(&mut new, huge);
+            let refused = refused_settings(&old, &new);
+            assert!(
+                refused.iter().any(|m| m.starts_with(&format!(
+                    "{label} is {huge}, {DURATION_TOO_LONG} The most is "
+                ))),
+                "{label}: {refused:?}"
+            );
+        }
+        let mut new = old.clone();
+        new.replication
+            .rules
+            .push(rule("mirror", ("a", ""), ("b", ""), huge));
+        let refused = refused_settings(&old, &new);
+        assert!(
+            refused
+                .iter()
+                .any(|m| m.contains("replication rule 'mirror' interval")
+                    && m.contains(DURATION_TOO_LONG)),
+            "{refused:?}"
+        );
+        let mut delete = lifecycle_rule_retain(LifecycleAction::Delete);
+        delete.expire_after = Some(huge.into());
+        let said = validate_lifecycle(&LifecycleConfig {
+            rules: vec![delete],
+            ..LifecycleConfig::default()
+        });
+        assert!(
+            said.iter().any(|m| m.contains(DURATION_TOO_LONG)),
+            "{said:?}"
+        );
+    }
+
+    /// The minimums of the event delivery durations are the ones that the dispatcher enforces: a write below one is refused.
+    #[test]
+    fn event_delivery_durations_below_the_minimum_are_refused() {
+        use crate::config::Config;
+        let old = Config::default();
+        for (label, text, said) in [
+            (
+                "event_delivery.tick_interval",
+                "0s",
+                "below the minimum of 1s",
+            ),
+            (
+                "event_delivery.request_timeout",
+                "100ms",
+                "below the minimum of 500ms",
+            ),
+            ("event_delivery.retry_base", "0", "below the minimum of 1s"),
+            ("event_delivery.retry_max", "1ms", "below the minimum of 1s"),
+            (
+                "event_delivery.stale_claim_after",
+                "0s",
+                "below the minimum of 1s",
+            ),
+        ] {
+            let mut new = old.clone();
+            match label {
+                "event_delivery.tick_interval" => new.event_delivery.tick_interval = text.into(),
+                "event_delivery.request_timeout" => {
+                    new.event_delivery.request_timeout = text.into()
+                }
+                "event_delivery.retry_base" => new.event_delivery.retry_base = text.into(),
+                "event_delivery.retry_max" => new.event_delivery.retry_max = text.into(),
+                _ => new.event_delivery.stale_claim_after = text.into(),
+            }
+            let refused = refused_settings(&old, &new);
+            assert!(
+                refused
+                    .iter()
+                    .any(|m| m.starts_with(&format!("{label} is {text}, {said}"))),
+                "{label}: {refused:?}"
+            );
+        }
+        // Zero retention is a choice: delivered rows stay until an operator prunes them.
+        let mut new = old.clone();
+        new.event_delivery.delivered_retention = "0s".into();
+        assert!(refused_settings(&old, &new).is_empty());
+    }
+
+    /// The table is well formed, and its words are the ones that the messages use.
+    #[test]
+    fn the_range_table_reads_in_whole_units() {
+        for (range, said) in [
+            (ranges::EVENT_REQUEST_TIMEOUT.min, "500ms"),
+            (ranges::EVENT_TICK.min, "1s"),
+            (ranges::LIFECYCLE_TICK.min, "1m"),
+            (ranges::EVENT_TICK.max, "1h"),
+            (ranges::REPLICATION_TICK.max, "1d"),
+            (ranges::OBJECT_TIMEOUT.min, "0s"),
+        ] {
+            assert_eq!(limit_text(range), said);
+        }
+        for r in [
+            ranges::REPLICATION_TICK,
+            ranges::LIFECYCLE_TICK,
+            ranges::RULE_INTERVAL,
+            ranges::LEASE_TTL,
+            ranges::HEARTBEAT,
+            ranges::OBJECT_TIMEOUT,
+            ranges::EVENT_TICK,
+            ranges::EVENT_REQUEST_TIMEOUT,
+            ranges::EVENT_RETRY,
+            ranges::EVENT_STALE_CLAIM,
+            ranges::EVENT_RETENTION,
+            ranges::AGE,
+        ] {
+            assert!(r.min <= r.max);
+            // The most is below what an age counts in chrono and what a deadline adds to an instant.
+            assert!(chrono::Duration::from_std(r.max).is_ok());
         }
     }
 

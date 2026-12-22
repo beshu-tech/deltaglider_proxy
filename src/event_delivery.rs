@@ -10,6 +10,7 @@
 use crate::background::parse_duration_or;
 use crate::config::SharedConfig;
 use crate::config_db::JobsDb;
+use crate::config_sections::ranges;
 use crate::config_sections::{DestinationTarget, EventDeliveryConfig, EventDestination};
 use crate::event_outbox::{
     current_unix_seconds, EndpointOutcome, EventOutboxRecord, Settlement, STATUS_DELIVERED,
@@ -43,9 +44,7 @@ fn slack_api_result(body: &Value) -> Result<(), String> {
 }
 
 const DEFAULT_TICK: Duration = Duration::from_secs(10);
-const MIN_TICK: Duration = Duration::from_secs(1);
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
-const MIN_TIMEOUT: Duration = Duration::from_millis(500);
 const DEFAULT_RETRY_BASE: Duration = Duration::from_secs(5);
 const DEFAULT_RETRY_MAX: Duration = Duration::from_secs(300);
 const DEFAULT_STALE_CLAIM_AFTER: Duration = Duration::from_secs(60);
@@ -528,7 +527,7 @@ impl EventDeliveryClient for HttpWebhookDeliveryClient {
         let timeout = parse_duration_or(
             &config.request_timeout,
             DEFAULT_TIMEOUT,
-            MIN_TIMEOUT,
+            ranges::EVENT_REQUEST_TIMEOUT,
             "event_delivery.request_timeout",
         );
         let req = post_request(event, target);
@@ -1247,7 +1246,7 @@ pub(crate) fn dispatcher_tick(config: &EventDeliveryConfig) -> Duration {
     parse_duration_or(
         &config.tick_interval,
         DEFAULT_TICK,
-        MIN_TICK,
+        ranges::EVENT_TICK,
         "event_delivery.tick_interval",
     )
 }
@@ -1263,14 +1262,14 @@ pub(crate) fn next_attempt_after(
     let base = parse_duration_or(
         &config.retry_base,
         DEFAULT_RETRY_BASE,
-        Duration::from_secs(1),
+        ranges::EVENT_RETRY,
         "event_delivery.retry_base",
     )
     .as_secs();
     let max = parse_duration_or(
         &config.retry_max,
         DEFAULT_RETRY_MAX,
-        Duration::from_secs(1),
+        ranges::EVENT_RETRY,
         "event_delivery.retry_max",
     )
     .as_secs();
@@ -1283,7 +1282,7 @@ pub(crate) fn stale_claim_after_secs(config: &EventDeliveryConfig) -> i64 {
     parse_duration_or(
         &config.stale_claim_after,
         DEFAULT_STALE_CLAIM_AFTER,
-        Duration::from_secs(1),
+        ranges::EVENT_STALE_CLAIM,
         "event_delivery.stale_claim_after",
     )
     .as_secs() as i64
@@ -1293,7 +1292,7 @@ pub(crate) fn delivered_retention_secs(config: &EventDeliveryConfig) -> i64 {
     parse_duration_or(
         &config.delivered_retention,
         DEFAULT_DELIVERED_RETENTION,
-        Duration::from_secs(0),
+        ranges::EVENT_RETENTION,
         "event_delivery.delivered_retention",
     )
     .as_secs() as i64
@@ -1321,6 +1320,30 @@ pub fn known_status(status: &str) -> bool {
 mod tests {
     use super::*;
     use crate::config_db::JobsDb;
+
+    /// The dispatcher reads the range table of the checker: a value outside it runs at the nearest end.
+    #[test]
+    fn the_dispatcher_keeps_every_duration_inside_the_table() {
+        let mut config = EventDeliveryConfig::default();
+        for (text, want) in [
+            ("0s", ranges::EVENT_TICK.min),
+            ("99999999999y", ranges::EVENT_TICK.max),
+            ("7s", Duration::from_secs(7)),
+        ] {
+            config.tick_interval = text.to_string();
+            assert_eq!(dispatcher_tick(&config), want, "{text}");
+        }
+        config.stale_claim_after = "99999999999y".to_string();
+        assert_eq!(
+            stale_claim_after_secs(&config),
+            ranges::EVENT_STALE_CLAIM.max.as_secs() as i64
+        );
+        config.delivered_retention = "99999999999y".to_string();
+        assert_eq!(
+            delivered_retention_secs(&config),
+            ranges::EVENT_RETENTION.max.as_secs() as i64
+        );
+    }
 
     #[test]
     fn truncate_error_never_panics_on_multibyte_boundary() {

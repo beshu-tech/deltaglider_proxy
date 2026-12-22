@@ -106,7 +106,7 @@ import FormField from '../FormField';
 import PageActions from '../PageActions';
 import { EmptyState, ErrorState, LoadingState } from '../StatePlaceholders';
 import { runsUrl } from './runsLink';
-import { durationError, TICK_MIN } from './humanDuration';
+import { durationError, LIMITS, limitText, type DurationLimit } from './humanDuration';
 import { lifecycleRuleErrors, replicationRuleErrors, type RuleFieldErrors } from './ruleFieldErrors';
 import { useErrorGate } from './useErrorGate';
 import TruncatedName from '../TruncatedName';
@@ -155,8 +155,8 @@ interface RuleKindSpec<C extends RulesConfig<R>, R extends { name: string; enabl
     tickPath: string;
     tickHelp: string;
     tickPlaceholder: string;
-    /** The server's minimum of the tick. */
-    tickMin: { seconds: number; text: string };
+    /** The range of the tick. */
+    tickLimit: DurationLimit;
   };
 }
 
@@ -183,9 +183,9 @@ const REPLICATION_SPEC: RuleKindSpec<ReplicationConfig, ReplicationRuleConfig> =
       'The switch for every replication rule. While it is off, no rule copies on schedule or on events. Each rule also has its own Enabled switch.',
     tickLabel: 'Check for due rules every',
     tickPath: 'storage.replication.tick_interval',
-    tickHelp: 'How often the scheduler looks for a rule whose interval is over. A duration such as 30s or 1m. The minimum is 5s.',
+    tickHelp: `How often the scheduler looks for a rule whose interval is over. A duration such as 30s or 1m, from ${limitText(LIMITS.replicationTick.min)} to ${limitText(LIMITS.replicationTick.max)}.`,
     tickPlaceholder: '30s',
-    tickMin: TICK_MIN.replication,
+    tickLimit: LIMITS.replicationTick,
   },
 };
 
@@ -213,10 +213,9 @@ const LIFECYCLE_SPEC: RuleKindSpec<LifecycleConfig, LifecycleRuleConfig> = {
       'Off by default. While it is off, no lifecycle rule runs, and Run Now is refused. Each rule also has its own Enabled switch.',
     tickLabel: 'Run each lifecycle rule every',
     tickPath: 'storage.lifecycle.tick_interval',
-    tickHelp:
-      'A rule runs this long after its last run ended. A new rule first runs this long after you apply it, so you can preview it first. A duration such as 30m, 1h or 1d. The minimum is 1m.',
+    tickHelp: `A rule runs this long after its last run ended. A new rule first runs this long after you apply it, so you can preview it first. A duration such as 30m, 1h or 1d, from ${limitText(LIMITS.lifecycleTick.min)} to ${limitText(LIMITS.lifecycleTick.max)}.`,
     tickPlaceholder: '1h',
-    tickMin: TICK_MIN.lifecycle,
+    tickLimit: LIMITS.lifecycleTick,
   },
 };
 
@@ -520,7 +519,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
   // dirty bar counts the errors on screen. ONE gate for the page and every
   // rule: keys `tick` and `<rule uid>:<field>` (UX harvest D9, D10).
   const gate = useErrorGate();
-  const tickError = durationError(ed.value.tick_interval, { min: spec.settings.tickMin });
+  const tickError = durationError(ed.value.tick_interval, { limit: spec.settings.tickLimit });
   const ruleErrors = ed.value.rules.map((r) => spec.fieldErrors(r, ed.value.rules));
   const errorCount =
     (tickError && gate.show('tick') ? 1 : 0) +

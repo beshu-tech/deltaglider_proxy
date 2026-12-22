@@ -26,6 +26,8 @@ describe('the interval dialog: the message and Save agree', () => {
     ['replication', 'banana', '"banana" is not a duration. Write a number and a unit, for example 30s, 5m or 1h.'],
     ['lifecycle', '0', 'Enter 1m or more.'],
     ['lifecycle', '30s', 'Enter 1m or more.'],
+    ['replication', '99999999999y', 'Enter 1d or less.'],
+    ['lifecycle', '8d', 'Enter 7d or less.'],
   ] as const)('%s tick %j is refused and says why', async (kind, value, said) => {
     const { save, caption, invalid } = await shown(kind, value);
     expect(save).toBeDisabled();
@@ -39,6 +41,8 @@ describe('the interval dialog: the message and Save agree', () => {
     ['replication', '30s'],
     ['lifecycle', '1m'],
     ['lifecycle', '1h'],
+    ['replication', '1d'],
+    ['lifecycle', '7d'],
   ] as const)('%s tick %j is saved without a message', async (kind, value) => {
     const { save, invalid } = await shown(kind, value);
     expect(save).toBeEnabled();
