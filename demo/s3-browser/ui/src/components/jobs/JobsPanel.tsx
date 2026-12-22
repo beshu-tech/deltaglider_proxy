@@ -9,7 +9,7 @@
  * ?bucket, ?rule, ?noop, ?job).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Segmented, Select, Space, Switch, Tag, Typography, message } from 'antd';
+import { Button, Segmented, Select, Space, Tag, Typography, message } from 'antd';
 import { CloseOutlined, DeleteOutlined, FilterOutlined, HistoryOutlined, PlusOutlined, StopOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import Dropdown from '../KeyboardDropdown';
@@ -62,6 +62,7 @@ import JobDrawer from './JobDrawer';
 import { cancelConfirm, removeConfirm, stopDoneText } from './stopTexts';
 import RunDrawer from './RunDrawer';
 import TruncatedName from '../TruncatedName';
+import LabelledSwitch from '../LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -435,11 +436,11 @@ export default function JobsPanel({ search }: Props) {
             )}
             {/* As tall as the selects beside it (D68). */}
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32, fontSize: 13 }}>
-              <Switch
+              <LabelledSwitch
                 size="small"
                 checked={!!filters.noop}
                 onChange={(on) => setFilters({ noop: on || undefined })}
-                aria-label="Show runs that changed nothing"
+                label="Show runs that changed nothing"
               />
               Show runs that changed nothing
             </label>

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Segmented, Switch, Typography } from 'antd';
+import { Segmented, Typography } from 'antd';
 import { useColors } from '../ThemeContext';
 import { SPACE } from './shared-styles';
 import ScrollBox from './ScrollBox';
 import { buildPreviewDocument, isolationNote, sandboxFlags, type HtmlPreviewOptions } from './htmlPreviewRules';
+import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -39,20 +40,20 @@ export default function HtmlPreview({ html, filename }: HtmlPreviewProps) {
         {view === 'rendered' && (
           <>
             <label style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs }}>
-              <Switch
+              <LabelledSwitch
                 size="small"
                 checked={opts.scripts}
                 onChange={(scripts) => setOpts((o) => ({ ...o, scripts }))}
-                aria-label="Run scripts"
+                label="Run scripts"
               />
               <Text style={{ fontSize: 12 }}>Run scripts</Text>
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs }}>
-              <Switch
+              <LabelledSwitch
                 size="small"
                 checked={opts.remote}
                 onChange={(remote) => setOpts((o) => ({ ...o, remote }))}
-                aria-label="Load remote content"
+                label="Load remote content"
               />
               <Text style={{ fontSize: 12 }}>Load remote content</Text>
             </label>

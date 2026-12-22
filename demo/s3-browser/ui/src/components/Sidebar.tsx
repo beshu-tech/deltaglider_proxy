@@ -509,7 +509,6 @@ export default function Sidebar({
               size="small"
               icon={<EllipsisOutlined />}
               label={`Actions for bucket ${b.name}`}
-              title="Bucket actions"
               loading={deletingBucketName === b.name}
               disabled={deletingBucketName !== null}
               onClick={(e) => e.stopPropagation()}
@@ -620,7 +619,6 @@ export default function Sidebar({
                 size="small"
                 icon={<PlusOutlined />}
                 label="Create bucket"
-                title="Create bucket"
                 style={{ color: 'var(--pane-head-text)', fontSize: 13 }}
                 onClick={() => setCreateBucketOpen(true)}
               />

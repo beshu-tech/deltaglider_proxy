@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Button, Typography, Input, Alert, Switch, Divider, message } from 'antd';
+import { Button, Typography, Input, Alert, Divider, message } from 'antd';
 import { PlusOutlined, SearchOutlined, CopyOutlined, SafetyOutlined, CheckCircleOutlined, CloseCircleOutlined, SyncOutlined, UserOutlined } from '@ant-design/icons';
 import {
   testAuthProvider, previewMapping, syncMemberships,
@@ -38,6 +38,7 @@ import { tint } from '../themeVars';
 import { formatDate } from '../dateTime';
 import { firstField, focusWhenPresent } from '../kit/focus';
 import IconButton from './IconButton';
+import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -757,7 +758,6 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         </code>
         <IconButton
           size="small" icon={<CopyOutlined />}
-          title="Copy callback URL"
           label="Copy callback URL"
           onClick={() => { void copy(callbackUrl, { successMessage: 'Callback URL copied' }); }}
         />
@@ -769,12 +769,12 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       {/* Network policy */}
       <div style={{ fontSize: 14, fontWeight: 600, color: colors.TEXT_PRIMARY, marginBottom: SPACE.xxs }}>Network</div>
       <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs, marginBottom: SPACE.xxs }}>
-        <Switch
+        <LabelledSwitch
           checked={formAllowLocal}
           onChange={setFormAllowLocal}
           size="small"
           disabled={readOnly}
-          aria-label="Allow http:// and private addresses"
+          label="Allow http:// and private addresses"
         />
         <Text style={{ fontSize: 13 }}>Allow http:// and private addresses</Text>
       </div>
@@ -809,7 +809,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Switch checked={formEnabled} onChange={setFormEnabled} size="small" disabled={readOnly} aria-label="Enabled" />
+          <LabelledSwitch checked={formEnabled} onChange={setFormEnabled} size="small" disabled={readOnly} label="Enabled" />
           <Text style={{ fontSize: 13 }}>Enabled</Text>
         </div>
       </div>

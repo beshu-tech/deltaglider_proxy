@@ -393,11 +393,7 @@ function FleetRow({
           icon={b.completedAt ? <ReloadOutlined /> : <PlayCircleOutlined />}
           onClick={() => onScanOne(b.bucket)}
           style={{ gridArea: 'action' }}
-          title={
-            b.completedAt
-              ? `Rescan ${b.bucket} (scanned ${relativeTime(b.completedAt)})`
-              : `Scan ${b.bucket}`
-          }
+          hint={b.completedAt ? `scanned ${relativeTime(b.completedAt)}` : undefined}
           label={b.completedAt ? `Rescan ${b.bucket}` : `Scan ${b.bucket}`}
           disabled={!scansLoaded}
         />

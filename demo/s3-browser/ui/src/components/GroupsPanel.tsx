@@ -273,7 +273,6 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
           type="text"
           size="small"
           icon={<CopyOutlined />}
-          title="Duplicate group"
           label={`Duplicate group ${group.name}`}
           onClick={() => void askClone(group)}
           className="dg-hover-reveal"

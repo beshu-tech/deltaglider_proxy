@@ -178,7 +178,6 @@ function SortableRow({ block, onEdit, onDelete }: RowProps) {
         type="text"
         icon={<EditOutlined />}
         onClick={onEdit}
-        title="Edit this rule"
         label={`edit ${block.name}`}
       />
 

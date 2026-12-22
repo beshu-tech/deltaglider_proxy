@@ -226,7 +226,6 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
               type="text"
               icon={<SearchOutlined />}
               size="small"
-              title="Filter this folder"
               label="Filter this folder"
               style={{ color: searchOpen ? ACCENT_BLUE : TEXT_MUTED, transition: 'color 0.15s' }}
               onClick={() => setSearchOpen(!searchOpen)}
@@ -237,7 +236,6 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
             type="text"
             icon={<CloudUploadOutlined />}
             size="small"
-            title="Upload files"
             label="Upload files"
             onClick={onUpload}
             style={{ color: TEXT_MUTED }}
@@ -248,7 +246,6 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
             type="text"
             icon={<ReloadOutlined spin={refreshing} />}
             size="small"
-            title="Refresh"
             onClick={onRefresh}
             label="Refresh object list"
             style={{ color: TEXT_MUTED, transition: 'color 0.15s' }}
@@ -260,7 +257,7 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
             type="text"
             icon={<QuestionCircleOutlined />}
             size="small"
-            title={`Keyboard shortcuts (press ?, or ${metaKeyLabel()}+/ for the docs)`}
+            hint={`press ?, or ${metaKeyLabel()}+/ for the docs`}
             label="Keyboard shortcuts"
             onClick={onShowShortcuts}
             style={{ color: TEXT_MUTED, transition: 'color 0.15s' }}
@@ -271,7 +268,6 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
           type="text"
           icon={isDark ? <SunOutlined /> : <MoonOutlined />}
           size="small"
-          title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           onClick={toggleTheme}
           style={{ color: TEXT_MUTED, transition: 'color 0.15s' }}

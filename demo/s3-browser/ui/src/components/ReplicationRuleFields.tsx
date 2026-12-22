@@ -8,6 +8,7 @@ import { ruleFolderPrefix } from '../ruleFilterPreview';
 import type { RuleFieldErrors } from './jobs/ruleFieldErrors';
 import { LIMITS, limitText } from './jobs/humanDuration';
 import { SPACE } from './shared-styles';
+import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -116,8 +117,8 @@ export default function ReplicationRuleFields({
           helpText="On makes the destination a mirror: a run deletes each destination object that is not on the source, also one that another tool wrote. Objects that the rule's filters exclude stay. Give the destination to this rule only, or exclude what it must keep."
         >
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: SPACE.xs, cursor: 'pointer' }}>
-            <Switch
-              aria-label="Delete objects on the destination that are not on the source"
+            <LabelledSwitch
+              label="Delete objects on the destination that are not on the source"
               checked={rule.replicate_deletes}
               onChange={(on) => {
                 // Turning it off is safe; turning it on can delete data on

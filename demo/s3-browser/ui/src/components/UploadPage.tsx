@@ -517,7 +517,6 @@ export default function UploadPage({
                           size="small"
                           icon={<CloseOutlined />}
                           label={`Remove ${r.path} from the list`}
-                          title="Remove from the list"
                           onClick={() => unstage(r.file)}
                           style={{ flexShrink: 0 }}
                         />

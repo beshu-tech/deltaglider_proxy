@@ -38,6 +38,7 @@ import {
   type WebhookFormState,
   type AdvancedSectionWebhookBody,
 } from './webhookDeliveryPayload';
+import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -220,8 +221,8 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
             yamlPath="advanced.event_delivery.allow_local"
             helpText="Lets webhook URLs use http:// and private or loopback addresses (a receiver on this host or network), like a backend's allow_local. Cloud-metadata addresses stay refused. Without it, such a URL is refused when you apply."
           >
-            <Switch
-              aria-label="Allow local receivers"
+            <LabelledSwitch
+              label="Allow local receivers"
               checked={form.allow_local}
               onChange={(v) => setField({ allow_local: v })}
             />

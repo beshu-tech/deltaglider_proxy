@@ -304,7 +304,6 @@ export default function ConnectPage({ onConnect, showError }: Props) {
           shape="circle"
           size="small"
           icon={isDark ? <MoonOutlined /> : <SunOutlined />}
-          title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           onClick={toggleTheme}
           className="dg-login-theme-toggle"

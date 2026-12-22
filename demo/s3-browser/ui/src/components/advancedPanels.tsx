@@ -50,6 +50,7 @@ import { limitSizeError } from '../limitSize';
 import { derivedLimitRows } from '../derivedLimits';
 import { envOverrideHelp, envOverrideSource } from '../envOverrides';
 import { REQUEST_TIMEOUT_HELP } from '../next/systemView';
+import LabelledSwitch from './LabelledSwitch';
 
 
 // ───────────────────────────────────────────────────────────
@@ -582,9 +583,9 @@ export function DeltaDefaultEditor({ onSessionExpired }: PanelProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.sm, marginTop: SPACE.md }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.md }}>
-        <Switch
+        <LabelledSwitch
           data-testid="delta-compression-switch"
-          aria-label="Delta compression default"
+          label="Delta compression default"
           checked={on}
           disabled={env !== null}
           onChange={(next) => setValue({ ...value, max_delta_ratio: next ? DELTA_RATIO_ON : 0 })}

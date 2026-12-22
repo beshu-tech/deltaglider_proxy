@@ -6,7 +6,7 @@
  * Edits the row of the panel's `useSectionEditor` value through `update`.
  */
 import { useState } from 'react';
-import { Button, Checkbox, Input, message, Radio, Space, Switch, Typography } from 'antd';
+import { Button, Checkbox, Input, message, Radio, Space, Typography } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import { testEventDestination } from '../adminApi';
 import { plainError } from '../plainError';
@@ -25,6 +25,7 @@ import {
   type WebhookHeaderRow,
 } from './webhookDeliveryPayload';
 import IconButton from './IconButton';
+import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -100,7 +101,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
           yamlPath={`${yamlBase}.enabled`}
           helpText="Off: no event goes to this destination, and none is kept for it. A test event still goes to it."
         >
-          <Switch aria-label="Destination enabled" checked={row.enabled} onChange={(enabled) => update({ enabled })} />
+          <LabelledSwitch label="Destination enabled" checked={row.enabled} onChange={(enabled) => update({ enabled })} />
         </FormField>
         <Button
           onClick={() => void sendTest()}
@@ -111,7 +112,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
         >
           Send test event
         </Button>
-        <IconButton icon={<DeleteOutlined />} onClick={remove} title="Remove destination" label="Remove destination" />
+        <IconButton icon={<DeleteOutlined />} onClick={remove} label="Remove destination" />
       </div>
 
       {row.type === 'webhook' ? (

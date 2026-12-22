@@ -28,7 +28,7 @@
  * state afterwards on the "Now:" line (ConversionStatusInline).
  */
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Input, Radio, Space, Switch, Tag, Typography, message } from 'antd';
+import { Alert, Button, Checkbox, Input, Radio, Space, Tag, Typography, message } from 'antd';
 import RowListEditor from './RowListEditor';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
@@ -64,6 +64,7 @@ import PurgeVersionsBox from './PurgeVersionsBox';
 import { formRow } from './ruleEditorHelpers';
 import { SPACE } from './shared-styles';
 import { useFocusRegion } from '../hooks/useRestoreFocus';
+import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -496,10 +497,10 @@ export default function BucketEncryptionGroup({
 
       {ownKey && !editing && !readOnly && eff.bucket_modes.includes('sse-s3') && (
         <div style={{ marginTop: SPACE.xs, display: 'flex', alignItems: 'flex-start', gap: SPACE.xs }}>
-          <Switch
+          <LabelledSwitch
             size="small"
             data-testid="bucket-opaque-etag-switch"
-            aria-label="Opaque ETags (not the MD5)"
+            label="Opaque ETags (not the MD5)"
             checked={!!eff.opaque_etag}
             disabled={!!blockedReason || busy}
             onChange={(checked) => void review({ kind: 'opaque-etag', enabled: checked })}

@@ -93,7 +93,6 @@ export default function RowActionsMenu({ actions, label, loading, disabled }: Pr
           icon={<EllipsisOutlined />}
           loading={loading}
           disabled={disabled}
-          title="More actions"
           label={label}
         />
       </Dropdown>

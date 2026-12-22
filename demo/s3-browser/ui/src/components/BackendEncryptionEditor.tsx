@@ -16,7 +16,7 @@
  * sibling config.
  */
 import { useState, useId } from 'react';
-import { Alert, Button, Checkbox, Input, Select, Space, Switch, Typography } from 'antd';
+import { Alert, Button, Checkbox, Input, Select, Space, Typography } from 'antd';
 import {
   LockOutlined,
   SafetyOutlined,
@@ -36,6 +36,7 @@ import LegacyKeyBanner from './LegacyKeyBanner';
 import { ConversionStatusLine } from './ConversionStatus';
 import { useFocusRegion } from '../hooks/useRestoreFocus';
 import type { ConversionView } from '../adminApi';
+import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -352,10 +353,10 @@ export default function BackendEncryptionEditor({
       )}
       {current.mode === 'aes256-gcm-proxy' && !pending && !readOnly && backendType === 's3' && onToggleOpaqueEtag && (
         <div style={{ marginTop: 8, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-          <Switch
+          <LabelledSwitch
             size="small"
             data-testid="backend-opaque-etag-switch"
-            aria-label="Opaque ETags (not the MD5)"
+            label="Opaque ETags (not the MD5)"
             checked={!!current.opaque_etag}
             loading={togglingOpaque}
             onChange={(checked) => {

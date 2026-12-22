@@ -122,7 +122,6 @@ export default function DashboardToolbar({
             size="small"
             icon={<ReloadOutlined spin={loading} />}
             onClick={onManualRefresh}
-            title="Refresh now"
             label="Refresh now"
           />
         </ControlGroup>

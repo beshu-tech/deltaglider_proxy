@@ -23,7 +23,7 @@
  * is a triage convenience, not a compliance substitute.
  */
 import { useMemo, useState } from 'react';
-import { Typography, Input, Button, Tag, Space, Switch } from 'antd';
+import { Typography, Input, Button, Tag, Space } from 'antd';
 import {
   ReloadOutlined,
   SearchOutlined,
@@ -43,6 +43,7 @@ import ScrollBox from './ScrollBox';
 import { formatDateTime } from '../dateTime';
 import { identifierWords } from '../words';
 import { auditTargetWords, auditUser } from '../auditWords';
+import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
 
@@ -282,11 +283,11 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
           Refresh
         </Button>
         <Space size={SPACE.xs}>
-          <Switch
+          <LabelledSwitch
             size="small"
             checked={autoRefresh}
             onChange={setAutoRefresh}
-            aria-label="Auto-refresh every 3 seconds"
+            label="Auto-refresh every 3 seconds"
           />
           <Text style={{ fontSize: 12, color: colors.TEXT_MUTED }}>
             Auto-refresh (3s)

@@ -316,7 +316,6 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
           type="text"
           size="small"
           icon={<CopyOutlined />}
-          title="Duplicate user with fresh credentials"
           label={`Duplicate ${user.name} with fresh credentials`}
           onClick={() => void askClone(user)}
           className="dg-hover-reveal"

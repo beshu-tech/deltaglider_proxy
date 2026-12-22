@@ -95,7 +95,7 @@ export default function FullScreenHeader({ title, onBack, leading, extra, onShow
           <IconButton
             type="text"
             icon={<QuestionCircleOutlined />}
-            title="Keyboard shortcuts (press ?)"
+            hint="press ?"
             label="Keyboard shortcuts"
             onClick={onShowShortcuts}
             style={{ color: 'var(--chrome-muted)' }}
