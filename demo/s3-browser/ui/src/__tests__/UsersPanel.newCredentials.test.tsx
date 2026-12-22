@@ -86,7 +86,7 @@ test('creating a user shows the generated secret until the admin dismisses it', 
 test('duplicating a user shows the fresh secret until the admin dismisses it', async () => {
   const user = userEvent.setup();
   renderWithQuery(<Host />);
-  await user.click(await screen.findByTitle('Duplicate user with fresh credentials'));
+  await user.click(await screen.findByRole('button', { name: /^Duplicate .* with fresh credentials$/ }));
   await user.click(await screen.findByRole('button', { name: 'Duplicate user' }));
   await expectSecretModal(user, 'AKCLONE');
 });

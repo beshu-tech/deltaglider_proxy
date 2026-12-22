@@ -22,6 +22,17 @@ test('focus goes to the first invalid field', async () => {
   expect(screen.getByLabelText('Current')).toHaveFocus();
 });
 
+test('an error that renders after the first frame still gets the focus (an async submit sets its state after the await)', async () => {
+  const { rerender } = render(<input aria-label="Name" />);
+  focusFirstInvalid();
+  await frame();
+  await frame();
+  rerender(<input aria-label="Name" aria-invalid="true" />);
+  await frame();
+  await frame();
+  expect(screen.getByLabelText('Name')).toHaveFocus();
+});
+
 test('a key or a press before the frame means the user took over: focus stays where they put it', async () => {
   render(<Form />);
   focusFirstInvalid();

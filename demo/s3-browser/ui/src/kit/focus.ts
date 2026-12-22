@@ -253,19 +253,13 @@ function firstInvalid(): HTMLElement | null {
   return invalidControl(layers.pop() ?? document);
 }
 
-/** A submit that found errors: once they show, focus goes to the first invalid field, so the reader hears what to fix. */
+/** A submit that found errors: focus goes to the first invalid field once it shows (an async submit renders its error after the await), unless the user took over. */
 export function focusFirstInvalid(): void {
-  // A press or a key before the frame means the user went to a field of their own: never pull them back.
-  let tookOver = false;
-  const stop = () => {
-    tookOver = true;
-  };
-  window.addEventListener('pointerdown', stop, { once: true, capture: true });
-  window.addEventListener('keydown', stop, { once: true, capture: true });
-  requestAnimationFrame(() => {
-    window.removeEventListener('pointerdown', stop, true);
-    window.removeEventListener('keydown', stop, true);
-    if (!tookOver) firstInvalid()?.focus();
+  watchFrames(30, () => {
+    const el = firstInvalid();
+    if (!el) return false;
+    el.focus();
+    return document.activeElement === el;
   });
 }
 
