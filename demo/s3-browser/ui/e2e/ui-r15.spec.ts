@@ -156,6 +156,8 @@ test.describe('an icon-only button names itself in a tooltip', () => {
     for (const path of ['/_/admin/diagnostics/audit', '/_/admin/access/users', '/_/admin/storage/backends']) {
       await page.goto(`${path}?ui=classic`);
       await expect(page.locator('main, [role="main"]').first()).toBeVisible({ timeout: 30_000 });
+      // The page draws its lists and filters after its first answers: look at the whole page.
+      await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
       const bare = await page.evaluate(() =>
         [...document.querySelectorAll('button')]
           .filter((b) => !(b.textContent ?? '').trim() && b.getAttribute('aria-label') && b.getBoundingClientRect().width > 0)
