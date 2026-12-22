@@ -85,6 +85,19 @@ test('three picked files show a row each with Cancel; they upload one by one wit
   expect(await within(row('one.txt')).findByText('Uploaded')).toBeInTheDocument();
 });
 
+test('a folder that is empty while its first upload runs does not say that nothing is stored', async () => {
+  showObjects(DELETER, { uploads: true, s3: { objects: [], folders: [], prefix: 'new/' } });
+  expect(await screen.findByText('Nothing Is Stored Here')).toBeInTheDocument();
+  await pick(file('big.bin'));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  await findRow('big.bin');
+  expect(screen.queryByText('Nothing Is Stored Here')).toBeNull();
+  expect(screen.getByText('Uploading 1 File Here')).toBeInTheDocument();
+  // The upload ends and the listing is still empty (it has not refreshed): the page does not claim an upload that is gone.
+  act(() => uploads[0].reject(new ApiError('Internal Error', 500, 'InternalError')));
+  expect(await screen.findByText('Nothing Is Stored Here')).toBeInTheDocument();
+});
+
 test('a failed upload says why and Retry sends it again; the result toast opens the folder', async () => {
   const navigate = vi.fn();
   const mutate = vi.fn();

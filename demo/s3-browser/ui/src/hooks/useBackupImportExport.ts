@@ -49,7 +49,7 @@ export function useBackupImportExport() {
         content: createElement(
           'div',
           null,
-          ...restoreSummaryLines(result).map((line, i) => createElement('p', { key: i, style: { margin: '0 0 8px' } }, line)),
+          ...restoreSummaryLines(result, isZipFile(file) ? mode : 'iam-only').map((line, i) => createElement('p', { key: i, style: { margin: '0 0 8px' } }, line)),
         ),
         okText: 'Reload',
         onOk: () => window.location.reload(),

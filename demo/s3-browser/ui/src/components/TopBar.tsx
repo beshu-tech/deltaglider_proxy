@@ -225,8 +225,8 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
               type="text"
               icon={<SearchOutlined />}
               size="small"
-              title="Search objects"
-              aria-label="Search objects"
+              title="Filter this folder"
+              aria-label="Filter this folder"
               style={{ color: searchOpen ? ACCENT_BLUE : TEXT_MUTED, transition: 'color 0.15s' }}
               onClick={() => setSearchOpen(!searchOpen)}
             />

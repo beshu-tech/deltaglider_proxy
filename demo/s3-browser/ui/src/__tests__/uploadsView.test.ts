@@ -1,7 +1,7 @@
 // The words of native uploads on the Objects screen: the question for existing keys, the rows and the result toast.
 import { expect, test, vi } from 'vitest';
 import { ApiError } from '../errorHandling';
-import { uploadActionLabel, uploadBatchToast, uploadFolder, uploadFolderCaption, uploadRowStatus, uploadsSummary } from '../next/uploadsView';
+import { runningInto, uploadActionLabel, uploadBatchToast, uploadFolder, uploadFolderCaption, uploadRowStatus, uploadsSummary } from '../next/uploadsView';
 import { uploadQuestion } from '../overwriteWords';
 
 const NONE: ReadonlySet<string> = new Set();
@@ -96,4 +96,17 @@ test('a file that waits for the answer to the overwrite question is neither fail
   expect(uploadsSummary([lost], 0, 0, NONE)).toBe('No files were uploaded, 1 failed');
   // Another failure of a file in that batch still shows.
   expect(uploadRowStatus(item('error', { id: 'x', error: new Error('boom') }), waiting)).not.toBe('Waiting for your answer');
+});
+
+test('only the files still going out into the folder or below it count', () => {
+  const rows = [
+    { bucket: 'releases', key: 'new/a.bin', status: 'uploading' },
+    { bucket: 'releases', key: 'new/deep/b.bin', status: 'queued' },
+    { bucket: 'releases', key: 'new/c.bin', status: 'success' },
+    { bucket: 'releases', key: 'other/d.bin', status: 'uploading' },
+    { bucket: 'archive', key: 'new/e.bin', status: 'uploading' },
+  ] as const;
+  expect(runningInto(rows, 'releases', 'new/')).toBe(2);
+  expect(runningInto(rows, 'releases', '')).toBe(3);
+  expect(runningInto(rows, 'archive', 'other/')).toBe(0);
 });

@@ -2,15 +2,13 @@ import { BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { uploadDisplayPath } from '../uploadTelemetry';
 import type { UploadQueueItem } from '../useUploadQueue';
-import { awaitsAnswer, uploadCanRetry, uploadRowStatus, uploadsSummary } from './uploadsView';
+import { awaitsAnswer, RUNNING_STATUSES, uploadCanRetry, uploadRowStatus, uploadsSummary } from './uploadsView';
 import type { NextUploads } from './useNextUploads';
-
-const RUNNING = new Set(['queued', 'uploading', 'completing']);
 
 function UploadRow({ item, uploads, onRetry }: { item: UploadQueueItem; uploads: NextUploads; onRetry: (id: string) => void }) {
   const path = uploadDisplayPath(item.key, item.destination);
   const waiting = awaitsAnswer(item, uploads.awaiting);
-  const running = RUNNING.has(item.status);
+  const running = RUNNING_STATUSES.has(item.status);
   return (
     <PropertyRow
       label={path}
@@ -31,7 +29,7 @@ function UploadRow({ item, uploads, onRetry }: { item: UploadQueueItem; uploads:
 export function UploadList({ uploads, onRetry }: { uploads: NextUploads; onRetry: (id: string) => void }) {
   const { queue, refused, skipped, awaiting } = uploads;
   if (queue.length === 0 && refused.length === 0 && skipped.length === 0) return null;
-  const settled = refused.length > 0 || skipped.length > 0 || queue.some((i) => !RUNNING.has(i.status) && !awaitsAnswer(i, awaiting));
+  const settled = refused.length > 0 || skipped.length > 0 || queue.some((i) => !RUNNING_STATUSES.has(i.status) && !awaitsAnswer(i, awaiting));
   return (
     <div className="next-uploads">
       <BoxedGroup title="Uploads" level={2} caption={<span role="status">{uploadsSummary(queue, refused.length, skipped.length, uploads.awaiting)}</span>}>

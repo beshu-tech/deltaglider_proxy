@@ -26,6 +26,8 @@ interface DialogBase {
   /** The action's label while it runs ("Deleting…"). */
   busyLabel?: string;
   isActionDisabled?: boolean;
+  /** A message has one button: its words when "Close" would be unclear ("Reload"). */
+  closeLabel?: string;
   /** The first button's words when "Cancel" would be unclear ("Keep Editing"). */
   cancelLabel?: string;
   /** False when another layer that closes with this one places focus (a discard question inside a dialog). */
@@ -41,7 +43,7 @@ export type DialogProps = DialogBase & ({ destructive: true; target: DialogTarge
  * A confirmation or a message (an alert): heading, Cancel first, then the
  * affirmative verb. Esc cancels; focus returns to the trigger on close.
  */
-export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, safe, cancelLabel, returnsFocus }: DialogProps) {
+export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, safe, cancelLabel, closeLabel, returnsFocus }: DialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -107,7 +109,7 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
             {!actionLabel ? (
               <div className="kit-dialog__buttons kit-dialog__buttons--1">
                 <Button variant="normal" type="submit" autoFocus>
-                  Close
+                  {closeLabel ?? 'Close'}
                 </Button>
               </div>
             ) : (

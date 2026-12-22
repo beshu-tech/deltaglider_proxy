@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { exportBackup, getSectionVersioned, isAdminStatus, type ImportBackupResult } from '../adminApi';
+import { exportBackup, getSectionVersioned, isAdminStatus, type ImportBackupMode, type ImportBackupResult } from '../adminApi';
 import { derivedLimitRows } from '../derivedLimits';
 import { describeIntent, publishPlan, storageLabel, WITNESS_TEXT, type WitnessMismatch } from '../encryptionWitness';
 import { findEnvOverride, type EnvOverride } from '../envOverrides';
@@ -79,7 +79,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
   const { readOnly: iamWritesOff } = useIamMode(onSessionExpired);
   const [open, setOpen] = useState<Open>(null);
   const [restoring, setRestoring] = useState<File | null>(null);
-  const [restored, setRestored] = useState<ImportBackupResult | null>(null);
+  const [restored, setRestored] = useState<{ result: ImportBackupResult; mode: ImportBackupMode } | null>(null);
   const [downgrade, setDowngrade] = useState<WitnessMismatch[] | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const downloading = useRef(false);
@@ -362,13 +362,13 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
           file={restoring}
           onClose={() => setRestoring(null)}
           onSessionExpired={onSessionExpired}
-          onDone={(result) => {
+          onDone={(result, mode) => {
             setRestoring(null);
-            setRestored(result);
+            setRestored({ result, mode });
           }}
         />
       )}
-      {restored && <RestoredDialog result={restored} />}
+      {restored && <RestoredDialog result={restored.result} mode={restored.mode} />}
       <Dialog
         isOpen={downgrade !== null}
         title="Publish Plaintext for the Cluster?"

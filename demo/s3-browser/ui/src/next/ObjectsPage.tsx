@@ -28,7 +28,8 @@ import { needsSignIn } from '../plainError';
 import { failureText } from './errorText';
 import { CompressedNote, FilesOnlyTip } from './ListingNotes';
 import { MISSING_ON_BACKEND_HINT, NO_BUCKET_VISIBLE_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
-import { formatBytes, prefixSegments, relativeTime } from '../utils';
+import { formatBytes, prefixSegments, quantity, relativeTime } from '../utils';
+import { runningInto } from './uploadsView';
 import { isCommandCombo } from '../keyboard';
 import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
 import { useIsNarrow } from '../useIsNarrow';
@@ -663,6 +664,8 @@ export default function ObjectsPage({
         .filter(Boolean)
         .join(' ')
     : '';
+  // A folder that an upload is creating is not empty: its files are on their way.
+  const incoming = uploads ? runningInto(uploads.queue, bucket, prefix) : 0;
   // A folder made with New Folder… holds its marker: it exists, so it is an Empty Folder, not a typo.
   const emptyFolder =
     !caps.canListFolder
@@ -751,6 +754,8 @@ export default function ObjectsPage({
         action={<Button variant="pill" onPress={() => s3.setSearchQuery('')}>Clear Filter</Button>}
       />
     );
+  else if (rows.length === 0 && incoming > 0)
+    content = <Placeholder icon="upload" title={`Uploading ${quantity(incoming, 'File')} Here`} description="The files appear in the list when their upload ends" />;
   else if (rows.length === 0)
     content = (
       <Placeholder

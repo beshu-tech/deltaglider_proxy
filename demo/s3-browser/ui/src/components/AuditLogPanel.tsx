@@ -261,15 +261,15 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
       }}
     >
       {/* Toolbar */}
-      <Space size="middle" style={{ flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: SPACE.md }}>
         <Input
           aria-label="Filter audit entries"
           size="middle"
-          placeholder="Filter (action / user / ip / bucket / path)..."
+          placeholder="Filter by action, user, IP or path"
           prefix={<SearchOutlined style={{ color: colors.TEXT_MUTED }} />}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          style={{ width: narrow ? '100%' : 360 }}
+          style={narrow ? { flex: '1 1 100%', minWidth: 0 } : { width: 360 }}
           allowClear
         />
         <Button
@@ -297,7 +297,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
             ? `${filtered.length.toLocaleString('en-US')} of ${entries.length.toLocaleString('en-US')} shown`
             : listCount(entries.length, entries.length, 'entry', 'entries')}
         </Text>
-      </Space>
+      </div>
       {/* UX harvest D62: one quiet caption, the env var only on hover. */}
       <Text
         type="secondary"

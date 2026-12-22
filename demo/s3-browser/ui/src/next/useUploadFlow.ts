@@ -4,7 +4,7 @@ import { precheckUpload, type UploadLimits } from '../uploadPrecheck';
 import { nameStates, type NameState } from '../objectExists';
 import { OVERWRITE_ANSWERS, SKIPPED_REASON, uploadQuestion } from '../overwriteWords';
 import { lostRace, uploadRelativePath } from '../uploadOutcome';
-import { allSkippedTitle } from './uploadsView';
+import { allSkippedTitle, RUNNING_STATUSES } from './uploadsView';
 import type { NextUploads } from './useNextUploads';
 
 type Answer = 'cancel' | 'safe' | 'action';
@@ -12,7 +12,6 @@ type Question = (
   a: { title: string; body: string[]; actionLabel: string; safeLabel?: string } & ({ destructive: true; target: DialogTarget } | { destructive?: false; target?: DialogTarget }),
 ) => Promise<Answer>;
 
-const RUNNING = new Set(['queued', 'uploading', 'completing']);
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 /** A batch whose files went out while an account that may not look could not tell if the name was taken. */
@@ -110,7 +109,7 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, canList, canRea
     if (!queue || asking.current) return;
     const byId = new Map(queue.map((i) => [i.id, i]));
     for (const b of unsure.current) for (const id of b.ids) if (byId.has(id)) b.seen.add(id);
-    const at = unsure.current.findIndex((b) => b.ids.every((id) => b.seen.has(id) && !RUNNING.has(byId.get(id)?.status ?? 'success')));
+    const at = unsure.current.findIndex((b) => b.ids.every((id) => b.seen.has(id) && !RUNNING_STATUSES.has(byId.get(id)?.status ?? 'success')));
     if (at < 0) return;
     const batch = unsure.current[at];
     const taken = batch.ids.filter((id) => batch.unsure.has(id) && lostRace(byId.get(id)?.error));

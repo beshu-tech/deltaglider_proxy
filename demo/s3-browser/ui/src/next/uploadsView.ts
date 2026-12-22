@@ -73,6 +73,14 @@ function counts(items: Row[], skipped = 0): string {
   return `${o.done.toLocaleString()} of ${files(o.total)} uploaded${tail ? `, ${tail}` : ''}`;
 }
 
+/** The states of a file that is still going out. */
+export const RUNNING_STATUSES: ReadonlySet<string> = new Set(['queued', 'uploading', 'completing']);
+
+/** The files still going out into `bucket`/`prefix` or a folder below it: the folder is not empty while they run. */
+export function runningInto(rows: readonly Pick<UploadQueueItem, 'bucket' | 'key' | 'status'>[], bucket: string, prefix: string): number {
+  return rows.filter((i) => i.bucket === bucket && i.key.startsWith(prefix) && RUNNING_STATUSES.has(i.status)).length;
+}
+
 /** The live line under the Uploads list. */
 export function uploadsSummary(rows: Row[], refused: number, skipped: number, awaiting: ReadonlySet<string>): string {
   // A file that waits for the answer counts as still running.

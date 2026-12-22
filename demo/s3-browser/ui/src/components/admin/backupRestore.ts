@@ -45,18 +45,41 @@ export const RESTORE_IAM_MODES: { iam: ImportIamMode; label: string; help: strin
   },
 ];
 
+const plural = (count: number, one: string, many: string) => `${n(count)} ${count === 1 ? one : many}`;
+
+/** Pure: what a restore of `mode` did to the config and to the users, in one or two sentences. */
+function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): string[] {
+  const lines: string[] = [];
+  if (mode !== 'iam-only') {
+    lines.push('The configuration of the backup is restored: config, backends, bucket policies and secrets.');
+  }
+  if (mode === 'config-only') {
+    lines.push('Users, groups, OIDC providers and the admin password are kept as they were.');
+    return lines;
+  }
+  const ext = result.external_identities_created ?? 0;
+  const deletedUsers = result.users_deleted ?? 0;
+  const deletedGroups = result.groups_deleted ?? 0;
+  const imported = `${plural(result.users_created, 'user', 'users')}, ${plural(result.groups_created, 'group', 'groups')} and ${plural(ext, 'OIDC identity', 'OIDC identities')} imported (${n(result.users_skipped)} skipped).`;
+  const deleted =
+    deletedUsers + deletedGroups > 0
+      ? ` ${plural(deletedUsers, 'user', 'users')} and ${plural(deletedGroups, 'group', 'groups')} that the backup does not hold were deleted.`
+      : '';
+  lines.push(imported + deleted);
+  return lines;
+}
+
 /**
- * Pure: the paragraphs of the "Backup restored" dialog. Users that the
+ * Pure: the paragraphs of the "Backup restored" dialog. What the restore did
+ * depends on its `mode`: a Config only restore never touches users, so it
+ * says what it kept. Users that the
  * restore renamed (their name was taken), users it imported disabled (no
  * usable secret), policy rules it kept
  * contained (a condition the proxy cannot evaluate) and a kept bootstrap
  * password are named, because the operator must check them.
  */
-export function restoreSummaryLines(result: ImportBackupResult): string[] {
-  const ext = result.external_identities_created ?? 0;
-  const lines = [
-    `${n(result.users_created)} users, ${n(result.groups_created)} groups and ${n(ext)} OIDC identities imported (${n(result.users_skipped)} skipped); ${n(result.users_deleted ?? 0)} users and ${n(result.groups_deleted ?? 0)} groups that the backup does not hold were deleted.`,
-  ];
+export function restoreSummaryLines(result: ImportBackupResult, mode: ImportBackupMode): string[] {
+  const lines = restoreDidLines(result, mode);
   const renamed = result.users_renamed ?? [];
   if (renamed.length > 0) {
     lines.push(

@@ -234,7 +234,7 @@ export function ImportIamDialog({ onClose, onDone, onSessionExpired }: Base & { 
 }
 
 /** What a restore does, chosen from the zip's modes; a restore that writes IAM says how it treats what exists now. */
-export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }: Base & { file: File; onDone: (result: ImportBackupResult) => void }) {
+export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }: Base & { file: File; onDone: (result: ImportBackupResult, mode: ImportBackupMode) => void }) {
   const note = useId();
   const { iamMode, readOnly: iamWritesOff, loadError } = useIamMode(onSessionExpired);
   const zip = isZipFile(file);
@@ -252,7 +252,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
     setError(null);
     try {
       const result = zip ? await importBackup(file, mode, iamPick) : await importBackup(JSON.parse(await file.text()) as Record<string, unknown>, 'iam-only', iamPick);
-      onDone(result);
+      onDone(result, zip ? mode : 'iam-only');
       return;
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
@@ -288,10 +288,11 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
 }
 
 /** The result of a restore: what was imported and what to check. The page reloads to show the restored state. */
-export function RestoredDialog({ result }: { result: ImportBackupResult }) {
+export function RestoredDialog({ result, mode }: { result: ImportBackupResult; mode: ImportBackupMode }) {
+  const reload = () => window.location.reload();
   return (
-    <Dialog isOpen title="Backup Restored" actionLabel="Reload" onCancel={() => window.location.reload()} onAction={() => window.location.reload()}>
-      {restoreSummaryLines(result).map((line) => <p key={line}>{line}</p>)}
+    <Dialog isOpen title="Backup Restored" closeLabel="Reload" onCancel={reload}>
+      {restoreSummaryLines(result, mode).map((line) => <p key={line}>{line}</p>)}
     </Dialog>
   );
 }
