@@ -147,7 +147,8 @@ export function useObjectListing({
       setRefreshing(true);
     }
 
-    listObjects(listBucket, prefix, pageOne ? 1 : undefined)
+    // A tick is one attempt: a backend that is down answers the next tick, not three retries.
+    listObjects(listBucket, prefix, pageOne ? 1 : undefined, pageOne)
       .then((listing) => {
         if (seq !== loadSeq.current) return; // stale response — newer load in flight
         const { objects: objs, folders: dirs } = pageOne

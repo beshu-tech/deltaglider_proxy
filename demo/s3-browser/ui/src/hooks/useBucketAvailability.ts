@@ -9,7 +9,7 @@ import { classifyBucketProbe, type BucketAvailability } from '../bucketAvailabil
 
 /**
  * THE answer to "is this unlisted bucket gone, or is its backend down?" for both interfaces.
- * `enabled` is true only while the bucket is absent from the list or flagged; it then asks the server, and again every 10 s (30 s when the session polls backend health) while the answer is "unavailable".
+ * `enabled` is true only while the bucket is absent from the list or flagged; it then asks the server, and again every 10 s (60 s when the session polls backend health) while the answer is "unavailable".
  * The first answer after an outage notes the recovery (`noteBackendRecovered`), so the bucket list and a failed listing follow.
  * `flagged`: the list already says its backend is unavailable, so the page shows that at once while the probe still waits.
  * `noAccess`: the account's rules reach no part of the bucket (`knowsNoAccess`): it is missing for this account, and no request is sent.

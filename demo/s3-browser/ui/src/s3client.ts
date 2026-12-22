@@ -336,8 +336,9 @@ function listWithFacts(
  * and sub-folders). `isTruncated` = the 10-page cap of a full listing cut
  * it; `continuesAfter` = the listing stopped with more entries after this
  * key (the cap, or `maxPages`). The marker of `prefix` itself is left out (`folderMarked` says it was there).
+ * `once`: one attempt, no SDK retry (a background refresh: the next one is the retry).
  */
-export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LIST_PAGES): Promise<ListResult> {
+export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LIST_PAGES, once = false): Promise<ListResult> {
   const allObjects: S3Object[] = [];
   const folderSet = new Set<string>();
   let continuationToken: string | undefined;
@@ -360,7 +361,9 @@ export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LI
         },
         (parsed) => { facts = parsed; },
       ),
-      `List objects in bucket ${bucket}`
+      `List objects in bucket ${bucket}`,
+      undefined,
+      once,
     );
 
     let lastListed = '';

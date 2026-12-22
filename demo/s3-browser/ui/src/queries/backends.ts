@@ -29,12 +29,12 @@ export const BACKENDS_TROUBLE_REFRESH_MS = 4_000;
 /** An unavailable bucket is probed again this often when the session has no backend health. */
 export const BUCKET_REPROBE_MS = 10_000;
 /** The same probe in a session whose health poll runs: the poll tells the end of the outage, so the probe is a slow fallback. */
-export const BUCKET_SLOW_REPROBE_MS = 30_000;
+export const BUCKET_SLOW_REPROBE_MS = 60_000;
 
-/** A bucket list that flags a bucket is read again this often, at most `FLAGGED_FAST_RELOADS` times after the flag or a recovery, then every `FLAGGED_IDLE_RELOAD_MS`. */
+/** A bucket list that flags a bucket is read again this often, at most `FLAGGED_FAST_RELOADS` times after the flag or a recovery, then every `FLAGGED_IDLE_RELOAD_MS` (a fallback: the health poll and the bucket probe tell the end of an outage). */
 export const FLAGGED_RELOAD_MS = 2_000;
 export const FLAGGED_FAST_RELOADS = 5;
-export const FLAGGED_IDLE_RELOAD_MS = 60_000;
+export const FLAGGED_IDLE_RELOAD_MS = 120_000;
 
 /** A reader of the backend list. It never polls: `useBackendsPoll` is the one poller, so N readers still cost one request per step. */
 export function useBackends(opts?: { enabled?: boolean }) {

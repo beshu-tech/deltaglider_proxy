@@ -57,7 +57,7 @@ export function useBackendRecoveryWatch(adminSession: boolean): void {
 /**
  * A bucket list with a flagged bucket is never final: the server clears a flag a moment after its backend answers.
  * After the list shows a flag, and after each recovery, it is read again every 2 s, at most `FLAGGED_FAST_RELOADS` times;
- * then once a minute: the health poll and the bucket probe tell the end of the outage, and each one reads the list again.
+ * then every 2 minutes: the health poll and the bucket probe tell the end of the outage, and each one reads the list again.
  */
 export function useReloadWhileFlagged(list: readonly BucketInfo[] | null, reload: () => void): void {
   const epoch = useRecoveryEpoch();
