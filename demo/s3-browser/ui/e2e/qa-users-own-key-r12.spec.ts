@@ -4,8 +4,7 @@
  *
  * Run with the other QA specs: `npm run e2e:qa` (scripts/qa-e2e.sh). Without QA_REGRESSION=1 it skips.
  */
-import { request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, request, type Page } from './fixtures';
 
 const PASSWORD = process.env.QA_PASSWORD ?? 'testpass';
 
@@ -27,7 +26,7 @@ async function signInAsNewAdmin(page: Page, baseURL: string, name: string, ak: s
 }
 
 async function signInStatus(baseURL: string, ak: string, sk: string): Promise<number> {
-  const fresh: APIRequestContext = await playwrightRequest.newContext({ baseURL });
+  const fresh = await request.newContext({ baseURL });
   const r = await fresh.post('/_/api/admin/login-as', { data: { access_key_id: ak, secret_access_key: sk }, headers: { Origin: baseURL } });
   await fresh.dispose();
   return r.status();
