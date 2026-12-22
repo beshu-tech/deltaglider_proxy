@@ -302,10 +302,41 @@ fn db_error_message(status: StatusCode, e: &ConfigDbError) -> String {
     }
 }
 
-/// A storage failure is the server's 500; its text goes to the log.
+/// The text of a 503 for a backend that did not answer. The cause stays in the log.
+pub(crate) const BACKEND_DOWN_MESSAGE: &str =
+    "A storage backend did not answer. Try again when it recovers.";
+
+/// THE mapping of a storage failure: a backend that did not answer is the
+/// operator's 503 (retry later); every other failure is the server's 500.
 impl From<StorageError> for AdminError {
     fn from(e: StorageError) -> Self {
+        Self::storage(&e)
+    }
+}
+
+/// An engine failure goes through [`StorageError`]'s mapping.
+impl From<crate::deltaglider::EngineError> for AdminError {
+    fn from(e: crate::deltaglider::EngineError) -> Self {
+        Self::engine(&e)
+    }
+}
+
+impl AdminError {
+    /// [`From<StorageError>`], for an error that the caller only borrows.
+    pub(crate) fn storage(e: &StorageError) -> Self {
+        if crate::transfer::CopyClass::of_storage(e).is_outage() {
+            tracing::warn!("admin API 503: {e}");
+            return Self::unavailable(BACKEND_DOWN_MESSAGE);
+        }
         Self::internal(e.to_string())
+    }
+
+    /// [`From<EngineError>`], for an error that the caller only borrows.
+    pub(crate) fn engine(e: &crate::deltaglider::EngineError) -> Self {
+        match e {
+            crate::deltaglider::EngineError::Storage(s) => Self::storage(s),
+            other => Self::internal(other.to_string()),
+        }
     }
 }
 
@@ -566,6 +597,35 @@ mod tests {
             !text.contains("constraint") && !text.contains("SQLite"),
             "{text}"
         );
+    }
+
+    /// A backend that did not answer is a 503 with a written message on every path
+    /// (storage or engine error); other failures stay 500.
+    #[tokio::test]
+    async fn a_backend_that_did_not_answer_is_a_503() {
+        use crate::deltaglider::EngineError;
+        let down = || StorageError::Unavailable("connect: refused 10.0.0.1:9000".into());
+        let transient = || StorageError::Transient("502 from 10.0.0.1".into());
+        for e in [
+            AdminError::from(down()),
+            AdminError::from(transient()),
+            AdminError::from(EngineError::Storage(down())),
+            AdminError::from(EngineError::Storage(transient())),
+        ] {
+            let (st, _, body) = parts(e.into_response()).await;
+            assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(
+                body,
+                serde_json::json!({ "error": "unavailable", "message": BACKEND_DOWN_MESSAGE })
+            );
+        }
+        for e in [
+            AdminError::from(StorageError::S3("boom".into())),
+            AdminError::from(EngineError::NotFound("k".into())),
+            AdminError::from(EngineError::Storage(StorageError::S3("boom".into()))),
+        ] {
+            assert_eq!(e.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
+        }
     }
 
     #[test]

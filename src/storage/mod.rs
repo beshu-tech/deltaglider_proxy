@@ -64,7 +64,7 @@ pub use traits::{
     ListedForms, ListedToken, MarkerRead, MarkerWrite, MultipartUpload, ObjectAt, ObjectRead,
     ObjectVariant, PutBody, RangeRead, RefFence, RefWrite, ReferenceSource, RewriteBasis,
     RewriteTarget, StorageBackend, StorageBackendExt, StorageError, StoredObject, StoredWrite,
-    UploadedPart, VersionPurgePage, WriteIf, MAX_BUCKET_OBJECT_BYTES,
+    UploadedPart, VersionPurgePage, WriteIf, MAX_BUCKET_OBJECT_BYTES, UNAVAILABLE_TEXT,
 };
 
 tokio::task_local! {

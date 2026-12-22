@@ -66,13 +66,16 @@ impl From<LifecycleRunTotals> for crate::config_db::job_store::RunCounters {
 /// HTTP status for a lifecycle run/preview error. Config-attribute problems
 /// (missing `expire_after`, unparseable/out-of-range duration, malformed glob,
 /// retain-newest `count is 0`) are `BAD_REQUEST` — the rule is invalid, not the
-/// server. Everything else (list/rewrite/DB/storage failures) is
-/// `INTERNAL_SERVER_ERROR`. Pure so the admin handlers map errors without
+/// server. A backend that did not answer ([`crate::storage::UNAVAILABLE_TEXT`])
+/// is `SERVICE_UNAVAILABLE`. Everything else (list/rewrite/DB/storage
+/// failures) is `INTERNAL_SERVER_ERROR`. Pure so the admin handlers map errors without
 /// string-matching inline, and so the truth table is unit-tested. Mirrors the
 /// project's `classify_sqlite_error` / `classify_s3_error` convention.
 pub fn classify_lifecycle_run_error(err: &str) -> axum::http::StatusCode {
     if is_lifecycle_config_validation_error(err) {
         axum::http::StatusCode::BAD_REQUEST
+    } else if err.contains(crate::storage::UNAVAILABLE_TEXT) {
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
     } else {
         axum::http::StatusCode::INTERNAL_SERVER_ERROR
     }
@@ -183,6 +186,27 @@ mod tests {
                 "should be 500 (runtime): {err}"
             );
         }
+    }
+
+    /// A backend that did not answer is a 503 for a run or a preview, also when the text comes from a list page.
+    #[test]
+    fn a_backend_that_did_not_answer_maps_to_service_unavailable() {
+        let down = crate::deltaglider::EngineError::Storage(
+            crate::storage::StorageError::Unavailable("connect: refused".into()),
+        );
+        let err = format!("list lifecycle page 0 failed: {down}");
+        assert_eq!(
+            classify_lifecycle_run_error(&err),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{err}"
+        );
+    }
+
+    /// The classifier reads the text of `StorageError::Unavailable`.
+    #[test]
+    fn the_unavailable_text_is_what_the_error_says() {
+        let text = crate::storage::StorageError::Unavailable("x".into()).to_string();
+        assert!(text.starts_with(crate::storage::UNAVAILABLE_TEXT), "{text}");
     }
 
     #[test]

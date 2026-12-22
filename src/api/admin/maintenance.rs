@@ -188,7 +188,7 @@ async fn check_job_request(
     let real = engine
         .list_bucket_origins()
         .await
-        .map_err(|e| AdminError::internal(format!("failed to list buckets: {e}")))?
+        .map_err(AdminError::from)?
         .into_iter()
         .map(|b| b.name.to_ascii_lowercase())
         .collect();
@@ -489,7 +489,7 @@ pub(crate) async fn start_migrate(
     let exists = engine
         .list_bucket_origins()
         .await
-        .map_err(|e| AdminError::internal(format!("failed to list buckets: {e}")))?
+        .map_err(AdminError::from)?
         .into_iter()
         .any(|b| b.name.eq_ignore_ascii_case(&bucket_key));
     if !exists {

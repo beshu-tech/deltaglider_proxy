@@ -147,6 +147,11 @@ describe('plainError: S3 requests', () => {
     expect(plainError(e, 'The proxy did not answer').text).toBe('The proxy hit an internal error. The proxy log has the details.');
     expect(failureText(e, 'The proxy did not answer')).toBe('The proxy hit an internal error. The proxy log has the details.');
   });
+  test('a lifecycle preview on a backend that does not answer shows the reason (R13-1)', () => {
+    const why = "backend 'minio' is unavailable: connection refused — run the rule again when the backend recovers";
+    const e = new ApiError(`API /_/api/admin/jobs/lifecycle:r/preview failed (503) [unavailable]: ${why}`, 503, 'unavailable', why);
+    expect(plainError(e, 'The preview failed').text).toBe(`${why[0].toUpperCase()}${why.slice(1)}.`);
+  });
   test("an S3 InternalError keeps its text out of the sentence: that text is for the log", () => {
     const e = Object.assign(new Error('disk I/O at /var/x'), { name: 'InternalError', $metadata: { httpStatusCode: 500 } });
     expect(plainError(e, 'The listing failed').text).toBe('The listing failed.');

@@ -293,9 +293,7 @@ pub async fn filter_preview(
                 })
                 .await
                 .map_err(|e| match &*e {
-                    crate::iam::listing::ListingError::Engine(e) => {
-                        AdminError::internal(e.to_string())
-                    }
+                    crate::iam::listing::ListingError::Engine(e) => AdminError::engine(e),
                     other => AdminError::invalid(format!("{other:?}")),
                 })?;
             let truncated = sample.1;

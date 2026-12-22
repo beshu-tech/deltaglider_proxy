@@ -187,6 +187,26 @@ lifecycle:
         assert_eq!(status, 503, "{job} run-now: {body}");
         assert!(body.contains("deadb2"), "{job} names the backend: {body}");
     }
+
+    // The preview of a lifecycle rule reads the same backend: the same 503
+    // with the same reason, never the scrubbed 500 of a server fault.
+    let resp = http
+        .post(format!(
+            "{}/_/api/admin/jobs/lifecycle:expire-doomed/preview?fresh=true",
+            server.endpoint()
+        ))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .expect("POST preview");
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap_or_default();
+    assert_eq!(status, 503, "preview: {body}");
+    assert!(body.contains("deadb2"), "preview names the backend: {body}");
+    assert!(
+        !body.contains("internal"),
+        "preview is no server fault: {body}"
+    );
 }
 
 /// ALL backends dead + `enforce` (the default) → the proxy refuses to start.

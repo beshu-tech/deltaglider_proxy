@@ -1675,9 +1675,7 @@ pub async fn list_all(
             "the folder holds more objects you cannot see than one listing may read \
              (advanced.filtered_list_max_engine_pages); select a narrower folder",
         )),
-        Err(crate::iam::listing::ListingError::Engine(e)) => {
-            Err(AdminError::internal(e.to_string()))
-        }
+        Err(crate::iam::listing::ListingError::Engine(e)) => Err(e.into()),
     }
 }
 

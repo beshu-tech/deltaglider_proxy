@@ -722,6 +722,10 @@ pub fn reference_fence_lost(bucket: &str, prefix: &str) -> StorageError {
     ))
 }
 
+/// The start of the text of [`StorageError::Unavailable`]; a job's error text
+/// carries it (pinned by `the_unavailable_text_is_what_the_error_says`).
+pub const UNAVAILABLE_TEXT: &str = "Backend unavailable (timed out or unreachable)";
+
 /// Errors that can occur during storage operations
 #[derive(Debug, Error)]
 pub enum StorageError {

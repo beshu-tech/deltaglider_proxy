@@ -1106,6 +1106,20 @@ mod readiness_tests {
             "an admin request cannot be served now",
         ),
         (
+            "src/api/admin/lifecycle.rs",
+            "StatusCode::SERVICE_UNAVAILABLE => AdminError::unavailable(",
+            1,
+            Reach::PerRequest,
+            "a lifecycle run or preview whose backend did not answer",
+        ),
+        (
+            "src/lifecycle/mod.rs",
+            "axum::http::StatusCode::SERVICE_UNAVAILABLE",
+            1,
+            Reach::PerRequest,
+            "the status of a lifecycle run whose backend did not answer",
+        ),
+        (
             "src/api/admin/config/conversion_start.rs",
             "status: StatusCode::SERVICE_UNAVAILABLE",
             2,

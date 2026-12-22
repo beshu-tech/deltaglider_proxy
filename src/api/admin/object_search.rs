@@ -207,7 +207,7 @@ pub async fn search_objects(
     let page = tokio::time::timeout(FIRST_PAGE_MAX, search)
         .await
         .map_err(|_| AdminError::unavailable("the storage answers too slowly; retry the search"))?
-        .map_err(|e| AdminError::internal(e.to_string()))?;
+        .map_err(AdminError::from)?;
     tracing::debug!(
         bucket = %&*bucket,
         requests = page.requests,

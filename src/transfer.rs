@@ -1355,6 +1355,12 @@ impl CopyClass {
         )
     }
 
+    /// Did a backend fail to answer (timeout, broken connection, 5xx)? The
+    /// operator's 503, not a server fault.
+    pub(crate) fn is_outage(self) -> bool {
+        matches!(self, CopyClass::Transient)
+    }
+
     /// May the copy try again AT ONCE ([`copy_object_from`])? Only for what
     /// the SDK does not retry itself: a source that changed under the copy,
     /// or a proxy that was busy. A throttle, a 5xx or a timeout already had

@@ -37,6 +37,48 @@ fn check_rule_runnable(
     Ok(())
 }
 
+/// The 503 of a rule whose backend the health check closed: preview and
+/// run-now both send the rule's whole scan there. `read_only` skips the
+/// write refusals (a preview writes nothing).
+fn backend_gate(
+    state: &Arc<AdminState>,
+    rule: &crate::config_sections::LifecycleRule,
+    read_only: bool,
+) -> Result<(), AdminError> {
+    let check = crate::maintenance::gate::BackendCheck::new(
+        state.s3_state.clone(),
+        state.config.clone(),
+        lifecycle::planner::rule_write_buckets(rule)
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        Vec::new(),
+    );
+    let why = if read_only {
+        check.backend_down()
+    } else {
+        check.gated()
+    };
+    match why {
+        Some(why) => Err(AdminError::unavailable(format!(
+            "{why} — run the rule again when the backend recovers"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The admin error of a failed lifecycle run or preview: a rule that is
+/// invalid is a 400, a backend that did not answer is a 503, the rest a 500.
+fn run_error(err: String) -> AdminError {
+    use axum::http::StatusCode;
+    match lifecycle::classify_lifecycle_run_error(&err) {
+        StatusCode::SERVICE_UNAVAILABLE => AdminError::unavailable(
+            "A backend of this rule did not answer. Run the rule again when the backend recovers.",
+        ),
+        status => AdminError::status(status, err),
+    }
+}
+
 pub async fn preview(
     state: Arc<AdminState>,
     name: String,
@@ -53,6 +95,7 @@ pub async fn preview(
     // Symmetry with run_now: a fatal-config rule 400s up front rather than
     // surfacing the same error deeper in preview_rule.
     check_rule_runnable(&rule, &lifecycle_cfg.rules)?;
+    backend_gate(&state, &rule, true)?;
 
     let engine = state.s3_state.engine.load().clone();
     lifecycle::preview_rule(
@@ -63,7 +106,7 @@ pub async fn preview(
         fresh,
     )
     .await
-    .map_err(|err| AdminError::status(lifecycle::classify_lifecycle_run_error(&err), err))
+    .map_err(run_error)
 }
 
 /// Pause a lifecycle rule (scheduler skips it; run-now 409s). A run in
@@ -164,20 +207,7 @@ pub async fn run_now(
 
     // A backend of the rule that the health check closed: the run would
     // send its whole scan to a backend that cannot answer.
-    let check = crate::maintenance::gate::BackendCheck::new(
-        state.s3_state.clone(),
-        state.config.clone(),
-        lifecycle::planner::rule_write_buckets(&rule)
-            .into_iter()
-            .map(String::from)
-            .collect(),
-        Vec::new(),
-    );
-    if let Some(why) = check.gated() {
-        return Err(AdminError::unavailable(format!(
-            "{why} — run the rule again when the backend recovers"
-        )));
-    }
+    backend_gate(&state, &rule, false)?;
 
     // The SAME per-rule lease as the scheduler (the job plane's), so a
     // run-now never overlaps a scheduled run on any instance.

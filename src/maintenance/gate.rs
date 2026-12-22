@@ -1626,6 +1626,12 @@ impl BackendCheck {
                 return Some(why);
             }
         }
+        self.backend_down()
+    }
+
+    /// The first gated backend of the job and its cause, or `None`: the
+    /// health half of [`Self::gated`], for a read-only action (a preview).
+    pub(crate) fn backend_down(&self) -> Option<String> {
         let health = &self.state.backend_health;
         if health.unhealthy_names().is_empty() {
             return None;
