@@ -64,10 +64,31 @@ const MAX_PROBE_CLIENTS: usize = 64;
 /// answers every probe.
 const SUSPECT_PROBE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The wait between two probes of a backend that is closed, until it answers. A probe of a closed
-/// backend is one request, so the load is one request a second at most; with the 4-second read of
-/// the page, the end of an outage shows within about 5 seconds, however long it lasted.
-const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+/// The wait between two probes of a closed backend: `fast` for the first `fast_for` after it closed,
+/// then `settled` until it answers. A probe is one request, so a long outage costs one request
+/// every `settled`, and the end of a short one shows within about 5 s with the 4-second page read.
+#[derive(Clone, Copy)]
+struct RecheckPace {
+    fast: std::time::Duration,
+    fast_for: std::time::Duration,
+    settled: std::time::Duration,
+}
+
+impl RecheckPace {
+    const DEFAULT: Self = Self {
+        fast: std::time::Duration::from_secs(1),
+        fast_for: std::time::Duration::from_secs(120),
+        settled: std::time::Duration::from_secs(5),
+    };
+
+    fn wait_after(&self, closed_for: std::time::Duration) -> std::time::Duration {
+        if closed_for < self.fast_for {
+            self.fast
+        } else {
+            self.settled
+        }
+    }
+}
 
 /// Monotonic counter bumped on every health-verdict CHANGE — the
 /// `IAM_VERSION` pattern: lets tests poll for "the re-probe loop noticed"
@@ -773,7 +794,7 @@ fn spawn_recheck(
     name: &str,
     fp: &str,
 ) {
-    spawn_recheck_at(health, config, name, fp, RECHECK_EVERY);
+    spawn_recheck_at(health, config, name, fp, RecheckPace::DEFAULT);
 }
 
 fn spawn_recheck_at(
@@ -781,7 +802,7 @@ fn spawn_recheck_at(
     config: &crate::config::SharedConfig,
     name: &str,
     fp: &str,
-    every: std::time::Duration,
+    pace: RecheckPace,
 ) {
     if !health.gates(name, fp) {
         return;
@@ -797,21 +818,22 @@ fn spawn_recheck_at(
     let (name, fp) = (name.to_string(), fp.to_string());
     runtime.spawn(async move {
         let _claim = claim;
-        recheck_until_open(&health, &config, &name, &fp, every).await;
+        recheck_until_open(&health, &config, &name, &fp, pace).await;
     });
 }
 
-/// A backend that gates is probed once every `every` until it answers or its definition changes.
-/// Its buckets reopen within seconds, also after an outage of minutes.
+/// A backend that gates is probed at the pace of `pace` until it answers or its definition changes.
+/// Its buckets reopen within seconds of its recovery, also after an outage of hours.
 async fn recheck_until_open(
     health: &BackendHealthCache,
     config: &crate::config::SharedConfig,
     name: &str,
     fp: &str,
-    every: std::time::Duration,
+    pace: RecheckPace,
 ) {
+    let closed_at = tokio::time::Instant::now();
     while health.gates(name, fp) {
-        tokio::time::sleep(every).await;
+        tokio::time::sleep(pace.wait_after(closed_at.elapsed())).await;
         let target = probe_targets(&*config.read().await)
             .into_iter()
             .find(|(n, backend, _)| n == name && fingerprint(backend) == fp);
@@ -1592,8 +1614,8 @@ mod tests {
         );
     }
 
-    /// R13-2: a backend that stayed closed for longer than the fast window reopened only at the
-    /// loop's next round (up to 30 s after it answered). The recheck goes on, at a capped rate.
+    /// A backend that stays closed past the fast window is still probed, at the settled pace, and
+    /// reopens when it answers (before, it waited for the next round of the 30-second loop).
     #[tokio::test]
     async fn a_backend_that_stays_closed_for_long_reopens_when_it_answers() {
         let dir = tempfile::tempdir().unwrap();
@@ -1608,8 +1630,12 @@ mod tests {
             HealthVerdict::Unreachable { detail: "x".into() },
         );
         assert!(cache.gates("hetzner-fsn1", &fp));
-        let every = std::time::Duration::from_millis(30);
-        spawn_recheck_at(&cache, &config, "hetzner-fsn1", &fp, every);
+        let pace = RecheckPace {
+            fast: std::time::Duration::from_millis(20),
+            fast_for: std::time::Duration::from_millis(100),
+            settled: std::time::Duration::from_millis(40),
+        };
+        spawn_recheck_at(&cache, &config, "hetzner-fsn1", &fp, pace);
         // The outage outlasts the window several times.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(cache.gates("hetzner-fsn1", &fp), "still closed");
@@ -1683,7 +1709,32 @@ mod tests {
         server.abort();
         assert!(verdict.is_gating(), "{verdict:?}");
         assert_eq!(signed.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(RECHECK_EVERY <= std::time::Duration::from_secs(1));
+    }
+
+    /// A closed backend is probed every second for 2 minutes, then every 5 seconds, on paused time.
+    #[tokio::test(start_paused = true)]
+    async fn the_recheck_of_a_closed_backend_slows_down_after_two_minutes() {
+        let pace = RecheckPace::DEFAULT;
+        let started = tokio::time::Instant::now();
+        let (mut first_two_minutes, mut next_two_minutes) = (0, 0);
+        while started.elapsed() < std::time::Duration::from_secs(240) {
+            tokio::time::sleep(pace.wait_after(started.elapsed())).await;
+            if started.elapsed() <= std::time::Duration::from_secs(120) {
+                first_two_minutes += 1;
+            } else if started.elapsed() <= std::time::Duration::from_secs(240) {
+                next_two_minutes += 1;
+            }
+        }
+        assert_eq!(first_two_minutes, 120, "one probe a second");
+        assert_eq!(next_two_minutes, 24, "one probe every 5 s");
+        assert_eq!(
+            pace.wait_after(std::time::Duration::from_secs(119)),
+            pace.fast
+        );
+        assert_eq!(
+            pace.wait_after(std::time::Duration::from_secs(120)),
+            pace.settled
+        );
     }
 
     /// The fingerprint guard: a failed request that ran against a replaced
