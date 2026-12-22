@@ -9,7 +9,9 @@ use super::planner::{
 use super::LifecycleRunTotals;
 use crate::config_db::job_store::{FailureInsert, RuleKind, RunStatus};
 use crate::config_db::JobsDb;
-use crate::config_sections::{LifecycleAction, LifecycleRetainNewestAction, LifecycleRule};
+use crate::config_sections::{
+    chrono_duration_setting, LifecycleAction, LifecycleRetainNewestAction, LifecycleRule,
+};
 use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome, DynEngine};
 use crate::event_outbox::{EventKind, EventSource, NewEvent};
 use crate::jobs::{
@@ -583,10 +585,10 @@ async fn run_or_preview(
             rule.action.kind()
         )
     })?;
-    let expire_after = humantime::parse_duration(expire_after_str)
-        .map_err(|err| format!("expire_after={expire_after_str} invalid: {err}"))?;
-    let expire_after = ChronoDuration::from_std(expire_after)
-        .map_err(|err| format!("expire_after={expire_after_str} out of range: {err}"))?;
+    let expire_after = chrono_duration_setting(
+        &format!("lifecycle rule '{}' expire_after", rule.name),
+        expire_after_str,
+    )?;
     let expire_before = Utc::now() - expire_after;
     let selector = rule_selector(rule).map_err(|err| err.to_string())?;
     let prefix = lifecycle_prefix(rule);
@@ -1195,11 +1197,14 @@ async fn run_or_preview_retain_newest(
 
     let qualify = QualifySpec {
         min_size_bytes: action.qualify.min_size_bytes,
-        min_age: parse_chrono_duration_opt(action.qualify.min_age.as_deref(), "qualify.min_age")?,
+        min_age: parse_chrono_duration_opt(
+            action.qualify.min_age.as_deref(),
+            &format!("lifecycle rule '{}' qualify.min_age", rule.name),
+        )?,
     };
     let protect_younger_than = parse_chrono_duration_opt(
         action.protect_younger_than.as_deref(),
-        "protect_younger_than",
+        &format!("lifecycle rule '{}' protect_younger_than", rule.name),
     )?;
 
     let out = LifecycleRunOutcome {
@@ -1580,13 +1585,7 @@ fn parse_chrono_duration_opt(
 ) -> Result<Option<ChronoDuration>, String> {
     match value {
         None => Ok(None),
-        Some(s) => {
-            let std = humantime::parse_duration(s)
-                .map_err(|err| format!("{field}={s} invalid: {err}"))?;
-            let chrono = ChronoDuration::from_std(std)
-                .map_err(|err| format!("{field}={s} out of range: {err}"))?;
-            Ok(Some(chrono))
-        }
+        Some(s) => chrono_duration_setting(field, s).map(Some),
     }
 }
 

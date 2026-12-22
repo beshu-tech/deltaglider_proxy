@@ -43,7 +43,14 @@ export function durationSeconds(text: string): number | null {
   return total;
 }
 
-const DURATION_HINT = 'Use a duration such as 30d, 12h or 90m.';
+/** The words of the server's `DURATION_EXAMPLE` (config_sections.rs): every duration message ends with them. */
+export const DURATION_HINT = 'Write a number and a unit, for example 30s, 5m or 1h.';
+
+/** The server's minimum of the tick of each rule kind (`MIN_TICK_INTERVAL_SECS`, `MIN_LIFECYCLE_TICK_INTERVAL_SECS`). */
+export const TICK_MIN = {
+  replication: { seconds: 5, text: '5s' },
+  lifecycle: { seconds: 60, text: '1m' },
+} as const;
 
 /**
  * Pure: the error sentence of a duration field, or null when the value is

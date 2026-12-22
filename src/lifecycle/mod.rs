@@ -81,49 +81,29 @@ pub fn classify_lifecycle_run_error(err: &str) -> axum::http::StatusCode {
     }
 }
 
-/// The duration fields a lifecycle rule can carry; a `<field>=<val> invalid:` /
-/// `out of range:` error from any of them is a config defect, not a runtime
-/// fault. Keep in sync with the `format!("{field}=…")` sites in
-/// `planner::lifecycle_rule_errors` + `worker` (the only producers).
-const LIFECYCLE_DURATION_FIELDS: &[&str] = &[
-    "expire_after=",
-    "qualify.min_age=",
-    "min_age=",
-    "protect_younger_than=",
-];
-
 /// True iff `err` is a rule-config validation failure (attacker/operator can
 /// fix it by editing the rule), not a runtime/IO failure. Signatures come from
 /// `planner::lifecycle_rule_errors` + `worker::run_or_preview` +
 /// `run_or_preview_retain_newest` + `planner::PlanError::InvalidGlob`:
 /// - "lifecycle rule '{}' {kind} action requires expire_after"
-/// - "lifecycle rule '{}' {field}={s} invalid: {err}" / " out of range: {err}"
+/// - "<field> is \"<text>\". Write a number and a unit, …" / "<field> is <text>, which is longer than …"
+///   (`config_sections::parse_duration_setting`, the only producer)
 /// - "lifecycle rule '{}' transition destination bucket is empty"
 /// - "lifecycle rule name '{}' is duplicated …"
 /// - "invalid glob {pattern:?}: {reason}"
 /// - "lifecycle rule '{}' retain-newest count is 0 — refusing to run …"
 ///
-/// The duration matchers are ANCHORED to a known `<field>=` token (not the bare
-/// " invalid: " / " out of range: " fragment) so a runtime/IO error that merely
-/// happens to contain those English words — e.g. an S3 list failure — is NOT
-/// misclassified as a client 400.
+/// The duration matchers are the fixed sentences of the one producer, so a
+/// runtime/IO error that happens to contain " invalid: " (an S3 list
+/// failure) is NOT misclassified as a client 400.
 fn is_lifecycle_config_validation_error(err: &str) -> bool {
-    if err.contains("requires expire_after")
+    err.contains("requires expire_after")
         || err.contains("count is 0")
         || err.contains("transition destination bucket is empty")
         || err.contains("is duplicated")
         || err.starts_with("invalid glob")
-    {
-        return true;
-    }
-    // Anchored duration error: a known field token followed (later in the
-    // string) by the validation marker. Both producers emit `{field}={val}
-    // invalid|out of range: …`, so the field token always precedes the marker.
-    let has_marker = err.contains(" invalid: ") || err.contains(" out of range: ");
-    has_marker
-        && LIFECYCLE_DURATION_FIELDS
-            .iter()
-            .any(|field| err.contains(field))
+        || err.contains(crate::config_sections::DURATION_EXAMPLE)
+        || err.contains(crate::config_sections::DURATION_TOO_LONG)
 }
 
 pub fn current_unix_seconds() -> i64 {
@@ -147,10 +127,10 @@ mod tests {
         // placeholders, so the anchored classifier recognises them.
         let cases = [
             "lifecycle rule 'expire-old' delete action requires expire_after",
-            "lifecycle rule 'r' expire_after=5x invalid: character 'x' not expected",
-            "lifecycle rule 'r' expire_after=999999999d out of range: value out of range",
-            "lifecycle rule 'r' qualify.min_age=abc invalid: expected number",
-            "lifecycle rule 'r' protect_younger_than=1y out of range: value out of bounds",
+            "lifecycle rule 'r' expire_after is \"5x\". Write a number and a unit, for example 30s, 5m or 1h.",
+            "lifecycle rule 'r' expire_after is 999999999d, which is longer than the proxy can use.",
+            "lifecycle rule 'r' qualify.min_age is \"abc\". Write a number and a unit, for example 30s, 5m or 1h.",
+            "lifecycle rule 'r' protect_younger_than is 1y, which is longer than the proxy can use.",
             "invalid glob \"[unclosed\": error building glob set",
             "lifecycle rule 'keep-top' retain-newest count is 0 — refusing to run (would delete the whole prefix)",
         ];
@@ -210,14 +190,14 @@ mod tests {
     }
 
     #[test]
-    fn anchored_duration_errors_map_to_bad_request() {
-        // Every lifecycle duration-field validation error (field-anchored) is a
+    fn duration_errors_map_to_bad_request() {
+        // Every lifecycle duration-field validation error is a
         // config defect → 400, across all four duration fields.
         let cases = [
-            "lifecycle rule 'r' expire_after=5x invalid: unknown unit 'x'",
-            "lifecycle rule 'r' expire_after=999999d out of range: overflow",
-            "lifecycle rule 'r' qualify.min_age=2z invalid: unknown unit",
-            "lifecycle rule 'r' protect_younger_than=-1 invalid: negative",
+            "lifecycle rule 'r' expire_after is \"5x\". Write a number and a unit, for example 30s, 5m or 1h.",
+            "lifecycle rule 'r' expire_after is 999999d, which is longer than the proxy can use.",
+            "lifecycle rule 'r' qualify.min_age is \"2z\". Write a number and a unit, for example 30s, 5m or 1h.",
+            "lifecycle rule 'r' protect_younger_than is \"-1\". Write a number and a unit, for example 30s, 5m or 1h.",
         ];
         for err in cases {
             assert_eq!(

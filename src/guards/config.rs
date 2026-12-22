@@ -814,3 +814,24 @@ fn db_key_is_derived_only_by_derive_subkey() {
     }
     assert!(offenders.is_empty(), "{offenders:?}");
 }
+
+/// The class guard: a duration of the operator is parsed with its words in `config_sections` only, so no message shows the parser's text.
+#[test]
+fn a_duration_message_is_made_in_one_place() {
+    let allowed = [
+        "src/config_sections.rs",
+        "src/background.rs",
+        "src/replication/worker.rs",
+    ];
+    let mut offenders = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src") {
+        let prod = crate::source_scan::prod_text(&text);
+        if prod.contains("valid humantime duration") {
+            offenders.push(format!("{rel}: words of the parser in a message"));
+        }
+        if prod.contains("humantime::parse_duration(") && !allowed.contains(&rel.as_str()) {
+            offenders.push(format!("{rel}: parses a duration outside the one place"));
+        }
+    }
+    assert!(offenders.is_empty(), "{offenders:?}");
+}

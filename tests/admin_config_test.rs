@@ -2217,6 +2217,11 @@ async fn an_unusable_duration_or_count_is_refused_and_never_stored() {
             json!({ "event_delivery": { "retry_base": "fast" } }),
             "event_delivery.retry_base is \"fast\"",
         ),
+        (
+            "storage",
+            json!({ "lifecycle": { "rules": [{ "name": "r", "bucket": "b", "expire_after": "banana" }] } }),
+            "lifecycle rule 'r' expire_after is \"banana\". Write a number and a unit, for example 30s, 5m or 1h.",
+        ),
     ] {
         let resp = admin
             .put(format!("{ep}/_/api/admin/config/section/{section}"))

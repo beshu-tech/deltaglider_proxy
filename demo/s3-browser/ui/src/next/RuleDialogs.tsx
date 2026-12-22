@@ -10,13 +10,13 @@ import { BoxedGroup, EmptyRow, EntryRow, LinkRow, PropertyRow, RadioRows, Switch
 import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
+import { durationError, TICK_MIN } from '../components/jobs/humanDuration';
 import { relativeTime } from '../utils';
 import { Callout, DialogError, DialogStatus, Note } from './DialogParts';
 import { failureText } from './errorText';
 import { endedText, endedTone } from './ruleRun';
 import {
   carryUnknown,
-  effectiveTick,
   lifecycleEffect,
   lifecycleErrors,
   lifecycleFormOf,
@@ -225,8 +225,8 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
 }
 
 const TICK_TEXT: Record<RuleKind, { title: string; caption: string; example: string }> = {
-  replication: { title: 'Check Every', caption: 'How often the proxy looks for due rules and copies new writes. A duration such as 30s. Below 5s the proxy uses 5s', example: '30s' },
-  lifecycle: { title: 'Run Each Rule Every', caption: 'A rule runs again this long after its last run ended. A duration such as 1h or 1d. Below 1m the proxy uses 1m', example: '1h' },
+  replication: { title: 'Check Every', caption: 'How often the proxy looks for due rules and copies new writes. A duration such as 30s, at least 5s', example: '30s' },
+  lifecycle: { title: 'Run Each Rule Every', caption: 'A rule runs again this long after its last run ended. A duration such as 1h or 1d, at least 1m', example: '1h' },
 };
 
 /** The tick of a kind: a duration, sent alone. */
@@ -235,8 +235,7 @@ export function TickDialog({ kind, value, save, onClose, onSessionExpired }: { k
   const [text, setText] = useState(value);
   const { touch, shown } = useTouched<'tick'>();
   const t = text.trim();
-  const eff = effectiveTick(kind, t);
-  const error = t === '' ? 'Enter a duration' : eff !== t ? `The proxy would use ${eff}` : undefined;
+  const error = durationError(t, { min: TICK_MIN[kind] }) ?? undefined;
   const s = useSave(() => save(t), onSessionExpired);
   return (
     <ActionDialog

@@ -35,12 +35,10 @@ pub(crate) fn parse_duration_or(
             );
             minimum
         }
-        Err(err) => {
+        Err(_) => {
             warn!(
-                "{}={} invalid: {}; using {}",
-                label,
-                value,
-                err,
+                "{} The proxy uses {} instead.",
+                crate::config_sections::duration_problem(label, value, 0).unwrap_or_default(),
                 humantime::format_duration(default),
             );
             default

@@ -2,7 +2,9 @@
 
 //! Pure lifecycle planning functions.
 
-use crate::config_sections::{LifecycleAction, LifecycleConfig, LifecycleRule};
+use crate::config_sections::{
+    chrono_duration_setting, LifecycleAction, LifecycleConfig, LifecycleRule,
+};
 use crate::glob_filter::{CompiledSelector, SelectorVerdict};
 use crate::replication::{normalize_prefix, rewrite_key};
 use crate::types::FileMetadata;
@@ -34,20 +36,22 @@ pub fn lifecycle_rule_errors(rule: &LifecycleRule) -> Vec<String> {
                 ));
             }
             if let Some(min_age) = &action.qualify.min_age {
-                if let Err(e) = humantime::parse_duration(min_age) {
-                    errs.push(format!(
-                        "lifecycle rule '{}' qualify.min_age={} invalid: {}",
-                        rule.name, min_age, e
-                    ));
-                }
+                errs.extend(
+                    chrono_duration_setting(
+                        &format!("lifecycle rule '{}' qualify.min_age", rule.name),
+                        min_age,
+                    )
+                    .err(),
+                );
             }
             if let Some(protect) = &action.protect_younger_than {
-                if let Err(e) = humantime::parse_duration(protect) {
-                    errs.push(format!(
-                        "lifecycle rule '{}' protect_younger_than={} invalid: {}",
-                        rule.name, protect, e
-                    ));
-                }
+                errs.extend(
+                    chrono_duration_setting(
+                        &format!("lifecycle rule '{}' protect_younger_than", rule.name),
+                        protect,
+                    )
+                    .err(),
+                );
             }
         }
         LifecycleAction::Delete | LifecycleAction::Transition(_) => {
@@ -57,24 +61,13 @@ pub fn lifecycle_rule_errors(rule: &LifecycleRule) -> Vec<String> {
                     rule.name,
                     rule.action.kind()
                 )),
-                Some(s) => match humantime::parse_duration(s) {
-                    Err(e) => errs.push(format!(
-                        "lifecycle rule '{}' expire_after={} invalid: {}",
-                        rule.name, s, e
-                    )),
-                    Ok(d) => {
-                        // Defensive: humantime's range (≤~584y) is narrower
-                        // than chrono's (~292k y), so this branch is effectively
-                        // unreachable — kept to mirror worker.rs's parse pipeline
-                        // and guard against a future chrono change.
-                        if let Err(e) = ChronoDuration::from_std(d) {
-                            errs.push(format!(
-                                "lifecycle rule '{}' expire_after={} out of range: {}",
-                                rule.name, s, e
-                            ));
-                        }
-                    }
-                },
+                Some(s) => errs.extend(
+                    chrono_duration_setting(
+                        &format!("lifecycle rule '{}' expire_after", rule.name),
+                        s,
+                    )
+                    .err(),
+                ),
             }
             // A transition with no destination bucket fails every object at run
             // time (the recurring-FAILED class this gate exists to stop), so
@@ -639,7 +632,7 @@ mod tests {
         r.expire_after = Some("5x".to_string());
         let errs = lifecycle_rule_errors(&r);
         assert!(
-            errs.iter().any(|e| e.contains("expire_after=5x invalid")),
+            errs.iter().any(|e| e.contains("expire_after is \"5x\"")),
             "{errs:?}"
         );
     }
@@ -676,7 +669,7 @@ mod tests {
         let errs = lifecycle_rule_errors(&r);
         assert!(
             errs.iter()
-                .any(|e| e.contains("min_age") && e.contains("invalid")),
+                .any(|e| e.contains("qualify.min_age is \"not-a-duration\". Write a number")),
             "{errs:?}"
         );
     }
@@ -889,7 +882,7 @@ mod tests {
         let errs = lifecycle_rule_errors(&r);
         assert!(
             errs.iter()
-                .any(|e| e.contains("protect_younger_than") && e.contains("invalid")),
+                .any(|e| e.contains("protect_younger_than is \"not-a-duration\". Write a number")),
             "{errs:?}"
         );
     }

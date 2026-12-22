@@ -80,7 +80,7 @@ test('a bad Expire after shows an error under the field and blocks the apply', a
   await user.type(field, 'notaduration');
   await user.tab();
   expect(field).toHaveAttribute('aria-invalid', 'true');
-  expect(within(drawer).getByText('"notaduration" is not a duration. Use a duration such as 30d, 12h or 90m.')).toBeInTheDocument();
+  expect(within(drawer).getByText('"notaduration" is not a duration. Write a number and a unit, for example 30s, 5m or 1h.')).toBeInTheDocument();
   expect(within(drawer).getByText('1 issue to fix')).toBeInTheDocument();
   expect(within(drawer).getByRole('button', { name: 'Review & apply' })).toBeDisabled();
 });

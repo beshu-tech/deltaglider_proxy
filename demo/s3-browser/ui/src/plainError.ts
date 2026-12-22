@@ -27,9 +27,6 @@ export interface PlainError {
   details?: string;
 }
 
-/** Pure: a duration parser message ("expected number at 0", humantime). */
-const DURATION_PARSE_ERROR = /expected number at \d+|unknown time unit|invalid character at \d+|value was empty|number is too large/i;
-
 /** Pure: the plain sentence for the cause of a failed backend probe
  *  (`HealthVerdict::cause`: "<kind> (<detail>) — <advice>"). */
 function probeCauseSentence(kind: string, detail: string): string {
@@ -90,13 +87,6 @@ function knownErrorSentence(text: string): string | null {
   // The storage layer's text of a backend that did not answer ("Backend unavailable (timed out or unreachable): <where>: <cause>").
   const down = /^Backend unavailable \(timed out or unreachable\): ([\s\S]*)$/.exec(text);
   if (down) return probeCauseSentence('endpoint unreachable', down[1]);
-  // A config validation error about a duration: "<what> <field>=<value> invalid: <parser message>".
-  const duration = /([\w.]+)=(\S*) invalid: (.*)$/.exec(text);
-  if (duration && DURATION_PARSE_ERROR.test(duration[3])) {
-    const field = duration[1].replace(/_/g, ' ');
-    const where = /rule '([^']+)'/.exec(text);
-    return `${duration[2] ? `"${duration[2]}"` : 'An empty value'} is not a valid duration for ${field}${where ? ` of rule ${where[1]}` : ''}. Use a duration such as 30d, 12h or 90m.`;
-  }
   const own = /^replication rule '([^']+)': the destination \S+ contains the source (\S+) \(both are the storage [^)]*\)/.exec(text);
   if (own) return `The destination of rule ${own[1]} contains its own source (${own[2]}). Use a destination prefix outside the source, or another bucket.`;
   const rule = /^replication rule '([^']+)': ([\s\S]+)$/.exec(text);

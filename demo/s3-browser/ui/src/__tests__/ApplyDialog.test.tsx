@@ -98,14 +98,14 @@ describe('ok response', () => {
 test('ok:false shows only the reason: no plan, no diff, no Apply', async () => {
   const { onCancel } = renderDialog({
     ok: false,
-    error: "lifecycle rule 'qa-lc-rule' expire_after=notaduration invalid: expected number at 0",
+    error: "lifecycle rule 'qa-lc-rule' expire_after is \"notaduration\". Write a number and a unit, for example 30s, 5m or 1h.",
     diff: { advanced: {} },
     warnings: ['a warning'],
   });
   const refused = screen.getByTestId('apply-dialog-refused');
   expect(refused).toHaveTextContent('This change cannot be applied');
   expect(refused).toHaveTextContent(
-    '"notaduration" is not a valid duration for expire after of rule qa-lc-rule. Use a duration such as 30d, 12h or 90m.',
+    "Lifecycle rule 'qa-lc-rule' expire_after is \"notaduration\". Write a number and a unit, for example 30s, 5m or 1h.",
   );
   expect(screen.queryByText(/Changes \(/)).not.toBeInTheDocument();
   expect(screen.queryByText(/nothing to apply/)).not.toBeInTheDocument();

@@ -407,14 +407,8 @@ pub fn validate_jobs(cfg: &JobsConfig) -> Vec<String> {
         ),
     ] {
         let Some(v) = value.as_deref() else { continue };
-        match humantime::parse_duration(v) {
-            Ok(d) if d.as_secs() < min => warnings.push(format!(
-                "{label}={v} is below the minimum {min}s; the default applies"
-            )),
-            Ok(_) => {}
-            Err(e) => warnings.push(format!(
-                "{label}={v} is not a valid humantime duration ({e}); the default applies"
-            )),
+        if let Some(problem) = duration_problem(label, v, min) {
+            warnings.push(format!("{problem} The default applies."));
         }
     }
     if let (Some(ttl), Some(hb)) = (
@@ -567,11 +561,11 @@ pub fn parse_object_timeout(text: &str) -> Result<ObjectTimeout, String> {
     if text.eq_ignore_ascii_case("auto") {
         return Ok(ObjectTimeout::Auto);
     }
-    match humantime::parse_duration(text) {
+    match parse_duration_setting("replication.object_timeout", text, 0) {
         Ok(d) if d.is_zero() => Ok(ObjectTimeout::Off),
         Ok(d) => Ok(ObjectTimeout::Total(d)),
-        Err(e) => Err(format!(
-            "replication.object_timeout={text} is neither 'auto' nor a valid humantime duration: {e}"
+        Err(_) => Err(format!(
+            "replication.object_timeout is \"{text}\". Write auto, or a number and a unit, for example 30s or 10m."
         )),
     }
 }
@@ -2294,64 +2288,24 @@ fn nesting_error_message(path: &[&str]) -> String {
 pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
     let mut warnings = Vec::new();
 
-    // tick_interval parses as humantime.
-    match humantime::parse_duration(&cfg.tick_interval) {
-        Ok(d) => {
-            let secs: u64 = d.as_secs();
-            if secs < MIN_TICK_INTERVAL_SECS {
-                warnings.push(format!(
-                    "replication.tick_interval={} is below the minimum {}s",
-                    cfg.tick_interval, MIN_TICK_INTERVAL_SECS
-                ));
-            }
-        }
-        Err(e) => {
-            warnings.push(format!(
-                "replication.tick_interval={} is not a valid humantime duration: {}",
-                cfg.tick_interval, e
-            ));
-        }
-    }
-
-    let lease_ttl = match humantime::parse_duration(&cfg.lease_ttl) {
-        Ok(d) => {
-            let secs = d.as_secs();
-            if secs < MIN_LEASE_TTL_SECS {
-                warnings.push(format!(
-                    "replication.lease_ttl={} is below the minimum {}s",
-                    cfg.lease_ttl, MIN_LEASE_TTL_SECS
-                ));
-            }
-            Some(secs)
-        }
-        Err(e) => {
-            warnings.push(format!(
-                "replication.lease_ttl={} is not a valid humantime duration: {}",
-                cfg.lease_ttl, e
-            ));
-            None
-        }
-    };
-
-    let heartbeat = match humantime::parse_duration(&cfg.heartbeat_interval) {
-        Ok(d) => {
-            let secs = d.as_secs();
-            if secs < MIN_HEARTBEAT_INTERVAL_SECS {
-                warnings.push(format!(
-                    "replication.heartbeat_interval={} is below the minimum {}s",
-                    cfg.heartbeat_interval, MIN_HEARTBEAT_INTERVAL_SECS
-                ));
-            }
-            Some(secs)
-        }
-        Err(e) => {
-            warnings.push(format!(
-                "replication.heartbeat_interval={} is not a valid humantime duration: {}",
-                cfg.heartbeat_interval, e
-            ));
-            None
-        }
-    };
+    checked_secs(
+        &mut warnings,
+        "replication.tick_interval",
+        &cfg.tick_interval,
+        MIN_TICK_INTERVAL_SECS,
+    );
+    let lease_ttl = checked_secs(
+        &mut warnings,
+        "replication.lease_ttl",
+        &cfg.lease_ttl,
+        MIN_LEASE_TTL_SECS,
+    );
+    let heartbeat = checked_secs(
+        &mut warnings,
+        "replication.heartbeat_interval",
+        &cfg.heartbeat_interval,
+        MIN_HEARTBEAT_INTERVAL_SECS,
+    );
 
     if let (Some(lease_ttl), Some(heartbeat)) = (lease_ttl, heartbeat) {
         if heartbeat >= lease_ttl {
@@ -2429,24 +2383,12 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
             continue;
         }
 
-        // Interval parses + meets minimum.
-        match humantime::parse_duration(&rule.interval) {
-            Ok(d) => {
-                let secs: u64 = d.as_secs();
-                if secs < MIN_RULE_INTERVAL_SECS {
-                    warnings.push(format!(
-                        "replication rule '{}' interval={} below minimum {}s",
-                        rule.name, rule.interval, MIN_RULE_INTERVAL_SECS
-                    ));
-                }
-            }
-            Err(e) => {
-                warnings.push(format!(
-                    "replication rule '{}' interval={} invalid: {}",
-                    rule.name, rule.interval, e
-                ));
-            }
-        }
+        checked_secs(
+            &mut warnings,
+            &format!("replication rule '{}' interval", rule.name),
+            &rule.interval,
+            MIN_RULE_INTERVAL_SECS,
+        );
 
         if rule.batch_size == 0 || rule.batch_size > MAX_BATCH_SIZE {
             warnings.push(format!(
@@ -2488,16 +2430,48 @@ pub(crate) struct Setting {
     pub problem: Option<String>,
 }
 
-fn duration_setting(label: String, text: &str, min_secs: u64) -> Setting {
-    let problem = match humantime::parse_duration(text) {
-        Err(_) => Some(format!(
-            "{label} is \"{text}\". Write a number and a unit, for example 30s, 5m or 1h."
-        )),
-        Ok(d) if d.as_secs() < min_secs => Some(format!(
+/// What every message about an unusable duration tells the operator to write.
+pub(crate) const DURATION_EXAMPLE: &str = "Write a number and a unit, for example 30s, 5m or 1h.";
+
+/// What a message says of a duration that is longer than the proxy can count.
+pub(crate) const DURATION_TOO_LONG: &str = "which is longer than the proxy can use.";
+
+/// THE parse of an operator-set duration: every checker and run path reads
+/// it here, so no message shows the words of the parser. Pure.
+pub(crate) fn parse_duration_setting(
+    label: &str,
+    text: &str,
+    min_secs: u64,
+) -> Result<std::time::Duration, String> {
+    let d = humantime::parse_duration(text)
+        .map_err(|_| format!("{label} is \"{text}\". {DURATION_EXAMPLE}"))?;
+    if d.as_secs() < min_secs {
+        return Err(format!(
             "{label} is {text}, below the minimum of {min_secs}s."
-        )),
-        Ok(_) => None,
-    };
+        ));
+    }
+    Ok(d)
+}
+
+/// [`parse_duration_setting`] for the age of an object.
+pub(crate) fn chrono_duration_setting(label: &str, text: &str) -> Result<chrono::Duration, String> {
+    let d = parse_duration_setting(label, text, 0)?;
+    chrono::Duration::from_std(d).map_err(|_| format!("{label} is {text}, {DURATION_TOO_LONG}"))
+}
+
+/// The plain problem of a duration, or `None` when the proxy can use it.
+pub(crate) fn duration_problem(label: &str, text: &str, min_secs: u64) -> Option<String> {
+    parse_duration_setting(label, text, min_secs).err()
+}
+
+/// Pure: the whole seconds of a duration that parses; its problem (if any) goes to `warnings`.
+fn checked_secs(warnings: &mut Vec<String>, label: &str, text: &str, min_secs: u64) -> Option<u64> {
+    warnings.extend(duration_problem(label, text, min_secs));
+    humantime::parse_duration(text).ok().map(|d| d.as_secs())
+}
+
+fn duration_setting(label: String, text: &str, min_secs: u64) -> Setting {
+    let problem = duration_problem(&label, text, min_secs);
     Setting {
         label,
         text: text.to_string(),
@@ -2574,15 +2548,11 @@ pub(crate) fn settings(cfg: &crate::config::Config) -> Vec<Setting> {
         }
     }
     let timeout = repl.object_timeout.trim();
-    if !timeout.eq_ignore_ascii_case("auto") {
-        let mut s = duration_setting("replication.object_timeout".to_string(), timeout, 0);
-        if s.problem.is_some() {
-            s.problem = Some(format!(
-                "replication.object_timeout is \"{timeout}\". Write auto, or a number and a unit, for example 30s or 10m."
-            ));
-        }
-        out.push(s);
-    }
+    out.push(Setting {
+        label: "replication.object_timeout".to_string(),
+        text: timeout.to_string(),
+        problem: parse_object_timeout(timeout).err(),
+    });
     for (label, value, max) in [
         ("replication.transfers", repl.transfers, 64),
         (
@@ -2659,20 +2629,12 @@ const MAX_LIFECYCLE_BATCH_SIZE: u32 = 10_000;
 pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
     let mut warnings = Vec::new();
 
-    match humantime::parse_duration(&cfg.tick_interval) {
-        Ok(d) => {
-            if d.as_secs() < MIN_LIFECYCLE_TICK_INTERVAL_SECS {
-                warnings.push(format!(
-                    "lifecycle.tick_interval={} is below the minimum {}s",
-                    cfg.tick_interval, MIN_LIFECYCLE_TICK_INTERVAL_SECS
-                ));
-            }
-        }
-        Err(e) => warnings.push(format!(
-            "lifecycle.tick_interval={} is not a valid humantime duration: {}",
-            cfg.tick_interval, e
-        )),
-    }
+    checked_secs(
+        &mut warnings,
+        "lifecycle.tick_interval",
+        &cfg.tick_interval,
+        MIN_LIFECYCLE_TICK_INTERVAL_SECS,
+    );
 
     if cfg.max_failures_retained == 0 {
         warnings.push(
@@ -2742,20 +2704,18 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
                     ));
                 }
                 if let Some(min_age) = &action.qualify.min_age {
-                    if let Err(e) = humantime::parse_duration(min_age) {
-                        warnings.push(format!(
-                            "lifecycle rule '{}' qualify.min_age={} invalid: {}",
-                            rule.name, min_age, e
-                        ));
-                    }
+                    warnings.extend(duration_problem(
+                        &format!("lifecycle rule '{}' qualify.min_age", rule.name),
+                        min_age,
+                        0,
+                    ));
                 }
                 if let Some(protect) = &action.protect_younger_than {
-                    if let Err(e) = humantime::parse_duration(protect) {
-                        warnings.push(format!(
-                            "lifecycle rule '{}' protect_younger_than={} invalid: {}",
-                            rule.name, protect, e
-                        ));
-                    }
+                    warnings.extend(duration_problem(
+                        &format!("lifecycle rule '{}' protect_younger_than", rule.name),
+                        protect,
+                        0,
+                    ));
                 }
                 if rule.expire_after.is_some() {
                     warnings.push(format!(
@@ -2771,17 +2731,16 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
                         rule.name,
                         rule.action.kind()
                     )),
-                    Some(expire_after) => match humantime::parse_duration(expire_after) {
-                        Ok(d) if d.as_secs() == 0 => warnings.push(format!(
-                            "lifecycle rule '{}' expire_after={} would expire everything immediately",
-                            rule.name, expire_after
-                        )),
-                        Ok(_) => {}
-                        Err(e) => warnings.push(format!(
-                            "lifecycle rule '{}' expire_after={} invalid: {}",
-                            rule.name, expire_after, e
-                        )),
-                    },
+                    Some(expire_after) => {
+                        let label = format!("lifecycle rule '{}' expire_after", rule.name);
+                        match parse_duration_setting(&label, expire_after, 0) {
+                            Ok(d) if d.as_secs() == 0 => warnings.push(format!(
+                                "{label} is {expire_after}, which would expire everything immediately."
+                            )),
+                            Ok(_) => {}
+                            Err(problem) => warnings.push(problem),
+                        }
+                    }
                 }
             }
         }
@@ -2845,11 +2804,7 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
             &cfg.delivered_retention,
         ),
     ] {
-        if let Err(e) = humantime::parse_duration(value) {
-            warnings.push(format!(
-                "{label}={value:?} is not a valid humantime duration: {e}"
-            ));
-        }
+        warnings.extend(duration_problem(label, value, 0));
     }
 
     if cfg.batch_size == 0 || cfg.batch_size > 500 {
@@ -3031,6 +2986,54 @@ mod tests {
         assert_eq!(refused.len(), 2, "{refused:?}");
         assert!(refused[0].contains("replication rule 'mirror' interval is \"banana\""));
         assert!(refused[1].contains("replication rule 'mirror' batch_size is 0"));
+    }
+
+    /// Every message about a duration, from every checker, says what to write and never shows the parser's words.
+    #[test]
+    fn a_bad_duration_reads_the_same_in_every_checker() {
+        use crate::config::Config;
+        use crate::lifecycle::planner::lifecycle_rule_errors;
+        let mut cfg = Config::default();
+        let bad = "banana";
+        cfg.replication.tick_interval = bad.into();
+        cfg.replication.lease_ttl = bad.into();
+        cfg.replication.heartbeat_interval = bad.into();
+        cfg.replication
+            .rules
+            .push(rule("mirror", ("a", ""), ("b", ""), bad));
+        cfg.lifecycle.tick_interval = bad.into();
+        cfg.jobs.lease_ttl = Some(bad.into());
+        cfg.jobs.heartbeat_interval = Some(bad.into());
+        cfg.event_delivery.retry_base = bad.into();
+        let mut said = validate_replication(&cfg.replication);
+        said.extend(validate_jobs(&cfg.jobs));
+        said.extend(validate_event_delivery(&cfg.event_delivery));
+        said.extend(parse_object_timeout(bad).err());
+        let mut delete = lifecycle_rule_retain(LifecycleAction::Delete);
+        delete.expire_after = Some(bad.into());
+        let mut retain =
+            lifecycle_rule_retain(LifecycleAction::RetainNewest(LifecycleRetainNewestAction {
+                count: 2,
+                qualify: LifecycleQualifySpec {
+                    min_size_bytes: None,
+                    min_age: Some(bad.into()),
+                },
+                protect_younger_than: Some(bad.into()),
+            }));
+        retain.name = "keep-two".into();
+        cfg.lifecycle.rules = vec![delete, retain];
+        said.extend(validate_lifecycle(&cfg.lifecycle));
+        for r in &cfg.lifecycle.rules {
+            said.extend(lifecycle_rule_errors(r));
+        }
+        assert!(said.len() >= 14, "{said:#?}");
+        for m in &said {
+            assert!(
+                !m.contains("humantime") && !m.contains("expected number"),
+                "{m}"
+            );
+            assert!(m.contains("a number and a unit, for example"), "{m}");
+        }
     }
 
     /// Every duration field of a section struct is in [`settings`]: a new one that is left out fails here.
@@ -3859,7 +3862,13 @@ mod tests {
             ..Default::default()
         };
         let warnings = validate_replication(&cfg);
-        assert!(warnings.iter().any(|w| w.contains("below minimum")));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w
+                    .contains("replication rule 'r1' interval is 5s, below the minimum of 30s")),
+            "{warnings:?}"
+        );
     }
 
     #[test]
@@ -3884,7 +3893,12 @@ mod tests {
             ..Default::default()
         };
         let warnings = validate_replication(&cfg);
-        assert!(warnings.iter().any(|w| w.contains("invalid")));
+        assert!(
+            warnings.iter().any(|w| w.contains(
+                "replication rule 'r1' interval is \"not-a-duration\". Write a number and a unit"
+            )),
+            "{warnings:?}"
+        );
     }
 
     #[test]

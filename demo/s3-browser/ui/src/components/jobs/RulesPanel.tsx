@@ -106,7 +106,7 @@ import FormField from '../FormField';
 import PageActions from '../PageActions';
 import { EmptyState, ErrorState, LoadingState } from '../StatePlaceholders';
 import { runsUrl } from './runsLink';
-import { durationError } from './humanDuration';
+import { durationError, TICK_MIN } from './humanDuration';
 import { lifecycleRuleErrors, replicationRuleErrors, type RuleFieldErrors } from './ruleFieldErrors';
 import { useErrorGate } from './useErrorGate';
 import TruncatedName from '../TruncatedName';
@@ -185,7 +185,7 @@ const REPLICATION_SPEC: RuleKindSpec<ReplicationConfig, ReplicationRuleConfig> =
     tickPath: 'storage.replication.tick_interval',
     tickHelp: 'How often the scheduler looks for a rule whose interval has passed. A duration such as 30s or 1m. The minimum is 5s.',
     tickPlaceholder: '30s',
-    tickMin: { seconds: 5, text: '5s' },
+    tickMin: TICK_MIN.replication,
   },
 };
 
@@ -216,7 +216,7 @@ const LIFECYCLE_SPEC: RuleKindSpec<LifecycleConfig, LifecycleRuleConfig> = {
     tickHelp:
       'A rule runs this long after its last run ended. A new rule first runs this long after you apply it, so you can preview it first. A duration such as 30m, 1h or 1d. The minimum is 1m.',
     tickPlaceholder: '1h',
-    tickMin: { seconds: 60, text: '1m' },
+    tickMin: TICK_MIN.lifecycle,
   },
 };
 

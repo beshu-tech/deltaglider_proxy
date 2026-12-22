@@ -36,11 +36,11 @@ describe('durationSeconds', () => {
 
 describe('durationError', () => {
   test('empty: an error unless optional', () => {
-    expect(durationError('')).toBe('Enter a duration. Use a duration such as 30d, 12h or 90m.');
+    expect(durationError('')).toBe('Enter a duration. Write a number and a unit, for example 30s, 5m or 1h.');
     expect(durationError('  ', { optional: true })).toBeNull();
   });
   test('a typo names the value', () => {
-    expect(durationError('notaduration')).toBe('"notaduration" is not a duration. Use a duration such as 30d, 12h or 90m.');
+    expect(durationError('notaduration')).toBe('"notaduration" is not a duration. Write a number and a unit, for example 30s, 5m or 1h.');
   });
   test('below the minimum', () => {
     expect(durationError('10s', { min: { seconds: 30, text: '30s' } })).toBe('Enter 30s or more.');
@@ -61,7 +61,7 @@ describe('rule field errors', () => {
   });
   test('lifecycle retain-newest: the optional ages, not expire_after', () => {
     const rule = lc({ expire_after: 'junk', action: { type: 'retain-newest', count: 2, qualify: { min_age: '1x' }, protect_younger_than: '7d' } });
-    expect(lifecycleRuleFieldErrors(rule)).toEqual({ min_age: '"1x" is not a duration. Use a duration such as 30d, 12h or 90m.' });
+    expect(lifecycleRuleFieldErrors(rule)).toEqual({ min_age: '"1x" is not a duration. Write a number and a unit, for example 30s, 5m or 1h.' });
   });
   test('replication: interval is optional, minimum 30s', () => {
     const r = (interval: string) => ({ name: 'nightly', interval }) as ReplicationRuleConfig;
@@ -72,7 +72,7 @@ describe('rule field errors', () => {
   });
   test('the first error names the rule and the field', () => {
     expect(firstRuleFieldError([lc({}), lc({ name: 'qa-lc-rule', expire_after: 'x' })], lifecycleRuleFieldErrors)).toBe(
-      'Rule qa-lc-rule, Expire after: "x" is not a duration. Use a duration such as 30d, 12h or 90m.',
+      'Rule qa-lc-rule, Expire after: "x" is not a duration. Write a number and a unit, for example 30s, 5m or 1h.',
     );
     expect(firstRuleFieldError([lc({})], lifecycleRuleFieldErrors)).toBeNull();
   });

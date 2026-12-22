@@ -80,9 +80,9 @@ describe('plainError: other errors', () => {
   test('an identifier keeps its case', () => {
     expect(plainError('cache_size_mb must be > 0', 'x').text).toBe('cache_size_mb must be > 0.');
   });
-  test('a bad duration in a config error', () => {
-    expect(plainError("lifecycle rule 'qa-lc-rule' expire_after=notaduration invalid: expected number at 0", 'x').text).toBe(
-      '"notaduration" is not a valid duration for expire after of rule qa-lc-rule. Use a duration such as 30d, 12h or 90m.',
+  test('a bad duration in a config error is already plain: only the sentence ends', () => {
+    expect(plainError("lifecycle rule 'qa-lc-rule' expire_after is \"notaduration\". Write a number and a unit, for example 30s, 5m or 1h.", 'x').text).toBe(
+      "Lifecycle rule 'qa-lc-rule' expire_after is \"notaduration\". Write a number and a unit, for example 30s, 5m or 1h.",
     );
   });
 });
