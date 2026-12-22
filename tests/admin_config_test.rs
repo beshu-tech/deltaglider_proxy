@@ -2170,6 +2170,111 @@ async fn section_put_refuses_a_reset_body_and_a_zero_count() {
     assert_eq!(export().await, before, "a refused PUT changed the config");
 }
 
+/// A duration or count that the proxy cannot use is refused with 400 and a plain
+/// message, on every write path, and never stored; a value already there still loads.
+#[tokio::test]
+async fn an_unusable_duration_or_count_is_refused_and_never_stored() {
+    let server = TestServer::builder()
+        .auth("VALKEY", "VALSECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let export = || async {
+        admin
+            .get(format!("{ep}/_/api/admin/config/export"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    };
+    let before = export().await;
+    for (section, body, said) in [
+        (
+            "storage",
+            json!({ "lifecycle": { "tick_interval": "banana" } }),
+            "lifecycle.tick_interval is \"banana\"",
+        ),
+        (
+            "storage",
+            json!({ "lifecycle": { "tick_interval": "10s" } }),
+            "below the minimum of 60s",
+        ),
+        (
+            "storage",
+            json!({ "replication": { "tick_interval": "soon" } }),
+            "replication.tick_interval is \"soon\"",
+        ),
+        (
+            "storage",
+            json!({ "replication": { "transfers": 0 } }),
+            "replication.transfers is 0",
+        ),
+        (
+            "advanced",
+            json!({ "event_delivery": { "retry_base": "fast" } }),
+            "event_delivery.retry_base is \"fast\"",
+        ),
+    ] {
+        let resp = admin
+            .put(format!("{ep}/_/api/admin/config/section/{section}"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status();
+        let text = resp.text().await.unwrap();
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "PUT {section} {body}: {text}"
+        );
+        // The body is JSON: a quote of the message is escaped.
+        let text = text.replace("\\\"", "\"");
+        assert!(text.contains(said), "PUT {section} {body}: {text}");
+        assert!(!text.contains("\"ok\":true"), "{text}");
+        // The dry run says the same.
+        let dry = admin
+            .post(format!(
+                "{ep}/_/api/admin/config/section/{section}/validate"
+            ))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let (dry_status, dry_text) = (
+            dry.status(),
+            dry.text().await.unwrap().replace("\\\"", "\""),
+        );
+        assert!(
+            dry_status == StatusCode::BAD_REQUEST && dry_text.contains(said),
+            "validate {section} {body}: {dry_status} {dry_text}"
+        );
+    }
+    // The document path (Import Settings) refuses it too.
+    let doc = "storage:\n  lifecycle:\n    tick_interval: banana\n";
+    for path in ["validate", "apply"] {
+        let resp = admin
+            .post(format!("{ep}/_/api/admin/config/{path}"))
+            .json(&json!({ "yaml": doc }))
+            .send()
+            .await
+            .unwrap();
+        let (status, text) = (
+            resp.status(),
+            resp.text().await.unwrap().replace("\\\"", "\""),
+        );
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {text}");
+        assert!(
+            text.contains("lifecycle.tick_interval is \"banana\""),
+            "{path}: {text}"
+        );
+    }
+    assert_eq!(export().await, before, "a refused write changed the config");
+}
+
 /// B089: validate answers what the apply would: a change the apply refuses
 /// (here a sync bucket without DGP_CONFIG_DB_KEY) is not `ok: true`.
 #[tokio::test]

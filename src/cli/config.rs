@@ -217,10 +217,7 @@ pub fn lint(file: &str) -> i32 {
         for e in errors {
             eprintln!("error: {e}");
         }
-        eprintln!(
-            "{file}: rejected — {} fatal {kind} rule error(s)",
-            errors.len()
-        );
+        eprintln!("{file}: rejected — {} fatal {kind} error(s)", errors.len());
         return EXIT_REJECTED;
     }
 

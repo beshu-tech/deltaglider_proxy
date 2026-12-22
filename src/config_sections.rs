@@ -2474,6 +2474,179 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
 }
 
 // ────────────────────────────────────────────────────────────────────────
+// Operator-set durations and counts — THE list that a write is checked against.
+// ────────────────────────────────────────────────────────────────────────
+
+/// One operator-set duration or count, with what is wrong with it (if anything).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Setting {
+    /// The name that the operator sees (a rule name is part of it).
+    pub label: String,
+    /// The value as written.
+    pub text: String,
+    /// The plain reason that the proxy cannot use the value, or `None`.
+    pub problem: Option<String>,
+}
+
+fn duration_setting(label: String, text: &str, min_secs: u64) -> Setting {
+    let problem = match humantime::parse_duration(text) {
+        Err(_) => Some(format!(
+            "{label} is \"{text}\". Write a number and a unit, for example 30s, 5m or 1h."
+        )),
+        Ok(d) if d.as_secs() < min_secs => Some(format!(
+            "{label} is {text}, below the minimum of {min_secs}s."
+        )),
+        Ok(_) => None,
+    };
+    Setting {
+        label,
+        text: text.to_string(),
+        problem,
+    }
+}
+
+fn count_setting(label: String, value: u64, min: u64, max: u64) -> Setting {
+    let problem = (value < min || value > max)
+        .then(|| format!("{label} is {value}. Use a number from {min} to {max}."));
+    Setting {
+        label,
+        text: value.to_string(),
+        problem,
+    }
+}
+
+/// Every duration and count of the replication, lifecycle, jobs and event
+/// delivery sections, with the range that the proxy
+/// can use. A value outside it was silently replaced at run time; a write
+/// that introduces one is refused ([`refused_settings`]). Pure.
+pub(crate) fn settings(cfg: &crate::config::Config) -> Vec<Setting> {
+    let (repl, life, jobs, ev) = (
+        &cfg.replication,
+        &cfg.lifecycle,
+        &cfg.jobs,
+        &cfg.event_delivery,
+    );
+    let mut out = Vec::new();
+    for (label, text, min) in [
+        (
+            "replication.tick_interval",
+            &repl.tick_interval,
+            MIN_TICK_INTERVAL_SECS,
+        ),
+        ("replication.lease_ttl", &repl.lease_ttl, MIN_LEASE_TTL_SECS),
+        (
+            "replication.heartbeat_interval",
+            &repl.heartbeat_interval,
+            MIN_HEARTBEAT_INTERVAL_SECS,
+        ),
+        (
+            "lifecycle.tick_interval",
+            &life.tick_interval,
+            MIN_LIFECYCLE_TICK_INTERVAL_SECS,
+        ),
+        ("event_delivery.tick_interval", &ev.tick_interval, 0),
+        ("event_delivery.request_timeout", &ev.request_timeout, 0),
+        ("event_delivery.retry_base", &ev.retry_base, 0),
+        ("event_delivery.retry_max", &ev.retry_max, 0),
+        ("event_delivery.stale_claim_after", &ev.stale_claim_after, 0),
+        (
+            "event_delivery.delivered_retention",
+            &ev.delivered_retention,
+            0,
+        ),
+    ] {
+        out.push(duration_setting(label.to_string(), text, min));
+    }
+    for (label, text, min) in [
+        (
+            "advanced.jobs.lease_ttl",
+            &jobs.lease_ttl,
+            MIN_LEASE_TTL_SECS,
+        ),
+        (
+            "advanced.jobs.heartbeat_interval",
+            &jobs.heartbeat_interval,
+            MIN_HEARTBEAT_INTERVAL_SECS,
+        ),
+    ] {
+        if let Some(text) = text {
+            out.push(duration_setting(label.to_string(), text, min));
+        }
+    }
+    let timeout = repl.object_timeout.trim();
+    if !timeout.eq_ignore_ascii_case("auto") {
+        let mut s = duration_setting("replication.object_timeout".to_string(), timeout, 0);
+        if s.problem.is_some() {
+            s.problem = Some(format!(
+                "replication.object_timeout is \"{timeout}\". Write auto, or a number and a unit, for example 30s or 10m."
+            ));
+        }
+        out.push(s);
+    }
+    for (label, value, max) in [
+        ("replication.transfers", repl.transfers, 64),
+        (
+            "replication.upload_concurrency",
+            repl.upload_concurrency,
+            16,
+        ),
+        ("replication.dir_concurrency", repl.dir_concurrency, 16),
+        ("event_delivery.batch_size", ev.batch_size, 500),
+        ("event_delivery.max_attempts", ev.max_attempts, u32::MAX),
+    ] {
+        out.push(count_setting(
+            label.to_string(),
+            value.into(),
+            1,
+            max.into(),
+        ));
+    }
+    for rule in &repl.rules {
+        let name = &rule.name;
+        out.push(duration_setting(
+            format!("replication rule '{name}' interval"),
+            &rule.interval,
+            MIN_RULE_INTERVAL_SECS,
+        ));
+        out.push(count_setting(
+            format!("replication rule '{name}' batch_size"),
+            rule.batch_size.into(),
+            1,
+            MAX_BATCH_SIZE.into(),
+        ));
+    }
+    for rule in &life.rules {
+        out.push(count_setting(
+            format!("lifecycle rule '{}' batch_size", rule.name),
+            rule.batch_size.into(),
+            1,
+            MAX_LIFECYCLE_BATCH_SIZE.into(),
+        ));
+    }
+    out
+}
+
+/// THE write gate of values: the problems of the settings that `new` sets
+/// to something other than `old` had. A value that was already there stays
+/// a warning, so an unrelated edit is not blocked. Pure.
+pub(crate) fn refused_settings(
+    old: &crate::config::Config,
+    new: &crate::config::Config,
+) -> Vec<String> {
+    let before = settings(old);
+    settings(new)
+        .into_iter()
+        .filter(|s| {
+            s.problem.is_some()
+                && !before
+                    .iter()
+                    .any(|b| b.label == s.label && b.text == s.text)
+        })
+        .filter_map(|s| s.problem)
+        .collect()
+}
+
+// ────────────────────────────────────────────────────────────────────────
 // Lifecycle config validation — pure, unit-testable, no I/O.
 // ────────────────────────────────────────────────────────────────────────
 
@@ -2766,6 +2939,148 @@ pub(crate) fn detect_replication_cycles(rules: &[ReplicationRule]) -> Vec<String
 
 #[cfg(test)]
 mod tests {
+    /// A write that sets a duration or count the proxy cannot use is refused, with a plain
+    /// message; the same value that was already there is not (it stays a warning).
+    #[test]
+    fn a_write_that_sets_an_unusable_value_is_refused() {
+        use crate::config::Config;
+        type Edit = Box<dyn Fn(&mut Config)>;
+        let old = Config::default();
+        let edits: Vec<(&str, Edit)> = vec![
+            (
+                "lifecycle.tick_interval is \"banana\"",
+                Box::new(|c| c.lifecycle.tick_interval = "banana".into()),
+            ),
+            (
+                "lifecycle.tick_interval is 10s, below the minimum of 60s",
+                Box::new(|c| c.lifecycle.tick_interval = "10s".into()),
+            ),
+            (
+                "replication.tick_interval is \"\"",
+                Box::new(|c| c.replication.tick_interval = String::new()),
+            ),
+            (
+                "replication.lease_ttl is \"1x\"",
+                Box::new(|c| c.replication.lease_ttl = "1x".into()),
+            ),
+            (
+                "replication.object_timeout is \"soon\". Write auto",
+                Box::new(|c| c.replication.object_timeout = "soon".into()),
+            ),
+            (
+                "replication.transfers is 0",
+                Box::new(|c| c.replication.transfers = 0),
+            ),
+            (
+                "replication.upload_concurrency is 17",
+                Box::new(|c| c.replication.upload_concurrency = 17),
+            ),
+            (
+                "event_delivery.retry_base is \"fast\"",
+                Box::new(|c| c.event_delivery.retry_base = "fast".into()),
+            ),
+            (
+                "event_delivery.batch_size is 501",
+                Box::new(|c| c.event_delivery.batch_size = 501),
+            ),
+            (
+                "event_delivery.max_attempts is 0",
+                Box::new(|c| c.event_delivery.max_attempts = 0),
+            ),
+            (
+                "advanced.jobs.lease_ttl is 1s, below the minimum of 15s",
+                Box::new(|c| c.jobs.lease_ttl = Some("1s".into())),
+            ),
+            (
+                "advanced.jobs.heartbeat_interval is \"x\"",
+                Box::new(|c| c.jobs.heartbeat_interval = Some("x".into())),
+            ),
+        ];
+        for (said, edit) in &edits {
+            let mut new = old.clone();
+            edit(&mut new);
+            let refused = refused_settings(&old, &new);
+            assert!(
+                refused.iter().any(|m| m.contains(said)),
+                "{said}: {refused:?}"
+            );
+            // The gate of every write path refuses it too.
+            assert!(
+                matches!(
+                    new.rule_gates(&old),
+                    Err(crate::config::RuleGateRefusal::Values(_))
+                ),
+                "{said}"
+            );
+            // An unchanged value is not refused again.
+            assert!(refused_settings(&new, &new).is_empty(), "{said}");
+        }
+    }
+
+    /// The rules' own intervals and batch sizes are checked, by the rule's name.
+    #[test]
+    fn a_rule_with_an_unusable_value_is_refused_by_name() {
+        use crate::config::Config;
+        let old = Config::default();
+        let mut new = old.clone();
+        new.replication
+            .rules
+            .push(rule("mirror", ("a", ""), ("b", ""), "banana"));
+        new.replication.rules[0].batch_size = 0;
+        let refused = refused_settings(&old, &new);
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert!(refused[0].contains("replication rule 'mirror' interval is \"banana\""));
+        assert!(refused[1].contains("replication rule 'mirror' batch_size is 0"));
+    }
+
+    /// Every duration field of a section struct is in [`settings`]: a new one that is left out fails here.
+    #[test]
+    fn every_duration_field_is_in_the_settings_list() {
+        let src = include_str!("config_sections.rs");
+        let list = &src[src.find("pub(crate) fn settings(").unwrap()
+            ..src.find("pub(crate) fn refused_settings(").unwrap()];
+        // Rule-level lifecycle durations have their own gate (`lifecycle_gate`).
+        let own_gate = ["expire_after", "min_age", "protect_younger_than"];
+        let mut missing = Vec::new();
+        let mut doc = String::new();
+        for line in src[..src.find("mod tests {").unwrap()].lines() {
+            let t = line.trim();
+            if let Some(d) = t.strip_prefix("///") {
+                doc.push_str(d);
+                continue;
+            }
+            if let Some(rest) = t.strip_prefix("pub ") {
+                if let Some((name, ty)) = rest.split_once(": ") {
+                    let is_text = ty.starts_with("String") || ty.starts_with("Option<String>");
+                    let named = [
+                        "interval",
+                        "ttl",
+                        "timeout",
+                        "retention",
+                        "_after",
+                        "retry_",
+                    ]
+                    .iter()
+                    .any(|k| name.contains(k));
+                    if is_text
+                        && (doc.contains("humantime") || named)
+                        && !own_gate.contains(&name)
+                        && !list.contains(name)
+                    {
+                        missing.push(name.to_string());
+                    }
+                }
+            }
+            if !t.starts_with("#[") {
+                doc.clear();
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "add to config_sections::settings: {missing:?}"
+        );
+    }
+
     use super::*;
 
     fn webhook(name: &str, url: &str) -> EventDestination {

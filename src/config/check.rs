@@ -30,21 +30,27 @@ pub enum RuleGateRefusal {
     Replication(Vec<String>),
     /// Declarative IAM the reconcile would refuse (review A13).
     DeclarativeIam(Vec<String>),
+    /// A duration or count that the proxy cannot use (`config_sections::settings`).
+    Values(Vec<String>),
 }
 
 impl RuleGateRefusal {
     pub fn errors(&self) -> &[String] {
         match self {
-            Self::Lifecycle(e) | Self::Replication(e) | Self::DeclarativeIam(e) => e,
+            Self::Lifecycle(e)
+            | Self::Replication(e)
+            | Self::DeclarativeIam(e)
+            | Self::Values(e) => e,
         }
     }
 
     /// The rule family, for the refusal line.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Lifecycle(_) => "lifecycle",
-            Self::Replication(_) => "replication",
+            Self::Lifecycle(_) => "lifecycle rule",
+            Self::Replication(_) => "replication rule",
             Self::DeclarativeIam(_) => "declarative IAM",
+            Self::Values(_) => "value",
         }
     }
 }
@@ -93,6 +99,10 @@ impl Config {
     /// unrelated edit. `config lint` passes a default `old`: every rule
     /// counts as changed.
     pub fn rule_gates(&self, old: &Config) -> Result<Vec<String>, RuleGateRefusal> {
+        let values = crate::config_sections::refused_settings(old, self);
+        if !values.is_empty() {
+            return Err(RuleGateRefusal::Values(values));
+        }
         let mut standing =
             crate::lifecycle::planner::lifecycle_gate(&old.lifecycle, &self.lifecycle)
                 .map_err(RuleGateRefusal::Lifecycle)?;

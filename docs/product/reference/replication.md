@@ -121,15 +121,12 @@ Warnings (surfaced at startup; do not block config load):
 - Invalid rule name (regex violation, >64 chars).
 - Duplicate rule names (first wins).
 - The reserved rule name `__event_consumer__`.
-- Interval unparseable or below 30s.
-- `tick_interval` below 5s (scheduler anti-thrash).
-- `batch_size` outside `[1, 10_000]`.
-- `dir_concurrency` outside `[1, 16]`.
 - A rule whose destination contains its own source, when the config already holds it (see the errors below). The proxy does not run such a rule: every run fails at its start with a failure entry, and the event consumer sends nothing for it.
 - Multi-hop cycles (A→B + B→A with overlapping prefixes). The warning shows the full cycle path.
 
 Errors (the config is refused):
 
+- A duration that does not parse, or that is below its minimum: a rule `interval` below 30s, `tick_interval` below 5s, `lease_ttl` below 15s, `heartbeat_interval` below 5s, or an `object_timeout` that is neither `auto` nor a duration. A count outside its range: a rule `batch_size` outside `[1, 10_000]`, `transfers` outside `[1, 64]`, `upload_concurrency` or `dir_concurrency` outside `[1, 16]`. A change that sets such a value is refused with the name of the field and the allowed values, and nothing is stored. A value that the config already holds stays a warning, and the proxy uses the nearest allowed value.
 - An include or exclude glob that does not compile. The error names the rule and the glob.
 - A rule whose destination contains its own source. This is the case when both sides are on one storage and the destination prefix is equal to the source prefix, or is a parent of it. One storage means the same real bucket on the same backend, so two bucket names that alias one real bucket count as one storage. For example, the rule `releases/builds/nightly/` → `releases/builds/` lists `builds/nightly/` as a folder of the destination. The objects in it are the source objects, and they have no copy at the source side, so a mirror run would delete them. A change that makes such a rule is refused, also a change of the buckets (a new `alias`) that makes one.
 

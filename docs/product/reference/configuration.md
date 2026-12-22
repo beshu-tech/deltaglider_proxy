@@ -981,7 +981,7 @@ advanced:
 | `lease_ttl` | per job kind: maintenance `60s`, lifecycle `5m`, rule delete `60s` | How long one renewal holds the lease (humantime, minimum `15s`). A shorter TTL lets another runner take a dead runner's job sooner. A longer TTL gives a slow runner more time between renewals. |
 | `heartbeat_interval` | a third of `lease_ttl` when you set `lease_ttl`, else per job kind: maintenance `20s`, lifecycle `60s` | How often a running job renews its lease (humantime, minimum `5s`). It must be lower than `lease_ttl`. The proxy replaces a value at or above it with half the TTL. |
 
-The proxy ignores a value that does not parse, or that is below the minimum, and logs a config warning. The default of the job kind then applies. Replication rules do not use `advanced.jobs`: they keep `storage.replication.lease_ttl` and `heartbeat_interval` (see [Replication](replication.md)), because their lease can be a cross-instance S3 lease with its own failover window.
+The proxy refuses a change that sets a value that does not parse, or that is below the minimum, with the name of the field and the allowed values, and nothing is stored. A value that the config already holds is ignored with a config warning, and the default of the job kind then applies. Replication rules do not use `advanced.jobs`: they keep `storage.replication.lease_ttl` and `heartbeat_interval` (see [Replication](replication.md)), because their lease can be a cross-instance S3 lease with its own failover window.
 
 ## Event delivery
 
@@ -1054,6 +1054,8 @@ one request for the event, with the settings of the first of them.
 A destination that the proxy cannot use (no URL, a bad selector, a duplicate
 name) is a warning at startup. The proxy then skips that destination. An apply
 that changes the destination list refuses such a destination.
+
+A duration of event delivery that does not parse, a `batch_size` outside `[1, 500]` and a `max_attempts` of 0 are refused when a change sets them. The error names the field and the allowed values, and nothing is stored.
 
 `batch_size` is the number of rows that the dispatcher claims at one time, not
 the most rows that one tick delivers. Every `tick_interval`, the dispatcher
