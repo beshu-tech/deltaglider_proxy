@@ -64,41 +64,10 @@ const MAX_PROBE_CLIENTS: usize = 64;
 /// answers every probe.
 const SUSPECT_PROBE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How often a backend that a failed request gated is probed again until it
-/// answers, so it reopens within seconds, not at the loop's next round.
-const RECOVERY_RECHECK: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// The recheck rate of a backend that stays closed for longer than one loop interval: the
-/// probe load on a dead backend is capped here, and its buckets still reopen within this long.
-const SETTLED_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// How often a gated backend is probed again: `fast` for the first `window`, then `settled`.
-#[derive(Debug, Clone, Copy)]
-struct RecheckPace {
-    fast: std::time::Duration,
-    settled: std::time::Duration,
-    window: std::time::Duration,
-}
-
-impl RecheckPace {
-    /// The pace of a running proxy: the first loop interval fast, then capped.
-    fn live() -> Self {
-        Self {
-            fast: RECOVERY_RECHECK,
-            settled: SETTLED_RECHECK,
-            window: health_probe_interval().unwrap_or(DEFAULT_HEALTH_INTERVAL),
-        }
-    }
-
-    /// Pure: the wait before the next recheck of a backend that has been closed for `closed_for`.
-    fn delay(self, closed_for: std::time::Duration) -> std::time::Duration {
-        if closed_for < self.window {
-            self.fast
-        } else {
-            self.settled
-        }
-    }
-}
+/// The wait between two probes of a backend that is closed, until it answers. A probe of a closed
+/// backend is one request, so the load is one request a second at most; with the 4-second read of
+/// the page, the end of an outage shows within about 5 seconds, however long it lasted.
+const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Monotonic counter bumped on every health-verdict CHANGE — the
 /// `IAM_VERSION` pattern: lets tests poll for "the re-probe loop noticed"
@@ -804,7 +773,7 @@ fn spawn_recheck(
     name: &str,
     fp: &str,
 ) {
-    spawn_recheck_at(health, config, name, fp, RecheckPace::live());
+    spawn_recheck_at(health, config, name, fp, RECHECK_EVERY);
 }
 
 fn spawn_recheck_at(
@@ -812,7 +781,7 @@ fn spawn_recheck_at(
     config: &crate::config::SharedConfig,
     name: &str,
     fp: &str,
-    pace: RecheckPace,
+    every: std::time::Duration,
 ) {
     if !health.gates(name, fp) {
         return;
@@ -828,23 +797,21 @@ fn spawn_recheck_at(
     let (name, fp) = (name.to_string(), fp.to_string());
     runtime.spawn(async move {
         let _claim = claim;
-        recheck_until_open(&health, &config, &name, &fp, pace).await;
+        recheck_until_open(&health, &config, &name, &fp, every).await;
     });
 }
 
-/// A backend that gates is probed every [`RECOVERY_RECHECK`] for one loop interval, then every
-/// [`SETTLED_RECHECK`], until it answers or its definition changes. Its buckets reopen within
-/// seconds, also after an outage of minutes.
+/// A backend that gates is probed once every `every` until it answers or its definition changes.
+/// Its buckets reopen within seconds, also after an outage of minutes.
 async fn recheck_until_open(
     health: &BackendHealthCache,
     config: &crate::config::SharedConfig,
     name: &str,
     fp: &str,
-    pace: RecheckPace,
+    every: std::time::Duration,
 ) {
-    let closed_at = std::time::Instant::now();
     while health.gates(name, fp) {
-        tokio::time::sleep(pace.delay(closed_at.elapsed())).await;
+        tokio::time::sleep(every).await;
         let target = probe_targets(&*config.read().await)
             .into_iter()
             .find(|(n, backend, _)| n == name && fingerprint(backend) == fp);
@@ -852,7 +819,7 @@ async fn recheck_until_open(
             return;
         };
         let started = std::time::Instant::now();
-        let verdict = probe_running_backend_health(&backend, fallback.as_deref()).await;
+        let verdict = probe_running_backend_once(&backend, fallback.as_deref()).await;
         if verdict.is_healthy() {
             tracing::info!("backend health: '{name}' answers again — its buckets are open");
         }
@@ -976,7 +943,7 @@ pub async fn probe_backend_health(
     config: &BackendConfig,
     fallback_bucket: Option<&str>,
 ) -> HealthVerdict {
-    probe_with(config, fallback_bucket, true).await
+    probe_with(config, fallback_bucket, true, HEALTH_PROBE_ATTEMPTS).await
 }
 
 /// The probe of a backend that is already serving: a filesystem root that
@@ -985,13 +952,23 @@ pub async fn probe_running_backend_health(
     config: &BackendConfig,
     fallback_bucket: Option<&str>,
 ) -> HealthVerdict {
-    probe_with(config, fallback_bucket, false).await
+    probe_with(config, fallback_bucket, false, HEALTH_PROBE_ATTEMPTS).await
+}
+
+/// [`probe_running_backend_health`] with one attempt: the recheck of a backend that is closed
+/// already, where a blip needs no second look because the next recheck comes at once.
+async fn probe_running_backend_once(
+    config: &BackendConfig,
+    fallback_bucket: Option<&str>,
+) -> HealthVerdict {
+    probe_with(config, fallback_bucket, false, 1).await
 }
 
 async fn probe_with(
     config: &BackendConfig,
     fallback_bucket: Option<&str>,
     create_root: bool,
+    attempts: u32,
 ) -> HealthVerdict {
     match config {
         BackendConfig::Filesystem { path, .. } => {
@@ -1013,7 +990,7 @@ async fn probe_with(
             let mut last = HealthVerdict::Unreachable {
                 detail: "probe never ran".to_string(),
             };
-            for attempt in 0..HEALTH_PROBE_ATTEMPTS {
+            for attempt in 0..attempts {
                 if attempt > 0 {
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 }
@@ -1618,7 +1595,7 @@ mod tests {
     /// R13-2: a backend that stayed closed for longer than the fast window reopened only at the
     /// loop's next round (up to 30 s after it answered). The recheck goes on, at a capped rate.
     #[tokio::test]
-    async fn a_backend_closed_for_longer_than_the_window_reopens_within_one_settled_recheck() {
+    async fn a_backend_that_stays_closed_for_long_reopens_when_it_answers() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
         std::fs::write(&root, b"not a directory").unwrap();
@@ -1631,13 +1608,8 @@ mod tests {
             HealthVerdict::Unreachable { detail: "x".into() },
         );
         assert!(cache.gates("hetzner-fsn1", &fp));
-        // A fast pace: 20 ms for 100 ms, then 40 ms.
-        let pace = RecheckPace {
-            fast: std::time::Duration::from_millis(20),
-            settled: std::time::Duration::from_millis(40),
-            window: std::time::Duration::from_millis(100),
-        };
-        spawn_recheck_at(&cache, &config, "hetzner-fsn1", &fp, pace);
+        let every = std::time::Duration::from_millis(30);
+        spawn_recheck_at(&cache, &config, "hetzner-fsn1", &fp, every);
         // The outage outlasts the window several times.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(cache.gates("hetzner-fsn1", &fp), "still closed");
@@ -1677,18 +1649,41 @@ mod tests {
         assert_eq!(cache.rechecking.lock().len(), 1);
     }
 
-    /// The probe load of a closed backend is capped: fast for the window, then the settled rate.
-    #[test]
-    fn the_recheck_rate_of_a_closed_backend_is_capped() {
-        let pace = RecheckPace::live();
-        let secs = std::time::Duration::from_secs;
-        assert_eq!(pace.delay(secs(0)), RECOVERY_RECHECK);
-        assert_eq!(pace.delay(pace.window), SETTLED_RECHECK);
-        assert_eq!(pace.delay(secs(86_400)), SETTLED_RECHECK);
-        assert!(
-            SETTLED_RECHECK <= secs(5),
-            "the page must follow within about 5 s"
-        );
+    /// A closed backend is probed once a second at most, and each recheck is one request.
+    #[tokio::test]
+    async fn a_recheck_of_a_closed_backend_is_one_request() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let signed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = signed.clone();
+        // A server that drops every connection after reading the request.
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut conn, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut head = vec![0u8; 8192];
+                let n = conn.read(&mut head).await.unwrap_or(0);
+                if String::from_utf8_lossy(&head[..n]).contains("AWS4-HMAC-SHA256") {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        });
+        let backend = BackendConfig::S3 {
+            endpoint: Some(format!("http://127.0.0.1:{port}")),
+            region: "us-east-1".into(),
+            force_path_style: true,
+            access_key_id: Some("k".into()),
+            secret_access_key: Some("s".into()),
+            allow_local: true,
+            session_token: None,
+        };
+        let verdict = probe_running_backend_once(&backend, None).await;
+        server.abort();
+        assert!(verdict.is_gating(), "{verdict:?}");
+        assert_eq!(signed.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(RECHECK_EVERY <= std::time::Duration::from_secs(1));
     }
 
     /// The fingerprint guard: a failed request that ran against a replaced

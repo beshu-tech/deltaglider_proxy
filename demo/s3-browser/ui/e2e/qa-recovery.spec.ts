@@ -200,10 +200,10 @@ for (const ui of ['next', 'classic'] as const) {
       await expect.poll(() => minioHealth(page), { timeout: 30_000, intervals: [250] }).toBe('healthy');
       const healthyAt = Date.now();
       console.log(`RECOVERY ${ui} ${path} outage=${outageMs} server=${healthyAt - answeredAt} ms`);
-      expect(healthyAt - answeredAt, 'the server health turns healthy within 6 s of the answer').toBeLessThan(6_000);
+      expect(healthyAt - answeredAt, 'the server health turns healthy within 2.5 s of the answer').toBeLessThan(2_500);
       await expect(page.getByText(SHOWS_DOWN)).toHaveCount(0, { timeout: 5_000 });
       console.log(`RECOVERY ${ui} ${path} outage=${outageMs} page=${Date.now() - answeredAt} ms`);
-      expect(Date.now() - healthyAt).toBeLessThan(5_500);
+      expect(Date.now() - answeredAt, 'the page stops showing the outage within 5 s of the answer').toBeLessThan(5_500);
     });
   }
 }
