@@ -3307,3 +3307,113 @@ async fn trace_without_an_ip_uses_the_callers_address() {
     assert_eq!(t["resolved"]["source_ip"], "203.0.113.9", "{t}");
     assert_eq!(t["iam"]["allowed"], false, "{t}");
 }
+
+/// Signs in as `user` (an IAM admin) on a new cookie client.
+async fn signed_in_as(ep: &str, user: &Value) -> reqwest::Client {
+    let c = cookie_client();
+    let r = c
+        .post(format!("{ep}/_/api/admin/login-as"))
+        .json(&json!({ "access_key_id": user["access_key_id"], "secret_access_key": user["secret_access_key"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    c
+}
+
+async fn login_as_status(ep: &str, ak: &Value, sk: &Value) -> StatusCode {
+    cookie_client()
+        .post(format!("{ep}/_/api/admin/login-as"))
+        .json(&json!({ "access_key_id": ak, "secret_access_key": sk }))
+        .send()
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Rotating your own keys (the edit with a new secret, and rotate-keys) shows
+/// the new keys and the same browser stays signed in with them; the old
+/// secret and every other session of the old keys stop working.
+#[tokio::test]
+async fn rotating_your_own_keys_keeps_you_signed_in_with_the_new_keys() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    for (name, rotate) in [("own-put", false), ("own-post", true)] {
+        let me_user = create_user(&admin, &ep, name, admin_perms()).await;
+        let uid = me_user["id"].as_i64().unwrap();
+        let me = signed_in_as(&ep, &me_user).await;
+        let other_tab = signed_in_as(&ep, &me_user).await;
+        let req = if rotate {
+            me.post(format!("{ep}/_/api/admin/users/{uid}/rotate-keys"))
+        } else {
+            me.put(format!("{ep}/_/api/admin/users/{uid}"))
+                .json(&json!({ "secret_access_key": "own-rotated-secret-0123456789abcdef" }))
+        };
+        let (code, rotated) = json_of(req.send().await.unwrap()).await;
+        assert_eq!(code, StatusCode::OK, "{name}: {rotated}");
+        let (new_ak, new_sk) = (&rotated["access_key_id"], &rotated["secret_access_key"]);
+        assert!(
+            new_sk.as_str().is_some_and(|s| !s.is_empty()),
+            "{name}: {rotated}"
+        );
+        assert_ne!(new_sk, &me_user["secret_access_key"]);
+
+        assert!(
+            session_valid(&me, &ep).await,
+            "{name}: the caller was signed out"
+        );
+        let r = me
+            .get(format!("{ep}/_/api/admin/config"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{name}");
+        let creds: Value = me
+            .get(format!("{ep}/_/api/admin/session/s3-credentials"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(&creds["access_key_id"], new_ak, "{name}");
+        assert_eq!(&creds["secret_access_key"], new_sk, "{name}");
+
+        assert!(
+            !session_valid(&other_tab, &ep).await,
+            "{name}: an old session lives"
+        );
+        let old = (&me_user["access_key_id"], &me_user["secret_access_key"]);
+        assert_eq!(
+            login_as_status(&ep, old.0, old.1).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(login_as_status(&ep, new_ak, new_sk).await, StatusCode::OK);
+    }
+}
+
+/// An admin who rotates the keys of ANOTHER user keeps its own session as it
+/// is (no new cookie), and the other user's sessions end.
+#[tokio::test]
+async fn rotating_another_users_keys_ends_only_that_users_sessions() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let a1 = create_user(&admin, &ep, "rot-a1", admin_perms()).await;
+    let a2 = create_user(&admin, &ep, "rot-a2", admin_perms()).await;
+    let me = signed_in_as(&ep, &a1).await;
+    let them = signed_in_as(&ep, &a2).await;
+    let r = me
+        .post(format!("{ep}/_/api/admin/users/{}/rotate-keys", a2["id"]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(
+        r.headers().get("set-cookie").is_none(),
+        "a new cookie for a rotation of another user"
+    );
+    assert!(session_valid(&me, &ep).await);
+    assert!(!session_valid(&them, &ep).await);
+}

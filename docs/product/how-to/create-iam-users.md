@@ -99,6 +99,8 @@ In the admin UI:
 
 The dialog **Credentials updated: save them now** shows the new secret once. The admin API does the same with `POST /_/api/admin/users/:id/rotate-keys`.
 
+The rotation ends every session that signed in with the old keys. When you rotate the keys of the user that you are signed in as, the proxy gives your browser a new session with the new keys, so you stay signed in and the dialog shows the new secret.
+
 If a client cannot accept a short period of `403` responses while you roll out the new secret, overlap two credentials instead:
 
 1. Click **Duplicate user with fresh credentials** (the copy icon) on the row of the user. The copy gets the name `<name>-copy` (`ci-uploader-copy`), fresh keys, the same permissions, and the same groups, and the dialog shows its secret once. When that name is in use, the copy gets `<name>-copy2`, then `<name>-copy3`, and so on. The admin API does the same with `POST /_/api/admin/users/:id/clone`.

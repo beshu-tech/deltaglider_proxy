@@ -50,6 +50,57 @@ impl AdminSessionCheck {
             .sessions
             .admin_gui_auth_method(&self.token, self.client_ip)
     }
+
+    /// Does the session sign in with this IAM access key (login-as)?
+    pub fn signs_in_with(&self, access_key_id: &str) -> bool {
+        matches!(self.auth_method(), Some(AuthMethod::IamLoginAs { access_key_id: k }) if k == access_key_id)
+    }
+}
+
+/// THE new admin session of a caller that rotated its own keys, minted after
+/// the old keys' sessions were revoked: the same session a login-as with the
+/// new keys gives. `None` (no session) when the new principal is not an admin.
+/// Returns the `Set-Cookie` value.
+pub(crate) async fn reissue_after_own_rotation(
+    state: &AdminState,
+    session: &AdminSessionCheck,
+    headers: &HeaderMap,
+    user: &IamUser,
+) -> Option<String> {
+    let method = AuthMethod::IamLoginAs {
+        access_key_id: user.access_key_id.clone(),
+    };
+    {
+        let iam = state.iam_state.load();
+        let view = state.credential_view(&iam).ok()?;
+        if !session_principal_is_admin(&method, view, session.client_ip) {
+            return None;
+        }
+    }
+    state
+        .sessions
+        .wait_past_revocation(&user.access_key_id)
+        .await;
+    let token = mint_session_at(
+        state,
+        headers,
+        session.client_ip,
+        method,
+        SessionKind::AdminGui,
+        &user.name,
+    );
+    auto_populate_s3_creds(
+        state,
+        &token,
+        user.access_key_id.clone(),
+        user.secret_access_key.clone(),
+    )
+    .await;
+    Some(session_cookie_with_headers(
+        &state.sessions,
+        &token,
+        Some(headers),
+    ))
 }
 
 /// How often a streaming admin response re-checks its session.
@@ -421,12 +472,22 @@ pub(super) fn mint_session(
     kind: SessionKind,
     user_name: &str,
 ) -> String {
+    let client_ip = request_client_ip(headers, connect_info);
+    mint_session_at(state, headers, client_ip, auth_method, kind, user_name)
+}
+
+/// [`mint_session`] for a client address the caller already has.
+fn mint_session_at(
+    state: &AdminState,
+    headers: &HeaderMap,
+    client_ip: Option<IpAddr>,
+    auth_method: AuthMethod,
+    kind: SessionKind,
+    user_name: &str,
+) -> String {
     drop_prior_session(state, headers);
     let (action, user, target) = login_audit_fields(&auth_method, user_name);
-    let token =
-        state
-            .sessions
-            .create_session(request_client_ip(headers, connect_info), auth_method, kind);
+    let token = state.sessions.create_session(client_ip, auth_method, kind);
     // Valid credentials bound an admin GUI session: a record. Any other
     // browser session (a lift) is traffic.
     if session_is_record(kind) {

@@ -231,6 +231,20 @@ impl SessionStore {
         *e = (*e).max(revoked_since);
     }
 
+    /// Waits (at most 2 s) until a session minted now is newer than the
+    /// revocation epoch of `identity`; whole seconds, so one in the same second dies.
+    pub async fn wait_past_revocation(&self, identity: &str) {
+        let Some(since) = self.revocations.read().get(identity).copied() else {
+            return;
+        };
+        for _ in 0..40 {
+            if now_unix() > since {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// The configured session TTL.
     pub fn ttl(&self) -> Duration {
         self.ttl

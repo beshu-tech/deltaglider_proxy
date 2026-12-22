@@ -464,7 +464,7 @@ pub async fn update_user(
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateUserRequest>,
-) -> Result<Json<Versioned<IamUser>>, AdminError> {
+) -> Result<axum::response::Response, AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -541,15 +541,44 @@ pub async fn update_user(
             || trigger_config_sync(&state),
             || audit_log("update_user", "admin", &user.name, &headers),
         )?;
-        return Ok(Json(versioned_user(user, mask_user)));
+        return Ok(Json(versioned_user(user, mask_user)).into_response());
     };
     let audit = || {
         audit_log("update_user", "admin", &user.name, &headers);
         audit_log("rotate_keys", "admin", &user.name, &headers);
     };
-    finish_key_rotation(&state, rebuild_result, &rotation.old_access_key_id, audit).await?;
+    let caller = Caller {
+        session: session.as_deref(),
+        headers: &headers,
+    };
+    let cookie = finish_key_rotation(
+        &state,
+        caller,
+        rebuild_result,
+        &user,
+        &rotation.old_access_key_id,
+        audit,
+    )
+    .await?;
     // The full user with the new secret: shown once.
-    Ok(Json(versioned_user(user, |u| u)))
+    Ok(rotated_keys_response(user, cookie))
+}
+
+/// Who asks for a key rotation: its session decides whether it rotates its own keys.
+#[derive(Clone, Copy)]
+struct Caller<'a> {
+    session: Option<&'a super::auth::AdminSessionCheck>,
+    headers: &'a HeaderMap,
+}
+
+/// The answer of a rotation: the user with its new secret (shown once), and
+/// the new session cookie when the caller rotated its own keys.
+fn rotated_keys_response(user: IamUser, cookie: Option<String>) -> axum::response::Response {
+    let body = Json(versioned_user(user, |u| u));
+    match cookie {
+        Some(c) => ([(axum::http::header::SET_COOKIE, c)], body).into_response(),
+        None => body.into_response(),
+    }
 }
 
 /// THE tail of an IAM write that is already committed: the sync push and
@@ -568,15 +597,28 @@ pub(super) fn after_iam_write(
 /// THE tail of every key rotation (the edit and `rotate-keys` share it): the
 /// old identity's live sessions die (the revoke push carries the DB, so no
 /// separate sync trigger) and the audit lines are written, also when the
-/// rebuild failed: the rotation is already durable.
+/// rebuild failed: the rotation is already durable. A caller that rotated
+/// its own keys gets a new session of the new keys (the `Set-Cookie` value).
 async fn finish_key_rotation(
     state: &Arc<AdminState>,
+    caller: Caller<'_>,
     rebuild_result: Result<(), AdminError>,
+    rotated: &IamUser,
     old_access_key_id: &str,
     audit: impl FnOnce(),
-) -> Result<(), AdminError> {
+) -> Result<Option<String>, AdminError> {
+    // Read before the revocation, which ends this session.
+    let own = caller
+        .session
+        .filter(|s| s.signs_in_with(old_access_key_id));
     revoke_rotated_identity(state, old_access_key_id).await;
-    after_iam_write(rebuild_result, || (), audit)
+    after_iam_write(rebuild_result, || (), audit)?;
+    Ok(match own {
+        Some(session) => {
+            super::auth::reissue_after_own_rotation(state, session, caller.headers, rotated).await
+        }
+        None => None,
+    })
 }
 
 /// The keys of a user edit that rotates them.
@@ -947,9 +989,10 @@ fn revocation_identities_for_user(db: &crate::config_db::ConfigDb, user_id: i64)
 pub async fn rotate_user_keys(
     State(state): State<Arc<AdminState>>,
     axum::extract::Path(user_id): axum::extract::Path<i64>,
+    session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     headers: HeaderMap,
     body: Option<Json<RotateKeysRequest>>,
-) -> Result<Json<Versioned<IamUser>>, AdminError> {
+) -> Result<axum::response::Response, AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -993,7 +1036,19 @@ pub async fn rotate_user_keys(
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
     let audit = || audit_log("rotate_keys", "admin", &user.name, &headers);
-    finish_key_rotation(&state, rebuild_result, &old_access_key, audit).await?;
+    let caller = Caller {
+        session: session.as_deref(),
+        headers: &headers,
+    };
+    let cookie = finish_key_rotation(
+        &state,
+        caller,
+        rebuild_result,
+        &user,
+        &old_access_key,
+        audit,
+    )
+    .await?;
 
     tracing::info!(
         "IAM user '{}' keys rotated (new: {})",
@@ -1001,7 +1056,7 @@ pub async fn rotate_user_keys(
         user.access_key_id
     );
     // Return full user including new secret (shown only once)
-    Ok(Json(versioned_user(user, |u| u)))
+    Ok(rotated_keys_response(user, cookie))
 }
 
 #[cfg(test)]
