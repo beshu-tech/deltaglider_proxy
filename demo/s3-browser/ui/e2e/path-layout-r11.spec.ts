@@ -78,10 +78,10 @@ for (const size of SIZES) {
       const b = (await requeue.boundingBox())!;
       expect(b.x).toBeGreaterThanOrEqual(0);
       expect(b.x + b.width).toBeLessThanOrEqual(size.width);
-      // The header cells that show a name do not overlap each other.
+      // The header cells that show a name do not overlap each other (a stacked table, under 600 px, shows no header row).
       const heads = await table.getByRole('columnheader').evaluateAll((cells) =>
         cells.filter((c) => (c.textContent ?? '').trim() !== '').map((c) => { const r = c.querySelector('button')?.getBoundingClientRect() ?? c.getBoundingClientRect(); return [r.left, r.right]; }));
-      for (let i = 1; i < heads.length; i++) expect(heads[i][0], `header ${i} starts after header ${i - 1}`).toBeGreaterThanOrEqual(heads[i - 1][1] - 1);
+      for (let i = 1; size.width >= 600 && i < heads.length; i++) expect(heads[i][0], `header ${i} starts after header ${i - 1}`).toBeGreaterThanOrEqual(heads[i - 1][1] - 1);
       expect(await overflowing(page)).toEqual([]);
       await page.screenshot({ path: testInfo.outputPath(`event-log-${size.width}.png`), fullPage: true });
     });
