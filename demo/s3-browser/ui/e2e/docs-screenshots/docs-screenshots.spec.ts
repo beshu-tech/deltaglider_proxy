@@ -8,7 +8,7 @@
  *   DOCS_ONLY       comma-separated shot ids: capture only these
  *   DOCS_CRATE_VERSION  the crate version; a shot whose page shows it fails
  */
-import { test, expect, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
+import { test, expect, type Browser, type BrowserContext, type Page, type Request } from '../fixtures';
 import { mkdirSync } from 'node:fs';
 import { clearAnnotations, drawAnnotations, markBox } from './annotate';
 import { resolve, type Shot } from './shot';

@@ -20,3 +20,28 @@ describe('e2e specs reach the proxy of their worker', () => {
     expect(readers(specs)).toEqual([]);
   });
 });
+
+// Only e2e/fixtures.ts stops route handlers before a context closes (a handler still running then fails the test).
+describe('e2e specs take `test` from e2e/fixtures.ts', () => {
+  const importsTestFromPlaywright = (text: string) => /import\s*\{[^}]*\btest\b[^}]*\}\s*from\s*'@playwright\/test'/.test(text);
+  const specsUnder = (dir: URL): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? specsUnder(new URL(`${e.name}/`, dir)) : e.name.endsWith('.spec.ts') ? [new URL(e.name, dir).pathname] : []));
+
+  test('the check names a spec that imports test from Playwright', () => {
+    expect(importsTestFromPlaywright("import { test, expect, type Page } from '@playwright/test';")).toBe(true);
+    expect(importsTestFromPlaywright("import { test, expect } from './fixtures';")).toBe(false);
+    expect(importsTestFromPlaywright("import { request } from '@playwright/test';")).toBe(false);
+  });
+
+  test('no e2e spec imports test from @playwright/test', () => {
+    const specs = specsUnder(E2E_DIR);
+    expect(specs.length).toBeGreaterThan(0);
+    expect(specs.filter((f) => importsTestFromPlaywright(readFileSync(f, 'utf8')))).toEqual([]);
+  });
+
+  test('fixtures.ts stops the routes of a context and of a page before it closes', () => {
+    const text = readFileSync(new URL('fixtures.ts', E2E_DIR), 'utf8');
+    expect(text).toContain("unrouteAll(IGNORE_ERRORS)");
+    expect(text).toContain('browser.newContext = ');
+  });
+});

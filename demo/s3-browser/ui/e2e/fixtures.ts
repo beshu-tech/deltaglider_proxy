@@ -11,10 +11,10 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { test as base } from '@playwright/test';
+import { test as base, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
 export { expect, request } from '@playwright/test';
-export type { Locator, Page, Request, Response, Route, TestInfo } from '@playwright/test';
+export type { Browser, BrowserContext, Locator, Page, Request, Response, Route, TestInfo } from '@playwright/test';
 
 const LAUNCHER = fileURLToPath(new URL('../../../../scripts/e2e-worker-proxy.sh', import.meta.url));
 
@@ -74,7 +74,46 @@ async function startProxy(workerIndex: number): Promise<{ proxy: Proxy; proc: Ch
   throw new Error(`worker ${workerIndex}: the proxy did not start (exit ${proc.exitCode})`);
 }
 
-export const test = base.extend<object, { workerProxy: Proxy | undefined; proxyOfWorker: void }>({
+const IGNORE_ERRORS = { behavior: 'ignoreErrors' } as const;
+
+/**
+ * Every context and page a spec makes (the `page` fixture, `browser.newContext()`, `browser.newPage()`) stops
+ * its route handlers before it closes: a handler still running then (`route.fetch()` of a page that polls)
+ * would throw "Response has been disposed" and fail the test that has already passed.
+ */
+function quietRoutesOnClose(browser: Browser): void {
+  const unroute = (target: BrowserContext | Page) => target.unrouteAll(IGNORE_ERRORS).catch(() => {});
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...args) => {
+    const ctx = await newContext(...args);
+    const closeContext = ctx.close.bind(ctx);
+    ctx.close = async (...a) => {
+      await Promise.all([unroute(ctx), ...ctx.pages().map(unroute)]);
+      return closeContext(...a);
+    };
+    const newPage = ctx.newPage.bind(ctx);
+    ctx.newPage = async () => {
+      const page = await newPage();
+      const closePage = page.close.bind(page);
+      page.close = async (...a) => {
+        await unroute(page);
+        return closePage(...a);
+      };
+      return page;
+    };
+    return ctx;
+  };
+}
+
+export const test = base.extend<object, { workerProxy: Proxy | undefined; proxyOfWorker: void; browser: Browser }>({
+  // The browser of Playwright, with `quietRoutesOnClose` applied once per worker.
+  browser: [
+    async ({ browser }, provide) => {
+      quietRoutesOnClose(browser);
+      await provide(browser);
+    },
+    { scope: 'worker' },
+  ],
   workerProxy: [
     // Playwright reads the fixtures a function needs from its first parameter: none here.
     // eslint-disable-next-line no-empty-pattern
