@@ -38,7 +38,7 @@ pub(crate) use filesystem::fault::{fail_io, Fault, FaultPoint, Faults, FaultyFs,
 #[cfg(test)]
 pub(crate) use filesystem::{data_dir, marked_root};
 pub use filesystem::{probe_root, sweep_stale_temp_files, FilesystemBackend, STALE_TEMP_MAX_AGE};
-pub use routing::RoutingBackend;
+pub use routing::{ListingEpoch, RoutingBackend};
 #[cfg(test)]
 pub(crate) use s3::backend_request_samples;
 #[cfg(test)]

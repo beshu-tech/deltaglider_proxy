@@ -371,6 +371,8 @@ mod encryption_publish_tests;
 mod fault_tests;
 #[cfg(test)]
 mod folder_marker_tests;
+#[cfg(test)]
+mod listing_across_rebuild_tests;
 
 #[cfg(test)]
 mod tests;

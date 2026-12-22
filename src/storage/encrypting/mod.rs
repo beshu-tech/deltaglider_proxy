@@ -242,9 +242,18 @@ pub struct EncryptionPolicies {
     sentinels: parking_lot::Mutex<std::collections::HashMap<String, Arc<KeySentinel>>>,
     /// The node's own record of the buckets that it encrypted (`encrypts_record.rs`).
     record: Arc<EncryptsRecord>,
+    /// The bucket-change counter that every router of the lineage counts
+    /// on, so a create or delete through an engine that an apply replaced
+    /// ends the listing freshness of the new one.
+    listing: Arc<crate::storage::ListingEpoch>,
 }
 
 impl EncryptionPolicies {
+    /// The bucket-change counter of every router that shares these slots.
+    pub fn listing_epoch(&self) -> Arc<crate::storage::ListingEpoch> {
+        self.listing.clone()
+    }
+
     /// The witness gate of every engine that shares these slots.
     pub fn witness_gate(&self) -> Arc<WitnessGate> {
         self.witness.clone()

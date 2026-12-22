@@ -98,6 +98,23 @@ fn alias_owns_real_bucket(
         .any(|virtual_name| virtual_name != real_bucket)
 }
 
+/// The one counter of bucket changes for every engine of a lineage (an apply
+/// builds a new engine; a request on the old one may still change buckets).
+/// Every listing and resolution cache entry carries the value that was
+/// current when its probe started, and counts only while it is still current.
+#[derive(Debug, Default)]
+pub struct ListingEpoch(std::sync::atomic::AtomicU64);
+
+impl ListingEpoch {
+    fn current(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn bump(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Where an unrouted bucket lives: the HeadBucket probe and its caches.
 ///
 /// Cold resolutions of one bucket are single-flight: requests that find no
@@ -123,20 +140,21 @@ struct Resolver {
     /// time found. Only positive answers are kept (a miss may become a hit
     /// when the bucket is created; an error must re-probe). Cleared on
     /// create/delete bucket; a peer's change is seen within RESOLVE_TTL.
-    resolved: parking_lot::Mutex<HashMap<String, (String, std::time::Instant)>>,
+    resolved: parking_lot::Mutex<HashMap<String, (String, std::time::Instant, u64)>>,
     /// Unrouted bucket → when every backend answered "absent" (it routes to
     /// the default backend). Kept for `MISS_TTL`, so a request for a bucket
     /// that no backend holds does not send a HeadBucket to each backend
     /// every time. Cleared on create/delete bucket.
-    missed: parking_lot::Mutex<HashMap<String, std::time::Instant>>,
+    missed: parking_lot::Mutex<HashMap<String, (std::time::Instant, u64)>>,
     /// Unrouted bucket → the probe its cold resolution waits for.
     flights: crate::single_flight::SingleFlight<String, (String, Probed)>,
     /// Buckets whose stale resolution a background probe is refreshing:
     /// one refresher per bucket.
     refreshing: Arc<parking_lot::Mutex<HashSet<String>>>,
-    /// Bumped by `invalidate`: a probe that started before an invalidation
-    /// does not store its (possibly pre-mutation) answer.
-    generation: std::sync::atomic::AtomicU64,
+    /// Bumped by `invalidate`, for every engine of the lineage: a probe that
+    /// started before an invalidation does not store its (possibly
+    /// pre-mutation) answer, and an entry from before one is not served.
+    epoch: Arc<ListingEpoch>,
 }
 
 impl Resolver {
@@ -144,6 +162,7 @@ impl Resolver {
         backends: HashMap<String, Arc<Box<DynStorageBackend<'static>>>>,
         routes: HashMap<String, BucketRoute>,
         default_backend: String,
+        epoch: Arc<ListingEpoch>,
     ) -> Self {
         Self {
             backends,
@@ -153,7 +172,7 @@ impl Resolver {
             missed: Default::default(),
             flights: Default::default(),
             refreshing: Default::default(),
-            generation: Default::default(),
+            epoch,
         }
     }
 
@@ -162,12 +181,11 @@ impl Resolver {
     }
 
     fn generation(&self) -> u64 {
-        self.generation.load(std::sync::atomic::Ordering::SeqCst)
+        self.epoch.current()
     }
 
     fn invalidate(&self) {
-        self.generation
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.epoch.bump();
         self.resolved.lock().clear();
         self.missed.lock().clear();
     }
@@ -179,7 +197,11 @@ impl Resolver {
         match map.get(virtual_bucket) {
             // A stale entry stays: `last_known_resolution` uses it while
             // the default backend errors. create/delete bucket clear it.
-            Some((name, at)) if at.elapsed() < RESOLVE_TTL => Some(name.clone()),
+            Some((name, at, epoch))
+                if at.elapsed() < RESOLVE_TTL && *epoch == self.generation() =>
+            {
+                Some(name.clone())
+            }
             _ => None,
         }
     }
@@ -191,7 +213,7 @@ impl Resolver {
         self.resolved
             .lock()
             .get(virtual_bucket)
-            .map(|(name, _)| name.clone())
+            .map(|(name, _, _)| name.clone())
     }
 
     /// Did every backend answer "absent" for this bucket less than
@@ -200,7 +222,7 @@ impl Resolver {
         self.missed
             .lock()
             .get(virtual_bucket)
-            .is_some_and(|at| at.elapsed() < MISS_TTL)
+            .is_some_and(|(at, epoch)| at.elapsed() < MISS_TTL && *epoch == self.generation())
     }
 
     fn remember_miss(&self, virtual_bucket: &str, generation: u64) {
@@ -210,12 +232,15 @@ impl Resolver {
         }
         // Bound the map: a bucket-name scan must not grow it without limit.
         if map.len() >= 10_000 {
-            map.retain(|_, at| at.elapsed() < MISS_TTL);
+            map.retain(|_, (at, _)| at.elapsed() < MISS_TTL);
             if map.len() >= 10_000 {
                 map.clear();
             }
         }
-        map.insert(virtual_bucket.to_string(), std::time::Instant::now());
+        map.insert(
+            virtual_bucket.to_string(),
+            (std::time::Instant::now(), generation),
+        );
     }
 
     fn remember_resolution(&self, virtual_bucket: &str, backend_name: &str, generation: u64) {
@@ -229,7 +254,11 @@ impl Resolver {
         }
         map.insert(
             virtual_bucket.to_string(),
-            (backend_name.to_string(), std::time::Instant::now()),
+            (
+                backend_name.to_string(),
+                std::time::Instant::now(),
+                generation,
+            ),
         );
     }
 
@@ -246,7 +275,7 @@ impl Resolver {
     /// `RESOLVE_HARD_EXPIRY`: served while a background probe refreshes it.
     fn stale_resolution(&self, virtual_bucket: &str) -> Option<String> {
         match self.resolved.lock().get(virtual_bucket) {
-            Some((name, at)) if at.elapsed() < RESOLVE_HARD_EXPIRY => Some(name.clone()),
+            Some((name, at, _)) if at.elapsed() < RESOLVE_HARD_EXPIRY => Some(name.clone()),
             _ => None,
         }
     }
@@ -413,22 +442,16 @@ struct BackendHealth {
     /// Last successful (real_bucket, date) listing per backend — synthesizes
     /// unavailable placeholders when that backend fails (explicit routes alone
     /// would miss default-backend buckets). The `Option<Instant>` is the fetch
-    /// time: while younger than `list_fresh` the roster is served WITHOUT
+    /// time and the `ListingEpoch` that was current when its probe started:
+    /// while younger than `list_fresh` AND of the current epoch the roster is served WITHOUT
     /// re-probing upstream (the GUI fires ListBuckets + bucket-origins ~30ms
     /// apart — without this window every refresh cost 2× upstream ListBuckets
     /// per backend). `None` = stale-but-usable (kept for placeholders).
-    last_known: HashMap<String, (Option<std::time::Instant>, BackendRoster)>,
+    last_known: HashMap<String, (Option<(std::time::Instant, u64)>, BackendRoster)>,
     /// Backends in failure cooldown: name → (retry-after deadline, last error).
     /// Skipped by `gather_listings` until the deadline, so one dead backend
     /// doesn't tax every listing with a connect timeout.
     cooldown: HashMap<String, (std::time::Instant, String)>,
-    /// Bumped by every `invalidate_listing_freshness` (create/delete_bucket).
-    /// A probe snapshots it before its upstream LIST and only stamps the result
-    /// `fresh` if it's unchanged afterward — otherwise an invalidation that
-    /// landed DURING the probe would be undone by re-arming freshness on a
-    /// roster fetched before the mutation, serving a just-created bucket as
-    /// absent for `list_fresh` (read-after-write break).
-    freshness_epoch: u64,
 }
 
 pub struct RoutingBackend {
@@ -446,6 +469,9 @@ pub struct RoutingBackend {
     /// Where unrouted buckets live: the probe and its caches. Behind an
     /// `Arc`, so a background refresh can outlive the request.
     resolver: Arc<Resolver>,
+    /// The bucket-change counter of the engine lineage: every cache of this
+    /// backend counts only while its stamp is current.
+    epoch: Arc<ListingEpoch>,
 }
 
 /// What a bucket resolution's own HeadBuckets learned about the bucket on
@@ -491,26 +517,44 @@ impl RoutingBackend {
     ///
     /// # Errors
     /// Returns an error if `default_backend` doesn't reference a known backend.
+    #[cfg(test)]
     pub fn new(
         backends: HashMap<String, Arc<Box<DynStorageBackend<'static>>>>,
         routes: HashMap<String, (String, Option<String>)>,
         default_backend: String,
     ) -> Result<Self, StorageError> {
+        Self::new_in_lineage(backends, routes, default_backend, Arc::default())
+    }
+
+    /// `new`, counting bucket changes on `epoch`: the counter of the
+    /// engine that this one replaces, so a create or delete on either
+    /// engine ends the listing freshness of both.
+    ///
+    /// # Errors
+    /// If `default_backend` is not a known backend or a route names an unknown one.
+    pub fn new_in_lineage(
+        backends: HashMap<String, Arc<Box<DynStorageBackend<'static>>>>,
+        routes: HashMap<String, (String, Option<String>)>,
+        default_backend: String,
+        epoch: Arc<ListingEpoch>,
+    ) -> Result<Self, StorageError> {
         // Read the listing-resilience knobs once (rebuilt fresh with the engine,
         // so a hot config reload clears cooldowns for free).
         let (list_cooldown, list_timeout, list_fresh) =
             crate::config::tuning::current().listing_knobs();
-        Self::with_health_config(
+        Self::with_lineage(
             backends,
             routes,
             default_backend,
             list_cooldown,
             list_timeout,
             list_fresh,
+            epoch,
         )
     }
 
     /// Constructor with injectable cooldown/timeout — the test seam.
+    #[cfg(test)]
     fn with_health_config(
         backends: HashMap<String, Arc<Box<DynStorageBackend<'static>>>>,
         routes: HashMap<String, (String, Option<String>)>,
@@ -518,6 +562,26 @@ impl RoutingBackend {
         list_cooldown: std::time::Duration,
         list_timeout: std::time::Duration,
         list_fresh: std::time::Duration,
+    ) -> Result<Self, StorageError> {
+        Self::with_lineage(
+            backends,
+            routes,
+            default_backend,
+            list_cooldown,
+            list_timeout,
+            list_fresh,
+            Arc::default(),
+        )
+    }
+
+    fn with_lineage(
+        backends: HashMap<String, Arc<Box<DynStorageBackend<'static>>>>,
+        routes: HashMap<String, (String, Option<String>)>,
+        default_backend: String,
+        list_cooldown: std::time::Duration,
+        list_timeout: std::time::Duration,
+        list_fresh: std::time::Duration,
+        epoch: Arc<ListingEpoch>,
     ) -> Result<Self, StorageError> {
         if !backends.contains_key(&default_backend) {
             return Err(StorageError::Other(format!(
@@ -554,6 +618,7 @@ impl RoutingBackend {
             backends.clone(),
             routes.clone(),
             default_backend.clone(),
+            epoch.clone(),
         ));
         Ok(Self {
             backends,
@@ -564,6 +629,7 @@ impl RoutingBackend {
             list_timeout,
             list_fresh,
             resolver,
+            epoch,
         })
     }
 
@@ -628,10 +694,10 @@ impl RoutingBackend {
         // cooldown period.
         let mut to_probe: Vec<&String> = Vec::new();
         let mut cooling: Vec<BackendListing> = Vec::new();
-        // Snapshot the freshness epoch before probing: if a create/delete_bucket
-        // invalidates DURING our upstream LIST, the epoch changes and we refuse
-        // to re-stamp the (now-stale) roster as fresh below (H18 read-after-write).
-        let probe_epoch = self.health.lock().freshness_epoch;
+        // Snapshot the epoch before probing: a roster is stamped with it, so a
+        // create/delete_bucket DURING our upstream LIST (on any engine of the
+        // lineage) leaves the stamp stale (H18 read-after-write).
+        let probe_epoch = self.epoch.current();
         {
             let mut h = self.health.lock();
             for name in names {
@@ -639,8 +705,10 @@ impl RoutingBackend {
                 // as-is — the GUI's paired ListBuckets + bucket-origins calls
                 // (and any rapid client re-list) share one upstream probe.
                 if !self.list_fresh.is_zero() {
-                    if let Some((Some(fetched_at), roster)) = h.last_known.get(name) {
-                        if now.duration_since(*fetched_at) < self.list_fresh {
+                    if let Some((Some((fetched_at, epoch)), roster)) = h.last_known.get(name) {
+                        if now.duration_since(*fetched_at) < self.list_fresh
+                            && *epoch == probe_epoch
+                        {
                             cooling.push((name.clone(), Ok(roster.clone())));
                             continue;
                         }
@@ -709,19 +777,12 @@ impl RoutingBackend {
         // roster; failure (re)arms cooldown with the real error.
         {
             let mut h = self.health.lock();
-            // If an invalidation landed while we probed, the probe's roster may
-            // predate the mutation — store it as stale-but-usable (None) so the
-            // next request re-probes, never as fresh (which would serve a just-
-            // created bucket as absent for list_fresh).
-            let invalidated_during_probe = h.freshness_epoch != probe_epoch;
             for (name, res) in &probed {
                 match res {
                     Ok(list) => {
-                        let stamp = if invalidated_during_probe {
-                            None
-                        } else {
-                            Some(now)
-                        };
+                        // Stamped with the epoch of the probe's start: one that
+                        // an invalidation passed meanwhile is never served as fresh.
+                        let stamp = Some((now, probe_epoch));
                         h.last_known.insert(name.clone(), (stamp, list.clone()));
                         h.cooldown.remove(name);
                     }
@@ -740,17 +801,13 @@ impl RoutingBackend {
         results
     }
 
-    /// Drop the freshness marker on every cached roster (keep the rosters —
-    /// they still back the unavailable-placeholder path) so the next listing
-    /// re-probes upstream. Called after create/delete bucket: read-after-write
-    /// must see the change immediately, not after the freshness window.
+    /// End the freshness of every cached roster and resolution, on every
+    /// engine of the lineage (the rosters stay: they still back the
+    /// unavailable-placeholder path), so the next listing re-probes upstream.
+    /// Called after create/delete bucket: read-after-write must see the
+    /// change immediately, not after the freshness window.
     fn invalidate_listing_freshness(&self) {
         self.resolver.invalidate();
-        let mut h = self.health.lock();
-        h.freshness_epoch = h.freshness_epoch.wrapping_add(1);
-        for entry in h.last_known.values_mut() {
-            entry.0 = None;
-        }
     }
 
     /// Total-failure guard shared by the three listing methods: `Some(Err)`
@@ -2559,7 +2616,7 @@ mod tests {
         let before = heads();
         routing.resolve_existing_named("shared").await;
         assert_eq!(heads(), before, "a miss is cached for MISS_TTL");
-        *routing.resolver.missed.lock().get_mut("shared").unwrap() =
+        routing.resolver.missed.lock().get_mut("shared").unwrap().0 =
             std::time::Instant::now() - MISS_TTL - std::time::Duration::from_secs(1);
         routing.resolve_existing_named("shared").await;
         assert!(heads() > before, "an old miss is probed again");

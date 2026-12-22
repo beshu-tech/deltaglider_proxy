@@ -108,10 +108,11 @@ impl DynEngine {
             );
             let routes = registry.routing_table();
 
-            DynStorageBackend::new_box(crate::storage::RoutingBackend::new(
+            DynStorageBackend::new_box(crate::storage::RoutingBackend::new_in_lineage(
                 backends,
                 routes,
                 default_name,
+                policies.listing_epoch(),
             )?)
         };
 
