@@ -506,6 +506,66 @@ async fn an_iam_admin_restore_keeps_the_bootstrap_password() {
     assert!(login("source-instance-password-1").await.is_success());
 }
 
+/// A "config only" or "keep this admin password" restore of a backup with another
+/// bootstrap password keeps the local password, also for a bootstrap session.
+#[tokio::test]
+async fn a_restore_that_keeps_the_admin_password_keeps_it() {
+    let src_password = "source-instance-password-2";
+    let source = TestServer::builder()
+        .auth("BKSRC3", "BKSRC3SECRET")
+        .bootstrap_password(src_password)
+        .build()
+        .await;
+    let zip = common::admin_http_client_with_password(&source.endpoint(), src_password)
+        .await
+        .get(format!("{}/_/api/admin/backup", source.endpoint()))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+
+    let target = TestServer::builder()
+        .auth("BKDST3", "BKDST3SECRET")
+        .build()
+        .await;
+    let ep = target.endpoint();
+    let boot = admin_http_client(&ep).await;
+    for mode in ["config-only", "preserve-bootstrap"] {
+        let resp = boot
+            .post(format!("{ep}/_/api/admin/backup?mode={mode}"))
+            .header("content-type", "application/zip")
+            .body(zip.to_vec())
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status();
+        let body = resp.text().await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{mode}: {body}");
+        let login = |pw: &str| {
+            let (ep, pw) = (ep.clone(), pw.to_string());
+            async move {
+                reqwest::Client::new()
+                    .post(format!("{ep}/_/api/admin/login"))
+                    .json(&json!({ "password": pw }))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        assert!(
+            login(common::TEST_BOOTSTRAP_PASSWORD).await.is_success(),
+            "{mode}: the local password must still work"
+        );
+        assert!(
+            !login(src_password).await.is_success(),
+            "{mode}: the password of the backup must not be set"
+        );
+    }
+}
+
 // ── A delete job follows the live admin rule of the admin who started it ──
 
 /// Objects under `big/`: more than one page (1,000 keys) of a delete job.

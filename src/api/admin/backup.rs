@@ -1805,6 +1805,18 @@ async fn apply_backup_config(
     Ok(())
 }
 
+/// Pure: what the restore does with the bootstrap hash of `secrets.json`, for the log.
+fn bootstrap_hash_log(mode: ImportMode, secrets: &BackupSecrets) -> &'static str {
+    match (
+        secrets.bootstrap_password_hash.is_some(),
+        mode.restores_bootstrap(),
+    ) {
+        (false, _) => "none in the backup",
+        (true, true) => "in the backup, adopted when it differs",
+        (true, false) => "in the backup, not restored: this mode keeps the local admin password",
+    }
+}
+
 /// Phase B.2 of [`import_zip_full_backup`]: apply secrets.json.
 async fn apply_backup_secrets(
     state: &Arc<AdminState>,
@@ -1820,7 +1832,7 @@ async fn apply_backup_secrets(
     if mode.restores_config() {
         if let Some(secrets) = secrets {
             tracing::info!(
-                has_bootstrap_hash = secrets.bootstrap_password_hash.is_some(),
+                bootstrap_hash = bootstrap_hash_log(mode, secrets),
                 has_access = secrets.access.is_some(),
                 named_storage_backends = secrets.storage_backends.len(),
                 oauth_client_secret_count = secrets.oauth_client_secrets.len(),
@@ -2652,6 +2664,32 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
         assert!(ImportMode::ConfigOnly.restores_config());
         assert!(!ImportMode::ConfigOnly.restores_iam());
         assert!(!ImportMode::ConfigOnly.restores_bootstrap());
+    }
+
+    /// The restore log says what happens to the hash of the backup in each mode.
+    #[test]
+    fn the_restore_log_says_what_happens_to_the_hash() {
+        let with = |hash: Option<&str>| BackupSecrets {
+            bootstrap_password_hash: hash.map(str::to_string),
+            ..Default::default()
+        };
+        let say = |mode, hash| bootstrap_hash_log(mode, &with(hash));
+        assert!(say(ImportMode::Full, Some("h")).contains("adopted when it differs"));
+        for kept in [
+            ImportMode::ConfigOnly,
+            ImportMode::PreserveBootstrap,
+            ImportMode::IamOnly,
+        ] {
+            let text = say(kept, Some("h"));
+            assert!(text.contains("not restored"), "{kept:?}: {text}");
+            assert!(
+                text.contains("keeps the local admin password"),
+                "{kept:?}: {text}"
+            );
+        }
+        for mode in [ImportMode::Full, ImportMode::ConfigOnly] {
+            assert_eq!(say(mode, None), "none in the backup");
+        }
     }
 
     #[test]
