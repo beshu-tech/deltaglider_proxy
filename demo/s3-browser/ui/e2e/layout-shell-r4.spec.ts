@@ -84,16 +84,15 @@ test.describe('open access', () => {
             ctx.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
             if (ctx.measureText(text).width > el.clientWidth) out.push(`placeholder "${text}"`);
           }
-          // A select clips when its box is narrower than the widest of its options.
+          // A select clips when its box is narrower than its chosen value (the list of options opens at its own width).
           for (const el of document.querySelectorAll<HTMLSelectElement>('select.kit-select')) {
             if (el.getClientRects().length === 0) continue;
             const used = el.getBoundingClientRect().width;
-            const before = el.style.width;
-            el.style.width = 'max-content';
-            el.style.maxWidth = 'none';
-            const wanted = el.getBoundingClientRect().width;
-            el.style.width = before;
-            el.style.maxWidth = '';
+            const s = getComputedStyle(el);
+            const ctx = document.createElement('canvas').getContext('2d')!;
+            ctx.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+            // The value, the padding and the arrow of the control (18 px).
+            const wanted = ctx.measureText(el.selectedOptions[0]?.label ?? '').width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + 18;
             if (wanted > used + 1 || el.getBoundingClientRect().right > innerWidth) out.push(`select "${el.selectedOptions[0]?.label}" (${Math.round(used)} < ${Math.round(wanted)})`);
           }
           return out;

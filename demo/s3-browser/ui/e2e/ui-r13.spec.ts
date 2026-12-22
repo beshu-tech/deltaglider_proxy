@@ -73,6 +73,7 @@ async function openClassicConflict(page: Page): Promise<Locator> {
   await picker.getByRole('button', { name: /^Copy / }).click();
   const ask = page.locator('.ant-modal-confirm').last();
   await expect(ask.locator('.ant-modal-confirm-title')).toHaveText('2 objects already exist at the destination');
+  await settled(page);
   return ask;
 }
 
@@ -99,24 +100,26 @@ for (const width of [390, 1280]) {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 844 });
     await signIn(page, baseURL, 'classic');
-    let checked = 0;
     const bad: string[] = [];
-    const OPENERS = /^(New |Show section|Export settings|Import settings|Change the limit)/;
-    for (const path of ['access/users', 'access/groups', 'storage/backends', 'storage/buckets', 'access/external-auth', 'access/admission', 'storage/replication', 'storage/lifecycle', 'system']) {
+    // The openers of a classic dialog with a close button (the others open drawers).
+    const MODALS = [
+      ['storage/buckets', 'New bucket'],
+      ['access/admission', 'New rule'],
+      ['system', 'Show section YAML'],
+      ['system', 'Export settings YAML'],
+      ['system', 'Import settings YAML'],
+    ];
+    for (const [path, opener] of MODALS) {
       await page.goto(`/_/admin/${path}?ui=classic`);
-      await expect(page.locator('main, [role=main], .ant-layout-content').first()).toBeVisible({ timeout: 30_000 });
-      const names = (await page.locator('.ant-layout-content button, main button').allInnerTexts()).map((t) => t.trim()).filter((t) => OPENERS.test(t));
-      for (const name of [...new Set(names)]) {
-        await page.locator('.ant-layout-content button, main button').filter({ hasText: name }).first().click();
-        await page.waitForTimeout(400);
-        const m = await measureTitles(page);
-        checked += m.checked;
-        bad.push(...m.bad.map((b) => `${path} › ${name}: ${b}`));
-        await page.keyboard.press('Escape');
-        await page.waitForTimeout(200);
-      }
+      await page.locator('.ant-layout-content button, main button').filter({ hasText: opener }).first().click();
+      await expect(page.locator('.ant-modal-wrap:visible .ant-modal-close')).toBeVisible();
+      await settled(page);
+      const m = await measureTitles(page);
+      expect(m.checked, `${path} › ${opener}: a title was measured`).toBeGreaterThan(0);
+      bad.push(...m.bad.map((b) => `${path} › ${opener}: ${b}`));
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.ant-modal-wrap:visible')).toHaveCount(0);
     }
-    expect(checked, 'the sweep measured dialogs').toBeGreaterThan(3);
     expect(bad).toEqual([]);
   });
 }
@@ -134,6 +137,7 @@ test.describe('classic stale write', () => {
     await page.getByRole('button', { name: /Apply/ }).last().click();
     const ask = page.locator('.ant-modal-confirm').last();
     await expect(ask.locator('.ant-modal-confirm-title')).toContainText('changed in another tab or by another admin', { timeout: 30_000 });
+    await settled(page);
     const names = await ask.locator('.dg-answers > .ant-btn').allInnerTexts();
     expect(names, 'Cancel first, the destructive answer second, the primary last').toEqual(['Keep editing', 'Reload (discard my edits)', 'Review my edits against the new version']);
     const rects = await ask.locator('.dg-answers > .ant-btn').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
