@@ -43,6 +43,7 @@ pub(crate) fn code_for_status(status: StatusCode) -> &'static str {
         StatusCode::FORBIDDEN => "forbidden",
         StatusCode::NOT_FOUND => "not_found",
         StatusCode::METHOD_NOT_ALLOWED => "method_not_allowed",
+        StatusCode::RANGE_NOT_SATISFIABLE => "range_not_satisfiable",
         StatusCode::CONFLICT => "conflict",
         StatusCode::GONE => "gone",
         StatusCode::PRECONDITION_FAILED => "precondition_failed",
@@ -324,44 +325,168 @@ impl From<crate::deltaglider::EngineError> for AdminError {
 impl AdminError {
     /// [`From<StorageError>`], for an error that the caller only borrows.
     pub(crate) fn storage(e: &StorageError) -> Self {
-        if crate::transfer::CopyClass::of_storage(e).is_outage() {
-            tracing::warn!("admin API 503: {e}");
-            return Self::unavailable(BACKEND_DOWN_MESSAGE);
-        }
-        match client_fault(e) {
-            Some((status, message)) => Self::status(status, message),
-            None => Self::internal(e.to_string()),
-        }
+        storage_fault(e).into_error(e)
     }
 
     /// [`From<EngineError>`], for an error that the caller only borrows.
     pub(crate) fn engine(e: &crate::deltaglider::EngineError) -> Self {
-        match e {
-            crate::deltaglider::EngineError::Storage(s) => Self::storage(s),
-            other => Self::internal(other.to_string()),
+        engine_fault(e).into_error(e)
+    }
+}
+
+/// THE choice of the admin answer to a failure, made once per error kind by
+/// [`storage_fault`] and [`engine_fault`]. Their matches have no wildcard arm: a new kind
+/// must choose here.
+enum Fault {
+    /// The request caused it: this 4xx and a plain sentence.
+    Client(StatusCode, String),
+    /// A retry can clear it: a 503 with this sentence.
+    Retry(String),
+    /// A full disk pauses new writes: the 503 of `uploads_paused`.
+    Paused,
+    /// The server's fault: a 500. The detail goes to the log only.
+    Server,
+}
+
+impl Fault {
+    fn into_error(self, detail: &dyn std::fmt::Display) -> AdminError {
+        match self {
+            Self::Client(status, message) => AdminError::status(status, message),
+            Self::Retry(message) => {
+                tracing::warn!("admin API 503: {detail}");
+                AdminError::unavailable(message)
+            }
+            Self::Paused => {
+                tracing::warn!("admin API 503: {detail}");
+                AdminError::uploads_paused()
+            }
+            Self::Server => AdminError::internal(detail.to_string()),
         }
     }
 }
 
-/// Pure: a storage failure that the request caused (a bucket that does not exist, a name the
-/// backend refuses): its 4xx and a plain sentence. `None` = the server's fault.
-fn client_fault(e: &StorageError) -> Option<(StatusCode, String)> {
+fn client(status: StatusCode, message: impl Into<String>) -> Fault {
+    Fault::Client(status, message.into())
+}
+
+/// Pure: what a storage failure is (see [`Fault`]).
+fn storage_fault(e: &StorageError) -> Fault {
+    use crate::api::errors::{
+        key_not_held_message, KEY_PATH_CONFLICT_FS, KEY_TOO_LONG_FS, QUOTA_503,
+    };
+    use StorageError as S;
+    if crate::transfer::CopyClass::of_storage(e).is_outage() {
+        return Fault::Retry(BACKEND_DOWN_MESSAGE.to_string());
+    }
     match e {
-        StorageError::BucketNotFound(b) => {
-            Some((StatusCode::NOT_FOUND, format!("Bucket {b} does not exist.")))
+        S::NotFound(key) => client(
+            StatusCode::NOT_FOUND,
+            format!("Object {key} does not exist."),
+        ),
+        S::BucketNotFound(b) => {
+            client(StatusCode::NOT_FOUND, format!("Bucket {b} does not exist."))
         }
-        StorageError::InvalidBucketName(_) => Some((StatusCode::BAD_REQUEST, e.to_string())),
-        StorageError::BucketNotEmpty(_) | StorageError::BucketReserved(_) => {
-            Some((StatusCode::CONFLICT, e.to_string()))
+        S::AlreadyExists(name) => client(StatusCode::CONFLICT, format!("{name} exists already.")),
+        S::BucketNotEmpty(_) | S::BucketReserved(_) => client(StatusCode::CONFLICT, e.to_string()),
+        S::InvalidBucketName(_) | S::InvalidKey(_) | S::KeyTooLong(_) | S::MetadataTooLarge(_) => {
+            client(StatusCode::BAD_REQUEST, e.to_string())
         }
-        StorageError::ClientRefused { status, code } => {
+        S::KeyNotHeld { key, write, .. } => {
+            tracing::warn!("admin API 400: {e}");
+            client(StatusCode::BAD_REQUEST, key_not_held_message(key, *write))
+        }
+        S::ClientRefused { status, code } => {
             let status = StatusCode::from_u16(*status)
                 .ok()
                 .filter(|s| s.is_client_error())
                 .unwrap_or(StatusCode::BAD_REQUEST);
-            Some((status, format!("The backend refused the request ({code}).")))
+            client(status, format!("The backend refused the request ({code})."))
         }
-        _ => None,
+        S::TooLarge { size, max } => client(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("The object has {size} bytes. The backend stores at most {max} bytes."),
+        ),
+        S::EntityTooLarge(msg) | S::ConditionalMultipartRefused(msg) => {
+            client(StatusCode::PAYLOAD_TOO_LARGE, msg.clone())
+        }
+        S::InvalidRange(_) => client(
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            "The byte range starts after the end of the object.",
+        ),
+        S::Io(io) if crate::storage::io_error_is_name_too_long(io) => {
+            client(StatusCode::BAD_REQUEST, KEY_TOO_LONG_FS)
+        }
+        S::Io(io) if crate::storage::io_error_is_path_type_conflict(io) => {
+            client(StatusCode::CONFLICT, KEY_PATH_CONFLICT_FS)
+        }
+        S::DiskFull => Fault::Paused,
+        S::Io(io) if crate::storage::io_error_is_disk_full(io) => Fault::Paused,
+        S::Unavailable(_) | S::Transient(_) => Fault::Retry(BACKEND_DOWN_MESSAGE.to_string()),
+        S::Throttled(_) => {
+            Fault::Retry("The backend is slow to answer. Try again in a moment.".to_string())
+        }
+        S::WritesRefused(_) => Fault::Retry(
+            "This node refuses writes to the bucket now. Try again when the settings of all \
+             nodes agree."
+                .to_string(),
+        ),
+        S::Contended(_) | S::PreconditionFailed(_) => {
+            Fault::Retry("Another request holds or changed this object. Try again.".to_string())
+        }
+        S::QuotaExceeded(_) => Fault::Retry(QUOTA_503.to_string()),
+        S::NoSuchUpload(_) => {
+            Fault::Retry("The backend lost an upload in progress. Try again.".to_string())
+        }
+        S::Io(_)
+        | S::Serialization(_)
+        | S::S3(_)
+        | S::AccessDenied(_)
+        | S::Encryption(_)
+        | S::Other(_) => Fault::Server,
+    }
+}
+
+/// Pure: what a codec failure is (see [`Fault`]).
+fn codec_fault(e: &crate::deltaglider::CodecError) -> Fault {
+    use crate::deltaglider::CodecError as C;
+    match e {
+        C::TimedOut(_) => Fault::Retry(
+            "The delta codec timed out. Try again when the proxy is less busy.".to_string(),
+        ),
+        C::TooLarge { size, max } => client(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("The object has {size} bytes. The delta codec accepts at most {max} bytes."),
+        ),
+        C::Io(io) if crate::storage::io_error_is_disk_full(io) => Fault::Paused,
+        C::EncodeFailed(_) | C::DecodeFailed(_) | C::Io(_) => Fault::Server,
+    }
+}
+
+/// Pure: what an engine failure is (see [`Fault`]).
+fn engine_fault(e: &crate::deltaglider::EngineError) -> Fault {
+    use crate::deltaglider::{EngineError as E, Overload};
+    match e {
+        E::Storage(s) => storage_fault(s),
+        E::Codec(c) => codec_fault(c),
+        E::NotFound(key) => client(
+            StatusCode::NOT_FOUND,
+            format!("Object {key} does not exist."),
+        ),
+        E::TooLarge { size, max, .. } => client(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("The object has {size} bytes. This proxy stores at most {max} bytes."),
+        ),
+        E::SpoolTooSmall(msg) => client(StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),
+        E::InvalidArgument(msg) | E::KeyRefused(msg) => {
+            client(StatusCode::BAD_REQUEST, msg.clone())
+        }
+        E::Overloaded(Overload::DiskFull) => Fault::Paused,
+        E::Overloaded(Overload::Busy(_)) => {
+            Fault::Retry("The proxy is busy. Try again in a moment.".to_string())
+        }
+        E::ChecksumMismatch { .. } | E::MissingReference(_) | E::ReferenceNotInMemory { .. } => {
+            Fault::Server
+        }
     }
 }
 
@@ -646,7 +771,7 @@ mod tests {
         }
         for e in [
             AdminError::from(StorageError::S3("boom".into())),
-            AdminError::from(EngineError::NotFound("k".into())),
+            AdminError::from(EngineError::MissingReference("k".into())),
             AdminError::from(EngineError::Storage(StorageError::S3("boom".into()))),
         ] {
             assert_eq!(e.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -687,12 +812,292 @@ mod tests {
         assert_eq!(status(refused(500)), StatusCode::BAD_REQUEST);
     }
 
+    /// THE list of error kinds and their admin status. The matches in `storage_fault` and
+    /// `engine_fault` have no wildcard arm, so a new kind must choose; this list pins each choice.
+    #[tokio::test]
+    async fn every_error_kind_has_its_status() {
+        use crate::deltaglider::{CodecError, EngineError, Overload};
+        use StatusCode as C;
+        let io = |kind| std::io::Error::new(kind, "x");
+        let st = || "x".to_string();
+        let storage: Vec<(&str, StorageError, C)> = vec![
+            ("NotFound", StorageError::NotFound(st()), C::NOT_FOUND),
+            (
+                "AlreadyExists",
+                StorageError::AlreadyExists(st()),
+                C::CONFLICT,
+            ),
+            (
+                "Io",
+                StorageError::Io(io(std::io::ErrorKind::Other)),
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            ("DiskFull", StorageError::DiskFull, C::SERVICE_UNAVAILABLE),
+            (
+                "Serialization",
+                StorageError::Serialization(serde::de::Error::custom("x")),
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                "TooLarge",
+                StorageError::TooLarge { size: 2, max: 1 },
+                C::PAYLOAD_TOO_LARGE,
+            ),
+            ("S3", StorageError::S3(st()), C::INTERNAL_SERVER_ERROR),
+            (
+                "AccessDenied",
+                StorageError::AccessDenied(st()),
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                "KeyNotHeld",
+                StorageError::KeyNotHeld {
+                    key: st(),
+                    write: false,
+                    detail: st(),
+                },
+                C::BAD_REQUEST,
+            ),
+            (
+                "BucketNotFound",
+                StorageError::BucketNotFound(st()),
+                C::NOT_FOUND,
+            ),
+            (
+                "Encryption",
+                StorageError::Encryption(st()),
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                "BucketNotEmpty",
+                StorageError::BucketNotEmpty(st()),
+                C::CONFLICT,
+            ),
+            (
+                "InvalidBucketName",
+                StorageError::InvalidBucketName(st()),
+                C::BAD_REQUEST,
+            ),
+            (
+                "ClientRefused",
+                StorageError::ClientRefused {
+                    status: 400,
+                    code: st(),
+                },
+                C::BAD_REQUEST,
+            ),
+            (
+                "Throttled",
+                StorageError::Throttled(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "WritesRefused",
+                StorageError::WritesRefused(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "BucketReserved",
+                StorageError::BucketReserved(st()),
+                C::CONFLICT,
+            ),
+            ("InvalidKey", StorageError::InvalidKey(st()), C::BAD_REQUEST),
+            ("KeyTooLong", StorageError::KeyTooLong(st()), C::BAD_REQUEST),
+            (
+                "MetadataTooLarge",
+                StorageError::MetadataTooLarge(st()),
+                C::BAD_REQUEST,
+            ),
+            (
+                "EntityTooLarge",
+                StorageError::EntityTooLarge(st()),
+                C::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                "ConditionalMultipartRefused",
+                StorageError::ConditionalMultipartRefused(st()),
+                C::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                "Unavailable",
+                StorageError::Unavailable(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "Transient",
+                StorageError::Transient(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "Contended",
+                StorageError::Contended(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "PreconditionFailed",
+                StorageError::PreconditionFailed(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "QuotaExceeded",
+                StorageError::QuotaExceeded(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "NoSuchUpload",
+                StorageError::NoSuchUpload(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "InvalidRange",
+                StorageError::InvalidRange(st()),
+                C::RANGE_NOT_SATISFIABLE,
+            ),
+            ("Other", StorageError::Other(st()), C::INTERNAL_SERVER_ERROR),
+        ];
+        for (name, e, want) in storage {
+            assert_eq!(
+                AdminError::from(e).status_code(),
+                want,
+                "StorageError::{name}"
+            );
+        }
+        let codec: Vec<(&str, CodecError, C)> = vec![
+            (
+                "EncodeFailed",
+                CodecError::EncodeFailed(st()),
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                "DecodeFailed",
+                CodecError::DecodeFailed(st()),
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                "TimedOut",
+                CodecError::TimedOut(st()),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "TooLarge",
+                CodecError::TooLarge { size: 2, max: 1 },
+                C::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                "Io",
+                CodecError::Io(io(std::io::ErrorKind::Other)),
+                C::INTERNAL_SERVER_ERROR,
+            ),
+        ];
+        for (name, e, want) in codec {
+            let e = EngineError::Codec(e);
+            assert_eq!(
+                AdminError::from(e).status_code(),
+                want,
+                "CodecError::{name}"
+            );
+        }
+        let engine: Vec<(&str, EngineError, C)> = vec![
+            ("NotFound", EngineError::NotFound("k".into()), C::NOT_FOUND),
+            (
+                "ChecksumMismatch",
+                EngineError::ChecksumMismatch {
+                    key: st(),
+                    expected: st(),
+                    actual: st(),
+                },
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                "MissingReference",
+                EngineError::MissingReference(st()),
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                "ReferenceNotInMemory",
+                EngineError::ReferenceNotInMemory {
+                    deltaspace: st(),
+                    size: 2,
+                },
+                C::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                "TooLarge",
+                EngineError::TooLarge {
+                    size: 2,
+                    max: 1,
+                    limit: crate::config::limits::SizeLimit::MaxObjectSize,
+                },
+                C::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                "SpoolTooSmall",
+                EngineError::SpoolTooSmall(st()),
+                C::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                "InvalidArgument",
+                EngineError::InvalidArgument(st()),
+                C::BAD_REQUEST,
+            ),
+            ("KeyRefused", EngineError::KeyRefused(st()), C::BAD_REQUEST),
+            (
+                "Overloaded busy",
+                EngineError::Overloaded(Overload::Busy(st())),
+                C::SERVICE_UNAVAILABLE,
+            ),
+            (
+                "Overloaded disk",
+                EngineError::Overloaded(Overload::DiskFull),
+                C::SERVICE_UNAVAILABLE,
+            ),
+        ];
+        for (name, e, want) in engine {
+            assert_eq!(
+                AdminError::from(e).status_code(),
+                want,
+                "EngineError::{name}"
+            );
+        }
+        // An I/O error that the key causes is the client's; a full disk is a retry.
+        let name_too_long = std::io::Error::from_raw_os_error(libc::ENAMETOOLONG);
+        let no_space = std::io::Error::from_raw_os_error(libc::ENOSPC);
+        assert_eq!(
+            AdminError::from(StorageError::Io(name_too_long)).status_code(),
+            C::BAD_REQUEST
+        );
+        assert_eq!(
+            AdminError::from(StorageError::Io(no_space)).status_code(),
+            C::SERVICE_UNAVAILABLE
+        );
+    }
+
+    /// A missing object is a 404 with a plain sentence, whatever path reports it.
+    #[tokio::test]
+    async fn a_missing_object_is_a_404_with_a_plain_sentence() {
+        use crate::deltaglider::EngineError;
+        for e in [
+            AdminError::from(EngineError::NotFound("a/b.zip".into())),
+            AdminError::from(StorageError::NotFound("a/b.zip".into())),
+            AdminError::from(EngineError::Storage(StorageError::NotFound(
+                "a/b.zip".into(),
+            ))),
+        ] {
+            let (st, _, body) = parts(e.into_response()).await;
+            assert_eq!(st, StatusCode::NOT_FOUND);
+            assert_eq!(
+                body,
+                serde_json::json!({ "error": "not_found", "message": "Object a/b.zip does not exist." })
+            );
+        }
+    }
+
     #[test]
     fn storage_error_converts_to_a_500_with_its_text() {
-        let e: AdminError = StorageError::NotFound("k".into()).into();
+        let e: AdminError = StorageError::Other("k".into()).into();
         assert_eq!(e.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(e.code(), INTERNAL_CODE);
-        assert_eq!(e.message(), StorageError::NotFound("k".into()).to_string());
+        assert_eq!(e.message(), StorageError::Other("k".into()).to_string());
     }
 
     #[test]

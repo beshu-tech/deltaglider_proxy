@@ -894,6 +894,7 @@ fn a_size_limit_refuses_through_one_function() {
     // Files that may make a size refusal: the one answer type, the places
     // that decide a size limit, and the s3s chunked-body code match.
     let size_files = [
+        "src/api/admin/error.rs",
         "src/api/errors.rs",
         "src/api/body_ingest.rs",
         "src/api/handlers/form_post.rs",
@@ -917,7 +918,8 @@ fn a_size_limit_refuses_through_one_function() {
         ("src/s3_adapter_s3s/object.rs", 1),
     ];
     // Files that name an engine, storage or ingest size error or `Overloaded`.
-    let too_large: [&str; 11] = [
+    let too_large: [&str; 12] = [
+        "src/api/admin/error.rs",
         "src/api/admin/objects.rs",
         "src/api/body_ingest.rs",
         "src/api/errors.rs",
@@ -930,7 +932,8 @@ fn a_size_limit_refuses_through_one_function() {
         "src/storage/traits.rs",
         "src/transfer.rs",
     ];
-    let overloaded: [&str; 8] = [
+    let overloaded: [&str; 9] = [
+        "src/api/admin/error.rs",
         "src/api/admin/objects.rs",
         "src/deltaglider/engine/mod.rs",
         "src/deltaglider/engine/resources.rs",
@@ -964,6 +967,7 @@ fn a_size_limit_refuses_through_one_function() {
         (
             "EntityTooLarge",
             &[
+                ("src/api/admin/error.rs", 1),
                 ("src/api/body_ingest.rs", 2),
                 ("src/api/errors.rs", 10),
                 ("src/api/handlers/form_post.rs", 3),
@@ -977,6 +981,7 @@ fn a_size_limit_refuses_through_one_function() {
         (
             "SpoolTooSmall",
             &[
+                ("src/api/admin/error.rs", 1),
                 ("src/api/admin/objects.rs", 1),
                 ("src/api/body_ingest.rs", 1),
                 ("src/deltaglider/engine/mod.rs", 4),
@@ -1061,7 +1066,7 @@ fn a_size_limit_refuses_through_one_function() {
             (
                 "PAYLOAD_TOO_LARGE",
                 &[
-                    ("src/api/admin/error.rs", 1),
+                    ("src/api/admin/error.rs", 6),
                     ("src/api/admin/objects.rs", 1),
                 ][..],
             ),

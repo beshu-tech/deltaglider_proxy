@@ -96,7 +96,7 @@ const TRANSIENT_503: &str =
     "The storage backend failed while it served this request. A retry can succeed.";
 
 /// The client text of a 503 for a full disk. The path stays in the log.
-const DISK_FULL_503: &str = "The storage backend is out of space. Free space on it; \
+pub(crate) const DISK_FULL_503: &str = "The storage backend is out of space. Free space on it; \
      a retry can succeed after that.";
 
 /// A full disk answers 503 ServiceUnavailable (not `SlowDown`: nothing
@@ -108,7 +108,7 @@ fn disk_full_503(cause: &str) -> S3Error {
 }
 
 /// The client text of a 503 for a used-up storage quota of the backend.
-const QUOTA_503: &str = "The storage backend refuses writes because its storage cap or \
+pub(crate) const QUOTA_503: &str = "The storage backend refuses writes because its storage cap or \
      quota is used up. Raise the cap or free space; a retry can succeed after that.";
 
 /// S3 API errors

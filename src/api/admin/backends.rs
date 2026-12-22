@@ -777,8 +777,7 @@ pub async fn create_backend(
                 Json(BackendMutationResponse {
                     success: false,
                     error: Some(format!(
-                        "backend '{name}' failed its connection probe — {}. Fix the \
-                         endpoint/credentials and retry (nothing was changed)",
+                        "backend '{name}' failed its connection probe — {} Nothing was changed.",
                         verdict.cause()
                     )),
                     requires_restart: false,

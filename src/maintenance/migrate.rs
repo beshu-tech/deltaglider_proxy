@@ -812,7 +812,7 @@ pub fn target_health_refusal(
 ) -> Option<String> {
     let v = verdict.filter(|v| v.is_gating())?;
     Some(format!(
-        "backend '{target_backend}' is unavailable: {}. Fix the backend (Storage → Backends → \
+        "backend '{target_backend}' is unavailable: {} Fix the backend (Storage → Backends → \
          Test connection) before you move a bucket to it",
         v.cause()
     ))

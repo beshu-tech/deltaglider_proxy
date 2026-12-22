@@ -192,7 +192,7 @@ describe('Dashboard', () => {
   test('the server has not closed the backend yet, but its bucket list flags the bucket: the Dashboard says so, never "No buckets" (UX r8 #3)', async () => {
     http.on('GET', '/_/metrics', text(METRICS_FIXTURE));
     http.on('GET', '/_/api/admin/backends', backendsWith(UP, UP));
-    s3.buckets = [{ name: 'photos', unavailable: 'endpoint unreachable (no connection) — check endpoint / network / DNS', backend: { backendName: 'offsite' } }];
+    s3.buckets = [{ name: 'photos', unavailable: 'endpoint unreachable (no connection) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.', backend: { backendName: 'offsite' } }];
     http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
     board();
     const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;

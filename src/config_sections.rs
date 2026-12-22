@@ -2436,14 +2436,6 @@ impl DurationRange {
         }
     }
 
-    /// The same range with another minimum: a run path that accepts what the checker warns about.
-    pub(crate) const fn with_min_secs(self, min: u64) -> Self {
-        Self {
-            min: std::time::Duration::from_secs(min),
-            ..self
-        }
-    }
-
     /// Pure: `d` moved to the nearest end of the range.
     pub(crate) fn clamp(&self, d: std::time::Duration) -> std::time::Duration {
         d.clamp(self.min, self.max)

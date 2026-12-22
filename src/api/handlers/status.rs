@@ -928,6 +928,13 @@ mod readiness_tests {
             "the admin constructor of the disk-full refusal",
         ),
         (
+            "src/api/admin/error.rs",
+            "AdminError::uploads_paused()",
+            1,
+            Reach::Plumbing,
+            "the admin answer of a full disk, for every storage and engine error kind",
+        ),
+        (
             "src/maintenance/gate.rs",
             "Self::Disk(_) => AdminError::uploads_paused(),",
             1,

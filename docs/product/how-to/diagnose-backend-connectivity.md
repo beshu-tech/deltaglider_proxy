@@ -62,8 +62,9 @@ When you apply a config that changes a backend's definition (endpoint, credentia
 
 ```text
 config refused: backend 'aws-dr' failed its connection probe — credentials
-rejected (status=403 code=InvalidAccessKeyId) — check access_key_id /
-secret_access_key. Fix the endpoint/credentials and re-apply (nothing was changed)
+rejected (status=403 code=InvalidAccessKeyId) — The backend refuses the access
+key or the secret key. Check access_key_id and secret_access_key. Nothing was
+changed.
 ```
 
 Two related states are fatal config errors, which the proxy refuses at boot and on every apply: a bucket routed to a backend name that doesn't exist, and duplicate backend names.

@@ -245,7 +245,7 @@ pub(crate) fn lease_ttl_secs(replication: &ReplicationConfig) -> i64 {
     parse_duration_or(
         &replication.lease_ttl,
         Duration::from_secs(DEFAULT_LEASE_TTL_SECS as u64),
-        ranges::LEASE_TTL.with_min_secs(1),
+        ranges::LEASE_TTL,
         "replication.lease_ttl",
     )
     .as_secs() as i64
@@ -255,7 +255,7 @@ pub(crate) fn heartbeat_secs(replication: &ReplicationConfig) -> i64 {
     let heartbeat = parse_duration_or(
         &replication.heartbeat_interval,
         Duration::from_secs(DEFAULT_HEARTBEAT_SECS as u64),
-        ranges::HEARTBEAT.with_min_secs(1),
+        ranges::HEARTBEAT,
         "replication.heartbeat_interval",
     )
     .as_secs() as i64;
@@ -342,11 +342,24 @@ mod tests {
     #[test]
     fn heartbeat_is_clamped_below_lease_ttl() {
         let cfg = ReplicationConfig {
-            lease_ttl: "10s".to_string(),
-            heartbeat_interval: "10s".to_string(),
+            lease_ttl: "20s".to_string(),
+            heartbeat_interval: "20s".to_string(),
             ..ReplicationConfig::default()
         };
-        assert_eq!(heartbeat_secs(&cfg), 5);
+        assert_eq!(heartbeat_secs(&cfg), 10);
+    }
+
+    /// The run path clamps to the minimum that the config check names (the one `ranges` table).
+    #[test]
+    fn lease_timing_clamps_to_the_range_table_minimum() {
+        let cfg = ReplicationConfig {
+            lease_ttl: "1s".to_string(),
+            heartbeat_interval: "1s".to_string(),
+            ..ReplicationConfig::default()
+        };
+        assert_eq!(lease_ttl_secs(&cfg), ranges::LEASE_TTL.min.as_secs() as i64);
+        assert_eq!(heartbeat_secs(&cfg), ranges::HEARTBEAT.min.as_secs() as i64);
+        assert_eq!((lease_ttl_secs(&cfg), heartbeat_secs(&cfg)), (15, 5));
     }
 }
 

@@ -2,7 +2,7 @@
  * THE error-to-words rule (UX harvest C2): the backend create error read
  * "API /_/api/admin/backends failed (400): backend 'qa-fs-backend' failed
  * its connection probe — endpoint unreachable (/nonexistent/path/for/qa:
- * Permission denied (os error 13)) — check endpoint / network / DNS. …".
+ * Permission denied (os error 13)) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.. …".
  */
 import { describe, expect, test } from 'vitest';
 import { backendHealthSentence, plainError } from '../adminApi';
@@ -20,35 +20,35 @@ const probeError = (cause: string) =>
 describe('plainError: a failed backend probe', () => {
   test.each([
     [
-      'endpoint unreachable (/nonexistent/path/for/qa: Permission denied (os error 13)) — check endpoint / network / DNS',
+      'endpoint unreachable (/nonexistent/path/for/qa: Permission denied (os error 13)) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.',
       'The proxy cannot write to /nonexistent/path/for/qa (permission denied). Nothing was changed.',
     ],
     [
-      'endpoint unreachable (/data/x: Read-only file system (os error 30)) — check endpoint / network / DNS',
+      'endpoint unreachable (/data/x: Read-only file system (os error 30)) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.',
       'The proxy cannot write to /data/x: the file system is read-only. Nothing was changed.',
     ],
     [
-      'endpoint unreachable (dispatch failure: dns error: failed to lookup address information) — check endpoint / network / DNS',
+      'endpoint unreachable (dispatch failure: dns error: failed to lookup address information) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.',
       'The proxy cannot find the endpoint host name (DNS). Nothing was changed.',
     ],
     [
-      'endpoint unreachable (dispatch failure: Connection refused) — check endpoint / network / DNS',
+      'endpoint unreachable (dispatch failure: Connection refused) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.',
       'The endpoint refuses the connection. Nothing was changed.',
     ],
     [
-      "data directory not served (the data directory '/tmp/new' is empty and has no .dg-root file, on the same device as its parent: it is either new or an unmounted volume) — for a new directory, create the empty file .dg-root in it; for a volume, mount it",
+      "data directory not served (the data directory '/tmp/new' is empty and has no .dg-root file, on the same device as its parent: it is either new or an unmounted volume) — To use a new directory, create an empty file named .dg-root in it. If a volume belongs there, mount the volume.",
       'The directory /tmp/new has no .dg-root file. To use it as a new data directory, create an empty file with that name in it. If a volume belongs there, mount it. Nothing was changed.',
     ],
     [
-      "data directory not served (the data directory '/mnt/vol' lost its .dg-root file after this process served it (an unmounted volume?)) — for a new directory, create the empty file .dg-root in it; for a volume, mount it",
+      "data directory not served (the data directory '/mnt/vol' lost its .dg-root file after this process served it (an unmounted volume?)) — To use a new directory, create an empty file named .dg-root in it. If a volume belongs there, mount the volume.",
       'The directory /mnt/vol lost its .dg-root file. A volume may be unmounted: mount it again. Nothing was changed.',
     ],
     [
-      "data directory not served (the data directory '/x/y' is not a directory) — for a new directory, create the empty file .dg-root in it; for a volume, mount it",
+      "data directory not served (the data directory '/x/y' is not a directory) — To use a new directory, create an empty file named .dg-root in it. If a volume belongs there, mount the volume.",
       '/x/y is not a directory. Nothing was changed.',
     ],
     [
-      'credentials rejected (InvalidAccessKeyId) — check access_key_id / secret_access_key',
+      'credentials rejected (InvalidAccessKeyId) — The backend refuses the access key or the secret key. Check access_key_id and secret_access_key.',
       'The backend refuses the access key or the secret key. Nothing was changed.',
     ],
   ])('%s', (cause, sentence) => {

@@ -3502,15 +3502,8 @@ async fn test_filter_preview_classifies_real_keys() {
     assert_eq!(one["keys"][0]["glob"], "*.tmp", "{one}");
 }
 
-/// A bucket that the S3 backend does not have is the caller's 404 with a plain sentence, never a scrubbed 500. Needs MinIO.
-#[tokio::test]
-async fn test_filter_preview_of_a_missing_bucket_is_a_404() {
-    skip_unless_minio!();
-    let server = TestServer::builder()
-        .s3_endpoint(&common::minio_endpoint_url())
-        .env("DGP_BACKEND_ALLOW_LOCAL", "true")
-        .build()
-        .await;
+/// A bucket that the backend does not have is the caller's 404 with a plain sentence, never a scrubbed 500 or an empty 200.
+async fn assert_filter_preview_of_a_missing_bucket_is_a_404(server: &TestServer) {
     let admin = common::admin_http_client(&server.endpoint()).await;
     let resp = admin
         .post(format!(
@@ -3525,6 +3518,25 @@ async fn test_filter_preview_of_a_missing_bucket_is_a_404() {
     let body: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "not_found", "{body}");
     assert_eq!(body["message"], "Bucket abc does not exist.", "{body}");
+}
+
+/// Needs MinIO.
+#[tokio::test]
+async fn test_filter_preview_of_a_missing_bucket_is_a_404() {
+    skip_unless_minio!();
+    let server = TestServer::builder()
+        .s3_endpoint(&common::minio_endpoint_url())
+        .env("DGP_BACKEND_ALLOW_LOCAL", "true")
+        .build()
+        .await;
+    assert_filter_preview_of_a_missing_bucket_is_a_404(&server).await;
+}
+
+/// The filesystem backend answers like the S3 backend.
+#[tokio::test]
+async fn test_filter_preview_of_a_missing_bucket_is_a_404_on_the_filesystem() {
+    let server = TestServer::builder().build().await;
+    assert_filter_preview_of_a_missing_bucket_is_a_404(&server).await;
 }
 
 /// `GET /jobs/runs`: rule runs and one-offs on one list, newest first,

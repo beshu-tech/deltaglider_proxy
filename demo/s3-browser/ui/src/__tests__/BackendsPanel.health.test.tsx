@@ -31,9 +31,9 @@ test('after Test connection the reason shows once, with one full stop', async ()
 });
 
 test('a server cause becomes one plain sentence, not the raw health text', () => {
-  expect(healthCauseSentence('endpoint unreachable (/data/gone: No such file or directory (os error 2)) — check endpoint / network / DNS'))
+  expect(healthCauseSentence('endpoint unreachable (/data/gone: No such file or directory (os error 2)) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.'))
     .toBe('The proxy cannot use /data/gone: no such file or directory.');
-  expect(healthCauseSentence('endpoint unreachable (dns error: failed to lookup address information) — check endpoint / network / DNS'))
+  expect(healthCauseSentence('endpoint unreachable (dns error: failed to lookup address information) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.'))
     .toBe('The proxy cannot find the endpoint host name (DNS).');
 });
 

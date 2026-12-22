@@ -18,14 +18,14 @@ describe('downBackends: the one answer of every page', () => {
 
   test('a flagged bucket names its backend before the health check has settled', () => {
     const list = [backend('a', 'healthy'), backend('b', 'healthy')];
-    const rows = [flagged('x', 'b', 'endpoint unreachable (no connection) — check endpoint / network / DNS')];
+    const rows = [flagged('x', 'b', 'endpoint unreachable (no connection) — The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.')];
     expect(downBackends(list, rows)).toEqual([{ name: 'b', status: 'unreachable' }]);
   });
 
   test('a rejected credential in the flag is told apart; a backend is named once, in the order of the list', () => {
     const list = [backend('a', 'unreachable'), backend('b', 'healthy'), backend('c', 'healthy')];
     const rows = [
-      flagged('x', 'c', 'credentials rejected (InvalidAccessKeyId) — check access_key_id / secret_access_key'),
+      flagged('x', 'c', 'credentials rejected (InvalidAccessKeyId) — The backend refuses the access key or the secret key. Check access_key_id and secret_access_key.'),
       flagged('y', 'a', 'endpoint unreachable (x) — y'),
       flagged('z', 'a', 'endpoint unreachable (x) — y'),
     ];

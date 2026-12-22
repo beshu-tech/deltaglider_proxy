@@ -1491,6 +1491,31 @@ mod backend_tests {
     }
 }
 
+/// A listing of a bucket that is not there is `BucketNotFound`, as on the S3 backend, in every listing shape.
+#[tokio::test]
+async fn a_listing_of_a_missing_bucket_is_bucket_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let fs = FilesystemBackend::new(dir.path().join("data"))
+        .await
+        .unwrap();
+    fs.create_bucket("here").await.unwrap();
+    for delimiter in [None, Some("/"), Some("-")] {
+        let listed = fs
+            .list_objects_delegated("nope", "", delimiter, 100, None)
+            .await
+            .map(|_| "a listing");
+        assert!(
+            matches!(listed, Err(StorageError::BucketNotFound(_))),
+            "{delimiter:?}: {listed:?}"
+        );
+        let empty = fs
+            .list_objects_delegated("here", "", delimiter, 100, None)
+            .await
+            .map(|_| "a listing");
+        assert!(empty.is_ok(), "an empty bucket lists empty: {empty:?}");
+    }
+}
+
 /// R3-09: a backend whose data directory is gone is unavailable, never "no such bucket".
 #[tokio::test]
 async fn a_missing_data_directory_is_unavailable_not_a_missing_bucket() {

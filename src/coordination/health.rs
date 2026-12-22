@@ -169,19 +169,22 @@ impl HealthVerdict {
     pub fn cause(&self) -> String {
         match self {
             HealthVerdict::Healthy => "connection healthy".to_string(),
-            HealthVerdict::AuthRejected { detail } => {
-                format!("credentials rejected ({detail}) — check access_key_id / secret_access_key")
-            }
-            HealthVerdict::Unreachable { detail } => {
-                format!("endpoint unreachable ({detail}) — check endpoint / network / DNS")
-            }
-            HealthVerdict::RootNotServed { detail } => format!(
-                "data directory not served ({detail}) — for a new directory, create the empty \
-                 file .dg-root in it; for a volume, mount it"
+            HealthVerdict::AuthRejected { detail } => format!(
+                "credentials rejected ({detail}) — The backend refuses the access key or the \
+                 secret key. Check access_key_id and secret_access_key."
             ),
-            HealthVerdict::Erroring { detail } => {
-                format!("backend erroring ({detail}) — the service is up but failing requests")
-            }
+            HealthVerdict::Unreachable { detail } => format!(
+                "endpoint unreachable ({detail}) — The proxy cannot reach the backend. Check \
+                 the endpoint URL, the network and the DNS settings."
+            ),
+            HealthVerdict::RootNotServed { detail } => format!(
+                "data directory not served ({detail}) — To use a new directory, create an empty \
+                 file named .dg-root in it. If a volume belongs there, mount the volume."
+            ),
+            HealthVerdict::Erroring { detail } => format!(
+                "backend erroring ({detail}) — The backend is running, but it fails requests. \
+                 Try again later, or check the backend."
+            ),
         }
     }
 }
@@ -1153,7 +1156,9 @@ impl ProbeAttempt {
 /// The attempt of a request that got no HTTP answer; `None` when it got
 /// one. Only a dispatch failure (DNS, refused connection, TLS, the connect
 /// timeout: the probe client sets no read timeout) is connect-level.
-fn unanswered<E>(e: &aws_sdk_s3::error::SdkError<E>) -> Option<ProbeAttempt> {
+fn unanswered<E: std::error::Error + 'static>(
+    e: &aws_sdk_s3::error::SdkError<E>,
+) -> Option<ProbeAttempt> {
     use aws_sdk_s3::error::SdkError;
     match e {
         SdkError::ServiceError(_) => None,
@@ -1164,12 +1169,38 @@ fn unanswered<E>(e: &aws_sdk_s3::error::SdkError<E>) -> Option<ProbeAttempt> {
             },
             retry: true,
         }),
-        _ => Some(ProbeAttempt {
-            verdict: HealthVerdict::Unreachable {
-                detail: format!("no connection: {}", e),
-            },
-            retry: true,
-        }),
+        _ => {
+            let chain = aws_sdk_s3::error::DisplayErrorContext(e).to_string();
+            tracing::debug!("health probe got no connection: {chain}");
+            Some(ProbeAttempt {
+                verdict: HealthVerdict::Unreachable {
+                    detail: format!("no connection: {}", connect_failure_words(&chain)),
+                },
+                retry: true,
+            })
+        }
+    }
+}
+
+/// Pure: why a connection failed, in plain words, from the text of the error chain.
+fn connect_failure_words(chain: &str) -> &'static str {
+    let chain = chain.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| chain.contains(w));
+    if has(&[
+        "dns error",
+        "lookup address",
+        "no such host",
+        "name or service not known",
+    ]) {
+        "the host name does not resolve (DNS lookup failed)"
+    } else if has(&["connection refused"]) {
+        "the endpoint refused the connection (connection refused)"
+    } else if has(&["timed out", "timeout"]) {
+        "the connection timed out"
+    } else if has(&["certificate", "tls", "ssl", "handshake"]) {
+        "the TLS handshake or the certificate check failed"
+    } else {
+        "the connection failed"
     }
 }
 
@@ -1421,7 +1452,7 @@ pub fn health_refusal(
 /// of the recheck is [`RecheckPace`], and a number here would drift from it.
 fn blocked_message(bucket: &str, backend: &str, cause: &str) -> String {
     format!(
-        "bucket '{bucket}' is on backend '{backend}', which is currently unavailable: {cause}. \
+        "bucket '{bucket}' is on backend '{backend}', which is currently unavailable: {cause} \
          Requests are blocked until the backend recovers. The proxy checks it again by itself; \
          see Storage → Backends for live status"
     )
@@ -1468,8 +1499,8 @@ pub async fn hot_apply_health_gate(
             // entry under the same name and paint a healthy backend red in
             // the GUI (the snapshot is not fingerprint-checked).
             return Err(format!(
-                "config refused: backend '{name}' failed its connection probe — {}. \
-                 Fix the endpoint/credentials and re-apply (nothing was changed)",
+                "config refused: backend '{name}' failed its connection probe — {} \
+                 Nothing was changed.",
                 verdict.cause()
             ));
         }
@@ -1568,7 +1599,7 @@ mod tests {
     }
 
     /// R8-4: an empty directory without `.dg-root` answers as `unreachable` on the wire,
-    /// and its cause says what to do, not "check endpoint / network / DNS".
+    /// and its cause says what to do, not "The proxy cannot reach the backend. Check the endpoint URL, the network and the DNS settings.".
     #[tokio::test]
     async fn a_root_without_its_marker_says_so_and_what_to_do() {
         let dir = tempfile::tempdir().unwrap();
@@ -1578,7 +1609,10 @@ mod tests {
         assert_eq!(serde_json::to_value(&v).unwrap()["status"], "unreachable");
         let cause = v.cause();
         assert!(cause.contains(".dg-root"), "{cause}");
-        assert!(cause.contains("create the empty file"), "{cause}");
+        assert!(
+            cause.contains("create an empty file named .dg-root"),
+            "{cause}"
+        );
         assert!(!cause.contains("DNS"), "{cause}");
     }
 
@@ -2011,6 +2045,69 @@ storage:
             detail: "dns".into(),
         };
         assert!(v.cause().contains("endpoint unreachable"));
+    }
+
+    /// THE text of every cause: what failed, then what to do, in plain sentences.
+    #[test]
+    fn every_cause_is_plain_words_with_a_next_step() {
+        let d = || "x".to_string();
+        let causes = [
+            (
+                HealthVerdict::AuthRejected { detail: d() },
+                "credentials rejected (x) — The backend refuses the access key or the secret key. \
+                 Check access_key_id and secret_access_key.",
+            ),
+            (
+                HealthVerdict::Unreachable { detail: d() },
+                "endpoint unreachable (x) — The proxy cannot reach the backend. Check the \
+                 endpoint URL, the network and the DNS settings.",
+            ),
+            (
+                HealthVerdict::RootNotServed { detail: d() },
+                "data directory not served (x) — To use a new directory, create an empty file \
+                 named .dg-root in it. If a volume belongs there, mount the volume.",
+            ),
+            (
+                HealthVerdict::Erroring { detail: d() },
+                "backend erroring (x) — The backend is running, but it fails requests. Try \
+                 again later, or check the backend.",
+            ),
+        ];
+        for (verdict, want) in causes {
+            assert_eq!(verdict.cause(), want);
+        }
+    }
+
+    /// A request that got no answer says why in words, never the SDK's own label.
+    #[test]
+    fn a_failed_connection_is_described_in_plain_words() {
+        use aws_smithy_runtime_api::client::result::ConnectorError;
+        let io = |kind: std::io::ErrorKind, text: &str| {
+            aws_sdk_s3::error::SdkError::<std::io::Error>::dispatch_failure(ConnectorError::io(
+                Box::new(std::io::Error::new(kind, text)),
+            ))
+        };
+        for (text, want) in [
+            (
+                "dns error: failed to lookup address information",
+                "DNS lookup failed",
+            ),
+            (
+                "tcp connect error: Connection refused (os error 111)",
+                "connection refused",
+            ),
+            ("invalid peer certificate: UnknownIssuer", "TLS"),
+            ("operation timed out", "timed out"),
+            ("something else", "the connection failed"),
+        ] {
+            let e = io(std::io::ErrorKind::Other, text);
+            let attempt = unanswered(&e).expect("no HTTP answer");
+            let HealthVerdict::Unreachable { detail } = attempt.verdict else {
+                panic!("not unreachable");
+            };
+            assert!(detail.contains(want), "{text}: {detail}");
+            assert!(!detail.contains("dispatch failure"), "{detail}");
+        }
     }
 }
 

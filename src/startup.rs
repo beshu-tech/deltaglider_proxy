@@ -1164,13 +1164,13 @@ pub async fn boot_backend_health_gate(
         } else if verdict.is_gating() {
             gating += 1;
             error!(
-                "backend health: '{name}' UNHEALTHY — {}. Buckets routed to it will \
+                "backend health: '{name}' UNHEALTHY — {} Buckets routed to it will \
                  answer 503 until it recovers (re-probed every 30s)",
                 verdict.cause()
             );
         } else {
             error!(
-                "backend health: '{name}' DEGRADED — {}. Requests are NOT blocked \
+                "backend health: '{name}' DEGRADED — {} Requests are NOT blocked \
                  (the backend is reachable); re-probed every 30s",
                 verdict.cause()
             );

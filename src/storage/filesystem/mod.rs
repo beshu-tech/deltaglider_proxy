@@ -2534,12 +2534,15 @@ impl StorageBackend for Served {
         let page = self
             .list_page(bucket, prefix, delimiter, max_keys, continuation_token)
             .await?;
-        // An empty page is "no objects" only while the root exists (R3-09).
+        // An empty page is "no objects" only while the root and the bucket exist (R3-09).
         let empty = page
             .as_ref()
             .is_none_or(|p| p.objects.is_empty() && p.common_prefixes.is_empty());
         if empty {
             fsio::root_present(self.root()).await?;
+            if !fsio::exists(&self.bucket_dir(bucket)).await? {
+                return Err(fsio::missing_bucket(self.root(), bucket).await);
+            }
         }
         Ok(page)
     }
