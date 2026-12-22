@@ -68,6 +68,38 @@ const SUSPECT_PROBE_COOLDOWN: std::time::Duration = std::time::Duration::from_se
 /// answers, so it reopens within seconds, not at the loop's next round.
 const RECOVERY_RECHECK: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The recheck rate of a backend that stays closed for longer than one loop interval: the
+/// probe load on a dead backend is capped here, and its buckets still reopen within this long.
+const SETTLED_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How often a gated backend is probed again: `fast` for the first `window`, then `settled`.
+#[derive(Debug, Clone, Copy)]
+struct RecheckPace {
+    fast: std::time::Duration,
+    settled: std::time::Duration,
+    window: std::time::Duration,
+}
+
+impl RecheckPace {
+    /// The pace of a running proxy: the first loop interval fast, then capped.
+    fn live() -> Self {
+        Self {
+            fast: RECOVERY_RECHECK,
+            settled: SETTLED_RECHECK,
+            window: health_probe_interval().unwrap_or(DEFAULT_HEALTH_INTERVAL),
+        }
+    }
+
+    /// Pure: the wait before the next recheck of a backend that has been closed for `closed_for`.
+    fn delay(self, closed_for: std::time::Duration) -> std::time::Duration {
+        if closed_for < self.window {
+            self.fast
+        } else {
+            self.settled
+        }
+    }
+}
+
 /// Monotonic counter bumped on every health-verdict CHANGE — the
 /// `IAM_VERSION` pattern: lets tests poll for "the re-probe loop noticed"
 /// instead of sleeping, and lets the GUI cheap-poll for transitions.
@@ -261,6 +293,8 @@ pub struct BackendHealthCache {
     /// Backend name → passive suspicion. Drives the confirmation probe,
     /// never the gate.
     suspects: parking_lot::Mutex<HashMap<String, Suspicion>>,
+    /// Backends whose recovery recheck runs now ([`spawn_recheck`]): one task each.
+    rechecking: parking_lot::Mutex<std::collections::HashSet<String>>,
     /// What the health loop probes, for `/_/ready` (see [`Self::loop_verdicts`]).
     health_loop: parking_lot::Mutex<HealthLoopView>,
     /// The last live `/_/ready` backend probe, and whether one runs now.
@@ -748,23 +782,69 @@ pub fn report_unavailable(
     let (name, fp, detail) = (name.to_string(), fp.to_string(), detail.to_string());
     Some(runtime.spawn(async move {
         confirm_suspect(&health, &config, &name, &fp, &detail).await;
-        recheck_until_open(&health, &config, &name, &fp).await;
+        spawn_recheck(&health, &config, &name, &fp);
     }))
 }
 
-/// A backend that the confirmation probe gated is probed every
-/// [`RECOVERY_RECHECK`] until it answers, for at most one loop interval
-/// (the loop takes over after that). Its buckets reopen within seconds.
+/// Closes the recheck claim of a backend when its task ends, also when it panics.
+struct RecheckClaim(Arc<BackendHealthCache>, String);
+
+impl Drop for RecheckClaim {
+    fn drop(&mut self) {
+        self.0.rechecking.lock().remove(&self.1);
+    }
+}
+
+/// Start the recovery recheck of `name` when it gates and none runs: whoever closed the backend
+/// (a failed request, or a round of the loop) hands it to this one task, so it reopens within
+/// seconds of its recovery, however long the outage lasted.
+fn spawn_recheck(
+    health: &Arc<BackendHealthCache>,
+    config: &crate::config::SharedConfig,
+    name: &str,
+    fp: &str,
+) {
+    spawn_recheck_at(health, config, name, fp, RecheckPace::live());
+}
+
+fn spawn_recheck_at(
+    health: &Arc<BackendHealthCache>,
+    config: &crate::config::SharedConfig,
+    name: &str,
+    fp: &str,
+    pace: RecheckPace,
+) {
+    if !health.gates(name, fp) {
+        return;
+    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    if !health.rechecking.lock().insert(name.to_string()) {
+        return;
+    }
+    let claim = RecheckClaim(health.clone(), name.to_string());
+    let (health, config) = (health.clone(), config.clone());
+    let (name, fp) = (name.to_string(), fp.to_string());
+    runtime.spawn(async move {
+        let _claim = claim;
+        recheck_until_open(&health, &config, &name, &fp, pace).await;
+    });
+}
+
+/// A backend that gates is probed every [`RECOVERY_RECHECK`] for one loop interval, then every
+/// [`SETTLED_RECHECK`], until it answers or its definition changes. Its buckets reopen within
+/// seconds, also after an outage of minutes.
 async fn recheck_until_open(
     health: &BackendHealthCache,
     config: &crate::config::SharedConfig,
     name: &str,
     fp: &str,
+    pace: RecheckPace,
 ) {
-    let window = health_probe_interval().unwrap_or(DEFAULT_HEALTH_INTERVAL);
-    let deadline = std::time::Instant::now() + window;
-    while health.gates(name, fp) && std::time::Instant::now() < deadline {
-        tokio::time::sleep(RECOVERY_RECHECK).await;
+    let closed_at = std::time::Instant::now();
+    while health.gates(name, fp) {
+        tokio::time::sleep(pace.delay(closed_at.elapsed())).await;
         let target = probe_targets(&*config.read().await)
             .into_iter()
             .find(|(n, backend, _)| n == name && fingerprint(backend) == fp);
@@ -824,7 +904,7 @@ pub fn health_probe_interval() -> Option<std::time::Duration> {
 /// A verdict is recorded only for the definition that is current when its
 /// probe ends (an apply may replace or remove a backend while the round
 /// runs), and never over a verdict of a probe that started later.
-pub async fn reprobe_all(health: &BackendHealthCache, config: &crate::config::SharedConfig) {
+pub async fn reprobe_all(health: &Arc<BackendHealthCache>, config: &crate::config::SharedConfig) {
     use futures::StreamExt;
     // Hygiene FIRST: drop entries for backends no longer in the config. A
     // stale unhealthy entry would pin the gate's slow path forever. Under
@@ -861,9 +941,13 @@ pub async fn reprobe_all(health: &BackendHealthCache, config: &crate::config::Sh
         }
         let was_unhealthy = health.unhealthy_verdict(&name).is_some();
         let (healthy, cause) = (verdict.is_healthy(), verdict.cause());
-        if health.record(&name, fp, verdict, started, false).is_none() {
+        if health
+            .record(&name, fp.clone(), verdict, started, false)
+            .is_none()
+        {
             continue; // a newer verdict is in place
         }
+        spawn_recheck(health, config, &name, &fp);
         if was_unhealthy && healthy {
             tracing::info!("backend health: '{name}' RECOVERED — gated buckets reopen");
         } else if !was_unhealthy && !healthy {
@@ -1528,6 +1612,82 @@ mod tests {
         assert!(
             report_unavailable(&cache, &config, "hetzner-fsn1", &fp, TIMED_OUT).is_none(),
             "a gated backend starts no probe: the re-probe loop reopens it"
+        );
+    }
+
+    /// R13-2: a backend that stayed closed for longer than the fast window reopened only at the
+    /// loop's next round (up to 30 s after it answered). The recheck goes on, at a capped rate.
+    #[tokio::test]
+    async fn a_backend_closed_for_longer_than_the_window_reopens_within_one_settled_recheck() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::write(&root, b"not a directory").unwrap();
+        let (config, cfg) = fs_backend("hetzner-fsn1", &root);
+        let fp = fingerprint(&cfg);
+        let cache = Arc::new(BackendHealthCache::default());
+        cache.set(
+            "hetzner-fsn1",
+            &cfg,
+            HealthVerdict::Unreachable { detail: "x".into() },
+        );
+        assert!(cache.gates("hetzner-fsn1", &fp));
+        // A fast pace: 20 ms for 100 ms, then 40 ms.
+        let pace = RecheckPace {
+            fast: std::time::Duration::from_millis(20),
+            settled: std::time::Duration::from_millis(40),
+            window: std::time::Duration::from_millis(100),
+        };
+        spawn_recheck_at(&cache, &config, "hetzner-fsn1", &fp, pace);
+        // The outage outlasts the window several times.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(cache.gates("hetzner-fsn1", &fp), "still closed");
+        // The backend answers again.
+        std::fs::remove_file(&root).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join(".dg-root"), b"").unwrap();
+        let reopened = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while cache.gates("hetzner-fsn1", &fp) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            reopened.is_ok(),
+            "the recheck stopped: the backend stays closed after it answers"
+        );
+    }
+
+    /// One recheck task per backend, whoever closed it.
+    #[tokio::test]
+    async fn a_backend_has_one_recheck_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::write(&root, b"not a directory").unwrap();
+        let (config, cfg) = fs_backend("hetzner-fsn1", &root);
+        let fp = fingerprint(&cfg);
+        let cache = Arc::new(BackendHealthCache::default());
+        cache.set(
+            "hetzner-fsn1",
+            &cfg,
+            HealthVerdict::Unreachable { detail: "x".into() },
+        );
+        spawn_recheck(&cache, &config, "hetzner-fsn1", &fp);
+        assert!(cache.rechecking.lock().contains("hetzner-fsn1"));
+        spawn_recheck(&cache, &config, "hetzner-fsn1", &fp);
+        assert_eq!(cache.rechecking.lock().len(), 1);
+    }
+
+    /// The probe load of a closed backend is capped: fast for the window, then the settled rate.
+    #[test]
+    fn the_recheck_rate_of_a_closed_backend_is_capped() {
+        let pace = RecheckPace::live();
+        let secs = std::time::Duration::from_secs;
+        assert_eq!(pace.delay(secs(0)), RECOVERY_RECHECK);
+        assert_eq!(pace.delay(pace.window), SETTLED_RECHECK);
+        assert_eq!(pace.delay(secs(86_400)), SETTLED_RECHECK);
+        assert!(
+            SETTLED_RECHECK <= secs(5),
+            "the page must follow within about 5 s"
         );
     }
 

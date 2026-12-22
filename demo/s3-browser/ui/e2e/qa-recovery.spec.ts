@@ -170,16 +170,17 @@ for (const ui of ['next', 'classic'] as const) {
     await page.waitForTimeout(15_000);
     const down = await countRequests(page, OUTAGE_WINDOW_MS);
     console.log(`REQUESTS ${ui} healthy=${healthy.total} (${healthy.by}) down=${down.total} (${down.by})`);
-    expect(down.total, `down: ${down.by}; healthy: ${healthy.by}`).toBeLessThanOrEqual(Math.ceil(healthy.total * 2.5) + 5);
+    expect(down.total, `down: ${down.by}; healthy: ${healthy.by}`).toBeLessThanOrEqual(healthy.total * 2);
 
     docker('start', container);
     await waitMinio();
   });
 
   const pages = ui === 'next' ? ['admin/storage/backends', 'admin/dashboard'] : ['admin/storage/backends'];
-  for (const path of pages) {
-    test(`${ui}: ${path} stops showing the outage within 5 s after the backend answers`, async ({ page }) => {
-      test.setTimeout(240_000);
+  // R13-2: an outage of 75 s outlasts the server's fast recheck window; the page still follows within seconds.
+  for (const [path, outageMs] of pages.flatMap((p) => [[p, 0] as const, [p, 75_000] as const])) {
+    test(`${ui}: ${path} stops showing the outage within 5 s after the backend answers (outage ${outageMs / 1000 || 'short'} s)`, async ({ page }) => {
+      test.setTimeout(240_000 + outageMs);
       await signIn(page, ui);
       await prepare(page);
       docker('start', container);
@@ -193,11 +194,15 @@ for (const ui of ['next', 'classic'] as const) {
       // The server finds the outage within 30 s; the page shows it within a step of that.
       await expect(page.getByText(SHOWS_DOWN).first()).toBeVisible({ timeout: 60_000 });
 
+      await page.waitForTimeout(outageMs);
       docker('start', container);
-      await waitMinio();
+      const answeredAt = await waitMinio();
       await expect.poll(() => minioHealth(page), { timeout: 30_000, intervals: [250] }).toBe('healthy');
       const healthyAt = Date.now();
+      console.log(`RECOVERY ${ui} ${path} outage=${outageMs} server=${healthyAt - answeredAt} ms`);
+      expect(healthyAt - answeredAt, 'the server health turns healthy within 6 s of the answer').toBeLessThan(6_000);
       await expect(page.getByText(SHOWS_DOWN)).toHaveCount(0, { timeout: 5_000 });
+      console.log(`RECOVERY ${ui} ${path} outage=${outageMs} page=${Date.now() - answeredAt} ms`);
       expect(Date.now() - healthyAt).toBeLessThan(5_500);
     });
   }
