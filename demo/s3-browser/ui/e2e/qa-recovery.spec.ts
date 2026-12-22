@@ -123,3 +123,82 @@ for (const ui of ['next', 'classic'] as const) {
     expect(await health()).toBe('healthy');
   });
 }
+
+// R12-1, R12-2: an outage is polled at a bounded rate, and every page that shows it follows the recovery within seconds.
+const OUTAGE_WINDOW_MS = 60_000;
+const SHOWS_DOWN = /Unreachable|Unavailable|does not answer|unreachable/i;
+
+/** Count the requests that a page sends to the proxy (no assets) during `ms`. */
+async function countRequests(page: Page, ms: number): Promise<{ total: number; by: string }> {
+  const counts = new Map<string, number>();
+  const seen = (r: { method(): string; url(): string }) => {
+    const u = new URL(r.url());
+    if (u.origin !== new URL(proxy.url).origin || /\.(js|css|svg|woff2?|png)$/.test(u.pathname)) return;
+    const key = `${r.method()} ${u.pathname.replace('/_/api/admin', '')}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  page.on('request', seen);
+  await page.waitForTimeout(ms);
+  page.off('request', seen);
+  const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  return { total: rows.reduce((n, [, c]) => n + c, 0), by: rows.map(([k, c]) => `${k}=${c}`).join(' ') };
+}
+
+async function minioHealth(page: Page): Promise<string | undefined> {
+  const list = (await (await page.context().request.get('/_/api/admin/backends')).json()).backends as Array<{ name: string; health?: { status: string } }>;
+  return list.find((b) => b.name === BACKEND)?.health?.status;
+}
+
+for (const ui of ['next', 'classic'] as const) {
+  test(`${ui}: an idle tab sends about twice the requests of a healthy one while a backend is down`, async ({ page }) => {
+    test.setTimeout(420_000);
+    await signIn(page, ui);
+    await prepare(page);
+    docker('start', container);
+    await waitMinio();
+    await expect.poll(() => minioHealth(page), { timeout: 30_000 }).toBe('healthy');
+    await page.goto(`/_/browse/${BUCKET}/?ui=${ui}`);
+    await expect(page.getByText('a.txt')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(3_000);
+    const healthy = await countRequests(page, OUTAGE_WINDOW_MS);
+
+    docker('stop', '-t', '0', container);
+    await expect.poll(() => minioHealth(page), { timeout: 30_000 }).toBe('unreachable');
+    await page.reload();
+    await expect(page.getByText(SHOWS_DOWN).first()).toBeVisible({ timeout: 30_000 });
+    // The first seconds of an outage read the lists again a few times; the count starts after them.
+    await page.waitForTimeout(15_000);
+    const down = await countRequests(page, OUTAGE_WINDOW_MS);
+    console.log(`REQUESTS ${ui} healthy=${healthy.total} (${healthy.by}) down=${down.total} (${down.by})`);
+    expect(down.total, `down: ${down.by}; healthy: ${healthy.by}`).toBeLessThanOrEqual(Math.ceil(healthy.total * 2.5) + 5);
+
+    docker('start', container);
+    await waitMinio();
+  });
+
+  const pages = ui === 'next' ? ['admin/storage/backends', 'admin/dashboard'] : ['admin/storage/backends'];
+  for (const path of pages) {
+    test(`${ui}: ${path} stops showing the outage within 5 s after the backend answers`, async ({ page }) => {
+      test.setTimeout(240_000);
+      await signIn(page, ui);
+      await prepare(page);
+      docker('start', container);
+      await waitMinio();
+      await expect.poll(() => minioHealth(page), { timeout: 30_000 }).toBe('healthy');
+      await page.goto(`/_/${path}?ui=${ui}`);
+      await expect(page.getByText(BACKEND).first()).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText(SHOWS_DOWN)).toHaveCount(0);
+
+      docker('stop', '-t', '0', container);
+      // The server finds the outage within 30 s; the page shows it within a step of that.
+      await expect(page.getByText(SHOWS_DOWN).first()).toBeVisible({ timeout: 60_000 });
+
+      docker('start', container);
+      await waitMinio();
+      await expect.poll(() => minioHealth(page), { timeout: 30_000, intervals: [250] }).toBe('healthy');
+      const healthyAt = Date.now();
+      await expect(page.getByText(SHOWS_DOWN)).toHaveCount(0, { timeout: 5_000 });
+      expect(Date.now() - healthyAt).toBeLessThan(5_500);
+    });
+  }
+}

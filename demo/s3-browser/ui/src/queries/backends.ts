@@ -9,12 +9,13 @@
  */
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getBackends, getBucketOrigins, getLegacyKeyUsage } from '../adminApi';
+import { getBackends, getBucketOrigins, getLegacyKeyUsage, type BackendInfo } from '../adminApi';
 import { downBackends, type DownBackend } from '../backendHealth';
 import { inBackendTrouble } from '../backendTrouble';
 import { useUnavailableBuckets } from './bucketScans';
 import { qk } from './keys';
 import { conversionPollMs } from '../conversionView';
+import type { BucketInfo } from '../types';
 
 /**
  * The server re-probes every backend every 30 s and marks one unhealthy as
@@ -22,18 +23,41 @@ import { conversionPollMs } from '../conversionView';
  * their own while the page is open.
  */
 export const BACKENDS_REFRESH_MS = 15_000;
-/** While a backend is closed, or a request has just failed, the list is read this often: the server re-checks a closed backend every 2 s. */
-export const BACKENDS_TROUBLE_REFRESH_MS = 2_000;
+/** While a backend is closed, a bucket is flagged, or a request has just failed, the list is read this often: a page follows the end of an outage within one such step. */
+export const BACKENDS_TROUBLE_REFRESH_MS = 4_000;
 
-/** An unavailable bucket is probed again this often (a session with no backend health, and a slow fallback for the others). */
+/** An unavailable bucket is probed again this often when the session has no backend health. */
 export const BUCKET_REPROBE_MS = 10_000;
+/** The same probe in a session whose health poll runs: the poll tells the end of the outage, so the probe is a slow fallback. */
+export const BUCKET_SLOW_REPROBE_MS = 30_000;
 
+/** A bucket list that flags a bucket is read again this often, at most `FLAGGED_FAST_RELOADS` times after the flag or a recovery, then every `FLAGGED_IDLE_RELOAD_MS`. */
+export const FLAGGED_RELOAD_MS = 2_000;
+export const FLAGGED_FAST_RELOADS = 5;
+export const FLAGGED_IDLE_RELOAD_MS = 60_000;
+
+/** A reader of the backend list. It never polls: `useBackendsPoll` is the one poller, so N readers still cost one request per step. */
 export function useBackends(opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: qk.backends.list(),
     queryFn: getBackends,
     enabled: opts?.enabled ?? true,
-    refetchInterval: (query) => (inBackendTrouble() || downBackends(query.state.data?.backends ?? [], []).length > 0 ? BACKENDS_TROUBLE_REFRESH_MS : BACKENDS_REFRESH_MS),
+  });
+}
+
+/** Pure: how long until the list is read again. */
+export function backendsRefreshMs(backends: readonly BackendInfo[], flagged: readonly BucketInfo[], inTrouble: boolean): number {
+  return inTrouble || downBackends(backends, flagged).length > 0 ? BACKENDS_TROUBLE_REFRESH_MS : BACKENDS_REFRESH_MS;
+}
+
+/** THE poller of `GET /backends`, mounted once per admin session (`useBackendRecoveryWatch`). Every other page reads the same cache entry. */
+export function useBackendsPoll(enabled: boolean) {
+  const flagged = useUnavailableBuckets();
+  return useQuery({
+    queryKey: qk.backends.list(),
+    queryFn: getBackends,
+    enabled,
+    refetchInterval: (query) => backendsRefreshMs(query.state.data?.backends ?? [], flagged, inBackendTrouble()),
   });
 }
 

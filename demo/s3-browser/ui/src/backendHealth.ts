@@ -23,8 +23,8 @@ export function downBackendsSentences(down: DownBackend[]): string {
   return down.map((b) => `The backend “${b.name}” ${downBackendVerb(b.status)}.`).join(' ');
 }
 
-/** Pure: the backends that the server's last health check of each closed (`GET /backends`). */
-function downFromHealth(backends: readonly BackendInfo[]): DownBackend[] {
+/** Pure: the backends that the server's last health check of each closed (`GET /backends`), without the bucket flags. */
+export function downFromHealth(backends: readonly BackendInfo[]): DownBackend[] {
   return backends.flatMap((b) => (isGated(b.health) ? [{ name: b.name, status: b.health?.status === 'unreachable' ? ('unreachable' as const) : ('auth-rejected' as const) }] : []));
 }
 

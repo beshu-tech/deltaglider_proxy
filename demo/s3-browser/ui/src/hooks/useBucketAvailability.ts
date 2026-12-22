@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { noteBackendTrouble } from '../backendTrouble';
 import { noteBackendRecovered, useRecoveryEpoch } from '../backendRecovery';
-import { BUCKET_REPROBE_MS } from '../queries/backends';
+import { BUCKET_REPROBE_MS, BUCKET_SLOW_REPROBE_MS } from '../queries/backends';
+import { queryClient } from '../queries/client';
+import { qk } from '../queries/keys';
 import { probeBucket } from '../s3client';
 import { classifyBucketProbe, type BucketAvailability } from '../bucketAvailability';
 
 /**
  * THE answer to "is this unlisted bucket gone, or is its backend down?" for both interfaces.
- * `enabled` is true only while the bucket is absent from the list or flagged; it then asks the server, and again every 10 s while the answer is "unavailable".
+ * `enabled` is true only while the bucket is absent from the list or flagged; it then asks the server, and again every 10 s (30 s when the session polls backend health) while the answer is "unavailable".
  * The first answer after an outage notes the recovery (`noteBackendRecovered`), so the bucket list and a failed listing follow.
  * `flagged`: the list already says its backend is unavailable, so the page shows that at once while the probe still waits.
  * `noAccess`: the account's rules reach no part of the bucket (`knowsNoAccess`): it is missing for this account, and no request is sent.
@@ -36,7 +38,7 @@ export function useBucketAvailability(bucket: string, enabled: boolean, flagged 
         timer = setTimeout(() => {
           repeat.current = true;
           setRound((n) => n + 1);
-        }, BUCKET_REPROBE_MS);
+        }, queryClient.getQueryState(qk.backends.list())?.dataUpdatedAt ? BUCKET_SLOW_REPROBE_MS : BUCKET_REPROBE_MS);
       } else if (wasDown && state === 'reachable') noteBackendRecovered();
     };
     probeBucket(bucket, abort.signal).then(
