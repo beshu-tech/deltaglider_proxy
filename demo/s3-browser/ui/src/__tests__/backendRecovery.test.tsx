@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   failProbe: true,
   probes: 0,
 }));
-vi.mock('../queries/backends', () => ({ useDownBackends: () => state.down, BACKENDS_TROUBLE_REFRESH_MS: 10 }));
+vi.mock('../queries/backends', () => ({ useDownBackends: () => state.down, BACKENDS_TROUBLE_REFRESH_MS: 10, BUCKET_REPROBE_MS: 10 }));
 vi.mock('../s3client', () => ({
   invalidateListBucketsCache: () => {
     state.invalidated += 1;

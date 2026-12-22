@@ -25,6 +25,9 @@ export const BACKENDS_REFRESH_MS = 15_000;
 /** While a backend is closed, or a request has just failed, the list is read this often: the server re-checks a closed backend every 2 s. */
 export const BACKENDS_TROUBLE_REFRESH_MS = 2_000;
 
+/** An unavailable bucket is probed again this often (a session with no backend health, and a slow fallback for the others). */
+export const BUCKET_REPROBE_MS = 10_000;
+
 export function useBackends(opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: qk.backends.list(),
