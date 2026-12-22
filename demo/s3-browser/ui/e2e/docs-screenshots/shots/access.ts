@@ -272,7 +272,7 @@ export const ACCESS_SHOTS: Shot[] = [
       await withoutEngineering(page);
       await page.getByRole('button', { name: 'New group' }).click();
       await page.getByTestId('group-name').fill('Engineering');
-      await page.getByPlaceholder('e.g. Development team access').fill('Firmware and platform engineers');
+      await page.getByPlaceholder('Example: Development team access').fill('Firmware and platform engineers');
       await setResource(page, 0, 'releases/*');
       await page.getByRole('checkbox', { name: 'List', exact: true }).click();
       await page.getByRole('checkbox', { name: 'Read', exact: true }).click();

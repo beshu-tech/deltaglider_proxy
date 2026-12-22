@@ -158,7 +158,7 @@ export default function ShortcutsHelp({ open, canAdmin, onClose }: Props) {
           ))}
           {canAdmin && (
             <Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 4, lineHeight: 1.6 }}>
-              Tip: the palette accepts fuzzy input, e.g.{' '}
+              Tip: the palette accepts fuzzy input, for example{' '}
               <code style={{ fontFamily: 'var(--font-mono)' }}>adm cred</code>{' '}
               matches "Credentials &amp; mode" under Access.
             </Text>

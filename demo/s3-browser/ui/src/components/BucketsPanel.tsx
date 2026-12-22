@@ -287,7 +287,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
   // (the duplicate would only surface as a cryptic validation error later).
   const handleDraftRename = (draft: BucketPolicyRow, name: string) => {
     if (name && realBuckets.includes(name)) {
-      message.info(`"${name}" already exists — edit it in the list above.`);
+      message.info(`"${name}" already exists. Edit it in the list above.`);
       if (isAllDefaultRow(draft)) {
         setRows((cur) => cur.filter((r) => r._id !== draft._id));
         setExpandedKey(`real:${name}`);

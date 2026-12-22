@@ -155,7 +155,7 @@ export default function RuleEditor({
             }}
             options={[
               { value: 'delete', label: 'Delete', sublabel: 'Expire source objects by age' },
-              { value: 'retain-newest', label: 'Keep newest N', sublabel: 'Count-based — keep the latest, delete the rest' },
+              { value: 'retain-newest', label: 'Keep newest N', sublabel: 'Count-based: keep the latest, delete the rest' },
               { value: 'transition', label: 'Archive / move', sublabel: 'Copy first, optional source delete' },
             ]}
             optionRender={(opt) => (
@@ -176,8 +176,8 @@ export default function RuleEditor({
           <Alert
             type="info"
             showIcon
-            title="Keep the newest N — count-based retention"
-            description="Ranks objects newest-first and keeps the latest N qualifying ones; the rest are deleted. The qualify filters below are an eligibility gate, not a delete guard: a file that fails them is ignored entirely — never counted toward N, never deleted — so an accidental empty or half-written file can't push a real backup out of the keep set."
+            title="Keep the newest N: count-based retention"
+            description="The rule ranks objects from the newest to the oldest and keeps the latest N that qualify. It deletes the rest. The qualify filters below decide which objects count: they do not protect an object from deletion. A file that fails a filter is ignored. It does not count toward N and the rule never deletes it. So an empty or half-written file cannot push a real backup out of the keep set."
             style={{ marginTop: SPACE.md }}
           />
           <div style={{ marginTop: SPACE.md, ...GRID(260) }}>
@@ -197,7 +197,7 @@ export default function RuleEditor({
             <FormField
               label="Ignore objects smaller than"
               yamlPath="storage.lifecycle.rules[].action.qualify.min_size_bytes"
-              helpText="Bytes. Objects below this ORIGINAL size are ignored — never kept, never deleted — so empty/truncated junk can't anchor the keep set. Leave it empty for no size filter."
+              helpText="Bytes. The rule ignores an object below this original size. It does not keep it and it does not delete it, so an empty or cut file cannot anchor the keep set. Leave it empty for no size filter."
               error={errors.min_size_bytes}
             >
               <RuleNumberInput
@@ -226,7 +226,7 @@ export default function RuleEditor({
           </div>
           <AdvancedDisclosure title="Delete-side guard" hint="Never delete objects younger than an age" hasError={!!errors.protect_younger_than}>
             <FormField
-              label="Don't delete anything younger than"
+              label="Keep objects younger than"
               yamlPath="storage.lifecycle.rules[].action.protect_younger_than"
               helpText="A duration such as 1h. This run does not delete a selected object that is younger than this. The filters above are different: they remove objects from the count. Most rules leave this empty."
               error={errors.protect_younger_than}
@@ -267,7 +267,7 @@ export default function RuleEditor({
           <FormField
             label="Delete source after copy"
             yamlPath="storage.lifecycle.rules[].action.delete_source_after_success"
-            helpText="Off archives by copying only. On makes it a move — the source is deleted, but only after the destination copy verifies."
+            helpText="Off archives by copying only. On makes it a move: the rule deletes the source, but only after the copy to the destination is verified."
           >
             <Switch
               checked={Boolean(transitionAction.delete_source_after_success)}

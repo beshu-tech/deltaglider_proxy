@@ -11,7 +11,6 @@
  * no card background, just a horizontal strip.
  */
 import type { ReactNode } from 'react';
-import { Button } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useColors } from '../../ThemeContext';
 import { SPACE } from '../shared-styles';
@@ -19,6 +18,7 @@ import { tint } from '../../themeVars';
 import { useNow } from '../../hooks/useNow';
 import type { DownBackend } from '../../backendHealth';
 import { metricsFreshness } from '../../metricsFreshness';
+import IconButton from '../IconButton';
 
 export type RefreshCadence = 'off' | '5s' | '30s';
 
@@ -118,12 +118,12 @@ export default function DashboardToolbar({
             onChange={(v) => onCadence(v as RefreshCadence)}
             colors={colors}
           />
-          <Button
+          <IconButton
             size="small"
             icon={<ReloadOutlined spin={loading} />}
             onClick={onManualRefresh}
             title="Refresh now"
-            aria-label="Refresh now"
+            label="Refresh now"
           />
         </ControlGroup>
       )}

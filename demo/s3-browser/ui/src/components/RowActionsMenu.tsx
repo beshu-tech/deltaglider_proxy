@@ -1,7 +1,8 @@
 import { useRef, type ReactNode } from 'react';
-import { Button, Modal } from 'antd';
+import { Modal } from 'antd';
 import Dropdown from './KeyboardDropdown';
 import { EllipsisOutlined } from '@ant-design/icons';
+import IconButton from './IconButton';
 
 /** What a destructive item asks before it runs. */
 export interface RowActionConfirm {
@@ -85,7 +86,7 @@ export default function RowActionsMenu({ actions, label, loading, disabled }: Pr
           },
         }}
       >
-        <Button
+        <IconButton
           ref={buttonRef}
           size="small"
           type="text"
@@ -93,7 +94,7 @@ export default function RowActionsMenu({ actions, label, loading, disabled }: Pr
           loading={loading}
           disabled={disabled}
           title="More actions"
-          aria-label={label}
+          label={label}
         />
       </Dropdown>
     </span>

@@ -102,7 +102,7 @@ export function useCopyToClipboard() {
 
     const fallback = (warn: string) => {
       if (fallbackFilename) {
-        message.warning(`${warn} — falling back to a download.`);
+        message.warning(`${warn}. The proxy downloads the file instead.`);
         downloadText(text, fallbackFilename, fallbackMimeType);
       } else {
         message.error(warn);
@@ -120,7 +120,7 @@ export function useCopyToClipboard() {
       }, resetMs);
       return true;
     } catch (e) {
-      fallback(`Copy failed (${normalizeUiError(e, 'unknown error')}) — select the text and copy it manually`);
+      fallback(`Copy failed (${normalizeUiError(e, 'unknown error')}). Select the text and copy it by hand.`);
       return false;
     }
   }, []);

@@ -36,6 +36,7 @@ import { firstUserSwitchText } from '../firstUser';
 import { userPresets } from '../userPresets';
 import { useApplyHandler } from '../useDirtySection';
 import { tint } from '../themeVars';
+import IconButton from './IconButton';
 
 const { Text, Title } = Typography;
 
@@ -327,7 +328,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
             style={{ ...inputRadius }}
           />
           {!isEdit && !readOnly && (
-            <Button icon={<ThunderboltOutlined />} onClick={() => setAccessKeyId(generateId())} title="Generate random key" aria-label="Generate random key" />
+            <IconButton icon={<ThunderboltOutlined />} onClick={() => setAccessKeyId(generateId())} title="Generate random key" label="Generate random key" />
           )}
         </Space.Compact>
       </FormField>
@@ -348,7 +349,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
               placeholder={isEdit ? 'Unchanged' : 'Generated if empty'}
               style={{ ...inputRadius }}
             />
-            <Button icon={<ThunderboltOutlined />} onClick={() => setSecretKey(generateSecret())} title="Generate random secret" aria-label="Generate random secret" />
+            <IconButton icon={<ThunderboltOutlined />} onClick={() => setSecretKey(generateSecret())} title="Generate random secret" label="Generate random secret" />
           </Space.Compact>
         </FormField>
       )}

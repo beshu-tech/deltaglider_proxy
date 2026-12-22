@@ -162,7 +162,7 @@ export const ENCRYPTION_SHOTS: Shot[] = [
   {
     id: 'encrypt-key',
     route: '/_/admin/storage/backends',
-    alt: 'The encryption editor of hetzner-fsn1 holds a generated key, which is hidden here; callout 4 marks Copy to clipboard, callout 5 marks the I have stored this key safely checkbox, and callout 6 marks Apply.',
+    alt: 'The encryption editor of hetzner-fsn1 holds a generated key, which is hidden here; callout 4 marks Copy to clipboard, callout 5 marks the I stored this key safely checkbox, and callout 6 marks Apply.',
     setup: aesKeyReady,
     mask: [KEY_MASK],
     annotations: [

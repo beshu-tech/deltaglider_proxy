@@ -3,7 +3,7 @@ import type { DocHit } from './docSearchIndex';
 
 /** The texts of the docs viewer that both interfaces show. */
 export const DOCS_TEXT = {
-  hero: 'An S3-compatible proxy that transparently delta-compresses versioned binaries, routes buckets across multiple storage backends, and handles authentication via SigV4 or OAuth.',
+  hero: 'An S3-compatible proxy that transparently delta-compresses versioned binaries, routes buckets across multiple storage backends, and handles authentication with SigV4 or OAuth.',
   faqLink: 'What problem does this solve?',
   footer: 'Built with Rust + React. Embedded in the binary.',
   loading: 'Loading the documentation',

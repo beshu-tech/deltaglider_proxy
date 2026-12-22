@@ -16,6 +16,7 @@ import { useIsNarrow } from '../useIsNarrow';
 import { HEADER_STATS_MIN_VIEWPORT } from '../browser/layout';
 import { SPACE } from './shared-styles';
 import { focusWhenPresent } from '../kit/focus';
+import IconButton from './IconButton';
 
 const { Header } = Layout;
 
@@ -85,11 +86,11 @@ function SearchInput({
       }}
       prefix={<SearchOutlined aria-hidden="true" style={{ color: TEXT_MUTED }} />}
       suffix={
-        <Button
+        <IconButton
           type="text"
           size="small"
           icon={<CloseOutlined />}
-          aria-label="Close search"
+          label="Close search"
           style={{ color: TEXT_MUTED, fontSize: 12 }}
           onClick={() => onClose()}
         />
@@ -170,7 +171,7 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
       <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: SPACE.sm, overflow: 'hidden' }}>
         {isMobile && (
           <>
-            <Button type="text" icon={<MenuOutlined />} onClick={onMenuClick} size="small" aria-label="Open navigation menu" />
+            <IconButton type="text" icon={<MenuOutlined />} onClick={onMenuClick} size="small" label="Open navigation menu" />
           </>
         )}
         {!isMobile && (
@@ -220,58 +221,58 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
             style={{ width: 160 }}
           />
         ) : (
-          <Button
+          <IconButton
               ref={searchButton}
               type="text"
               icon={<SearchOutlined />}
               size="small"
               title="Filter this folder"
-              aria-label="Filter this folder"
+              label="Filter this folder"
               style={{ color: searchOpen ? ACCENT_BLUE : TEXT_MUTED, transition: 'color 0.15s' }}
               onClick={() => setSearchOpen(!searchOpen)}
             />
         )}
         {isMobile && onUpload && bucketFacts && !searchOpen && (
-          <Button
+          <IconButton
             type="text"
             icon={<CloudUploadOutlined />}
             size="small"
             title="Upload files"
-            aria-label="Upload files"
+            label="Upload files"
             onClick={onUpload}
             style={{ color: TEXT_MUTED }}
           />
         )}
         {canRefresh && !bucketMissing && (
-          <Button
+          <IconButton
             type="text"
             icon={<ReloadOutlined spin={refreshing} />}
             size="small"
             title="Refresh"
             onClick={onRefresh}
-            aria-label="Refresh object list"
+            label="Refresh object list"
             style={{ color: TEXT_MUTED, transition: 'color 0.15s' }}
           />
         )}
         {/* A phone has no keyboard, and at 320 px this button left no room for the menu button. */}
         {onShowShortcuts && !isMobile && (
-          <Button
+          <IconButton
             type="text"
             icon={<QuestionCircleOutlined />}
             size="small"
-            title={`Keyboard shortcuts (press ? — or ${metaKeyLabel()}+/ for docs)`}
-            aria-label="Keyboard shortcuts"
+            title={`Keyboard shortcuts (press ?, or ${metaKeyLabel()}+/ for the docs)`}
+            label="Keyboard shortcuts"
             onClick={onShowShortcuts}
             style={{ color: TEXT_MUTED, transition: 'color 0.15s' }}
           />
         )}
         {/* Phones keep the header for navigation; the account menu has the toggle. */}
-        {!isMobile && <Button
+        {!isMobile && <IconButton
           type="text"
           icon={isDark ? <SunOutlined /> : <MoonOutlined />}
           size="small"
           title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           onClick={toggleTheme}
           style={{ color: TEXT_MUTED, transition: 'color 0.15s' }}
         />}

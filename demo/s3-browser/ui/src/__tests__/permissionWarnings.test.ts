@@ -66,7 +66,7 @@ test('invalidPatternWarnings: mid-pattern wildcard, whitespace, dedup', () => {
   {
     const w = invalidPatternWarnings(['beshu/*/thing']);
     assert.equal(w.length, 1);
-    assert.ok(w[0].includes('mid-pattern'));
+    assert.ok(w[0].includes('in the middle'));
   }
   // A plain space is a valid key character; a tab or U+00A0 is not.
   assert.deepEqual(invalidPatternWarnings(['beshu/a b/*']), []);

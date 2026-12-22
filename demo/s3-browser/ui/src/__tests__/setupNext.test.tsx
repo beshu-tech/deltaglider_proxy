@@ -99,9 +99,9 @@ test('a passed test lists the buckets, and an edit of a connection field voids i
   await user.type(await screen.findByRole('textbox', { name: 'Access Key ID' }), 'AKIAEXAMPLE');
   await user.type(screen.getByLabelText('Secret Access Key'), 'secret');
   await user.click(screen.getByRole('button', { name: 'Test Connection' }));
-  expect(await screen.findByText('Connected — 2 bucket(s) visible')).toBeInTheDocument();
+  expect(await screen.findByText('Connected: 2 bucket(s) visible')).toBeInTheDocument();
   await user.type(screen.getByRole('textbox', { name: 'Region' }), 'x');
-  expect(screen.queryByText('Connected — 2 bucket(s) visible')).toBeNull();
+  expect(screen.queryByText('Connected: 2 bucket(s) visible')).toBeNull();
 });
 
 test('Next on an empty admin step marks each missing field', async () => {
@@ -296,7 +296,7 @@ test('R3-17: focus follows the wizard: step title, first error, test result, Sta
   expect(await screen.findByText('Test the connection. Next needs a test that passes.')).toBeInTheDocument();
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Test Connection' })));
   await user.click(screen.getByRole('button', { name: 'Test Connection' }));
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Connected — 1 bucket(s) visible').closest('[data-wizard-focus]')));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Connected: 1 bucket(s) visible').closest('[data-wizard-focus]')));
   await user.click(screen.getByRole('button', { name: 'Next' }));
   await user.click(await screen.findByRole('button', { name: 'Next' }));
   expect(await screen.findByText('Enter an access key ID.')).toBeInTheDocument();

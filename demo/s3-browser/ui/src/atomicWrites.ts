@@ -46,8 +46,8 @@ export function encryptionUnavailableReason(
   if (state.kind !== 'missing') return null;
   if (serverReason) return serverReason;
   return state.verdict === 'non-cas'
-    ? `Encryption with a proxy key is not available on backend ${backend}: it does not support atomic writes (conditional writes), which encryption needs — see ${CAPABILITY_DOC_URL}`
-    : `Encryption with a proxy key is not available on backend ${backend} now: the proxy could not verify that it supports atomic writes, which encryption needs. Check again when the backend is reachable — see ${CAPABILITY_DOC_URL}`;
+    ? `Encryption with a proxy key is not available on backend ${backend}: it does not support atomic writes (conditional writes), which encryption needs. See ${CAPABILITY_DOC_URL}`
+    : `Encryption with a proxy key is not available on backend ${backend} now: the proxy could not verify that it supports atomic writes, which encryption needs. Check again when the backend is reachable. See ${CAPABILITY_DOC_URL}`;
 }
 
 /** Pure: the short reason of a disabled option or button that needs

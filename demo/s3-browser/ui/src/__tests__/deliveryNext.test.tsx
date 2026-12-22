@@ -366,7 +366,7 @@ test('a lost answer reads the settings again and says the save may have gone thr
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Destination ci-hook?' });
   const reads = http.callsTo('GET', ADVANCED).length;
   await user.click(within(ask).getByRole('button', { name: 'Delete' }));
-  expect(await within(ask).findByText(/The proxy did not answer, so the change may have been saved/)).toBeInTheDocument();
+  expect(await within(ask).findByText(/The proxy did not answer, so the change can be saved already/)).toBeInTheDocument();
   expect(http.callsTo('GET', ADVANCED).length).toBeGreaterThan(reads);
 });
 

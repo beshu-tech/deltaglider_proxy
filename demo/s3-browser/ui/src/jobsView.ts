@@ -170,13 +170,13 @@ export function runEndedMessage(row: JobRow, verb?: LifecycleVerb): { type: 'suc
   const label =
     input.scanned > 0 || row.trigger === 'oneoff' ? deriveMeter(input).label : 'the Runs tab has its counts';
   const what = `${kindLabel(row.kind)} "${row.name}"`;
-  if (row.status === 'failed') return { type: 'error', text: `${what}: the run failed${row.last_error ? ` — ${failureReason(row.last_error)}` : ''}` };
+  if (row.status === 'failed') return { type: 'error', text: `${what}: the run failed${row.last_error ? `: ${failureReason(row.last_error)}` : ''}` };
   if (row.progress.failed > 0)
-    return { type: 'warning', text: `${what}: the run finished with errors — ${label}` };
-  if (row.status === 'cancelled' || row.status === 'paused') return { type: 'warning', text: `${what}: the run stopped — ${label}` };
+    return { type: 'warning', text: `${what}: the run finished with errors; ${label}` };
+  if (row.status === 'cancelled' || row.status === 'paused') return { type: 'warning', text: `${what}: the run stopped; ${label}` };
   if (row.status === 'deferred')
-    return { type: 'warning', text: `${what}: the proxy stopped the run before its end${row.kind === 'replication' ? '; the next run goes on from there' : ''} — ${label}` };
-  return { type: 'success', text: `${what}: the run finished — ${label}` };
+    return { type: 'warning', text: `${what}: the proxy stopped the run before its end${row.kind === 'replication' ? '; the next run goes on from there' : ''}; ${label}` };
+  return { type: 'success', text: `${what}: the run finished; ${label}` };
 }
 
 /** refetchInterval for the unified jobs list. */
@@ -284,7 +284,7 @@ export function jobStrategyMix(
       key: 'verbatim',
       count: verbatim,
       label: 'shipped as-is',
-      hint: 'Delta bytes copied verbatim — no decompress, no recompress. The cheapest path.',
+      hint: 'The proxy copies the delta bytes as they are, with no decompress and no recompress. This is the cheapest path.',
       glyph: '⚡',
     },
     {
@@ -470,7 +470,7 @@ export function draftBlocksAction(
 ): string | null {
   if (action !== 'preview' && action !== 'run-now') return null;
   return edited.has(row.id)
-    ? 'Apply or discard your unsaved edits to this rule first — this would use the saved rule.'
+    ? 'Apply or discard your unsaved edits to this rule first. This action uses the saved rule.'
     : null;
 }
 
@@ -592,7 +592,7 @@ function stableJson(v: unknown): string {
  * row and the Runs tab, which poll until the run settles.
  */
 export function runNowMessage(_kind: JobKind, _result: unknown): string {
-  return 'Run started — progress shows in the row and the Runs tab';
+  return 'Run started. The progress shows in the row and in the Runs tab';
 }
 
 /**
@@ -751,7 +751,7 @@ export function rerunVerdictMeta(rerun: RerunVerdict): {
       return { label: 'Re-run fixes this', color: 'green', tone: 'good' };
     case 'conditional':
       return rerun.why === 'transient_copy_error_may_clear'
-        ? { label: 'Re-run may help', cause: 'transient error — retry', color: 'blue', tone: 'maybe' }
+        ? { label: 'Re-run may help', cause: 'transient error, retry', color: 'blue', tone: 'maybe' }
         : { label: 'Depends on timestamps', color: 'blue', tone: 'maybe' };
     case 'no': {
       // Gold = soft (an out-of-band delete is the real fix, nothing lied);
@@ -767,10 +767,10 @@ export function rerunVerdictMeta(rerun: RerunVerdict): {
               : rerun.why === 'orphan_needs_delete'
                 ? 'needs a delete'
                 : 'copy keeps failing';
-      return { label: "Re-run won't help", cause, color: soft ? 'gold' : 'red', tone: 'bad' };
+      return { label: 'A re-run does not help', cause, color: soft ? 'gold' : 'red', tone: 'bad' };
     }
     default:
-      return { label: "Re-run won't help", color: 'red', tone: 'bad' };
+      return { label: 'A re-run does not help', color: 'red', tone: 'bad' };
   }
 }
 
@@ -810,7 +810,7 @@ export function fixActionMeta(
       return {
         label: fix.foreign ? 'Delete foreign object' : 'Delete from destination',
         runnable: false,
-        how: 'Remove it via Browser → bulk delete.',
+        how: 'Remove it in Browser with a bulk delete.',
       };
     case 'resolve_copy_failure':
       return {

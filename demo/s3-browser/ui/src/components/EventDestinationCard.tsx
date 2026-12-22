@@ -24,6 +24,7 @@ import {
   type DestinationType,
   type WebhookHeaderRow,
 } from './webhookDeliveryPayload';
+import IconButton from './IconButton';
 
 const { Text } = Typography;
 
@@ -110,7 +111,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
         >
           Send test event
         </Button>
-        <Button icon={<DeleteOutlined />} onClick={remove} title="Remove destination" aria-label="Remove destination" />
+        <IconButton icon={<DeleteOutlined />} onClick={remove} title="Remove destination" label="Remove destination" />
       </div>
 
       {row.type === 'webhook' ? (
@@ -136,7 +137,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
           <FormField
             label="Headers"
             yamlPath={`${yamlBase}.headers`}
-            helpText="Static headers of every request, e.g. an Authorization bearer token. Values are stored masked; leave a masked value untouched to keep it."
+            helpText="Static headers of every request, for example an Authorization bearer token. Values are stored masked; leave a masked value untouched to keep it."
           >
             <RowListEditor<WebhookHeaderRow>
               items={row.headerRows}
@@ -162,7 +163,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
                     onChange={(value) => updateHeader({ value, masked: false })}
                     style={{ ...inputRadius, fontSize: 14, flex: 1 }}
                   />
-                  <Button icon={<DeleteOutlined />} onClick={removeHeader} title="Remove header" />
+                  <IconButton icon={<DeleteOutlined />} onClick={removeHeader} label="Remove header" />
                 </Space.Compact>
               )}
             />

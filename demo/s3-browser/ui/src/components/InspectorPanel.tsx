@@ -28,6 +28,7 @@ import { objectStorageHeadline, storageSentence } from '../deltaSummary';
 import { tint } from '../themeVars';
 import { Z } from '../theme';
 import { formatDateTime } from '../dateTime';
+import IconButton from './IconButton';
 
 const SHARE_DURATIONS = [
   { label: '1 hour', seconds: 3600 },
@@ -149,12 +150,12 @@ function ShareDurationButton({
         >
           Share
         </Button>
-        <Button
+        <IconButton
           type="primary"
           size="large"
           icon={<CaretDownOutlined rotate={open ? 180 : 0} />}
           onClick={() => setOpen(!open)}
-          aria-label="Choose link duration"
+          label="Choose link duration"
           aria-expanded={open}
         />
       </Space.Compact>
@@ -496,12 +497,12 @@ export default function InspectorPanel({
               <h2 className="dg-inspector-title">{fileNameBreakHints(fileName)}</h2>
               <div className="dg-inspector-key">{withBreakHints(object.key)}</div>
             </div>
-            <Button
+            <IconButton
               type="text"
               icon={<CloseOutlined />}
               onClick={onClose}
               size="small"
-              aria-label="Close inspector"
+              label="Close inspector"
               className="dg-inspector-close"
             />
           </div>
@@ -511,7 +512,7 @@ export default function InspectorPanel({
             {missing ? (
               <div role="status" style={{ fontFamily: 'var(--font-ui)' }}>
                 <div style={{ fontSize: 16, fontWeight: 600, color: TEXT_PRIMARY, marginBottom: SPACE.xs }}>Object not found</div>
-                <p style={{ fontSize: 13, color: TEXT_MUTED, margin: 0 }}>This object does not exist. It may have been deleted or moved.</p>
+                <p style={{ fontSize: 13, color: TEXT_MUTED, margin: 0 }}>This object does not exist. Its name can be wrong, or it can be moved or deleted.</p>
               </div>
             ) : (
               <>

@@ -543,8 +543,8 @@ export default function AnalyticsSection({ config }: Props) {
                     <>
                       {' '}
                       Weakest ratio: <span style={{ fontFamily: 'var(--font-mono)' }}>{worstScanned.bucket}</span>{' '}
-                      at {worstScanned.savingsPercent.toFixed(1)}% — content that's already
-                      compressed or rarely versioned won't delta well.
+                      at {worstScanned.savingsPercent.toFixed(1)}%. Content that is already
+                      compressed or rarely versioned does not compress well as a delta.
                     </>
                   )}
                 </div>

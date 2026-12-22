@@ -15,6 +15,7 @@ import {
 } from '../resourcePatternRows';
 import { useColors } from '../ThemeContext';
 import SimpleAutoComplete, { type AutoCompleteEntry, type AutoCompleteGroup } from './SimpleAutoComplete';
+import IconButton from './IconButton';
 
 
 interface ResourcePatternInputProps {
@@ -276,7 +277,8 @@ export default function ResourcePatternInput({ value, onChange, buckets = [], st
             </div>
             {rows.length > 1 && (
               // eslint-disable-next-line no-restricted-syntax -- removes an unsaved form input, not a stored record
-              <Button
+              <IconButton
+                label="Remove this resource"
                 type="text"
                 danger
                 size="small"

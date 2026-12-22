@@ -61,7 +61,7 @@ test('a save that did not touch the members sends no member field', async () => 
   // form opened; a description-only save must leave that alone.
   const user = userEvent.setup();
   renderWithQuery(<GroupsPanel initialGroupId={7} />);
-  const description = await screen.findByPlaceholderText('e.g. Development team access');
+  const description = await screen.findByPlaceholderText('Example: Development team access');
   await user.type(description, 'the dev team');
   await user.click(screen.getByTestId('group-save'));
   await waitFor(() => expect(http.callsTo('PUT', '/_/api/admin/groups/7')).toHaveLength(1));
@@ -105,12 +105,12 @@ test('a stale save is refused, and "Load current values" starts the form again f
   const server = storedGroup();
   const user = userEvent.setup();
   renderWithQuery(<GroupsPanel initialGroupId={7} />);
-  await user.type(await screen.findByPlaceholderText('e.g. Development team access'), 'mine');
+  await user.type(await screen.findByPlaceholderText('Example: Development team access'), 'mine');
   server.set({ description: 'theirs', version: 'v5' });
   await user.click(screen.getByTestId('group-save'));
   await user.click(await screen.findByRole('button', { name: 'Load current values' }));
-  await waitFor(() => expect(screen.getByPlaceholderText('e.g. Development team access')).toHaveValue('theirs'));
-  await user.type(screen.getByPlaceholderText('e.g. Development team access'), '!');
+  await waitFor(() => expect(screen.getByPlaceholderText('Example: Development team access')).toHaveValue('theirs'));
+  await user.type(screen.getByPlaceholderText('Example: Development team access'), '!');
   await user.click(screen.getByTestId('group-save'));
   await waitFor(() => expect(server.get().description).toBe('theirs!'));
 });

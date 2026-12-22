@@ -32,6 +32,7 @@ import { IAM_DIRTY_KEYS, confirmDiscardEdits, useDirtyFlag, useFormBaseline } fr
 import { useApplyHandler } from '../useDirtySection';
 import { confirmDialog } from '../confirmDialog';
 import { numericCompare } from '../utils';
+import IconButton from './IconButton';
 
 const { Text, Title } = Typography;
 
@@ -268,12 +269,12 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
         </>
       )}
       renderRowActions={readOnly ? undefined : group => (
-        <Button
+        <IconButton
           type="text"
           size="small"
           icon={<CopyOutlined />}
           title="Duplicate group"
-          aria-label={`Duplicate group ${group.name}`}
+          label={`Duplicate group ${group.name}`}
           onClick={() => void askClone(group)}
           className="dg-hover-reveal"
           style={{ padding: '2px 4px', minWidth: 0 }}
@@ -475,7 +476,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       </FormField>
 
       <FormField label="Description" style={{ marginBottom: 24 }}>
-        <Input value={description} onChange={e => setDescription(e.target.value)} placeholder="e.g. Development team access" disabled={readOnly} style={{ ...inputRadius }} />
+        <Input value={description} onChange={e => setDescription(e.target.value)} placeholder="Example: Development team access" disabled={readOnly} style={{ ...inputRadius }} />
       </FormField>
 
       <Divider style={{ margin: '16px 0 12px' }}>Permissions</Divider>

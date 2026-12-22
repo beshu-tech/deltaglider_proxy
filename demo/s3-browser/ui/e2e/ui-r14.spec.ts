@@ -89,7 +89,7 @@ async function backupZip(page: Page) {
   return { name: 'dgp-backup-r14.zip', mimeType: 'application/zip', buffer: await res.body() };
 }
 
-const CONFIG_ONLY_SENTENCE = /The configuration of the backup is restored.*Users, groups, OIDC providers and the admin password are kept as they were\./;
+const CONFIG_ONLY_SENTENCE = /The config, backends, bucket policies and secrets of the backup are restored, and the users, groups, OIDC providers and admin password stay as they were\./;
 
 test.describe('a Config only restore', () => {
   test.use({ viewport: { width: 1280, height: 900 } });

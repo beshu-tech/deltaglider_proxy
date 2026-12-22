@@ -160,7 +160,7 @@ function SavingsHero({ savings }: { savings: Savings }) {
       ) : figures.phase === 'ready' ? (
         <div className="next-hero__ready">
           <p className="next-hero__lead">Ready to measure your savings</p>
-          <p className="next-hero__reason">{`DeltaGlider stores versioned artifacts as binary deltas. Scan your ${figures.buckets} ${noun(figures.buckets, 'bucket')} to see how much you're really storing.`}</p>
+          <p className="next-hero__reason">{`DeltaGlider stores versioned artifacts as binary deltas. Scan your ${figures.buckets} ${noun(figures.buckets, 'bucket')} to see how much you really store.`}</p>
           <ScanControl savings={savings} />
         </div>
       ) : (

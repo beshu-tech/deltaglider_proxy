@@ -218,13 +218,13 @@ test('a 500 shows ONE error state and no empty state (UX harvest D17)', async ()
   http.on('GET', LIST, json({ error: 'db locked' }, 500));
   renderWithQuery(<EventOutboxPanel />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the event logDb locked.');
-  expect(screen.queryByText(/No object events have been recorded yet/)).toBeNull();
+  expect(screen.queryByText(/The proxy recorded no object events yet/)).toBeNull();
 });
 
 test('an empty log explains when events are recorded', async () => {
   http.on('GET', LIST, page([], { pending: 0, in_progress: 0, delivered: 0, failed: 0 }));
   renderWithQuery(<EventOutboxPanel />);
-  expect(await screen.findByText(/No object events have been recorded yet/)).toBeInTheDocument();
+  expect(await screen.findByText(/The proxy recorded no object events yet/)).toBeInTheDocument();
 });
 
 test('Purge asks first, then deletes the failed events and refetches the counts', async () => {

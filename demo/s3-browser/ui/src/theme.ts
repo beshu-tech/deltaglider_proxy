@@ -61,6 +61,7 @@ export const darkTheme = {
     colorSuccess: D.ACCENT_GREEN,
     colorError: D.ACCENT_RED,
     colorWarning: D.ACCENT_AMBER,
+    colorWarningText: D.ACCENT_AMBER,
     colorTextBase: D.TEXT_PRIMARY,
     // WCAG AA (4.5:1): text on the teal primary is dark, not white (2.5:1),
     // and the derived secondary/placeholder greys are lifted.
@@ -101,6 +102,8 @@ export const lightTheme = {
     colorSuccess: '#059669',
     colorError: L.ACCENT_RED,
     colorWarning: '#d97706',
+    // Warning TEXT uses the palette's text-grade amber: the fill seed is 3.2:1 on white.
+    colorWarningText: L.ACCENT_AMBER,
     colorTextBase: L.TEXT_PRIMARY,
     borderRadius: 8,
   },
@@ -151,6 +154,7 @@ export function antdTheme(style: ThemeStyle, isDark: boolean) {
       ...(isDark
         ? { colorSuccess: c.ACCENT_GREEN, colorError: c.ACCENT_RED, colorWarning: c.ACCENT_AMBER }
         : { colorSuccess: '#2f8f6b', colorError: '#c22a3e', colorWarning: '#e0a100' }),
+      colorWarningText: c.ACCENT_AMBER,
       // Info is calm ink on paper, not AntD's blue (the style has no blue).
       // The tints are set, not derived: AntD derives muddy ones from a grey seed.
       colorInfo: c.TEXT_SECONDARY,
@@ -204,6 +208,7 @@ function xpTheme(isDark: boolean) {
       ...(isDark
         ? { colorSuccess: c.ACCENT_GREEN, colorError: c.ACCENT_RED, colorWarning: c.ACCENT_AMBER }
         : { colorSuccess: '#2f9a2f', colorError: c.ACCENT_RED, colorWarning: '#e08a00' }),
+      colorWarningText: c.ACCENT_AMBER,
       colorInfo: c.ACCENT_BLUE,
       fontSize: 13,
       controlHeight: 28,

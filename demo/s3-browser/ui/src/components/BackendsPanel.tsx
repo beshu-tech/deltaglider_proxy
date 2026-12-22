@@ -337,8 +337,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
           {routedHere > 0 ? (
             <>
               <strong>{routedHere} bucket{routedHere === 1 ? '' : 's'}</strong> currently route
-              {routedHere === 1 ? 's' : ''} here — their objects stay on disk but become
-              unreachable until re-routed or migrated.{' '}
+              {routedHere === 1 ? 's' : ''} here. Their objects stay on disk but become
+              unreachable until you re-route or migrate them.{' '}
             </>
           ) : (
             'No buckets route here. '
@@ -661,8 +661,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                   title={b.health.status === 'erroring' ? 'Backend degraded' : 'Backend unavailable'}
                   description={
                     b.health.status === 'erroring'
-                      ? `${healthLabel(b.health)} Requests are NOT blocked — the backend is reachable but fails some requests. Re-probed every 30s.`
-                      : `${healthLabel(b.health)} Buckets routed to this backend answer 503 until it recovers — re-probed every 30s, or use 'Test connection' after fixing it.`
+                      ? `${healthLabel(b.health)} Requests are not blocked. The backend is reachable but fails some requests. The proxy checks it again by itself.`
+                      : `${healthLabel(b.health)} Buckets routed to this backend answer 503 until it recovers. The proxy checks it again by itself, or you can use 'Test connection' after you fix it.`
                   }
                   style={{ marginTop: 8 }}
                 />
@@ -691,7 +691,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                   description={
                     <>
                       <LinkifiedText
-                        text={`Encrypted buckets ${(b.read_only_buckets ?? []).join(', ')} are read-only: reads work, writes are refused. Move them to a backend with atomic writes with a migrate job — see ${CAPABILITY_DOC_URL}`}
+                        text={`Encrypted buckets ${(b.read_only_buckets ?? []).join(', ')} are read-only: reads work, writes are refused. Move them to a backend with atomic writes with a migrate job. See ${CAPABILITY_DOC_URL}`}
                       />
                       <div style={{ marginTop: 8 }}>
                         <CheckAgainButton backend={b.name} />
@@ -707,8 +707,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                   showIcon
                   title={
                     b.capability.if_match === 'unquoted'
-                      ? 'Conditional writes: verified by live probe (this backend wants the ETag unquoted in If-Match, as Ceph RGW does) — safe for multi-instance client writes'
-                      : 'Conditional writes: verified by live probe — safe for multi-instance client writes'
+                      ? 'Conditional writes: verified by live probe (this backend needs the ETag without quotes in If-Match, as Ceph RGW does). This is safe for client writes from more than one instance'
+                      : 'Conditional writes: verified by live probe. This is safe for client writes from more than one instance'
                   }
                   style={{ marginTop: 8 }}
                 />
@@ -724,7 +724,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                         'This backend cannot host the coordination bucket or multi-instance ' +
                         'client-writable buckets. It remains a safe replication target: mark its ' +
                         `buckets replication_target_only. Proxy encryption needs atomic writes too, ` +
-                        `so it is not offered here. — see ${CAPABILITY_DOC_URL}`
+                        `so it is not offered here. See ${CAPABILITY_DOC_URL}`
                       }
                     />
                   }
@@ -740,7 +740,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                   description={
                     <>
                       <LinkifiedText
-                        text={`${sentenceCase(b.capability_words ?? 'The proxy could not verify the backend')}. Writes to its encrypted buckets wait (503, retried) and encryption changes are refused until a check succeeds — see ${CAPABILITY_DOC_URL}`}
+                        text={`${sentenceCase(b.capability_words ?? 'The proxy could not verify the backend')}. Writes to its encrypted buckets wait (503, retried) and encryption changes are refused until a check succeeds. See ${CAPABILITY_DOC_URL}`}
                       />
                       <div style={{ marginTop: 8 }}>
                         <CheckAgainButton backend={b.name} />

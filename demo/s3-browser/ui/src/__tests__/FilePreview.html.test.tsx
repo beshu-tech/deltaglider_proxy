@@ -36,7 +36,7 @@ test('Source shows the markup as text', async () => {
   renderWithQuery(<FilePreview bucket="releases" open object={object()} onClose={() => {}} />);
   await screen.findByTitle('Preview of notes.html');
   fireEvent.click(screen.getByText('Source'));
-  expect((await screen.findByLabelText('Source of notes.html')).textContent).toBe(PAGE);
+  expect((await screen.findByText((_, el) => el?.tagName === 'PRE' && el.textContent === PAGE)).textContent).toBe(PAGE);
   expect(screen.queryByTitle('Preview of notes.html')).toBeNull();
 });
 

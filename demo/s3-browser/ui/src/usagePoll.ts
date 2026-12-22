@@ -30,7 +30,7 @@ export function usagePollStep(
 ): UsagePollStep {
   if ('error' in outcome) {
     const err = outcome.error;
-    if (isSessionExpired(err)) return { kind: 'fail', error: 'Session expired — sign in again' };
+    if (isSessionExpired(err)) return { kind: 'fail', error: 'The session expired. Sign in again.' };
     if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
       return { kind: 'fail', error: normalizeUiError(err, 'Compute size failed') };
     }

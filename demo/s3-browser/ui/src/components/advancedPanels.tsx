@@ -651,7 +651,7 @@ export function LimitsPanel({ onSessionExpired }: PanelProps) {
         <SectionHeader
           icon={<CloudOutlined />}
           title="Request limits"
-          description="Protect the server from overload and abuse. Set via environment variables; changing any requires a restart."
+          description="Protect the server from overload and abuse. Set them with environment variables. A change needs a restart."
         />
         {readOnlyField(
           'Request timeout (seconds)',

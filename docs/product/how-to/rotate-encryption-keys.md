@@ -26,7 +26,7 @@ In the admin UI:
    ![The hetzner-fsn1 backend uses AES-256-GCM with the key id hetzner-2026-06; the arrow points at the Rotate key button.](/_/screenshots/rotate-key-button.webp)
 
 3. The browser generates a new key and shows it once. Click **Copy to clipboard**, and store the key in your secrets manager. Keep the old key too, because you need both for a while.
-4. Select the checkbox **I have stored this key safely**, and click **Apply**.
+4. Select the checkbox **I stored this key safely**, and click **Apply**.
 
    The admin UI sends only the new key. The proxy moves the current key and its id into the legacy slot. New writes now use the new key. A read picks the new key or the legacy key by the key fingerprint that each object carries. The admin UI cannot set `key_id`, so the new key gets the id `fp-` followed by the 16 hexadecimal characters of its fingerprint.
 

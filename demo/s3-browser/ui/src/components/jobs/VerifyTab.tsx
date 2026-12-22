@@ -737,7 +737,7 @@ export function ParityResult({
               outcome.cap_hit
                 ? 'Only part of the mirror was checked'
                 : unresolved > 0
-                  ? `${unresolved.toLocaleString()} ${noun(unresolved, 'object')} couldn't be read`
+                  ? `${unresolved.toLocaleString()} ${noun(unresolved, 'object')} could not be read`
                   : 'Only part of the mirror was checked'
             }
             description={
@@ -959,7 +959,7 @@ function DeepVerifyAffordance({ c }: { c: ReturnType<typeof useColors> }) {
           Want byte-level certainty?
         </Text>
         <Text type="secondary" style={{ fontSize: 13, color: c.TEXT_MUTED, lineHeight: 1.5 }}>
-          This audit compares recorded metadata — it doesn't re-read the destination's bytes.
+          This audit compares recorded metadata. It does not read the bytes of the destination again.
           Deep verify (coming soon) will reconstruct a sample of objects and re-hash them to prove
           they actually restore.
         </Text>

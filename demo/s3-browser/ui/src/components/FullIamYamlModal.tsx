@@ -219,9 +219,9 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
             }
           />
           <Paragraph type="secondary" style={{ marginBottom: 8 }}>
-            This is the entire IAM state — users, groups, OAuth providers, and
-            group-mapping rules — as declarative <Text code>access:</Text> YAML.
-            Re-import it on another instance via <Text strong>Import full IAM</Text>.
+            This is the entire IAM state (users, groups, OAuth providers and
+            group-mapping rules) as declarative <Text code>access:</Text> YAML.
+            Re-import it on another instance with <Text strong>Import full IAM</Text>.
           </Paragraph>
           {error && <PlainErrorAlert error={error} />}
           <Input.TextArea

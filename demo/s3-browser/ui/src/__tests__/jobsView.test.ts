@@ -334,7 +334,7 @@ test('rerunVerdictMeta (the policy-aware verdict chip)', () => {
   // conditional/transient → "Re-run may help" (a stalled/slow read may clear on retry).
   assert.deepEqual(
     rerunVerdictMeta({ verdict: 'conditional', why: 'transient_copy_error_may_clear' }),
-    { label: 'Re-run may help', cause: 'transient error — retry', color: 'blue', tone: 'maybe' },
+    { label: 'Re-run may help', cause: 'transient error, retry', color: 'blue', tone: 'maybe' },
   );
   // THE LIE — skip-if-dest-exists mismatch: a HARD no (red). The verdict label is
   // now a fixed short chip; the specific cause moved to `cause` (de-dup fix so the
@@ -343,7 +343,7 @@ test('rerunVerdictMeta (the policy-aware verdict chip)', () => {
     const m = rerunVerdictMeta({ verdict: 'no', why: 'policy_skips_existing_dest' });
     assert.equal(m.color, 'red', 'policy-skip is a hard (red) no');
     assert.equal(m.tone, 'bad');
-    assert.equal(m.label, "Re-run won't help");
+    assert.equal(m.label, 'A re-run does not help');
     assert.match(m.cause ?? '', /skips existing destination/);
   }
   // dest newer / copy failing — also hard (red) no.
@@ -595,13 +595,13 @@ test('stepPendingReverify (run-now → verify after the run settles)', () => {
 test('runNowMessage (run-now is async for both rule kinds → no fake count)', () => {
   // Both kinds answer 202 {status:'running'}: a count would be meaningless.
   const m = runNowMessage('replication', { status: 'running', objects_copied: 0 });
-  assert.equal(m, 'Run started — progress shows in the row and the Runs tab');
+  assert.equal(m, 'Run started. The progress shows in the row and in the Runs tab');
   assert.equal(/0 objects/.test(m), false);
   assert.equal(
     runNowMessage('lifecycle', { status: 'running', run_id: 7, objects_affected: 0 }),
-    'Run started — progress shows in the row and the Runs tab',
+    'Run started. The progress shows in the row and in the Runs tab',
   );
-  assert.equal(runNowMessage('lifecycle', null), 'Run started — progress shows in the row and the Runs tab');
+  assert.equal(runNowMessage('lifecycle', null), 'Run started. The progress shows in the row and in the Runs tab');
 });
 
 test('runsPollInterval (the Runs tab polls while a run is in flight)', () => {

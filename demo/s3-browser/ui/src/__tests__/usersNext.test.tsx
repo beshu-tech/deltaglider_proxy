@@ -233,7 +233,7 @@ test('a pattern the server refuses keeps Add Rule off and says why', async () =>
   await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' }), 'releases/*/x');
   await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
   expect(within(dialog).getByRole('button', { name: 'Add Rule' })).toBeDisabled();
-  expect(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' })).toHaveAccessibleDescription(/mid-pattern/);
+  expect(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' })).toHaveAccessibleDescription(/in the middle of the pattern/);
 });
 
 test('Enabled applies at once; a refusal puts the switch back and offers Retry', async () => {

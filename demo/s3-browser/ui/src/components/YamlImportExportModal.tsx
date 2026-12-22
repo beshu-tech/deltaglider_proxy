@@ -40,6 +40,7 @@ import { useCopyToClipboard } from '../useCopyToClipboard';
 import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
 import { persistFailureText } from '../applySection';
+import { warningSentence } from '../next/settingWrite';
 
 const { Text, Paragraph } = Typography;
 
@@ -149,6 +150,9 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     }
   }, [yaml, onApplied, version]);
 
+  // The refusal is said once: a warning that the error already holds is not listed again.
+  const shownWarnings = warnings.filter((w) => !error || !error.text.includes(w.replace(/\.$/, '')));
+
   const title =
     mode === 'export' ? (
       <>
@@ -183,7 +187,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
           <Paragraph type="secondary" style={{ marginBottom: 8 }}>
             This is the canonical four-section YAML of the current
             runtime config. Secrets (SigV4 credentials, bootstrap
-            password hash, AES master key) are redacted — you must
+            password hash, AES master key) are redacted. You must
             refill them from your secret manager on the target side.
             Drop the output into <Text code>deltaglider_proxy.yaml</Text>,
             point the server at it with{' '}
@@ -271,15 +275,15 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
               showIcon
             />
           )}
-          {warnings.length > 0 && (
+          {shownWarnings.length > 0 && (
             <Alert
               type="warning"
-              title={`${warnings.length} warning${warnings.length === 1 ? '' : 's'}`}
+              title={`${shownWarnings.length} warning${shownWarnings.length === 1 ? '' : 's'}`}
               description={
                 <ul style={{ margin: '4px 0', paddingLeft: 16 }}>
-                  {warnings.map((w, i) => (
+                  {shownWarnings.map((w, i) => (
                     <li key={i} style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12 }}>
-                      <LinkifiedText text={w} />
+                      <LinkifiedText text={warningSentence(w)} />
                     </li>
                   ))}
                 </ul>

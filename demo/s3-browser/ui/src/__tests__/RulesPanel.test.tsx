@@ -96,7 +96,7 @@ describe('run-now', () => {
     await user.click(within(jobRow()).getByRole('button', { name: 'Run Now: nightly-dr' }));
 
     expect(http.callsTo('POST', RUN_NOW)).toHaveLength(1);
-    expect(await screen.findByText('Run started — progress shows in the row and the Runs tab')).toBeInTheDocument();
+    expect(await screen.findByText('Run started. The progress shows in the row and in the Runs tab')).toBeInTheDocument();
 
     // Immediate refetch (invalidate), not the idle poll. A running rule shows
     // its live meter.
@@ -168,7 +168,7 @@ describe('run-now', () => {
     await waitFor(() => expect(runNow()).toBeDisabled());
     expect(runNow()).toHaveAttribute(
       'title',
-      'Apply or discard your unsaved edits to this rule first — this would use the saved rule.',
+      'Apply or discard your unsaved edits to this rule first. This action uses the saved rule.',
     );
     expect(within(jobRow()).getByText('edited')).toBeInTheDocument();
     expect(http.callsTo('POST', RUN_NOW)).toHaveLength(0);

@@ -177,7 +177,7 @@ export function verdictTone(o: ParityOutcome): VerdictTone {
 export function legacyBody(o: ParityOutcome): string {
   if (o.in_sync) return `All ${o.matched.toLocaleString()} ${noun(o.matched, 'object')} match. No missing files, no extras.`;
   const realDiffs = o.missing_on_dest + o.orphan_on_dest + o.checksum_mismatch;
-  if (realDiffs === 0) return `Nothing is missing or different, but some objects couldn't be fully verified.`;
+  if (realDiffs === 0) return `Nothing is missing or different, but some objects could not be fully verified.`;
   return `${o.matched.toLocaleString()} of ${o.source_objects.toLocaleString()} source objects match. Some are missing or different on the destination.`;
 }
 

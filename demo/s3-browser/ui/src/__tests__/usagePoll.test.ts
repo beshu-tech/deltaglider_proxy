@@ -67,7 +67,7 @@ test('transient errors retry', () => {
 
 test('non-retryable errors stop at once', () => {
   const expired = usagePollStep(1, JOB, { error: new ApiError('Unauthorized', 401) });
-  assert.deepEqual(expired, { kind: 'fail', error: 'Session expired — sign in again' });
+  assert.deepEqual(expired, { kind: 'fail', error: 'The session expired. Sign in again.' });
   assert.equal(
     kind(usagePollStep(1, JOB, { error: new ApiError('Forbidden', 403, 'admin_session_required', 'sign in as an admin') })),
     'fail',

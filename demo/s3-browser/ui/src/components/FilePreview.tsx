@@ -9,6 +9,7 @@ import { getPreviewMode, MAX_TEXT_PREVIEW } from './filePreviewMode';
 import { plainError } from '../plainError';
 import { EmptyState, ErrorState, LoadingState } from './StatePlaceholders';
 import { SPACE } from './shared-styles';
+import ScrollBox from './ScrollBox';
 import HtmlPreview from './HtmlPreview';
 import { MAX_HTML_PREVIEW } from './htmlPreviewRules';
 
@@ -165,7 +166,7 @@ export default function FilePreview({ open, object, bucket, onClose }: FilePrevi
       )}
 
       {!loading && error == null && textContent && (
-        <pre style={{
+        <ScrollBox as="pre" label={`Contents of ${filename}`} style={{
           background: colors.BG_BASE,
           border: `1px solid ${colors.BORDER}`,
           borderRadius: 8,
@@ -181,7 +182,7 @@ export default function FilePreview({ open, object, bucket, onClose }: FilePrevi
           color: colors.TEXT_PRIMARY,
         }}>
           {textContent}
-        </pre>
+        </ScrollBox>
       )}
 
       {unreadable && (

@@ -86,7 +86,7 @@ export function reconcileActionsForScope(actions: string[], prefixScoped: boolea
  */
 export function grantSummary(actions: string[]): string {
   const held = effectiveActions(actions);
-  if (held.size === 0) return 'No actions selected — this grant does nothing.';
+  if (held.size === 0) return 'No actions selected. This grant does nothing.';
   if (held.size === ATOMIC_ACTIONS.length) {
     return 'Full control, including bucket-level operations. Grants *.';
   }

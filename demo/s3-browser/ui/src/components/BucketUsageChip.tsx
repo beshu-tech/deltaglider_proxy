@@ -68,7 +68,7 @@ export default function BucketUsageChip({
   if (unavailable) {
     return (
       <span
-        title={`Backend unreachable — the stored size/count can't be verified. ${healthCauseSentence(unavailable)}`}
+        title={`Backend unreachable. The stored size and count cannot be verified. ${healthCauseSentence(unavailable)}`}
         style={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -98,7 +98,7 @@ export default function BucketUsageChip({
     scope +
     (data.last_scan_at != null
       ? `Last full scan ${relativeTime(data.last_scan_at * 1000)}`
-      : 'Not reconciled — the running total of writes and deletes may be off (never scanned, the last scan ran while writes changed the bucket, or a write could not read the object it replaced); ⟳ to reconcile when no writes are running') +
+      : 'Not reconciled: the running total of writes and deletes can be wrong (the bucket was never scanned, the last scan ran while writes changed the bucket, or a write could not read the object it replaced). Use ⟳ to reconcile when no writes are running') +
     (estimate
       ? '. The last scan could not read the size of some objects, so it kept the running total' +
         `; the scan estimated about ${formatBytes(estimate.logical_bytes)} in ${estimate.object_count.toLocaleString()} ${noun(estimate.object_count, 'object')}`

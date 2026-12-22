@@ -90,7 +90,7 @@ export async function resolveIamIdentity(
   }
 }
 
-const NOT_ADMIN_TEXT = 'Admin access denied — invalid credentials or insufficient permissions';
+const NOT_ADMIN_TEXT = 'Admin access denied: the credentials are not valid or the user has no admin permission';
 
 export type LoginAsResult = { ok: true } | { ok: false; status: number; error: string };
 

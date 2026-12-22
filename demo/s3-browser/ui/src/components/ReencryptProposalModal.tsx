@@ -105,7 +105,7 @@ export default function ReencryptProposalModal({
       const res = await startReencrypt(selected);
       if (res.started.length > 0) {
         messageApi.success(
-          `Started for ${res.started.map((s) => s.bucket).join(', ')} — track progress on the Jobs page`
+          `Started for ${res.started.map((s) => s.bucket).join(', ')}. Track the progress on the Jobs page`
         );
       }
       for (const e of res.errors) {

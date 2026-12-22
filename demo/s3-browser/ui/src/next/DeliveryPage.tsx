@@ -62,7 +62,7 @@ const WAIT = 'A change is being saved';
 const CHANGED = 'The delivery settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. Look again, then retry';
 const TUNING_CHANGED =
   'The delivery settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours. Nothing was saved. Cancel, open Delivery Tuning again, then retry';
-const LOST = 'The proxy did not answer, so the change may have been saved. Look at the settings, then retry if needed';
+const LOST = 'The proxy did not answer, so the change can be saved already. Look at the settings, then retry if needed';
 
 /** No answer came: a network failure or a gateway error. The write may have been stored. */
 const isLost = (e: unknown) => e instanceof TypeError || (e instanceof DOMException && e.name === 'AbortError') || (e instanceof ApiError && (e.status === 502 || e.status === 504));

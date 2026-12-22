@@ -149,7 +149,7 @@ test('revoke-user warns when the revocation was not persisted', async () => {
   await user.type(screen.getByRole('textbox', { name: 'Sign out every session of an identity' }), 'backup-bot');
   await user.click(screen.getByRole('button', { name: 'Revoke key' }));
   await user.click(within(await lastDialog()).getByRole('button', { name: 'Sign out all sessions' }));
-  expect(await screen.findByText(/could NOT be persisted/)).toBeInTheDocument();
+  expect(await screen.findByText(/the revocation was not saved/)).toBeInTheDocument();
 });
 
 // C39: an identity that no listed session uses is said so before anything is sent.

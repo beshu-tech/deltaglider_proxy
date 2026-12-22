@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Button } from 'antd';
 import { CloseOutlined, FileZipOutlined } from '@ant-design/icons';
 import type { ListedObject } from '../fileFormats';
 import { compressedNotice, compressedNoticeDismissed, dismissCompressedNotice } from '../listingNotes';
 import { useNavigation } from '../NavigationContext';
 import { cssVar, noticeBand } from '../themeVars';
 import { SPACE, TYPE } from './shared-styles';
+import IconButton from './IconButton';
 
 interface Props {
   /** The listed objects of the folder on screen, with their storage type when listed. */
@@ -56,11 +56,11 @@ export default function CompressedFilesNotice({ objects, location }: Props) {
           {note.linkLabel}
         </a>
       </span>
-      <Button
+      <IconButton
         type="text"
         size="small"
         icon={<CloseOutlined />}
-        aria-label="Dismiss the compressed files notice"
+        label="Dismiss the compressed files notice"
         onClick={() => {
           dismissCompressedNotice(location);
           setClosed((n) => n + 1);

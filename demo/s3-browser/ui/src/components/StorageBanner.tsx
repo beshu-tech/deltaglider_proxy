@@ -6,6 +6,7 @@ import { storageBannerCopy } from '../storageStatusView';
 import { isAdminStatus } from '../adminApi';
 import { useStorageStatus } from '../queries/storageStatus';
 import { TYPE, SPACE } from './shared-styles';
+import IconButton from './IconButton';
 
 /**
  * Admin pages only: a line when the disk is filling up or uploads are paused,
@@ -45,7 +46,7 @@ export default function StorageBanner({ enabled, onFix }: { enabled: boolean; on
         <Button type="link" size="small" onClick={onFix} style={{ padding: 0, fontWeight: 600 }}>
           Open Storage<span className="sr-only"> on the System page</span>
         </Button>
-        {!urgent && <Button type="text" aria-label="Dismiss" icon={<CloseOutlined />} onClick={() => dismiss(copy.text)} />}
+        {!urgent && <IconButton type="text" label="Dismiss" icon={<CloseOutlined />} onClick={() => dismiss(copy.text)} />}
       </span>
     </div>
   );

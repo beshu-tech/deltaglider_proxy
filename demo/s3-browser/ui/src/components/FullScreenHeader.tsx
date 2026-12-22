@@ -3,6 +3,7 @@ import { ArrowLeftOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { useIsNarrow } from '../useIsNarrow';
 import { BREAKPOINT } from './shared-styles';
+import IconButton from './IconButton';
 
 interface Props {
   title: string;
@@ -91,11 +92,11 @@ export default function FullScreenHeader({ title, onBack, leading, extra, onShow
       <div style={{ minWidth: phone ? 0 : 100, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
         {extra}
         {onShowShortcuts && (
-          <Button
+          <IconButton
             type="text"
             icon={<QuestionCircleOutlined />}
             title="Keyboard shortcuts (press ?)"
-            aria-label="Keyboard shortcuts"
+            label="Keyboard shortcuts"
             onClick={onShowShortcuts}
             style={{ color: 'var(--chrome-muted)' }}
           />

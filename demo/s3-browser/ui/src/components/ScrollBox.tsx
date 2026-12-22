@@ -1,9 +1,20 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, type CSSProperties, type ReactNode } from 'react';
 import { useScrollFocus } from '../hooks/useScrollFocus';
 
-/** A docs table's own scroll box: a keyboard user can scroll it when it overflows. */
-export default function ScrollBox({ label, className, style, children }: { label: string; className: string; style?: React.CSSProperties; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
+interface Props {
+  label: string;
+  className?: string;
+  style?: CSSProperties;
+  /** `pre` for a block of text. */
+  as?: 'div' | 'pre';
+  testId?: string;
+  children: ReactNode;
+}
+
+/** THE scroll box of text and tables: a keyboard user reaches it, with a name, while it overflows. */
+export default function ScrollBox({ label, className, style, as = 'div', testId, children }: Props) {
+  const ref = useRef<HTMLDivElement & HTMLPreElement>(null);
   useScrollFocus(ref, label);
-  return <div ref={ref} className={className} style={style}>{children}</div>;
+  const Tag = as;
+  return <Tag ref={ref} className={className} style={style} data-testid={testId}>{children}</Tag>;
 }

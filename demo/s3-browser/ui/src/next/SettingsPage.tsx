@@ -40,6 +40,9 @@ import { useOpenGoTo } from './frameContext';
 import { docHref } from './docsView';
 import { classicAdminHref, SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
+/** The pages whose table gets room to the right: a name or an object key is not cut while the page has free space. */
+const TABLE_PAGES: ReadonlySet<string> = new Set(['users', 'groups', 'events']);
+
 export interface SettingsPageProps {
   route: SettingsRoute;
   /** The query string (the list filter and sort). */
@@ -139,7 +142,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
           {!narrow && !board && <div className="next-side">{sidebar}</div>}
           {narrow && !board && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="settings-main" ref={mainRef} tabIndex={-1} className="next-main">
-            <div className={board ? 'next-clamp next-clamp--board' : route.page === 'users' || route.page === 'groups' ? 'next-clamp next-clamp--table' : 'next-clamp'}>
+            <div className={board ? 'next-clamp next-clamp--board' : TABLE_PAGES.has(route.page) ? 'next-clamp next-clamp--table' : 'next-clamp'}>
               {route.page === 'backends' && <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'backend' && <BackendDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'buckets' && (

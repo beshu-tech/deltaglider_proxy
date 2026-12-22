@@ -93,7 +93,7 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
     try {
       await createMigrateJob(...args);
       messageApi.success(
-        `Migration of ${effectiveBucket} → ${target} started — track progress on the Jobs page`
+        `Migration of ${effectiveBucket} → ${target} started. Track the progress on the Jobs page`
       );
       qc.invalidateQueries({ queryKey: qk.jobs.all() });
       qc.invalidateQueries({ queryKey: qk.backends.origins() });

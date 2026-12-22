@@ -60,10 +60,10 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
             onChange={(e) => setMode(e.target.value as SlackMode)}
             style={{ display: 'flex', gap: 0 }}
           >
-            <Radio.Button value="webhook" style={{ fontSize: 14 }} title="Post via a hooks.slack.com Incoming Webhook URL">
+            <Radio.Button value="webhook" style={{ fontSize: 14 }} title="Post to a hooks.slack.com Incoming Webhook URL">
               Incoming Webhook
             </Radio.Button>
-            <Radio.Button value="bot" style={{ fontSize: 14 }} title="Post via the Slack Web API with a bot token">
+            <Radio.Button value="bot" style={{ fontSize: 14 }} title="Post with the Slack Web API and a bot token">
               Bot token
             </Radio.Button>
           </Radio.Group>
@@ -101,7 +101,7 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
           <FormField
             label="Icon emoji (optional)"
             yamlPath={`${yamlBase}.icon_emoji`}
-            helpText="A Slack emoji shortcode used as the avatar, e.g. :package:."
+            helpText="A Slack emoji shortcode used as the avatar, for example :package:."
           >
             <Input
               value={row.iconEmoji}

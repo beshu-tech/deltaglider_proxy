@@ -37,6 +37,7 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useDeltaEfficiency, useTriggerDeltaEfficiencyScan, type ScanProgress } from '../queries/deltaEfficiency';
 import { tint } from '../themeVars';
 import { efficiencyHeadline, efficiencyLabel, formatDeltaToReference, regressionsOf, summarizeEfficiency, VERDICT_ORDER } from '../deltaEfficiencyView';
+import IconButton from './IconButton';
 
 /**
  * Per-row verification state, keyed by prefix. Stored at the
@@ -384,17 +385,17 @@ function VerifyExplainer() {
         ⓘ
       </span>
       <div>
-        <b style={{ color: colors.TEXT_PRIMARY }}>What you're seeing is a fast proxy metric</b> —
+        <b style={{ color: colors.TEXT_PRIMARY }}>This is a fast proxy metric:</b>{' '}
         the ratio of each prefix's typical delta to its reference baseline.
         It flags wrong-baseline cases reliably but
-        {' '}<b>can't tell you whether DeltaGlider is actually saving bytes versus storing
+        {' '}<b>cannot tell you whether DeltaGlider is actually saving bytes versus storing
         originals as-is</b>, because that needs per-file HEAD requests the bulk
         scan deliberately skips.
         <br />
         Click <b>▶ Verify</b> on any row to send those HEAD requests just for
-        that prefix (~1 second for a few hundred files). You'll get the true
-        savings number — positive (DeltaGlider is helping) or negative (you'd be
-        better off without DeltaGlider on this prefix).
+        that prefix (~1 second for a few hundred files). You get the true
+        savings number: positive (DeltaGlider helps) or negative (the prefix is
+        smaller without DeltaGlider).
       </div>
     </div>
   );
@@ -803,15 +804,16 @@ function RatioRow({
             ▶
           </Button>
         </HoverHint>
-        <HoverHint hint="Copy s3:// URI">
-          <Button
+        <>
+          <IconButton
+            label="Copy s3:// URI"
             size="small"
             type="text"
             icon={<CopyOutlined style={{ fontSize: 11 }} />}
             onClick={() => void copy(`s3://${r.bucket}/${r.prefix}/`)}
             style={{ padding: 0, width: 20, height: 20, minWidth: 0 }}
           />
-        </HoverHint>
+        </>
       </div>
     </div>
   );

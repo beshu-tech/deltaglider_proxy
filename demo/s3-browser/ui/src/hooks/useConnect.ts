@@ -83,7 +83,7 @@ export function useConnect({ onConnect, usersUrl }: { onConnect: (outcome: Conne
       const looksLocked = /bootstrap|mismatch|recover/i.test(reason || '');
       return {
         ok: false,
-        error: looksLocked ? `${reason} — open Settings (/_/) to recover.` : reason ? `Could not reach the S3 API: ${reason}` : SIGN_IN_TEXT.unreachable,
+        error: looksLocked ? `${reason}. Open Settings (/_/) to recover.` : reason ? `Could not reach the S3 API: ${reason}` : SIGN_IN_TEXT.unreachable,
       };
     }
     if (result.buckets && result.buckets.length > 0) setBucket(result.buckets[0]);

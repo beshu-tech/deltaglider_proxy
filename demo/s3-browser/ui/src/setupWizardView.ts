@@ -72,13 +72,13 @@ export function stepFromSearch(search: string): number {
 export const SETUP_TEXT = {
   eyebrow: 'First-run setup',
   title: 'Get DeltaGlider Proxy running in under 3 minutes.',
-  intro: 'Five quick questions. Every answer is editable later via the admin GUI or by hand-editing your YAML.',
+  intro: 'Five quick questions. You can change every answer later in the admin GUI or in your YAML.',
   checking: 'Checking the current configuration…',
   pickTitle: 'Where should data live?',
   pickCaption: 'This proxy needs a backing store. Pick the one that matches your infrastructure. You can always change this later.',
   filesystemTitle: 'Filesystem',
   filesystemHint: 'good for homelab + local development',
-  filesystemText: "Store objects as files on a local directory. Zero external dependencies — start and you're running.",
+  filesystemText: 'Store objects as files on a local directory. There are no external dependencies. Start and it runs.',
   s3Title: 'S3-compatible',
   s3Hint: 'recommended for production',
   s3Text: 'Target AWS S3, MinIO, Hetzner Object Storage, Backblaze, Cloudflare R2, or any SigV4-compatible endpoint. This proxy becomes a delta-compression + access-control layer on top.',
@@ -87,7 +87,7 @@ export const SETUP_TEXT = {
   pathEnvCaption: 'The environment sets this directory. Its value is shown below.',
   pathHelp: 'Must be writable by the proxy user.',
   s3ConnectTitle: 'Connect to your S3-compatible store',
-  s3ConnectCaption: "Enter the endpoint and credentials. Test the connection before you continue: you can't go on until the test passes, because a typo is easier to catch now than later.",
+  s3ConnectCaption: 'Enter the endpoint and credentials. Test the connection before you continue. You cannot go on until the test passes, because a typo is easier to find now than later.',
   s3ConnectEnvCaption: 'Environment variables connect this proxy to its S3 store. Their values are shown below.',
   endpointHelp: 'Leave empty for AWS default. Start with https://. The proxy refuses an http:// or loopback endpoint (such as a local MinIO) unless you set allow_local: true on the backend in the YAML file, or DGP_BACKEND_ALLOW_LOCAL=true, so this wizard cannot set one up.',
   regionHelp: 'Region of the S3 endpoint. Required by AWS SigV4; many S3-compatible stores accept any value.',
@@ -96,9 +96,9 @@ export const SETUP_TEXT = {
   s3EnvNote: 'Environment variables give these settings, so there is nothing to enter or test here.',
   noBuckets: 'The backend has no buckets. The proxy creates them when you need them.',
   adminTitle: 'Create your admin credentials',
-  adminCaption: 'Bootstrap SigV4 credentials that S3 clients (including this browser) use to sign requests. These are the "first admin" — additional IAM users get created from the Users panel later.',
+  adminCaption: 'Bootstrap SigV4 credentials that S3 clients (including this browser) use to sign requests. These are the "first admin". You add more IAM users later in the Users panel.',
   adminKeyHelp: '4+ characters. Convention: uppercase, starts with AKIA.',
-  adminSecretHelp: "At least 12 characters. Use a password manager; you won't see this again after Save.",
+  adminSecretHelp: 'At least 12 characters. Use a password manager. The secret is not shown again after Save.',
   confirmHelp: 'Paste it again to catch typos.',
   publicTitle: 'A public bucket?',
   publicCaption: 'Do you want to let anyone read one of your buckets anonymously? Typical cases: a docs site, a public release feed, a CDN origin. You can skip this and add public buckets later from Storage → Buckets.',
@@ -108,7 +108,7 @@ export const SETUP_TEXT = {
   publicYesText: 'Anyone can download objects from this bucket without credentials. The wizard does not create the bucket: it must exist, or you create it under Buckets with this name.',
   bucketNameHelp: 'Lowercase letters, digits, dots, and hyphens, 3 to 63 characters. The wizard makes this bucket publicly readable.',
   reviewTitle: 'Review + apply',
-  reviewCaption: 'This is the YAML that the wizard will apply. Save it somewhere safe for GitOps — the admin GUI can regenerate it any time via Export YAML.',
+  reviewCaption: 'This is the YAML that the wizard will apply. Save it somewhere safe for GitOps. The admin GUI can make it again at any time with Export YAML.',
   nextHeading: 'What happens next',
   nextItems: [
     'The YAML is applied in-memory and persisted to disk.',
@@ -184,7 +184,7 @@ export function publicBucketError(s: Pick<WizardState, 'enablePublicBucket' | 'p
 
 /** The title of a finished connection test. */
 export function testTitle(t: TestOutcome): string {
-  return t.success ? `Connected — ${t.buckets?.length ?? 0} bucket(s) visible` : 'Connection failed';
+  return t.success ? `Connected: ${t.buckets?.length ?? 0} bucket(s) visible` : 'Connection failed';
 }
 
 /** The body of a finished connection test: the buckets it saw, or the failure text. */

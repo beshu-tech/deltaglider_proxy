@@ -843,7 +843,7 @@ function EmptyHero({
         <div style={{ fontSize: 13, color: colors.TEXT_MUTED, lineHeight: 1.55, maxWidth: 380 }}>
           DeltaGlider stores versioned artifacts as binary deltas. Scan your{' '}
           {bucketCount > 0 ? `${bucketCount} ` : ''}bucket{bucketCount === 1 ? '' : 's'} to see how
-          much you're really storing.
+          much you really store.
         </div>
         {n > 0 && (
           <button

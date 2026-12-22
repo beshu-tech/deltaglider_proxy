@@ -37,10 +37,10 @@ In the admin UI:
    The browser generates a random 256-bit key (`crypto.getRandomValues`) and shows it once, under **Generated key (64 hex chars, shown ONCE)**. The key does not go to the server before you click **Apply**.
 
 4. Click **Copy to clipboard**, and store the key in your secrets manager.
-5. Select the checkbox **I have stored this key safely**. **Apply** stays disabled until you select it.
+5. Select the checkbox **I stored this key safely**. **Apply** stays disabled until you select it.
 6. Click **Apply**.
 
-   ![The encryption editor of hetzner-fsn1 holds a generated key, which is hidden here; callout 4 marks Copy to clipboard, callout 5 marks the I have stored this key safely checkbox, and callout 6 marks Apply.](/_/screenshots/encrypt-key.webp)
+   ![The encryption editor of hetzner-fsn1 holds a generated key, which is hidden here; callout 4 marks Copy to clipboard, callout 5 marks the I stored this key safely checkbox, and callout 6 marks Apply.](/_/screenshots/encrypt-key.webp)
 
 7. When the buckets of `hetzner-fsn1` already hold objects, the dialog **Encrypt backend hetzner-fsn1?** opens. It says how many objects the buckets hold that are not encrypted yet, and that a re-encrypt job encrypts them in the background while they stay readable. For a bucket whose backend keeps old versions, the dialog also has the box **Also delete the old unencrypted versions**. Leave it clear, unless the old plaintext versions must go: the job then deletes them for good, and they cannot be restored ([details](../reference/encryption.md#old-versions-on-a-versioned-backend)). Click **Encrypt**.
 

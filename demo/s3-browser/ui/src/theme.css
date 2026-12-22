@@ -2432,3 +2432,8 @@ code, kbd, pre, samp, .ant-typography code,
   display: block;
   padding-inline-end: 32px;
 }
+
+/* A drawer title can shrink below its text, so a long rule name is cut in the middle by TruncatedName. */
+.ant-drawer-title {
+  min-width: 0;
+}

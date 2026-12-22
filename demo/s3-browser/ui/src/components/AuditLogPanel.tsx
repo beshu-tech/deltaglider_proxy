@@ -39,6 +39,7 @@ import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useIsNarrow } from '../useIsNarrow';
 import TruncatedName from './TruncatedName';
+import ScrollBox from './ScrollBox';
 import { formatDateTime } from '../dateTime';
 import { identifierWords } from '../words';
 import { auditTargetWords, auditUser } from '../auditWords';
@@ -181,7 +182,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
   /** Desktop: the table — ONE grid owns the column tracks; the header and
    *  every row are subgrids of it, so all rows share the same widths. */
   const table = (rows: Entry[]) => (
-    <div style={{ ...card, overflowX: 'auto', overflowY: 'hidden' }}>
+    <ScrollBox label="Audit log" style={{ ...card, overflowX: 'auto', overflowY: 'hidden' }}>
       <div
         style={{
           display: 'grid',
@@ -243,7 +244,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
           </div>
         ))}
       </div>
-    </div>
+    </ScrollBox>
   );
 
   return (
@@ -265,7 +266,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
         <Input
           aria-label="Filter audit entries"
           size="middle"
-          placeholder="Filter by action, user, IP or path"
+          placeholder={narrow ? 'Action, user, IP or path' : 'Filter by action, user, IP or path'}
           prefix={<SearchOutlined style={{ color: colors.TEXT_MUTED }} />}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}

@@ -131,12 +131,12 @@ test('the restore summary says when the bootstrap password was kept', () => {
   expect(restoreSummaryLines(base, 'preserve-bootstrap').join('\n')).not.toContain('bootstrap');
 });
 
-test('a config-only restore says what it restored and what it kept, with no user counts', () => {
+test('a config-only restore is one plain sentence with no user counts', () => {
   const none = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
-  const text = restoreSummaryLines(none, 'config-only').join('\n');
-  expect(text).toContain('The configuration of the backup is restored');
-  expect(text).toContain('Users, groups, OIDC providers and the admin password are kept as they were.');
-  expect(text).not.toMatch(/\b0 users|imported|deleted/);
+  const lines = restoreSummaryLines(none, 'config-only');
+  expect(lines).toEqual([
+    'The config, backends, bucket policies and secrets of the backup are restored, and the users, groups, OIDC providers and admin password stay as they were.',
+  ]);
 });
 
 test('an IAM restore names the deleted entries only when there are some', () => {
@@ -146,6 +146,6 @@ test('an IAM restore names the deleted entries only when there are some', () => 
   expect(quiet).not.toContain('deleted');
   const loud = restoreSummaryLines({ ...base, users_deleted: 3, groups_deleted: 1 }, 'full').join('\n');
   expect(loud).toContain('3 users and 1 group that the backup does not hold were deleted.');
-  expect(loud).toContain('The configuration of the backup is restored');
-  expect(restoreSummaryLines(base, 'iam-only').join('\n')).not.toContain('The configuration of the backup');
+  expect(loud).toContain('The config, backends, bucket policies and secrets of the backup are restored.');
+  expect(restoreSummaryLines(base, 'iam-only').join('\n')).not.toContain('of the backup are restored');
 });

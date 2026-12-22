@@ -100,7 +100,7 @@ export function replicationRuleFieldErrors(rule: ReplicationRuleConfig): Partial
 const FIELD_WORDS: Record<string, string> = {
   expire_after: 'Expire after',
   min_age: 'Ignore objects younger than',
-  protect_younger_than: "Don't delete anything younger than",
+  protect_younger_than: 'Keep objects younger than',
   interval: 'Interval',
 };
 

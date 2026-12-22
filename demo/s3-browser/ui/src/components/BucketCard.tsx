@@ -363,7 +363,7 @@ export default function BucketCard({
   }
   if (!real) {
     chips.push(
-      <Chip key="missing" tone={colors.ACCENT_AMBER} title="No bucket with this name exists yet — the policy applies once it's created.">
+      <Chip key="missing" tone={colors.ACCENT_AMBER} title="No bucket with this name exists yet. The policy applies when the bucket is created.">
         Bucket not found
       </Chip>
     );
@@ -415,7 +415,7 @@ export default function BucketCard({
       <Chip
         key="prevloc"
         tone={colors.ACCENT_AMBER}
-        title="A restore under another name: remove the old names after the re-encrypt job has sealed the objects for this bucket."
+        title="A restore under another name: remove the old names after the re-encrypt job seals the objects for this bucket."
       >
         {previousText}
       </Chip>

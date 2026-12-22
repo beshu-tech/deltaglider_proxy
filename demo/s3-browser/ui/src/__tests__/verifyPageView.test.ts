@@ -176,8 +176,8 @@ describe('findings', () => {
     const run = findingRow(finding());
     expect(run).toMatchObject({ key: 'a/b.zip', issue: { label: 'Missing on dest', tone: 'warn' }, why: 'Re-run fixes this · The object was never copied', fix: { label: 'Run the rule', runnable: true } });
     const del = findingRow(finding({ kind: 'orphan_on_dest', remediation: { reason: 'never_copied', reason_detail: 'x', rerun_helps: { verdict: 'no', why: 'orphan_needs_delete' }, fix: { action: 'delete_from_dest', foreign: false }, fix_detail: 'd' } } as Partial<ParityFinding>));
-    expect(del.fix).toEqual({ label: 'Delete from destination', how: 'Remove it via Browser → bulk delete', runnable: false });
-    expect(del.why).toBe("Re-run won't help · needs a delete");
+    expect(del.fix).toEqual({ label: 'Delete from destination', how: 'Remove it in Browser with a bulk delete', runnable: false });
+    expect(del.why).toBe('A re-run does not help · needs a delete');
   });
 
   test('a finding with no remediation keeps the old detail and the verifier', () => {

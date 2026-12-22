@@ -302,7 +302,7 @@ export function stopAsk(run: StopSubject, opts: { notBefore?: number | null; now
     if (preFlip) {
       // The phase is from the last read: the switch-over can start before the stop arrives.
       lines.push(
-        `If the stop arrives before the switch-over, the proxy deletes the copies this job made on ${target}, and bucket ${name} stays on its current backend. A new migration then copies again from the start. If the switch-over has started, a stop does not undo it`,
+        `If the stop arrives before the switch-over, the proxy deletes the copies this job made on ${target}, and bucket ${name} stays on its current backend. A new migration then copies again from the start. Once the switch-over starts, a stop does not undo it`,
       );
     } else {
       lines.push(`The switch-over to ${target} is done or under way, and a stop does not undo it`);

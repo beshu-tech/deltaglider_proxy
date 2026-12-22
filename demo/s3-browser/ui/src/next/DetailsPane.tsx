@@ -104,7 +104,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
     return (
       <UtilityPane title={<Breakable text={name} />} mode={mode} onClose={onClose} closeLabel="Close Details">
         <div role="status">
-          <Placeholder icon="warning" title="Object Not Found" description="This object does not exist. It may have been deleted or moved." />
+          <Placeholder icon="warning" title="Object Not Found" description="This object does not exist. Its name can be wrong, or it can be moved or deleted." />
         </div>
       </UtilityPane>
     );

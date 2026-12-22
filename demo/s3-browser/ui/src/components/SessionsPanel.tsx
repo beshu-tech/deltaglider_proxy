@@ -131,7 +131,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
       const res = await revokeUserMutation.mutateAsync(key);
       const local = `Revoked ${res.revoked_local} session${res.revoked_local === 1 ? '' : 's'} locally`;
       if (!res.persisted) {
-        message.warning(`${local} — but the revocation could NOT be persisted; sessions on OTHER instances stay valid. Retry, or restart the peers.`);
+        message.warning(`${local}, but the revocation was not saved. Sessions on other instances stay valid. Retry, or restart the peers.`);
       } else {
         message.success(`${local}; peers converge within ~${Math.ceil((res.propagation_bound_secs ?? 300) / 60)} min`);
       }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Alert, Button, Drawer } from 'antd';
+import { Alert, Drawer } from 'antd';
 import { MenuOutlined } from '@ant-design/icons';
 import { THEME_STYLES, useColors, useTheme } from '../ThemeContext';
 import { AppstoreOutlined, BgColorsOutlined } from '@ant-design/icons';
@@ -36,6 +36,7 @@ import { useAdminGate } from './admin/useAdminGate';
 import RestoreBackupModal from './admin/RestoreBackupModal';
 import { DECLARATIVE_IMPORT_BLOCKED } from '../iamImportSummary';
 import { configFileNote } from '../configFileNote';
+import IconButton from './IconButton';
 
 /**
  * Resolve an incoming `subPath` to a canonical leaf of the 7-group IA.
@@ -343,12 +344,12 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
         onShowShortcuts={onShowShortcuts}
         leading={
           isNarrow ? (
-            <Button
+            <IconButton
               size="small"
               type="text"
               icon={<MenuOutlined />}
               onClick={() => setMobileNavOpen(true)}
-              aria-label="Open navigation"
+              label="Open navigation"
               style={{ color: colors.TEXT_MUTED }}
             />
           ) : null

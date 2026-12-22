@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { Button, Typography, message } from 'antd';
+import { Typography, message } from 'antd';
 import { UserOutlined, CopyOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { getUsers } from '../adminApi';
@@ -26,6 +26,7 @@ import { buildViewUrl, parseAdminQuery } from '../urlState';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { IAM_DIRTY_KEYS, confirmDiscardEdits } from '../useDirtyFlag';
 import { tint } from '../themeVars';
+import IconButton from './IconButton';
 
 const { Text } = Typography;
 
@@ -311,12 +312,12 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
         );
       }}
       renderRowActions={readOnly ? undefined : user => (
-        <Button
+        <IconButton
           type="text"
           size="small"
           icon={<CopyOutlined />}
           title="Duplicate user with fresh credentials"
-          aria-label={`Duplicate ${user.name} with fresh credentials`}
+          label={`Duplicate ${user.name} with fresh credentials`}
           onClick={() => void askClone(user)}
           className="dg-hover-reveal"
           style={{ padding: '2px 4px', minWidth: 0, flexShrink: 0 }}

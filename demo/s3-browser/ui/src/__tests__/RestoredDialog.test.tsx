@@ -11,5 +11,5 @@ test('the result of a restore offers one action: Reload', () => {
   const dialog = screen.getByRole('dialog', { name: 'Backup Restored' });
   const buttons = screen.getAllByRole('button').map((b) => b.textContent).filter(Boolean);
   expect(buttons).toEqual(['Reload']);
-  expect(dialog).toHaveTextContent('The configuration of the backup is restored');
+  expect(dialog).toHaveTextContent('the users, groups, OIDC providers and admin password stay as they were');
 });

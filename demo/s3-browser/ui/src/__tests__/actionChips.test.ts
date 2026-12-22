@@ -44,7 +44,7 @@ test('toggleAction: collapse to / expand from "*"', () => {
 });
 
 test('grantSummary — plain-language captions', () => {
-  assert.equal(grantSummary([]), 'No actions selected — this grant does nothing.');
+  assert.equal(grantSummary([]), 'No actions selected. This grant does nothing.');
   assert.equal(grantSummary(['*']), 'Full control, including bucket-level operations. Grants *.');
   assert.equal(grantSummary(['list', 'read']), 'Browse & download. Grants list, read.');
   assert.equal(grantSummary(['read', 'write', 'list']), 'Browse, download & upload. Grants list, read, write.');

@@ -312,9 +312,9 @@ test('runEndedMessage says how a run the operator started ended', () => {
   const lc = row({ id: 'lifecycle:x', kind: 'lifecycle', name: 'expire', trigger: 'scheduled' });
   assert.deepEqual(runEndedMessage({ ...lc, status: 'completed' }), {
     type: 'success',
-    text: 'Lifecycle "expire": the run finished — the Runs tab has its counts',
+    text: 'Lifecycle "expire": the run finished; the Runs tab has its counts',
   });
-  assert.equal(runEndedMessage({ ...lc, status: 'failed', last_error: 'bucket gone' }).text, 'Lifecycle "expire": the run failed — bucket gone');
+  assert.equal(runEndedMessage({ ...lc, status: 'failed', last_error: 'bucket gone' }).text, 'Lifecycle "expire": the run failed: bucket gone');
   assert.equal(runEndedMessage({ ...lc, status: 'completed', progress: { ...lc.progress, failed: 1 } }).type, 'warning');
   // A deferred run names no time: a full destination disk waits at least 5 minutes, a job gate about one.
   const deferred = runEndedMessage({ ...lc, status: 'deferred' }).text;
@@ -327,7 +327,7 @@ test('runEndedMessage says how a run the operator started ended', () => {
       { ...lc, status: 'completed', progress: { processed: 3, skipped: 0, failed: 0, bytes: 0 } },
       'delete',
     ).text,
-    'Lifecycle "expire": the run finished — 3 deleted',
+    'Lifecycle "expire": the run finished; 3 deleted',
   );
   const w = startJobWatch('lifecycle:x', { last_run_at: 5 }, 0, true);
   assert.equal(w.announce, true);

@@ -473,12 +473,12 @@ export default function BackendEncryptionEditor({
               <div style={{ marginTop: 8 }}>
                 <Checkbox
                   data-testid="encryption-key-stored"
-                  aria-label="I have stored this encryption key safely"
+                  aria-label="I stored this encryption key safely"
                   checked={storedSafelyChecked}
                   onChange={(e) => setStoredSafelyChecked(e.target.checked)}
                 >
                   <Text style={{ fontSize: 12 }}>
-                    I have stored this key safely. I understand that losing it makes encrypted
+                    I stored this key safely. I understand that losing it makes encrypted
                     objects on backend <code>{backendName}</code> unrecoverable.
                   </Text>
                 </Checkbox>

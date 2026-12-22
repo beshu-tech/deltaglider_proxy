@@ -53,6 +53,7 @@ import { useColors } from '../ThemeContext';
 import { useCardStyles, contentColumn, CONTENT_FORM } from './shared-styles';
 import { METHODS } from '../schemas/admissionSchema';
 import SectionHeader from './SectionHeader';
+import ScrollBox from './ScrollBox';
 import FormField from './FormField';
 
 const { Text, Paragraph } = Typography;
@@ -436,7 +437,9 @@ function ReasonPath({ result }: { result: TraceResponse }) {
   lines.push(`  → decision: ${admission.decision}${admission.status ? ` ${admission.status}` : ''}${admission.message ? ` ${admission.message}` : ''}`);
 
   return (
-    <pre
+    <ScrollBox
+      as="pre"
+      label="Request trace"
       style={{
         margin: 0,
         padding: 16,
@@ -456,7 +459,7 @@ function ReasonPath({ result }: { result: TraceResponse }) {
         {/* the outcome section above names where the request stops */}
         {`\n(auth=${authLabel}) See the outcome above for where the request stops.`}
       </span>
-    </pre>
+    </ScrollBox>
   );
 }
 

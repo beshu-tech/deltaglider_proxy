@@ -494,7 +494,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
               <EmptyState
                 compact
                 icon={<InboxOutlined />}
-                title="No object events have been recorded yet"
+                title="The proxy recorded no object events yet"
                 hint={RECORDS_HINT}
               />
             ) : (

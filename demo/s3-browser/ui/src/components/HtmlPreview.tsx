@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Segmented, Switch, Typography } from 'antd';
 import { useColors } from '../ThemeContext';
 import { SPACE } from './shared-styles';
+import ScrollBox from './ScrollBox';
 import { buildPreviewDocument, isolationNote, sandboxFlags, type HtmlPreviewOptions } from './htmlPreviewRules';
 
 const { Text } = Typography;
@@ -85,8 +86,9 @@ export default function HtmlPreview({ html, filename }: HtmlPreviewProps) {
           }}
         />
       ) : (
-        <pre
-          aria-label={`Source of ${filename}`}
+        <ScrollBox
+          as="pre"
+          label={`Source of ${filename}`}
           style={{
             background: colors.BG_BASE,
             border: `1px solid ${colors.BORDER}`,
@@ -104,7 +106,7 @@ export default function HtmlPreview({ html, filename }: HtmlPreviewProps) {
           }}
         >
           {html}
-        </pre>
+        </ScrollBox>
       )}
     </div>
   );

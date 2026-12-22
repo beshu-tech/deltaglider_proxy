@@ -183,7 +183,7 @@ const REPLICATION_SPEC: RuleKindSpec<ReplicationConfig, ReplicationRuleConfig> =
       'The switch for every replication rule. While it is off, no rule copies on schedule or on events. Each rule also has its own Enabled switch.',
     tickLabel: 'Check for due rules every',
     tickPath: 'storage.replication.tick_interval',
-    tickHelp: 'How often the scheduler looks for a rule whose interval has passed. A duration such as 30s or 1m. The minimum is 5s.',
+    tickHelp: 'How often the scheduler looks for a rule whose interval is over. A duration such as 30s or 1m. The minimum is 5s.',
     tickPlaceholder: '30s',
     tickMin: TICK_MIN.replication,
   },

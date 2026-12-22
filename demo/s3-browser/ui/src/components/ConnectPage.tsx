@@ -9,6 +9,7 @@ import { useColors, useTheme } from '../ThemeContext';
 import PlainErrorAlert from './PlainErrorAlert';
 import MaskedSecretInput from './MaskedSecretInput';
 import { SPACE } from './shared-styles';
+import IconButton from './IconButton';
 
 const { Text } = Typography;
 
@@ -298,13 +299,13 @@ export default function ConnectPage({ onConnect, showError }: Props) {
 
         {/* After the form in the tab order (it sits top-right on screen):
             the fields come first. */}
-        <Button
+        <IconButton
           type="text"
           shape="circle"
           size="small"
           icon={isDark ? <MoonOutlined /> : <SunOutlined />}
           title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           onClick={toggleTheme}
           className="dg-login-theme-toggle"
         />

@@ -37,6 +37,7 @@ import { confirmDialog } from '../confirmDialog';
 import { tint } from '../themeVars';
 import { formatDate } from '../dateTime';
 import { firstField, focusWhenPresent } from '../kit/focus';
+import IconButton from './IconButton';
 
 const { Text } = Typography;
 
@@ -414,7 +415,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
         <Text type="secondary" style={{ fontSize: 12 }}>
           {readOnly
             ? 'No mapping rules. Declare them under access.group_mapping_rules in your YAML config.'
-            : 'No rules configured. Add allowed email patterns (e.g. *@company.com) and assign them to groups.'}
+            : 'No rules configured. Add allowed email patterns, such as *@company.com, and assign them to groups.'}
         </Text>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.xs, marginBottom: SPACE.md }}>
@@ -754,10 +755,10 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
             <span key={i}>{part}{i < all.length - 1 && <>/<wbr /></>}</span>
           ))}
         </code>
-        <Button
+        <IconButton
           size="small" icon={<CopyOutlined />}
           title="Copy callback URL"
-          aria-label="Copy callback URL"
+          label="Copy callback URL"
           onClick={() => { void copy(callbackUrl, { successMessage: 'Callback URL copied' }); }}
         />
       </div>

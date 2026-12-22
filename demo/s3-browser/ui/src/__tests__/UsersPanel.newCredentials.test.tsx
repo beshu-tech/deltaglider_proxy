@@ -4,7 +4,7 @@
  * Pins the browser-review blocker: selecting the new user writes ?user=<id>
  * into the URL, and the URL-sync effect then cleared the credentials, so the
  * secret flashed for one render and was gone. The secret now sits in a modal
- * that only the admin's explicit "I have copied it" closes.
+ * that only the admin's explicit "I copied it" closes.
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -68,7 +68,7 @@ async function expectSecretModal(user: ReturnType<typeof userEvent.setup>, ak: s
   await act(async () => {});
   expect(screen.getByRole('dialog', { name: /save these credentials/i })).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: /copy secret key/i })).toBeInTheDocument();
-  await user.click(within(dialog).getByRole('button', { name: /i have copied it/i }));
+  await user.click(within(dialog).getByRole('button', { name: /i copied it/i }));
   await waitFor(() => expect(screen.queryByText(SECRET)).not.toBeInTheDocument());
 }
 

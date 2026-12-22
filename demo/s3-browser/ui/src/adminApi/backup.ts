@@ -82,7 +82,7 @@ export class ImportBackupError extends Error {
       rawBody ||
       'backup import failed';
     const upstream = response?.upstream_status ? ` (upstream ${response.upstream_status})` : '';
-    super(`Import failed: ${status}${upstream} — ${detail.slice(0, 700)}`);
+    super(`Import failed: ${status}${upstream}. ${detail.slice(0, 700)}`);
     this.name = 'ImportBackupError';
     this.status = status;
     this.response = response;

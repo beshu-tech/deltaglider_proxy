@@ -209,3 +209,14 @@ for (const { name, colors: c, antd: t } of ALL_THEMES) {
     assert.deepEqual(fails, []);
   });
 }
+
+// R15-4: AntD draws warning text (Typography type="warning") with colorWarningText, never with the fill seed.
+for (const { name, colors: c, antd: t } of ALL_THEMES) {
+  test(`${name}: warning text reaches 4.5:1 on every surface`, () => {
+    const tok = theme.getDesignToken(t as ThemeConfig) as unknown as Record<string, string>;
+    const fails = Object.entries({ BG_BASE: c.BG_BASE, BG_SIDEBAR: c.BG_SIDEBAR, BG_CARD: c.BG_CARD, BG_ELEVATED: c.BG_ELEVATED })
+      .filter(([, bg]) => !meetsAA(ratio(tok.colorWarningText, bg)))
+      .map(([n, bg]) => `colorWarningText ${tok.colorWarningText} on ${n} ${bg}: ${ratio(tok.colorWarningText, bg).toFixed(2)}`);
+    assert.deepEqual(fails, []);
+  });
+}

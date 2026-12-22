@@ -31,6 +31,7 @@ import {
 } from '../bucketEncryption';
 import { useColors } from '../ThemeContext';
 import MaskedSecretInput from './MaskedSecretInput';
+import ScrollBox from './ScrollBox';
 
 const { Text } = Typography;
 
@@ -237,12 +238,14 @@ export default function BucketKeySetup({ bucket, backend, usedKeyIds = [], onCha
         When you apply here, the proxy writes the key into the config file. To keep it out of the
         file, set it in an environment variable and reference it from the YAML instead:
       </Text>
-      <pre
-        data-testid="bucket-key-yaml"
+      <ScrollBox
+        as="pre"
+        label="Bucket key YAML"
+        testId="bucket-key-yaml"
         style={{ fontSize: 11, background: colors.BG_CARD, padding: 8, borderRadius: 6, margin: '4px 0 0', overflowX: 'auto' }}
       >
         {`${envVar}=<the key>\n\n${yaml}`}
-      </pre>
+      </ScrollBox>
     </div>
   );
 }

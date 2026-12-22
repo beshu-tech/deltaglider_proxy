@@ -34,7 +34,7 @@ import {
   arrayMove,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Button, Tag, Typography } from 'antd';
+import { Tag, Typography } from 'antd';
 import {
   DragOutlined,
   EditOutlined,
@@ -45,6 +45,7 @@ import { actionKind } from '../schemas/admissionSchema';
 import { useColors } from '../ThemeContext';
 import RowActionsMenu from './RowActionsMenu';
 import { tint } from '../themeVars';
+import IconButton from './IconButton';
 
 const { Text } = Typography;
 
@@ -172,13 +173,13 @@ function SortableRow({ block, onEdit, onDelete }: RowProps) {
       </RuleRowText>
 
       {/* Edit */}
-      <Button
+      <IconButton
         size="small"
         type="text"
         icon={<EditOutlined />}
         onClick={onEdit}
         title="Edit this rule"
-        aria-label={`edit ${block.name}`}
+        label={`edit ${block.name}`}
       />
 
       {/* Remove: behind "⋯", confirmed by the menu. */}

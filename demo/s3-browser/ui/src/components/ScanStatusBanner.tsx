@@ -106,7 +106,7 @@ export default function ScanStatusBanner({
               </span>
             )}
             {staleCount > 0 && (
-              <span style={{ color: colors.ACCENT_AMBER }} title="Cached results older than 6 hours. Data may have drifted — re-scan for fresh numbers.">
+              <span style={{ color: colors.ACCENT_AMBER }} title="Cached results older than 6 hours. The data can be out of date. Scan again for fresh numbers.">
                 {' '}· <strong>{staleCount}</strong> stale (&gt;6h) — re-scan for fresh numbers
               </span>
             )}

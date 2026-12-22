@@ -12,7 +12,6 @@
  * saved. Rows answer hover with a surface tint and a glow on the
  * saved field.
  */
-import { Button } from 'antd';
 import { useState } from 'react';
 import { PlayCircleOutlined, StopOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
@@ -26,6 +25,7 @@ import TruncatedName from './TruncatedName';
 import { savingsColors } from '../savings';
 import { tint } from '../themeVars';
 import { formatDateTime } from '../dateTime';
+import IconButton from './IconButton';
 
 interface Props {
   bucketRows: BucketRow[];
@@ -369,25 +369,25 @@ function FleetRow({
 
       {/* action */}
       {b.scanning ? (
-        <Button
+        <IconButton
           size="small"
           danger
           icon={<StopOutlined />}
           onClick={() => onStopOne(b.bucket)}
           style={{ gridArea: 'action' }}
-          title={`Stop scanning ${b.bucket}`}
+          label={`Stop scanning ${b.bucket}`}
         />
       ) : isQueuedNonHead ? (
-        <Button
+        <IconButton
           size="small"
           type="default"
           icon={<StopOutlined />}
           onClick={() => onStopOne(b.bucket)}
           style={{ gridArea: 'action' }}
-          title={`Remove ${b.bucket} from scan queue`}
+          label={`Remove ${b.bucket} from scan queue`}
         />
       ) : (
-        <Button
+        <IconButton
           size="small"
           type="text"
           icon={b.completedAt ? <ReloadOutlined /> : <PlayCircleOutlined />}
@@ -398,7 +398,7 @@ function FleetRow({
               ? `Rescan ${b.bucket} (scanned ${relativeTime(b.completedAt)})`
               : `Scan ${b.bucket}`
           }
-          aria-label={b.completedAt ? `Rescan ${b.bucket}` : `Scan ${b.bucket}`}
+          label={b.completedAt ? `Rescan ${b.bucket}` : `Scan ${b.bucket}`}
           disabled={!scansLoaded}
         />
       )}

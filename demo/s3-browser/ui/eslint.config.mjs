@@ -167,7 +167,7 @@ const UI_RULES = {
     {
       // Destructive row actions go in <RowActionsMenu> (⋯ + confirm), not a red trash per row.
       selector:
-        "JSXOpeningElement[name.name='Button']:has(JSXAttribute[name.name='danger']):has(JSXAttribute[name.name='icon'] JSXIdentifier[name='DeleteOutlined'])",
+        "JSXOpeningElement[name.name=/^(Button|IconButton)$/]:has(JSXAttribute[name.name='danger']):has(JSXAttribute[name.name='icon'] JSXIdentifier[name='DeleteOutlined'])",
       message: 'Put destructive row actions in <RowActionsMenu> (⋯ with a confirmation), not a red trash button.',
     },
     {

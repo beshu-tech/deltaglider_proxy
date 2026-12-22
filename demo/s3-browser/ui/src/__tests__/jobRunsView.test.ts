@@ -265,7 +265,7 @@ describe('Stop confirmation: true in every branch', () => {
     const a = ask(run({ kind: 'migrate', phase: 'copy', scope: { bucket: 'releases', target: 'aws-dr' }, detail: { delete_source: true } }));
     expect(a.title).toBe('Stop the Migration of releases?');
     expect(a.text).toBe(
-      'If the stop arrives before the switch-over, the proxy deletes the copies this job made on backend aws-dr, and bucket releases stays on its current backend. A new migration then copies again from the start. If the switch-over has started, a stop does not undo it',
+      'If the stop arrives before the switch-over, the proxy deletes the copies this job made on backend aws-dr, and bucket releases stays on its current backend. A new migration then copies again from the start. Once the switch-over starts, a stop does not undo it',
     );
   });
 

@@ -105,12 +105,12 @@ pub fn advisories(cfg: &Config, env: &EnvView) -> Vec<Advisory> {
 fn rule_shared_rate_limit_bucket(_cfg: &Config, env: &EnvView) -> Option<Advisory> {
     (env.rate_limit_enabled && !env.trust_proxy_headers).then(|| {
         Advisory::warn(
-            "Auth rate limiting is enabled but DGP_TRUST_PROXY_HEADERS is off. Behind a \
-             reverse proxy (Coolify/Traefik/nginx/ALB) every client collapses onto ONE \
-             rate-limit bucket — the proxy's IP — so one client's failures can lock out \
-             everyone. Set DGP_TRUST_PROXY_HEADERS=true and DGP_TRUSTED_PROXY_CIDRS to the \
-             proxy's networks if (and only if) DGP sits behind a trusted proxy that sets \
-             X-Forwarded-For.",
+            "Auth rate limiting is on, but DGP_TRUST_PROXY_HEADERS is off. Behind a \
+             reverse proxy (Coolify, Traefik, nginx or ALB) all clients share one \
+             rate-limit bucket: the IP of the proxy. Then the failures of one client can \
+             lock out everyone. Set DGP_TRUST_PROXY_HEADERS=true and set \
+             DGP_TRUSTED_PROXY_CIDRS to the networks of the proxy, but only if DGP sits \
+             behind a trusted proxy that sets X-Forwarded-For.",
         )
     })
 }
@@ -129,8 +129,8 @@ fn rule_frozen_bucket_quota(cfg: &Config, _env: &EnvView) -> Option<Advisory> {
     }
     frozen.sort();
     Some(Advisory::info(format!(
-        "Bucket(s) {:?} have quota_bytes=0, which FREEZES them (every write is rejected). \
-         Remove the quota or set a positive limit if that wasn't intended.",
+        "Bucket(s) {:?} have quota_bytes=0, which freezes them: the proxy rejects every write. \
+         Remove the quota or set a positive limit if you did not want this.",
         frozen
     )))
 }
@@ -153,9 +153,9 @@ fn rule_public_prefix_redundant_with_open_auth(cfg: &Config, _env: &EnvView) -> 
         .any(|p| p.public == Some(true) || !p.public_prefixes.is_empty());
     any_public.then(|| {
         Advisory::info(
-            "authentication is 'none' (open access) AND some buckets declare public \
-             prefixes / public:true. With auth disabled every object is already \
-             world-readable, so the public-prefix config is redundant.",
+            "authentication is 'none' (open access) and some buckets declare public \
+             prefixes or public:true. With authentication off, every object is already \
+             readable by anyone, so the public-prefix config is redundant.",
         )
     })
 }
@@ -181,6 +181,35 @@ mod tests {
         assert!(rule_shared_rate_limit_bucket(&c, &env(true, true)).is_none()); // trusted → ok
         assert!(rule_shared_rate_limit_bucket(&c, &env(false, false)).is_none()); // rl off → ok
         assert!(rule_shared_rate_limit_bucket(&c, &env(true, false)).is_none());
+    }
+
+    // ── plain text ────────────────────────────────────────────────────
+    #[test]
+    fn advisory_text_has_no_capital_emphasis_and_no_long_dash() {
+        let mut c = base_cfg();
+        c.authentication = Some("none".into());
+        c.buckets.insert(
+            "x".into(),
+            crate::bucket_policy::BucketPolicyConfig {
+                quota_bytes: Some(0),
+                public: Some(true),
+                ..Default::default()
+            },
+        );
+        let all = advisories(&c, &env(false, true));
+        assert_eq!(all.len(), 3);
+        for a in all {
+            assert!(!a.message.contains('\u{2014}'), "{}", a.message);
+            let shout = a
+                .message
+                .split(|ch: char| !(ch.is_ascii_alphabetic() || ch == '_'))
+                .any(|w| {
+                    w.len() >= 4
+                        && w.chars().all(|ch| ch.is_ascii_uppercase())
+                        && !["DGP", "CIDR"].contains(&w)
+                });
+            assert!(!shout, "{}", a.message);
+        }
     }
 
     // ── frozen quota ──────────────────────────────────────────────────

@@ -50,12 +50,11 @@ const plural = (count: number, one: string, many: string) => `${n(count)} ${coun
 /** Pure: what a restore of `mode` did to the config and to the users, in one or two sentences. */
 function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): string[] {
   const lines: string[] = [];
-  if (mode !== 'iam-only') {
-    lines.push('The configuration of the backup is restored: config, backends, bucket policies and secrets.');
-  }
   if (mode === 'config-only') {
-    lines.push('Users, groups, OIDC providers and the admin password are kept as they were.');
-    return lines;
+    return ['The config, backends, bucket policies and secrets of the backup are restored, and the users, groups, OIDC providers and admin password stay as they were.'];
+  }
+  if (mode !== 'iam-only') {
+    lines.push('The config, backends, bucket policies and secrets of the backup are restored.');
   }
   const ext = result.external_identities_created ?? 0;
   const deletedUsers = result.users_deleted ?? 0;
@@ -110,7 +109,8 @@ export function restoreSummaryLines(result: ImportBackupResult, mode: ImportBack
   if (result.bootstrap_password) {
     lines.push(result.bootstrap_password);
   }
-  lines.push('The page reloads to show the restored state.');
+  // A config-only result is one sentence: its Reload button is the next step.
+  if (mode !== 'config-only') lines.push('The page reloads to show the restored state.');
   return lines;
 }
 

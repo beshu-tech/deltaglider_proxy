@@ -8,6 +8,7 @@ import { useIsNarrow } from '../useIsNarrow';
 import { BREAKPOINT } from './shared-styles';
 import { tint } from '../themeVars';
 import { focusAfterRemoval } from '../kit/focus';
+import IconButton from './IconButton';
 
 interface Props {
   visible: boolean;
@@ -29,11 +30,11 @@ export default function FileBrowserSessionTip({ visible, userKey = '' }: Props) 
   if (!visible || dismissed) return null;
 
   const dismiss = (
-    <Button
+    <IconButton
       type="text"
       size="small"
       icon={<CloseOutlined />}
-      aria-label="Dismiss this tip"
+      label="Dismiss this tip"
       onClick={() => {
         dismissFilesOnlyTip(userKey);
         setDismissed(true);

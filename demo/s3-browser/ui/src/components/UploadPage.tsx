@@ -50,6 +50,7 @@ import {
 import TruncatedName from './TruncatedName';
 import { CARD_RADIUS, SPACE } from './shared-styles';
 import { Z } from '../theme';
+import IconButton from './IconButton';
 
 const { Text, Title } = Typography;
 
@@ -411,7 +412,7 @@ export default function UploadPage({
               onChange={setDestination}
               options={folderSuggestions}
               placeholder="folder/ (optional)"
-              aria-label="Destination path prefix — type to autocomplete existing folders"
+              aria-label="Destination path prefix. Type to complete an existing folder."
               invalid={Boolean(destError)}
               style={{ flex: 1 }}
             />
@@ -511,11 +512,11 @@ export default function UploadPage({
                         <span style={{ flexShrink: 0, fontFamily: 'var(--font-mono)', fontSize: 12, color: TEXT_MUTED, fontVariantNumeric: 'tabular-nums' }}>
                           {formatBytes(r.file.size)}
                         </span>
-                        <Button
+                        <IconButton
                           type="text"
                           size="small"
                           icon={<CloseOutlined />}
-                          aria-label={`Remove ${r.path} from the list`}
+                          label={`Remove ${r.path} from the list`}
                           title="Remove from the list"
                           onClick={() => unstage(r.file)}
                           style={{ flexShrink: 0 }}

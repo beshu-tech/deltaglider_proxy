@@ -419,7 +419,7 @@ export default function AdmissionBlockEditorModal({
                     message: e.target.value,
                   })
                 }
-                placeholder="Maintenance in progress — try again later."
+                placeholder="Maintenance in progress. Try again later."
               />
             </FormField>
           </div>

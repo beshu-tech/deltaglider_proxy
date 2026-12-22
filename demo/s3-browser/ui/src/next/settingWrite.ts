@@ -17,7 +17,11 @@ export function warningSentence(text: string): string {
   const plain = same
     ? `Two replication rules are both named '${same[1]}', and they write into the same storage with overlapping prefixes. Rename one and give each a distinct destination prefix`
     : text;
-  const sentence = fieldSentence(plain);
+  // `a=1 must be lower than b=2` (a server pair check) reads as `a (1) must be lower than b (2)`.
+  const pair = /^(\S+)=(\S+) (must be lower than) (\S+)=(\S+)$/.exec(plain);
+  const sentence = fieldSentence(pair ? `${pair[1]} (${pair[2]}) ${pair[3]} ${pair[4]} (${pair[5]})` : plain);
+  // A first word that is a config path (`replication.lease_ttl`) is an identifier: keep its case.
+  if (/^[a-z][\w-]*[._[]/.test(sentence)) return sentence;
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
 

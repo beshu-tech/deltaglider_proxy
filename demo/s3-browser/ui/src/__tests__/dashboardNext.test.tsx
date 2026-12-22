@@ -103,7 +103,7 @@ describe('Dashboard', () => {
     board();
     const hero = (await screen.findByRole('heading', { level: 2, name: 'Storage Savings' })).closest('section')!;
     expect(await within(hero).findByText('Ready to measure your savings')).toBeInTheDocument();
-    expect(hero).toHaveTextContent("Scan your 2 buckets to see how much you're really storing.");
+    expect(hero).toHaveTextContent("Scan your 2 buckets to see how much you really store.");
     expect(within(hero).getByRole('button', { name: 'Scan all buckets' })).toBeInTheDocument();
     expect(screen.queryByText('No buckets')).toBeNull();
     expect(screen.queryByText(/hold no objects yet/)).toBeNull();

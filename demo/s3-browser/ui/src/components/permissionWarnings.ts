@@ -109,12 +109,12 @@ export function invalidPatternWarnings(resources: string[]): string[] {
     if (!trimmed || seen.has(trimmed)) continue;
     seen.add(trimmed);
     if (hasControlOrOddSpace(trimmed)) {
-      out.push(`"${trimmed}" contains a control character or a non-space whitespace character — patterns can't have them.`);
+      out.push(`"${trimmed}" contains a control character or a non-space whitespace character. A pattern cannot have them.`);
       continue;
     }
     const star = trimmed.indexOf('*');
     if (star !== -1 && star !== trimmed.length - 1) {
-      out.push(`"${trimmed}" has "*" mid-pattern — only a trailing "*" is allowed (e.g. bucket/prefix/*).`);
+      out.push(`"${trimmed}" has "*" in the middle of the pattern. Only a trailing "*" is allowed, for example bucket/prefix/*.`);
     }
   }
   return out;

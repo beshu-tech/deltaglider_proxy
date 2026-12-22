@@ -61,6 +61,7 @@ import { SPACE } from './shared-styles';
 import { formatDateTime } from '../dateTime';
 import { needsSignIn } from '../plainError';
 import { useRecoveryEpoch, useReloadWhileFlagged } from '../backendRecovery';
+import IconButton from './IconButton';
 
 const { Sider } = Layout;
 const { Text } = Typography;
@@ -196,7 +197,7 @@ export default function Sidebar({
           // to another bucket; say why the page is not what was linked.
           if (requested) {
             messageApi.warning(
-              `Bucket "${requested}" does not exist or you have no access to it — showing "${firstLive.name}".`,
+              `Bucket "${requested}" does not exist or you have no access to it. The page shows "${firstLive.name}".`,
               6,
             );
           }
@@ -442,7 +443,7 @@ export default function Sidebar({
     // The full name first: a long one is cut with an ellipsis in the row.
     const hoverText = [
       b.name,
-      isUnavailable ? `Temporarily unavailable — ${b.unavailable}` : describeBackend(b.backend),
+      isUnavailable ? `Temporarily unavailable: ${b.unavailable}` : describeBackend(b.backend),
     ].filter(Boolean).join('\n');
     return (
       <li key={b.name} style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
@@ -488,8 +489,8 @@ export default function Sidebar({
               style={{
                 flexShrink: 0, marginLeft: 'auto', fontSize: 11, fontWeight: 600,
                 padding: `0 ${SPACE.xxs}px`, borderRadius: 4,
-                color: token.colorWarning,
-                border: `1px solid ${token.colorWarning}`,
+                color: token.colorWarningText,
+                border: `1px solid ${token.colorWarningText}`,
               }}
             >
               Unavailable
@@ -503,11 +504,11 @@ export default function Sidebar({
             placement="bottomRight"
             onOpenChange={(isOpen) => { if (isOpen && canDeleteRow(b)) probeBucketContents(b.name); }}
           >
-            <Button
+            <IconButton
               type="text"
               size="small"
               icon={<EllipsisOutlined />}
-              aria-label={`Actions for bucket ${b.name}`}
+              label={`Actions for bucket ${b.name}`}
               title="Bucket actions"
               loading={deletingBucketName === b.name}
               disabled={deletingBucketName !== null}
@@ -614,11 +615,11 @@ export default function Sidebar({
               </Button>
             )}
             {canCreateBucket && (
-              <Button
+              <IconButton
                 type="text"
                 size="small"
                 icon={<PlusOutlined />}
-                aria-label="Create bucket"
+                label="Create bucket"
                 title="Create bucket"
                 style={{ color: 'var(--pane-head-text)', fontSize: 13 }}
                 onClick={() => setCreateBucketOpen(true)}
@@ -639,12 +640,12 @@ export default function Sidebar({
             }}
           >
             <div style={{ color: token.colorError, fontWeight: 600, marginBottom: 4 }}>
-              {loadSignIn ? 'Sign in to see buckets' : 'Couldn’t load buckets'}
+              {loadSignIn ? 'Sign in to see buckets' : 'Could not load buckets'}
             </div>
             <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word' }}>
               {loadSignIn
                 ? 'The access key or the secret key does not sign in. Sign in again with valid credentials.'
-                : 'A storage backend may be unavailable or rate-limiting requests. This is not the same as having no buckets — nothing has been created or deleted.'}
+                : 'A storage backend may be unavailable or rate-limiting requests. This is not the same as having no buckets. The proxy created and deleted nothing.'}
             </div>
             {!loadSignIn && (
               <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word', opacity: 0.8 }}>
