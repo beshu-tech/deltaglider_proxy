@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { bulkDeleteConfirm, deleteJobMessage } from '../bulkDelete';
+import { bulkDeleteConfirm, deleteJobMessage, followDeleteJob } from '../bulkDelete';
+import type { BulkJob } from '../adminApi/bulkObjects';
 
 // A bulk delete counts the selection in the browser, asks with the exact
 // number, then starts a server job (it survives closing the tab). These are
@@ -54,4 +55,28 @@ test('the delete target of a larger selection lists three names and counts the r
   const many = ids(folderRowKey('x/a/'), objectRowKey('x/b'), objectRowKey('x/c'), objectRowKey('x/d'), objectRowKey('x/e'));
   assert.deepEqual(deleteTarget(many, 'b'), { kind: 'Selection', name: 'b/x/a/, b/x/b, b/x/c and 2 more' });
   assert.deepEqual(deleteTarget(many.slice(0, 2), 'b'), { kind: 'Selection', name: 'b/x/a/ and b/x/b' });
+});
+
+// R18-1: a started delete ends with its own result, with the same words as the next UI.
+const view = (job: Partial<BulkJob['job']>, failures: BulkJob['failures'] = []): BulkJob => ({
+  job: { status: 'completed', objects_done: 0, objects_failed: 0, objects_skipped_changed: 0, ...job } as BulkJob['job'],
+  failures,
+});
+const api = (...views: BulkJob[]) => {
+  const rest = [...views];
+  return { get: async () => rest.shift() ?? views[views.length - 1], wait: async () => {} };
+};
+
+test('a refused delete says how many failed and why, as the next UI does', async () => {
+  const end = await followDeleteJob(5, 1, api(view({ status: 'failed', objects_failed: 1 }, [{ key: 'releases/a.bin', detail: null, error: 'AccessDenied: ux may not delete releases/a.bin' }])));
+  assert.deepEqual(end, { type: 'warning', text: '1 object could not be deleted. You do not have permission to do this. Ask an administrator for access.' });
+});
+
+test('a delete that went through ends with the count; a running job is followed; a cancel says how far it got', async () => {
+  assert.deepEqual(await followDeleteJob(5, 2, api(view({ status: 'running' }), view({ objects_done: 2 }))), { type: 'success', text: '2 objects deleted' });
+  assert.deepEqual(await followDeleteJob(5, 4, api(view({ status: 'cancelled', objects_done: 1 }))), { type: 'warning', text: 'Delete stopped. 1 of 4 objects deleted.' });
+});
+
+test('a job that never ends in the looks the browser takes ends with no message', async () => {
+  assert.equal(await followDeleteJob(5, 2, api(view({ status: 'running' })), { looks: 3 }), null);
 });

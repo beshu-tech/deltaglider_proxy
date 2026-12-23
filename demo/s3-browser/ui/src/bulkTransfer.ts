@@ -10,6 +10,7 @@ import { UNIT, count, keepFailures } from './bulkBatches';
 import type { BulkAction } from './bulkBatches';
 import type { ExpandedItem } from './bulkSelection';
 import type { BulkJob, JobStarted, TransferJobRequest } from './adminApi/bulkObjects';
+import { failureSentence } from './failureReason';
 import { noun } from './utils';
 
 type TransferAction = Extract<BulkAction, 'copy' | 'move'>;
@@ -204,7 +205,7 @@ function transferOutcomeMessage(o: BulkTransferOutcome): { type: 'success' | 'in
   }
   if (o.failed > 0) {
     const first = o.failures[0];
-    const example = first ? `, for example ${first.source_key}: ${first.error.replace(/[.\s]+$/, '')}` : '';
+    const example = first ? `, for example ${first.source_key}: ${failureSentence(first.error).replace(/[.\s]+$/, '')}` : '';
     const why = kept > 0 ? ' A page of objects with a failed copy keeps all its sources.' : '';
     return {
       type: 'warning',

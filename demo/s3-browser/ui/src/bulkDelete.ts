@@ -7,6 +7,9 @@
  * status shows the job (BulkJobsBanner).
  */
 import { count } from './bulkBatches';
+import type { BulkJob } from './adminApi/bulkObjects';
+import { bulkFailureSentence } from './failureReason';
+import { deletedTitle, resultTitle, settled } from './next/delayedDelete';
 import type { RowId } from './rowKey';
 import { noun } from './utils';
 
@@ -87,4 +90,42 @@ export function deleteJobMessage(o: DeleteJobOutcome): { type: 'info'; text: str
     type: 'info',
     text: `Deleting ${count(o.total)} ${noun(o.total, 'object')} on the server. You can close this tab: the bucket shows the progress.`,
   };
+}
+
+/** The job API that `followDeleteJob` reads (a test passes its own). */
+export interface DeleteJobApi {
+  get: (id: number) => Promise<BulkJob>;
+  wait: (ms: number) => Promise<void>;
+}
+
+/** Reads of a started delete job before the browser stops following it (about 10 minutes). */
+const FOLLOW_LOOKS = 600;
+
+/**
+ * Follow a started delete job to its end and say how it ended, with the same
+ * sentence as the next UI (`resultTitle`): the count that failed, then why.
+ * Null when no end was seen: the list shows what the server holds.
+ */
+export async function followDeleteJob(
+  jobId: number,
+  total: number,
+  api: DeleteJobApi,
+  { pollMs = 1000, looks = FOLLOW_LOOKS }: { pollMs?: number; looks?: number } = {},
+): Promise<{ type: 'success' | 'warning'; text: string } | null> {
+  for (let look = 0; look < looks; look++) {
+    await api.wait(pollMs);
+    let view: BulkJob;
+    try {
+      view = await api.get(jobId);
+    } catch {
+      continue;
+    }
+    if (!settled(view.job.status)) continue;
+    const { job, failures } = view;
+    if (job.status === 'cancelled') return { type: 'warning', text: `Delete stopped. ${count(job.objects_done)} of ${count(total)} ${noun(total, 'object')} deleted.` };
+    const reason = job.objects_failed > 0 ? bulkFailureSentence(failures) : null;
+    const text = resultTitle({ ...job, reason }, total);
+    return text === null ? { type: 'success', text: deletedTitle(total) } : { type: 'warning', text };
+  }
+  return null;
 }

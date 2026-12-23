@@ -100,7 +100,7 @@ test('a move counts the removed sources: a page with a failed copy keeps all of 
   assert.deepEqual(outcome.failures, [{ source_key: 'src/500.zip', dest_key: 'old/500.zip', error: 'quota exceeded.' }]);
   assert.deepEqual(bulkTransferOutcomeMessage(outcome), {
     type: 'warning',
-    text: '1,000 of 1,500 objects moved. 1 failed, for example src/500.zip: quota exceeded. 499 copied objects also stay in the source folder. A page of objects with a failed copy keeps all its sources.',
+    text: '1,000 of 1,500 objects moved. 1 failed, for example src/500.zip: Quota exceeded. 499 copied objects also stay in the source folder. A page of objects with a failed copy keeps all its sources.',
   });
 });
 
@@ -184,7 +184,7 @@ test('the report after a run', () => {
       failed: 1,
       failures: [{ source_key: 'a/b.zip', dest_key: 'old/b.zip', error: 'AccessDenied' }],
     }),
-    { type: 'warning', text: '1,200 of 1,201 objects copied. 1 failed, for example a/b.zip: AccessDenied.' },
+    { type: 'warning', text: '1,200 of 1,201 objects copied. 1 failed, for example a/b.zip: You do not have permission to do this. Ask an administrator for access.' },
   );
   // A move whose sources were not all removed (one changed during the copy) says so.
   assert.deepEqual(bulkTransferOutcomeMessage({ ...move, deleted: 1200 }), {

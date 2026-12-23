@@ -19,8 +19,12 @@ export function failureReason(raw: string): string {
  */
 export function bulkFailureSentence(failures: ReadonlyArray<{ error: string }> | undefined): string | null {
   const first = failures?.[0]?.error;
-  if (!first) return null;
-  const denied = /^AccessDenied\b/.test(first);
-  const err = denied ? new ApiError(first, 403, 'AccessDenied', first) : first;
+  return first ? failureSentence(first) : null;
+}
+
+/** One recorded failure of one object as a plain sentence ("You do not have permission to do this. …"). */
+export function failureSentence(error: string): string {
+  const denied = /^AccessDenied\b/.test(error);
+  const err = denied ? new ApiError(error, 403, 'AccessDenied', error) : error;
   return plainError(err, 'The proxy refused it').text;
 }

@@ -17,6 +17,13 @@ vi.mock('../s3client', () => ({
   listBuckets: async () => [{ name: 'releases' }, { name: 'archive' }, { name: 'broken', unavailable: true }],
 }));
 
+const jobView = vi.hoisted(() => ({
+  current: { job: { status: 'completed', objects_done: 3, objects_failed: 0, objects_skipped_changed: 0 }, failures: [] as { key: string; detail: null; error: string }[] },
+}));
+vi.mock('../browser/transferJobs', () => ({
+  transferJobs: { get: async () => jobView.current, wait: async () => {} },
+}));
+
 import BulkActionBar from '../components/BulkActionBar';
 import { folderRowKey, objectRowKey } from '../rowKey';
 
@@ -44,6 +51,22 @@ function bar(props: Partial<Parameters<typeof BulkActionBar>[0]> = {}) {
 }
 
 describe('delete', () => {
+  test('a refused delete shows the reason when its job ends (R18-1)', async () => {
+    const user = userEvent.setup();
+    jobView.current = {
+      job: { status: 'failed', objects_done: 0, objects_failed: 1, objects_skipped_changed: 0 },
+      failures: [{ key: 'releases/a.bin', detail: null, error: 'AccessDenied: ux may not delete releases/a.bin' }],
+    };
+    try {
+      bar({ onDelete: askingDelete({ objects: 1, folders: 0, files: 1 }, async () => ({ total: 1, cancelled: false, failed: 0, jobId: 7 })) });
+      await user.click(screen.getByRole('button', { name: 'Delete 2 selected objects' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+      expect(await screen.findByText('1 object could not be deleted. You do not have permission to do this. Ask an administrator for access.')).toBeInTheDocument();
+    } finally {
+      jobView.current = { job: { status: 'completed', objects_done: 3, objects_failed: 0, objects_skipped_changed: 0 }, failures: [] };
+    }
+  });
+
   test('counts first, then asks with the exact number; deletes only on OK', async () => {
     const user = userEvent.setup();
     const deleted = vi.fn(done);
@@ -242,7 +265,7 @@ describe('copy / move destination', () => {
     await user.type(path, 'elsewhere');
     await user.click(ok);
     expect(
-      await screen.findByText('1 of 2 objects copied. 1 failed, for example builds/app.zip: AccessDenied.'),
+      await screen.findByText('1 of 2 objects copied. 1 failed, for example builds/app.zip: You do not have permission to do this. Ask an administrator for access.'),
     ).toBeInTheDocument();
   });
 

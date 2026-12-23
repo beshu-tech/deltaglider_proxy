@@ -8,8 +8,9 @@ import { plainError } from '../plainError';
 import { SPACE } from './shared-styles';
 import { useBackClosesModal } from '../hooks/useOverlayClose';
 import { type BulkProgress, bulkProgressPercent, bulkProgressText } from '../bulkBatches';
-import { type DeleteJobOutcome, type DeletePlanSummary, bulkDeleteConfirm, deleteJobMessage, deleteTarget } from '../bulkDelete';
+import { type DeleteJobOutcome, type DeletePlanSummary, bulkDeleteConfirm, deleteJobMessage, deleteTarget, followDeleteJob } from '../bulkDelete';
 import { type BulkTransferOutcome, bulkTransferOutcomeMessage } from '../bulkTransfer';
+import { transferJobs } from '../browser/transferJobs';
 import { confirmDeletePlan } from './confirmDelete';
 import { confirmConflicts } from './confirmConflicts';
 import type { ConflictResolver } from '../bulkConflicts';
@@ -104,8 +105,13 @@ export default function BulkActionBar({ selectedCount, onDelete, onCopy, onMove,
     try {
       // A started job is progress, not a result: an info toast, never the
       // success green (the objects are still being deleted).
-      const shown = deleteJobMessage(await onDelete((plan) => confirmDeletePlan(bulkDeleteConfirm(plan, selectionKeys ? deleteTarget([...selectionKeys].map(parseRowKey), bucket) : undefined))));
+      const outcome = await onDelete((plan) => confirmDeletePlan(bulkDeleteConfirm(plan, selectionKeys ? deleteTarget([...selectionKeys].map(parseRowKey), bucket) : undefined)));
+      const shown = deleteJobMessage(outcome);
       if (shown) message.info(shown.text);
+      // The job result (failures and why) comes when the job ends, also for a bar that has gone.
+      if (shown && outcome.jobId !== undefined) {
+        void followDeleteJob(outcome.jobId, outcome.total, transferJobs).then((end) => end && message[end.type](end.text));
+      }
     } catch (e) {
       if (isSessionExpired(e) && onSessionExpired) onSessionExpired();
       else message.error(plainError(e, 'The delete failed.').text);
