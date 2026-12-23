@@ -9,8 +9,8 @@
  *     empty style);
  *  2. a hand-written "No … yet" sentence that is not the title or hint of
  *     an EmptyState (a `title`/`hint` prop or key, a dashboard `noData(…)`);
- *  3. raw error text in a component: `normalizeUiError(…)` (it returns the
- *     wire text: status, code, request id) or `{err.message}`/`{error.message}`.
+ *  3. raw error text on screen: `{err.message}`/`{error.message}`, `(x as Error).message`, or an
+ *     `Error`'s message shipped as a string (R16-2: the wire text carries the status and the error kind).
  *
  * RATCHET: files not yet migrated are listed with their current count. A
  * count may go down, never up; any other file must have none. Wave 2
@@ -27,7 +27,7 @@ function uiFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = join(dir, e.name);
     if (e.isDirectory()) return e.name === '__tests__' || e.name === 'test' ? [] : uiFiles(p);
-    return /\.tsx$/.test(e.name) ? [p] : [];
+    return /\.tsx?$/.test(e.name) && !/\.d\.ts$/.test(e.name) ? [p] : [];
   });
 }
 
@@ -41,7 +41,7 @@ const RULES = {
       .filter((l) => /(['"`>]|\s)No [a-z][^'"`<>{}]{0,80}\byet\b/.test(l))
       .filter((l) => !/\b(title|hint|helpText)\s*[=:]|noData\(|^\s*(\/\/|\*)/.test(l)),
   rawErrorText: (src: string) =>
-    src.split('\n').filter((l) => /normalizeUiError\(|\{\s*(err|error)\.message\s*\}/.test(l)),
+    src.split('\n').filter((l) => /normalizeUiError|\{\s*(err|error)\.message\s*\}|as Error\)\.message|instanceof Error \? \w+\.message : String\(/.test(l)),
 };
 
 /** file → most offending lines it may keep (not yet migrated). */
@@ -56,6 +56,8 @@ test('the rules catch what they are for', () => {
   expect(RULES.adHocNoYet("<Text>No runs yet. Rules run on their schedule.</Text>")).toHaveLength(1);
   expect(RULES.adHocNoYet("<EmptyState title=\"No runs yet\" />")).toHaveLength(0);
   expect(RULES.rawErrorText('setError(normalizeUiError(e, "x"));')).toHaveLength(1);
+  expect(RULES.rawErrorText('? `The preview failed: ${(preview.error as Error).message}`')).toHaveLength(1);
+  expect(RULES.rawErrorText('error: e instanceof Error ? e.message : String(e),')).toHaveLength(1);
   expect(RULES.rawErrorText('<span>{e.message}</span>')).toHaveLength(0); // a log line, not an error
 });
 
@@ -65,7 +67,7 @@ for (const rule of Object.keys(RULES) as Array<keyof typeof RULES>) {
     const counts: Record<string, number> = {};
     for (const file of uiFiles(SRC)) {
       const rel = relative(SRC, file);
-      if (rel === OWNER) continue;
+      if (rel === OWNER || (rule !== 'rawErrorText' && !rel.endsWith('.tsx'))) continue;
       const n = RULES[rule](readFileSync(file, 'utf8')).length;
       counts[rel] = n;
       const allowed = ALLOWED[rule][rel] ?? 0;

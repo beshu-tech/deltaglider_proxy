@@ -269,9 +269,3 @@ function describeS3Error(err: unknown, context: string): Error {
   // link must not lose it to the one-line cut.
   return new Error(`${context} failed${statusPart}${codePart}: ${serverMessage ?? trimOneLine(raw)}${reqPart}`);
 }
-
-export function normalizeUiError(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message) return err.message;
-  if (typeof err === 'string' && err.trim()) return err.trim();
-  return fallback;
-}

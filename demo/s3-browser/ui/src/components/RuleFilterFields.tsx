@@ -5,6 +5,7 @@ import type { FilterPreview, FilterVerdict } from '../adminApi/jobs';
 import { useColors } from '../ThemeContext';
 import { cssVar } from '../themeVars';
 import { useFilterPreview } from '../queries/filterPreview';
+import { plainError } from '../plainError';
 import { filterSummary, globReport, scopeLabel, splitAtPrefix, verdictText } from '../ruleFilterPreview';
 import FormField from './FormField';
 import { EmptyState, LoadingState } from './StatePlaceholders';
@@ -84,7 +85,7 @@ export default function RuleFilterFields(props: Props) {
           {!bucket
             ? 'Choose a bucket to preview what the filters select.'
             : preview.isError
-              ? `The preview failed: ${(preview.error as Error).message}`
+              ? failedPreviewText(preview.error)
               : preview.data
                 ? filterSummary(preview.data, scope, verb)
                 : `Counting the objects under ${scope}…`}
@@ -106,6 +107,13 @@ export default function RuleFilterFields(props: Props) {
       />
     </section>
   );
+}
+
+/** The words of a failed preview: what failed, then the reason in plain words. */
+function failedPreviewText(err: unknown): string {
+  const what = 'The preview failed.';
+  const { text } = plainError(err, what);
+  return text === what ? what : `${what} ${text}`;
 }
 
 type Draft = { include: string[]; exclude: string[] };

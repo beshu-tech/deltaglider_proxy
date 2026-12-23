@@ -72,7 +72,7 @@ test('non-retryable errors stop at once', () => {
     kind(usagePollStep(1, JOB, { error: new ApiError('Forbidden', 403, 'admin_session_required', 'sign in as an admin') })),
     'fail',
   );
-  assert.deepEqual(usagePollStep(1, JOB, { error: new ApiError('Bad bucket', 400) }), { kind: 'fail', error: 'Bad bucket' });
+  assert.deepEqual(usagePollStep(1, JOB, { error: new ApiError('Bad bucket', 400, 'invalid_bucket', 'Bad bucket') }), { kind: 'fail', error: 'Bad bucket.' });
 });
 
 test('the attempt budget bounds both an active run and transient errors', () => {

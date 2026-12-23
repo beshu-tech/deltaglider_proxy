@@ -8,7 +8,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { signedInKeyOf } from '../signedInUser';
 import { getAdminConfig, getSection, getSectionVersioned, whoami, type AdminConfig, type AdmissionBlock, type IamMode } from '../adminApi';
-import { normalizeUiError } from '../errorHandling';
+import { plainError } from '../plainError';
 import { findEnvOverride, type EnvOverride } from '../envOverrides';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { qk } from './keys';
@@ -45,7 +45,7 @@ export function useIamMode(onSessionExpired?: () => void): {
   return {
     iamMode: data?.iam_mode,
     readOnly: !data || data.iam_mode === 'declarative',
-    loadError: error ? normalizeUiError(error, 'Failed to load the IAM mode') : '',
+    loadError: error ? plainError(error, 'The IAM mode cannot be loaded.').text : '',
   };
 }
 

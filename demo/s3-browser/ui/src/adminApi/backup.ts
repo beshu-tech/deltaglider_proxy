@@ -4,6 +4,7 @@
 // iam.json + secrets.json + manifest.json. The legacy IAM-only JSON
 // export stays addressable via `?format=json` for backwards compat,
 // but every admin GUI flow uses the zip exclusively.
+import { ApiError } from '../errorHandling';
 import { adminFetch, adminRequest } from './core';
 
 /**
@@ -69,22 +70,21 @@ interface ImportBackupErrorBody {
   upstream_status?: number;
 }
 
-export class ImportBackupError extends Error {
-  status: number;
+export class ImportBackupError extends ApiError {
   response?: ImportBackupErrorBody;
   rawBody?: string;
 
   constructor(status: number, response?: ImportBackupErrorBody, rawBody?: string) {
     const detail =
       response?.message ||
+      response?.detail ||
+      [response?.stage, response?.context].filter(Boolean).join(': ') ||
       response?.error ||
-      [response?.stage, response?.context, response?.detail].filter(Boolean).join(': ') ||
       rawBody ||
       'backup import failed';
     const upstream = response?.upstream_status ? ` (upstream ${response.upstream_status})` : '';
-    super(`Import failed: ${status}${upstream}. ${detail.slice(0, 700)}`);
+    super(`Import failed: ${status}${upstream}. ${detail.slice(0, 700)}`, status, response?.error, detail.slice(0, 700));
     this.name = 'ImportBackupError';
-    this.status = status;
     this.response = response;
     this.rawBody = rawBody;
   }

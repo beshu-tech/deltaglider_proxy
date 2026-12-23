@@ -1,5 +1,6 @@
 // === Whoami / Login-as ===
 import { ApiError, parseErrorBody } from '../errorHandling';
+import { plainError } from '../plainError';
 import { adminFetch, loginFailureFromResponse, safeJson, signInRequest } from './core';
 import type { IamPermission } from './users';
 
@@ -112,7 +113,7 @@ export async function loginAs(accessKeyId: string, secretAccessKey: string): Pro
   } catch (e) {
     if (!(e instanceof ApiError)) throw e; // network failure: the caller shows it
     if (e.status === 403) return { ok: false, status: 403, error: NOT_ADMIN_TEXT };
-    return { ok: false, status: e.status, error: e.message };
+    return { ok: false, status: e.status, error: plainError(e, 'The admin sign-in failed.').text };
   }
 }
 

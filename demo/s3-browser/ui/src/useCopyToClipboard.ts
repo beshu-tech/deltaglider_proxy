@@ -18,7 +18,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
-import { normalizeUiError } from './errorHandling';
+import { plainError } from './plainError';
 
 interface CopyOptions {
   /** Toast shown on a successful clipboard write. */
@@ -120,7 +120,7 @@ export function useCopyToClipboard() {
       }, resetMs);
       return true;
     } catch (e) {
-      fallback(`Copy failed (${normalizeUiError(e, 'unknown error')}). Select the text and copy it by hand.`);
+      fallback(`${plainError(e, 'The copy failed.').text} Select the text and copy it by hand.`);
       return false;
     }
   }, []);

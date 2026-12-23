@@ -4,7 +4,8 @@
  * finish, or stop with an error. React-free, so a unit test checks the table
  * (src/__tests__/usagePoll.test.ts).
  */
-import { ApiError, isSessionExpired, normalizeUiError } from './errorHandling';
+import { ApiError, isSessionExpired } from './errorHandling';
+import { plainError } from './plainError';
 import type { PrefixUsage } from './adminApi';
 import { scanRunEnd } from './scanQueue';
 
@@ -32,7 +33,7 @@ export function usagePollStep(
     const err = outcome.error;
     if (isSessionExpired(err)) return { kind: 'fail', error: 'The session expired. Sign in again.' };
     if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
-      return { kind: 'fail', error: normalizeUiError(err, 'Compute size failed') };
+      return { kind: 'fail', error: plainError(err, 'The size cannot be computed.').text };
     }
   } else {
     if (!outcome.result) return { kind: 'fail', error: 'Folder sizes are not available on this server.' };

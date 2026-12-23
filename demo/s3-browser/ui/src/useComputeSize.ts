@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { getUsage, startBucketScan, type UsageScan } from './adminApi';
 import { getBucket } from './s3client';
-import { normalizeUiError } from './errorHandling';
+import { plainError } from './plainError';
 import { folderSizeBound, type FolderSizeBound } from './folderSize';
 import { USAGE_POLL_INTERVAL_MS, usagePollStep } from './usagePoll';
 
@@ -139,7 +139,7 @@ export default function useComputeSize() {
         settle({
           progress: null,
           loading: false,
-          error: normalizeUiError(err, "Compute size failed"),
+          error: plainError(err, 'The size cannot be computed.').text,
         });
       });
   }, []);

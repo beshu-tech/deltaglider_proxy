@@ -14,7 +14,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ConfirmHeaders, SectionApplyResponse, SectionName } from './adminApi';
 import { ConfigConflictError, putSection } from './adminApi';
-import { normalizeUiError } from './errorHandling';
+import { plainError } from './plainError';
 import { qk } from './queries/keys';
 import { sectionVersionAdvanced } from './sectionVersionBus';
 
@@ -62,5 +62,5 @@ export function sectionApplyErrorText(e: unknown, fallback: string): string {
   if (e instanceof ConfigConflictError) {
     return `${SECTION_CONFLICT_TITLE}. Nothing is applied. Try again: the next try starts from the new version.`;
   }
-  return normalizeUiError(e, fallback);
+  return plainError(e, fallback).text;
 }

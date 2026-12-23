@@ -108,3 +108,13 @@ test('the preview window lists the keys by verdict and tests a typed key', async
     expect(within(dialog).getByRole('status', { name: 'Key verdict' })).toHaveTextContent('Excluded by *.tmp'),
   );
 });
+
+test('a failed preview shows plain words: no status code, no error kind (R16-2)', async () => {
+  http.on('POST', PREVIEW, () => json({ error: 'not_found', message: 'Bucket abc does not exist.' }, 404));
+  section();
+  const summary = await screen.findByRole('status', { name: 'Filter preview summary' });
+  await waitFor(() => expect(summary).toHaveTextContent('does not exist'));
+  const words = summary.firstElementChild?.textContent ?? '';
+  expect(words).toBe('The preview failed. Bucket abc does not exist.');
+  expect(words).not.toMatch(/\(\d{3}\)|\[[a-z_]+\]/);
+});

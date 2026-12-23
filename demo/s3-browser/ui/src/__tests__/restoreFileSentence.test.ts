@@ -13,3 +13,9 @@ describe('restoreFileSentence', () => {
     expect(restoreFileSentence(new Error('network down'))).toBeNull();
   });
 });
+
+test('a refused restore shows its reason with no status code (R16-2)', async () => {
+  const { plainError } = await import('../plainError');
+  const e = new ImportBackupError(409, { error: 'import_failed', stage: 'restore_iam', detail: 'the group Engineering is in use' });
+  expect(plainError(e, 'The import failed.').text).toBe('The group Engineering is in use.');
+});

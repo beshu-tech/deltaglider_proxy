@@ -16,7 +16,7 @@ import {
 } from '../adminApi';
 import { isZipFile } from '../components/admin/backupFile';
 import { restoreSummaryLines } from '../components/admin/backupRestore';
-import { normalizeUiError } from '../errorHandling';
+import { plainError } from '../plainError';
 
 export function useBackupImportExport() {
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
@@ -32,7 +32,7 @@ export function useBackupImportExport() {
       URL.revokeObjectURL(url);
       message.success('Full backup exported');
     } catch (e) {
-      message.error('Export failed: ' + normalizeUiError(e, 'unknown'));
+      message.error(plainError(e, 'The export failed.').text);
     }
   }, []);
 
@@ -61,10 +61,10 @@ export function useBackupImportExport() {
           status: e.status,
           response: e.response,
         });
-        message.error(restoreFileSentence(e) ?? e.message, 8);
+        message.error(restoreFileSentence(e) ?? plainError(e, 'The import failed.').text, 8);
       } else {
         console.error('Full backup restore failed before request', e);
-        message.error('Import failed: ' + normalizeUiError(e, 'invalid file'));
+        message.error(plainError(e, 'The import failed. The file is not valid.').text);
       }
     } finally {
       setRestoreFile(null);

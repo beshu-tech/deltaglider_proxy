@@ -8,6 +8,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { startBucketScan, stopBucketScan } from '../adminApi/bucketScan';
 import { getUsage, type ScanProgress } from '../adminApi/scanner';
 import { initialScanQueue, scanQueueReducer, scanRunEnd, stopNotice } from '../scanQueue';
+import { plainError } from '../plainError';
 
 /** The progress of the head's scan, with its bucket. */
 export type QueueProgress = ScanProgress & { bucket: string };
@@ -74,7 +75,7 @@ export function useBucketScanQueue(onSettled: () => void, onNotice: (text: strin
         dispatch({
           type: 'startFailed',
           bucket: head,
-          error: e instanceof Error ? e.message : String(e),
+          error: plainError(e, 'The scan cannot start.').text,
         });
       },
     );

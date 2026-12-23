@@ -1,6 +1,6 @@
 // Admin API client core: shared fetch glue + cross-cutting types.
 import type { DerivedLimits } from '../derivedLimits';
-import { ApiError, isSessionExpired, normalizeUiError, parseErrorBody, throwApiError } from '../errorHandling';
+import { ApiError, isSessionExpired, parseErrorBody, throwApiError } from '../errorHandling';
 import { loginFailureMessage, passwordChangeLockoutMessage, retryAfterSeconds } from '../loginError';
 import type { EnvOverride } from '../envOverrides';
 import { BASE as APP_BASE } from '../urlState';
@@ -460,7 +460,7 @@ export async function checkSession(): Promise<{ valid: boolean; admin_gui: boole
   } catch (e) {
     if (isSessionExpired(e)) return { valid: false, admin_gui: false };
     if (e instanceof ApiError) throw e;
-    throw new ApiError(`Session check failed: ${normalizeUiError(e, 'network error')}`, 0);
+    throw new ApiError(`Session check failed: ${e instanceof Error && e.message ? e.message : 'network error'}`, 0);
   }
   return { valid: data.valid === true, admin_gui: data.admin_gui === true };
 }
