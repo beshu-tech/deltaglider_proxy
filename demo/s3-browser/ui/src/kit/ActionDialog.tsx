@@ -60,16 +60,6 @@ function emptyRequired(form: HTMLFormElement): string[] {
   return named.filter((f) => f.empty && f.label).map((f) => (named.filter((o) => o.label === f.label).length > 1 && f.group ? `${f.group} ${f.label}` : f.label));
 }
 
-/** The input types where Enter is no "run": a button, a box, a picker. */
-const NOT_TEXT_INPUT = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color', 'image']);
-
-/** True when `e` is Enter in a text input that does not use the key itself (an open suggestion list picks with it). */
-function isEnterInTextField(e: KeyboardEvent): boolean {
-  const t = e.target;
-  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
-  return t instanceof HTMLInputElement && !NOT_TEXT_INPUT.has(t.type) && t.getAttribute('aria-expanded') !== 'true';
-}
-
 /** A title longer than this does not fit between the two buttons of a phone header: it takes a row of its own. */
 const INLINE_TITLE_MAX = 24;
 
@@ -143,13 +133,6 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
             ref={form}
             className="kit-adialog__form"
             {...handlers}
-            onKeyDown={(e) => {
-              // THE Enter rule of every action dialog: Enter in a text field runs the enabled action, a red one too (its effect is on the dialog).
-              // A field that took Enter itself (a search box) called preventDefault: the action does not run.
-              if (e.defaultPrevented || !isEnterInTextField(e.nativeEvent)) return;
-              e.preventDefault();
-              if (action && !action.isDisabled && !action.isPending) action.onPress();
-            }}
             onSubmit={(e) => {
               e.preventDefault();
               if (action && variant !== 'destructive' && !action.isDisabled && !action.isPending) action.onPress();

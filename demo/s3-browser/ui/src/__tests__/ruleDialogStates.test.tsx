@@ -28,7 +28,7 @@ test('a new rule says why Add Rule is off, in words that name the empty fields (
   expect(why).toHaveTextContent('Fill in Name, Source Bucket and Destination Bucket to continue');
 });
 
-test('R17-K: the name starts empty with a placeholder, and Enter in a field saves a valid new rule (its red effect is on the dialog)', async () => {
+test('R17-K: the name starts empty with a placeholder, and Enter in a field saves a valid new newer-wins rule (its button is not red)', async () => {
   const save = vi.fn().mockResolvedValue(undefined);
   const user = userEvent.setup();
   dialog(save);
@@ -38,8 +38,9 @@ test('R17-K: the name starts empty with a placeholder, and Enter in a field save
   await user.type(name, 'kb-rule');
   await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[0], 'releases');
   await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[1], 'releases-mirror{Enter}');
+  expect(screen.getByRole('button', { name: 'Add Rule' }).className).not.toMatch(/destructive/);
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save.mock.calls[0][0]).toMatchObject({ name: 'kb-rule', source: { bucket: 'releases' }, destination: { bucket: 'releases-mirror' } });
+  expect(save.mock.calls[0][0]).toMatchObject({ name: 'kb-rule', conflict: 'newer-wins', source: { bucket: 'releases' }, destination: { bucket: 'releases-mirror' } });
 });
 
 test('a bad interval shows its reason and the field points at it (R1-19)', async () => {

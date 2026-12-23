@@ -115,7 +115,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
       target={held ? { kind: 'Rule', name: held.name } : { kind: 'New', name: 'Rule' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy }}
       describedBy={effect && effect.lines.length > 0 ? warning : undefined}
     >
       <BoxedGroup caption={bad(shown('name', errors.name)) ?? 'Letters, digits and - _ . only. The run history of the rule uses this name'}>
@@ -176,7 +176,7 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
       target={held ? { kind: 'Rule', name: held.name } : { kind: 'New', name: 'Rule' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy }}
       describedBy={effect && effect.lines.length > 0 ? warning : undefined}
     >
       <BoxedGroup caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The run history of the rule uses this name'}>

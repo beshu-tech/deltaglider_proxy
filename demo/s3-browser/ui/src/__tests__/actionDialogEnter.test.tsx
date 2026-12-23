@@ -1,4 +1,4 @@
-// R17-K: Enter in a text field of an action dialog runs its action when the action is enabled: one rule in the kit.
+// Enter in a text field of an action dialog runs its action only when the action is enabled and not destructive.
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
@@ -19,11 +19,11 @@ test('Enter in a text field runs a suggested action once', async () => {
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
-test('Enter in a text field runs a red action too: its effect is on the dialog', async () => {
+test('Enter in a text field never runs a red action', async () => {
   const onPress = vi.fn();
   dialog({ variant: 'destructive' }, onPress);
   await userEvent.setup().type(screen.getByRole('textbox', { name: 'Name' }), 'abc{Enter}');
-  expect(onPress).toHaveBeenCalledTimes(1);
+  expect(onPress).not.toHaveBeenCalled();
 });
 
 test('Enter does nothing while the action is disabled or pending', async () => {
