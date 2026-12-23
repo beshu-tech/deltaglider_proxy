@@ -35,6 +35,14 @@ pub struct RateLimiter {
     key_entries: Arc<DashMap<KeyEntryId, RateLimitEntry>>,
     /// Hard cap of `key_entries` (`MAX_KEY_ENTRIES`; a test sets less).
     max_key_entries: usize,
+    /// Own entries of each peer bucket in `key_entries` (the shared entry not counted).
+    key_entries_per_peer: Arc<DashMap<IpAddr, usize>>,
+    /// Own entries of one peer bucket before its new key ids share one entry (`MAX_KEY_ENTRIES_PER_PEER`; a test sets less).
+    max_key_entries_per_peer: usize,
+    /// When a full `key_entries` last dropped its expired entries.
+    last_key_sweep: Arc<parking_lot::Mutex<Option<Instant>>>,
+    /// Least time between two sweeps of a full `key_entries` (`KEY_SWEEP_EVERY`; a test sets zero).
+    key_sweep_every: Duration,
     /// Per-account/subject bucket. Keys are caller-supplied strings:
     /// the bootstrap password endpoint uses `"bootstrap"`; `login_as`
     /// uses the access-key-id. Empty string means "no account
@@ -162,10 +170,29 @@ pub const FORM_POST_KEY: &str = "form-post";
 /// The key a wrong metrics bearer counts under; a '/' never appears in an access key id.
 pub const METRICS_BEARER_KEY: &str = "metrics/bearer";
 
-/// The most (address, access key id) entries the limiter keeps. Key ids
-/// are client text, so the map is bounded: at the cap, the oldest entries
-/// that are not locked out are forgotten (`evict_key_entries`).
+/// The most (address, access key id) entries the limiter keeps. Key ids are
+/// client text, so the map is bounded; no live entry ever makes room ([`RateLimiter::key_slot`]).
 const MAX_KEY_ENTRIES: usize = 65_536;
+
+/// The most own entries of one peer bucket; its further key ids count together in one shared entry.
+const MAX_KEY_ENTRIES_PER_PEER: usize = 1024;
+
+/// Least time between two sweeps of a full key table.
+const KEY_SWEEP_EVERY: Duration = Duration::from_secs(1);
+
+/// The digest part of a peer bucket's shared entry (a SHA-256 prefix is this value with odds of 2^-128).
+const SHARED_KEYS: [u8; 16] = [0xff; 16];
+
+/// What the key table holds for one (address, access key id) pair ([`RateLimiter::key_state`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyState {
+    /// Time left in the lockout of the pair's entry.
+    pub lockout: Option<Duration>,
+    /// Failures in the count of the pair's entry.
+    pub count: u32,
+    /// The table is full and has no entry for the pair: a failure of it cannot be counted.
+    pub table_full: bool,
+}
 
 /// The map index of one (address, access key id as sent) pair: a fixed-size
 /// digest, so an attacker-chosen id costs no more memory than a short one.
@@ -196,6 +223,10 @@ impl RateLimiter {
             entries: Arc::new(DashMap::new()),
             key_entries: Arc::new(DashMap::new()),
             max_key_entries: MAX_KEY_ENTRIES,
+            key_entries_per_peer: Arc::new(DashMap::new()),
+            max_key_entries_per_peer: MAX_KEY_ENTRIES_PER_PEER,
+            last_key_sweep: Arc::new(parking_lot::Mutex::new(None)),
+            key_sweep_every: KEY_SWEEP_EVERY,
             unproven: Arc::new(DashMap::new()),
             account_entries: Arc::new(DashMap::new()),
             account_known_good: Arc::new(DashMap::new()),
@@ -326,61 +357,131 @@ impl RateLimiter {
         entry.count_failure(now, self.max_attempts, self.window, self.lockout)
     }
 
+    /// THE slot rule of the key table: the entry that counts `access_key` at
+    /// `ip`, or `None` when the table is full. A pair with an entry keeps it;
+    /// a peer bucket at its cap counts its new key ids in one shared entry; a
+    /// full table drops only expired entries. No request removes a live entry,
+    /// so nothing a client sends ends or resets another count.
+    fn key_slot(&self, ip: &IpAddr, access_key: &str) -> Option<KeyEntryId> {
+        let own = key_entry_id(ip, access_key);
+        if self.key_entries.contains_key(&own) {
+            return Some(own);
+        }
+        let peer_full = self.key_entries_per_peer.get(&own.0).map_or(0, |n| *n)
+            >= self.max_key_entries_per_peer;
+        let id = if peer_full { (own.0, SHARED_KEYS) } else { own };
+        if peer_full && self.key_entries.contains_key(&id) {
+            return Some(id);
+        }
+        (self.key_entries.len() < self.max_key_entries || self.sweep_key_entries()).then_some(id)
+    }
+
+    /// Drop the expired entries of a full key table, at most once per
+    /// `key_sweep_every`. Returns `true` when the table has room after it.
+    fn sweep_key_entries(&self) -> bool {
+        let now = Instant::now();
+        {
+            let mut last = self.last_key_sweep.lock();
+            if last.is_some_and(|t| now.duration_since(t) < self.key_sweep_every) {
+                return false;
+            }
+            *last = Some(now);
+        }
+        self.retain_key_entries(now);
+        let room = self.key_entries.len() < self.max_key_entries;
+        if !room {
+            tracing::warn!(
+                "SECURITY | event=key_table_full | entries={} | a failed signature of a new pair answers as locked out",
+                self.key_entries.len()
+            );
+        }
+        room
+    }
+
+    /// Drop the expired key entries; keeps `key_entries_per_peer` in step.
+    fn retain_key_entries(&self, now: Instant) {
+        let per_peer = &self.key_entries_per_peer;
+        self.key_entries.retain(|id, entry| {
+            let keep = should_keep_entry(entry, now, self.lockout, self.window);
+            if !keep && id.1 != SHARED_KEYS {
+                if let Some(mut n) = per_peer.get_mut(&id.0) {
+                    *n = n.saturating_sub(1);
+                }
+                per_peer.remove_if(&id.0, |_, n| *n == 0);
+            }
+            keep
+        });
+    }
+
+    /// The pair's entry, as `key_slot` finds it.
+    pub fn key_state(&self, ip: &IpAddr, access_key: &str) -> KeyState {
+        let Some(id) = self.key_slot(ip, access_key) else {
+            return KeyState {
+                lockout: None,
+                count: 0,
+                table_full: true,
+            };
+        };
+        let now = Instant::now();
+        self.key_entries.get(&id).map_or(
+            KeyState {
+                lockout: None,
+                count: 0,
+                table_full: false,
+            },
+            |e| KeyState {
+                lockout: e
+                    .lockout_start
+                    .and_then(|t| remaining(t, self.lockout, now)),
+                count: e.count,
+                table_full: false,
+            },
+        )
+    }
+
     /// Record a failed S3 signature of `access_key` from `ip` (the per-IP
     /// policy, counted per pair). Returns `true` when the pair is locked out
-    /// now. Another key at the same address is not affected.
+    /// now. Another key at the same address is not affected. A full table
+    /// counts nothing: a failure there already answers as locked out.
     pub fn record_key_failure(&self, ip: &IpAddr, access_key: &str) -> bool {
+        let Some(id) = self.key_slot(ip, access_key) else {
+            return false;
+        };
         let now = Instant::now();
-        let id = key_entry_id(ip, access_key);
-        if self.key_entries.len() >= self.max_key_entries && !self.key_entries.contains_key(&id) {
-            self.evict_key_entries(now);
-        }
-        let mut entry = self
-            .key_entries
-            .entry(id)
-            .or_insert(RateLimitEntry::new(now));
+        let per_peer = &self.key_entries_per_peer;
+        let mut entry = self.key_entries.entry(id).or_insert_with(|| {
+            if id.1 != SHARED_KEYS {
+                *per_peer.entry(id.0).or_insert(0) += 1;
+            }
+            RateLimitEntry::new(now)
+        });
         entry.count_failure(now, self.max_attempts, self.window, self.lockout)
     }
 
-    /// Make room in a full `key_entries`: drop what expired, then, down to
-    /// three quarters of the cap, the entries that are not locked out and
-    /// have the oldest last failure (a locked-out entry goes last). This forgets
-    /// failure counts; it never refuses a request.
-    fn evict_key_entries(&self, now: Instant) {
-        self.key_entries
-            .retain(|_, e| should_keep_entry(e, now, self.lockout, self.window));
-        let target = self.max_key_entries / 4 * 3;
-        let len = self.key_entries.len();
-        if len <= target {
-            return;
-        }
-        let mut order: Vec<(bool, Instant, KeyEntryId)> = self
-            .key_entries
-            .iter()
-            .map(|e| (e.lockout_start.is_some(), e.last_failure, *e.key()))
-            .collect();
-        order.sort_unstable_by_key(|(locked, start, _)| (*locked, *start));
-        for (_, _, id) in order.into_iter().take(len - target) {
-            self.key_entries.remove(&id);
-        }
-    }
-
-    /// How long `access_key` stays locked out at `ip`; `None` when it is not.
+    /// How long a FAILED check of `access_key` at `ip` answers as locked out:
+    /// the pair's lockout, or one window when the table is full (fail closed).
     pub fn key_lockout_remaining(&self, ip: &IpAddr, access_key: &str) -> Option<Duration> {
-        let entry = self.key_entries.get(&key_entry_id(ip, access_key))?;
-        remaining(entry.lockout_start?, self.lockout, Instant::now())
+        let state = self.key_state(ip, access_key);
+        if state.table_full {
+            Some(self.window)
+        } else {
+            state.lockout
+        }
     }
 
     /// Failed signatures of `access_key` from `ip` in the current count.
     pub fn key_failure_count(&self, ip: &IpAddr, access_key: &str) -> u32 {
-        self.key_entries
-            .get(&key_entry_id(ip, access_key))
-            .map_or(0, |e| e.count)
+        self.key_state(ip, access_key).count
     }
 
-    /// [`Self::progressive_delay`] for the pair.
+    /// [`Self::progressive_delay`] for the pair; the longest delay when the table is full.
     pub fn key_progressive_delay(&self, ip: &IpAddr, access_key: &str) -> Duration {
-        progressive_delay_for(self.key_failure_count(ip, access_key))
+        let state = self.key_state(ip, access_key);
+        if state.table_full {
+            MAX_PROGRESSIVE_DELAY
+        } else {
+            progressive_delay_for(state.count)
+        }
     }
 
     /// Take one wait place of `ip`'s peer bucket; `None` when it holds
@@ -484,8 +585,7 @@ impl RateLimiter {
 
         self.entries
             .retain(|_ip, entry| should_keep_entry(entry, now, self.lockout, self.window));
-        self.key_entries
-            .retain(|_, entry| should_keep_entry(entry, now, self.lockout, self.window));
+        self.retain_key_entries(now);
 
         self.account_entries.retain(|_subj, entry| {
             should_keep_entry(entry, now, self.account_lockout, self.account_window)
@@ -1674,15 +1774,16 @@ mod tests {
             assert!(limiter.key_entries.len() <= 100, "after {n} ids");
         }
         // A long id costs the same as a short one: the entry holds a digest.
+        let fresh = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(120));
         let long = "A".repeat(1 << 16);
-        limiter.record_key_failure(&ip, &long);
-        assert_eq!(limiter.key_failure_count(&ip, &long), 1);
+        fresh.record_key_failure(&ip, &long);
+        assert_eq!(fresh.key_failure_count(&ip, &long), 1);
     }
 
-    /// A full map forgets the oldest unlocked entries; it keeps a lockout
-    /// and never refuses a new failure.
+    /// A full map keeps every live entry; a failure of a new pair is not
+    /// counted and answers as locked out (the longest delay).
     #[test]
-    fn a_full_key_map_keeps_lockouts_and_still_counts_new_failures() {
+    fn a_full_key_map_keeps_lockouts_and_answers_a_new_pair_as_locked_out() {
         let mut limiter = RateLimiter::new(3, Duration::from_secs(60), Duration::from_secs(120));
         limiter.max_key_entries = 40;
         let ip = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
@@ -1693,12 +1794,94 @@ mod tests {
         for n in 0..500 {
             limiter.record_key_failure(&ip, &format!("AKGUESS{n}"));
         }
-        assert!(
-            limiter.key_lockout_remaining(&ip, "AKLOCKED").is_some(),
-            "eviction dropped a live lockout"
-        );
-        assert_eq!(limiter.key_failure_count(&ip, "AKGUESS499"), 1);
+        assert!(limiter.key_lockout_remaining(&ip, "AKLOCKED").is_some());
         assert!(limiter.key_entries.len() <= 40);
+        let state = limiter.key_state(&ip, "AKGUESS499");
+        assert!(state.table_full && state.count == 0, "{state:?}");
+        assert!(!limiter.record_key_failure(&ip, "AKGUESS499"));
+        assert_eq!(
+            limiter.key_lockout_remaining(&ip, "AKGUESS499"),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(
+            limiter.key_progressive_delay(&ip, "AKGUESS499"),
+            MAX_PROGRESSIVE_DELAY
+        );
+        // An entry that was there before the table filled still counts.
+        assert_eq!(limiter.key_failure_count(&ip, "AKGUESS0"), 1);
+    }
+
+    /// One address past its own cap counts its new key ids in one shared
+    /// entry, which locks like any other; another address still gets room.
+    #[test]
+    fn an_address_past_its_cap_shares_one_entry() {
+        let mut limiter = RateLimiter::new(5, Duration::from_secs(60), Duration::from_secs(120));
+        limiter.max_key_entries_per_peer = 4;
+        let (a, b) = (
+            IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)),
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+        );
+        for n in 0..4 {
+            limiter.record_key_failure(&a, &format!("AKOWN{n}"));
+        }
+        for n in 0..4 {
+            assert!(!limiter.record_key_failure(&a, &format!("AKMORE{n}")));
+        }
+        assert!(
+            limiter.record_key_failure(&a, "AKMORE4"),
+            "5 shared failures lock"
+        );
+        assert!(limiter.key_lockout_remaining(&a, "AKANYOTHER").is_some());
+        assert_eq!(limiter.key_failure_count(&a, "AKOWN0"), 1);
+        assert_eq!(limiter.key_entries.len(), 5);
+        limiter.record_key_failure(&b, "AKB");
+        assert_eq!(limiter.key_failure_count(&b, "AKB"), 1);
+    }
+
+    /// Only expiry makes room in a full table, and the per-address counts follow it.
+    #[test]
+    fn a_full_key_map_makes_room_only_when_entries_expire() {
+        let mut limiter =
+            RateLimiter::new(100, Duration::from_millis(50), Duration::from_millis(50));
+        limiter.max_key_entries = 4;
+        limiter.key_sweep_every = Duration::ZERO;
+        let ip = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+        for n in 0..4 {
+            limiter.record_key_failure(&ip, &format!("AKOLD{n}"));
+        }
+        assert!(limiter.key_state(&ip, "AKNEW").table_full);
+        std::thread::sleep(Duration::from_millis(80));
+        limiter.record_key_failure(&ip, "AKNEW");
+        assert_eq!(limiter.key_failure_count(&ip, "AKNEW"), 1);
+        assert_eq!(limiter.key_entries.len(), 1);
+        assert_eq!(*limiter.key_entries_per_peer.get(&ip).unwrap(), 1);
+    }
+
+    /// A flood of new key ids, from the same address or another one, never
+    /// ends or resets the count of a pair that is counting.
+    #[test]
+    fn a_flood_of_new_key_ids_never_resets_a_count() {
+        let mut limiter = RateLimiter::new(5, Duration::from_secs(60), Duration::from_secs(120));
+        limiter.max_key_entries = 40;
+        let (a, b) = (
+            IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)),
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+        );
+        for _ in 0..3 {
+            limiter.record_key_failure(&a, "AKTARGET");
+        }
+        for n in 0..500 {
+            limiter.record_key_failure(&a, &format!("AKGUESS{n}"));
+            limiter.record_key_failure(&b, &format!("AKGUESS{n}"));
+        }
+        assert!(limiter.key_entries.len() <= 40);
+        assert_eq!(limiter.key_failure_count(&a, "AKTARGET"), 3);
+        limiter.record_key_failure(&a, "AKTARGET");
+        assert!(
+            limiter.record_key_failure(&a, "AKTARGET"),
+            "the 5th failure locks"
+        );
+        assert!(limiter.key_lockout_remaining(&a, "AKTARGET").is_some());
     }
 
     /// One IPv6 client owns a whole /64 and has a new address per

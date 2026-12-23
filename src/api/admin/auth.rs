@@ -282,25 +282,36 @@ pub async fn require_metrics_access(
         let key = rate_limiter::METRICS_BEARER_KEY;
         let ip = rate_limiter::extract_client_ip_with_peer(&headers, peer_ip)
             .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        let pair = rl.key_state(&ip, key);
         // A locked bearer is refused whole: an operator-chosen token must not be tested during the lockout.
-        if let Some(retry_after) = rl.key_lockout_remaining(&ip, key) {
+        if let Some(retry_after) = pair.lockout {
             tracing::warn!(
                 "SECURITY | event=metrics_brute_force_blocked | scope=bearer | ip={}",
                 ip
             );
             return rate_limiter::Blocked {
                 ip,
-                failure_count: rl.key_failure_count(&ip, key),
+                failure_count: pair.count,
                 retry_after,
             }
             .into_response();
         }
-        let delay = rate_limiter::progressive_delay_for(rl.key_failure_count(&ip, key));
+        let delay = rate_limiter::progressive_delay_for(pair.count);
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
         if bearer_matches(&headers, token) {
             return next.run(request).await.into_response();
+        }
+        // A full key table (or a lockout that began meanwhile): answered as locked out, not counted.
+        if let Some(retry_after) = rl.key_lockout_remaining(&ip, key) {
+            tokio::time::sleep(rate_limiter::MAX_PROGRESSIVE_DELAY).await;
+            return rate_limiter::Blocked {
+                ip,
+                failure_count: pair.count,
+                retry_after,
+            }
+            .into_response();
         }
         if rl.record_key_failure(&ip, key) {
             tracing::warn!(
