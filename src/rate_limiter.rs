@@ -117,7 +117,7 @@ impl RateLimitEntry {
 /// The delay before answering a refused request, from the failure count:
 /// none for the first 10 failures (typos, misconfiguration), then doubling
 /// from 200 ms, capped at 5 s.
-fn progressive_delay_for(count: u32) -> Duration {
+pub(crate) fn progressive_delay_for(count: u32) -> Duration {
     if count <= 10 {
         return Duration::ZERO;
     }
@@ -129,6 +129,9 @@ fn progressive_delay_for(count: u32) -> Duration {
 /// The longest progressive delay. A failed signature during a lockout waits
 /// this long: the lockout must never make a guess cheaper than before it.
 pub const MAX_PROGRESSIVE_DELAY: Duration = Duration::from_secs(5);
+
+/// The shortest window: well above [`MAX_PROGRESSIVE_DELAY`], so a client that waits each delay never gets a quiet window.
+pub const MIN_WINDOW_SECS: u64 = 30;
 
 /// The most wait places of one peer bucket: a signed request holds one until
 /// its signature verifies, and a failed one holds it through its delay. A
@@ -155,6 +158,9 @@ impl Drop for UnprovenTicket {
 /// under. Its access key is in the form body, which the SigV4 middleware
 /// does not read, so every form POST from one address counts as one key.
 pub const FORM_POST_KEY: &str = "form-post";
+
+/// The key a wrong metrics bearer counts under; a '/' never appears in an access key id.
+pub const METRICS_BEARER_KEY: &str = "metrics/bearer";
 
 /// The most (address, access key id) entries the limiter keeps. Key ids
 /// are client text, so the map is bounded: at the cap, the oldest entries

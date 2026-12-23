@@ -1088,8 +1088,8 @@ async fn test_metrics_bearer_token_gate() {
     );
 }
 
-/// A wrong bearer is a failed credential check like a wrong password: it
-/// counts against the per-IP limiter and locks the caller out.
+/// A wrong bearer counts per (address, bearer): it locks the bearer at that
+/// address, and the admin sign-in of the same address still works.
 #[tokio::test]
 async fn test_metrics_bearer_token_is_rate_limited() {
     let server = TestServer::builder()
@@ -1122,6 +1122,24 @@ async fn test_metrics_bearer_token_is_rate_limited() {
     assert_eq!(
         http.get(&url).send().await.unwrap().status(),
         StatusCode::UNAUTHORIZED
+    );
+
+    // The bearer stays refused at this address while the wait lasts.
+    let right_here = http.get(&url).bearer_auth("scrape-me-9").send().await;
+    assert_eq!(right_here.unwrap().status(), StatusCode::TOO_MANY_REQUESTS);
+    // Another address is not affected.
+    let elsewhere = http
+        .get(&url)
+        .bearer_auth("scrape-me-9")
+        .header("x-forwarded-for", "203.0.113.9")
+        .send()
+        .await;
+    assert_eq!(elsewhere.unwrap().status(), StatusCode::OK);
+    // The admin password from the same address still signs in.
+    let admin = admin_http_client(&server.endpoint()).await;
+    assert_eq!(
+        admin.get(&url).send().await.unwrap().status(),
+        StatusCode::OK
     );
 }
 
@@ -1395,12 +1413,15 @@ async fn test_wrong_secret_signatures_are_rate_limited() {
 /// waits; another address signs in.
 #[tokio::test]
 async fn one_at_a_time_wrong_passwords_end_in_a_wait() {
+    // The shortest window; MAX is high enough that the waits add up to more than it.
+    const WINDOW_SECS: u64 = 30;
+    const MAX: usize = 24;
     async fn server(trusted: &str) -> TestServer {
         TestServer::builder()
             .auth("testkey", "testsecret")
             .env("DGP_TRUSTED_PROXY_CIDRS", trusted)
-            .env("DGP_RATE_LIMIT_MAX_ATTEMPTS", "16")
-            .env("DGP_RATE_LIMIT_WINDOW_SECS", "5")
+            .env("DGP_RATE_LIMIT_MAX_ATTEMPTS", &MAX.to_string())
+            .env("DGP_RATE_LIMIT_WINDOW_SECS", &WINDOW_SECS.to_string())
             .env("DGP_RATE_LIMIT_LOCKOUT_SECS", "60")
             .env("DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS", "1000")
             .build()
@@ -1417,14 +1438,14 @@ async fn one_at_a_time_wrong_passwords_end_in_a_wait() {
     }
     // Wrong passwords from `from` (None: a new forged address each time) until the first refusal that is not 401.
     async fn until_refused(server: &TestServer, from: Option<&str>) -> (usize, reqwest::Response) {
-        for n in 1..=40 {
+        for n in 1..=2 * MAX {
             let forged = format!("198.51.100.{n}");
             let r = login(server, from.unwrap_or(&forged), "wrong-password").await;
             if r.status() != StatusCode::UNAUTHORIZED {
                 return (n, r);
             }
         }
-        panic!("40 wrong passwords and no refusal");
+        panic!("{} wrong passwords and no refusal", 2 * MAX);
     }
     let (trusted, untrusted) = tokio::join!(server("127.0.0.0/8,::1/128"), server("192.0.2.1/32"));
     let started = std::time::Instant::now();
@@ -1433,10 +1454,10 @@ async fn one_at_a_time_wrong_passwords_end_in_a_wait() {
         until_refused(&untrusted, None),
     );
     assert!(
-        started.elapsed() > Duration::from_secs(5),
+        started.elapsed() > Duration::from_secs(WINDOW_SECS),
         "precondition: the failures took longer than one window"
     );
-    assert_eq!((n, r.status()), (17, StatusCode::TOO_MANY_REQUESTS));
+    assert_eq!((n, r.status()), (MAX + 1, StatusCode::TOO_MANY_REQUESTS));
     assert!(r.headers().contains_key("retry-after"));
     let body: serde_json::Value = r.json().await.unwrap();
     assert!(
@@ -1449,7 +1470,7 @@ async fn one_at_a_time_wrong_passwords_end_in_a_wait() {
     // A forged X-Forwarded-For from a peer that is no trusted proxy names no other address.
     assert_eq!(
         (forged_n, forged.status()),
-        (17, StatusCode::TOO_MANY_REQUESTS)
+        (MAX + 1, StatusCode::TOO_MANY_REQUESTS)
     );
     let pw = common::TEST_BOOTSTRAP_PASSWORD;
     assert_eq!(

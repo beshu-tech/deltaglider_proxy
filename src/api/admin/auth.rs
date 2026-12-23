@@ -273,28 +273,42 @@ pub async fn require_metrics_access(
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
-    // A presented bearer is a credential check like login: it enters the
-    // per-IP rate limiter, and a wrong token counts as a failure (lockout +
-    // SECURITY log line). A request with no Authorization header is the
-    // dashboard's session path and is not counted.
+    // A presented bearer is a machine credential: its failures count per
+    // (address, bearer), so a stale scraper locks the bearer at its address,
+    // never the sign-in of that address. No Authorization header = the
+    // dashboard's session path, not counted.
     if presented_bearer(&headers).is_some() {
-        let guard = match rate_limiter::RateLimitGuard::enter(
-            &state.rate_limiter,
-            &headers,
-            peer_ip,
-            "metrics",
-        )
-        .await
-        {
-            Ok(g) => g,
-            Err(blocked) => return blocked.into_response(),
-        };
+        let rl = &state.rate_limiter;
+        let key = rate_limiter::METRICS_BEARER_KEY;
+        let ip = rate_limiter::extract_client_ip_with_peer(&headers, peer_ip)
+            .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        // A locked bearer is refused whole: an operator-chosen token must not be tested during the lockout.
+        if let Some(retry_after) = rl.key_lockout_remaining(&ip, key) {
+            tracing::warn!(
+                "SECURITY | event=metrics_brute_force_blocked | scope=bearer | ip={}",
+                ip
+            );
+            return rate_limiter::Blocked {
+                ip,
+                failure_count: rl.key_failure_count(&ip, key),
+                retry_after,
+            }
+            .into_response();
+        }
+        let delay = rate_limiter::progressive_delay_for(rl.key_failure_count(&ip, key));
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         if bearer_matches(&headers, token) {
-            // The bearer proves no account: the per-IP count stays.
-            drop(guard);
             return next.run(request).await.into_response();
         }
-        guard.record_failure();
+        if rl.record_key_failure(&ip, key) {
+            tracing::warn!(
+                "SECURITY | event=metrics_brute_force_lockout | scope=bearer | ip={} | attempts={}",
+                ip,
+                rl.key_failure_count(&ip, key)
+            );
+        }
     }
     let client_ip = rate_limiter::extract_client_ip_with_peer(&headers, peer_ip);
     // `admin_gui_session_ok` already requires a live entry (same `entry_valid`
