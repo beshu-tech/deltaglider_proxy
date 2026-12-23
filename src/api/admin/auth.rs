@@ -303,17 +303,10 @@ pub async fn require_metrics_access(
         if bearer_matches(&headers, token) {
             return next.run(request).await.into_response();
         }
-        // A full key table (or a lockout that began meanwhile): answered as locked out, not counted.
-        if let Some(retry_after) = rl.key_lockout_remaining(&ip, key) {
+        // A full key table counts nothing; the plain refusal still waits the longest delay.
+        if pair.table_full {
             tokio::time::sleep(rate_limiter::MAX_PROGRESSIVE_DELAY).await;
-            return rate_limiter::Blocked {
-                ip,
-                failure_count: pair.count,
-                retry_after,
-            }
-            .into_response();
-        }
-        if rl.record_key_failure(&ip, key) {
+        } else if rl.record_key_failure(&ip, key) {
             tracing::warn!(
                 "SECURITY | event=metrics_brute_force_lockout | scope=bearer | ip={} | attempts={}",
                 ip,
