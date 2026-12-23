@@ -33,12 +33,12 @@ pub struct RateLimiter {
     /// address: behind a reverse proxy every client has the proxy's
     /// address, and one client with a wrong secret locked out all of them.
     keys: Arc<CountTable>,
-    /// Per-account/subject bucket. Keys are caller-supplied strings:
-    /// the bootstrap password endpoint uses `"bootstrap"`; `login_as`
-    /// uses the access-key-id. Empty string means "no account
+    /// Per-account/subject bucket ([`CountTable`]: subjects are client
+    /// text). The bootstrap password endpoint uses `"bootstrap"`;
+    /// `login_as` uses the access-key-id. Empty string means "no account
     /// dimension applicable" — the per-account check short-circuits
     /// to allow.
-    account_entries: Arc<DashMap<String, RateLimitEntry>>,
+    accounts: Arc<CountTable>,
     /// (subject, IP) pairs that logged in successfully, with the time. A
     /// locked account still admits these IPs, so a botnet that burns the
     /// account budget cannot lock the real operator out (S22).
@@ -218,6 +218,11 @@ fn key_count_id(ip: &IpAddr, access_key: &str) -> (IpAddr, CountId) {
     (peer, id)
 }
 
+/// The entry id of an account name, the same from every address.
+fn account_count_id(subject: &str) -> CountId {
+    count_id(&[b"account", subject.as_bytes()])
+}
+
 /// One entry of a [`CountTable`].
 struct Counted {
     entry: RateLimitEntry,
@@ -227,7 +232,8 @@ struct Counted {
     shared: bool,
 }
 
-/// A failure-count table indexed by client text (access key ids). THE slot
+/// A failure-count table indexed by client text (access key ids, account
+/// names). THE slot
 /// rule: an entry, once made, is found again; an address past its share
 /// counts its new names in one shared entry; the table never passes its cap
 /// and drops only expired entries. No request removes or resets a live
@@ -414,6 +420,13 @@ impl CountTable {
         }
     }
 
+    /// Remove the entry `id` (a proven sign-in clears its own count).
+    fn remove(&self, id: CountId) {
+        if let Some((_, c)) = self.entries.remove(&id) {
+            self.forget(&c);
+        }
+    }
+
     /// Entries in the table.
     #[cfg(test)]
     fn len(&self) -> usize {
@@ -441,7 +454,10 @@ impl RateLimiter {
                 MAX_TABLE_ENTRIES_PER_PEER,
             )),
             unproven: Arc::new(DashMap::new()),
-            account_entries: Arc::new(DashMap::new()),
+            accounts: Arc::new(CountTable::new(
+                MAX_TABLE_ENTRIES,
+                MAX_TABLE_ENTRIES_PER_PEER,
+            )),
             account_known_good: Arc::new(DashMap::new()),
             max_attempts,
             window,
@@ -533,13 +549,37 @@ impl RateLimiter {
         remaining(entry.lockout_start?, self.lockout, Instant::now())
     }
 
-    /// Per-account variant of [`Self::lockout_remaining`].
-    pub fn account_lockout_remaining(&self, subject: &str) -> Option<Duration> {
+    /// The per-account policy, which the account table counts under.
+    fn account_count_policy(&self) -> Policy {
+        Policy {
+            max: self.account_max_attempts,
+            window: self.account_window,
+            lockout: self.account_lockout,
+        }
+    }
+
+    /// The account table of a fresh limiter, for tests that change its caps.
+    #[cfg(test)]
+    fn accounts_mut(&mut self) -> &mut CountTable {
+        Arc::get_mut(&mut self.accounts).expect("a fresh limiter")
+    }
+
+    /// The entry of `subject` for a caller at `ip` (its share, see
+    /// [`CountTable`]); `None` when there is no subject.
+    pub fn account_state(&self, subject: &str, ip: &IpAddr) -> Option<CountState> {
         if subject.is_empty() {
             return None;
         }
-        let entry = self.account_entries.get(subject)?;
-        remaining(entry.lockout_start?, self.account_lockout, Instant::now())
+        let peer = crate::security::peer_bucket(*ip);
+        Some(
+            self.accounts
+                .state(account_count_id(subject), peer, self.account_count_policy()),
+        )
+    }
+
+    /// Per-account variant of [`Self::lockout_remaining`].
+    pub fn account_lockout_remaining(&self, subject: &str, ip: &IpAddr) -> Option<Duration> {
+        self.account_state(subject, ip)?.lockout
     }
 
     /// Get the progressive delay for an IP based on failure count.
@@ -650,27 +690,21 @@ impl RateLimiter {
     /// Per-account variant: is this subject (bootstrap / AKID /
     /// username) currently locked out? Empty subject → not limited
     /// (caller didn't supply a subject dimension).
-    pub fn is_limited_account(&self, subject: &str) -> bool {
-        self.account_lockout_remaining(subject).is_some()
+    pub fn is_limited_account(&self, subject: &str, ip: &IpAddr) -> bool {
+        self.account_lockout_remaining(subject, ip).is_some()
     }
 
     /// Per-account variant: record a failed attempt for this subject.
     /// Mirrors `record_failure` semantics for the per-account bucket.
-    pub fn record_failure_account(&self, subject: &str) -> bool {
+    /// A full table counts nothing (the per-IP bucket still counts).
+    pub fn record_failure_account(&self, subject: &str, ip: &IpAddr) -> bool {
         if subject.is_empty() {
             return false;
         }
-        let now = Instant::now();
-        let mut entry = self
-            .account_entries
-            .entry(subject.to_string())
-            .or_insert(RateLimitEntry::new(now));
-        entry.count_failure(
-            now,
-            self.account_max_attempts,
-            self.account_window,
-            self.account_lockout,
-        )
+        let peer = crate::security::peer_bucket(*ip);
+        self.accounts
+            .record(account_count_id(subject), peer, self.account_count_policy())
+            .unwrap_or(false)
     }
 
     /// Per-account variant: clear the failure counter for this subject.
@@ -678,7 +712,7 @@ impl RateLimiter {
         if subject.is_empty() {
             return;
         }
-        self.account_entries.remove(subject);
+        self.accounts.remove(account_count_id(subject));
     }
 
     /// Remember that `ip` logged in to `subject`. Bounded: past the cap the
@@ -726,9 +760,7 @@ impl RateLimiter {
             .retain(|_ip, entry| should_keep_entry(entry, now, self.lockout, self.window));
         self.keys.retain_live(now, self.key_policy());
 
-        self.account_entries.retain(|_subj, entry| {
-            should_keep_entry(entry, now, self.account_lockout, self.account_window)
-        });
+        self.accounts.retain_live(now, self.account_count_policy());
         self.account_known_good
             .retain(|_, seen| now.duration_since(*seen) < KNOWN_GOOD_TTL);
     }
@@ -1232,8 +1264,8 @@ impl<'a> RateLimitGuard<'a> {
                 retry_after,
             });
         }
-        let account_left = rl.account_lockout_remaining(subject);
-        if let Some(retry_after) = account_left.filter(|_| {
+        let account = rl.account_state(subject, &ip);
+        if let Some(retry_after) = account.and_then(|a| a.lockout).filter(|_| {
             rl.account_lock_applies(subject, &ip, is_direct_local_request(headers, peer_ip))
         }) {
             tracing::warn!(
@@ -1248,7 +1280,12 @@ impl<'a> RateLimitGuard<'a> {
                 retry_after,
             });
         }
-        let delay = rl.progressive_delay(&ip);
+        // A full account table counts nothing, so the check waits the longest delay.
+        let delay = if account.is_some_and(|a| a.table_full) {
+            MAX_PROGRESSIVE_DELAY
+        } else {
+            rl.progressive_delay(&ip)
+        };
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
@@ -1276,7 +1313,7 @@ impl<'a> RateLimitGuard<'a> {
     pub fn record_proven(&self) {
         // A known-good IP may log in while the account is locked; that must
         // not hand the botnet a fresh account budget.
-        if !self.rl.is_limited_account(&self.subject) {
+        if !self.rl.is_limited_account(&self.subject, &self.ip) {
             self.rl.record_success_account(&self.subject);
         }
         self.rl.record_known_good(&self.subject, self.ip);
@@ -1298,7 +1335,7 @@ impl<'a> RateLimitGuard<'a> {
             );
         }
         if !self.subject.is_empty() {
-            let acct_locked = self.rl.record_failure_account(&self.subject);
+            let acct_locked = self.rl.record_failure_account(&self.subject, &self.ip);
             if acct_locked {
                 tracing::warn!(
                     "SECURITY | event={}_brute_force_lockout | scope=account | subject={} | ip={}",
@@ -1332,6 +1369,8 @@ fn sanitize_for_log(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    const TEST_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 50));
+
     #[test]
     fn a_peer_bucket_has_a_fixed_number_of_wait_places() {
         let rl = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(60));
@@ -1842,7 +1881,7 @@ mod tests {
             3,
             "a success cleared the IP count"
         );
-        assert!(!limiter.is_limited_account("alice"));
+        assert!(!limiter.is_limited_account("alice", &TEST_IP));
     }
 
     #[test]
@@ -2044,6 +2083,64 @@ mod tests {
         assert_eq!(own + shared, limiter.keys.len());
     }
 
+    /// A flood of new account names, from one address or many, never ends
+    /// or resets the count of an account, and the table keeps its cap.
+    #[test]
+    fn a_flood_of_new_account_names_never_resets_an_account_count() {
+        let mut limiter = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(120))
+            .with_account_policy(5, Duration::from_secs(60), Duration::from_secs(120));
+        limiter.accounts_mut().max = 40;
+        let ip = |n: u8| IpAddr::V4(Ipv4Addr::new(9, 9, 9, n));
+        for _ in 0..3 {
+            limiter.record_failure_account("bootstrap", &ip(1));
+        }
+        for n in 0..500 {
+            limiter.record_failure_account(&format!("AKA{n}"), &ip(1));
+            limiter.record_failure_account(&format!("AKB{n}"), &ip(2));
+        }
+        assert!(limiter.accounts.len() <= 40);
+        // One account from every address: another address sees the same count.
+        let state = limiter.account_state("bootstrap", &ip(3)).unwrap();
+        assert_eq!((state.count, state.table_full), (3, false));
+        limiter.record_failure_account("bootstrap", &ip(3));
+        assert!(
+            limiter.record_failure_account("bootstrap", &ip(2)),
+            "the 5th locks"
+        );
+        assert!(limiter.is_limited_account("bootstrap", &ip(4)));
+        let full = limiter.account_state("AKNEW", &ip(4)).unwrap();
+        assert!(full.table_full && !limiter.record_failure_account("AKNEW", &ip(4)));
+    }
+
+    /// With the production caps, 70,000 names from 256 addresses fill the
+    /// table to its cap and no further.
+    #[test]
+    fn the_account_table_stops_at_its_cap() {
+        let limiter = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(120))
+            .with_account_policy(5, Duration::from_secs(60), Duration::from_secs(120));
+        limiter.record_failure_account("bootstrap", &TEST_IP);
+        for n in 0..70_000u32 {
+            let ip = IpAddr::V4(Ipv4Addr::new(10, 1, (n % 256) as u8, 1));
+            limiter.record_failure_account(&format!("AKFLOOD{n}"), &ip);
+        }
+        assert!(limiter.accounts.len() <= MAX_TABLE_ENTRIES);
+        assert_eq!(
+            limiter.account_state("bootstrap", &TEST_IP).unwrap().count,
+            1
+        );
+    }
+
+    /// A proven sign-in gives back the place of its account.
+    #[test]
+    fn a_proven_sign_in_gives_back_its_place() {
+        let limiter = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(120));
+        limiter.record_failure_account("alice", &TEST_IP);
+        assert_eq!(limiter.accounts.len(), 1);
+        limiter.record_success_account("alice");
+        assert_eq!(limiter.accounts.len(), 0);
+        assert!(limiter.accounts.per_peer.is_empty());
+    }
+
     /// One IPv6 client owns a whole /64 and has a new address per
     /// connection, so every counter of the limiter (per key id and per
     /// address) counts the /64, like the listener's connection cap. An IPv4
@@ -2121,17 +2218,17 @@ mod tests {
         let ip = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
 
         assert!(!limiter.is_limited(&ip));
-        assert!(!limiter.is_limited_account("bootstrap"));
+        assert!(!limiter.is_limited_account("bootstrap", &TEST_IP));
 
         // 3 failures against the same subject — even from different
         // IPs would trip the account bucket. We use the same IP here
         // just to prove the per-IP bucket is far from the per-IP cap
         // (100) yet the per-account bucket (3) hits lockout.
         for _ in 0..2 {
-            assert!(!limiter.record_failure_account("bootstrap"));
+            assert!(!limiter.record_failure_account("bootstrap", &TEST_IP));
         }
-        assert!(limiter.record_failure_account("bootstrap"));
-        assert!(limiter.is_limited_account("bootstrap"));
+        assert!(limiter.record_failure_account("bootstrap", &TEST_IP));
+        assert!(limiter.is_limited_account("bootstrap", &TEST_IP));
         // Per-IP bucket was NOT touched — separate dimension.
         assert!(!limiter.is_limited(&ip));
     }
@@ -2143,10 +2240,10 @@ mod tests {
     fn account_bucket_empty_subject_is_no_op() {
         let limiter = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(120))
             .with_account_policy(1, Duration::from_secs(60), Duration::from_secs(120));
-        assert!(!limiter.is_limited_account(""));
+        assert!(!limiter.is_limited_account("", &TEST_IP));
         // Failure with empty subject must NOT enter the map.
-        assert!(!limiter.record_failure_account(""));
-        assert!(!limiter.is_limited_account(""));
+        assert!(!limiter.record_failure_account("", &TEST_IP));
+        assert!(!limiter.is_limited_account("", &TEST_IP));
     }
 
     /// Adversarial: distributed brute force against the SAME account
@@ -2169,16 +2266,16 @@ mod tests {
         // The point of this test is that the account bucket trips
         // on the 5th attempt regardless of IP cardinality.
         for i in 1..=5u8 {
-            let locked = limiter.record_failure_account("admin-akid");
+            let locked = limiter.record_failure_account("admin-akid", &TEST_IP);
             if i < 5 {
                 assert!(!locked, "attempt {i} should not lock");
             } else {
                 assert!(locked, "5th attempt must trip the account lockout");
             }
         }
-        assert!(limiter.is_limited_account("admin-akid"));
+        assert!(limiter.is_limited_account("admin-akid", &TEST_IP));
         // A DIFFERENT subject is untouched — the lockout is account-scoped.
-        assert!(!limiter.is_limited_account("other-akid"));
+        assert!(!limiter.is_limited_account("other-akid", &TEST_IP));
     }
 
     /// A proven sign-in clears the per-account counter (the per-IP one
@@ -2187,11 +2284,11 @@ mod tests {
     fn account_bucket_success_clears_failures() {
         let limiter = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(120))
             .with_account_policy(3, Duration::from_secs(60), Duration::from_secs(120));
-        limiter.record_failure_account("alice");
-        limiter.record_failure_account("alice");
+        limiter.record_failure_account("alice", &TEST_IP);
+        limiter.record_failure_account("alice", &TEST_IP);
         limiter.record_success_account("alice");
         // Counter reset; next failure starts from 1.
-        assert!(!limiter.record_failure_account("alice"));
+        assert!(!limiter.record_failure_account("alice", &TEST_IP));
     }
 
     // ── review second pass (failing tests for findings) ──────────────────

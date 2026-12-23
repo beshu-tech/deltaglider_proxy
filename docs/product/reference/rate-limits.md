@@ -18,6 +18,8 @@ After a lockout expires, the failure counter resets and the IP (or the key at th
 
 The admin sign-in endpoints also count failures for each account, from every IP address together. The bootstrap password login and `recover-db` count against the account `bootstrap`, and `login-as` counts against the access key id that the request names. An attacker who sends guesses from many IP addresses stays below every per-IP limit, but the per-account count still stops the guesses.
 
+The account names come from the requests, so the proxy keeps at most 65,536 account counts, and one client address can start at most 1,024 of them. The further new account names of such an address count together, as if they were one account. An account count is the same from every address, and it leaves the table only when its window or its lockout ends, or when a sign-in proves the secret of that account. So no request can end or reset the count of another account. When the table is full, the proxy does not count a failed sign-in for an account that is not in the table, and that sign-in waits the longest delay (5 seconds) before the check. The per-IP count still counts it.
+
 | Setting | Default | Env var |
 |---------|---------|---------|
 | Max failures for one account before it locks | 10 | `DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS` |
