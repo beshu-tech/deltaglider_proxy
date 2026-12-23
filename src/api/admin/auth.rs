@@ -88,7 +88,8 @@ pub(crate) async fn reissue_after_own_rotation(
         method,
         SessionKind::AdminGui,
         &user.name,
-    );
+    )
+    .ok()?;
     auto_populate_s3_creds(
         state,
         &token,
@@ -367,6 +368,13 @@ pub struct OpenBrowserConnectRequest {
 pub enum AuthReject {
     Status(StatusCode),
     Blocked(crate::rate_limiter::Blocked),
+    Refused(super::AdminError),
+}
+
+impl From<super::AdminError> for AuthReject {
+    fn from(e: super::AdminError) -> Self {
+        Self::Refused(e)
+    }
 }
 
 impl From<StatusCode> for AuthReject {
@@ -386,6 +394,7 @@ impl IntoResponse for AuthReject {
         match self {
             Self::Status(s) => super::AdminError::status(s, "access denied").into_response(),
             Self::Blocked(b) => b.into_response(),
+            Self::Refused(e) => e.into_response(),
         }
     }
 }
@@ -471,7 +480,7 @@ pub(super) fn mint_session(
     auth_method: AuthMethod,
     kind: SessionKind,
     user_name: &str,
-) -> String {
+) -> Result<String, super::AdminError> {
     let client_ip = request_client_ip(headers, connect_info);
     mint_session_at(state, headers, client_ip, auth_method, kind, user_name)
 }
@@ -484,10 +493,13 @@ fn mint_session_at(
     auth_method: AuthMethod,
     kind: SessionKind,
     user_name: &str,
-) -> String {
+) -> Result<String, super::AdminError> {
     drop_prior_session(state, headers);
     let (action, user, target) = login_audit_fields(&auth_method, user_name);
-    let token = state.sessions.create_session(client_ip, auth_method, kind);
+    let token = state
+        .sessions
+        .try_create_session(client_ip, auth_method, kind)
+        .map_err(|_| sessions_full())?;
     // Valid credentials bound an admin GUI session: a record. Any other
     // browser session (a lift) is traffic.
     if session_is_record(kind) {
@@ -495,7 +507,17 @@ fn mint_session_at(
     } else {
         audit_log_traffic(action, &user, &target, headers);
     }
-    token
+    Ok(token)
+}
+
+/// 503 `sessions_full`: the store holds the most sessions it keeps; nobody else is signed out.
+fn sessions_full() -> super::AdminError {
+    super::AdminError::coded(
+        "sessions_full",
+        StatusCode::SERVICE_UNAVAILABLE,
+        "The proxy has the largest number of open sessions that it keeps, so you were not \
+         signed in. Try again when other users sign out or their sessions end.",
+    )
 }
 
 /// Pure: does a login that creates a session of `kind` write a record?
@@ -762,6 +784,10 @@ pub async fn login(
         SessionKind::AdminGui,
         "",
     );
+    let token = match token {
+        Ok(token) => token,
+        Err(e) => return e.into_response(),
+    };
 
     // Auto-populate S3 credentials from config so "login IS connect".
     // The legacy access_key_id/secret_access_key are the proxy's own auth
@@ -1172,7 +1198,7 @@ pub async fn login_as(
         auth_method,
         SessionKind::AdminGui,
         &user.name,
-    );
+    )?;
 
     // Auto-populate S3 credentials from the IAM login so "login IS connect"
     auto_populate_s3_creds(
@@ -1284,7 +1310,7 @@ pub async fn browser_session_connect(
         },
         SessionKind::S3BrowserLift,
         &user.name,
-    );
+    )?;
 
     state.sessions.set_s3_creds(
         &token,
@@ -1363,7 +1389,7 @@ pub async fn open_browser_connect(
         AuthMethod::OpenLift,
         SessionKind::S3BrowserLift,
         "",
-    );
+    )?;
 
     state.sessions.set_s3_creds(
         &token,

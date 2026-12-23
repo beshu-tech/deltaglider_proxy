@@ -19,9 +19,16 @@ const MAX_SESSIONS_PER_PRINCIPAL: usize = 10;
 /// operator's first colleague out.
 const MAX_BOOTSTRAP_SESSIONS: usize = 100;
 
-/// Global memory bound. Only reached by many distinct principals; the
-/// eviction then prefers browser-lift sessions over admin sessions.
+/// Global memory bound. Only reached by many distinct principals; a new
+/// sign-in is then refused, and no live session is ended for it.
 const MAX_SESSIONS: usize = 1024;
+
+/// Open-mode sessions: no user, so they share one cap and replace only each other.
+const MAX_OPEN_SESSIONS: usize = 512;
+
+/// The store holds [`MAX_SESSIONS`] live sessions: a new sign-in is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionsFull;
 
 /// Default session TTL: 4 hours (`DGP_SESSION_TTL_HOURS`, at least 1).
 fn default_session_ttl() -> Duration {
@@ -112,15 +119,15 @@ struct SessionInfo {
 }
 
 impl AuthMethod {
-    /// Who owns the session, for the per-principal cap. `None`: the session
-    /// is a principal of its own. Open-mode sessions carry no identity, and
-    /// behind a reverse proxy every browser has the proxy's address, so an
-    /// open-mode session counts alone; the global cap bounds them.
-    fn principal(&self) -> Option<String> {
+    /// Who owns the session, for the per-principal cap. Open-mode sessions
+    /// carry no identity (behind a reverse proxy every browser has the
+    /// proxy's address), so they share one owner of their own. The prefix
+    /// keeps an access key id from naming another owner.
+    fn principal(&self) -> String {
         match self {
-            AuthMethod::Bootstrap => Some("bootstrap".to_string()),
-            AuthMethod::OpenLift => None,
-            other => other.revocation_identity(),
+            AuthMethod::Bootstrap => "bootstrap".to_string(),
+            AuthMethod::OpenLift => "open".to_string(),
+            other => format!("id:{}", other.revocation_identity().unwrap_or_default()),
         }
     }
 
@@ -128,6 +135,7 @@ impl AuthMethod {
     fn principal_cap(&self) -> usize {
         match self {
             AuthMethod::Bootstrap => MAX_BOOTSTRAP_SESSIONS,
+            AuthMethod::OpenLift => MAX_OPEN_SESSIONS,
             _ => MAX_SESSIONS_PER_PRINCIPAL,
         }
     }
@@ -291,15 +299,26 @@ impl SessionStore {
         true
     }
 
-    /// Create a new session and return the token (64-char hex string).
-    /// Stores the client IP for later validation.
-    /// If the maximum number of concurrent sessions is reached, the oldest session is evicted.
+    /// Test shorthand: [`Self::try_create_session`] that must succeed.
+    #[cfg(test)]
     pub fn create_session(
         &self,
         ip: Option<IpAddr>,
         auth_method: AuthMethod,
         kind: SessionKind,
     ) -> String {
+        self.try_create_session(ip, auth_method, kind)
+            .expect("room for a session")
+    }
+
+    /// Create a new session and return the token (64-char hex string).
+    /// Stores the client IP for later validation.
+    pub fn try_create_session(
+        &self,
+        ip: Option<IpAddr>,
+        auth_method: AuthMethod,
+        kind: SessionKind,
+    ) -> Result<String, SessionsFull> {
         let mut bytes = [0u8; 32];
         os_rng().fill(&mut bytes);
         let token = hex::encode(bytes);
@@ -309,28 +328,21 @@ impl SessionStore {
         // A principal at its cap loses its OWN oldest session. One global
         // cap with oldest-first eviction let any IAM user log every admin
         // out by minting sessions (S22).
-        if let Some(principal) = auth_method.principal() {
-            let cap = auth_method.principal_cap();
-            let owned = |info: &SessionInfo| {
-                info.auth_method.principal().as_deref() == Some(principal.as_str())
-            };
-            while sessions.values().filter(|info| owned(info)).count() >= cap {
-                let Some(token) = oldest_evictable(&sessions, owned) else {
-                    break;
-                };
-                sessions.remove(&token);
-            }
-        }
-        // Global bound: browser-lift sessions go before admin sessions.
-        while sessions.len() >= MAX_SESSIONS {
-            let Some(token) =
-                oldest_evictable(&sessions, |info| info.kind == SessionKind::S3BrowserLift)
-                    .or_else(|| oldest_evictable(&sessions, |_| true))
-            else {
+        let principal = auth_method.principal();
+        let owned = |info: &SessionInfo| info.auth_method.principal() == principal;
+        while sessions.values().filter(|info| owned(info)).count() >= auth_method.principal_cap() {
+            let Some(token) = oldest_evictable(&sessions, owned) else {
                 break;
             };
-            tracing::warn!("Evicting oldest session to make room (max {MAX_SESSIONS})");
             sessions.remove(&token);
+        }
+        // Global bound: never another principal's live session; refuse instead.
+        if sessions.len() >= MAX_SESSIONS {
+            sessions.retain(|_, info| self.entry_live(info));
+        }
+        if sessions.len() >= MAX_SESSIONS {
+            tracing::warn!("Refused a sign-in: {MAX_SESSIONS} sessions are open");
+            return Err(SessionsFull);
         }
 
         sessions.insert(
@@ -345,7 +357,7 @@ impl SessionStore {
             },
         );
 
-        token
+        Ok(token)
     }
 
     /// Check if a session token is valid (exists, not expired, and IP matches if stored).
@@ -760,20 +772,51 @@ mod tests {
         assert!(store.validate(bobs.last().unwrap(), None), "newest kept");
     }
 
-    /// At the global bound, browser-lift sessions are evicted before any
-    /// admin session.
+    /// At the global bound a new sign-in of a new user is refused; no live
+    /// session of another user is ended to make room.
     #[test]
-    fn global_cap_evicts_browser_lift_before_admin() {
+    fn at_the_global_bound_a_new_user_is_refused_and_nobody_is_signed_out() {
         let store = SessionStore::new();
         let admin = store.create_session(None, AuthMethod::Bootstrap, SessionKind::AdminGui);
-        for i in 0..MAX_SESSIONS + 20 {
-            let who = AuthMethod::IamBrowserLift {
-                access_key_id: format!("AK{i}"),
-            };
-            store.create_session(None, who, SessionKind::S3BrowserLift);
+        let mut others = Vec::new();
+        let lift = |i: usize| AuthMethod::IamBrowserLift {
+            access_key_id: format!("AK{}", i / MAX_SESSIONS_PER_PRINCIPAL),
+        };
+        for i in 1..MAX_SESSIONS {
+            let who = lift(i);
+            others.push(store.create_session(None, who, SessionKind::S3BrowserLift));
         }
+        let late = AuthMethod::IamLoginAs {
+            access_key_id: "AKLATE".into(),
+        };
+        assert!(matches!(
+            store.try_create_session(None, late, SessionKind::AdminGui),
+            Err(SessionsFull)
+        ));
+        assert!(store.validate(&admin, None), "the admin was signed out");
+        assert!(others.iter().all(|t| store.validate(t, None)));
+        assert_eq!(store.sessions.read().len(), MAX_SESSIONS);
+        // A user at its own cap still replaces its OWN oldest session.
+        let again = store.create_session(None, lift(10), SessionKind::S3BrowserLift);
+        assert!(store.validate(&again, None));
+        assert!(!store.validate(&others[9], None), "AK1's oldest stays");
         assert!(store.validate(&admin, None));
         assert_eq!(store.sessions.read().len(), MAX_SESSIONS);
+    }
+
+    /// Open-mode sessions have no user: they replace only each other, at their own cap.
+    #[test]
+    fn open_mode_sessions_never_end_a_signed_in_session() {
+        let store = SessionStore::new();
+        let admin = store.create_session(None, AuthMethod::Bootstrap, SessionKind::AdminGui);
+        let open = || store.create_session(None, AuthMethod::OpenLift, SessionKind::S3BrowserLift);
+        let oldest_open = open();
+        for _ in 0..MAX_SESSIONS + 20 {
+            open();
+        }
+        assert!(store.validate(&admin, None), "the admin was signed out");
+        assert!(!store.validate(&oldest_open, None));
+        assert_eq!(store.sessions.read().len(), MAX_OPEN_SESSIONS + 1);
     }
 
     // ── AuthMethod tests ──

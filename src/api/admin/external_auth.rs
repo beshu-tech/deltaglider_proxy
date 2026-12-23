@@ -669,6 +669,10 @@ pub async fn oauth_callback(
         session_kind,
         &user.name,
     );
+    let token = match token {
+        Ok(token) => token,
+        Err(e) => return e.into_response(),
+    };
 
     // Auto-populate S3 credentials
     super::auth::auto_populate_s3_creds(
