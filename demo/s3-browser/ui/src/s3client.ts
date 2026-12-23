@@ -1012,10 +1012,14 @@ export async function countBucketObjects(
 }
 
 export async function deleteBucket(name: string): Promise<void> {
-  await sendCommand(
-    new DeleteBucketCommand({ Bucket: name }),
-    `Delete bucket ${name}`,
-  );
-  invalidateListBucketsCache();
+  try {
+    await sendCommand(
+      new DeleteBucketCommand({ Bucket: name }),
+      `Delete bucket ${name}`,
+    );
+  } finally {
+    // Also after a refusal: a bucket that is gone must leave the list.
+    invalidateListBucketsCache();
+  }
 }
 
