@@ -43,7 +43,7 @@ async function expectStillSignedIn(page: Page, ui: 'next' | 'classic') {
 
 test('next: Rotate Secret Key of your own user shows the new key and keeps you signed in', async ({ page, baseURL }) => {
   const base = baseURL ?? '';
-  const [name, ak, sk] = ['own-key-next', 'ownkeynext0001', 'ownkey-next-secret-0123456789'];
+  const [name, ak, sk] = ['own-key-next', 'ownkeynext000001', 'ownkey-next-secret-0123456789'];
   await signInAsNewAdmin(page, base, name, ak, sk);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/_/admin/access/users?ui=next');
@@ -65,7 +65,7 @@ test('next: Rotate Secret Key of your own user shows the new key and keeps you s
 
 test('classic: a new secret for your own user shows the new key and keeps you signed in', async ({ page, baseURL }) => {
   const base = baseURL ?? '';
-  const [name, ak, sk] = ['own-key-classic', 'ownkeyclassic01', 'ownkey-classic-secret-0123456789'];
+  const [name, ak, sk] = ['own-key-classic', 'ownkeyclassic001', 'ownkey-classic-secret-0123456789'];
   await signInAsNewAdmin(page, base, name, ak, sk);
   await page.addInitScript(() => localStorage.setItem('dg-ui', 'classic'));
   await page.setViewportSize({ width: 1280, height: 900 });

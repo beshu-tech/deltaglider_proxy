@@ -163,6 +163,10 @@ pub(crate) fn next_iam_copy_name(
 const ACCESS_KEY_ID_RULE: &str =
     "The access key ID must not be empty, and must use ASCII characters and no spaces.";
 
+/// The rule of [`iam::keygen::access_key_id_is_valid_new`], as the 400 says it.
+const NEW_ACCESS_KEY_ID_RULE: &str =
+    "The access key ID must have at least 16 characters, use ASCII characters and have no spaces.";
+
 /// 400 unless `access_key_id` has a usable format
 /// ([`iam::keygen::access_key_id_is_valid`]). Create, clone and rotate run
 /// it before they write the key.
@@ -357,7 +361,7 @@ pub async fn create_user(
 
     check_user_name(&body.name)?;
 
-    check_new_keys(&access_key_id, &secret_access_key)?;
+    check_new_keys(&access_key_id, &secret_access_key, None)?;
 
     let mut perms = body.permissions.clone();
     normalize_permissions(&mut perms);
@@ -832,7 +836,7 @@ fn plan_key_rotation(
     let secret = secret_access_key
         .map(str::to_string)
         .unwrap_or_else(iam::generate_secret_access_key);
-    check_new_keys(new_key, &secret)?;
+    check_new_keys(new_key, &secret, Some(current_access_key_id))?;
     Ok(Some(KeyRotation {
         access_key_id: new_key.to_string(),
         secret_access_key: secret,
@@ -841,10 +845,18 @@ fn plan_key_rotation(
 }
 
 /// THE rule for keys that an admin write stores (create, rotate, edit): a
-/// usable access key id and a secret that [`iam::secret::check_new`] allows.
-/// 400 before anything is written.
-fn check_new_keys(access_key_id: &str, secret_access_key: &str) -> Result<(), AdminError> {
+/// usable access key id, long enough when it differs from `current` (the
+/// user's stored id, `None` on create), and a secret that
+/// [`iam::secret::check_new`] allows. 400 before anything is written.
+fn check_new_keys(
+    access_key_id: &str,
+    secret_access_key: &str,
+    current: Option<&str>,
+) -> Result<(), AdminError> {
     check_access_key_id(access_key_id)?;
+    if current != Some(access_key_id) && !iam::keygen::access_key_id_is_valid_new(access_key_id) {
+        return Err(AdminError::invalid(NEW_ACCESS_KEY_ID_RULE));
+    }
     iam::secret::check_new(secret_access_key).map_err(AdminError::invalid)
 }
 
@@ -1028,10 +1040,13 @@ pub async fn rotate_user_keys(
             iam::generate_secret_access_key(),
         ),
     };
-    check_new_keys(&new_access_key, &new_secret_key)?;
-
     // Capture the OLD key before rotation: sessions minted with it must die.
     let current = db.get_user_by_id(user_id)?;
+    check_new_keys(
+        &new_access_key,
+        &new_secret_key,
+        Some(&current.access_key_id),
+    )?;
     let row = check_if_match(&sent, &current)?;
     let old_access_key = current.access_key_id;
 
@@ -1088,8 +1103,8 @@ mod tests {
         assert_eq!(plan(None, None).unwrap(), None);
         assert_eq!(plan(Some("CURRENTKEY01"), None).unwrap(), None);
         // A new access key alone: the secret is generated.
-        let r = plan(Some("NEWKEY000001"), None).unwrap().unwrap();
-        assert_eq!(r.access_key_id, "NEWKEY000001");
+        let r = plan(Some("NEWKEY0000000001"), None).unwrap().unwrap();
+        assert_eq!(r.access_key_id, "NEWKEY0000000001");
         assert_eq!(r.old_access_key_id, "CURRENTKEY01");
         assert!(!r.secret_access_key.is_empty());
         // A secret alone keeps the access key id.
@@ -1099,13 +1114,16 @@ mod tests {
             ("CURRENTKEY01", "given-secret-0001")
         );
         // Both.
-        let r = plan(Some("NEWKEY000001"), Some("given-secret-0001"))
+        let r = plan(Some("NEWKEY0000000001"), Some("given-secret-0001"))
             .unwrap()
             .unwrap();
         assert_eq!(
             (r.access_key_id.as_str(), r.secret_access_key.as_str()),
-            ("NEWKEY000001", "given-secret-0001")
+            ("NEWKEY0000000001", "given-secret-0001")
         );
+        // A new access key id shorter than 16 characters is a 400; the
+        // stored short one stays usable with a new secret (above).
+        assert!(plan(Some("NEWKEY000000001"), None).is_err());
         // An unusable access key id is a 400, before anything is written.
         for bad in ["", "HAS SPACE", "AKé"] {
             assert!(plan(Some(bad), Some("s")).is_err(), "{bad:?}");

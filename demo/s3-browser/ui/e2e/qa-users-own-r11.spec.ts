@@ -16,12 +16,12 @@ test('the own user switch is dimmed, not as bright as an enabled one', async ({ 
   expect((await api.post('/_/api/admin/login', { data: { password: PASSWORD }, headers })).ok()).toBe(true);
   const name = 'own-user-r11';
   const made = await api.post('/_/api/admin/users', {
-    data: { name, access_key_id: 'ownr11key0001', secret_access_key: 'ownr11-secret-0123456789', enabled: true, permissions: [{ id: 1, effect: 'Allow', actions: ['*'], resources: ['*'] }] },
+    data: { name, access_key_id: 'ownr11key0000001', secret_access_key: 'ownr11-secret-0123456789', enabled: true, permissions: [{ id: 1, effect: 'Allow', actions: ['*'], resources: ['*'] }] },
     headers,
   });
   expect(made.ok()).toBe(true);
   const who = (await (await api.get('/_/api/whoami')).json()) as object;
-  await page.route('**/_/api/whoami', (r) => r.fulfill({ json: { ...who, auth_method: 'iam', user: { name, access_key_id: 'ownr11key0001', is_admin: true } } }));
+  await page.route('**/_/api/whoami', (r) => r.fulfill({ json: { ...who, auth_method: 'iam', user: { name, access_key_id: 'ownr11key0000001', is_admin: true } } }));
   await page.addInitScript(() => localStorage.setItem('dg-ui', 'classic'));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/_/admin/access/users?ui=classic');

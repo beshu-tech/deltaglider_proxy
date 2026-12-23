@@ -40,6 +40,18 @@ pub fn access_key_id_is_valid(access_key_id: &str) -> bool {
         && !access_key_id.contains(char::is_whitespace)
 }
 
+/// The fewest characters of an access key id that a caller chooses (AWS: 16;
+/// a generated one has 20).
+pub const MIN_NEW_ACCESS_KEY_ID_CHARS: usize = 16;
+
+/// Pure: the rule for an access key id that a caller CHOOSES (admin create,
+/// rotate, edit): [`access_key_id_is_valid`] and at least
+/// [`MIN_NEW_ACCESS_KEY_ID_CHARS`] characters. A stored key id is not checked
+/// again, so an older short one still signs.
+pub fn access_key_id_is_valid_new(access_key_id: &str) -> bool {
+    access_key_id_is_valid(access_key_id) && access_key_id.len() >= MIN_NEW_ACCESS_KEY_ID_CHARS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +65,19 @@ mod tests {
             assert!(!access_key_id_is_valid(bad), "{bad:?}");
         }
         assert!(access_key_id_is_valid(&generate_access_key_id()));
+    }
+
+    #[test]
+    fn a_chosen_access_key_id_has_a_minimum_length_and_a_stored_one_does_not() {
+        assert!(!access_key_id_is_valid_new("AB"));
+        assert!(!access_key_id_is_valid_new("AKIA56789012345"));
+        assert!(access_key_id_is_valid_new("AKIA567890123456"));
+        assert!(!access_key_id_is_valid_new("AKIA 67890123456"));
+        assert!(access_key_id_is_valid_new(&generate_access_key_id()));
+        assert!(
+            access_key_id_is_valid("AB"),
+            "an old short key id still signs"
+        );
     }
 
     proptest::proptest! {

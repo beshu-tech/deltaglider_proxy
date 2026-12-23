@@ -3476,7 +3476,7 @@ test.describe('Users', () => {
   const CI = 'rc-ci-uploader';
   const LIST = '/_/admin/access/users?ui=next';
   // Fixed test keys of a throwaway admin user: once a user exists, sign-in asks for keys.
-  const ADMIN_KEY = 'RCADMINKEY0001';
+  const ADMIN_KEY = 'RCADMINKEY000001';
   const ADMIN_SECRET = 'rc-admin-secret-0123456789abcdef';
 
   async function signInWithKeys(page: Page, url: string) {
@@ -4201,7 +4201,7 @@ test.describe('Users', () => {
 
 // After the Users tests: the proxy is open again, and this test makes the first user in the New User dialog.
 test.describe('First user', () => {
-  const KEY = 'RCFIRSTKEY0001';
+  const KEY = 'RCFIRSTKEY000001';
   const SECRET = 'rc-first-secret-0123456789abcdef';
 
   test.afterAll(async ({ baseURL }) => {

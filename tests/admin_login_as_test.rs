@@ -1356,7 +1356,7 @@ async fn a_chosen_secret_has_at_least_16_characters() {
     let r = admin
         .post(format!("{ep}/_/api/admin/users"))
         .json(&json!({
-            "name": "dana", "access_key_id": "AKSHORT01",
+            "name": "dana", "access_key_id": "AKSHORTSECRET001",
             "secret_access_key": short, "permissions": readonly_perms()
         }))
         .send()
@@ -1369,7 +1369,7 @@ async fn a_chosen_secret_has_at_least_16_characters() {
     let r = admin
         .post(format!("{ep}/_/api/admin/users"))
         .json(&json!({
-            "name": "dana", "access_key_id": "AKSHORT01",
+            "name": "dana", "access_key_id": "AKSHORTSECRET001",
             "secret_access_key": "sixteen-chars-xx", "permissions": readonly_perms()
         }))
         .send()

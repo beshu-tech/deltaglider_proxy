@@ -1216,14 +1216,14 @@ async fn users_rotate_clone_delete_and_empty_name() {
         admin
             .post(format!("{ep}/_/api/admin/users/{id}/rotate-keys"))
 .header("if-match", "*")
-            .json(&json!({ "access_key_id": "ROTATEDKEY0001", "secret_access_key": "rotated-secret-0001" }))
+            .json(&json!({ "access_key_id": "ROTATEDKEY000001", "secret_access_key": "rotated-secret-0001" }))
             .send()
             .await
             .unwrap(),
     )
     .await;
     assert_eq!(code, StatusCode::OK, "{v}");
-    assert_eq!(v["access_key_id"], "ROTATEDKEY0001");
+    assert_eq!(v["access_key_id"], "ROTATEDKEY000001");
     assert_eq!(v["secret_access_key"], "rotated-secret-0001", "shown once");
     assert_eq!(
         s3_status(&server, &ak, &sk).await,
@@ -1231,7 +1231,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
         "the old key is dead"
     );
     assert_eq!(
-        s3_status(&server, "ROTATEDKEY0001", "rotated-secret-0001").await,
+        s3_status(&server, "ROTATEDKEY000001", "rotated-secret-0001").await,
         200
     );
     assert_audited(&admin, &ep, "rotate_keys", "rot-user").await;
@@ -1246,7 +1246,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     )
     .await;
     assert_eq!(code, StatusCode::OK, "{v}");
-    assert_ne!(v["access_key_id"], "ROTATEDKEY0001");
+    assert_ne!(v["access_key_id"], "ROTATEDKEY000001");
     let code = admin
         .post(format!("{ep}/_/api/admin/users/999999/rotate-keys"))
         .header("if-match", "*")
@@ -1258,7 +1258,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     // A key id that a SigV4 request cannot carry is refused, as on create,
     // and the current key stays.
     let current = v["access_key_id"].as_str().unwrap().to_string();
-    for bad in ["", "HAS SPACE", "AKé"] {
+    for bad in ["", "HAS SPACE", "AKé", "AB"] {
         let (code, v) = json_of(
             admin
                 .post(format!("{ep}/_/api/admin/users/{id}/rotate-keys"))
@@ -1487,7 +1487,7 @@ async fn user_edit_with_new_keys_is_one_atomic_request() {
     let (code, v) = json_of(
         put(json!({
             "name": "edit-a2",
-            "access_key_id": "EDITEDKEY00001",
+            "access_key_id": "EDITEDKEY0000001",
             "secret_access_key": "edited-secret-0001",
         }))
         .await
@@ -1496,7 +1496,7 @@ async fn user_edit_with_new_keys_is_one_atomic_request() {
     .await;
     assert_eq!(code, StatusCode::OK, "{v}");
     assert_eq!(v["name"], "edit-a2");
-    assert_eq!(v["access_key_id"], "EDITEDKEY00001");
+    assert_eq!(v["access_key_id"], "EDITEDKEY0000001");
     assert_eq!(
         v["secret_access_key"], "edited-secret-0001",
         "shown once, as on rotate"
@@ -1507,7 +1507,7 @@ async fn user_edit_with_new_keys_is_one_atomic_request() {
         "the old key is dead"
     );
     assert_eq!(
-        s3_status(&server, "EDITEDKEY00001", "edited-secret-0001").await,
+        s3_status(&server, "EDITEDKEY0000001", "edited-secret-0001").await,
         200
     );
     assert_audited(&admin, &ep, "update_user", "edit-a2").await;
@@ -1516,7 +1516,7 @@ async fn user_edit_with_new_keys_is_one_atomic_request() {
     // An edit without keys does not show the secret and keeps the keys.
     let (code, v) = json_of(put(json!({ "name": "edit-a3" })).await.unwrap()).await;
     assert_eq!(code, StatusCode::OK, "{v}");
-    assert_eq!(v["access_key_id"], "EDITEDKEY00001");
+    assert_eq!(v["access_key_id"], "EDITEDKEY0000001");
     assert_ne!(
         v["secret_access_key"].as_str(),
         Some("edited-secret-0001"),
@@ -3971,6 +3971,10 @@ async fn a_refused_user_body_says_the_field_and_the_rule() {
         (
             json!({ "name": "ok-name", "access_key_id": "has space" }),
             "The access key ID must not be empty, and must use ASCII characters and no spaces.",
+        ),
+        (
+            json!({ "name": "ok-name", "access_key_id": "AB" }),
+            "The access key ID must have at least 16 characters, use ASCII characters and have no spaces.",
         ),
         (json!({ "name": 123 }), "The field \"name\" must be text."),
         (

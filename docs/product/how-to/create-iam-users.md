@@ -54,7 +54,7 @@ The proxy shows the secret **once**, in the dialog **User created: save these cr
 
 The **Enabled** switch in the form turns the user off without deleting it. A disabled user keeps its row, its groups and its permissions, but the proxy refuses its requests.
 
-To script the same step, send `POST /_/api/admin/users` with a `name`. The proxy generates `access_key_id` and `secret_access_key` when you omit them, `enabled` defaults to `true`, and `permissions` defaults to empty. Group membership is a separate request: `POST /_/api/admin/groups/:id/members`. All admin routes need a session cookie from `POST /_/api/admin/login`. See the [admin API reference](../reference/admin-api.md).
+To script the same step, send `POST /_/api/admin/users` with a `name`. The proxy generates `access_key_id` and `secret_access_key` when you omit them. An access key ID that you choose must have at least 16 characters, and a secret access key that you choose must have at least 16 characters. A key that the proxy already stores keeps working, even when it is shorter. In the request, `enabled` defaults to `true`, and `permissions` defaults to empty. Group membership is a separate request: `POST /_/api/admin/groups/:id/members`. All admin routes need a session cookie from `POST /_/api/admin/login`. See the [admin API reference](../reference/admin-api.md).
 
 ## 3. Choose the permissions
 
@@ -92,7 +92,7 @@ A key rotation in place swaps the credential at once: the old key stops working 
 
 In the admin UI:
 
-1. On **Access → Users**, click the `ci-uploader` row. Click **Generate random secret** next to **Secret access key**, or type a new secret. To change the key ID as well, type it in **Access key ID**.
+1. On **Access → Users**, click the `ci-uploader` row. Click **Generate random secret** next to **Secret access key**, or type a new secret. To change the key ID as well, type it in **Access key ID**. A new key ID must have at least 16 characters.
 2. Click **Save**, and confirm **Update credentials** in the dialog.
 
    ![The form of the ci-uploader user after a click on Generate random secret; callout 1 marks the Generate random secret button, and callout 2 marks the Save button.](/_/screenshots/iam-users-rotate.webp)
