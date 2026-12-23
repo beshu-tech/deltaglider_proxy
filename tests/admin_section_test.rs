@@ -1387,7 +1387,7 @@ async fn section_put_storage_refuses_a_bucket_name_that_no_backend_takes() {
     let error = body["error"].as_str().unwrap_or("");
     assert!(
         error.contains(
-            "The lifecycle rule 'lc-ab' bucket \"ab\" is not a valid bucket name. \
+            "The lifecycle rule 'lc-ab' bucket 'ab' is not a valid bucket name. \
              A bucket name has 3 to 63 characters (this one has 2)."
         ),
         "{body}"
@@ -1409,7 +1409,7 @@ async fn section_put_storage_refuses_a_bucket_name_that_no_backend_takes() {
     let body: serde_json::Value = replication.json().await.unwrap();
     assert!(
         body["error"].as_str().unwrap_or("").contains(
-            "The replication rule 'rep-bad' destination bucket \"My_Bucket\" is not a valid bucket name."
+            "The replication rule 'rep-bad' destination bucket 'My_Bucket' is not a valid bucket name."
         ),
         "{body}"
     );

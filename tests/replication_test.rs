@@ -1455,7 +1455,11 @@ replication:
         "M2: run-now must reject when replication is globally disabled"
     );
     let body = resp.text().await.unwrap();
-    assert!(body.contains("globally disabled"), "got: {}", body);
+    assert!(
+        body.contains("Replication rules are turned off") && !body.contains("storage."),
+        "got: {}",
+        body
+    );
 }
 
 /// H3 fix regression: source's multipart ETag must propagate through

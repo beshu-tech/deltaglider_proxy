@@ -2750,7 +2750,7 @@ fn bucket_name_problem(label: &str, name: &str) -> Option<String> {
         .err()
         .map(|why| {
             format!(
-                "The {} \"{name}\" is not a valid bucket name. {why}",
+                "The {} '{name}' is not a valid bucket name. {why}",
                 setting_words(label)
             )
         })
@@ -3508,19 +3508,19 @@ mod tests {
         let refused = refused_settings(&old, &new);
         for (said, why) in [
             (
-                "The replication rule 'mirror' source bucket \"ab\" is not a valid bucket name.",
+                "The replication rule 'mirror' source bucket 'ab' is not a valid bucket name.",
                 "has 3 to 63 characters (this one has 2)",
             ),
             (
-                "The replication rule 'mirror' destination bucket \"Releases\" is not a valid bucket name.",
+                "The replication rule 'mirror' destination bucket 'Releases' is not a valid bucket name.",
                 "lowercase letters",
             ),
             (
-                "The lifecycle rule 'expire' bucket \"a_b\" is not a valid bucket name.",
+                "The lifecycle rule 'expire' bucket 'a_b' is not a valid bucket name.",
                 "lowercase letters",
             ),
             (
-                "The lifecycle rule 'move' destination bucket \"x\" is not a valid bucket name.",
+                "The lifecycle rule 'move' destination bucket 'x' is not a valid bucket name.",
                 "has 3 to 63 characters (this one has 1)",
             ),
         ] {

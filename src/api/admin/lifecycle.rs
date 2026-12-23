@@ -147,21 +147,19 @@ async fn set_paused(
     super::jobs::set_rule_paused(state, RuleKind::Lifecycle, name, paused, first_due, headers).await
 }
 
-/// Why run-now refuses a lifecycle rule, or `None` when it may run. Names
-/// the GUI switch as well as the YAML key: a GUI-only operator has no YAML.
+/// Why run-now refuses a lifecycle rule, or `None` when it may run. Names the GUI switch, not a config key.
 fn run_now_refusal(global_enabled: bool, rule_enabled: bool, rule: &str) -> Option<String> {
     if !global_enabled {
         return Some(
-            "lifecycle is globally disabled (storage.lifecycle.enabled = false). Turn on \
-             \"Run lifecycle rules on schedule\" on the Jobs page, or set \
-             storage.lifecycle.enabled: true"
+            "Lifecycle rules are turned off. Turn on \"Run lifecycle rules on schedule\" \
+             on the Jobs page, and then run the rule again."
                 .to_string(),
         );
     }
     (!rule_enabled).then(|| {
         format!(
-            "rule '{rule}' is disabled. Turn on its Enabled switch in the rule's Definition \
-             tab on the Jobs page, or set enabled: true on the rule in YAML"
+            "The rule '{rule}' is turned off. Turn on its Enabled switch in the rule's \
+             Definition tab on the Jobs page, and then run the rule again."
         )
     })
 }
@@ -342,16 +340,17 @@ mod run_now_refusal_tests {
     use super::run_now_refusal;
 
     #[test]
-    fn names_the_gui_switch_and_the_yaml_key() {
+    fn names_the_gui_switch_and_no_config_key() {
         assert_eq!(run_now_refusal(true, true, "expire-old"), None);
         let global = run_now_refusal(false, true, "expire-old").unwrap();
         assert!(
-            global.starts_with("lifecycle is globally disabled"),
+            global.starts_with("Lifecycle rules are turned off."),
             "{global}"
         );
         assert!(
             global.contains("Turn on \"Run lifecycle rules on schedule\" on the Jobs page")
-                && global.contains("storage.lifecycle.enabled: true"),
+                && !global.contains("storage.")
+                && !global.contains("YAML"),
             "{global}"
         );
         // The master switch is reported first: turning on the rule alone
@@ -359,9 +358,9 @@ mod run_now_refusal_tests {
         assert_eq!(run_now_refusal(false, false, "expire-old"), Some(global));
         let rule = run_now_refusal(true, false, "expire-old").unwrap();
         assert!(
-            rule.contains("rule 'expire-old' is disabled")
+            rule.contains("The rule 'expire-old' is turned off.")
                 && rule.contains("Enabled switch")
-                && rule.contains("enabled: true"),
+                && !rule.contains("YAML"),
             "{rule}"
         );
     }

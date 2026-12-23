@@ -56,7 +56,7 @@ pub async fn run_now(
     // the master off-switch (e.g. frozen during a migration).
     if !repl.enabled {
         return Err(AdminError::conflict(
-            "replication is globally disabled (storage.replication.enabled = false)",
+            "Replication rules are turned off. Turn on \"Run replication rules\" on the Jobs page, and then run the rule again.",
         ));
     }
     // A manual run-now is a deliberate ONE-OFF: it runs the rule once even when
