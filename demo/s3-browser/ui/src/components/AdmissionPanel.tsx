@@ -34,6 +34,8 @@ import { contentColumn, CONTENT_FORM, CARD_GAP, SPACE } from './shared-styles';
 import PageActions from './PageActions';
 import { EmptyState, ErrorState, LoadingState } from './StatePlaceholders';
 import AdmissionBlockList from './AdmissionBlockList';
+import ListFilter from './ListFilter';
+import { filterRequestRules } from '../listFilters';
 import AdmissionBlockEditorModal from './AdmissionBlockEditorModal';
 import SynthesizedBlocksPreview from './SynthesizedBlocksPreview';
 import ApplyDialog from './ApplyDialog';
@@ -99,6 +101,8 @@ export default function AdmissionPanel({
   const ADD_SENTINEL = '';
   const [editingName, setEditingName] = useState<string | null>(null);
   const [editingBlock, setEditingBlock] = useState<AdmissionBlock | null>(null);
+  const [ruleFilter, setRuleFilter] = useState('');
+  const shownBlocks = filterRequestRules(blocks, ruleFilter);
 
   const openAdd = () => {
     setEditingName(ADD_SENTINEL);
@@ -117,6 +121,8 @@ export default function AdmissionPanel({
 
   const handleSave = (updated: AdmissionBlock) => {
     if (editingName === null) return;
+    // A saved rule that the filter hides would look lost.
+    setRuleFilter('');
     if (editingName === ADD_SENTINEL) {
       // Add
       setBlocks([...blocks, updated]);
@@ -193,12 +199,20 @@ export default function AdmissionPanel({
             hint="Every request goes on to the public-access rules and then to sign-in. Click New rule at the top right to allow, deny or reject requests before that."
           />
         ) : (
+          <>
+            <ListFilter label="Filter rules" value={ruleFilter} onChange={setRuleFilter} style={{ marginBottom: 12 }} />
+            {shownBlocks.length === 0 ? (
+              <EmptyState compact icon={<SafetyOutlined />} title={`No rule matches “${ruleFilter.trim()}”`} hint="Clear the filter to see every rule." />
+            ) : (
           <AdmissionBlockList
             blocks={blocks}
+            shown={shownBlocks}
             onReorder={setBlocks}
             onEdit={openEdit}
             onDelete={handleDelete}
           />
+            )}
+          </>
         )}
       </section>
 

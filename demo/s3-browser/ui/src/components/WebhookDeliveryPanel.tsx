@@ -9,7 +9,7 @@
  * restores them by destination name and field.
  */
 import { DESTINATIONS_HELP, ENABLE_HELP, RETENTION_HELP } from './eventDeliveryTexts';
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Space, Switch, Typography } from 'antd';
 import { ApiOutlined } from '@ant-design/icons';
 import type { SectionApplyResponse } from '../adminApi';
@@ -28,6 +28,8 @@ import EventDestinationCard from './EventDestinationCard';
 import StickyDirtyBar from './StickyDirtyBar';
 import { useFieldValidation, v, type FieldValidation } from '../validation';
 import RowListEditor from './RowListEditor';
+import ListFilter from './ListFilter';
+import { filterDestinations } from '../listFilters';
 import { LIMITS, limitText, type DurationLimit } from './jobs/humanDuration';
 import {
   EMPTY_FORM,
@@ -73,6 +75,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
   // within this panel instance.
   const seqRef = useRef(0);
   const nextId = useMemo(() => () => `r${seqRef.current++}`, []);
+  const [destinationFilter, setDestinationFilter] = useState('');
 
   const {
     value: form,
@@ -342,8 +345,15 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
           title="Destinations"
           description={DESTINATIONS_HELP}
         />
+        {form.destinations.length > 0 && <ListFilter label="Filter destinations" value={destinationFilter} onChange={setDestinationFilter} style={{ marginBottom: 12 }} />}
         <RowListEditor<DestinationRow>
           items={form.destinations}
+          visible={(d) => filterDestinations([d], destinationFilter).length > 0}
+          noMatchHint={
+            <Text type="secondary" style={{ fontSize: 13 }}>
+              No destination matches “{destinationFilter.trim()}”. Clear the filter to see every destination.
+            </Text>
+          }
           onChange={(destinations) => setField({ destinations })}
           newItem={() => newDestination(nextId, 'webhook', form.destinations.map((d) => d.name))}
           addLabel="Add destination"

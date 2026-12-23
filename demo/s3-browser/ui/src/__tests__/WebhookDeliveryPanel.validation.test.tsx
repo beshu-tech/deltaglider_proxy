@@ -127,3 +127,19 @@ test('R17-L: an empty duration says so under the field, and the help of Allow lo
   expect(screen.getByText(/^Enter a duration\./)).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/like a backend/);
 });
+
+test('R18-2: the filter keeps the destinations that match and says when none does', async () => {
+  http.on('GET', SECTION, json({ event_delivery: { enabled: true, destinations: [
+    { name: 'audit', type: 'webhook', url: '__redacted__' },
+    { name: 'ops-chat', type: 'slack', channel: '#ops', bot_token: '__redacted__' },
+  ] } }));
+  const user = userEvent.setup();
+  renderWithQuery(<WebhookDeliveryPanel />);
+  const filter = await screen.findByRole('textbox', { name: 'Filter destinations' });
+  await user.type(filter, 'ops');
+  await waitFor(() => expect(screen.queryByDisplayValue('audit')).toBeNull());
+  expect(screen.getByDisplayValue('ops-chat')).toBeInTheDocument();
+  await user.clear(filter);
+  await user.type(filter, 'zzz');
+  expect(await screen.findByText(/No destination matches “zzz”/)).toBeInTheDocument();
+});

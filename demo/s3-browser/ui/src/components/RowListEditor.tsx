@@ -52,6 +52,10 @@ interface Props<T extends HasId> {
   addLabel: string;
   /** Optional hint shown when the list is empty. */
   emptyHint?: ReactNode;
+  /** Rows that this test rejects are not shown; they stay in `items`, and update, remove and add still act on all of them. */
+  visible?: (item: T) => boolean;
+  /** Shown when `visible` hides every row of a list that has some. */
+  noMatchHint?: ReactNode;
   /** Wrapper style for the rows container. */
   style?: React.CSSProperties;
   /** Gap (px) between rows; default 8. */
@@ -71,6 +75,8 @@ export default function RowListEditor<T extends HasId>({
   newItem,
   addLabel,
   emptyHint,
+  visible,
+  noMatchHint,
   style,
   gap = 8,
   addButtonSize = 'small',
@@ -78,6 +84,7 @@ export default function RowListEditor<T extends HasId>({
   addButtonStyle,
 }: Props<T>) {
   const colors = useColors();
+  const shown = visible ? items.filter(visible) : items;
 
   const update = (id: string, patch: Partial<T>) =>
     onChange(items.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -92,7 +99,8 @@ export default function RowListEditor<T extends HasId>({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap, ...style }}>
       {items.length === 0 && emptyHint != null && emptyHint}
-      {items.map((item) => (
+      {items.length > 0 && shown.length === 0 && noMatchHint != null && noMatchHint}
+      {shown.map((item) => (
         <div key={item.id} data-row-id={item.id}>
           {renderRow(
             item,

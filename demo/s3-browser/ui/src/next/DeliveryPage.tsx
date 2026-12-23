@@ -9,6 +9,10 @@ import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { Dialog, type DialogTarget } from '../kit/Dialog';
+import { filterDestinations } from '../listFilters';
+import { withParams } from '../nextUi';
+import { FilterField } from './ListParts';
+import { ruleFilterOf } from './rulesView';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
@@ -83,7 +87,7 @@ function replicationFacts(body: StorageSectionBody | null | undefined): Replicat
 }
 
 /** Settings › Event Delivery: the switches, the tuning and the destinations, with the state of the event log. */
-export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => void }) {
+export function DeliveryView({ search, navigate, onSessionExpired }: { search: string; navigate: (url: string, opts?: { replace?: boolean }) => void; onSessionExpired: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const page = usePageWrites(onSessionExpired);
@@ -150,6 +154,8 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   }
 
   const destinations = settings.destinations;
+  const q = ruleFilterOf(search);
+  const shown = filterDestinations(destinations, q);
   const target = sectionListTarget<Destination[], AdvancedBody>(qc, 'advanced', (body) => body?.event_delivery?.destinations ?? [], (list) => ({ event_delivery: { destinations: list } }));
   /**
    * A list write from the list the page shows, with its version: a change elsewhere refuses it, the page reads
@@ -279,13 +285,16 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
         <ButtonRow title="Delivery Tuning" subtitle={tuningSummary(settings)} isDisabled={switching} onPress={() => setTuning({ settings, version: data.version })} />
       </BoxedGroup>
 
+      {destinations.length > 0 && <FilterField label="Filter destinations" value={q} onChange={(v) => navigate(withParams(settingsHref({ page: 'delivery' }), { q: v || null }), { replace: true })} />}
       <BoxedGroup
         level={2}
         title="Destinations"
         caption={DESTINATIONS_CAPTION}
       >
         {destinations.length === 0 && <EmptyRow>No destinations</EmptyRow>}
-        {destinations.map((d) => (
+        {destinations.length > 0 && shown.length === 0 && <EmptyRow>{`No destination name, kind, channel, bucket or prefix contains “${q}”`}</EmptyRow>}
+        {destinations.length > 0 && shown.length === 0 && <ActionRow label="Clear Filter" onPress={() => navigate(settingsHref({ page: 'delivery' }), { replace: true })} />}
+        {shown.map((d) => (
           <PropertyRow
             key={d.name}
             label={d.name}

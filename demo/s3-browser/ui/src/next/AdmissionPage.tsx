@@ -10,6 +10,10 @@ import { Paragraphs } from '../kit/Paragraphs';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
+import { filterRequestRules } from '../listFilters';
+import { withParams } from '../nextUi';
+import { FilterField } from './ListParts';
+import { ruleFilterOf } from './rulesView';
 import { useToast } from '../kit/toastContext';
 import { deleteEffect, moved, moveEffect, publicRules, RULES_SCOPE_NOTE, ruleChange, ruleRow, withoutRule, withRule, type Effect, type Setting } from './admissionView';
 import { RuleDialog } from './AdmissionDialogs';
@@ -38,10 +42,11 @@ type AskWords = Pick<NonNullable<Ask>, 'title' | 'verb' | 'busy' | 'target'>;
 const ruleTarget = (name: string): DialogTarget => ({ kind: 'Rule', name });
 
 const CONFLICT = 'This change is not saved: the request rules changed in another tab or by another admin';
+const MOVE_FILTERED = 'Clear the filter to move rules';
 const GONE = 'The rules changed in the meantime, so nothing was saved';
 
 /** Settings › Request Rules: the rules that allow, deny or reject an S3 request before authentication, in the order the proxy checks them. */
-export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => void }) {
+export function AdmissionView({ search, navigate, onSessionExpired }: { search: string; navigate: (url: string, opts?: { replace?: boolean }) => void; onSessionExpired: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const page = usePageWrites(onSessionExpired);
@@ -157,11 +162,15 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
     return null;
   };
 
+  const q = ruleFilterOf(search);
+  const shown = filterRequestRules(list, q);
+  // A move acts on the whole order: with a filter the neighbour may be hidden.
+  const filtered = shown.length !== list.length;
   const menu = (b: AdmissionBlock, i: number): MenuEntry[][] => [
     [{ id: 'edit', label: 'Edit Rule…', onAction: () => setEdit({ held: b }) }],
     [
-      { id: 'up', label: 'Move Up', disabledReason: i === 0 ? 'This rule is the first' : undefined, onAction: () => askMove(b, 'up') },
-      { id: 'down', label: 'Move Down', disabledReason: i === list.length - 1 ? 'This rule is the last' : undefined, onAction: () => askMove(b, 'down') },
+      { id: 'up', label: 'Move Up', disabledReason: filtered ? MOVE_FILTERED : i === 0 ? 'This rule is the first' : undefined, onAction: () => askMove(b, 'up') },
+      { id: 'down', label: 'Move Down', disabledReason: filtered ? MOVE_FILTERED : i === list.length - 1 ? 'This rule is the last' : undefined, onAction: () => askMove(b, 'down') },
     ],
     [{ id: 'delete', label: 'Delete Rule…', onAction: () => askDelete(b) }],
   ];
@@ -181,11 +190,14 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
         />
       ) : (
         <>
+          {list.length > 0 && <FilterField label="Filter rules" value={q} onChange={(v) => navigate(withParams(settingsHref({ page: 'admission' }), { q: v || null }), { replace: true })} />}
           <BoxedGroup level={2} title="Your Rules" caption="The proxy checks them from the top, then the public-access rules. The first rule that matches decides; with none, the request goes to authentication">
             {list.length === 0 && <EmptyRow>No rules</EmptyRow>}
-            {list.map((b, i) => {
+            {list.length > 0 && shown.length === 0 && <EmptyRow>{`No rule name, action, bucket, path, method or address contains “${q}”`}</EmptyRow>}
+            {list.length > 0 && shown.length === 0 && <ActionRow label="Clear Filter" onPress={() => navigate(settingsHref({ page: 'admission' }), { replace: true })} />}
+            {shown.map((b) => {
               const row = ruleRow(b);
-              return <PropertyRow key={b.name} label={row.title} below={row.subtitle} action={<MenuButton label={`${b.name} Menu`} icon="more" sections={menu(b, i)} />} />;
+              return <PropertyRow key={b.name} label={row.title} below={row.subtitle} action={<MenuButton label={`${b.name} Menu`} icon="more" sections={menu(b, list.indexOf(b))} />} />;
             })}
             <ActionRow icon="add" label="Add Rule…" onPress={() => setEdit({ held: null })} />
           </BoxedGroup>

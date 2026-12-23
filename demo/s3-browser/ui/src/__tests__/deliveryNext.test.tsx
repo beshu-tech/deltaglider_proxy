@@ -43,11 +43,11 @@ beforeEach(() => {
   http.on('GET', /\/_\/api\/admin\/event-outbox/, () => outbox());
 });
 
-const view = () =>
+const view = (search = '', navigate = vi.fn()) =>
   renderWithQuery(
     <RouterProvider navigate={vi.fn()}>
       <ToastProvider>
-        <DeliveryView onSessionExpired={vi.fn()} />
+        <DeliveryView search={search} navigate={navigate} onSessionExpired={vi.fn()} />
       </ToastProvider>
     </RouterProvider>,
   );
@@ -431,4 +431,18 @@ test('a Slack destination shows the sample message and the setup steps of its wa
   expect(within(add).getByText('Add bot token scopes')).toBeInTheDocument();
   expect(within(add).getByRole('button', { name: 'Copy chat:write.public' })).toBeInTheDocument();
   expect(within(add).getByRole('link', { name: /Open the Slack App Builder/ }).getAttribute('href')).toBe('https://api.slack.com/apps?new_app=1');
+});
+
+test('R18-2: the filter keeps the destinations that match, by name or channel, never by URL', async () => {
+  view('?q=ops');
+  expect(await screen.findByRole('button', { name: 'ops-bot Menu' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'ci-hook Menu' })).toBeNull();
+});
+
+test('R18-2: a filter that matches no destination says so and clears', async () => {
+  const navigate = vi.fn();
+  view('?q=nothing', navigate);
+  expect(await screen.findByText(/No destination name, kind, channel, bucket or prefix contains “nothing”/)).toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Clear Filter' }));
+  expect(navigate).toHaveBeenCalledWith(expect.not.stringContaining('q='), { replace: true });
 });

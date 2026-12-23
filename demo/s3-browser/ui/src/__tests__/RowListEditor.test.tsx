@@ -109,3 +109,36 @@ describe('removing a middle row', () => {
     expect(screen.queryByDisplayValue('note-B')).not.toBeInTheDocument();
   });
 });
+
+describe('visible', () => {
+  test('a hidden row stays in the list: the others edit, add and remove as before (R18-2)', async () => {
+    const user = userEvent.setup();
+    let last: Row[] = [];
+    function Filtered() {
+      const [rows, setRows] = useState<Row[]>([{ id: 'a', name: 'keep' }, { id: 'b', name: 'hide' }]);
+      return (
+        <RowListEditor<Row>
+          items={rows}
+          onChange={(next) => {
+            last = next;
+            setRows(next);
+          }}
+          visible={(r) => r.name === 'keep'}
+          noMatchHint={<span>Nothing matches</span>}
+          newItem={newRow}
+          addLabel="Add row"
+          renderRow={(item, _update, remove) => (
+            <div role="group" aria-label={`row ${item.name}`}>
+              <button type="button" onClick={remove}>Remove {item.name}</button>
+            </div>
+          )}
+        />
+      );
+    }
+    render(<Filtered />);
+    expect(screen.queryByRole('group', { name: 'row hide' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Remove keep' }));
+    expect(last.map((r) => r.name)).toEqual(['hide']);
+    expect(screen.getByText('Nothing matches')).toBeInTheDocument();
+  });
+});

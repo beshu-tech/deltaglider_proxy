@@ -167,13 +167,13 @@ export default function SettingsPage({ route, search = '', version, navigate, on
               {route.page === 'group' && <GroupDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'credentials' && <CredentialsView onSessionExpired={onSessionExpired} />}
               {route.page === 'externalAuth' && <ExternalAuthView onSessionExpired={onSessionExpired} />}
-              {route.page === 'admission' && <AdmissionView onSessionExpired={onSessionExpired} />}
+              {route.page === 'admission' && <AdmissionView search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'replication' && <ReplicationView key="replication" search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'lifecycle' && <LifecycleView key="lifecycle" search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'sessions' && <SessionsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'audit' && <AuditLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'events' && <EventLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
-              {route.page === 'delivery' && <DeliveryView onSessionExpired={onSessionExpired} />}
+              {route.page === 'delivery' && <DeliveryView search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'trace' && <TraceView onSessionExpired={onSessionExpired} />}
               {route.page === 'logs' && <LogsView onSessionExpired={onSessionExpired} />}
               {route.page === 'compression' && <CompressionView search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}

@@ -35,11 +35,11 @@ beforeEach(() => {
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
 });
 
-const view = () =>
+const view = (search = '', navigate = vi.fn()) =>
   renderWithQuery(
     <RouterProvider navigate={vi.fn()}>
       <ToastProvider>
-        <AdmissionView onSessionExpired={vi.fn()} />
+        <AdmissionView search={search} navigate={navigate} onSessionExpired={vi.fn()} />
       </ToastProvider>
     </RouterProvider>,
   );
@@ -329,4 +329,25 @@ test('Reload and Apply works out the effect with the public-access rules of then
   const again = await screen.findByRole('alertdialog', { name: 'Delete Rule auth-site?' });
   expect(again).toHaveTextContent('Unsigned reads and listings in bucket site that match public-prefix:site then get access without authentication; before, auth-site sent them to authentication');
   expect(stored.blocks).toEqual([c]);
+});
+
+test('R18-2: the filter keeps the rules that match; a move is refused while it hides rules; no match offers Clear Filter', async () => {
+  const navigate = vi.fn();
+  view('?q=maint', navigate);
+  expect(await screen.findByRole('button', { name: 'maint Menu' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'deny-bad-ips Menu' })).toBeNull();
+  const menu = await openMenu('maint');
+  expect(within(menu).getByRole('menuitem', { name: 'Move Up' })).toHaveAttribute('aria-disabled', 'true');
+  expect(within(menu).getByRole('menuitem', { name: 'Move Down' })).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.setup().keyboard('{Escape}');
+  await userEvent.setup().type(await screen.findByRole('searchbox', { name: 'Filter rules' }), 'x');
+  expect(navigate).toHaveBeenLastCalledWith(expect.stringContaining('q=maintx'), { replace: true });
+});
+
+test('R18-2: a filter that matches no rule says so and clears', async () => {
+  const navigate = vi.fn();
+  view('?q=nothing', navigate);
+  expect(await screen.findByText(/No rule name, action, bucket, path, method or address contains “nothing”/)).toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Clear Filter' }));
+  expect(navigate).toHaveBeenCalledWith(expect.not.stringContaining('q='), { replace: true });
 });

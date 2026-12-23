@@ -51,6 +51,8 @@ const { Text } = Typography;
 
 interface Props {
   blocks: AdmissionBlock[];
+  /** The blocks to show (a filter's result); the order of `blocks` stays the one that is saved. Absent: all. */
+  shown?: AdmissionBlock[];
   onReorder: (next: AdmissionBlock[]) => void;
   onEdit: (index: number) => void;
   onDelete: (index: number) => void;
@@ -58,6 +60,7 @@ interface Props {
 
 export default function AdmissionBlockList({
   blocks,
+  shown = blocks,
   onReorder,
   onEdit,
   onDelete,
@@ -82,6 +85,8 @@ export default function AdmissionBlockList({
 
   // The empty list is AdmissionPanel's EmptyState.
   if (blocks.length === 0) return null;
+  // A filtered list hides rules between the shown ones: dragging then would reorder rules the user cannot see.
+  const reorderable = shown.length === blocks.length;
 
   return (
     <DndContext
@@ -90,7 +95,7 @@ export default function AdmissionBlockList({
       onDragEnd={handleDragEnd}
     >
       <SortableContext
-        items={blocks.map((b) => b.name)}
+        items={shown.map((b) => b.name)}
         strategy={verticalListSortingStrategy}
       >
         <div
@@ -100,12 +105,13 @@ export default function AdmissionBlockList({
             gap: 8,
           }}
         >
-          {blocks.map((b, i) => (
+          {shown.map((b) => (
             <SortableRow
               key={b.name}
               block={b}
-              onEdit={() => onEdit(i)}
-              onDelete={() => onDelete(i)}
+              reorderable={reorderable}
+              onEdit={() => onEdit(blocks.indexOf(b))}
+              onDelete={() => onDelete(blocks.indexOf(b))}
             />
           ))}
         </div>
@@ -116,11 +122,12 @@ export default function AdmissionBlockList({
 
 interface RowProps {
   block: AdmissionBlock;
+  reorderable: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }
 
-function SortableRow({ block, onEdit, onDelete }: RowProps) {
+function SortableRow({ block, reorderable, onEdit, onDelete }: RowProps) {
   const { BORDER, BG_CARD, TEXT_MUTED } = useColors();
   const {
     attributes,
@@ -153,11 +160,12 @@ function SortableRow({ block, onEdit, onDelete }: RowProps) {
       {/* Drag handle */}
       <button
         {...attributes}
-        {...listeners}
-        title="Drag to reorder"
+        {...(reorderable ? listeners : {})}
+        disabled={!reorderable}
+        title={reorderable ? 'Drag to reorder' : 'Clear the filter to reorder the rules'}
         aria-label="drag to reorder"
         style={{
-          cursor: 'grab',
+          cursor: reorderable ? 'grab' : 'not-allowed',
           background: 'transparent',
           border: 'none',
           padding: 4,
