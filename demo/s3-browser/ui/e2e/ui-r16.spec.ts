@@ -32,7 +32,7 @@ test('classic rule drawer: a preview of a missing bucket shows plain words, no s
   await expect(summary).toContainText('The preview failed', { timeout: 15_000 });
   const words = (await summary.textContent()) ?? '';
   await shot(page, 'classic-preview-missing-bucket');
-  expect(words).toContain('does not exist');
+  expect(words).toContain('no longer exists');
   expect(words).not.toMatch(/\(\d{3}\)|\[[a-z_]+\]/);
 });
 

@@ -4,7 +4,6 @@
  * interfaces say "This <item> no longer exists.", close the dialog, drop the row, and show no server or backend text.
  * Nightly; it skips itself without QA_REGRESSION=1.
  */
-import type { APIRequestContext } from '@playwright/test';
 import { test, expect, request, type Page, proxy } from './fixtures';
 import { S3Client, CreateBucketCommand, DeleteBucketCommand } from '@aws-sdk/client-s3';
 
@@ -16,10 +15,11 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ timeout: 120_000 });
 test.use({ actionTimeout: 15_000 });
 
-const opened: APIRequestContext[] = [];
+type Api = Awaited<ReturnType<typeof request.newContext>>;
+const opened: Api[] = [];
 
 /** The second session: its own cookie jar, signed in with the admin password; it signs out after the test. */
-async function second(): Promise<APIRequestContext> {
+async function second(): Promise<Api> {
   const ctx = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   expect((await ctx.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   opened.push(ctx);

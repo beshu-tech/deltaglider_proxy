@@ -81,7 +81,7 @@ test('a lifecycle rule of a deleted bucket previews in plain words', async ({ pa
   await page.getByRole('button', { name: `${RULE} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Preview…' }).click();
   const dialog = page.getByRole('dialog', { name: `Preview of ${RULE}` });
-  await expect(dialog).toContainText('Bucket ghost-r16 does not exist');
+  await expect(dialog).toContainText('This bucket no longer exists.');
   await info.attach('rule-preview', { body: await page.screenshot(), contentType: 'image/png' });
   expect(await dialog.innerText()).not.toMatch(PLAIN_BAD);
   expect(seen.problems).toEqual([]);
