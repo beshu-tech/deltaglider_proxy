@@ -1,3 +1,4 @@
+import { type AdminEntity, goneText } from '../adminFailure';
 // Route-table fetch stub: tests mock HTTP at the network boundary, not the
 // modules that call it. Unmatched requests fail the test loudly.
 import { vi } from 'vitest';
@@ -25,6 +26,11 @@ export function takeUnmatchedRequests(): string[] {
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+/** The 404 of an admin item that another admin deleted, as the server sends it (`AdminError::gone`). */
+export function gone(entity: AdminEntity): Response {
+  return json({ error: 'not_found', message: goneText(entity), entity }, 404);
 }
 
 /** Like a real fetch: an abort rejects the pending request with the signal's reason. */

@@ -52,7 +52,7 @@ pub async fn revoke_session(
     }
     let revoked = state.sessions.revoke_by_id(&id);
     if !revoked {
-        return Err(AdminError::not_found("no such session"));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Session));
     }
     audit_log("session_revoke", "admin", &id, &headers);
     Ok(Json(serde_json::json!({ "revoked": true })))

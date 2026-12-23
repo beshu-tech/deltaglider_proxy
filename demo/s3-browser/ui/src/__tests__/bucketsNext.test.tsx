@@ -179,6 +179,31 @@ test('Delete Bucket on an empty bucket deletes it; a refusal stays in the dialog
   expect(http.calls.filter((c) => c.method === 'DELETE')).toHaveLength(2);
 });
 
+test('Delete Bucket of a bucket that another client deleted: the sentence, no backend text, the dialog closes and the row goes (R19-2)', async () => {
+  const user = userEvent.setup();
+  let rows = [
+    { name: 'releases', backend_name: 'hetzner', effective_encryption: eff({ backend: 'hetzner' }) },
+    { name: 'scratch', backend_name: 'local', effective_encryption: eff({ backend: 'local' }) },
+  ];
+  http.on('GET', '/_/api/admin/buckets', () => json({ buckets: rows }));
+  http.on('GET', /^\/scratch\/?\?/, () => xml('<ListBucketResult><KeyCount>0</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>'));
+  http.on('DELETE', /^\/scratch/, () => {
+    rows = rows.filter((r) => r.name !== 'scratch');
+    return xml('<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist.</Message><RequestId>REQ-9</RequestId></Error>', 404);
+  });
+  screenOf(list());
+  await user.click(await screen.findByRole('button', { name: 'scratch Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete Bucket…' }));
+  const ask = screen.getByRole('alertdialog', { name: /Delete Bucket scratch/ });
+  const go = within(ask).getByRole('button', { name: 'Delete Bucket' });
+  await waitFor(() => expect(go).toBeEnabled());
+  await user.click(go);
+  expect(await screen.findByText('This bucket no longer exists.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'scratch' })).toBeNull());
+  expect(document.body).not.toHaveTextContent(/REQ-9|does not exist/);
+});
+
 test('the detail: compression applies at once with the stored version; a failed request shows the stored value and Retry', async () => {
   const user = userEvent.setup();
   let refuse = true;

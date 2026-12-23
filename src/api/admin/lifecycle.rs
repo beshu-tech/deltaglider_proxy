@@ -90,7 +90,7 @@ pub async fn preview(
         .iter()
         .find(|rule| rule.name == name)
         .cloned()
-        .ok_or_else(|| AdminError::not_found("rule not found"))?;
+        .ok_or_else(|| AdminError::gone(crate::admin_entity::AdminEntity::Rule))?;
 
     // Symmetry with run_now: a fatal-config rule 400s up front rather than
     // surfacing the same error deeper in preview_rule.
@@ -139,7 +139,7 @@ async fn set_paused(
     let tick = {
         let cfg = state.config.read().await;
         if !cfg.lifecycle.rules.iter().any(|r| r.name == name) {
-            return Err(AdminError::not_found("rule not found"));
+            return Err(AdminError::gone(crate::admin_entity::AdminEntity::Rule));
         }
         lifecycle::scheduler::scheduler_tick(&cfg.lifecycle).as_secs() as i64
     };
@@ -183,7 +183,7 @@ pub async fn run_now(
         .iter()
         .find(|rule| rule.name == name)
         .cloned()
-        .ok_or_else(|| AdminError::not_found("rule not found"))?;
+        .ok_or_else(|| AdminError::gone(crate::admin_entity::AdminEntity::Rule))?;
 
     if let Some(why) = run_now_refusal(lifecycle_cfg.enabled, rule.enabled, &rule.name) {
         return Err(AdminError::conflict(why));

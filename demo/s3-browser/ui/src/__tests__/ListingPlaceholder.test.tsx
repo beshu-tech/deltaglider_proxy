@@ -36,7 +36,7 @@ test('a failed listing shows the error with Retry, never "No objects yet"', asyn
   const user = userEvent.setup();
   const props = mount({ error: new Error('List objects failed (404) [NoSuchBucket]: gone') });
   expect(screen.getByRole('alert')).toHaveTextContent('Could not load the objects of releases');
-  expect(screen.getByText('The bucket does not exist.')).toBeInTheDocument();
+  expect(screen.getByText('This bucket no longer exists.')).toBeInTheDocument();
   expect(screen.getByText(/not on the backend it routes to/)).toBeInTheDocument();
   expect(screen.queryByText(/No objects yet/)).toBeNull();
   await user.click(screen.getByRole('button', { name: /Retry/ }));

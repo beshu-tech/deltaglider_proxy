@@ -5,7 +5,7 @@ import { RouterProvider } from 'react-aria-components';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { BackendDetail, BackendsList } from '../next/BackendsPage';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const NONE = { mode: 'none', has_key: false, shim_active: false };
@@ -62,6 +62,23 @@ test('Remove is off, with the reason, while buckets are stored on the backend', 
   const remove = await screen.findByRole('button', { name: 'Remove Backend…' });
   expect(remove).toBeDisabled();
   expect(remove).toHaveAccessibleDescription(/default backend/);
+});
+
+test('Remove of a backend that another admin removed: the sentence, the page closes and the row goes', async () => {
+  const user = userEvent.setup();
+  let backends = BACKENDS.backends;
+  http.on('GET', '/_/api/admin/backends', () => json({ ...BACKENDS, backends }));
+  http.on('DELETE', '/_/api/admin/backends/aws-dr', () => {
+    backends = backends.filter((b) => b.name !== 'aws-dr');
+    return gone('backend');
+  });
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Remove Backend…' }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove Backend' }));
+  expect(await screen.findByText('This backend no longer exists.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(navigate).toHaveBeenCalledWith('/_/admin/storage/backends?ui=next', { replace: true });
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/backends').length).toBeGreaterThan(1));
 });
 
 test('the Buckets row says a count or that none is stored, never both', async () => {

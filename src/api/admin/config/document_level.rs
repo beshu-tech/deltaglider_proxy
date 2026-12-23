@@ -158,7 +158,7 @@ pub async fn export_config(
     // Each section serializes as `<name>:\n  ...` — valid standalone
     // YAML that can be edited and posted back via section PUT.
     let section = SectionName::parse(section_name)
-        .ok_or_else(|| AdminError::not_found(unknown_section_error(section_name)))?;
+        .ok_or_else(|| AdminError::no_match(unknown_section_error(section_name)))?;
     let sectioned = crate::config_sections::SectionedConfig::from_flat(&redacted);
     let value = match section {
         SectionName::Admission => serde_yaml::to_value(sectioned.admission.unwrap_or_default()),
@@ -213,7 +213,7 @@ pub async fn config_defaults(
         None => crate::cli::config::canonical_schema(),
         Some(name) => SectionName::parse(name)
             .and_then(|s| crate::cli::config::section_schema(s.as_str()))
-            .ok_or_else(|| AdminError::not_found(unknown_section_error(name)))?,
+            .ok_or_else(|| AdminError::no_match(unknown_section_error(name)))?,
     };
     Ok((
         StatusCode::OK,

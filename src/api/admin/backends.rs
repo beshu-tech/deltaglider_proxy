@@ -242,7 +242,7 @@ pub async fn probe_backend_capability(
 ) -> Result<Json<CapabilityProbeResponse>, AdminError> {
     let cfg = state.config.read().await.clone();
     if cfg.backend_by_name(&name).is_none() {
-        return Err(AdminError::not_found(format!("no backend named '{name}'")));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Backend));
     }
     let cache = &state.s3_state.backend_capabilities;
     let hint = cfg
@@ -282,7 +282,7 @@ pub async fn probe_backend(
             .find(|(n, _, _)| *n == name)
     };
     let Some((name, backend, fallback)) = target else {
-        return Err(AdminError::not_found(format!("no backend named '{name}'")));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Backend));
     };
     let verdict =
         crate::coordination::health::probe_running_backend_health(&backend, fallback.as_deref())
@@ -685,7 +685,7 @@ async fn apply_backend_edit(
     name: &str,
     ok: StatusCode,
     edit: impl FnOnce(&mut Config) -> Result<(), (StatusCode, String)>,
-) -> (StatusCode, Json<BackendMutationResponse>) {
+) -> axum::response::Response {
     use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError, RunningRules};
     let applied = super::config::run_internal_held(
         state,
@@ -709,18 +709,23 @@ async fn apply_backend_edit(
             let (status, Json(mut body)) = mutation(ok, None);
             body.warnings = a.warnings;
             body.conversions = a.conversions;
-            (status, Json(body))
+            (status, Json(body)).into_response()
         }
-        Err(HeldRefusal::Edit((status, error))) => mutation(status, Some(error)),
+        // An edit that answers 404 names a backend that is gone.
+        Err(HeldRefusal::Edit((StatusCode::NOT_FOUND, _))) => {
+            AdminError::gone(crate::admin_entity::AdminEntity::Backend).into_response()
+        }
+        Err(HeldRefusal::Edit((status, error))) => mutation(status, Some(error)).into_response(),
         Err(HeldRefusal::Pipeline(InternalRefusal::Transition(e))) => mutation(
             StatusCode::INTERNAL_SERVER_ERROR,
             Some(format!("Failed to rebuild engine: {}", e)),
-        ),
+        )
+        .into_response(),
         Err(HeldRefusal::Pipeline(InternalRefusal::EnvReapply(e))) => {
-            mutation(StatusCode::INTERNAL_SERVER_ERROR, Some(e))
+            mutation(StatusCode::INTERNAL_SERVER_ERROR, Some(e)).into_response()
         }
         Err(HeldRefusal::Pipeline(InternalRefusal::Invalid { status, error })) => {
-            mutation(status, Some(error))
+            mutation(status, Some(error)).into_response()
         }
         Err(HeldRefusal::Persist { .. }) => unreachable!("OnPersistError::Report"),
     }
@@ -731,24 +736,25 @@ pub async fn create_backend(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<CreateBackendRequest>,
-) -> impl IntoResponse {
+) -> axum::response::Response {
     let name = body.name.trim().to_string();
     if name.is_empty() {
         return mutation(
             StatusCode::BAD_REQUEST,
             Some("Backend name cannot be empty".into()),
-        );
+        )
+        .into_response();
     }
 
     // A name in use is refused before any other check, so no probe failure hides it.
     if let Some(error) = state.config.read().await.backend_name_refusal(&name) {
-        return mutation(StatusCode::CONFLICT, Some(error));
+        return mutation(StatusCode::CONFLICT, Some(error)).into_response();
     }
 
     let backend_config = match build_backend_config(&body) {
         Ok(bc) => bc,
         Err(e) => {
-            return mutation(StatusCode::BAD_REQUEST, Some(e));
+            return mutation(StatusCode::BAD_REQUEST, Some(e)).into_response();
         }
     };
 
@@ -771,7 +777,8 @@ pub async fn create_backend(
                     "backend '{name}' failed its connection probe — {} Nothing was changed.",
                     verdict.cause()
                 )),
-            );
+            )
+            .into_response();
         }
         state
             .s3_state
@@ -809,7 +816,7 @@ pub async fn delete_backend(
     State(state): State<Arc<AdminState>>,
     AdminPath(name): AdminPath<String>,
     headers: HeaderMap,
-) -> impl IntoResponse {
+) -> axum::response::Response {
     apply_backend_edit(
         &state,
         &headers,
@@ -1113,7 +1120,7 @@ pub async fn legacy_key_usage(
             let resolved = cfg
                 .encryption_for_bucket(&bucket)
                 .filter(|e| e.from_bucket && e.backend == name)
-                .ok_or(AdminError::not_found(format!(
+                .ok_or(AdminError::no_match(format!(
                     "bucket '{bucket}' has no encryption override on backend '{name}'"
                 )))?;
             usage.legacy_key_id = resolved.site_keys().legacy_id().map(str::to_string);
@@ -1123,7 +1130,7 @@ pub async fn legacy_key_usage(
             // `bucket_encryption_rule_has_one_home`).
             let enc = cfg
                 .backend_encryption_by_name(&name)
-                .ok_or(AdminError::not_found(format!("no backend named '{name}'")))?;
+                .ok_or(AdminError::gone(crate::admin_entity::AdminEntity::Backend))?;
             usage.legacy_key_id = crate::deltaglider::effective_legacy_key_id(&name, enc);
         }
         // Both scopes count every bucket STORED on this backend: a bucket

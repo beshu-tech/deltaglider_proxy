@@ -11,7 +11,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import GroupsPanel from '../components/GroupsPanel';
 import { mockBucketList } from '../test/buckets';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const GROUP = { id: 7, name: 'dev', description: '', permissions: [], member_ids: [1] };
@@ -120,7 +120,7 @@ test('R18-4 classic: Save on a group deleted elsewhere names it, closes the form
   http.on('GET', '/_/api/admin/groups', () => json(groups));
   http.on('PUT', '/_/api/admin/groups/7', () => {
     groups = [];
-    return json({ message: 'not found' }, 404);
+    return gone('group');
   });
   const user = userEvent.setup();
   renderWithQuery(<GroupsPanel initialGroupId={7} />);

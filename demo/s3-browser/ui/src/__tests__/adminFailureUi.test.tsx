@@ -11,12 +11,11 @@ import { LifecyclePreviewDialog } from '../next/RuleDialogs';
 import { UserDetail, UsersList } from '../next/UsersPage';
 import { sessionEndKind } from '../sessionEnd';
 import { mockBucketList } from '../test/buckets';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const DANA = { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [] };
 const PREVIEW = '/_/api/admin/jobs/lifecycle%3Aexpire/preview';
-const NOT_FOUND = { message: 'not found' };
 let http: ReturnType<typeof mockFetch>;
 let users: unknown[];
 
@@ -43,7 +42,7 @@ function Host() {
 test('R17-A classic: Save on a user deleted elsewhere says so and the row leaves the list', async () => {
   http.on('PUT', '/_/api/admin/users/1', () => {
     users = [];
-    return json(NOT_FOUND, 404);
+    return gone('user');
   });
   const user = userEvent.setup();
   renderWithQuery(<Host />);
@@ -58,7 +57,7 @@ test('R17-A classic: Save on a user deleted elsewhere says so and the row leaves
 test('R17-D next: Disable on a user deleted elsewhere says so, offers no Retry, and the user leaves the list', async () => {
   http.on('PUT', '/_/api/admin/users/1', () => {
     users = [];
-    return json(NOT_FOUND, 404);
+    return gone('user');
   });
   const user = userEvent.setup();
   renderWithQuery(
@@ -78,7 +77,7 @@ test('R17-D next: Disable on a user deleted elsewhere says so, offers no Retry, 
 test('R18-4 next: Disable on the page of a user deleted elsewhere names the user, leaves the page and drops the row', async () => {
   http.on('PUT', '/_/api/admin/users/1', () => {
     users = [];
-    return json(NOT_FOUND, 404);
+    return gone('user');
   });
   const navigate = vi.fn();
   const user = userEvent.setup();

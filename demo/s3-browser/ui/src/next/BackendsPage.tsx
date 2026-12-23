@@ -18,6 +18,7 @@ import { buildClearLegacySectionBody } from '../backendEncryptionPayload';
 import { needsAtomicWrites, atomicWrites } from '../atomicWrites';
 import { backendEncryptionEnvPath, envOverrideHelp, findEnvOverride } from '../envOverrides';
 import { isSessionExpired } from '../errorHandling';
+import { isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { failureText } from './errorText';
 import { useAdminConfig } from '../queries/config';
@@ -310,6 +311,14 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
       await refresh();
       return null;
     } catch (e) {
+      // Removed elsewhere: the sentence, the page closes, the row goes.
+      if (isGone(e)) {
+        setRemoving(false);
+        navigate(LIST_HREF, { replace: true });
+        toast({ title: failureText(e, 'The proxy did not remove the backend') });
+        await refresh();
+        return null;
+      }
       if (!isSessionExpired(e)) return failureText(e, 'The proxy did not remove the backend');
       onSessionExpired();
       return null;

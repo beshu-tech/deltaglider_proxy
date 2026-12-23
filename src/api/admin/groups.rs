@@ -369,6 +369,9 @@ pub async fn add_group_member(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
+    // Name the missing one: the group page may be stale, or the user.
+    db.get_group_by_id(group_id)?;
+    db.get_user_by_id(body.user_id)?;
     db.add_user_to_group(group_id, body.user_id)
         .inspect_err(|e| {
             tracing::warn!(

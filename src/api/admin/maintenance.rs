@@ -696,7 +696,7 @@ pub async fn delete_finished_job(
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
     let db = db.lock().await;
     if db.jobs().oneoff(id)?.is_none() {
-        return Err(AdminError::not_found(format!("job {id} not found")));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Job));
     }
     if !db.jobs().oneoff_delete_finished(id)? {
         return Err(AdminError::conflict(
@@ -758,9 +758,12 @@ pub async fn cancel_job(
             );
             Ok(Json(serde_json::json!({ "status": "cancelling" })))
         }
-        CancelOutcome::NotActive => Err(AdminError::conflict(
-            "job is not active (already finished or unknown id)",
-        )),
+        CancelOutcome::NotActive if job.is_none() => {
+            Err(AdminError::gone(crate::admin_entity::AdminEntity::Job))
+        }
+        CancelOutcome::NotActive => {
+            Err(AdminError::conflict("job is not active (already finished)"))
+        }
     }
 }
 

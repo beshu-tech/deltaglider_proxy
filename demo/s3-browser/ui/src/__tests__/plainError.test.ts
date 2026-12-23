@@ -118,7 +118,7 @@ describe('plainError: S3 requests', () => {
     [s3(403, 'SignatureDoesNotMatch', 'sig'), 'The access key or the secret key is wrong. Sign in again with valid credentials.'],
     [s3(413, 'EntityTooLarge', 'too big'), 'This file is too large.'],
     [s3(503, 'SlowDown', 'Please reduce your request rate.'), 'The proxy is busy. Wait a moment and try again.'],
-    [s3(404, 'NoSuchBucket', 'The specified bucket does not exist'), 'The bucket does not exist.'],
+    [s3(404, 'NoSuchBucket', 'The specified bucket does not exist'), 'This bucket no longer exists.'],
   ])('%s', (err, sentence) => {
     const out = plainError(err, 'x');
     expect(out.text).toBe(sentence);

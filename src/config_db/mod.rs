@@ -1017,7 +1017,8 @@ pub enum ConfigDbError {
     SchemaTooOld {
         found: i32,
     },
-    NotFound(String),
+    /// The row that the request names is gone.
+    NotFound(crate::admin_entity::AdminEntity),
     Io(std::io::Error),
     /// Structural / invariant violations detected by reconcile helpers.
     /// Used for "validation should have caught this" defence-in-depth
@@ -1051,7 +1052,7 @@ impl std::fmt::Display for ConfigDbError {
                 "config DB schema v{found} is older than this binary supports (v{SCHEMA_VERSION}); \
                  open it with DeltaGlider Proxy 2.2.3 first, then upgrade"
             ),
-            Self::NotFound(what) => write!(f, "Not found: {}", what),
+            Self::NotFound(what) => write!(f, "Not found: {}", what.noun()),
             Self::Io(e) => write!(f, "I/O error: {}", e),
             Self::Other(msg) | Self::Refused(msg) => write!(f, "{}", msg),
             Self::InvalidSecret(why) => write!(f, "{why}"),
@@ -1065,6 +1066,17 @@ impl std::fmt::Display for ConfigDbError {
 impl std::error::Error for ConfigDbError {}
 
 impl ConfigDbError {
+    /// A query for one row of `entity` that matched none is `NotFound`; any other failure stays itself.
+    pub(crate) fn missing_row(
+        e: rusqlite::Error,
+        entity: crate::admin_entity::AdminEntity,
+    ) -> Self {
+        match e {
+            rusqlite::Error::QueryReturnedNoRows => Self::NotFound(entity),
+            other => Self::Sqlite(other),
+        }
+    }
+
     /// The words a client may read. A UNIQUE violation says what exists; any other SQLite
     /// failure says only that the change was refused: its own text goes to the log.
     pub fn client_text(&self) -> String {

@@ -628,7 +628,7 @@ pub async fn trace_config(
                 return Err(invalid("user_id needs IAM users: the proxy has none"));
             };
             let user = index.get_by_id(id).ok_or_else(|| {
-                super::super::AdminError::not_found(format!("User {id} not found"))
+                super::super::AdminError::gone(crate::admin_entity::AdminEntity::User)
             })?;
             Some(user.clone())
         }

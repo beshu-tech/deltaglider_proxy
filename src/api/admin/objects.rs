@@ -936,7 +936,7 @@ fn owned_bulk_job(
         .filter(|j| {
             crate::maintenance::principal::may_cancel(&session.principal(), j.params.as_deref())
         })
-        .ok_or_else(|| AdminError::not_found(format!("no job {id}")))
+        .ok_or_else(|| AdminError::gone(crate::admin_entity::AdminEntity::Job))
 }
 
 /// GET /_/api/admin/objects/jobs/:id — a browser job and its first

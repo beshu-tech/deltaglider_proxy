@@ -26,6 +26,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+use crate::admin_entity::AdminEntity;
 use crate::config_db::ConfigDbError;
 use crate::storage::StorageError;
 
@@ -73,6 +74,8 @@ pub struct AdminError {
     atomic_writes: Option<serde_json::Value>,
     /// A machine-readable reason sent as `reason` (a disk-full refusal).
     reason: Option<&'static str>,
+    /// The missing item of a 404 ([`AdminError::gone`]), sent as `entity`.
+    entity: Option<AdminEntity>,
 }
 
 /// Texts that the admin UI matches as they are (`plainError.ts`, `bucketJobsView.ts`): they keep their first letter.
@@ -125,6 +128,7 @@ impl AdminError {
             public: false,
             atomic_writes: None,
             reason: None,
+            entity: None,
         }
     }
 
@@ -141,8 +145,19 @@ impl AdminError {
         }
     }
 
-    /// 404 (public: the binary answers an unmatched admin path with it).
-    pub fn not_found(message: impl Into<String>) -> Self {
+    /// THE 404 of a missing item: code `not_found`, the `entity` and the sentence
+    /// "This <noun> no longer exists." Every handler that cannot find the item
+    /// that its request names answers with it, so both UIs say the same.
+    pub(crate) fn gone(entity: AdminEntity) -> Self {
+        Self {
+            entity: Some(entity),
+            ..Self::status(StatusCode::NOT_FOUND, entity.gone_sentence())
+        }
+    }
+
+    /// 404 for a path or a state that no item names (public: the binary
+    /// answers an unmatched admin path with it). A missing item is [`AdminError::gone`].
+    pub fn no_match(message: impl Into<String>) -> Self {
         Self::status(StatusCode::NOT_FOUND, message)
     }
 
@@ -296,6 +311,9 @@ impl IntoResponse for AdminError {
         if let Some(reason) = reason {
             body["reason"] = reason.into();
         }
+        if let Some(entity) = self.entity {
+            body["entity"] = entity.slug().into();
+        }
         let mut response = (self.status, axum::Json(body)).into_response();
         // The same header as the S3 wire, so a client reads one place.
         if let Some(reason) = reason {
@@ -342,6 +360,9 @@ impl AdminError {
 
 impl From<ConfigDbError> for AdminError {
     fn from(e: ConfigDbError) -> Self {
+        if let ConfigDbError::NotFound(entity) = e {
+            return Self::gone(entity);
+        }
         let status = db_error_status(&e);
         Self::status(status, db_error_message(status, &e))
     }
@@ -401,6 +422,8 @@ enum Fault {
     Retry(String),
     /// A full disk pauses new writes: the 503 of `uploads_paused`.
     Paused,
+    /// The item is gone: the 404 of [`AdminError::gone`].
+    Gone(AdminEntity),
     /// The server's fault: a 500. The detail goes to the log only.
     Server,
 }
@@ -417,6 +440,7 @@ impl Fault {
                 tracing::warn!("admin API 503: {detail}");
                 AdminError::uploads_paused()
             }
+            Self::Gone(entity) => AdminError::gone(entity),
             Self::Server => AdminError::internal(detail.to_string()),
         }
     }
@@ -440,9 +464,7 @@ fn storage_fault(e: &StorageError) -> Fault {
             StatusCode::NOT_FOUND,
             format!("Object {key} does not exist."),
         ),
-        S::BucketNotFound(b) => {
-            client(StatusCode::NOT_FOUND, format!("Bucket {b} does not exist."))
-        }
+        S::BucketNotFound(_) => Fault::Gone(AdminEntity::Bucket),
         S::AlreadyExists(name) => client(StatusCode::CONFLICT, format!("{name} exists already.")),
         S::BucketNotEmpty(b) => client(StatusCode::CONFLICT, format!("Bucket {b} is not empty.")),
         S::BucketReserved(message) => client(StatusCode::CONFLICT, message.clone()),
@@ -752,9 +774,9 @@ mod tests {
     /// 500 sends it to the log only).
     #[test]
     fn db_error_converts_to_its_status_and_text() {
-        let e: AdminError = ConfigDbError::NotFound("provider 9".into()).into();
+        let e: AdminError = ConfigDbError::NotFound(AdminEntity::Provider).into();
         assert_eq!(e.status_code(), StatusCode::NOT_FOUND);
-        assert_eq!(e.message(), "Not found: provider 9.");
+        assert_eq!(e.message(), "This provider no longer exists.");
         let e: AdminError = ConfigDbError::Sqlite(rusqlite::Error::QueryReturnedNoRows).into();
         assert_eq!(
             (e.status_code(), e.message()),
@@ -1224,7 +1246,7 @@ mod tests {
     #[test]
     fn db_error_status_truth_table() {
         assert_eq!(
-            db_error_status(&ConfigDbError::NotFound("provider 9".into())),
+            db_error_status(&ConfigDbError::NotFound(AdminEntity::Provider)),
             StatusCode::NOT_FOUND
         );
         assert_eq!(

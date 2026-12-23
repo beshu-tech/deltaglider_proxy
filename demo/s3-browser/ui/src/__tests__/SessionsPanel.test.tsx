@@ -7,7 +7,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import SessionsPanel from '../components/SessionsPanel';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const LIST = '/_/api/admin/sessions';
@@ -198,7 +198,7 @@ test('R18-4: a session that ended elsewhere does not stop the sign-out of the ot
   http.on('DELETE', /\/_\/api\/admin\/sessions\/s-b\d$/, (req) => {
     const id = req.path.slice(req.path.lastIndexOf('/') + 1);
     rows = rows.filter((r) => r.id !== id);
-    return id === 's-b1' ? json({ message: 'not found' }, 404) : new Response(null, { status: 204 });
+    return id === 's-b1' ? gone('session') : new Response(null, { status: 204 });
   });
   const user = userEvent.setup();
   renderWithQuery(<SessionsPanel />);

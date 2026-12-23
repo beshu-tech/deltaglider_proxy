@@ -964,7 +964,7 @@ pub async fn job_preview_status(
         cfg.lifecycle.rules.iter().any(|r| r.name == key)
     };
     if !known {
-        return Err(AdminError::not_found("rule not found"));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Rule));
     }
     Ok(Json(crate::lifecycle::preview_status(key)))
 }
@@ -1142,8 +1142,8 @@ pub async fn job_action(
     headers: HeaderMap,
 ) -> Result<Response, AdminError> {
     let (sub, key) = parse_job_id(&id).ok_or(not_found())?;
-    let action = Action::parse(&action)
-        .ok_or(AdminError::not_found(format!("unknown action '{action}'")))?;
+    let action =
+        Action::parse(&action).ok_or(AdminError::no_match(format!("unknown action '{action}'")))?;
     let Some(route) = route(sub, action) else {
         let available = supported_actions(sub)
             .iter()
@@ -1252,7 +1252,7 @@ async fn kill_run(
         }
     };
     if !in_config {
-        return Err(AdminError::not_found("rule not found"));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Rule));
     }
     let plane = state.job_plane()?;
     let killed = match (instance, plane.peers.as_ref()) {
@@ -1560,7 +1560,7 @@ fn delete_blocked_by_live_run(latest_run_status: Option<RunStatus>, lease_held: 
 }
 
 fn not_found() -> AdminError {
-    AdminError::not_found("job not found")
+    AdminError::gone(crate::admin_entity::AdminEntity::Job)
 }
 fn internal<E: std::fmt::Display>(e: E) -> AdminError {
     AdminError::internal(e.to_string())

@@ -594,7 +594,7 @@ async fn static_or_fallback(Path(path): Path<String>) -> impl IntoResponse {
 async fn api_not_found() -> Response {
     (
         [(header::CACHE_CONTROL, "no-store")],
-        admin::AdminError::not_found("no admin API route matches this path"),
+        admin::AdminError::no_match("no admin API route matches this path"),
     )
         .into_response()
 }

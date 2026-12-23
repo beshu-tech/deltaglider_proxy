@@ -60,7 +60,7 @@ import { bucketSettingsUrl, parseViewLocation } from '../urlState';
 import { SPACE } from './shared-styles';
 import { formatDateTime } from '../dateTime';
 import { useAccountDisabled } from '../accountStatus';
-import { ADMIN_FAILURE } from '../adminFailure';
+import { ADMIN_FAILURE, goneText, isGone } from '../adminFailure';
 import { needsSignIn } from '../plainError';
 import { useRecoveryEpoch, useReloadWhileFlagged } from '../backendRecovery';
 import IconButton from './IconButton';
@@ -282,6 +282,12 @@ export default function Sidebar({
       messageApi.success(`Bucket "${name}" deleted`);
       await refreshBucketsAfterDelete(name);
     } catch (e: unknown) {
+      // Deleted elsewhere: the sentence, and the list without it.
+      if (isGone(e)) {
+        messageApi.error(goneText('bucket'));
+        await refreshBucketsAfterDelete(name);
+        return;
+      }
       const msg = formatError(e);
       // The proxy removes the multipart uploads of a bucket with no object
       // itself, so the browser never aborts uploads: they can be other

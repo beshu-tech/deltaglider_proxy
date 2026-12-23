@@ -71,6 +71,7 @@ import ListFilter from '../ListFilter';
 import { listCount } from '../../utils';
 import { tickPeriodMs, useNow } from '../../hooks/useNow';
 import { qk } from '../../queries/keys';
+import { isGone } from '../../adminFailure';
 import { useJobs } from '../../queries/jobs';
 import { useNavigation } from '../../NavigationContext';
 import { buildViewUrl, parseAdminQuery } from '../../urlState';
@@ -735,6 +736,11 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       // A run changes the objects that the cached preview lists.
       if (action === 'run-now') qc.invalidateQueries({ queryKey: qk.jobs.preview(row.id) });
     } catch (e) {
+      // Deleted elsewhere: the sentence, and the list without the rule.
+      if (isGone(e)) {
+        qc.invalidateQueries({ queryKey: qk.jobs.list() });
+        qc.invalidateQueries({ queryKey: qk.config() });
+      }
       messageApi.error(plainError(e, `${ACTION_META[action].label} did not work. Try again.`).text);
     } finally {
       setActionBusy(null);

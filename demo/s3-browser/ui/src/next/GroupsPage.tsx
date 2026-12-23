@@ -5,6 +5,7 @@ import { createGroup, deleteGroup, getGroups, ConfigConflictError, type IamGroup
 import { isStaleVersion, unchecked, type RowRef } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
+import { isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
@@ -103,7 +104,13 @@ function useDeleteGroupWork(onSessionExpired: () => void, after: (g: IamGroup) =
       toast({ title: `Group ${g.name} deleted` });
       return null;
     } catch (e) {
-      if (isStaleVersion(e)) void refetchIam(qc);
+      if (isStaleVersion(e) || isGone(e)) void refetchIam(qc);
+      // Deleted elsewhere: the sentence, the dialog or page closes, the row goes.
+      if (isGone(e)) {
+        after(g);
+        toast({ title: failureSentence(e, 'The proxy did not delete the group') });
+        return null;
+      }
       if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not delete the group');
       onSessionExpired();
       return null;

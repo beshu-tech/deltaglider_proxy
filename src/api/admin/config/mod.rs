@@ -957,7 +957,7 @@ fn sync_now_reply(
 
 /// The bare 404 of the sync endpoints on an instance without a sync bucket.
 fn no_sync_bucket() -> AdminError {
-    AdminError::not_found("no config sync bucket configured")
+    AdminError::no_match("no config sync bucket configured")
 }
 
 #[derive(Serialize)]

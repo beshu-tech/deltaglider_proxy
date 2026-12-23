@@ -10,7 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { EndpointDelivery, EventOutboxRecord } from '../adminApi';
 import EventOutboxPanel from '../components/EventOutboxPanel';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const LIST = '/_/api/admin/event-outbox';
@@ -197,6 +197,20 @@ test('Requeue on a failed row POSTs /:id/requeue and reloads the list', async ()
   await userEvent.setup().click(within(row).getByRole('button', { name: /Requeue/ }));
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/event-outbox/7/requeue')).toHaveLength(1));
   await waitFor(() => expect(http.callsTo('GET', LIST).length).toBeGreaterThan(before));
+});
+
+test('Requeue of an event that was deleted elsewhere says so and the row leaves the list', async () => {
+  let rows = [record(7, { status: 'failed', delivered_at: null, deliveries: [slackFail] })];
+  http.on('GET', LIST, () => page(rows));
+  http.on('POST', '/_/api/admin/event-outbox/7/requeue', () => {
+    rows = [];
+    return gone('event');
+  });
+  renderWithQuery(<EventOutboxPanel />);
+  const row = await rowWith('v1.7.zip');
+  await userEvent.setup().click(within(row).getByRole('button', { name: /Requeue/ }));
+  expect(await screen.findByText('This event no longer exists.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText('v1.7.zip')).toBeNull());
 });
 
 test('Requeue is disabled on a row that is not failed', async () => {

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, getJob, getJobRuns, getSectionVersioned, killRun, runJobAction, type LifecycleRuleConfig, type ReplicationRuleConfig, type StorageSectionBody } from '../adminApi';
 import { applySection } from '../applySection';
 import { ApiError, isSessionExpired } from '../errorHandling';
+import { isGone } from '../adminFailure';
 import type { JobRow, PeerRun } from '../jobsView';
 import { useBucketOrigins } from '../queries/backends';
 import { useJobs } from '../queries/jobs';
@@ -254,6 +255,12 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         onSessionExpired();
         return null;
       }
+      // Deleted elsewhere: the sentence, the dialog closes, the row goes.
+      if (isGone(e)) {
+        await done();
+        toast({ title: failureSentence(e, failText) });
+        return null;
+      }
       return failureSentence(e, failText);
     }
   };
@@ -277,6 +284,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       step(name, { type: 'accepted', runId: acceptedRunId(await runJobAction(id, 'run-now')) });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
+      if (isGone(e)) void done();
       step(name, failedRunEvent(e, failureSentence(e, 'The proxy did not start the run')));
     }
     void qc.invalidateQueries({ queryKey: qk.jobs.all() });

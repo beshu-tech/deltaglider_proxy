@@ -181,9 +181,11 @@ pub async fn requeue_one(
     let requeued = db.event_outbox_requeue_failed(id, current_unix_seconds())?;
 
     if !requeued {
-        return Err(AdminError::conflict(
-            "event is not failed or does not exist",
-        ));
+        return Err(if db.event_outbox_exists(id)? {
+            AdminError::conflict("this event is not failed")
+        } else {
+            AdminError::gone(crate::admin_entity::AdminEntity::Event)
+        });
     }
 
     audit_requeue(1, &headers);
@@ -252,7 +254,7 @@ pub async fn delivery_test(
     let client = crate::event_delivery::HttpWebhookDeliveryClient::default();
     let result = crate::event_delivery::send_test(&client, &config, &req.destination)
         .await
-        .ok_or_else(|| AdminError::not_found("no saved event destination has this name"))?;
+        .ok_or_else(|| AdminError::gone(crate::admin_entity::AdminEntity::Destination))?;
     let name = &req.destination;
     crate::audit::audit_log("event_delivery_test", "admin", name, &headers, "", "");
     Ok(Json(DeliveryTestResponse {

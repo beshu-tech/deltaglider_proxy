@@ -4,6 +4,7 @@ import { ConfigConflictError, deliveryStateOf, getSectionVersioned, testEventDes
 import { applySection } from '../applySection';
 import type { EventDeliveryWire } from '../components/webhookDeliveryPayload';
 import { ApiError, isSessionExpired } from '../errorHandling';
+import { isGone } from '../adminFailure';
 import { useEventOutboxSummary } from '../queries/eventOutbox';
 import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
@@ -179,6 +180,12 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
     } catch (e) {
       if (isSessionExpired(e)) {
         onSessionExpired();
+        return null;
+      }
+      // Deleted elsewhere: the sentence, the dialog closes, the row goes.
+      if (isGone(e)) {
+        await done();
+        toast({ title: failureSentence(e, failText) });
         return null;
       }
       return failureSentence(e, failText);

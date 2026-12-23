@@ -8,6 +8,7 @@ use rusqlite::OptionalExtension;
 use crate::iam::{IamUser, Permission, UsableSecret};
 
 use super::{ConfigDb, ConfigDbError};
+use crate::admin_entity::AdminEntity;
 use crate::api::admin::row_version::CheckedRow;
 
 /// `base`, or the first of `base-2`, `base-3`, … that `taken` does not hold.
@@ -237,7 +238,7 @@ impl ConfigDb {
                 params![enabled as i32, id],
             )?;
             if rows == 0 {
-                return Err(ConfigDbError::NotFound(format!("User ID {}", id)));
+                return Err(ConfigDbError::NotFound(AdminEntity::User));
             }
         }
         tx.commit()?;
@@ -251,7 +252,7 @@ impl ConfigDb {
             .conn
             .execute("DELETE FROM users WHERE id = ?1", params![user_id])?;
         if rows == 0 {
-            return Err(ConfigDbError::NotFound(format!("User ID {}", user_id)));
+            return Err(ConfigDbError::NotFound(AdminEntity::User));
         }
         Ok(())
     }
@@ -281,7 +282,8 @@ impl ConfigDb {
             "SELECT id, name, access_key_id, secret_access_key, enabled, created_at, auth_source FROM users WHERE id = ?1",
             params![user_id],
             Self::user_from_row,
-        )?;
+        )
+        .map_err(|e| ConfigDbError::missing_row(e, AdminEntity::User))?;
         user.permissions = self.load_permissions(user_id)?;
         user.group_ids = self.get_user_group_ids(user_id)?;
         Ok(user)

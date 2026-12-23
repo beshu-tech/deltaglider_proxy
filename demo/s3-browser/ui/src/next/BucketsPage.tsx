@@ -9,6 +9,7 @@ import { policyToRow } from '../components/bucketPolicyPayload';
 import { BREAKPOINT } from '../components/shared-styles';
 import { bucketMismatch, mismatchReason, reasonText } from '../encryptionWitness';
 import { isSessionExpired } from '../errorHandling';
+import { goneText, isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useAllUsage } from '../queries/bucketScans';
@@ -171,10 +172,17 @@ function useDeleteBucket(after: (name: string) => void) {
   const toast = useToast();
   const qc = useQueryClient();
   return async (name: string) => {
-    await deleteBucket(name);
+    let title = `Bucket ${name} deleted`;
+    try {
+      await deleteBucket(name);
+    } catch (e) {
+      // Deleted elsewhere: the sentence, the dialog or page closes, the row goes.
+      if (!isGone(e)) throw e;
+      title = goneText('bucket');
+    }
     after(name);
     void refetchBuckets(qc);
-    toast({ title: `Bucket ${name} deleted` });
+    toast({ title });
   };
 }
 

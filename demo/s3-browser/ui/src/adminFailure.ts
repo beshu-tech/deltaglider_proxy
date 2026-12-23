@@ -18,37 +18,35 @@ export const ADMIN_FAILURE: Record<AdminFailureKind, { text: string; action: Adm
   'other-address': { text: 'Your account can use the admin pages only from other network addresses.', action: 'stay' },
 };
 
-/** The admin things that a request can name by its path: a failed request about one of them knows what is gone. */
-export type AdminEntity = 'user' | 'group' | 'backend' | 'bucket' | 'provider' | 'mapping rule' | 'session' | 'job' | 'event';
+/** The wire names of the admin things that another admin can delete (`entity` of an admin 404; `src/admin_entity.rs`). */
+export const ADMIN_ENTITY_NOUN = {
+  user: 'user',
+  group: 'group',
+  provider: 'provider',
+  mapping_rule: 'mapping rule',
+  external_identity: 'external identity',
+  session: 'session',
+  backend: 'backend',
+  bucket: 'bucket',
+  job: 'job',
+  rule: 'rule',
+  event: 'event',
+  destination: 'event destination',
+} as const;
 
-/** The path of each admin entity under `/api/admin/`; the first prefix that matches wins. */
-const ENTITY_PATHS: ReadonlyArray<readonly [prefix: string, entity: AdminEntity]> = [
-  ['users/', 'user'],
-  ['groups/', 'group'],
-  ['backends/', 'backend'],
-  ['buckets/', 'bucket'],
-  ['ext-auth/providers/', 'provider'],
-  ['ext-auth/mappings/', 'mapping rule'],
-  ['sessions/', 'session'],
-  ['objects/jobs/', 'job'],
-  ['jobs/', 'job'],
-  ['event-outbox/', 'event'],
-];
+export type AdminEntity = keyof typeof ADMIN_ENTITY_NOUN;
 
-/** Pure: the entity that the URL of an admin request names (`…/api/admin/users/7` is a user), or undefined. */
-export function adminEntityOf(url: string): AdminEntity | undefined {
-  const at = url.indexOf('/api/admin/');
-  if (at < 0) return undefined;
-  const rest = url.slice(at + '/api/admin/'.length).split(/[?#]/, 1)[0];
-  return ENTITY_PATHS.find(([prefix]) => rest.startsWith(prefix))?.[1];
+/** Pure: the entity of an `entity` field of an error body, or undefined for any other value. */
+export function adminEntityFrom(value: unknown): AdminEntity | undefined {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(ADMIN_ENTITY_NOUN, value) ? (value as AdminEntity) : undefined;
 }
 
 /** The sentence of a missing target: "This user no longer exists." With no entity it says "item". */
 export function goneText(entity?: AdminEntity): string {
-  return entity ? `This ${entity} no longer exists.` : ADMIN_FAILURE.gone.text;
+  return entity ? `This ${ADMIN_ENTITY_NOUN[entity]} no longer exists.` : ADMIN_FAILURE.gone.text;
 }
 
-const GONE_SENTENCE = /^This (?:user|group|backend|bucket|provider|mapping rule|session|job|event|item) no longer exists\.$/;
+const GONE_SENTENCE = new RegExp(`^This (?:${[...Object.values(ADMIN_ENTITY_NOUN), 'item'].join('|')}) no longer exists\\.$`);
 
 /** Pure: a sentence of the table above (or a gone sentence): it is a whole sentence of its own, so a page keeps its final period. */
 export function isAdminFailureSentence(text: string): boolean {
@@ -68,19 +66,26 @@ export function isAccountLost(f: { status?: number; code?: string }): boolean {
   return f.status === 403 && f.code === 'not_admin';
 }
 
-/** The server text of a missing item that says nothing the sentence does not ("not found"). */
-const GENERIC_GONE = /^(not found|requested resource was not found)\.?$/i;
+/** The S3 code of a bucket that is gone: the S3 wire has no `entity`, the code says it. */
+const NO_SUCH_BUCKET = 'NoSuchBucket';
 
-/** Pure: the kind of a failed admin request, from its status, code and text; null when none of these. */
-export function adminFailureKind(f: { status?: number; code?: string; detail?: string }): AdminFailureKind | null {
+/** Pure: the missing item that a failed request names: the `entity` of an admin 404, or the bucket of an S3 `NoSuchBucket`. */
+export function goneEntityOf(f: { status?: number; code?: string; entity?: AdminEntity }): AdminEntity | undefined {
+  if (f.status === 404 && f.code === 'not_found') return f.entity;
+  if (f.status === 404 && f.code === NO_SUCH_BUCKET) return 'bucket';
+  return undefined;
+}
+
+/** Pure: the kind of a failed admin request, from its status, code and entity; null when none of these. */
+export function adminFailureKind(f: { status?: number; code?: string; entity?: AdminEntity }): AdminFailureKind | null {
   if (f.status === 401) return 'ended';
   if (f.status === 403 && isNotAdminCode(f.code)) return 'not-admin';
   if (f.status === 403 && f.code === 'admin_address_not_allowed') return 'other-address';
-  if (f.status === 404 && (!f.code || f.code === 'not_found') && (!f.detail || GENERIC_GONE.test(f.detail))) return 'gone';
+  if (goneEntityOf(f)) return 'gone';
   return null;
 }
 
 /** True when the failure says the target no longer exists: the page then reads its list again (`ADMIN_FAILURE.gone.action`). */
-export function isGone(err: { status?: number; code?: string; detail?: string } | unknown): boolean {
+export function isGone(err: unknown): boolean {
   return typeof err === 'object' && err !== null && adminFailureKind(err as { status?: number }) === 'gone';
 }

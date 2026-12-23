@@ -16,7 +16,7 @@
  * (`plainError.test.ts`).
  */
 import { isAccountDisabled } from './accountStatus';
-import { ADMIN_FAILURE, type AdminEntity, adminFailureKind, goneText } from './adminFailure';
+import { ADMIN_FAILURE, type AdminEntity, adminFailureKind, goneEntityOf, goneText } from './adminFailure';
 import { ApiError } from './errorHandling';
 import { queryClient } from './queries/client';
 import { qk } from './queries/keys';
@@ -121,7 +121,7 @@ interface ErrorFacts {
   reason?: string;
   /** The full operator-facing text, for `details`. */
   raw: string;
-  /** The admin entity that the failed request named by its path. */
+  /** The missing item that the admin 404 names. */
   entity?: AdminEntity;
 }
 
@@ -214,8 +214,6 @@ function knownRequestSentence({ status, code, detail, reason, entity }: ErrorFac
       const limit = queryClient.getQueryData<{ largest_file?: number }>(qk.storageStatus())?.largest_file;
       return limit ? `This file is too large. The limit is ${sizeWords(limit)}.` : 'This file is too large.';
     }
-    case 'NoSuchBucket':
-      return 'The bucket does not exist.';
     case 'NoSuchKey':
       return 'The object does not exist. It was possibly deleted or moved.';
     case 'NoSuchUpload':
@@ -229,8 +227,8 @@ function knownRequestSentence({ status, code, detail, reason, entity }: ErrorFac
     default:
       break;
   }
-  const failure = adminFailureKind({ status, code, detail });
-  if (failure === 'gone') return goneText(entity);
+  const failure = adminFailureKind({ status, code, entity });
+  if (failure === 'gone') return goneText(goneEntityOf({ status, code, entity }));
   if (failure && failure !== 'ended') return ADMIN_FAILURE[failure].text;
   const byStatus = status !== undefined ? STATUS_SENTENCE[status] : undefined;
   if (byStatus) return byStatus;

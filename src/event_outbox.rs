@@ -826,6 +826,15 @@ impl JobsDb {
         Ok(())
     }
 
+    /// True when the outbox holds a row with this id, in any status.
+    pub fn event_outbox_exists(&self, id: i64) -> Result<bool, ConfigDbError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM event_outbox WHERE id = ?)",
+            params![id],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn event_outbox_requeue_failed(&self, id: i64, now: i64) -> Result<bool, ConfigDbError> {
         let updated = self.conn.execute(SQL_REQUEUE_FAILED, params![now, id])?;
         Ok(updated > 0)

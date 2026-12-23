@@ -3517,7 +3517,8 @@ async fn assert_filter_preview_of_a_missing_bucket_is_a_404(server: &TestServer)
     assert_eq!(resp.status().as_u16(), 404);
     let body: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "not_found", "{body}");
-    assert_eq!(body["message"], "Bucket abc does not exist.", "{body}");
+    assert_eq!(body["message"], "This bucket no longer exists.", "{body}");
+    assert_eq!(body["entity"], "bucket", "{body}");
 }
 
 /// Needs MinIO.

@@ -41,7 +41,7 @@ async fn snapshot_and_find_rule(
         .iter()
         .find(|r| r.name == name)
         .cloned()
-        .ok_or_else(|| AdminError::not_found("rule not found"))?;
+        .ok_or_else(|| AdminError::gone(crate::admin_entity::AdminEntity::Rule))?;
     Ok((repl, rule))
 }
 
@@ -146,7 +146,7 @@ pub async fn run_now(
         let _ = lease
             .release(crate::jobs::Kind::Replication, &rule.name, &lease_owner)
             .await;
-        return Err(AdminError::not_found("rule was deleted"));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Rule));
     }
 
     info!("Replication run-now via admin API: rule='{}'", name);
@@ -346,7 +346,7 @@ pub async fn pause(
     headers: &HeaderMap,
 ) -> Result<StatusCode, AdminError> {
     if !rule_in_config(&state, &name).await {
-        return Err(AdminError::not_found("rule not found"));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Rule));
     }
     let now = replication::current_unix_seconds();
     super::jobs::set_rule_paused(&state, RuleKind::Replication, &name, true, now, headers).await
@@ -358,7 +358,7 @@ pub async fn resume(
     headers: &HeaderMap,
 ) -> Result<StatusCode, AdminError> {
     if !rule_in_config(&state, &name).await {
-        return Err(AdminError::not_found("rule not found"));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Rule));
     }
     let now = replication::current_unix_seconds();
     super::jobs::set_rule_paused(&state, RuleKind::Replication, &name, false, now, headers).await

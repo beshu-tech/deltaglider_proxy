@@ -4,7 +4,7 @@ import { RouterProvider } from 'react-aria-components';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { ExternalAuthView } from '../next/ExternalAuthPage';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const API = '/_/api/admin/ext-auth';
@@ -210,8 +210,8 @@ test('a provider and a rule: Save and Delete send the version of the row, and a 
   const user = userEvent.setup();
   view();
   const rows = [
-    { row: 'Google', noun: 'Provider', save: 'Save', path: `${API}/providers/1`, version: '"p1"' },
-    { row: 'Email pattern *@co.com', noun: 'Rule', save: 'Save Rule', path: `${API}/mappings/7`, version: '"r1"' },
+    { entity: 'provider' as const, row: 'Google', noun: 'Provider', save: 'Save', path: `${API}/providers/1`, version: '"p1"' },
+    { entity: 'mapping_rule' as const, row: 'Email pattern *@co.com', noun: 'Rule', save: 'Save Rule', path: `${API}/mappings/7`, version: '"r1"' },
   ];
   for (const { row, noun, save, path, version } of rows) {
     await user.click(within(await menu(row)).getByRole('menuitem', { name: `Edit ${noun}…` }));
@@ -231,16 +231,15 @@ test('a provider and a rule: Save and Delete send the version of the row, and a 
 });
 
 test('a provider and a rule that another admin deleted: Save and Delete say so by name, close the dialog, and the row goes (R18-4)', async () => {
-  const GONE = json({ error: 'not_found', message: 'Not found' }, 404);
   const rows = [
-    { row: 'Google', noun: 'Provider', save: 'Save', path: `${API}/providers/1`, list: `${API}/providers`, left: [OKTA], text: 'This provider no longer exists' },
-    { row: 'Email pattern *@co.com', noun: 'Rule', save: 'Save Rule', path: `${API}/mappings/7`, list: `${API}/mappings`, left: [], text: 'This mapping rule no longer exists' },
+    { entity: 'provider' as const, row: 'Google', noun: 'Provider', save: 'Save', path: `${API}/providers/1`, list: `${API}/providers`, left: [OKTA], text: 'This provider no longer exists' },
+    { entity: 'mapping_rule' as const, row: 'Email pattern *@co.com', noun: 'Rule', save: 'Save Rule', path: `${API}/mappings/7`, list: `${API}/mappings`, left: [], text: 'This mapping rule no longer exists' },
   ];
   const user = userEvent.setup();
   view();
-  for (const { row, noun, save, path, list, left, text } of rows) {
-    http.on('PUT', path, GONE);
-    http.on('DELETE', path, GONE);
+  for (const { entity, row, noun, save, path, list, left, text } of rows) {
+    http.on('PUT', path, gone(entity));
+    http.on('DELETE', path, gone(entity));
     const edit = async () => {
       await user.click(within(await menu(row)).getByRole('menuitem', { name: `Edit ${noun}…` }));
       return screen.findByRole('dialog');
@@ -255,7 +254,7 @@ test('a provider and a rule that another admin deleted: Save and Delete say so b
 });
 
 test('Delete of a provider that another admin deleted: the confirmation closes with its sentence, and the row goes (R18-4)', async () => {
-  http.on('DELETE', `${API}/providers/2`, json({ error: 'not_found', message: 'Not found' }, 404));
+  http.on('DELETE', `${API}/providers/2`, gone('provider'));
   const user = userEvent.setup();
   view();
   await user.click(within(await menu('Okta')).getByRole('menuitem', { name: 'Delete Provider…' }));

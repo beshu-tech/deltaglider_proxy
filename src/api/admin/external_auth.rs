@@ -167,7 +167,7 @@ pub async fn oauth_authorize(
     let ext_auth = match &state.external_auth {
         Some(ea) => ea,
         None => {
-            return AdminError::not_found("external auth is not configured").into_response();
+            return AdminError::no_match("external auth is not configured").into_response();
         }
     };
 
@@ -247,7 +247,7 @@ pub async fn oauth_authorize(
                 .into_response()
         }
         Err(ExternalAuthError::ProviderNotFound(_)) => {
-            AdminError::not_found("provider not found").into_response()
+            AdminError::gone(crate::admin_entity::AdminEntity::Provider).into_response()
         }
         Err(ExternalAuthError::DiscoveryPending(msg)) => {
             tracing::warn!("OIDC discovery pending for '{}': {}", provider_name, msg);

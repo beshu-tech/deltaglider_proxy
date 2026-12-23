@@ -8,7 +8,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthenticationPanel from '../components/AuthenticationPanel';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const provider = {
@@ -97,7 +97,7 @@ test('R18-4 classic: Save rules on a rule deleted elsewhere names it and leaves 
   http.on('GET', '/_/api/admin/ext-auth/mappings', () => json(rules));
   http.on('PUT', '/_/api/admin/ext-auth/mappings/11', () => {
     rules = [];
-    return json({ message: 'not found' }, 404);
+    return gone('mapping_rule');
   });
   const user = userEvent.setup();
   renderWithQuery(<AuthenticationPanel />);

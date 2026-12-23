@@ -2564,6 +2564,13 @@ async fn admin_error_bodies_keep_their_shape() {
     let api = |p: &str| format!("{ep}/_/api/admin{p}");
     let err =
         |code: &str, message: &str| ErrorBody::Json(json!({ "error": code, "message": message }));
+    let gone = |entity: &str, noun: &str| {
+        ErrorBody::Json(json!({
+            "error": "not_found",
+            "message": format!("This {noun} no longer exists."),
+            "entity": entity,
+        }))
+    };
 
     // Set-up for the conflict cases.
     for _ in 0..2 {
@@ -2625,7 +2632,7 @@ async fn admin_error_bodies_keep_their_shape() {
                 .header("if-match", "*")
                 .json(&json!({ "name": "x" })),
             StatusCode::NOT_FOUND,
-            err("not_found", "Not found."),
+            gone("user", "user"),
         ),
         (
             "user reserved name",
@@ -2652,13 +2659,13 @@ async fn admin_error_bodies_keep_their_shape() {
                 .delete(api("/ext-auth/mappings/999999"))
                 .header("if-match", "*"),
             StatusCode::NOT_FOUND,
-            err("not_found", "Not found: Mapping rule ID 999999."),
+            gone("mapping_rule", "mapping rule"),
         ),
         (
             "provider test missing",
             admin.post(api("/ext-auth/providers/999999/test")),
             StatusCode::NOT_FOUND,
-            err("not_found", "Not found: Auth provider ID 999999."),
+            gone("provider", "provider"),
         ),
         (
             "outbox bad status",
@@ -2669,14 +2676,14 @@ async fn admin_error_bodies_keep_their_shape() {
         (
             "outbox requeue missing",
             admin.post(api("/event-outbox/999999/requeue")),
-            StatusCode::CONFLICT,
-            err("conflict", "Event is not failed or does not exist."),
+            StatusCode::NOT_FOUND,
+            gone("event", "event"),
         ),
         (
             "job id unknown",
             admin.post(api("/jobs/nope:x/pause")),
             StatusCode::NOT_FOUND,
-            err("not_found", "Job not found."),
+            gone("job", "job"),
         ),
         (
             "job action unknown",
@@ -2688,19 +2695,19 @@ async fn admin_error_bodies_keep_their_shape() {
             "replication rule missing",
             admin.post(api("/jobs/replication:missing/pause")),
             StatusCode::NOT_FOUND,
-            err("not_found", "Rule not found."),
+            gone("rule", "rule"),
         ),
         (
             "lifecycle rule missing",
             admin.post(api("/jobs/lifecycle:missing/run-now")),
             StatusCode::NOT_FOUND,
-            err("not_found", "Rule not found."),
+            gone("rule", "rule"),
         ),
         (
             "maintenance runs of a bad id",
             admin.get(api("/jobs/maintenance:abc/runs")),
             StatusCode::NOT_FOUND,
-            err("not_found", "Job not found."),
+            gone("job", "job"),
         ),
         (
             "reencrypt without buckets",
@@ -2714,7 +2721,7 @@ async fn admin_error_bodies_keep_their_shape() {
             "backend missing",
             admin.post(api("/backends/nope/probe")),
             StatusCode::NOT_FOUND,
-            err("not_found", "No backend named 'nope'."),
+            gone("backend", "backend"),
         ),
         (
             "copy without items",
@@ -2736,7 +2743,7 @@ async fn admin_error_bodies_keep_their_shape() {
             "session missing",
             admin.delete(api("/sessions/nope")),
             StatusCode::NOT_FOUND,
-            err("not_found", "No such session."),
+            gone("session", "session"),
         ),
     ];
     let mut wrong = Vec::new();
@@ -2747,6 +2754,234 @@ async fn admin_error_bodies_keep_their_shape() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// THE class test of a missing item: every admin route that acts on one answers 404 `not_found` with
+/// its `entity` and "This <noun> no longer exists.", and every entity has a route in the table.
+#[tokio::test]
+async fn every_admin_route_that_acts_on_a_missing_item_answers_gone() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    const NO: i64 = 999_999;
+    let user = create_user(&admin, &ep, "gone-user", json!([])).await;
+    let uid = user["id"].as_i64().unwrap();
+    let gid = {
+        let r = admin
+            .post(api("/groups"))
+            .json(&json!({ "name": "gone-group" }))
+            .send()
+            .await
+            .unwrap();
+        r.json::<Value>().await.unwrap()["id"].as_i64().unwrap()
+    };
+    let star = |b: reqwest::RequestBuilder| b.header("if-match", "*");
+    // (what, entity, request)
+    let table: Vec<(&str, &str, reqwest::RequestBuilder)> = vec![
+        (
+            "update user",
+            "user",
+            star(admin.put(api(&format!("/users/{NO}")))).json(&json!({ "name": "x" })),
+        ),
+        (
+            "delete user",
+            "user",
+            star(admin.delete(api(&format!("/users/{NO}")))),
+        ),
+        (
+            "rotate keys",
+            "user",
+            star(admin.post(api(&format!("/users/{NO}/rotate-keys")))),
+        ),
+        (
+            "clone user",
+            "user",
+            admin
+                .post(api(&format!("/users/{NO}/clone")))
+                .json(&json!({})),
+        ),
+        (
+            "enable users",
+            "user",
+            admin
+                .patch(api("/users"))
+                .json(&json!({ "user_ids": [NO], "enabled": true })),
+        ),
+        (
+            "add a missing member",
+            "user",
+            admin
+                .post(api(&format!("/groups/{gid}/members")))
+                .json(&json!({ "user_id": NO })),
+        ),
+        (
+            "update group",
+            "group",
+            star(admin.put(api(&format!("/groups/{NO}")))).json(&json!({ "description": "x" })),
+        ),
+        (
+            "delete group",
+            "group",
+            star(admin.delete(api(&format!("/groups/{NO}")))),
+        ),
+        (
+            "clone group",
+            "group",
+            admin
+                .post(api(&format!("/groups/{NO}/clone")))
+                .json(&json!({})),
+        ),
+        (
+            "add a member to a missing group",
+            "group",
+            admin
+                .post(api(&format!("/groups/{NO}/members")))
+                .json(&json!({ "user_id": uid })),
+        ),
+        (
+            "update provider",
+            "provider",
+            star(admin.put(api(&format!("/ext-auth/providers/{NO}"))))
+                .json(&json!({ "enabled": false })),
+        ),
+        (
+            "delete provider",
+            "provider",
+            star(admin.delete(api(&format!("/ext-auth/providers/{NO}")))),
+        ),
+        (
+            "test provider",
+            "provider",
+            admin.post(api(&format!("/ext-auth/providers/{NO}/test"))),
+        ),
+        (
+            "update mapping rule",
+            "mapping_rule",
+            star(admin.put(api(&format!("/ext-auth/mappings/{NO}"))))
+                .json(&json!({ "priority": 1 })),
+        ),
+        (
+            "delete mapping rule",
+            "mapping_rule",
+            star(admin.delete(api(&format!("/ext-auth/mappings/{NO}")))),
+        ),
+        (
+            "revoke session",
+            "session",
+            admin.delete(api("/sessions/nope")),
+        ),
+        (
+            "delete backend",
+            "backend",
+            admin.delete(api("/backends/nope")),
+        ),
+        (
+            "probe backend",
+            "backend",
+            admin.post(api("/backends/nope/probe")),
+        ),
+        (
+            "probe capability",
+            "backend",
+            admin.post(api("/backends/nope/capability-probe")),
+        ),
+        (
+            "job of a bad id",
+            "job",
+            admin.get(api("/jobs/maintenance:abc")),
+        ),
+        (
+            "job runs of an unknown job",
+            "job",
+            admin.get(api(&format!("/jobs/maintenance:{NO}/runs"))),
+        ),
+        (
+            "cancel an unknown job",
+            "job",
+            admin.post(api(&format!("/jobs/maintenance:{NO}/cancel"))),
+        ),
+        (
+            "delete an unknown job",
+            "job",
+            admin.post(api(&format!("/jobs/maintenance:{NO}/delete"))),
+        ),
+        (
+            "bulk job",
+            "job",
+            admin.get(api(&format!("/objects/jobs/{NO}"))),
+        ),
+        (
+            "pause a replication rule",
+            "rule",
+            admin.post(api("/jobs/replication:missing/pause")),
+        ),
+        (
+            "resume a replication rule",
+            "rule",
+            admin.post(api("/jobs/replication:missing/resume")),
+        ),
+        (
+            "run a replication rule",
+            "rule",
+            admin.post(api("/jobs/replication:missing/run-now")),
+        ),
+        (
+            "run a lifecycle rule",
+            "rule",
+            admin.post(api("/jobs/lifecycle:missing/run-now")),
+        ),
+        (
+            "preview a lifecycle rule",
+            "rule",
+            admin.get(api("/jobs/lifecycle:missing/preview")),
+        ),
+        (
+            "usage of a missing bucket",
+            "bucket",
+            admin.get(api("/usage/ghostbucket")),
+        ),
+        (
+            "requeue an event",
+            "event",
+            admin.post(api(&format!("/event-outbox/{NO}/requeue"))),
+        ),
+        (
+            "test a destination",
+            "destination",
+            admin
+                .post(api("/event-delivery/test"))
+                .json(&json!({ "destination": "nope" })),
+        ),
+    ];
+    let mut covered = std::collections::BTreeSet::new();
+    let mut wrong = Vec::new();
+    for (what, entity, req) in table {
+        covered.insert(entity);
+        let got = error_body(req.send().await.unwrap()).await;
+        let noun = deltaglider_proxy::admin_entity::AdminEntity::ALL
+            .iter()
+            .find(|e| e.slug() == entity)
+            .expect("a known entity")
+            .noun();
+        let want = ErrorBody::Json(json!({
+            "error": "not_found",
+            "message": format!("This {noun} no longer exists."),
+            "entity": entity,
+        }));
+        if got != (StatusCode::NOT_FOUND, want) {
+            wrong.push(format!("{what}: got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Every entity of the server table has a route here (the external identity has no route).
+    for e in deltaglider_proxy::admin_entity::AdminEntity::ALL {
+        let slug = e.slug();
+        assert!(
+            covered.contains(slug) || slug == "external_identity",
+            "no route in the table for {slug}"
+        );
+    }
 }
 
 /// The session gates' error bodies: the SPA signs in again on a 401, or a
@@ -3565,7 +3800,10 @@ async fn assert_every_bucket_route_answers_404_for_a_missing_bucket(server: &Tes
         let resp = req.send().await.unwrap();
         let status = resp.status();
         let text = resp.text().await.unwrap();
-        if status != StatusCode::NOT_FOUND || !text.contains("Bucket ghostbucket does not exist.") {
+        if status != StatusCode::NOT_FOUND
+            || !text.contains("This bucket no longer exists.")
+            || !text.contains("\"entity\":\"bucket\"")
+        {
             wrong.push(format!("{method} {path} -> {status} {text}"));
         }
     }

@@ -6,6 +6,7 @@ use crate::iam::Group;
 use crate::iam::Permission;
 
 use super::{ConfigDb, ConfigDbError};
+use crate::admin_entity::AdminEntity;
 use crate::api::admin::row_version::CheckedRow;
 
 impl ConfigDb {
@@ -97,18 +98,21 @@ impl ConfigDb {
 
     /// Get a single group by ID with permissions and members.
     pub fn get_group_by_id(&self, group_id: i64) -> Result<Group, ConfigDbError> {
-        let (id, name, description, created_at) = self.conn.query_row(
-            "SELECT id, name, description, created_at FROM groups WHERE id = ?1",
-            params![group_id],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2).unwrap_or_default(),
-                    row.get::<_, String>(3)?,
-                ))
-            },
-        )?;
+        let (id, name, description, created_at) = self
+            .conn
+            .query_row(
+                "SELECT id, name, description, created_at FROM groups WHERE id = ?1",
+                params![group_id],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2).unwrap_or_default(),
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .map_err(|e| ConfigDbError::missing_row(e, AdminEntity::Group))?;
         let permissions = self.load_group_permissions(id)?;
         let member_ids = self.get_group_members(id)?;
         Ok(Group {
@@ -239,7 +243,7 @@ impl ConfigDb {
             .conn
             .execute("DELETE FROM groups WHERE id = ?1", params![group_id])?;
         if rows == 0 {
-            return Err(ConfigDbError::NotFound(format!("Group ID {}", group_id)));
+            return Err(ConfigDbError::NotFound(AdminEntity::Group));
         }
         Ok(())
     }

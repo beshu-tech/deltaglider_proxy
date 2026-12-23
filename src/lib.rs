@@ -9,6 +9,7 @@
 // them: a test temp dir is not a scratch file of the proxy.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+pub mod admin_entity;
 pub mod admission;
 pub mod api;
 pub mod audit;

@@ -7,7 +7,7 @@ import { ToastProvider } from '../kit/Toast';
 import { AuditLogList } from '../next/AuditLogPage';
 import { EventLogList } from '../next/EventLogPage';
 import { SessionsList } from '../next/SessionsPage';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 let http: ReturnType<typeof mockFetch>;
@@ -76,7 +76,7 @@ describe('Sessions', () => {
 
   test('Sign Out of a session that ended elsewhere: the dialog closes with the sentence and the row goes (R18-4)', async () => {
     http.on('GET', '/_/api/admin/sessions', json({ sessions: [BOB, MINE] }));
-    http.on('DELETE', '/_/api/admin/sessions/bob0000000', json({ error: 'not_found', message: 'Not found' }, 404));
+    http.on('DELETE', '/_/api/admin/sessions/bob0000000', gone('session'));
     const user = userEvent.setup();
     screenOf(page());
     await user.click(await screen.findByRole('button', { name: 'Sign Out… Session bob000' }));

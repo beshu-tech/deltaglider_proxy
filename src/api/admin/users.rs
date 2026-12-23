@@ -728,7 +728,9 @@ impl From<BulkEnableRefusal> for AdminError {
     fn from(r: BulkEnableRefusal) -> Self {
         match r {
             BulkEnableRefusal::Empty => AdminError::invalid("user_ids cannot be empty"),
-            BulkEnableRefusal::Unknown(id) => AdminError::not_found(format!("User {id} not found")),
+            BulkEnableRefusal::Unknown(_) => {
+                AdminError::gone(crate::admin_entity::AdminEntity::User)
+            }
             BulkEnableRefusal::OwnIdentity(name) => own_identity_error("disable", &name),
             BulkEnableRefusal::NeedsSecret(name) => AdminError::coded(
                 "needs_new_secret",

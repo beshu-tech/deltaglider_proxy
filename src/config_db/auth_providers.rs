@@ -6,6 +6,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::{ConfigDb, ConfigDbError};
+use crate::admin_entity::AdminEntity;
 use crate::api::admin::row_version::CheckedRow;
 
 // ── Auth Provider types ──
@@ -267,9 +268,7 @@ impl ConfigDb {
                 Self::auth_provider_from_row,
             )
             .map_err(|e| match super::classify_sqlite_error(&e) {
-                super::SqliteErrorClass::NotFound => {
-                    ConfigDbError::NotFound(format!("Auth provider ID {}", id))
-                }
+                super::SqliteErrorClass::NotFound => ConfigDbError::NotFound(AdminEntity::Provider),
                 _ => ConfigDbError::Sqlite(e),
             })
     }
@@ -429,7 +428,7 @@ impl ConfigDb {
             .conn
             .execute("DELETE FROM auth_providers WHERE id = ?1", params![id])?;
         if rows == 0 {
-            return Err(ConfigDbError::NotFound(format!("Auth provider ID {}", id)));
+            return Err(ConfigDbError::NotFound(AdminEntity::Provider));
         }
         Ok(())
     }
@@ -499,7 +498,7 @@ impl ConfigDb {
             )
             .map_err(|e| match super::classify_sqlite_error(&e) {
                 super::SqliteErrorClass::NotFound => {
-                    ConfigDbError::NotFound(format!("Mapping rule ID {}", id))
+                    ConfigDbError::NotFound(AdminEntity::MappingRule)
                 }
                 _ => ConfigDbError::Sqlite(e),
             })
@@ -563,7 +562,7 @@ impl ConfigDb {
             .conn
             .execute("DELETE FROM group_mapping_rules WHERE id = ?1", params![id])?;
         if rows == 0 {
-            return Err(ConfigDbError::NotFound(format!("Mapping rule ID {}", id)));
+            return Err(ConfigDbError::NotFound(AdminEntity::MappingRule));
         }
         Ok(())
     }
@@ -705,7 +704,7 @@ impl ConfigDb {
             )
             .map_err(|e| match super::classify_sqlite_error(&e) {
                 super::SqliteErrorClass::NotFound => {
-                    ConfigDbError::NotFound(format!("External identity ID {}", id))
+                    ConfigDbError::NotFound(AdminEntity::ExternalIdentity)
                 }
                 _ => ConfigDbError::Sqlite(e),
             })

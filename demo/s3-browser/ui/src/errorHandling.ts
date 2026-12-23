@@ -1,4 +1,4 @@
-import { type AdminEntity, adminEntityOf, adminFailureKind } from './adminFailure';
+import { type AdminEntity, adminEntityFrom, adminFailureKind } from './adminFailure';
 
 /**
  * An admin JSON error body. The admin error type always sends
@@ -6,15 +6,16 @@ import { type AdminEntity, adminEntityOf, adminFailureKind } from './adminFailur
  * (`{ok|success|applied: false, error}`) and the backup import send the
  * text in `error` and no `message`.
  */
-type JsonErrorBody = { error?: unknown; message?: unknown; reason?: unknown };
+type JsonErrorBody = { error?: unknown; message?: unknown; reason?: unknown; entity?: unknown };
 
 /** Pure: the code and the text of an admin JSON error body. */
-export function parseErrorBody(data: unknown): { code?: string; message?: string; reason?: string } {
+export function parseErrorBody(data: unknown): { code?: string; message?: string; reason?: string; entity?: AdminEntity } {
   if (!data || typeof data !== 'object') return {};
-  const { error, message, reason } = data as JsonErrorBody;
+  const { error, message, reason, entity: wireEntity } = data as JsonErrorBody;
+  const entity = adminEntityFrom(wireEntity);
   const err = typeof error === 'string' && error ? error : undefined;
   const msg = typeof message === 'string' && message ? message : undefined;
-  const why = typeof reason === 'string' && reason ? { reason } : {};
+  const why = { ...(typeof reason === 'string' && reason ? { reason } : {}), ...(entity ? { entity } : {}) };
   if (msg) return { code: err, message: msg, ...why };
   return { message: err, ...why };
 }
@@ -73,7 +74,7 @@ function parseXmlError(xmlText: string): { code?: string; message?: string } {
   }
 }
 
-async function readResponseBodyMessage(res: Response): Promise<{ code?: string; message?: string; reason?: string }> {
+async function readResponseBodyMessage(res: Response): Promise<{ code?: string; message?: string; reason?: string; entity?: AdminEntity }> {
   const ct = (res.headers.get('content-type') || '').toLowerCase();
   const body = await res.text();
   if (!body) return {};
@@ -81,7 +82,7 @@ async function readResponseBodyMessage(res: Response): Promise<{ code?: string; 
   if (ct.includes('application/json')) {
     try {
       const parsed = parseErrorBody(JSON.parse(body));
-      return { code: parsed.code, message: parsed.message || trimOneLine(body), reason: parsed.reason };
+      return { code: parsed.code, message: parsed.message || trimOneLine(body), reason: parsed.reason, entity: parsed.entity };
     } catch {
       return { message: trimOneLine(body) };
     }
@@ -110,7 +111,7 @@ export class ApiError extends Error {
   readonly detail?: string;
   /** The proxy's machine reason (`x-deltaglider-reason`, or the JSON `reason`), e.g. `uploads-paused`. */
   readonly reason?: string;
-  /** The admin entity that the failed request named by its path (`/api/admin/users/7`: a user). */
+  /** The missing item that the admin 404 names (`entity` of its body). */
   readonly entity?: AdminEntity;
 
   constructor(message: string, status: number, code?: string, detail?: string, reason?: string, entity?: AdminEntity) {
@@ -126,7 +127,7 @@ export class ApiError extends Error {
 
 export async function throwApiError(res: Response, context: string): Promise<never> {
   const requestId = res.headers.get('x-amz-request-id') || res.headers.get('x-request-id') || '';
-  const { code, message, reason: bodyReason } = await readResponseBodyMessage(res.clone());
+  const { code, message, reason: bodyReason, entity } = await readResponseBodyMessage(res.clone());
   const hint = statusHint(res.status);
   const main = message || hint || `HTTP ${res.status}`;
   const codePart = code ? ` [${code}]` : '';
@@ -137,7 +138,7 @@ export async function throwApiError(res: Response, context: string): Promise<nev
     code,
     message,
     res.headers.get(REASON_HEADER) || bodyReason,
-    adminEntityOf(res.url ?? ''),
+    entity,
   );
 }
 
