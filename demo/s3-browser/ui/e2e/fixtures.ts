@@ -8,6 +8,7 @@
  * `proxy` (never through `process.env`, which names no worker's proxy).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -105,7 +106,7 @@ function quietRoutesOnClose(browser: Browser): void {
   };
 }
 
-export const test = base.extend<object, { workerProxy: Proxy | undefined; proxyOfWorker: void; browser: Browser }>({
+export const test = base.extend<{ apiTrail: void }, { workerProxy: Proxy | undefined; proxyOfWorker: void; browser: Browser }>({
   // The browser of Playwright, with `quietRoutesOnClose` applied once per worker.
   browser: [
     async ({ browser }, provide) => {
@@ -142,6 +143,42 @@ export const test = base.extend<object, { workerProxy: Proxy | undefined; proxyO
       await provide();
     },
     { scope: 'worker', auto: true },
+  ],
+  // Auto: a failed test carries what its pages saw of the proxy (every /_/ answer but the assets), their text and shot, and the proxy's jobs and backends.
+  apiTrail: [
+    async ({ context }, provide, testInfo) => {
+      const trail: string[] = [];
+      const t0 = Date.now();
+      const stamp = () => `+${((Date.now() - t0) / 1000).toFixed(1)}s`;
+      context.on('response', (r) => {
+        if (new URL(r.url()).pathname.startsWith('/_/') && !new URL(r.url()).pathname.startsWith('/_/assets/')) trail.push(`${stamp()} ${r.request().method()} ${r.status()} ${new URL(r.url()).pathname}`);
+      });
+      context.on('requestfailed', (r) => trail.push(`${stamp()} ${r.method()} FAILED ${new URL(r.url()).pathname} ${r.failure()?.errorText ?? ''}`));
+      await provide();
+      if (testInfo.status === testInfo.expectedStatus) return;
+      // A file in the test output dir stays on disk for every reporter.
+      const attachText = async (name: string, body: string) => {
+        const path = testInfo.outputPath(name);
+        writeFileSync(path, body);
+        await testInfo.attach(name, { path, contentType: 'text/plain' });
+      };
+      await attachText('api-trail.txt', trail.join('\n') || 'no /_/ answer');
+      let n = 0;
+      for (const page of context.pages()) {
+        n += 1;
+        const text = await page.locator('body').innerText({ timeout: 2_000 }).catch((e: Error) => `no text: ${e.message}`);
+        await attachText(`page-${n}-text.txt`, `${page.url()}\n\n${text}`);
+        const shot = await page.screenshot({ timeout: 5_000 }).catch(() => null);
+        if (shot) await testInfo.attach(`page-${n}.png`, { body: shot, contentType: 'image/png' });
+      }
+      const state: string[] = [];
+      for (const path of ['/_/api/admin/jobs', '/_/api/admin/backends', '/_/api/admin/buckets']) {
+        const res = await context.request.get(path, { timeout: 5_000 }).catch((e: Error) => e);
+        state.push(`GET ${path} -> ${res instanceof Error ? res.message : `${res.status()} ${(await res.text()).slice(0, 3000)}`}`);
+      }
+      await attachText('proxy-state.txt', state.join('\n\n'));
+    },
+    { auto: true },
   ],
   baseURL: async ({ baseURL, workerProxy }, provide) => {
     await provide(workerProxy?.url ?? baseURL);
