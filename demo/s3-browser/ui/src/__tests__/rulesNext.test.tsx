@@ -106,14 +106,14 @@ test('an edit sends one PUT of the rule list only, with If-Match, and keeps the 
   expect(puts()[0].body).toEqual({ replication: { rules: [{ ...R1, interval: '1h' }] } });
 });
 
-test('turning deletes on says who loses objects, that the count is not known, and the save is red', async () => {
+test('turning deletes on says who loses objects and that the count is not known; the save is not red', async () => {
   const user = userEvent.setup();
   view('replication');
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
   const dialog = await screen.findByRole('dialog');
   await user.click(within(dialog).getByRole('switch', { name: 'Delete on Destination' }));
   expect(within(dialog).getByText(/also objects that other tools wrote there.*not known: the proxy has no dry run.*cannot be restored/)).toBeInTheDocument();
-  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toHaveClass('kit-btn--destructive');
+  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).not.toHaveClass('kit-btn--destructive');
 });
 
 test('Delete Rule reads the section again, then uses the delete route: no PUT', async () => {
