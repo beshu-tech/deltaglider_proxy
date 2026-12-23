@@ -54,7 +54,7 @@
 .next-main:focus {
   outline: none;
 }
-/* A phone gives the Objects table the room of the page margin and the cell padding: a name keeps it. */
+/* A phone gives the Objects table a narrower page margin and narrower cells, so a name keeps its room. */
 @media (max-width: 599px) {
   #objects-main {
     padding-inline: 12px;
