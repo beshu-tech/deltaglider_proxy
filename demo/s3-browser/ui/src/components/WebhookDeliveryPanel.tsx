@@ -219,7 +219,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
           <FormField
             label="Allow local receivers"
             yamlPath="advanced.event_delivery.allow_local"
-            helpText="Lets webhook URLs use http:// and private or loopback addresses (a receiver on this host or network), like a backend's allow_local. Cloud-metadata addresses stay refused. Without it, such a URL is refused when you apply."
+            helpText="Lets webhook URLs use http:// and private or loopback addresses (a receiver on this host or network). Cloud-metadata addresses stay refused. Without it, such a URL is refused when you apply."
           >
             <LabelledSwitch
               label="Allow local receivers"
@@ -401,7 +401,7 @@ function DurationField(props: {
   onChange: (v: string) => void;
   inputRadius: React.CSSProperties;
 }) {
-  const field = props.fv.text(props.yamlPath, props.value, props.onChange, v.optional(v.duration({ limit: props.limit })));
+  const field = props.fv.text(props.yamlPath, props.value, props.onChange, v.duration({ limit: props.limit }));
   return (
     <FormField
       label={props.label}

@@ -115,3 +115,15 @@ test('a destination turned off is saved as off; the test button waits for the sa
   const sent = http.callsTo('POST', `${SECTION}/validate`)[0].body as { event_delivery: { destinations: unknown[] } };
   expect(sent.event_delivery.destinations[0]).toMatchObject({ name: 'audit', enabled: false });
 });
+
+test('R17-L: an empty duration says so under the field, and the help of Allow local names no config key', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<WebhookDeliveryPanel />);
+  await user.click(await screen.findByText('Delivery tuning'));
+  const tick = screen.getByRole('textbox', { name: 'Tick interval' });
+  await user.clear(tick);
+  await user.tab();
+  expect(tick).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getByText(/^Enter a duration\./)).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/like a backend/);
+});

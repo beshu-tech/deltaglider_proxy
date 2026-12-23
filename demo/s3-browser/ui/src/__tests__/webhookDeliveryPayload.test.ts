@@ -182,7 +182,7 @@ test('tuning fields keep their validation', () => {
     f.tick_interval = 'soon';
     f.batch_size = 0;
   });
-  expect(res.errors).toEqual(['tick_interval: "soon" is not a duration. Write a number and a unit, for example 30s, 5m or 1h.', 'batch_size must be an integer ≥ 1.']);
+  expect(res.errors).toEqual(['Tick interval: "soon" is not a duration. Write a number and a unit, for example 30s, 5m or 1h.', 'Batch size must be an integer ≥ 1.']);
 });
 
 test('enabled round-trips: absent is on, and only false is written', () => {

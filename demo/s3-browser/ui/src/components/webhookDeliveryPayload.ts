@@ -357,23 +357,24 @@ export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
   const names = form.destinations.map((d) => d.name.trim());
   for (const d of form.destinations) errors.push(...destinationErrors(d, form.allow_local, names));
 
+  // The names are the field labels of the page: a message names a field the way the page does.
   const durations: Array<[string, string, DurationLimit]> = [
-    ['tick_interval', form.tick_interval, LIMITS.eventTick],
-    ['request_timeout', form.request_timeout, LIMITS.eventRequestTimeout],
-    ['retry_base', form.retry_base, LIMITS.eventRetry],
-    ['retry_max', form.retry_max, LIMITS.eventRetry],
-    ['stale_claim_after', form.stale_claim_after, LIMITS.eventStaleClaim],
-    ['delivered_retention', form.delivered_retention, LIMITS.eventRetention],
+    ['Tick interval', form.tick_interval, LIMITS.eventTick],
+    ['Request timeout', form.request_timeout, LIMITS.eventRequestTimeout],
+    ['Retry base', form.retry_base, LIMITS.eventRetry],
+    ['Retry max', form.retry_max, LIMITS.eventRetry],
+    ['Stale claim after', form.stale_claim_after, LIMITS.eventStaleClaim],
+    ['Delivered retention', form.delivered_retention, LIMITS.eventRetention],
   ];
   for (const [field, text, limit] of durations) {
     const problem = durationError(text, { limit });
     if (problem) errors.push(`${field}: ${problem}`);
   }
   const numbers: Array<[string, number, number]> = [
-    ['batch_size', form.batch_size, 1],
-    ['max_attempts', form.max_attempts, 1],
-    ['delivered_max_rows', form.delivered_max_rows, 0],
-    ['prune_batch', form.prune_batch, 0],
+    ['Batch size', form.batch_size, 1],
+    ['Max attempts', form.max_attempts, 1],
+    ['Delivered max rows', form.delivered_max_rows, 0],
+    ['Prune batch', form.prune_batch, 0],
   ];
   for (const [field, v, min] of numbers) {
     if (!Number.isInteger(v) || v < min) errors.push(`${field} must be an integer ≥ ${min}.`);
