@@ -232,7 +232,7 @@ export default function AdmissionBlockEditorModal({
         {/* The Input is FormField's direct child, so it gets the label, the
             error's aria-describedby, aria-invalid and the red border. */}
         <Input
-          placeholder="e.g. deny-known-bad-ips"
+          placeholder="For example deny-known-bad-ips"
           value={nameField.value ?? ''}
           onChange={(e) => nameField.onChange(e.target.value)}
           onBlur={nameField.onBlur}

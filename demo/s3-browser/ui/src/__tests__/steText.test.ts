@@ -37,9 +37,7 @@ const LEGACY_DASH = new Set<string>([
   'components/ScanStatusBanner.tsx',
   'components/ShortcutsHelp.tsx',
   'components/SlackConnectorCard.tsx',
-  'components/TopBar.tsx',
   'components/advancedPanels.tsx',
-  'components/jobs/JobsPanel.tsx',
   'components/jobs/RulesPanel.tsx',
   'components/jobs/VerifyTab.tsx',
   // A page title is `Page — DeltaGlider Proxy`: the dash is the separator, not a sentence.
@@ -53,6 +51,11 @@ const NEXT_FILES = /^(next|kit)\//;
 test('no sentence of the next interface has a long dash', () => {
   const hits = prose.filter((p) => NEXT_FILES.test(p.file) && DASH.test(p.text)).map((p) => `${p.file}:${p.line}: ${p.text.slice(0, 120)}`);
   expect(hits).toEqual([]);
+});
+
+test('every listed classic file still holds a long dash: a clean file leaves the list', () => {
+  const dashed = new Set(prose.filter((p) => DASH.test(p.text)).map((p) => p.file));
+  expect([...LEGACY_DASH].filter((f) => f !== 'pageTitle.ts' && !dashed.has(f))).toEqual([]);
 });
 
 test('the classic files that still hold a long dash are the listed ones', () => {

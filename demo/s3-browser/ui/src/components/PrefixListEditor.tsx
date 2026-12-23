@@ -53,7 +53,7 @@ export default function PrefixListEditor({
                 update({ value: v + '/' });
               }
             }}
-            placeholder="e.g. builds/"
+            placeholder="For example builds/"
             style={{
               flex: 1,
               ...inputRadius,

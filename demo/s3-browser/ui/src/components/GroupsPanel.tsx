@@ -471,7 +471,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       {error && <PlainErrorAlert error={error} style={{ marginBottom: 16 }} />}
 
       <FormField label="Name" helpText={readOnly ? undefined : IAM_NAME_HELP} error={nameError} style={{ marginBottom: 24 }}>
-        <Input data-testid="group-name" autoFocus={!isEdit} {...nameField.inputProps} placeholder="e.g. developers" disabled={readOnly} style={{ ...inputRadius }} />
+        <Input data-testid="group-name" autoFocus={!isEdit} {...nameField.inputProps} placeholder="For example developers" disabled={readOnly} style={{ ...inputRadius }} />
       </FormField>
 
       <FormField label="Description" style={{ marginBottom: 24 }}>

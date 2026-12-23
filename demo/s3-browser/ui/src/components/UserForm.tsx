@@ -306,7 +306,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
           data-testid="user-name"
           autoFocus={!isEdit}
           {...nameField.inputProps}
-          placeholder="e.g. ci-bot"
+          placeholder="For example ci-bot"
           disabled={readOnly}
           style={{ ...inputRadius }}
         />
@@ -323,7 +323,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
             id={`${uid}-akid`}
             value={accessKeyId}
             onChange={e => setAccessKeyId(e.target.value)}
-            placeholder={isEdit ? user?.access_key_id : 'e.g. AKCIUPLOADER01'}
+            placeholder={isEdit ? user?.access_key_id : 'For example AKCIUPLOADER01'}
             disabled={readOnly}
             style={{ ...inputRadius }}
           />

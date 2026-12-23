@@ -77,7 +77,7 @@ test('creating a user shows the generated secret until the admin dismisses it', 
   renderWithQuery(<Host />);
   await user.click(await screen.findByRole('button', { name: /new/i }));
   // One input event: typing 11 keys re-rendered the whole form 11 times.
-  await user.click(screen.getByPlaceholderText('e.g. ci-bot'));
+  await user.click(screen.getByPlaceholderText('For example ci-bot'));
   await user.paste('ci-uploader');
   await user.click(screen.getByRole('button', { name: /create user/i }));
   await expectSecretModal(user, 'AKNEW');

@@ -150,7 +150,7 @@ async function withoutExampleRule(page: Page): Promise<void> {
 async function fillExampleRule(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'New rule' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByPlaceholder('e.g. deny-known-bad-ips').fill('deny-anonymous-writes-downloads');
+  await dialog.getByPlaceholder('For example deny-known-bad-ips').fill('deny-anonymous-writes-downloads');
   // A click on the label: the checkbox state follows the form state one render later.
   for (const m of ['PUT', 'POST', 'DELETE']) await dialog.locator('label.ant-checkbox-wrapper', { hasText: new RegExp(`^${m}$`) }).click();
   await dialog.getByPlaceholder('any bucket').fill('downloads');

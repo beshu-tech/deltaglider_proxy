@@ -789,7 +789,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
             <SectionHeader icon={<PlusOutlined />} title="New backend" />
             <div>
               <FormField label="Name" yamlPath="storage.backends[].name">
-                <Input data-testid="backend-name" aria-label="Backend name" value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="e.g. local, hetzner, aws-prod" status={createTried && nameMissing ? 'error' : undefined} aria-invalid={createTried && nameMissing} style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 13 }} />
+                <Input data-testid="backend-name" aria-label="Backend name" value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="For example local, hetzner, aws-prod" status={createTried && nameMissing ? 'error' : undefined} aria-invalid={createTried && nameMissing} style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 13 }} />
                 {createTried && nameMissing && (
                   <Text type="danger" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
                     Enter a name for the backend.

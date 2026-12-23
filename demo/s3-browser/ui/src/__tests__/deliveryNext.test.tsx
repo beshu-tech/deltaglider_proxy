@@ -252,6 +252,21 @@ test('a field error is tied to its field; a bad header row is marked', async () 
   expect(within(dialog).getByRole('button', { name: 'Remove Header 2' })).toBeInTheDocument();
 });
 
+test('an added header row that has no text shows no error (R16-6)', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Add Destination…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Add Destination' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'URL' }), 'https://hooks.example.com/x');
+  await user.tab();
+  await user.click(within(dialog).getByRole('button', { name: 'Add Header' }));
+  const name = within(dialog).getByRole('textbox', { name: 'Header Name 1' });
+  expect(name).not.toHaveAttribute('aria-invalid', 'true');
+  expect(dialog.textContent).not.toMatch(/not valid|Header 1:/);
+  await user.type(within(dialog).getByLabelText('Header Value 1'), 'secret');
+  expect(document.getElementById(name.getAttribute('aria-describedby') ?? '')).toHaveTextContent('Header 1: enter a header name');
+});
+
 test('delivery on with no receiver says that nothing is sent', async () => {
   stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, url: '' }] } }, version: 1 };
   view();
@@ -366,7 +381,7 @@ test('a lost answer reads the settings again and says the save may have gone thr
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Destination ci-hook?' });
   const reads = http.callsTo('GET', ADVANCED).length;
   await user.click(within(ask).getByRole('button', { name: 'Delete' }));
-  expect(await within(ask).findByText(/The proxy did not answer, so the change can be saved already/)).toBeInTheDocument();
+  expect(await within(ask).findByText(/The proxy did not answer, so it is not known whether the change was saved\. Look at the settings, then retry if the change is not there/)).toBeInTheDocument();
   expect(http.callsTo('GET', ADVANCED).length).toBeGreaterThan(reads);
 });
 

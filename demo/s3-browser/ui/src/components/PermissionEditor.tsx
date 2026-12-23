@@ -394,7 +394,7 @@ export default function PermissionEditor({ permissions, onChange }: PermissionEd
                       onChange={e => updateRow(id, {
                         conditions: setConditionValue(row.conditions, 'IpAddress', 'aws:SourceIp', e.target.value),
                       })}
-                      placeholder="e.g. 192.168.0.0/16, 10.0.0.0/8"
+                      placeholder="For example 192.168.0.0/16, 10.0.0.0/8"
                       style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 12 }}
                     />
                     <div style={{ fontSize: 11, color: colors.TEXT_MUTED, marginTop: 4 }}>

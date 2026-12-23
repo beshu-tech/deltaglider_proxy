@@ -842,7 +842,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
                 size="small"
                 danger
                 style={{ padding: '0 4px', height: 'auto', fontSize: 12 }}
-                aria-label={`${failed} failed — show failures: ${d.row.name}`}
+                aria-label={`${failed} failed. Show failures: ${d.row.name}`}
                 title="Show the failed objects"
                 onClick={(e) => {
                   // The row click opens the Definition tab; this opens Failures.

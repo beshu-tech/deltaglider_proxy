@@ -14,8 +14,8 @@ export interface Prose {
 const SKIP_DIRS = /(^|\/)(__tests__|test|schemas)\//;
 const SKIP_FILES = /(\.test\.tsx?|\.d\.ts|storyboard\.tsx|docsBundle\.ts|docSearchIndex\.ts|clientSnippets\.ts)$/;
 
-/** A string is prose when it has a space between two words; code, class names and paths have none. */
-const isProse = (s: string) => /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(s) && !/^(?:https?:|\/|\.|#|[a-z-]+:)/.test(s.trim()) && !s.includes('\n  ');
+/** A string is prose when it has a space between two words, or a short form or a word that STE replaces (a placeholder "e.g. ci-bot"); code, class names and paths have none. */
+const isProse = (s: string) => (/[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(s) || /\be\.g\.|\bi\.e\.|\bvia\b/.test(s)) && !/^(?:https?:|\/|\.|#|[a-z-]+:)/.test(s.trim()) && !s.includes('\n  ');
 
 export function proseStrings(): Prose[] {
   const out: Prose[] = [];

@@ -534,7 +534,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 13, fontWeight: 500, color: colors.TEXT_PRIMARY }}>{id.email || id.external_sub}</div>
                   <div style={{ fontSize: 11, color: colors.TEXT_MUTED }}>
-                    via {provider?.display_name || provider?.name || 'unknown'}
+                    through {provider?.display_name || provider?.name || 'unknown'}
                     {id.last_login && ` · Last login: ${formatDate(id.last_login + 'Z')}`}
                   </div>
                 </div>
