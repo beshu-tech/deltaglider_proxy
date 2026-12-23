@@ -20,7 +20,8 @@ const MAX_SESSIONS_PER_PRINCIPAL: usize = 10;
 const MAX_BOOTSTRAP_SESSIONS: usize = 100;
 
 /// Global memory bound. Only reached by many distinct principals; a new
-/// sign-in is then refused, and no live session is ended for it.
+/// sign-in is then refused, and no live session is ended for it. Bootstrap
+/// sessions do not count against it: [`MAX_BOOTSTRAP_SESSIONS`] bounds them.
 const MAX_SESSIONS: usize = 1024;
 
 /// Open-mode sessions: no user, so they share one cap and replace only each other.
@@ -337,10 +338,12 @@ impl SessionStore {
             sessions.remove(&token);
         }
         // Global bound: never another principal's live session; refuse instead.
-        if sessions.len() >= MAX_SESSIONS {
+        // Bootstrap stays out of it (its own cap bounds it), so the operator can always sign in.
+        let bounded = !matches!(auth_method, AuthMethod::Bootstrap);
+        if bounded && sessions.len() >= MAX_SESSIONS {
             sessions.retain(|_, info| self.entry_live(info));
         }
-        if sessions.len() >= MAX_SESSIONS {
+        if bounded && sessions.len() >= MAX_SESSIONS {
             tracing::warn!("Refused a sign-in: {MAX_SESSIONS} sessions are open");
             return Err(SessionsFull);
         }
@@ -802,6 +805,32 @@ mod tests {
         assert!(!store.validate(&others[9], None), "AK1's oldest stays");
         assert!(store.validate(&admin, None));
         assert_eq!(store.sessions.read().len(), MAX_SESSIONS);
+    }
+
+    /// A store full of other users' sessions still lets the operator sign in
+    /// with the bootstrap password, up to the bootstrap limit.
+    #[test]
+    fn a_full_store_still_takes_a_bootstrap_sign_in() {
+        let store = SessionStore::new();
+        let external = |i: usize| AuthMethod::External {
+            provider_name: "sso".into(),
+            user_id: (i / MAX_SESSIONS_PER_PRINCIPAL) as i64,
+        };
+        for i in 0..MAX_SESSIONS {
+            store.create_session(None, external(i), SessionKind::AdminGui);
+        }
+        let first = store.create_session(None, AuthMethod::Bootstrap, SessionKind::AdminGui);
+        for _ in 1..MAX_BOOTSTRAP_SESSIONS + 5 {
+            store.create_session(None, AuthMethod::Bootstrap, SessionKind::AdminGui);
+        }
+        assert!(
+            !store.validate(&first, None),
+            "bootstrap keeps its own limit"
+        );
+        assert_eq!(
+            store.sessions.read().len(),
+            MAX_SESSIONS + MAX_BOOTSTRAP_SESSIONS
+        );
     }
 
     /// Open-mode sessions have no user: they replace only each other, at their own cap.

@@ -8,6 +8,7 @@ use rusqlite::OptionalExtension;
 use crate::iam::{IamUser, Permission, UsableSecret};
 
 use super::{ConfigDb, ConfigDbError};
+use crate::api::admin::row_version::CheckedRow;
 
 /// `base`, or the first of `base-2`, `base-3`, … that `taken` does not hold.
 /// User names are unique (schema v25), because `${iam:username}` expands to
@@ -167,12 +168,12 @@ impl ConfigDb {
     /// Wrapped in a transaction — partial updates are rolled back on failure.
     pub fn update_user(
         &self,
-        user_id: i64,
+        row: &CheckedRow<IamUser>,
         name: Option<&str>,
         enabled: Option<bool>,
         permissions: Option<&[Permission]>,
     ) -> Result<IamUser, ConfigDbError> {
-        self.update_user_with_keys(user_id, name, enabled, permissions, None)
+        self.update_user_with_keys(row, name, enabled, permissions, None)
     }
 
     /// [`Self::update_user`] and, when `keys` is `Some((access_key_id,
@@ -181,12 +182,13 @@ impl ConfigDb {
     /// whole user as it was.
     pub fn update_user_with_keys(
         &self,
-        user_id: i64,
+        row: &CheckedRow<IamUser>,
         name: Option<&str>,
         enabled: Option<bool>,
         permissions: Option<&[Permission]>,
         keys: Option<(&str, &str)>,
     ) -> Result<IamUser, ConfigDbError> {
+        let user_id = row.id();
         let keys = keys
             .map(|(key, secret)| UsableSecret::new(secret).map(|s| (key, s)))
             .transpose()?;
@@ -223,9 +225,13 @@ impl ConfigDb {
 
     /// Set `enabled` on every user in `user_ids` in ONE transaction: an id
     /// that does not exist refuses the whole change.
-    pub fn set_users_enabled(&self, user_ids: &[i64], enabled: bool) -> Result<(), ConfigDbError> {
+    pub fn set_users_enabled(
+        &self,
+        users: &[CheckedRow<IamUser>],
+        enabled: bool,
+    ) -> Result<(), ConfigDbError> {
         let tx = self.conn.unchecked_transaction()?;
-        for id in user_ids {
+        for id in users.iter().map(CheckedRow::id) {
             let rows = tx.execute(
                 "UPDATE users SET enabled = ?1 WHERE id = ?2",
                 params![enabled as i32, id],
@@ -239,7 +245,8 @@ impl ConfigDb {
     }
 
     /// Delete a user by ID. Permissions are cascade-deleted.
-    pub fn delete_user(&self, user_id: i64) -> Result<(), ConfigDbError> {
+    pub fn delete_user(&self, row: &CheckedRow<IamUser>) -> Result<(), ConfigDbError> {
+        let user_id = row.id();
         let rows = self
             .conn
             .execute("DELETE FROM users WHERE id = ?1", params![user_id])?;
@@ -314,7 +321,9 @@ mod unique_name_tests {
         assert_eq!(third.name, "ops-95f05dc1-2");
         // An admin create or rename to a taken name is refused by the index.
         assert!(db.create_user("dana", "AKOTHER", "s", true, &[]).is_err());
-        assert!(db.update_user(first.id, Some("dana"), None, None).is_err());
+        assert!(db
+            .update_user(&CheckedRow::for_tests(first.id), Some("dana"), None, None)
+            .is_err());
     }
 
     /// The batch enable/disable (#213) is one transaction: an id that does
@@ -331,12 +340,15 @@ mod unique_name_tests {
                 .map(|u| (u.name, u.enabled))
                 .collect::<Vec<_>>()
         };
+        let rows = |ids: &[i64]| -> Vec<CheckedRow<IamUser>> {
+            ids.iter().map(|&id| CheckedRow::for_tests(id)).collect()
+        };
         assert!(matches!(
-            db.set_users_enabled(&[a.id, b.id, 9_999], false),
+            db.set_users_enabled(&rows(&[a.id, b.id, 9_999]), false),
             Err(ConfigDbError::NotFound(_))
         ));
         assert_eq!(enabled(&db), [("a".into(), true), ("b".into(), true)]);
-        db.set_users_enabled(&[a.id, b.id], false).unwrap();
+        db.set_users_enabled(&rows(&[a.id, b.id]), false).unwrap();
         assert_eq!(enabled(&db), [("a".into(), false), ("b".into(), false)]);
     }
 }

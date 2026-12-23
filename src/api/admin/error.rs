@@ -217,6 +217,16 @@ impl AdminError {
     }
 }
 
+impl AdminError {
+    /// The client's message as plain text, for a page that the browser opens itself.
+    pub(crate) fn into_text_response(self) -> Response {
+        if self.scrubbed() {
+            tracing::warn!("admin API {}: {}", self.status, self.message);
+        }
+        (self.status, self.wire().1.to_owned()).into_response()
+    }
+}
+
 impl std::fmt::Debug for AdminError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AdminError")
@@ -525,6 +535,25 @@ fn db_error_status(e: &ConfigDbError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refusal on a page that the browser opens is a plain sentence; a
+    /// hidden 5xx stays hidden.
+    #[tokio::test]
+    async fn a_text_refusal_is_the_plain_message() {
+        let text = |e: AdminError| async move {
+            let r = e.into_text_response();
+            let status = r.status();
+            let ct = r.headers()[axum::http::header::CONTENT_TYPE].clone();
+            let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+            (status, ct, String::from_utf8(body.to_vec()).unwrap())
+        };
+        let (status, ct, body) = text(AdminError::unavailable_coded("x", "Try later.")).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(ct.to_str().unwrap().starts_with("text/plain"));
+        assert_eq!(body, "Try later.");
+        let (_, _, body) = text(AdminError::internal("db path /var/x")).await;
+        assert_eq!(body, INTERNAL_MESSAGE);
+    }
 
     async fn parts(r: Response) -> (StatusCode, Option<String>, serde_json::Value) {
         let status = r.status();

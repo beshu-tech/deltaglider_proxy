@@ -1165,6 +1165,7 @@ impl From<std::io::Error> for ConfigDbError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::admin::row_version::CheckedRow;
 
     #[test]
     fn classify_sqlite_error_not_found() {
@@ -1311,7 +1312,12 @@ mod tests {
             .unwrap();
 
         let updated = db
-            .update_user(user.id, Some("new-name"), Some(false), None)
+            .update_user(
+                &CheckedRow::for_tests(user.id),
+                Some("new-name"),
+                Some(false),
+                None,
+            )
             .unwrap();
 
         assert_eq!(updated.name, "new-name");
@@ -1351,7 +1357,12 @@ mod tests {
             },
         ];
         let updated = db
-            .update_user(user.id, None, None, Some(&new_perms))
+            .update_user(
+                &CheckedRow::for_tests(user.id),
+                None,
+                None,
+                Some(&new_perms),
+            )
             .unwrap();
 
         assert_eq!(updated.permissions.len(), 2);
@@ -1373,7 +1384,7 @@ mod tests {
             .create_user("to-delete", "AKDEL001", "secret", true, &perms)
             .unwrap();
 
-        db.delete_user(user.id).unwrap();
+        db.delete_user(&CheckedRow::for_tests(user.id)).unwrap();
 
         let users = db.load_users().unwrap();
         assert!(users.is_empty());
@@ -1395,7 +1406,13 @@ mod tests {
             .unwrap();
 
         let rotated = db
-            .update_user_with_keys(user.id, None, None, None, Some(("AKNEW001", "new-secret")))
+            .update_user_with_keys(
+                &CheckedRow::for_tests(user.id),
+                None,
+                None,
+                None,
+                Some(("AKNEW001", "new-secret")),
+            )
             .unwrap();
 
         assert_eq!(rotated.access_key_id, "AKNEW001");
@@ -1763,7 +1780,7 @@ mod tests {
     #[test]
     fn test_delete_nonexistent_user_returns_error() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
-        let result = db.delete_user(99999);
+        let result = db.delete_user(&CheckedRow::for_tests(99999));
         assert!(matches!(result, Err(ConfigDbError::NotFound(_))));
     }
 
@@ -1854,7 +1871,7 @@ mod tests {
         }];
         let updated = db
             .update_group(
-                group.id,
+                &CheckedRow::for_tests(group.id),
                 Some("new-name"),
                 Some("new desc"),
                 Some(&new_perms),
@@ -1884,7 +1901,7 @@ mod tests {
             .unwrap();
         db.add_user_to_group(group.id, user.id).unwrap();
 
-        db.delete_group(group.id).unwrap();
+        db.delete_group(&CheckedRow::for_tests(group.id)).unwrap();
 
         // Group gone
         let groups = db.load_groups().unwrap();
@@ -1912,7 +1929,7 @@ mod tests {
             .unwrap();
         db.add_user_to_group(group.id, user.id).unwrap();
 
-        db.delete_user(user.id).unwrap();
+        db.delete_user(&CheckedRow::for_tests(user.id)).unwrap();
 
         // Membership should be cascade-deleted
         let members = db.get_group_members(group.id).unwrap();

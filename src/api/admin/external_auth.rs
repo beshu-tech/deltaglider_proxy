@@ -671,7 +671,7 @@ pub async fn oauth_callback(
     );
     let token = match token {
         Ok(token) => token,
-        Err(e) => return e.into_response(),
+        Err(e) => return e.into_text_response(),
     };
 
     // Auto-populate S3 credentials
@@ -837,7 +837,7 @@ async fn update_provider_row(
         .ok_or_else(|| refused(AdminError::no_config_db()))?;
     let db = db.lock().await;
     let current = db.get_auth_provider(id).map_err(|e| refused(e.into()))?;
-    check_if_match(sent, &current).map_err(refused)?;
+    let row = check_if_match(sent, &current).map_err(refused)?;
     // Validate the provider as it will be after the update.
     check_provider(
         body.provider_type
@@ -847,7 +847,7 @@ async fn update_provider_row(
         body.extra_config.as_ref().or(current.extra_config.as_ref()),
     )
     .map_err(invalid_provider)?;
-    db.update_auth_provider(id, body).map_err(|e| {
+    db.update_auth_provider(&row, body).map_err(|e| {
         tracing::warn!("Failed to update auth provider {id}: {e}");
         refused(e.into())
     })
@@ -890,8 +890,8 @@ pub async fn delete_provider(
             .ok_or_else(AdminError::no_config_db)?;
         let db = db.lock().await;
         let current = db.get_auth_provider(id)?;
-        check_if_match(&sent, &current)?;
-        db.delete_auth_provider(id)?;
+        let row = check_if_match(&sent, &current)?;
+        db.delete_auth_provider(&row)?;
         super::named_target(Some(&current.name), id)
     };
 
@@ -1124,8 +1124,8 @@ pub async fn update_mapping(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    check_if_match(&sent, &db.get_group_mapping_rule(id)?)?;
-    let rule = db.update_group_mapping_rule(id, &body).inspect_err(|e| {
+    let row = check_if_match(&sent, &db.get_group_mapping_rule(id)?)?;
+    let rule = db.update_group_mapping_rule(&row, &body).inspect_err(|e| {
         tracing::warn!("Failed to update mapping rule: {}", e);
     })?;
     let target = rule_target(&db, &rule);
@@ -1154,10 +1154,10 @@ pub async fn delete_mapping(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
     let rule = db.get_group_mapping_rule(id)?;
-    check_if_match(&sent, &rule)?;
+    let row = check_if_match(&sent, &rule)?;
     let target = rule_target(&db, &rule);
 
-    db.delete_group_mapping_rule(id).inspect_err(|e| {
+    db.delete_group_mapping_rule(&row).inspect_err(|e| {
         tracing::warn!("Failed to delete mapping rule: {}", e);
     })?;
 

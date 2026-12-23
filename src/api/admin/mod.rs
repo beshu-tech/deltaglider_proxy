@@ -30,7 +30,7 @@ pub(crate) mod objects;
 mod path_guard;
 pub(crate) use path_guard::AdminObjectPath;
 pub(crate) mod replication;
-mod row_version;
+pub(crate) mod row_version;
 mod scanner;
 mod sessions;
 pub(crate) mod storage;

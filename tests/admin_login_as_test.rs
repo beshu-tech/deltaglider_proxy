@@ -1259,17 +1259,33 @@ async fn a_job_started_by_an_iam_admin_names_that_admin_on_the_jobs_list_and_det
 }
 
 /// An admin session whose user is demoted or disabled answers 403 `not_admin`
-/// on admin routes, not `admin_session_required` (a browser-only session), and
-/// `whoami` reports `is_admin` and `enabled` as they are now.
+/// on admin routes, not `admin_session_required` (a browser-only session); an
+/// admin whose rule allows other addresses only gets its own kind. `whoami`
+/// reports `is_admin` and `enabled` as they are now.
 #[tokio::test]
 async fn a_demoted_or_disabled_admin_gets_not_admin_and_whoami_tells_why() {
-    for (case, change, enabled) in [
+    let not_admin = ("not_admin", "Your account is no longer an administrator.");
+    let elsewhere = (
+        "admin_address_not_allowed",
+        "Your account can use the admin pages only from other network addresses.",
+    );
+    for (case, change, enabled, (code, message)) in [
         (
             "demoted",
             json!({ "permissions": [{ "actions": ["read", "list"], "resources": ["*"] }] }),
             true,
+            not_admin,
         ),
-        ("disabled", json!({ "enabled": false }), false),
+        ("disabled", json!({ "enabled": false }), false, not_admin),
+        (
+            "other address",
+            json!({ "permissions": [{
+                "actions": ["*"], "resources": ["*"],
+                "conditions": { "IpAddress": { "aws:SourceIp": "10.0.0.0/8" } }
+            }] }),
+            true,
+            elsewhere,
+        ),
     ] {
         let server = TestServer::builder()
             .auth("BOOTSTRAPN", "BOOTSTRAPNSECRET")
@@ -1307,11 +1323,8 @@ async fn a_demoted_or_disabled_admin_gets_not_admin_and_whoami_tells_why() {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{case}");
         let body: serde_json::Value = resp.json().await.unwrap();
-        assert_eq!(body["error"], "not_admin", "{case}: {body}");
-        assert_eq!(
-            body["message"], "Your account is no longer an administrator.",
-            "{case}"
-        );
+        assert_eq!(body["error"], code, "{case}: {body}");
+        assert_eq!(body["message"], message, "{case}");
 
         let who: serde_json::Value = dana
             .get(format!("{ep}/_/api/whoami"))

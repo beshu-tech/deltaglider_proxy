@@ -1387,6 +1387,7 @@ impl ConfigDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::admin::row_version::CheckedRow;
     use crate::iam::Permission;
     use std::path::PathBuf;
 
@@ -1475,10 +1476,14 @@ mod tests {
     fn a_delete_on_either_side_is_kept() {
         let t = trio(seed_three);
         let local = open(&t.local);
-        local.delete_user(user_id(&local, "u1")).unwrap();
+        local
+            .delete_user(&CheckedRow::for_tests(user_id(&local, "u1")))
+            .unwrap();
         {
             let remote = open(&t.remote);
-            remote.delete_user(user_id(&remote, "u2")).unwrap();
+            remote
+                .delete_user(&CheckedRow::for_tests(user_id(&remote, "u2")))
+                .unwrap();
         }
         let report = local
             .merge_iam_from(&t.remote, Some(&t.base), PASS, 0)
@@ -1496,7 +1501,12 @@ mod tests {
             .create_user("l-new", "AKLNEW0000001", "s", true, &[])
             .unwrap();
         local
-            .update_user(user_id(&local, "u1"), None, Some(false), None)
+            .update_user(
+                &CheckedRow::for_tests(user_id(&local, "u1")),
+                None,
+                Some(false),
+                None,
+            )
             .unwrap();
         {
             let remote = open(&t.remote);
@@ -1504,7 +1514,12 @@ mod tests {
                 .create_user("r-new", "AKRNEW0000001", "s", true, &[])
                 .unwrap();
             remote
-                .update_user(user_id(&remote, "u2"), None, None, Some(&[perm("z/*")]))
+                .update_user(
+                    &CheckedRow::for_tests(user_id(&remote, "u2")),
+                    None,
+                    None,
+                    Some(&[perm("z/*")]),
+                )
                 .unwrap();
         }
         let report = local
@@ -1532,13 +1547,18 @@ mod tests {
             let remote = open(&t.remote);
             let edit_local = || {
                 local
-                    .update_user(user_id(&local, "u1"), None, None, Some(&[perm("local/*")]))
+                    .update_user(
+                        &CheckedRow::for_tests(user_id(&local, "u1")),
+                        None,
+                        None,
+                        Some(&[perm("local/*")]),
+                    )
                     .unwrap();
             };
             let edit_remote = || {
                 remote
                     .update_user(
-                        user_id(&remote, "u1"),
+                        &CheckedRow::for_tests(user_id(&remote, "u1")),
                         None,
                         None,
                         Some(&[perm("remote/*")]),
@@ -1576,11 +1596,18 @@ mod tests {
     fn a_delete_beats_a_concurrent_edit() {
         let t = trio(seed_three);
         let local = open(&t.local);
-        local.delete_user(user_id(&local, "u1")).unwrap();
+        local
+            .delete_user(&CheckedRow::for_tests(user_id(&local, "u1")))
+            .unwrap();
         {
             let remote = open(&t.remote);
             remote
-                .update_user(user_id(&remote, "u1"), None, Some(false), None)
+                .update_user(
+                    &CheckedRow::for_tests(user_id(&remote, "u1")),
+                    None,
+                    Some(false),
+                    None,
+                )
                 .unwrap();
         }
         let report = local
@@ -1683,7 +1710,9 @@ mod tests {
             .unwrap();
         {
             let remote = open(&t.remote);
-            remote.delete_user(user_id(&remote, "u3")).unwrap();
+            remote
+                .delete_user(&CheckedRow::for_tests(user_id(&remote, "u3")))
+                .unwrap();
         }
         let report = local.merge_iam_from(&t.remote, None, PASS, 0).unwrap();
         assert!(!report.base_used);
@@ -1716,13 +1745,18 @@ mod tests {
         let t = trio(seed_three);
         let local = open(&t.local);
         local
-            .update_user(user_id(&local, "u1"), None, None, Some(&[perm("local/*")]))
+            .update_user(
+                &CheckedRow::for_tests(user_id(&local, "u1")),
+                None,
+                None,
+                Some(&[perm("local/*")]),
+            )
             .unwrap();
         {
             let remote = open(&t.remote);
             remote
                 .update_user(
-                    user_id(&remote, "u1"),
+                    &CheckedRow::for_tests(user_id(&remote, "u1")),
                     None,
                     None,
                     Some(&[perm("remote/*")]),
@@ -1809,12 +1843,18 @@ mod tests {
         let t0 = mtime(&db);
         assert!(t0 > 1_600_000_000_000, "stamped on insert: {t0}");
         tick();
-        db.update_user(u.id, None, None, Some(&[perm("x/*")]))
-            .unwrap();
+        db.update_user(
+            &CheckedRow::for_tests(u.id),
+            None,
+            None,
+            Some(&[perm("x/*")]),
+        )
+        .unwrap();
         let t1 = mtime(&db);
         assert!(t1 > t0, "a permission change stamps the owner");
         tick();
-        db.update_user(u.id, None, Some(false), None).unwrap();
+        db.update_user(&CheckedRow::for_tests(u.id), None, Some(false), None)
+            .unwrap();
         assert!(mtime(&db) > t1, "a row update stamps it");
     }
 
@@ -1885,7 +1925,7 @@ mod tests {
     fn set_rule_value(db: &ConfigDb, value: &str) {
         let id = db.load_group_mapping_rules().unwrap()[0].id;
         db.update_group_mapping_rule(
-            id,
+            &CheckedRow::for_tests(id),
             &UpdateMappingRuleRequest {
                 provider_id: None,
                 priority: None,
@@ -1997,8 +2037,12 @@ mod tests {
     fn merge_snapshots_is_pure_and_symmetric_for_disjoint_changes() {
         let t = trio(seed_three);
         let (base, local, remote) = (open(&t.base), open(&t.local), open(&t.remote));
-        local.delete_user(user_id(&local, "u1")).unwrap();
-        remote.delete_user(user_id(&remote, "u2")).unwrap();
+        local
+            .delete_user(&CheckedRow::for_tests(user_id(&local, "u1")))
+            .unwrap();
+        remote
+            .delete_user(&CheckedRow::for_tests(user_id(&remote, "u2")))
+            .unwrap();
         let b = read_snapshot(&base.conn, "main").unwrap();
         let l = read_snapshot(&local.conn, "main").unwrap();
         let r = read_snapshot(&remote.conn, "main").unwrap();
@@ -2132,7 +2176,9 @@ mod tests {
             set_gen(&t.local, base_gen);
             {
                 let remote = open(&t.remote);
-                remote.delete_user(user_id(&remote, "u3")).unwrap();
+                remote
+                    .delete_user(&CheckedRow::for_tests(user_id(&remote, "u3")))
+                    .unwrap();
             }
             set_gen(&t.remote, remote_gen);
             let local = open(&t.local);
@@ -2180,6 +2226,7 @@ mod tests {
 #[cfg(test)]
 mod review3_tests {
     use super::*;
+    use crate::api::admin::row_version::CheckedRow;
     use crate::iam::Permission;
     use std::path::PathBuf;
 
@@ -2342,7 +2389,7 @@ mod review3_tests {
         let local = open(&t.local);
         local
             .update_user_with_keys(
-                user_id(&local, "u1"),
+                &CheckedRow::for_tests(user_id(&local, "u1")),
                 None,
                 None,
                 None,
@@ -2353,7 +2400,12 @@ mod review3_tests {
         {
             let remote = open(&t.remote);
             remote
-                .update_user(user_id(&remote, "u1"), None, None, Some(&[perm("z/*")]))
+                .update_user(
+                    &CheckedRow::for_tests(user_id(&remote, "u1")),
+                    None,
+                    None,
+                    Some(&[perm("z/*")]),
+                )
                 .unwrap();
         }
         local
@@ -2395,7 +2447,12 @@ mod review3_tests {
         let local = open(&t.local);
         let p = local.get_auth_provider_by_name("okta").unwrap().unwrap().id;
         local
-            .update_user(user_id(&local, "bob"), Some("robert"), None, None)
+            .update_user(
+                &CheckedRow::for_tests(user_id(&local, "bob")),
+                Some("robert"),
+                None,
+                None,
+            )
             .unwrap();
         tick();
         {
@@ -2430,7 +2487,7 @@ mod review3_tests {
         let local = open(&t.local);
         local
             .update_user_with_keys(
-                user_id(&local, "u1"),
+                &CheckedRow::for_tests(user_id(&local, "u1")),
                 None,
                 None,
                 None,
@@ -2442,7 +2499,7 @@ mod review3_tests {
             let remote = open(&t.remote);
             remote
                 .update_user_with_keys(
-                    user_id(&remote, "u2"),
+                    &CheckedRow::for_tests(user_id(&remote, "u2")),
                     None,
                     None,
                     None,
@@ -2488,12 +2545,22 @@ mod review3_tests {
         let bob = user_id(&local, "bob");
         local.add_user_to_group(g, bob).unwrap();
         local
-            .update_user(bob, None, None, Some(&[perm("x/*")]))
+            .update_user(
+                &CheckedRow::for_tests(bob),
+                None,
+                None,
+                Some(&[perm("x/*")]),
+            )
             .unwrap();
         {
             let remote = open(&t.remote);
             remote
-                .update_user(user_id(&remote, "bob"), Some("robert"), None, None)
+                .update_user(
+                    &CheckedRow::for_tests(user_id(&remote, "bob")),
+                    Some("robert"),
+                    None,
+                    None,
+                )
                 .unwrap();
         }
         let report = local
@@ -2516,13 +2583,23 @@ mod review3_tests {
         });
         let local = open(&t.local);
         local
-            .update_user(user_id(&local, "bob"), Some("bobby"), None, None)
+            .update_user(
+                &CheckedRow::for_tests(user_id(&local, "bob")),
+                Some("bobby"),
+                None,
+                None,
+            )
             .unwrap();
         tick();
         {
             let remote = open(&t.remote);
             remote
-                .update_user(user_id(&remote, "bob"), Some("robert"), None, None)
+                .update_user(
+                    &CheckedRow::for_tests(user_id(&remote, "bob")),
+                    Some("robert"),
+                    None,
+                    None,
+                )
                 .unwrap();
         }
         let report = local
@@ -2548,7 +2625,9 @@ mod review3_tests {
         });
         std::fs::remove_file(&t.base).unwrap();
         let local = open(&t.local);
-        local.delete_user(user_id(&local, "u1")).unwrap();
+        local
+            .delete_user(&CheckedRow::for_tests(user_id(&local, "u1")))
+            .unwrap();
         local
             .create_user("l-new", "AKLNEW0000001", "s", true, &[])
             .unwrap();

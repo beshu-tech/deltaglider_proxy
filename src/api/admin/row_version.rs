@@ -173,31 +173,92 @@ pub(super) trait VersionedRow: Serialize {
     const KIND: &'static str;
     /// Fields that an edit of the row does not own.
     const NOT_VERSIONED: &'static [&'static str];
+    /// The row's id in the config DB.
+    fn row_id(&self) -> i64;
+}
+
+/// Proof that a write may change row `T` with this id: its `If-Match` matched
+/// the stored row ([`check_if_match`]). The versioned config DB writes take
+/// it in place of a bare id, so no handler writes a row without the check.
+/// The field is private: only this module makes one.
+#[derive(Debug)]
+pub struct CheckedRow<T> {
+    id: i64,
+    row: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> CheckedRow<T> {
+    const fn new(id: i64) -> Self {
+        Self {
+            id,
+            row: std::marker::PhantomData,
+        }
+    }
+
+    /// The id of the checked row.
+    pub fn id(&self) -> i64 {
+        self.id
+    }
+
+    /// Test fixtures write rows directly.
+    #[cfg(test)]
+    pub(crate) const fn for_tests(id: i64) -> Self {
+        Self::new(id)
+    }
+}
+
+impl CheckedRow<IamUser> {
+    /// `PATCH /users` sends no versions: a bulk enable or disable writes over any version.
+    pub(super) const fn bulk_enable(id: i64) -> Self {
+        Self::new(id)
+    }
+}
+
+impl CheckedRow<AuthProviderConfig> {
+    /// A backup restore writes its client secret over any version of the provider.
+    pub(super) fn restore(row: &AuthProviderConfig) -> Self {
+        Self::new(row.id)
+    }
 }
 
 impl VersionedRow for IamUser {
     const KIND: &'static str = "user";
     const NOT_VERSIONED: &'static [&'static str] = &["group_ids"];
+    fn row_id(&self) -> i64 {
+        self.id
+    }
 }
 
 impl VersionedRow for Group {
     const KIND: &'static str = "group";
     const NOT_VERSIONED: &'static [&'static str] = &["member_ids"];
+    fn row_id(&self) -> i64 {
+        self.id
+    }
 }
 
 impl VersionedRow for AuthProviderConfig {
     const KIND: &'static str = "provider";
     const NOT_VERSIONED: &'static [&'static str] = &["updated_at"];
+    fn row_id(&self) -> i64 {
+        self.id
+    }
 }
 
 impl VersionedRow for GroupMappingRule {
     const KIND: &'static str = "mapping rule";
     const NOT_VERSIONED: &'static [&'static str] = &[];
+    fn row_id(&self) -> i64 {
+        self.id
+    }
 }
 
 impl VersionedRow for ExternalIdentity {
     const KIND: &'static str = "external identity";
     const NOT_VERSIONED: &'static [&'static str] = &["last_login"];
+    fn row_id(&self) -> i64 {
+        self.id
+    }
 }
 
 /// A row in an answer, with its version next to its fields.
@@ -297,13 +358,13 @@ pub(super) fn check_set_if_match(sent: &RowPrecondition, stored: &str) -> Result
 }
 
 /// Refuse a write whose `If-Match` is not the version of the stored row.
-/// Call it under the config DB lock that the write holds.
+/// Call it under the config DB lock that the write holds; the write takes the proof.
 pub(super) fn check_if_match<T: VersionedRow>(
     sent: &RowPrecondition,
     stored: &T,
-) -> Result<(), AdminError> {
+) -> Result<CheckedRow<T>, AdminError> {
     if !sent.conflicts(&row_version(stored)) {
-        return Ok(());
+        return Ok(CheckedRow::new(stored.row_id()));
     }
     Err(AdminError::coded(
         STALE_VERSION,
@@ -367,7 +428,7 @@ mod tests {
     }
 
     fn check(headers: &HeaderMap, stored: &IamUser) -> Result<(), AdminError> {
-        check_if_match(&precondition(headers)?, stored)
+        check_if_match(&precondition(headers)?, stored).map(drop)
     }
 
     #[test]
@@ -457,6 +518,25 @@ mod tests {
         found.sort();
         assert_eq!(found, VERSIONED_WRITES);
         assert!(bad.is_empty(), "take the body as VersionedJson: {bad:?}");
+    }
+
+    /// Source guard: each write with no version check is named, and made in one file only.
+    #[test]
+    fn unversioned_row_writes_stay_where_they_are_named() {
+        for (call, home) in [
+            ("CheckedRow::bulk_enable(", "src/api/admin/users.rs"),
+            ("CheckedRow::restore(", "src/api/admin/backup.rs"),
+        ] {
+            let files: Vec<_> = crate::source_scan::rust_files("src")
+                .into_iter()
+                .filter(|p| !p.ends_with("src/api/admin/row_version.rs"))
+                .filter(|p| std::fs::read_to_string(p).unwrap().contains(call))
+                .collect();
+            assert!(
+                files.len() == 1 && files[0].ends_with(home),
+                "{call}: {files:?}"
+            );
+        }
     }
 
     #[test]

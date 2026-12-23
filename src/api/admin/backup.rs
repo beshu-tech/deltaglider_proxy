@@ -51,6 +51,7 @@ use std::sync::Arc;
 use crate::config::{BackendConfig, Config};
 
 use super::config::password::BootstrapAuthority;
+use super::row_version::CheckedRow;
 use super::users::{after_iam_write, rebuild_iam_index};
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
@@ -2033,7 +2034,7 @@ async fn apply_oauth_client_secrets(state: &Arc<AdminState>, secrets: &BackupSec
                 scopes: None,
                 extra_config: None,
             };
-            match db.update_auth_provider(p.id, &req) {
+            match db.update_auth_provider(&CheckedRow::restore(p), &req) {
                 Ok(_) => updated += 1,
                 Err(e) => tracing::warn!(
                     "Full-backup: update client_secret for provider '{}' failed: {}",

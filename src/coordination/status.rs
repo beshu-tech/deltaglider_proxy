@@ -331,6 +331,11 @@ mod tests {
             ),
             (
                 "src/api/admin/auth.rs",
+                "admin_standing",
+                "its callers pass the gated view",
+            ),
+            (
+                "src/api/admin/auth.rs",
                 "bulk_principal",
                 "names the spool principal of a session that the gate admitted; judges no credential",
             ),

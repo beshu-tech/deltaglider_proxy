@@ -1420,18 +1420,21 @@ fn unauthorized() -> AdminError {
 /// session whose user is no longer an enabled admin gets `not_admin`, any
 /// other session `admin_session_required`.
 fn admin_route_refusal(state: &AdminState, token: &str, client_ip: Option<IpAddr>) -> AdminError {
-    let admin_kind = state
-        .sessions
-        .admin_gui_auth_method(token, client_ip)
-        .is_some();
-    let iam_known = state.credential_view(&state.iam_state.load()).is_ok();
-    match (admin_kind, iam_known) {
-        (true, true) => not_admin(),
-        (true, false) => AdminError::unavailable_coded(
+    let Some(method) = state.sessions.admin_gui_auth_method(token, client_ip) else {
+        return admin_session_required();
+    };
+    let iam = state.iam_state.load();
+    match state.credential_view(&iam) {
+        Ok(view)
+            if admin_standing(&method, view, client_ip) == AdminStanding::OtherAddressesOnly =>
+        {
+            admin_address_not_allowed()
+        }
+        Ok(_) => not_admin(),
+        Err(_) => AdminError::unavailable_coded(
             "users_not_loaded",
             "The proxy is still loading its users. Try again in a moment.",
         ),
-        (false, _) => admin_session_required(),
     }
 }
 
@@ -1441,6 +1444,16 @@ fn not_admin() -> AdminError {
         "not_admin",
         StatusCode::FORBIDDEN,
         "Your account is no longer an administrator.",
+    )
+}
+
+/// 403 `{"error": "admin_address_not_allowed"}`: an admin whose rule holds
+/// for other client addresses only.
+fn admin_address_not_allowed() -> AdminError {
+    AdminError::coded(
+        "admin_address_not_allowed",
+        StatusCode::FORBIDDEN,
+        "Your account can use the admin pages only from other network addresses.",
     )
 }
 
@@ -1492,16 +1505,39 @@ pub(crate) fn session_principal_is_admin(
     iam: &IamState,
     client_ip: Option<IpAddr>,
 ) -> bool {
+    admin_standing(method, iam, client_ip) == AdminStanding::Admin
+}
+
+/// Whether a session's principal is an admin for one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdminStanding {
+    Admin,
+    /// An enabled user whose admin rule holds for other client addresses only.
+    OtherAddressesOnly,
+    NotAdmin,
+}
+
+/// Pure: the [`AdminStanding`] of `method` for a request from `client_ip`.
+fn admin_standing(method: &AuthMethod, iam: &IamState, client_ip: Option<IpAddr>) -> AdminStanding {
     let IamState::Iam(index) = iam else {
-        return matches!(method, AuthMethod::Bootstrap);
+        return match method {
+            AuthMethod::Bootstrap => AdminStanding::Admin,
+            _ => AdminStanding::NotAdmin,
+        };
     };
     let user = match method {
-        AuthMethod::Bootstrap => return true,
+        AuthMethod::Bootstrap => return AdminStanding::Admin,
         AuthMethod::IamLoginAs { access_key_id } => index.get(access_key_id),
         AuthMethod::External { user_id, .. } => index.get_by_id(*user_id),
-        AuthMethod::IamBrowserLift { .. } | AuthMethod::OpenLift => return false,
+        AuthMethod::IamBrowserLift { .. } | AuthMethod::OpenLift => None,
     };
-    user.is_some_and(|u| u.enabled && u.is_admin(client_ip))
+    match user.filter(|u| u.enabled) {
+        Some(u) if u.is_admin(client_ip) => AdminStanding::Admin,
+        Some(u) if crate::iam::permissions::may_be_admin(&u.permissions) => {
+            AdminStanding::OtherAddressesOnly
+        }
+        _ => AdminStanding::NotAdmin,
+    }
 }
 
 /// THE admin-surface session test: a live `AdminGui` session whose principal
@@ -2556,6 +2592,10 @@ mod tests {
             &iam,
             Some("203.0.113.9".parse().unwrap())
         ));
+        use super::{admin_standing, AdminStanding};
+        let from = |ip: &str| admin_standing(&login_as, &iam, Some(ip.parse().unwrap()));
+        assert_eq!(from("10.9.8.7"), AdminStanding::Admin);
+        assert_eq!(from("203.0.113.9"), AdminStanding::OtherAddressesOnly);
     }
 
     #[test]

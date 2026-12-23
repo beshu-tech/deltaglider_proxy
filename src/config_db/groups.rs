@@ -6,6 +6,7 @@ use crate::iam::Group;
 use crate::iam::Permission;
 
 use super::{ConfigDb, ConfigDbError};
+use crate::api::admin::row_version::CheckedRow;
 
 impl ConfigDb {
     /// Load permissions for a group by ID.
@@ -173,12 +174,12 @@ impl ConfigDb {
     /// Update an existing group by ID.
     pub fn update_group(
         &self,
-        group_id: i64,
+        row: &CheckedRow<Group>,
         name: Option<&str>,
         description: Option<&str>,
         permissions: Option<&[Permission]>,
     ) -> Result<Group, ConfigDbError> {
-        self.update_group_with_members(group_id, name, description, permissions, None)
+        self.update_group_with_members(row, name, description, permissions, None)
     }
 
     /// [`Self::update_group`] and, when `members` is `Some((add, remove))`,
@@ -186,12 +187,13 @@ impl ConfigDb {
     /// exist (or a name another group has) leaves the whole group as it was.
     pub fn update_group_with_members(
         &self,
-        group_id: i64,
+        row: &CheckedRow<Group>,
         name: Option<&str>,
         description: Option<&str>,
         permissions: Option<&[Permission]>,
         members: Option<(&[i64], &[i64])>,
     ) -> Result<Group, ConfigDbError> {
+        let group_id = row.id();
         let tx = self.conn.unchecked_transaction()?;
         if let Some((add, remove)) = members {
             for user_id in remove {
@@ -231,7 +233,8 @@ impl ConfigDb {
     }
 
     /// Delete a group by ID. Permissions and memberships are cascade-deleted.
-    pub fn delete_group(&self, group_id: i64) -> Result<(), ConfigDbError> {
+    pub fn delete_group(&self, row: &CheckedRow<Group>) -> Result<(), ConfigDbError> {
+        let group_id = row.id();
         let rows = self
             .conn
             .execute("DELETE FROM groups WHERE id = ?1", params![group_id])?;

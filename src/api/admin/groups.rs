@@ -242,7 +242,7 @@ pub async fn update_group(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
+    let row = check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
 
     // Refuse a RENAME to a name outside the rule. A row that already carries
     // one (created before names were checked, or by declarative YAML) stays
@@ -288,7 +288,7 @@ pub async fn update_group(
 
     let group = db
         .update_group_with_members(
-            group_id,
+            &row,
             body.name.as_deref(),
             body.description.as_deref(),
             normalized_perms.as_deref(),
@@ -338,10 +338,10 @@ pub async fn delete_group(
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
-    check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
+    let row = check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
     let target = group_target(&db, group_id);
 
-    db.delete_group(group_id).inspect_err(|e| {
+    db.delete_group(&row).inspect_err(|e| {
         tracing::warn!("Failed to delete group {}: {}", group_id, e);
     })?;
 

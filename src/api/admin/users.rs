@@ -20,7 +20,7 @@ use crate::iam::{
 use crate::session::AuthMethod;
 
 use super::row_version::{
-    check_if_match, versioned_user, RowPrecondition, Versioned, VersionedJson,
+    check_if_match, versioned_user, CheckedRow, RowPrecondition, Versioned, VersionedJson,
 };
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
@@ -479,7 +479,7 @@ pub async fn update_user(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    check_if_match(&sent, &db.get_user_by_id(user_id)?)?;
+    let row = check_if_match(&sent, &db.get_user_by_id(user_id)?)?;
 
     // A disable is judged as the batch judges it: own user and last admin are 409.
     if body.enabled == Some(false) {
@@ -526,7 +526,7 @@ pub async fn update_user(
 
     let user = db
         .update_user_with_keys(
-            user_id,
+            &row,
             body.name.as_deref(),
             body.enabled,
             normalized_perms.as_deref(),
@@ -665,7 +665,11 @@ pub async fn set_users_enabled(
     if changed.is_empty() {
         return Ok(Json(serde_json::json!({ "changed": changed })));
     }
-    db.set_users_enabled(&changed, body.enabled)?;
+    let rows: Vec<_> = changed
+        .iter()
+        .map(|&id| CheckedRow::bulk_enable(id))
+        .collect();
+    db.set_users_enabled(&rows, body.enabled)?;
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
     let action = if body.enabled {
@@ -900,7 +904,7 @@ async fn delete_user_inner(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    check_if_match(sent, &db.get_user_by_id(user_id)?)?;
+    let row = check_if_match(sent, &db.get_user_by_id(user_id)?)?;
 
     // A14: under the DB lock, so a concurrent delete or config change sees
     // this one. Deleting a missing id changes nothing (the delete answers 404).
@@ -936,7 +940,7 @@ async fn delete_user_inner(
         user_id,
     );
 
-    db.delete_user(user_id).inspect_err(|e| {
+    db.delete_user(&row).inspect_err(|e| {
         tracing::warn!("Failed to delete user {}: {}", user_id, e);
     })?;
     let remaining = db.load_users().map(|u| u.len()).unwrap_or(0);
@@ -1026,13 +1030,13 @@ pub async fn rotate_user_keys(
 
     // Capture the OLD key before rotation: sessions minted with it must die.
     let current = db.get_user_by_id(user_id)?;
-    check_if_match(&sent, &current)?;
+    let row = check_if_match(&sent, &current)?;
     let old_access_key = current.access_key_id;
 
     // The same write as a user edit that rotates the keys.
     let user = db
         .update_user_with_keys(
-            user_id,
+            &row,
             None,
             None,
             None,
@@ -1385,7 +1389,7 @@ mod tests {
         assert!(matches!(&**state.load(), IamState::Iam(_)));
 
         for u in db.load_users().unwrap() {
-            db.delete_user(u.id).unwrap();
+            db.delete_user(&CheckedRow::for_tests(u.id)).unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();
         match &**state.load() {
@@ -1416,7 +1420,7 @@ mod tests {
         state.store(Arc::new(next));
 
         for u in db.load_users().unwrap() {
-            db.delete_user(u.id).unwrap();
+            db.delete_user(&CheckedRow::for_tests(u.id)).unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();
         assert!(
@@ -1435,7 +1439,7 @@ mod tests {
             .unwrap();
         rebuild_iam_index(&db, &state).unwrap();
         for u in db.load_users().unwrap() {
-            db.delete_user(u.id).unwrap();
+            db.delete_user(&CheckedRow::for_tests(u.id)).unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();
         assert!(matches!(&**state.load(), IamState::Disabled));

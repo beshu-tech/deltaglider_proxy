@@ -6,6 +6,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::{ConfigDb, ConfigDbError};
+use crate::api::admin::row_version::CheckedRow;
 
 // ── Auth Provider types ──
 
@@ -325,9 +326,10 @@ impl ConfigDb {
     /// Update an existing auth provider.
     pub fn update_auth_provider(
         &self,
-        id: i64,
+        row: &CheckedRow<AuthProviderConfig>,
         req: &UpdateAuthProviderRequest,
     ) -> Result<AuthProviderConfig, ConfigDbError> {
+        let id = row.id();
         let current = self.get_auth_provider(id)?;
         let tx = self.conn.unchecked_transaction()?;
         // The stored secret never follows a new destination (see [`Destination`]).
@@ -418,7 +420,11 @@ impl ConfigDb {
     }
 
     /// Delete an auth provider by ID.
-    pub fn delete_auth_provider(&self, id: i64) -> Result<(), ConfigDbError> {
+    pub fn delete_auth_provider(
+        &self,
+        row: &CheckedRow<AuthProviderConfig>,
+    ) -> Result<(), ConfigDbError> {
+        let id = row.id();
         let rows = self
             .conn
             .execute("DELETE FROM auth_providers WHERE id = ?1", params![id])?;
@@ -502,9 +508,10 @@ impl ConfigDb {
     /// Update a group mapping rule.
     pub fn update_group_mapping_rule(
         &self,
-        id: i64,
+        row: &CheckedRow<GroupMappingRule>,
         req: &UpdateMappingRuleRequest,
     ) -> Result<GroupMappingRule, ConfigDbError> {
+        let id = row.id();
         let tx = self.conn.unchecked_transaction()?;
         if let Some(ref provider_id) = req.provider_id {
             tx.execute(
@@ -547,7 +554,11 @@ impl ConfigDb {
     }
 
     /// Delete a group mapping rule.
-    pub fn delete_group_mapping_rule(&self, id: i64) -> Result<(), ConfigDbError> {
+    pub fn delete_group_mapping_rule(
+        &self,
+        row: &CheckedRow<GroupMappingRule>,
+    ) -> Result<(), ConfigDbError> {
+        let id = row.id();
         let rows = self
             .conn
             .execute("DELETE FROM group_mapping_rules WHERE id = ?1", params![id])?;
@@ -892,7 +903,9 @@ mod tests {
             scopes: None,
             extra_config: None,
         };
-        let updated = db.update_auth_provider(provider.id, &update).unwrap();
+        let updated = db
+            .update_auth_provider(&CheckedRow::for_tests(provider.id), &update)
+            .unwrap();
         assert!(!updated.enabled);
         assert_eq!(updated.display_name.as_deref(), Some("Google (disabled)"));
 
@@ -902,11 +915,14 @@ mod tests {
             display_name: Some(String::new()),
             ..no_change()
         };
-        let cleared = db.update_auth_provider(provider.id, &clear).unwrap();
+        let cleared = db
+            .update_auth_provider(&CheckedRow::for_tests(provider.id), &clear)
+            .unwrap();
         assert_eq!(cleared.display_name, None);
 
         // Delete
-        db.delete_auth_provider(provider.id).unwrap();
+        db.delete_auth_provider(&CheckedRow::for_tests(provider.id))
+            .unwrap();
         let providers = db.load_auth_providers().unwrap();
         assert!(providers.is_empty());
     }
@@ -946,12 +962,15 @@ mod tests {
             match_value: Some("newcorp.com".into()),
             group_id: None,
         };
-        let updated = db.update_group_mapping_rule(rule.id, &update).unwrap();
+        let updated = db
+            .update_group_mapping_rule(&CheckedRow::for_tests(rule.id), &update)
+            .unwrap();
         assert_eq!(updated.priority, 20);
         assert_eq!(updated.match_value, "newcorp.com");
 
         // Delete
-        db.delete_group_mapping_rule(rule.id).unwrap();
+        db.delete_group_mapping_rule(&CheckedRow::for_tests(rule.id))
+            .unwrap();
         let rules = db.load_group_mapping_rules().unwrap();
         assert!(rules.is_empty());
     }
@@ -972,7 +991,7 @@ mod tests {
         db.create_group_mapping_rule(&req).unwrap();
 
         // Delete group — rule should cascade
-        db.delete_group(group.id).unwrap();
+        db.delete_group(&CheckedRow::for_tests(group.id)).unwrap();
         let rules = db.load_group_mapping_rules().unwrap();
         assert!(rules.is_empty());
     }
@@ -1104,7 +1123,7 @@ mod tests {
             .unwrap();
 
         // Delete user — identity should cascade
-        db.delete_user(user.id).unwrap();
+        db.delete_user(&CheckedRow::for_tests(user.id)).unwrap();
         let identities = db.list_external_identities().unwrap();
         assert!(identities.is_empty());
     }
@@ -1203,12 +1222,13 @@ mod tests {
             with(&|r| r.issuer_url = Some("https://issuer.example.com".into())),
             with(&|r| r.extra_config = Some(serde_json::json!({}))),
         ] {
-            db.update_auth_provider(p.id, &r).unwrap();
+            db.update_auth_provider(&CheckedRow::for_tests(p.id), &r)
+                .unwrap();
             assert_eq!(secret(&db).as_deref(), Some("csec"));
         }
         // A new issuer with a new secret: the new secret.
         db.update_auth_provider(
-            p.id,
+            &CheckedRow::for_tests(p.id),
             &with(&|r| {
                 r.issuer_url = Some("https://b.example.com".into());
                 r.client_secret = Some("fresh".into());
@@ -1222,9 +1242,13 @@ mod tests {
             with(&|r| r.provider_type = Some("oidc-other".into())),
             with(&|r| r.extra_config = Some(serde_json::json!({"allow_local": true}))),
         ] {
-            db.update_auth_provider(p.id, &with(&|x| x.client_secret = Some("again".into())))
+            db.update_auth_provider(
+                &CheckedRow::for_tests(p.id),
+                &with(&|x| x.client_secret = Some("again".into())),
+            )
+            .unwrap();
+            db.update_auth_provider(&CheckedRow::for_tests(p.id), &r)
                 .unwrap();
-            db.update_auth_provider(p.id, &r).unwrap();
             assert_eq!(secret(&db), None, "{r:?}");
         }
     }
@@ -1241,7 +1265,7 @@ mod tests {
     #[test]
     fn test_delete_nonexistent_provider() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
-        let result = db.delete_auth_provider(99999);
+        let result = db.delete_auth_provider(&CheckedRow::for_tests(99999));
         assert!(
             matches!(result, Err(crate::config_db::ConfigDbError::NotFound(_))),
             "Delete nonexistent provider should return NotFound"
@@ -1251,7 +1275,7 @@ mod tests {
     #[test]
     fn test_delete_nonexistent_mapping_rule() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
-        let result = db.delete_group_mapping_rule(99999);
+        let result = db.delete_group_mapping_rule(&CheckedRow::for_tests(99999));
         assert!(matches!(
             result,
             Err(crate::config_db::ConfigDbError::NotFound(_))
@@ -1275,7 +1299,8 @@ mod tests {
         .unwrap();
 
         // Delete provider — rule scoped to it should be cascade-deleted
-        db.delete_auth_provider(provider.id).unwrap();
+        db.delete_auth_provider(&CheckedRow::for_tests(provider.id))
+            .unwrap();
         let rules = db.load_group_mapping_rules().unwrap();
         assert!(
             rules.is_empty(),
@@ -1292,7 +1317,8 @@ mod tests {
         db.create_external_identity(user.id, provider.id, "sub-1", None, None, None, true)
             .unwrap();
 
-        db.delete_auth_provider(provider.id).unwrap();
+        db.delete_auth_provider(&CheckedRow::for_tests(provider.id))
+            .unwrap();
         let ids = db.list_external_identities().unwrap();
         assert!(
             ids.is_empty(),
@@ -1327,7 +1353,7 @@ mod tests {
         // Update only enabled
         let updated = db
             .update_auth_provider(
-                created.id,
+                &CheckedRow::for_tests(created.id),
                 &UpdateAuthProviderRequest {
                     name: None,
                     provider_type: None,

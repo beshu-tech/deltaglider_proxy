@@ -607,6 +607,7 @@ fn restore_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::admin::row_version::CheckedRow;
 
     fn perm() -> Permission {
         Permission {
@@ -715,8 +716,10 @@ mod tests {
         assert_eq!((again.rules_created, again.rules_skipped), (0, 2));
         // A GUI rule (random uid) with the same content is matched too.
         let gid = db.load_group_mapping_rules().unwrap()[0].group_id;
-        db.delete_group_mapping_rule(db.load_group_mapping_rules().unwrap()[1].id)
-            .unwrap();
+        db.delete_group_mapping_rule(&CheckedRow::for_tests(
+            db.load_group_mapping_rules().unwrap()[1].id,
+        ))
+        .unwrap();
         db.create_group_mapping_rule(
             &crate::config_db::auth_providers::CreateMappingRuleRequest {
                 provider_id: None,
