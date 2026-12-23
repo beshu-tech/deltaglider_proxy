@@ -161,11 +161,11 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
   }, [navigate, adminPath, markPushed]);
   const openYamlModal = useCallback((mode: 'import' | 'export') => openModal('yaml', mode), [openModal]);
   const openIamYamlModal = useCallback((mode: 'import' | 'export') => openModal('iam', mode), [openModal]);
-  // An applied import reloads the page: the URL must not carry the dialog into the reload.
+  // An applied import reloads the page: the URL must not carry the dialog into the reload. No router guard asks: the input is applied.
   const reloadWithoutModal = useCallback(() => {
-    navigate(buildViewUrl('admin', adminPath), { replace: true });
+    window.history.replaceState(null, '', buildViewUrl('admin', adminPath));
     window.location.reload();
-  }, [navigate, adminPath]);
+  }, [adminPath]);
   const openedModal = overlayQuery.modal ?? null;
   const closeModal = useCallback(() => {
     setDismissed(openedModal);
