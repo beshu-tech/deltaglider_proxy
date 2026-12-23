@@ -456,7 +456,8 @@ impl TestServer {
             tls,
             test_name: std::thread::current().name().map(str::to_string),
         };
-        server.wait_ready().await;
+        let held = server.probe_is_held(&[]);
+        server.wait_ready(held).await;
         // The SDK client does not trust the test certificate; TLS tests
         // make their own requests.
         if !tls {
@@ -496,7 +497,32 @@ impl TestServer {
 
     // ── Instance methods ──
 
-    async fn wait_ready(&mut self) {
+    /// `/_/ready` lists `atomic_writes` only for backends of encrypted
+    /// buckets; `checking` means no verdict yet. Any other answer ends the wait.
+    async fn atomic_verdicts_ended(&self, client: &reqwest::Client) -> bool {
+        let url = format!("{}/_/ready", self.endpoint());
+        let Ok(resp) = client.get(&url).send().await else {
+            return false;
+        };
+        let Ok(body) = resp.json::<serde_json::Value>().await else {
+            return true;
+        };
+        !body["atomic_writes"]
+            .as_object()
+            .is_some_and(|m| m.values().any(|v| v == "checking"))
+    }
+
+    /// Does this spawn delay the atomic-write probe on purpose (a test of the
+    /// pending state)? Then the harness must not wait for its verdict.
+    fn probe_is_held(&self, extra: &[(&str, &str)]) -> bool {
+        const HOLD: &str = "DGP_TEST_ATOMICITY_PROBE_DELAY_MS";
+        self.extra_env.iter().any(|(k, _)| k == HOLD) || extra.iter().any(|(k, _)| *k == HOLD)
+    }
+
+    /// Wait for the health endpoint, then (unless `probe_held`) for the
+    /// atomic-write verdict of every backend of encrypted buckets: until it
+    /// ends, writes to those buckets answer 503, so a first PUT would flake.
+    async fn wait_ready(&mut self, probe_held: bool) {
         // Use the health endpoint instead of raw TCP connect — the HTTP server
         // may accept TCP connections before routes and middleware are fully
         // initialized, causing "connection refused" on the first real request.
@@ -543,7 +569,9 @@ impl TestServer {
             }
 
             if let Ok(resp) = client.get(&health_url).send().await {
-                if resp.status().is_success() {
+                if resp.status().is_success()
+                    && (probe_held || self.atomic_verdicts_ended(&client).await)
+                {
                     return;
                 }
             }
@@ -1402,7 +1430,8 @@ impl TestServer {
         }
         self.process = spawn_proxy(&mut cmd, &self.config_path, &self.bucket)
             .expect("Failed to respawn server");
-        self.wait_ready().await;
+        let held = self.probe_is_held(extra);
+        self.wait_ready(held).await;
     }
 }
 
