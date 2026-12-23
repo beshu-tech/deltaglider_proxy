@@ -30,6 +30,11 @@ function isNotAdminCode(code: string | undefined): boolean {
   return code !== undefined && NOT_ADMIN_CODES.has(code);
 }
 
+/** Pure: the 403 of an account that was an administrator and no longer is. A browser-only session (`admin_session_required`) never was one, and asks for admin pages on its own. */
+export function isAccountLost(f: { status?: number; code?: string }): boolean {
+  return f.status === 403 && f.code === 'not_admin';
+}
+
 /** The server text of a missing item that says nothing the sentence does not ("not found"). */
 const GENERIC_GONE = /^(not found|requested resource was not found)\.?$/i;
 

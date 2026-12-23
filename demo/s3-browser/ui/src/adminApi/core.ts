@@ -4,7 +4,7 @@ import { ApiError, isSessionExpired, parseErrorBody, throwApiError } from '../er
 import { loginFailureMessage, passwordChangeLockoutMessage, retryAfterSeconds } from '../loginError';
 import type { EnvOverride } from '../envOverrides';
 import { BASE as APP_BASE } from '../urlState';
-import { adminFailureKind } from '../adminFailure';
+import { isAccountLost } from '../adminFailure';
 import { noteAccountLost, requestRelogin } from '../sessionRelogin';
 
 /** API path prefix: the SPA base without its trailing slash (`/_`). One
@@ -30,11 +30,11 @@ function responseIsExpiredSession(res: Response): boolean {
   return res.status === 401;
 }
 
-/** A 403 that says the session is no longer an administrator: the app leaves the admin pages and says why, in both interfaces. */
+/** A 403 that says the account is no longer an administrator: the app leaves the admin pages and says why, in both interfaces. */
 async function tellIfAccountLost(res: Response): Promise<void> {
   const body = (await res.clone().json().catch(() => null)) as { error?: unknown } | null;
   const code = typeof body?.error === 'string' ? body.error : undefined;
-  if (adminFailureKind({ status: res.status, code }) === 'not-admin') noteAccountLost();
+  if (isAccountLost({ status: res.status, code })) noteAccountLost();
 }
 
 const OTHER_USER =
