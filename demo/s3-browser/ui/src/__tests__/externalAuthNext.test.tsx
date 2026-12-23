@@ -60,7 +60,7 @@ test('nothing configured: one placeholder with Add Provider…', async () => {
 test('declarative mode: read-only banner, no add or edit; Test Connection stays', async () => {
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'declarative', env_overrides: [] }));
   view();
-  expect(await screen.findByText('Read-only: the YAML configuration owns the providers and mapping rules')).toBeInTheDocument();
+  expect(await screen.findByText('Read-only: the YAML configuration owns the providers and mapping rules.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Add Provider…' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Add Rule…' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Sync Groups' })).toBeNull();

@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { checkSession, whoami, loginAs, isNotAdminDenial, type ExternalProviderInfo, type LoginAsResult } from '../../adminApi';
 import { getCredentials } from '../../s3client';
 import { plainError } from '../../plainError';
+import { deniedReasonOf, type DeniedReason } from '../../adminDenial';
 
 export interface AdminGate {
   authed: boolean;
   checkingSession: boolean;
   accessDenied: boolean;
+  /** Why the gate says Access Denied. */
+  deniedReason: DeniedReason;
   /** Valid session from access-key / open connect — file browser only, not Settings sign-in. */
   s3BrowserSessionOnly: boolean;
   /** The proxy runs with no authentication: no one signs in to browse. */
@@ -36,6 +39,7 @@ export function useAdminGate(side: GateSide): AdminGate {
   const [checkingSession, setCheckingSession] = useState(!trusted);
   const [externalProviders, setExternalProviders] = useState<ExternalProviderInfo[]>([]);
   const [accessDenied, setAccessDenied] = useState(false);
+  const [deniedReason, setDeniedReason] = useState<DeniedReason>('no-admin');
   const [s3BrowserSessionOnly, setS3BrowserSessionOnly] = useState(false);
   const [openAccess, setOpenAccess] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -64,6 +68,7 @@ export function useAdminGate(side: GateSide): AdminGate {
             setAuthed(true);
           } else {
             setAuthed(false);
+            setDeniedReason(deniedReasonOf(info.user?.permissions));
             setAccessDenied(true);
           }
           setCheckingSession(false);
@@ -73,6 +78,7 @@ export function useAdminGate(side: GateSide): AdminGate {
         // theirs to know, so say what is true instead of asking for it.
         if (info.mode === 'iam' && info.user && !info.user.is_admin) {
           setAuthed(false);
+          setDeniedReason(deniedReasonOf(info.user.permissions));
           setAccessDenied(true);
           setCheckingSession(false);
           return;
@@ -101,6 +107,7 @@ export function useAdminGate(side: GateSide): AdminGate {
             setAuthed(true);
           } else if (isNotAdminDenial(result)) {
             setAuthed(false);
+            setDeniedReason(!result.ok && result.otherAddress ? 'other-address' : 'no-admin');
             setAccessDenied(true);
           } else {
             setAuthed(false);
@@ -130,5 +137,5 @@ export function useAdminGate(side: GateSide): AdminGate {
     if (signedInSide === side) signedInSide = null;
   }, [side]);
 
-  return { authed, checkingSession, accessDenied, s3BrowserSessionOnly, openAccess, externalProviders, loginError, setAuthed };
+  return { authed, checkingSession, accessDenied, deniedReason, s3BrowserSessionOnly, openAccess, externalProviders, loginError, setAuthed };
 }

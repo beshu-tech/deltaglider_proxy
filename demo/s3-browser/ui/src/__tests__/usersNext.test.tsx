@@ -264,7 +264,7 @@ test('Remove from a group applies at once; Undo adds the membership again', asyn
 test('declarative IAM: read-only, with a banner and no write controls', async () => {
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'declarative', env_overrides: [] }));
   screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
-  expect(await screen.findByText('Read-only: the YAML configuration owns users')).toBeInTheDocument();
+  expect(await screen.findByText('Read-only: the YAML configuration owns users.')).toBeInTheDocument();
   expect(screen.getByRole('switch', { name: /Enabled/ })).toBeDisabled();
   for (const name of ['Rotate Secret Key…', 'Add Permission Rule…', 'Add to Group…', 'Delete User…']) {
     expect(screen.queryByRole('button', { name })).toBeNull();

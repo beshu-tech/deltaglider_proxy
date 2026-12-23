@@ -2,6 +2,7 @@
 import { ApiError, parseErrorBody } from '../errorHandling';
 import { noteAccount } from '../accountStatus';
 import { plainError } from '../plainError';
+import { deniedReasonOf } from '../adminDenial';
 import { adminFetch, loginFailureFromResponse, safeJson, signInRequest } from './core';
 import type { IamPermission } from './users';
 
@@ -96,7 +97,7 @@ export async function resolveIamIdentity(
 
 const NOT_ADMIN_TEXT = 'Admin access denied: the credentials are not valid or the user has no admin permission';
 
-export type LoginAsResult = { ok: true } | { ok: false; status: number; error: string };
+export type LoginAsResult = { ok: true } | { ok: false; status: number; error: string; /** The account is an admin from other addresses only. */ otherAddress?: boolean };
 
 /**
  * IAM admin sign-in with S3 keys. On failure, `status` tells the caller WHY:
@@ -106,7 +107,7 @@ export type LoginAsResult = { ok: true } | { ok: false; status: number; error: s
 export async function loginAs(accessKeyId: string, secretAccessKey: string): Promise<LoginAsResult> {
   // A user who is not an admin is known before the request: login-as would only answer 403, and the browser logs that.
   const known = await resolveIamIdentity(accessKeyId, secretAccessKey);
-  if (known?.user && !known.user.is_admin) return { ok: false, status: 403, error: NOT_ADMIN_TEXT };
+  if (known?.user && !known.user.is_admin) return { ok: false, status: 403, error: NOT_ADMIN_TEXT, otherAddress: deniedReasonOf(known.user.permissions) === 'other-address' };
   try {
     const locked = await signInRequest('/api/admin/login-as', {
       access_key_id: accessKeyId,

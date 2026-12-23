@@ -29,6 +29,7 @@ import {
   isOn,
   offEffect,
   onEffect,
+  localReceiversSubtitle,
   sendSubtitle,
   settingsOf,
   shortError,
@@ -194,11 +195,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
 
   const live = destinations.some(isLive);
   const needLocal = outbox.data?.needs_allow_local ?? [];
-  const localSubtitle = !localSetting.value
-    ? 'Only https:// URLs on public addresses'
-    : needLocal.length > 0
-      ? `${needLocal.join(', ')} ${needLocal.length === 1 ? 'posts' : 'post'} to http:// or a local address: change or remove ${needLocal.length === 1 ? 'it' : 'them'} before you turn this off`
-      : 'URLs on http:// and on private and loopback addresses are allowed. Cloud-metadata and link-local addresses stay refused';
+  const localSubtitle = localReceiversSubtitle(localSetting.value, needLocal);
   // A toast Retry repeats the action the user confirmed, so it does not ask again.
   const setEnabled = (value: boolean) =>
     setAsk(

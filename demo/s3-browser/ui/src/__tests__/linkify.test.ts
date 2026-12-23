@@ -1,7 +1,10 @@
 /** src/linkifyDocUrl.ts */
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { docsUrlToInAppHref, splitLinkSegments } from '../linkifyDocUrl';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DOC_LABELS, docsUrlToInAppHref, splitLinkSegments } from '../linkifyDocUrl';
 
 test('docsUrlToInAppHref', () => {
   // The doc-link rewrite mirrors docsBundle.ts pathToId flattening (slash → dash).
@@ -31,11 +34,11 @@ test('splitLinkSegments', () => {
   assert.equal(segs[1].kind, 'link');
   assert.equal(segs[1].href, '/_/docs/how-to-backend-capability-validation');
   // Review finding 12: a docs link reads as a label, never as a raw URL.
-  assert.equal(segs[1].text, 'How to check a backend');
+  assert.equal(segs[1].text, 'the backend check guide');
 
   // Trailing prose punctuation stays out of the link.
   const withDot = splitLinkSegments('see https://deltaglider.com/docs/faq.');
-  assert.equal(withDot[1].text, 'Open the docs page');
+  assert.equal(withDot[1].text, 'the docs');
   assert.equal(withDot[1].href, '/_/docs/faq');
   assert.equal(withDot[2].text, '.');
 
@@ -69,8 +72,38 @@ test('splitLinkSegments links an in-app docs path and keeps the prose full stop 
     segs.map((s) => [s.kind, s.text, s.href]),
     [
       ['text', 'An operator can allow it in the server configuration. See ', undefined],
-      ['link', 'Open the docs page', '/_/docs/reference-configuration#s3-backend'],
+      ['link', 'the S3 backend docs', '/_/docs/reference-configuration#s3-backend'],
       ['text', '.', undefined],
     ],
   );
+});
+
+// R19-6: the label reads after "See"; every docs URL the server writes has a label of its own.
+test('a docs link label completes the sentence "See …."', () => {
+  const rustRoot = fileURLToPath(new URL('../../../../../src', import.meta.url));
+  const rustFiles = (dir: string): string[] =>
+    readdirSync(dir).flatMap((n) => {
+      const f = join(dir, n);
+      return statSync(f).isDirectory() ? rustFiles(f) : f.endsWith('.rs') ? [f] : [];
+    });
+  const urls = new Set<string>();
+  for (const f of rustFiles(rustRoot)) {
+    const text = readFileSync(f, 'utf8');
+    for (const m of text.matchAll(/https:\/\/deltaglider\.com\/docs\/[A-Za-z0-9/_.#-]*[A-Za-z0-9_]|\/_\/docs\/[A-Za-z0-9/_.#-]*[A-Za-z0-9_]/g)) {
+      urls.add(m[0].startsWith('/_/docs/') ? `https://deltaglider.com/docs/${m[0].slice('/_/docs/'.length)}` : m[0]);
+    }
+  }
+  assert.ok(urls.size >= 4, `found ${urls.size} docs urls in the server source`);
+  for (const url of urls) {
+    assert.ok(DOC_LABELS[url], `no link label for ${url}`);
+    const segs = splitLinkSegments(`See ${url}.`);
+    assert.deepEqual(
+      segs.map((x) => x.text).join(''),
+      `See ${DOC_LABELS[url]}.`,
+    );
+    assert.match(DOC_LABELS[url], /^the /, `${url} label does not read after "See"`);
+  }
+  // A page with no label reads "See the docs."
+  assert.equal(splitLinkSegments('See https://deltaglider.com/docs/faq.').map((x) => x.text).join(''), 'See the docs.');
+  assert.equal(splitLinkSegments('See /_/docs/faq.').map((x) => x.text).join(''), 'See the docs.');
 });

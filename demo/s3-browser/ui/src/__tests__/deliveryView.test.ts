@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+  localReceiversSubtitle,
   DESTINATIONS_CAPTION,
   SECRET_MASK,
   allowLocalOnEffect,
@@ -477,4 +478,14 @@ test('every server fact is held by a text row or has a reason', () => {
 
 test('every cite of a server fact names code that holds its token', () => {
   expect(citeProblems(FACTS)).toEqual([]);
+});
+
+// R19-9: the Allow Local Receivers text names at most three destinations and counts the rest.
+test('the local receivers subtitle stays short for many destinations', () => {
+  const many = Array.from({ length: 60 }, (_, i) => `hook-${i}`);
+  const text = localReceiversSubtitle(true, many);
+  expect(text).toBe('hook-0, hook-1, hook-2 and 57 more post to http:// or a local address: change or remove them before you turn this off');
+  expect(localReceiversSubtitle(true, ['a'])).toBe('a posts to http:// or a local address: change or remove it before you turn this off');
+  expect(localReceiversSubtitle(false, many)).toBe('Only https:// URLs on public addresses');
+  expect(localReceiversSubtitle(true, [])).toMatch(/^URLs on http:\/\/ and on private/);
 });

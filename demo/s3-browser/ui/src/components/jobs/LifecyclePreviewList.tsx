@@ -5,6 +5,7 @@ import { approxTimeUntil } from '../../jobsView';
 import { ErrorState, LoadingState } from '../StatePlaceholders';
 import { lifecycleActionCounts, lifecycleActionLabel, lifecycleSkipText, previewAgeText } from './lifecycleText';
 import { formatDateTime, formatClock, formatDate } from '../../dateTime';
+import { PAGER_LOCALE } from '../pagerLocale';
 
 const { Text } = Typography;
 
@@ -91,7 +92,7 @@ export default function LifecyclePreviewList({ preview, loading, error, onRetry,
         size="small"
         rowKey={(c) => `${c.bucket}/${c.key}`}
         dataSource={preview.candidates}
-        pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+        pagination={{ locale: PAGER_LOCALE, pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
         locale={{ emptyText: 'Nothing to do: no object matches the rule now.' }}
         columns={[
           {

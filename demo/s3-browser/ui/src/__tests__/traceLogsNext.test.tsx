@@ -256,6 +256,32 @@ describe('System Logs', () => {
     setItem.mockRestore();
   });
 
+  // R19-10: hundreds of lines are one tab stop; the arrow keys move between them.
+  test('the log list is one tab stop and the arrow keys move between the lines', async () => {
+    http.on('GET', '/_/api/admin/logs', json({ ...backlog('l1', 'l2', 'l3', 'l4'), entries: [4, 3, 2, 1].map((n) => entry(`line ${n}`, {}, 100 + n)) }));
+    const user = userEvent.setup();
+    screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    const list = await screen.findByRole('list', { name: 'Log lines' });
+    const summaries = [...list.querySelectorAll('summary')] as HTMLElement[];
+    expect(summaries.map((x) => x.tabIndex)).toEqual([0, -1, -1, -1]);
+    summaries[0].focus();
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(summaries[2]).toHaveFocus();
+    expect(summaries.map((x) => x.tabIndex)).toEqual([-1, -1, 0, -1]);
+    await user.keyboard('{End}');
+    expect(summaries[3]).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(summaries[0]).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(summaries[0]).toHaveFocus();
+    // Enter and Space open the focused line natively (jsdom has no summary activation: the browser spec checks it).
+    await user.keyboard('{ArrowDown}');
+    expect(summaries[1]).toHaveFocus();
+    // Tab leaves the list: no other line takes it.
+    await user.tab();
+    expect(list.contains(document.activeElement)).toBe(false);
+  });
+
   test('a backlog the proxy cut says that older matching lines exist', async () => {
     http.on('GET', '/_/api/admin/logs', json({ ...backlog('a'), truncated: true }));
     screenOf(<LogsView onSessionExpired={vi.fn()} />);

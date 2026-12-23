@@ -10,7 +10,7 @@ type Props = Omit<ComponentProps<typeof SettingsPage>, 'route'> & { target: Admi
 export default function GatedSettingsScreen({ target, onBack, ...props }: Props) {
   const gate = useAdminGate('next');
   if (gate.checkingSession) return <GateLoading label="Checking your session" />;
-  if (gate.accessDenied) return <AdminAccessDenied onBack={onBack} />;
+  if (gate.accessDenied) return <AdminAccessDenied onBack={onBack} reason={gate.deniedReason} />;
   if (!gate.authed) {
     return (
       <AdminLogin

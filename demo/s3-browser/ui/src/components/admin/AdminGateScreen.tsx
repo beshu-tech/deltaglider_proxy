@@ -15,7 +15,7 @@ export function AdminGateScreen({ gate, onBack }: { gate: AdminGate; onBack: () 
     );
   }
   if (gate.authed) return null;
-  if (gate.accessDenied) return <AdminAccessDenied onBack={onBack} />;
+  if (gate.accessDenied) return <AdminAccessDenied onBack={onBack} reason={gate.deniedReason} />;
   return (
     <AdminLoginGate
       externalProviders={gate.externalProviders}

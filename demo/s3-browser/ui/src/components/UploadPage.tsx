@@ -340,6 +340,9 @@ export default function UploadPage({
   };
 
   const hasFiles = pendingFiles.length > 0 || queue.length > 0;
+  // A read-only start folder is a neutral hint until the user adds a file or edits the folder.
+  const destActed = hasFiles || destination !== prefix;
+  const destShowsError = destError !== null && (pathError !== null || destActed);
   const card: CSSProperties = {
     marginBottom: SPACE.lg,
     padding: SPACE.md,
@@ -392,11 +395,11 @@ export default function UploadPage({
           {/* Full target path readout: bucket / prefix — the landing spot. An
               invalid path is shown in the error colour, never as accepted (D29). */}
           <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xxs, marginBottom: SPACE.sm, flexWrap: 'wrap', fontFamily: 'var(--font-mono)', fontSize: 14 }}>
-            <CloudUploadOutlined aria-hidden="true" style={{ color: destError ? ACCENT_RED : ACCENT_BLUE }} />
+            <CloudUploadOutlined aria-hidden="true" style={{ color: destShowsError ? ACCENT_RED : ACCENT_BLUE }} />
             <Text style={{ color: TEXT_SECONDARY, fontFamily: 'var(--font-mono)' }}>{bucket}</Text>
             <Text style={{ color: TEXT_MUTED }} aria-hidden="true">/</Text>
             {normalizedDest ? (
-              <Text strong style={{ color: destError ? ACCENT_RED : ACCENT_BLUE, fontFamily: 'var(--font-mono)', textDecoration: pathError ? 'line-through' : undefined }} aria-live="polite">
+              <Text strong style={{ color: destShowsError ? ACCENT_RED : ACCENT_BLUE, fontFamily: 'var(--font-mono)', textDecoration: pathError ? 'line-through' : undefined }} aria-live="polite">
                 {pathError ? destination : `${normalizedDest}/`}
               </Text>
             ) : (
@@ -413,7 +416,7 @@ export default function UploadPage({
               options={folderSuggestions}
               placeholder="folder/ (optional)"
               aria-label="Destination path prefix. Type to complete an existing folder."
-              invalid={Boolean(destError)}
+              invalid={destShowsError}
               style={{ flex: 1 }}
             />
             <Button icon={<FolderAddOutlined />} onClick={handleNewFolder}>
@@ -426,10 +429,11 @@ export default function UploadPage({
             </Text>
           )}
           {destReadOnly && (
-            <div role="alert" style={{ ...ui(12, ACCENT_RED), marginTop: SPACE.xs }}>
+            <div role={destActed ? 'alert' : undefined} style={{ ...ui(12, destActed ? ACCENT_RED : TEXT_SECONDARY), marginTop: SPACE.xs }}>
               <div>
-                You cannot upload to {bucket}/{normalizedDest ? `${normalizedDest}/` : ''}: your account has no write
-                permission there.
+                {destActed
+                  ? `You cannot upload to ${bucket}/${normalizedDest ? `${normalizedDest}/` : ''}: your account has no write permission there.`
+                  : 'Your account can upload only to some folders of this bucket.'}
               </div>
               {writablePrefixes.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: SPACE.xs, marginTop: SPACE.xs, color: TEXT_SECONDARY }}>

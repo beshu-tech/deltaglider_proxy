@@ -66,7 +66,7 @@ test('a refusal of Resume renders as an alert with a clickable doc link', async 
   render({ verdict: 'cas-verified', via: 'probe' });
   await userEvent.setup().click(screen.getByRole('button', { name: 'Resume the conversion of db-archive' }));
   const alert = await screen.findByRole('alert');
-  expect(within(alert).getByRole('link', { name: 'How to check a backend' })).toHaveAttribute(
+  expect(within(alert).getByRole('link', { name: 'the backend check guide' })).toHaveAttribute(
     'href',
     '/_/docs/how-to-backend-capability-validation',
   );

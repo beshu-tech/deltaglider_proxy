@@ -15,6 +15,7 @@
 import type { LifecycleRuleConfig, ReplicationRuleConfig } from '../../adminApi';
 import { v } from '../../validation';
 import { normalizePrefix } from '../../storagePath';
+import { bucketNameError } from '../../bucketName';
 import { lifecycleRuleFieldErrors, replicationRuleFieldErrors } from './humanDuration';
 
 export type RuleFieldErrors = Partial<Record<string, string>>;
@@ -62,6 +63,9 @@ function replicationDestinationError(
 ): string | null {
   const dst = rule.destination.bucket.trim();
   if (!dst) return 'Choose the bucket to copy into.';
+  // A name that cannot be a bucket gets its own error, never "create it first".
+  const invalid = bucketNameError(dst);
+  if (invalid) return invalid;
   const overlap = replicationScopeOverlap(rule);
   if (overlap === 'holds-source') {
     return 'The destination holds the source. Use another bucket, or a destination prefix outside the source prefix.';
@@ -77,6 +81,8 @@ function replicationDestinationError(
 function replicationSourceError(rule: ReplicationRuleConfig, exists?: (bucket: string) => boolean | null): string | null {
   const src = rule.source.bucket.trim();
   if (!src) return 'Choose the bucket to copy from.';
+  const invalid = bucketNameError(src);
+  if (invalid) return invalid;
   return exists?.(src) === false ? `The bucket ${src} does not exist. Create it first.` : null;
 }
 
@@ -102,7 +108,7 @@ export function lifecycleRuleErrors(
 ): RuleFieldErrors {
   const out: RuleFieldErrors = {};
   put(out, 'name', nameError(rule, rules));
-  put(out, 'bucket', rule.bucket.trim() ? null : 'Choose the bucket that this rule cleans up.');
+  put(out, 'bucket', rule.bucket.trim() ? bucketNameError(rule.bucket.trim()) : 'Choose the bucket that this rule cleans up.');
   Object.assign(out, lifecycleRuleFieldErrors(rule));
   const action = typeof rule.action === 'object' ? rule.action : null;
   if (action?.type === 'retain-newest') {

@@ -72,3 +72,18 @@ test('a file over max_object_size or the remaining quota is refused before uploa
   expect(screen.getByRole('listitem', { name: 'big.bin: refused' })).toBeInTheDocument();
   vi.unstubAllGlobals();
 });
+
+test('R19-19: a read-only start folder with no file staged is a neutral hint until the user acts', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(
+    <UploadPage prefix="" canWrite={(p) => p.startsWith('uploads/')} writablePrefixes={['uploads/']} onBack={() => {}} onDone={() => {}} />,
+  );
+  expect(screen.queryByText(/You cannot upload to/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(destInput()).not.toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getByText('Your account can upload only to some folders of this bucket.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'uploads/' })).toBeInTheDocument();
+  await user.type(destInput(), 'x');
+  expect(await screen.findByText(/You cannot upload to releases\/x\//)).toBeInTheDocument();
+  expect(destInput()).toHaveAttribute('aria-invalid', 'true');
+});

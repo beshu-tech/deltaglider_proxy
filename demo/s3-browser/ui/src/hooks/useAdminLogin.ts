@@ -2,9 +2,10 @@
 import { useState } from 'react';
 import { adminLogin } from '../adminApi';
 import { initFromSession } from '../s3client';
+import { DENIED_TEXT, type DeniedReason } from '../adminDenial';
 
 export const ADMIN_GATE_TEXT = {
-  denied: "Your account has no admin rights, so Settings is not available to it. The file browser still works with your account's permissions. To change settings, ask an administrator to grant your account the \"admin\" action.",
+  denied: (reason: DeniedReason) => DENIED_TEXT[reason],
   /** The note of a Settings gate over a file-browser session: with open access nobody signed in, so it never says so. */
   browserSession: (openAccess: boolean) =>
     openAccess

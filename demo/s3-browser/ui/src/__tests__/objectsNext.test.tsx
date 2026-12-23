@@ -1,5 +1,5 @@
 // The Objects screen offers only what the sign-in may do: row Delete and the Settings views.
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { IamPermission, WhoamiResponse } from '../adminApi';
@@ -203,6 +203,22 @@ test('a bucket that does not exist offers no folder action, also not by the / ke
   expect(screen.queryByRole('button', { name: /^Upload/ })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Filter Objects' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Folder Menu' })).toBeNull();
+  await userEvent.setup().keyboard('/');
+  expect(screen.queryByRole('searchbox')).toBeNull();
+});
+
+test('R19-14: an account with no buckets sees No Buckets with no filter, no folder menu and no side column', async () => {
+  mockBucketList(http, []);
+  mockBucketProbe(http, 'releases', 200, '');
+  show(READER, false, { objects: [] }, vi.fn(), false);
+  await screen.findByText('No Buckets');
+  // The probe of the unlisted bucket ends first, so the buttons are absent for the right reason.
+  await waitFor(() => expect(http.callsTo('HEAD', '/releases/')).toHaveLength(1));
+  await act(async () => {});
+  expect(screen.queryByRole('button', { name: 'Filter Objects' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Folder Menu' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Main Menu' })).toBeInTheDocument();
+  expect(document.querySelector('.next-side')).toBeNull();
   await userEvent.setup().keyboard('/');
   expect(screen.queryByRole('searchbox')).toBeNull();
 });

@@ -39,7 +39,7 @@ test('a non-CAS backend: the bucket key choice is disabled, with the reason and 
   const notice = screen.getByTestId('atomic-writes-missing');
   expect(notice).toHaveTextContent('Encryption with a proxy key is not available on backend b2: it does not support atomic writes (conditional writes), which encryption needs');
   // The doc link reads as a label, not as a raw URL (review finding 12).
-  expect(within(notice).getByRole('link', { name: 'How to check a backend' })).toHaveAttribute('href', expect.stringContaining('backend-capability-validation'));
+  expect(within(notice).getByRole('link', { name: 'the backend check guide' })).toHaveAttribute('href', expect.stringContaining('backend-capability-validation'));
   expect(within(notice).getByRole('button', { name: /Check again/ })).toBeInTheDocument();
 });
 

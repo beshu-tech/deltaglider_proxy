@@ -27,3 +27,13 @@ test('a down backend is said instead of "Updated", and a failed refresh still wi
   );
   expect(metricsFreshness(NOW - 5000, new ApiError('Metrics scrape failed', 503), NOW, one)?.text).toMatch(/^The last refresh failed\./);
 });
+
+test('R19-15: a panel that did not load is named, and "Updated" is not claimed for it', () => {
+  expect(metricsFreshness(NOW - 5000, null, NOW, [], 'Storage Savings')).toEqual({
+    text: 'Storage Savings did not load. The other figures were updated 5s\u00A0ago',
+    stale: true,
+  });
+  const one = [{ name: 'hetzner', status: 'unreachable' as const }];
+  expect(metricsFreshness(NOW - 5000, null, NOW, one, 'Storage Savings')?.text).toMatch(/^Storage Savings did not load\. The backend “hetzner” does not answer\./);
+  expect(metricsFreshness(NOW - 5000, new ApiError('Metrics scrape failed', 503), NOW, [], 'Storage Savings')?.text).toMatch(/^The last refresh failed\./);
+});

@@ -4,6 +4,7 @@
  * the header had no way to the upload page.
  */
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import TopBar from '../components/TopBar';
 import { renderWithQuery } from '../test/render';
@@ -55,4 +56,16 @@ test('a phone header has no shortcuts button: it left no room for the menu butto
   expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull();
   bar({ isMobile: false, onShowShortcuts: () => {} });
   expect(screen.getByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+});
+
+// R19-14: an account with no bucket has no folder to filter or refresh.
+test('no buckets: no filter, no refresh, no "/" filter, and no menu button on a phone', async () => {
+  bar({ bucket: '', noBuckets: true, onShowShortcuts: () => {} });
+  expect(screen.queryByRole('button', { name: 'Filter this folder' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Refresh object list' })).toBeNull();
+  await userEvent.setup().keyboard('/');
+  expect(screen.queryByRole('textbox', { name: 'Filter objects and folders' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+  bar({ bucket: '', noBuckets: true, isMobile: true });
+  expect(screen.queryByRole('button', { name: 'Open navigation menu' })).toBeNull();
 });

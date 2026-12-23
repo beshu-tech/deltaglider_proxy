@@ -521,6 +521,8 @@ export default function App() {
   canAdminRef.current = canAdmin;
   // A folder without write access offers no Upload entry (R1-13); the upload page still opens by its address.
   const uploadOffered = uploadEntryOffered(view, caps);
+  // No bucket in the list, none to add and no way in: no sidebar column, and no filter or refresh in the header.
+  const sideEmpty = bucketCount === 0 && !bucketsNeedSignIn && !canCreateBucket && !uploadOffered;
   // The upload page opens at the folder the user is in, even a read-only one:
   // it says so there and offers the writable prefixes (never a silent move).
   const uploadPrefix = s3.prefix;
@@ -771,6 +773,7 @@ export default function App() {
             onUploadClick={openUpload}
             onBucketChange={handleBucketChange}
             onBucketsChanged={setBucketCount}
+            hideWhenEmpty={sideEmpty}
             onBucketNamesChanged={handleBucketNames}
             createBucketFocusSignal={createBucketFocusSignal}
             canCreateBucket={canCreateBucket}
@@ -797,6 +800,7 @@ export default function App() {
               onNavigate={s3.navigate}
               isMobile={isMobile}
               onMenuClick={() => setSiderOpen(true)}
+              noBuckets={sideEmpty}
               onRefresh={s3.mutate}
               canRefresh={caps.canReadFolder}
               searchQuery={s3.searchQuery}

@@ -68,9 +68,9 @@ function MeterCard({ title, rows, empty, caption, max, mono = true, wide }: { ti
 }
 
 /** When the figures are from, and that the last refresh failed when it did (the proxy is down or the session ended). */
-function Freshness({ updatedAt, error, down }: { updatedAt: number; error: unknown; down: DownBackend[] }) {
+function Freshness({ updatedAt, error, down, notLoaded }: { updatedAt: number; error: unknown; down: DownBackend[]; notLoaded: string }) {
   const now = useNow(1000);
-  const f = metricsFreshness(updatedAt, error, now, down);
+  const f = metricsFreshness(updatedAt, error, now, down, notLoaded);
   if (!f) return null;
   return (
     <p className="next-caption" role={f.stale ? 'alert' : undefined}>
@@ -118,7 +118,7 @@ function useSavings(costRate: number, down: DownBackend[]) {
             ? `The buckets cannot be listed. ${downBackendsSentences(down)}`
             : 'No buckets'
           : null;
-  return { pending: usage.isPending || buckets.isPending, problem, figures, scan };
+  return { pending: usage.isPending || buckets.isPending, problem, figures, scan, loadFailed: usage.isError || buckets.isError };
 }
 
 type Savings = ReturnType<typeof useSavings>;
@@ -341,7 +341,7 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
   const head = (
     <ListHead title="Dashboard" path="dashboard" refreshing={metrics.isFetching && !metrics.isPending && !auto} onRefresh={refetch}>
       {f.caption && <p className="next-caption">{f.caption}</p>}
-      <Freshness updatedAt={metrics.dataUpdatedAt} error={metrics.error} down={down} />
+      <Freshness updatedAt={metrics.dataUpdatedAt} error={metrics.error} down={down} notLoaded={savings.loadFailed ? 'Storage Savings' : ''} />
     </ListHead>
   );
   if (metrics.isPending)
@@ -356,7 +356,7 @@ export function DashboardView({ version, onSessionExpired }: { version?: string;
     return (
       <>
         {head}
-        <LoadFailed title="The Metrics Cannot Be Loaded" error={metrics.error} onRetry={refetch} />
+        <LoadFailed title="Metrics Cannot Be Loaded" error={metrics.error} onRetry={refetch} />
       </>
     );
 

@@ -217,8 +217,8 @@ export default function ObjectsPage({
   // The admin config says which buckets anonymous clients read and what each quota is.
   const adminConfig = useAdminConfig({ enabled: adminSession });
   const storageStatus = useStorageStatus(adminSession);
-  // Upload, Filter and the Folder Menu act on a folder: none without a sign-in or a bucket.
-  const folderActions = !signInNeeded && !bucketMissing;
+  // Upload, Filter and the Folder Menu act on a folder: none without a sign-in, a bucket to open or a bucket in the list.
+  const folderActions = !signInNeeded && !bucketMissing && buckets?.length !== 0;
   // Search Bucket… replaces the listing of the folder on screen (its URL holds the text).
   const searchOpen = find.open && folderActions && Boolean(bucket);
   // Uploads go into the folder on screen: only with write access there.

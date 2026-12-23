@@ -7,6 +7,7 @@ import type { SlackMode } from '../slackView';
 import { needsAllowLocal } from './outboundAddress';
 import { quantity } from '../utils';
 import { fieldSentence } from './usersView';
+import { nameList } from './backendsView';
 
 /** What the section GET sends in place of a stored secret; sent back, the server puts the stored value in its place by destination name and field. */
 export const SECRET_MASK = '__redacted__';
@@ -86,6 +87,14 @@ export const isOn = (d: Destination) => d.enabled !== false;
 export const isLive = (d: Destination) => isOn(d) && hasTarget(d);
 
 export const isActive = (s: Pick<DeliverySettings, 'enabled' | 'destinations'>) => s.enabled && s.destinations.some(isLive);
+
+/** The subtitle of Allow Local Receivers: the destinations that block a turn-off are named up to three, then counted. */
+export function localReceiversSubtitle(allowLocal: boolean, needLocal: string[]): string {
+  if (!allowLocal) return 'Only https:// URLs on public addresses';
+  if (needLocal.length === 0) return 'URLs on http:// and on private and loopback addresses are allowed. Cloud-metadata and link-local addresses stay refused';
+  const one = needLocal.length === 1;
+  return `${nameList(needLocal)} ${one ? 'posts' : 'post'} to http:// or a local address: change or remove ${one ? 'it' : 'them'} before you turn this off`;
+}
 
 /** The subtitle of Send Events: what the dispatcher does now (config_sections.rs is_active). */
 export function sendSubtitle(s: Pick<DeliverySettings, 'enabled' | 'destinations'>): string {

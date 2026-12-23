@@ -360,7 +360,7 @@ describe('Dashboard', () => {
     http.on('GET', '/_/metrics', text('', 500));
     const user = userEvent.setup();
     board();
-    expect(await screen.findByRole('heading', { name: 'The Metrics Cannot Be Loaded' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Metrics Cannot Be Loaded' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 2, name: 'Requests' })).toBeNull();
     http.on('GET', '/_/metrics', text(''));
     await user.click(screen.getByRole('button', { name: 'Retry' }));
@@ -457,5 +457,8 @@ describe('Dashboard', () => {
     await waitFor(() => expect(group.textContent).toMatch(/\S/));
     expect(group.textContent).not.toMatch(/500/);
     expect(screen.getByRole('heading', { level: 2, name: 'Requests' })).toBeInTheDocument();
+    // R19-15: the header does not claim "Updated" for the panel that failed.
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/^Storage Savings did not load\..*The other figures were updated/));
+    expect(screen.queryByText(/^Updated /)).toBeNull();
   });
 });

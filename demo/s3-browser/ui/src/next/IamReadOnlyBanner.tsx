@@ -1,7 +1,6 @@
 import { Link } from 'react-aria-components';
 import { Banner } from '../kit/Shell';
 import { iamSourceNote } from '../iamSourceView';
-import { fieldSentence } from './usersView';
 import { settingsHref } from './settingsNav';
 
 const SYSTEM = settingsHref({ page: 'system' });
@@ -16,8 +15,8 @@ export function IamReadOnlyBanner({
   iamMode: 'gui' | 'declarative' | undefined;
   loadError: string;
 }) {
-  if (iamMode === 'declarative') return <Banner>{`Read-only: the YAML configuration owns ${subject}`}</Banner>;
-  if (loadError) return <Banner>{`Read-only: the IAM mode did not load. ${fieldSentence(loadError)}`}</Banner>;
+  if (iamMode === 'declarative') return <Banner>{`Read-only: the YAML configuration owns ${subject}.`}</Banner>;
+  if (loadError) return <Banner>Read-only: the IAM mode did not load, so nothing can be changed here.</Banner>;
   return null;
 }
 

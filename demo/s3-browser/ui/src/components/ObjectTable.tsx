@@ -22,6 +22,7 @@ import { storageChip } from '../deltaSummary';
 import { useIsNarrow } from '../useIsNarrow';
 import type { RowKey } from '../rowKey';
 import { formatClock, formatDateTime } from '../dateTime';
+import { PAGER_LOCALE } from './pagerLocale';
 
 /** The minimum table width (fixed columns ~370 + a Name minimum). */
 const TABLE_MIN_WIDTH = 700;
@@ -642,6 +643,7 @@ export default function ObjectTable({
           rowKey="rowKey"
           showSorterTooltip={false} /* Ant Design 6 rc-table renders sort tooltips inline in <th>, causing layout shift */
           pagination={{
+            locale: PAGER_LOCALE,
             pageSize,
             current: currentPage,
             onChange: (page) => setCurrentPage(page),

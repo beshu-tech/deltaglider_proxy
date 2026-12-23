@@ -48,6 +48,8 @@ interface Props {
   /** Open the upload page. On a phone the header has an upload icon: the
    *  sidebar drawer was the only way there (D51). */
   onUpload?: () => void;
+  /** The account has no bucket: no folder to filter or refresh, and no sidebar behind the menu button. */
+  noBuckets?: boolean;
 }
 
 function SearchInput({
@@ -109,7 +111,7 @@ function SearchInput({
   );
 }
 
-export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuClick, onRefresh, searchQuery, onSearchChange, refreshing, canRefresh = true, canAdmin = false, onShowShortcuts, accountMenu, onOpenSettings, deltaSummary = null, bucketMissing = false, onUpload }: Props) {
+export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuClick, onRefresh, searchQuery, onSearchChange, refreshing, canRefresh = true, canAdmin = false, onShowShortcuts, accountMenu, onOpenSettings, deltaSummary = null, bucketMissing = false, onUpload, noBuckets = false }: Props) {
   const { ACCENT_BLUE, TEXT_MUTED, BORDER } = useColors();
   const { isDark, toggleTheme } = useTheme();
   // Open when the URL already carries a filter (?q= from a deep link, reload
@@ -128,7 +130,7 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
   // "/" opens search — the usual web convention, and the box is otherwise
   // reachable only through the magnifier icon.
   useDocumentEvent('keydown', (e) => {
-    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || noBuckets) return;
     if (isTypingTarget(e.target) || anyOverlayOpen()) return;
     e.preventDefault();
     // Mount the box and focus it in this same tick, or the first characters
@@ -169,7 +171,7 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
           on desktop. overflow:hidden keeps anything here from ever covering
           the action icons on the right. */}
       <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: SPACE.sm, overflow: 'hidden' }}>
-        {isMobile && (
+        {isMobile && !noBuckets && (
           <>
             <IconButton type="text" icon={<MenuOutlined />} onClick={onMenuClick} size="small" label="Open navigation menu" />
           </>
@@ -220,7 +222,7 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
             size="small"
             style={{ width: 160 }}
           />
-        ) : (
+        ) : !noBuckets && (
           <IconButton
               ref={searchButton}
               type="text"
@@ -241,7 +243,7 @@ export default function TopBar({ bucket, prefix, onNavigate, isMobile, onMenuCli
             style={{ color: TEXT_MUTED }}
           />
         )}
-        {canRefresh && !bucketMissing && (
+        {canRefresh && !bucketMissing && !noBuckets && (
           <IconButton
             type="text"
             icon={<ReloadOutlined spin={refreshing} />}

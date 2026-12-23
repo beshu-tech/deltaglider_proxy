@@ -1,5 +1,5 @@
 import { formatDateTime } from '../dateTime';
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { LogEntry } from '../adminApi';
 import { useDebounced } from '../hooks/useDebounced';
 import { BoxedGroup, EntryRow, SelectRow, SwitchRow } from '../kit/BoxedList';
@@ -74,19 +74,46 @@ export function LogsView({ onSessionExpired }: { onSessionExpired: () => void })
   );
 }
 
-/** The lines as text, newest first; a line opens to show its full message and fields. */
+const PAGE_STEP = 10;
+
+/** The lines as text, newest first; a line opens to show its full message and fields. One tab stop for the list: the arrow keys, Home, End, Page Up and Page Down move between the lines. */
 function LogList({ lines, wrap }: { lines: LogEntry[]; wrap: boolean }) {
+  const list = useRef<HTMLOListElement>(null);
+  const [current, setCurrent] = useState<number | null>(null);
+  // The line that holds the tab stop: the last one focused while it is listed, else the newest.
+  const stop = lines.some((e) => e.seq === current) ? current : (lines[0]?.seq ?? null);
+  const onKeyDown = (ev: KeyboardEvent<HTMLOListElement>) => {
+    if (wrap || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const at = lines.findIndex((e) => e.seq === Number((ev.target as HTMLElement).closest<HTMLElement>('[data-seq]')?.dataset.seq));
+    if (at < 0) return;
+    const to = ({ ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + PAGE_STEP, PageUp: at - PAGE_STEP, Home: 0, End: lines.length - 1 } as Record<string, number | undefined>)[ev.key];
+    if (to === undefined) return;
+    ev.preventDefault();
+    const seq = lines[Math.min(Math.max(to, 0), lines.length - 1)].seq;
+    setCurrent(seq);
+    list.current?.querySelector<HTMLElement>(`[data-seq="${seq}"] summary`)?.focus();
+  };
   return (
-    <ol data-scroll-x="" className={wrap ? 'next-log next-log--wrap' : 'next-log'} aria-label="Log lines">
+    <ol
+      ref={list}
+      data-scroll-x=""
+      className={wrap ? 'next-log next-log--wrap' : 'next-log'}
+      aria-label="Log lines"
+      onKeyDown={onKeyDown}
+      onFocus={(ev) => {
+        const seq = Number((ev.target as HTMLElement).closest<HTMLElement>('[data-seq]')?.dataset.seq);
+        if (Number.isFinite(seq)) setCurrent(seq);
+      }}
+    >
       {lines.map((e) => (
-        <LogLine key={e.seq} e={e} open={wrap} />
+        <LogLine key={e.seq} e={e} open={wrap} tabStop={e.seq === stop} />
       ))}
     </ol>
   );
 }
 
 // Memoized: a new line renders one row, not every row of the list.
-const LogLine = memo(function LogLine({ e, open }: { e: LogEntry; open: boolean }) {
+const LogLine = memo(function LogLine({ e, open, tabStop }: { e: LogEntry; open: boolean; tabStop: boolean }) {
   const fields = Object.entries(e.fields ?? {});
   const when = new Date(e.ts);
   const time = Number.isNaN(when.getTime()) ? e.ts : formatDateTime(when);
@@ -126,16 +153,16 @@ const LogLine = memo(function LogLine({ e, open }: { e: LogEntry; open: boolean 
   );
   if (open) {
     return (
-      <li className="next-log__line">
+      <li className="next-log__line" data-seq={e.seq}>
         <div className="next-log__summary">{summary}</div>
         {fields.length > 0 && body}
       </li>
     );
   }
   return (
-    <li className="next-log__line">
+    <li className="next-log__line" data-seq={e.seq}>
       <details>
-        <summary className="next-log__summary">{summary}</summary>
+        <summary className="next-log__summary" tabIndex={tabStop ? 0 : -1}>{summary}</summary>
         {body}
       </details>
     </li>

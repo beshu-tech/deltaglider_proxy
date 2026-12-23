@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import '../kit/kit.css';
 import './next.css';
 import type { ExternalProviderInfo } from '../adminApi';
+import type { DeniedReason } from '../adminDenial';
 import { ADMIN_GATE_TEXT, useAdminLogin } from '../hooks/useAdminLogin';
 import { BoxedGroup, EntryRow, LinkRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
@@ -28,14 +29,14 @@ export function GateLoading({ label }: { label: string }) {
 }
 
 /** A user without the admin action: nothing to sign in to. */
-export function AdminAccessDenied({ onBack }: { onBack: () => void }) {
+export function AdminAccessDenied({ onBack, reason = 'no-admin' }: { onBack: () => void; reason?: DeniedReason }) {
   return (
     <main className="next-gate">
       <Placeholder
         level={1}
         icon="lock"
         title="Access Denied"
-        description={ADMIN_GATE_TEXT.denied}
+        description={ADMIN_GATE_TEXT.denied(reason)}
         action={<Button variant="pill" onPress={onBack}>Back to Objects</Button>}
       />
     </main>

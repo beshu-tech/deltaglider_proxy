@@ -119,7 +119,7 @@ test('Delete Group of a group that another admin deleted: the sentence, the dial
 test('declarative IAM: read-only with the reason, and no control that writes', async () => {
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'declarative', env_overrides: [] }));
   screenOf(detail());
-  expect(await screen.findByText('Read-only: the YAML configuration owns groups')).toBeInTheDocument();
+  expect(await screen.findByText('Read-only: the YAML configuration owns groups.')).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Description' })).toBeDisabled();
   for (const name of ['Rename Group…', 'Add Permission Rule…', 'Add Members…', 'Delete Group…', 'Remove ci-uploader']) {
     expect(screen.queryByRole('button', { name })).toBeNull();

@@ -229,7 +229,7 @@ describe('rulesView: forms', () => {
     const f = replicationFormOf(null);
     const e = replicationErrors({ ...f, name: 'taken', batch: '1o', srcBucket: '' }, ['taken']);
     expect(Object.keys(e).sort()).toEqual(['batch_size', 'destination', 'name', 'source']);
-    expect(lifecycleErrors({ ...lifecycleFormOf(null), name: 'l', bucket: 'b' }, [])).toEqual({});
+    expect(lifecycleErrors({ ...lifecycleFormOf(null), name: 'l', bucket: 'releases' }, [])).toEqual({});
   });
   test('errors: a destination bucket that does not exist, or one that holds the source (UX r9 #8)', () => {
     const f = { ...replicationFormOf(null), name: 'r', srcBucket: 'src', dstBucket: 'does-not-exist' };

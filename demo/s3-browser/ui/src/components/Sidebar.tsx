@@ -87,6 +87,8 @@ interface Props {
   onUploadClick: () => void;
   onBucketChange: (bucket: string) => void;
   onBucketsChanged?: (count: number) => void;
+  /** The account has no bucket and nothing to add: no column then (a failed list still shows its retry). */
+  hideWhenEmpty?: boolean;
   /** The listed bucket names, after every listing. When set, a linked
    *  bucket that is not in the list stays at its URL: the caller shows it
    *  as missing instead of the sidebar switching to another bucket. */
@@ -115,6 +117,7 @@ export default function Sidebar({
   onUploadClick,
   onBucketChange,
   onBucketsChanged,
+  hideWhenEmpty = false,
   onBucketNamesChanged,
   createBucketFocusSignal = 0,
   canCreateBucket,
@@ -736,6 +739,8 @@ export default function Sidebar({
       onCreated={handleBucketCreated}
     />
   );
+
+  if (hideWhenEmpty && !loadError) return createBucketModal;
 
   if (isMobile) {
     return (

@@ -60,8 +60,8 @@ test('a refused save shows its reason in the alert colour and scrolls it into vi
   const user = userEvent.setup();
   dialog(vi.fn().mockRejectedValue(new Error('the proxy refused the rule')));
   await user.type(screen.getByRole('textbox', { name: 'Name' }), 'r');
-  await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[0], 'a');
-  await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[1], 'b');
+  await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[0], 'src-bucket');
+  await user.type(screen.getAllByRole('textbox', { name: 'Bucket' })[1], 'dst-bucket');
   await user.click(screen.getByRole('button', { name: 'Add Rule' }));
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent(/refused/i);

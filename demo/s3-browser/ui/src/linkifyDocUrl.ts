@@ -17,7 +17,7 @@ export const CAPABILITY_DOC_URL =
 
 import { pathToId } from './docsBundle';
 
-const DOCS_URL_RE = /^https:\/\/(?:www\.)?deltaglider\.com\/docs\/([A-Za-z0-9/_.-]+)$/;
+const DOCS_URL_RE = /^https:\/\/(?:www\.)?deltaglider\.com\/docs\/([A-Za-z0-9/_.-]+)(?:#([A-Za-z0-9_-]+))?$/;
 
 /** deltaglider.com/docs/<path> → in-app docs route (`/_/docs/<id>`), using the
  *  one `pathToId` the docs bundle itself uses, so the two cannot disagree.
@@ -25,20 +25,28 @@ const DOCS_URL_RE = /^https:\/\/(?:www\.)?deltaglider\.com\/docs\/([A-Za-z0-9/_.
 export function docsUrlToInAppHref(url: string): string | null {
   const m = url.match(DOCS_URL_RE);
   if (!m) return null;
-  return `/_/docs/${pathToId(m[1])}`;
+  return `/_/docs/${pathToId(m[1])}${m[2] ? `#${m[2]}` : ''}`;
 }
 
-/** The link text of a docs page (review finding 12: a person reads a
- *  label, never a raw URL). */
-const DOC_LABELS: Record<string, string> = {
-  [CAPABILITY_DOC_URL]: 'How to check a backend',
+/** The link text of a docs page. It reads after "See" in a sentence, so it is a lower-case noun phrase. */
+export const DOC_LABELS: Record<string, string> = {
+  [CAPABILITY_DOC_URL]: 'the backend check guide',
+  'https://deltaglider.com/docs/reference/configuration#s3-backend': 'the S3 backend docs',
+  'https://deltaglider.com/docs/reference/s3-api-compatibility#reserved-and-normalised-keys': 'the reserved key rules',
+  'https://deltaglider.com/docs/how-to/move-a-bucket-between-backends': 'the guide to move a bucket',
 };
+
+const DOCS_FALLBACK_LABEL = 'the docs';
+
+/** Pure: the link text of a docs page; a page with no entry in DOC_LABELS gets "the docs". */
+function docLabel(url: string): string {
+  return DOC_LABELS[url.replace('://www.', '://')] ?? DOCS_FALLBACK_LABEL;
+}
 
 /** Pure: the link text of `url`: a label for a deltaglider.com docs page,
  *  else the URL itself. */
 function linkLabel(url: string, inApp: string | null): string {
-  if (!inApp) return url;
-  return DOC_LABELS[url.replace('://www.', '://')] ?? 'Open the docs page';
+  return inApp ? docLabel(url) : url;
 }
 
 /** Split a plain message into text/link segments. Trailing prose punctuation
@@ -57,7 +65,7 @@ export function splitLinkSegments(text: string): LinkSegment[] {
     if (trimmed.startsWith('/_/docs/')) {
       // The same route as the deltaglider.com form: one flat id, then the anchor.
       const [path, anchor] = trimmed.slice('/_/docs/'.length).split('#', 2);
-      out.push({ kind: 'link', text: 'Open the docs page', href: `/_/docs/${pathToId(path)}${anchor ? `#${anchor}` : ''}` });
+      out.push({ kind: 'link', text: docLabel(`https://deltaglider.com/docs/${path}${anchor ? `#${anchor}` : ''}`), href: `/_/docs/${pathToId(path)}${anchor ? `#${anchor}` : ''}` });
       last = m.index + trimmed.length;
       continue;
     }

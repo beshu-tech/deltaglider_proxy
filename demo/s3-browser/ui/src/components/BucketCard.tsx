@@ -566,14 +566,14 @@ export default function BucketCard({
     >
       {/* ── Collapsed status row: name + effective-state chips ── */}
       <div
-        role="button"
-        tabIndex={0}
-        aria-expanded={expanded}
+        // A row with a name field is not a button (a field inside a button is nested-interactive, axe): the chevron is the button.
+        {...(onDraftNameChange
+          ? {}
+          : { role: 'button', tabIndex: 0, 'aria-expanded': expanded, onKeyDown: activateOnKey(onToggle) })}
         // No aria-label: the name comes from the visible text (bucket name
         // + chips), so it always contains what the user sees (axe
         // label-content-name-mismatch); aria-expanded says edit/collapse.
         onClick={onToggle}
-        onKeyDown={activateOnKey(onToggle)}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -587,11 +587,30 @@ export default function BucketCard({
           minHeight: 42,
         }}
       >
-        {expanded ? (
-          <DownOutlined aria-hidden style={{ fontSize: 10, color: colors.TEXT_MUTED }} />
-        ) : (
-          <RightOutlined aria-hidden style={{ fontSize: 10, color: colors.TEXT_MUTED }} />
-        )}
+        {(() => {
+          const icon = expanded ? (
+            <DownOutlined aria-hidden style={{ fontSize: 10, color: colors.TEXT_MUTED }} />
+          ) : (
+            <RightOutlined aria-hidden style={{ fontSize: 10, color: colors.TEXT_MUTED }} />
+          );
+          return onDraftNameChange ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={expanded ? 'Collapse the settings of this bucket' : 'Expand the settings of this bucket'}
+              title={expanded ? 'Collapse the settings of this bucket' : 'Expand the settings of this bucket'}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggle();
+              }}
+              style={{ background: 'none', border: 0, padding: 4, cursor: 'pointer', display: 'inline-flex' }}
+            >
+              {icon}
+            </button>
+          ) : (
+            icon
+          );
+        })()}
         {onDraftNameChange ? (
           <span onClick={(e) => e.stopPropagation()} style={{ flex: 1, minWidth: 160 }}>
             <SimpleAutoComplete

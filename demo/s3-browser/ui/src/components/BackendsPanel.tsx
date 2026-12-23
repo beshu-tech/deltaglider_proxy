@@ -14,6 +14,7 @@ import PurgeVersionsBox from './PurgeVersionsBox';
 import { confirmDialog } from '../confirmDialog';
 import { isGone } from '../adminFailure';
 import { focusFirstInvalid } from '../kit/focus';
+import { backendNameError } from '../next/backendsView';
 import { confirmDiscardEdits, NEW_BACKEND_DIRTY_KEY, useDirtyFlag } from '../useDirtyFlag';
 import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, getSectionVersioned, validateSection } from '../adminApi';
 import type { PlainError } from '../adminApi';
@@ -220,6 +221,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   // so on the field itself (a disabled Create button said nothing).
   const [createTried, setCreateTried] = useState(false);
   const nameMissing = !formName.trim();
+  // The name is checked before the endpoint and the connection test, in the order the API and the new interface use.
+  const nameProblem = backendNameError(formName, backends.map((b) => b.name));
   // R3-05: a typed or changed new-backend form asks before the sidebar, Back or Cancel drops it.
   const formDirty =
     showForm &&
@@ -242,7 +245,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
 
   const handleCreate = async () => {
     setCreateTried(true);
-    if (nameMissing || pathInvalid) {
+    if (nameProblem || pathInvalid) {
       focusFirstInvalid();
       return;
     }
@@ -792,10 +795,10 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
             <SectionHeader icon={<PlusOutlined />} title="New backend" />
             <div>
               <FormField label="Name" yamlPath="storage.backends[].name">
-                <Input data-testid="backend-name" aria-label="Backend name" value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="For example local, hetzner, aws-prod" status={createTried && nameMissing ? 'error' : undefined} aria-invalid={createTried && nameMissing} style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 13 }} />
-                {createTried && nameMissing && (
+                <Input data-testid="backend-name" aria-label="Backend name" value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="For example local, hetzner, aws-prod" status={createTried && nameProblem ? 'error' : undefined} aria-invalid={createTried && Boolean(nameProblem)} style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 13 }} />
+                {createTried && nameProblem && (
                   <Text type="danger" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
-                    Enter a name for the backend.
+                    {nameMissing ? 'Enter a name for the backend.' : `${nameProblem}.`}
                   </Text>
                 )}
               </FormField>

@@ -91,5 +91,5 @@ test('the read-only alert of a bucket says the reason once', () => {
   const alert = screen.getByTestId('bucket-read-only');
   const said = (alert.textContent ?? '').match(/does not support atomic writes/g) ?? [];
   expect(said).toHaveLength(1);
-  expect(within(alert).getByRole('link', { name: 'How to check a backend' })).toBeInTheDocument();
+  expect(within(alert).getByRole('link', { name: 'the backend check guide' })).toBeInTheDocument();
 });

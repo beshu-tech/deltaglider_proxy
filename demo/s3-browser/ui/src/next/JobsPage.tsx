@@ -130,7 +130,7 @@ export function JobsList({ search, navigate, onSessionExpired }: PageProps) {
 
   let content;
   if (runs.isLoading) content = <LoadingState label="Loading the jobs" />;
-  else if (!runs.data) content = <LoadFailed title="The Jobs Cannot Be Loaded" error={runs.error} onRetry={() => void runs.refetch()} />;
+  else if (!runs.data) content = <LoadFailed title="Jobs Cannot Be Loaded" error={runs.error} onRetry={() => void runs.refetch()} />;
   else
     content = (
       <BoxedGroup level={2} title="Runs" caption={RETENTION_NOTE}>

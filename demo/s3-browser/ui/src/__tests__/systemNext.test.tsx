@@ -231,6 +231,6 @@ test('the Dashboard shows the paused-disk alert like every Settings page (R1-24)
   renderWithQuery(
     <GatedSettingsScreen target={{ kind: 'page', route: { page: 'dashboard' }, canonical: null }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
   );
-  const alert = await screen.findByRole('alert');
-  expect(alert).toHaveTextContent('Uploads are paused: the disk is full.');
+  // The header may also name a panel that did not load (R19-15): the paused-disk alert is one of the alerts.
+  await waitFor(() => expect(screen.getAllByRole('alert').map((a) => a.textContent).join(' ')).toContain('Uploads are paused: the disk is full.'));
 });

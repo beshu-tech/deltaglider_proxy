@@ -1,6 +1,7 @@
 import { Alert, Button, Input, Space, Typography } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
 import type { ExternalProviderInfo } from '../../adminApi';
+import type { DeniedReason } from '../../adminDenial';
 import { ADMIN_GATE_TEXT, useAdminLogin } from '../../hooks/useAdminLogin';
 import { useColors } from '../../ThemeContext';
 import OAuthProviderList from '../OAuthProviderList';
@@ -8,7 +9,7 @@ import OAuthProviderList from '../OAuthProviderList';
 const { Text } = Typography;
 
 /** IAM user without the admin action: nothing to sign in to. */
-export function AdminAccessDenied({ onBack }: { onBack: () => void }) {
+export function AdminAccessDenied({ onBack, reason = 'no-admin' }: { onBack: () => void; reason?: DeniedReason }) {
   const colors = useColors();
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, background: colors.BG_BASE }}>
@@ -16,7 +17,7 @@ export function AdminAccessDenied({ onBack }: { onBack: () => void }) {
         <LockOutlined style={{ fontSize: 32, color: colors.ACCENT_RED, marginBottom: 12 }} />
         <div><Text className="dg-display" style={{ fontSize: 20 }}>Access Denied</Text></div>
         <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 8, marginBottom: 24 }}>
-          {ADMIN_GATE_TEXT.denied}
+          {ADMIN_GATE_TEXT.denied(reason)}
         </Text>
         <Button type="primary" onClick={onBack}>Back to Browser</Button>
       </div>

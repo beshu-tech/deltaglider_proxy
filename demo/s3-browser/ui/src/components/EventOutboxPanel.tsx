@@ -38,6 +38,7 @@ import {
 import { relativeTime } from '../utils';
 import { countTone, endpointDeliverySummary, eventStatusTone } from '../statusTone';
 import { tint } from '../themeVars';
+import { PAGER_LOCALE } from './pagerLocale';
 
 const { Text } = Typography;
 const DEFAULT_PAGE_SIZE = 50;
@@ -500,6 +501,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
             ),
           }}
           pagination={{
+            locale: PAGER_LOCALE,
             current: page,
             pageSize,
             total,
