@@ -141,7 +141,7 @@ function useActions(
         type="link"
         size="small"
         style={LINK}
-        aria-label={`View the run of ${bucket}`}
+        aria-label={`View run of ${bucket}`}
         onClick={() => openRun(state.jobId!)}
       >
         View run

@@ -289,7 +289,7 @@ export default function JobsPanel({ search }: Props) {
               size="small"
               danger
               style={{ padding: '0 4px', height: 'auto', fontSize: 12 }}
-              aria-label={`${r.progress.failed} failed. Show failures: ${runName(r)}`}
+              aria-label={`Show failures of ${runName(r)}: ${r.progress.failed} failed`}
               title="Show the failed objects"
               onClick={(e) => {
                 // The row click opens the drawer's first tab; this opens Failures.

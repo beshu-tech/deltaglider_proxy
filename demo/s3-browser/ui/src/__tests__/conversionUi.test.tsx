@@ -159,7 +159,7 @@ test('running: the progress of this node\'s job and a link to the run, no Resume
   expect(screen.getByText(/^Now:/)).toContainElement(row);
   expect(screen.getByText(/^Now:/)).toHaveTextContent(/^Now: .* · encrypting the existing objects, 42% · View run$/);
   expect(within(row).queryByRole('button', { name: /^Resume/ })).toBeNull();
-  await user.click(within(row).getByRole('button', { name: 'View the run of db-archive' }));
+  await user.click(within(row).getByRole('button', { name: 'View run of db-archive' }));
   expect(navigate).toHaveBeenCalledWith('/_/admin/jobs?job=maintenance%3A7');
 });
 
@@ -458,8 +458,8 @@ test('review 7: per-bucket buttons on the backend card have unique accessible na
   );
   expect(screen.getByRole('button', { name: 'Resume the conversion of releases' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Resume the conversion of downloads' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'View the run of releases' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'View the run of downloads' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'View run of releases' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'View run of downloads' })).toBeInTheDocument();
 });
 
 test('review 7: the deadline is in the visible text, with no jargon', () => {

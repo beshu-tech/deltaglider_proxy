@@ -322,7 +322,7 @@ function LastRunCell({ row, schedulerOn }: { row: JobRow; schedulerOn: boolean }
           navigate(runsUrl({ rule: row.id }));
         }}
       >
-        All runs →
+        All runs <span aria-hidden>→</span>
       </Button>
     </div>
   );
@@ -851,7 +851,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
                 size="small"
                 danger
                 style={{ padding: '0 4px', height: 'auto', fontSize: 12 }}
-                aria-label={`${failed} failed. Show failures: ${d.row.name}`}
+                aria-label={`Show failures of ${d.row.name}: ${failed} failed`}
                 title="Show the failed objects"
                 onClick={(e) => {
                   // The row click opens the Definition tab; this opens Failures.

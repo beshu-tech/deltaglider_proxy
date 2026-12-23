@@ -42,7 +42,7 @@ afterEach(() => vi.unstubAllGlobals());
 test('the row shows the failure count and it opens the Failures tab', async () => {
   const user = userEvent.setup();
   renderWithQuery(<JobsPanel />);
-  const link = await screen.findByRole('button', { name: '3 failed. Show failures: db-archive' });
+  const link = await screen.findByRole('button', { name: 'Show failures of db-archive: 3 failed' });
   expect(link.closest('[role="row"]')).not.toBeNull();
   // R10-5: the count is shown once (in the meter); the link only says what it opens.
   expect(within(link).getByText('Show failures')).toBeInTheDocument();
