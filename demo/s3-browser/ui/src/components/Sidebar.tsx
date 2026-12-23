@@ -59,6 +59,8 @@ import { useNavigation } from '../NavigationContext';
 import { bucketSettingsUrl, parseViewLocation } from '../urlState';
 import { SPACE } from './shared-styles';
 import { formatDateTime } from '../dateTime';
+import { useAccountDisabled } from '../accountStatus';
+import { ADMIN_FAILURE } from '../adminFailure';
 import { needsSignIn } from '../plainError';
 import { useRecoveryEpoch, useReloadWhileFlagged } from '../backendRecovery';
 import IconButton from './IconButton';
@@ -142,6 +144,7 @@ export default function Sidebar({
   const [loadError, setLoadError] = useState<string | null>(null);
   // The failure is a key that does not sign in: only a new sign-in cures it.
   const [loadSignIn, setLoadSignIn] = useState(false);
+  const accountDisabled = useAccountDisabled();
   const [reloadSignal, setReloadSignal] = useState(0);
   // A backend that answers again: the flags of its buckets are read again.
   const recoveryEpoch = useRecoveryEpoch();
@@ -642,7 +645,7 @@ export default function Sidebar({
             </div>
             <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word' }}>
               {loadSignIn
-                ? 'The access key or the secret key does not sign in. Sign in again with valid credentials.'
+                ? (accountDisabled ? ADMIN_FAILURE.disabled.text : 'The access key or the secret key does not sign in. Sign in again with valid credentials.')
                 : 'A storage backend may be unavailable or rate-limiting requests. This is not the same as having no buckets. The proxy created and deleted nothing.'}
             </div>
             {!loadSignIn && (

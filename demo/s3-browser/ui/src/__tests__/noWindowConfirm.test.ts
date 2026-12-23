@@ -34,7 +34,7 @@ test('only adminApi/core.ts calls fetch; nobody else checks for 401', async () =
   const root = new URL('../', import.meta.url).pathname;
   const RAW_FETCH = /(^|[^\w.])fetch\s*\(/;
   const OWN_401 = /\bstatus\s*[!=]==?\s*401\b|\b401\s*[!=]==?\s*\w*\.?status\b/;
-  const SESSION_PLUMBING = ['src/adminApi/core.ts', 'src/errorHandling.ts'];
+  const SESSION_PLUMBING = ['src/adminApi/core.ts', 'src/errorHandling.ts', 'src/adminFailure.ts'];
   const hits: string[] = [];
   for (const f of await sources(root)) {
     const rel = f.replace(root, 'src/');

@@ -88,7 +88,7 @@ const TEXT: Record<RuleKind, { title: string; path: string; switchTitle: string;
 
 const NOT_SAVED = 'The rule is not saved yet';
 const GONE = 'The rule changed or was removed in the meantime, so nothing was saved';
-const CHANGED = 'The storage settings changed in another tab or by another admin, so nothing was saved. Look again, then retry';
+const CHANGED = 'The storage settings changed in another tab or by another admin, so nothing was saved. The page now shows the current settings. Check them, then make your change again';
 const RULE_CHANGED = 'The rule changed in another tab or by another admin, so nothing was sent. Look at it again';
 
 const jobId = (kind: RuleKind, name: string) => `${kind}:${name}`;

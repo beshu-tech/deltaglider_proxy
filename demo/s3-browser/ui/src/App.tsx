@@ -42,6 +42,8 @@ import { NavigationContext } from './NavigationContext';
 import { canRequestPrefixUsageScan, canSeeBucket, canUse, knowsNoAccess, writablePrefixesForBucket } from './permissions';
 import { askBeforeDroppingEdits, hasEditsToDrop, useUrlRouter } from './useUrlRouter';
 import { requestRelogin } from './sessionRelogin';
+import { sessionEndKind } from './sessionEnd';
+import { ADMIN_FAILURE } from './adminFailure';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
 import { arriveOnMigratedScreen, isNextSearch, settingsItemName, withNextFlag } from './nextUi';
@@ -446,7 +448,20 @@ export default function App() {
 
   // An admin request answered 401 (or "admin session required"): the session
   // is gone on the server, so go back to the sign-in screen and say why.
+  const leavingAdmin = useRef(false);
   const handleSessionExpired = async () => {
+    // A demoted or disabled account: the sentence says so, a new sign-in would not help, and the admin pages close.
+    if (leavingAdmin.current) return;
+    const why = await sessionEndKind();
+    if (why !== 'ended') {
+      leavingAdmin.current = true;
+      if (nextFlag) setToastNotice({ id: Date.now(), title: ADMIN_FAILURE[why].text });
+      else message.warning(ADMIN_FAILURE[why].text);
+      await pollSession();
+      navigateToBrowse();
+      window.setTimeout(() => { leavingAdmin.current = false; }, 2000);
+      return;
+    }
     // Unsaved input: sign in again over the page, so the form stays (R3-03). A cancel falls through to the question.
     const again = hasEditsToDrop() ? await requestRelogin({ background: true }) : false;
     if (again) {

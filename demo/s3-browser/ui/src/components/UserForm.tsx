@@ -12,6 +12,7 @@ import { useCardStyles, SPACE } from './shared-styles';
 import { useFieldValidation } from '../validation';
 import { plainError, type PlainError } from '../plainError';
 import StaleRowAlert from './StaleRowAlert';
+import { goneText, isGone } from '../adminFailure';
 import PlainErrorAlert from './PlainErrorAlert';
 import FormField from './FormField';
 import MaskedSecretInput from './MaskedSecretInput';
@@ -66,6 +67,7 @@ interface UserFormProps {
   /** Mounts the form again with the stored user (after a refused stale save). */
   onReload?: () => void;
 }
+
 
 export default function UserForm({ user, readOnly = false, onSaved, onDeleted, onCancel, onCreated, onSavingChange, onNavigateToGroup, firstUser, onReload }: UserFormProps) {
   const uid = useId();
@@ -185,7 +187,11 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
     } catch (e) {
       // The server's name refusal (400 rule, 409 exists) belongs on the field.
       const fieldError = e instanceof ApiError ? serverNameErrorText('user', e.status, e.detail ?? '') : null;
-      if (isStaleVersion(e)) setStale(true);
+      if (isGone(e)) {
+        // The user left the list: the form closes, so the sentence goes where it stays.
+        message.error(goneText('user'));
+        onDeleted?.();
+      } else if (isStaleVersion(e)) setStale(true);
       else if (fieldError) {
         setServerNameError(fieldError);
         focusFirstInvalid();
@@ -202,7 +208,10 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       await deleteUserMutation.mutateAsync({ id: user.id, version });
       onDeleted?.();
     } catch (e) {
-      if (isStaleVersion(e)) setStale(true);
+      if (isGone(e)) {
+        message.error(goneText('user'));
+        onDeleted?.();
+      } else if (isStaleVersion(e)) setStale(true);
       else setError(plainError(e, 'The proxy could not delete the user.'));
     } finally {
       setDeleting(false);

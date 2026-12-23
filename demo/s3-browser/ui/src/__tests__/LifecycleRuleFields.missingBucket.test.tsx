@@ -14,8 +14,8 @@ const show = (r: LifecycleRuleConfig, buckets: string[]) =>
 
 test('the classic rule editor warns, with the words of the new interface, when the bucket does not exist', () => {
   show(rule(), ['releases']);
-  expect(screen.getByRole('alert')).toHaveTextContent('The bucket nope-bucket does not exist. The rule is saved, but it does nothing until the bucket exists');
-  expect(missingBucketsText(['nope-bucket'])).toBe('The bucket nope-bucket does not exist. The rule is saved, but it does nothing until the bucket exists');
+  expect(screen.getByRole('alert')).toHaveTextContent('The bucket nope-bucket does not exist. The rule is saved, but it does nothing until the bucket exists.');
+  expect(missingBucketsText(['nope-bucket'])).toBe('The bucket nope-bucket does not exist. The rule is saved, but it does nothing until the bucket exists.');
 });
 
 test('it says nothing for a bucket that exists, and nothing while the bucket list is unknown', () => {
@@ -34,6 +34,11 @@ test('a move to a missing destination bucket is named too', () => {
 });
 
 test('two missing buckets say "buckets" and "they exist"', () => {
-  expect(missingBucketsText(['a', 'b'])).toBe('The buckets a and b do not exist. The rule is saved, but it does nothing until they exist');
+  expect(missingBucketsText(['a', 'b'])).toBe('The buckets a and b do not exist. The rule is saved, but it does nothing until they exist.');
   expect(missingBucketsText([])).toBeNull();
+});
+
+test('a name that cannot be a bucket is not called missing: its own error says what is wrong', () => {
+  expect(missingBucketsText(['ab'])).toBeNull();
+  expect(missingBucketsText(['-5', 'gone'])).toBe('The bucket gone does not exist. The rule is saved, but it does nothing until the bucket exists.');
 });

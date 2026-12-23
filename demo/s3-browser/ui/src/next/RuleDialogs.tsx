@@ -13,7 +13,8 @@ import { useTouched } from '../kit/useTouched';
 import { durationError, LIMITS, limitText } from '../components/jobs/humanDuration';
 import { relativeTime } from '../utils';
 import { Callout, DialogError, DialogStatus, Note } from './DialogParts';
-import { failureText } from './errorText';
+import { failureText, sentenceText } from './errorText';
+import { mayRetry } from './retryOffer';
 import { endedText, endedTone } from './ruleRun';
 import {
   carryUnknown,
@@ -257,7 +258,9 @@ const SHOWN_KEYS = 20;
 /** Preview of a saved lifecycle rule, from a new walk; with `onRun`, Run Now asks with its counts. */
 export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpired }: { id: string; name: string; onRun?: () => Promise<void>; onClose: () => void; onSessionExpired: () => void }) {
   const [preview, setPreview] = useState<LifecyclePreview | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // `again`: a repeat can end differently (no answer, a 5xx); a refusal such as a missing bucket would answer the same.
+  const [failure, setFailure] = useState<{ text: string; again: boolean } | null>(null);
+  const error = failure?.text ?? null;
   const [attempt, setAttempt] = useState(0);
   const loading = preview === null && error === null;
   const progress = useLifecyclePreviewProgress(id, loading);
@@ -268,7 +271,7 @@ export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpi
       (e: unknown) => {
         if (!live) return;
         if (isSessionExpired(e)) onSessionExpired();
-        else setError(fieldSentence(failureText(e, 'The proxy did not count the objects')));
+        else setFailure({ text: sentenceText(failureText(e, 'The proxy did not count the objects')), again: mayRetry(e) });
       },
     );
     return () => {
@@ -278,7 +281,7 @@ export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpi
   const effect = preview ? previewEffect(preview) : null;
   const scanned = progress.data?.objects_scanned;
   const retry = () => {
-    setError(null);
+    setFailure(null);
     setAttempt((a) => a + 1);
   };
   return (
@@ -286,12 +289,12 @@ export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpi
       isOpen
       title={onRun ? `Run ${name} Now?` : `Preview of ${name}`}
       onCancel={onClose}
-      actionLabel={onRun ? 'Run Now' : error ? 'Retry' : undefined}
+      actionLabel={onRun ? 'Run Now' : failure?.again ? 'Retry' : undefined}
       busyLabel={onRun ? 'Starting…' : undefined}
       isActionDisabled={onRun ? effect === null : false}
       destructive={onRun ? (effect?.destructive ?? true) : false}
       target={{ kind: 'Rule', name }}
-      onAction={onRun ? async () => { await onRun(); } : error ? retry : undefined}
+      onAction={onRun ? async () => { await onRun(); } : failure?.again ? retry : undefined}
     >
       {loading && <Note role="status">{scanned ? `Counting the objects of the saved rule: ${scanned.toLocaleString('en-US')} read` : 'Counting the objects of the saved rule…'}</Note>}
       {error && <DialogError>{error}</DialogError>}

@@ -5,6 +5,8 @@ import { EmptyState, ErrorState, LoadingState } from '../components/StatePlaceho
 import { useNavigation } from '../NavigationContext';
 import { buildViewUrl } from '../urlState';
 import { parentPrefix } from '../utils';
+import { useAccountDisabled } from '../accountStatus';
+import { ADMIN_FAILURE } from '../adminFailure';
 import { needsSignIn, plainError } from '../plainError';
 import { SPACE } from '../components/shared-styles';
 import { useColors } from '../ThemeContext';
@@ -72,6 +74,7 @@ export default function ListingPlaceholder({
 }: Props) {
   const { navigate } = useNavigation();
   const { TEXT_MUTED } = useColors();
+  const disabled = useAccountDisabled();
   const hasNoBuckets = bucketCount === 0;
   const isRootBucketEmpty = (bucketCount ?? 0) > 0 && prefix === '' && !searchQuery && !loading;
 
@@ -81,7 +84,7 @@ export default function ListingPlaceholder({
       <EmptyState
         icon={<FolderOpenOutlined />}
         title="Sign in to see objects"
-        hint="The access key or the secret key does not sign in. Sign in again with valid credentials."
+        hint={disabled ? ADMIN_FAILURE.disabled.text : 'The access key or the secret key does not sign in. Sign in again with valid credentials.'}
         action={onSignIn ? <Button type="primary" onClick={onSignIn}>Sign in</Button> : undefined}
       />
     );

@@ -90,7 +90,7 @@ export function settled(status: string): boolean {
 }
 
 /** The toast after the job ended; null when every object went (the first toast said so). */
-export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'objects_failed' | 'objects_skipped_changed'>, n: number): string | null {
+export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'objects_failed' | 'objects_skipped_changed'> & { reason?: string | null }, n: number): string | null {
   const changed = job.objects_skipped_changed ?? 0;
   const failed = job.objects_failed;
   if (changed === 0 && failed === 0 && job.objects_done >= n) return null;
@@ -99,7 +99,9 @@ export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'obje
     failed > 0 ? `${objects(failed)} could not be deleted` : '',
   ].filter(Boolean);
   if (parts.length === 0) return `Only ${job.objects_done.toLocaleString('en-US')} of ${objects(n)} ${job.objects_done === 1 ? 'was' : 'were'} deleted`;
-  return parts.join('; ');
+  // The reason of the failures, as an upload gives it ("You do not have permission to do this.").
+  const why = failed > 0 && job.reason ? `. ${job.reason}` : '';
+  return `${parts.join('; ')}${why}`;
 }
 
 /** This session's deletes that still wait for their Undo: its own queued delete jobs whose `not_before` is to come. */

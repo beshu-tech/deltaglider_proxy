@@ -1,3 +1,5 @@
+import { adminFailureKind } from './adminFailure';
+
 /**
  * An admin JSON error body. The admin error type always sends
  * `{error: <code>, message: <text>}`. The config write surfaces
@@ -136,13 +138,14 @@ export async function throwApiError(res: Response, context: string): Promise<nev
 }
 
 /**
- * THE rule for "send the user back to sign-in": a 401, or a 403 whose body is
- * `admin_session_required` (a browser-only session on an admin route).
- * Decided on the status and the error code, never on message text.
+ * THE rule for "the admin session is over": a 401, or a 403 whose code says the
+ * session is not an administrator (`adminFailureKind`). `sessionEndKind` tells
+ * which. Decided on the status and the error code, never on message text.
  */
 export function isSessionExpired(err: unknown): boolean {
   if (!(err instanceof ApiError)) return false;
-  return err.status === 401 || (err.status === 403 && err.code === 'admin_session_required');
+  const kind = adminFailureKind(err);
+  return kind === 'ended' || kind === 'not-admin';
 }
 
 function stringifyUnknown(err: unknown): string {

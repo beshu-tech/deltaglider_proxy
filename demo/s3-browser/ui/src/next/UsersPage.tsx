@@ -9,7 +9,11 @@ import { generateSecret } from '../credentialGeneration';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
-import { failureText } from './errorText';
+import { isGone } from '../adminFailure';
+import { failureText as failureTextOf } from './errorText';
+
+/** The failure sentence of a Users screen: a missing user is named. */
+const failureText = (err: unknown, fallback: string, next?: string) => failureTextOf(err, fallback, next, 'user');
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
 import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
@@ -115,7 +119,10 @@ function failedTextOf(onSessionExpired: () => void) {
 
 function useFailed(onSessionExpired: () => void) {
   const toast = useToast();
+  const invalidate = useInvalidateIamLists();
   return (e: unknown, fallback: string, retry?: () => void) => {
+    // A user that is gone leaves the list.
+    if (isGone(e)) invalidate();
     if (isSessionExpired(e)) onSessionExpired();
     else toast({
       title: fieldSentence(failureText(e, fallback)),

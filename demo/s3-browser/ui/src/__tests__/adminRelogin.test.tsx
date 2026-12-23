@@ -8,7 +8,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import ReloginModal from '../components/ReloginModal';
-import { adminFetch, adminJson, deleteUser } from '../adminApi';
+import { adminFetch, deleteUser } from '../adminApi';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -38,15 +38,15 @@ test('a 401 on a CRUD mutation asks to sign in, then sends the same request agai
   expect(http.callsTo('DELETE', '/_/api/admin/users/4')).toHaveLength(2);
 });
 
-test('a 403 admin_session_required is an expired session too; the JSON body is re-sent', async () => {
-  let puts = 0;
-  http.on('PUT', '/_/api/admin/users/4', () => (++puts === 1 ? json({ error: 'admin_session_required', message: 'sign in as an admin' }, 403) : json({ id: 4 })));
-  renderWithQuery(<ReloginModal />);
-  let done: Promise<unknown> = Promise.resolve();
-  act(() => { done = adminJson('/api/admin/users/4', { method: 'PUT', body: { name: 'dana' } }); });
-  await signInThroughModal();
-  expect(await done).toEqual({ id: 4 });
-  expect(http.callsTo('PUT', '/_/api/admin/users/4').map((c) => c.body)).toEqual([{ name: 'dana' }, { name: 'dana' }]);
+test('a 403 of a session that is not an administrator never asks to sign in: a new sign-in does not help', async () => {
+  for (const code of ['admin_session_required', 'not_admin']) {
+    http.on('PUT', '/_/api/admin/users/4', json({ error: code, message: 'no administrator' }, 403));
+    renderWithQuery(<ReloginModal />);
+    const res = await adminFetch('/api/admin/users/4', 'PUT', { name: 'dana' });
+    expect(res.status).toBe(403);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  }
+  expect(http.callsTo('PUT', '/_/api/admin/users/4')).toHaveLength(2);
 });
 
 test('a cancelled sign-in lets the 401 through to the caller', async () => {

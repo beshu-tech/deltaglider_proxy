@@ -24,16 +24,9 @@ interface RawBody {
  */
 const NO_RELOGIN = /\/api\/(whoami|admin\/(login|login-as|logout|session|recover-db|oauth)(\/|\?|$))/;
 
-/** 401, or 403 `admin_session_required`: the session is gone (same rule as `isSessionExpired`). */
-async function responseIsExpiredSession(res: Response): Promise<boolean> {
-  if (res.status === 401) return true;
-  if (res.status !== 403) return false;
-  try {
-    const body = (await res.clone().json()) as { error?: string };
-    return body?.error === 'admin_session_required';
-  } catch {
-    return false;
-  }
+/** A 401: no live session, so a new sign-in cures it. A 403 of a session that is not an administrator is not cured by one (the page says so). */
+function responseIsExpiredSession(res: Response): boolean {
+  return res.status === 401;
 }
 
 const OTHER_USER =
@@ -49,7 +42,7 @@ const OTHER_USER =
  */
 export async function fetchWithRelogin(url: string, init: RequestInit): Promise<Response> {
   const res = await fetch(url, init);
-  if (NO_RELOGIN.test(url) || !(await responseIsExpiredSession(res))) return res;
+  if (NO_RELOGIN.test(url) || !responseIsExpiredSession(res)) return res;
   const background = (init.method ?? 'GET').toUpperCase() === 'GET';
   const answer = await requestRelogin({ background });
   if (!answer) return res;

@@ -59,7 +59,7 @@ const STORAGE_KEY = [...qk.config(), 'section', 'storage'] as const;
 const PATH = 'integrations/event-delivery';
 const WAIT = 'A change is being saved';
 
-const CHANGED = 'The delivery settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. Look again, then retry';
+const CHANGED = 'The delivery settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. The page now shows the current settings. Check them, then make your change again';
 const TUNING_CHANGED =
   'The delivery settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours. Nothing was saved. Cancel, open Delivery Tuning again, then retry';
 const LOST = 'The proxy did not answer, so it is not known whether the change was saved. Look at the settings, then retry if the change is not there';

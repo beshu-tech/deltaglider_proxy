@@ -20,7 +20,8 @@ import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { S3Object, ListResult, BucketInfo } from './types';
 import { codePointCompare, detectDefaultEndpoint, numericCompare } from './utils';
-import { createBucketOnBackend, getBucketOrigins } from './adminApi';
+import { createBucketOnBackend, getBucketOrigins, whoami } from './adminApi';
+import { needsSignIn } from './plainError';
 import { ApiError, normalizeS3Error, requestIdSuffix } from './errorHandling';
 import { noteBackendTrouble, showsBackendTrouble } from './backendTrouble';
 import { queryClient } from './queries/client';
@@ -239,6 +240,8 @@ async function sendCommand<T>(command: object, context: string, abortSignal?: Ab
   try {
     return await (once ? getProbeClient() : getClient()).send(command as never, abortSignal ? { abortSignal } : undefined) as T;
   } catch (err) {
+    // Keys that do not sign in: ask whoami whether the account is disabled, so the text names the real reason.
+    if (needsSignIn(err)) await whoami();
     throw normalizeS3Error(err, context);
   }
 }

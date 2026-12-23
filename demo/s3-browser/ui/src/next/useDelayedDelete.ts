@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { bulkFailureSentence } from '../failureReason';
 import { cancelBulkJob, getBucketMaintenance, getBulkJob, startDeleteJob } from '../adminApi';
 import { ApiError } from '../errorHandling';
 import type { ToastMessage } from '../kit/logic';
@@ -111,11 +112,11 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
 
   /** Follow a job to its end; the listing is read again then. Null when no end was seen. */
   const follow = useCallback(
-    async (jobId: number, ids: string[], from: number, quiet = false): Promise<MaintenanceJobView | null> => {
+    async (jobId: number, ids: string[], from: number, quiet = false): Promise<(MaintenanceJobView & { reason?: string | null }) | null> => {
       await pause(Math.max(0, from - Date.now()) + LOOK_MS);
       for (let look = 0; look < MAX_LOOKS && alive.current; look++) {
         try {
-          const { job } = await getBulkJob(jobId);
+          const { job, failures } = await getBulkJob(jobId);
           if (settled(job.status)) {
             known.current.add(jobId);
             ended.current.add(jobId);
@@ -124,7 +125,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
               mark(ids, deletedNothing(job) ? null : { state: 'done' });
               refresh();
             }
-            return job;
+            return { ...job, reason: job.objects_failed > 0 ? bulkFailureSentence(failures) : null };
           }
         } catch {
           // A failed look: the next one tries again; the last one says the outcome is unknown.

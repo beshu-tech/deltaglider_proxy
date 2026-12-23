@@ -15,6 +15,8 @@
  * Pure: no React, no fetch, so the whole truth table is unit-tested
  * (`plainError.test.ts`).
  */
+import { isAccountDisabled } from './accountStatus';
+import { ADMIN_FAILURE, adminFailureKind } from './adminFailure';
 import { ApiError } from './errorHandling';
 import { queryClient } from './queries/client';
 import { qk } from './queries/keys';
@@ -87,6 +89,9 @@ function knownErrorSentence(text: string): string | null {
   // The storage layer's text of a backend that did not answer ("Backend unavailable (timed out or unreachable): <where>: <cause>").
   const down = /^Backend unavailable \(timed out or unreachable\): ([\s\S]*)$/.exec(text);
   if (down) return probeCauseSentence('endpoint unreachable', down[1]);
+  // A bucket name the server refuses ("bucket: invalid bucket name: A bucket name has 3 to 63 characters"): its reason is the sentence.
+  const badName = /^(?:bucket: )?invalid bucket name: ([\s\S]+)$/i.exec(text);
+  if (badName) return asSentence(badName[1]);
   const own = /^replication rule '([^']+)': the destination \S+ contains the source (\S+) \(both are the storage [^)]*\)/.exec(text);
   if (own) return `The destination of rule ${own[1]} contains its own source (${own[2]}). Use a destination prefix outside the source, or another bucket.`;
   const rule = /^replication rule '([^']+)': ([\s\S]+)$/.exec(text);
@@ -167,7 +172,7 @@ const SCRUBBED_DETAIL = /^internal server error; the server log has the details$
 
 /** The sentence of an HTTP status that says it all, whatever the body. */
 const STATUS_SENTENCE: Record<number, string> = {
-  401: 'Your session ended. Sign in again.',
+  401: ADMIN_FAILURE.ended.text,
   413: 'The request is larger than the proxy accepts.',
   429: 'Too many requests. Wait a moment and try again.',
 };
@@ -197,7 +202,8 @@ function knownRequestSentence({ status, code, detail, reason }: ErrorFacts): str
     return `This bucket is full: ${quota[1]} is used of ${quota[3]}, and this file needs ${quota[2]}. Delete objects or ask an administrator to raise the quota.`;
   }
   if (status === 0) return 'The proxy does not answer. Check the network connection and try again.';
-  if (code !== undefined && SIGN_IN_CODES.has(code)) return 'The access key or the secret key is wrong. Sign in again with valid credentials.';
+  // A session that held good keys and now gets a wrong-key answer: the account is disabled (the S3 answer hides it; `whoami` says it).
+  if (code !== undefined && SIGN_IN_CODES.has(code)) return isAccountDisabled() ? ADMIN_FAILURE.disabled.text : 'The access key or the secret key is wrong. Sign in again with valid credentials.';
   switch (code) {
     case 'AccessDenied':
       return 'You do not have permission to do this. Ask an administrator for access.';
@@ -221,6 +227,8 @@ function knownRequestSentence({ status, code, detail, reason }: ErrorFacts): str
     default:
       break;
   }
+  const failure = adminFailureKind({ status, code, detail });
+  if (failure && failure !== 'ended') return ADMIN_FAILURE[failure].text;
   const byStatus = status !== undefined ? STATUS_SENTENCE[status] : undefined;
   if (byStatus) return byStatus;
   if (status === 403 && (!detail || GENERIC_DETAIL.test(detail))) {

@@ -1,5 +1,6 @@
 // === Whoami / Login-as ===
 import { ApiError, parseErrorBody } from '../errorHandling';
+import { noteAccount } from '../accountStatus';
 import { plainError } from '../plainError';
 import { adminFetch, loginFailureFromResponse, safeJson, signInRequest } from './core';
 import type { IamPermission } from './users';
@@ -18,7 +19,7 @@ export interface WhoamiResponse {
   version?: string;
   /** UTC build timestamp of the running binary — same gate as `version`. */
   build_time?: string;
-  user: { name: string; access_key_id: string; is_admin: boolean; permissions?: IamPermission[] } | null;
+  user: { name: string; access_key_id: string; is_admin: boolean; /** False for a disabled account with a live session. */ enabled?: boolean; permissions?: IamPermission[] } | null;
   /** How the session signed in; absent without a session (or on servers before 1.19). */
   auth_method?: 'bootstrap' | 'iam' | 'iam_browser' | 'open' | 'external';
   config_db_mismatch?: boolean;
@@ -50,7 +51,9 @@ export async function whoami(signal?: AbortSignal): Promise<WhoamiResponse> {
   try {
     const res = await adminFetch('/api/whoami', 'GET', undefined, undefined, undefined, signal);
     if (!res.ok) return { mode: 'bootstrap', user: null };
-    return await safeJson(res);
+    const info = await safeJson<WhoamiResponse>(res);
+    noteAccount(info);
+    return info;
   } catch (err) {
     if (!isAbort(err, signal)) console.warn('whoami request failed:', err);
     return { mode: 'bootstrap', user: null };
