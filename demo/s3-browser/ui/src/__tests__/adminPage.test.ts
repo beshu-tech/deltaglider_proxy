@@ -32,11 +32,10 @@ test('ONE isZipFile', () => {
   assert.equal(isZipFile({ name: 'zip.json', type: '' }), false);
 });
 
-test('URL-synced modals open only through their open* helper', async () => {
-  // The YAML and IAM modals close whenever the URL lacks ?modal=…. A setter
-  // call with a mode (not null) outside the open* helper skips the URL push,
-  // so the modal closes at once: the palette's Show YAML did nothing.
+test('the YAML and IAM modals are derived from the URL, with no state of their own', async () => {
+  // A local state that the URL only closes made a reload, a shared link and Forward lose the modal (R17-I).
   const src = await readFile(new URL('../components/AdminPage.tsx', import.meta.url), 'utf8');
-  const opens = [...src.matchAll(/set(YamlModalMode|IamYamlMode)\((?!null\))/g)];
-  assert.equal(opens.length, 2, `expected only openYamlModal/openIamYamlModal to set a mode, got ${opens.length}`);
+  assert.equal(/set(YamlModalMode|IamYamlMode)\(/.test(src), false);
+  assert.match(src, /overlayQuery\.modal === 'yaml'/);
+  assert.match(src, /overlayQuery\.modal === 'iam'/);
 });
