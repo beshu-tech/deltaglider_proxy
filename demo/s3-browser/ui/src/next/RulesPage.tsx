@@ -31,6 +31,7 @@ import {
   pauseText,
   peerRunsText,
   renameBlock,
+  ruleFilterOf,
   ruleInQuery,
   replicationRunAsk,
   replicationSummary,
@@ -42,15 +43,19 @@ import {
   storedLifecycle,
   storedReplication,
   switchOnEffect,
+  visibleRules,
   withRule,
   type RuleContext,
   type RuleKind,
 } from './rulesView';
+import { FilterField } from './ListParts';
 import { leafCaption, ruleHref, settingsHref, verifyHref } from './settingsNav';
 import { VerifyPage } from './VerifyPage';
 import { verifyInQuery } from './verifyPageView';
 import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
+import { withParams } from '../nextUi';
+import { listCount } from '../utils';
 import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
 
@@ -206,6 +211,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
 
   const stored = (rules: Rule[] | undefined): Rule[] => (kind === 'replication' ? storedReplication(rules as ReplicationRuleConfig[] | undefined) : storedLifecycle(rules as LifecycleRuleConfig[] | undefined));
   const rules = stored(section.rules);
+  const q = ruleFilterOf(search);
+  const shown = visibleRules(rules, q);
   const rawTick = section.tick_interval ?? t.defaultTick;
   const tick = effectiveTick(kind, rawTick);
   const rows = new Map<string, JobRow>(jobs.data.jobs.filter((j) => j.kind === kind).map((j) => [j.name, j]));
@@ -422,7 +429,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   };
   const closeEdit = () => {
     setEdit(null);
-    if (wanted) navigate(settingsHref({ page: kind }), { replace: true });
+    if (wanted) navigate(withParams(settingsHref({ page: kind }), { q: q || null }), { replace: true });
   };
   const editCtx = ctxOf(held?.name ?? null);
   return (
@@ -437,9 +444,12 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         <ButtonRow title={t.tickTitle} subtitle={<code className="kit-mono">{rawTick}{tick !== rawTick.trim() ? ` (the proxy uses ${tick})` : ''}</code>} onPress={() => setTickOpen(true)} />
       </BoxedGroup>
 
-      <BoxedGroup level={2} title="Rules">
+      {rules.length > 0 && <FilterField label="Filter rules" value={q} onChange={(v) => navigate(withParams(settingsHref({ page: kind }), { q: v || null }), { replace: true })} />}
+      <BoxedGroup level={2} title="Rules" caption={rules.length > 0 && shown.length > 0 ? listCount(shown.length, rules.length, 'rule') : undefined}>
         {rules.length === 0 && <EmptyRow>No rules</EmptyRow>}
-        {rules.map((rule) => {
+        {rules.length > 0 && shown.length === 0 && <EmptyRow>{`No rule name, bucket or prefix contains “${q}”`}</EmptyRow>}
+        {rules.length > 0 && shown.length === 0 && <ActionRow label="Clear Filter" onPress={() => navigate(settingsHref({ page: kind }), { replace: true })} />}
+        {shown.map((rule) => {
           const row = rows.get(rule.name);
           const s = ruleState(row, on);
           return <PropertyRow key={rule.name} label={rule.name} value={<StatusText tone={s.tone}>{s.text}</StatusText>} below={ruleBelow(rule, row)} action={<MenuButton label={`${rule.name} Menu`} icon="more" sections={menu(rule, row)} />} />;

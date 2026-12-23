@@ -13,6 +13,7 @@ import { copyRuleName } from '../components/ruleClone';
 import { nextUniqueRuleName } from '../components/ruleNames';
 import { missingBucketsText } from '../ruleBuckets';
 import { normalizePrefix } from '../storagePath';
+import { filterItems } from '../masterDetailFilter';
 import { fieldSentence } from './usersView';
 
 export type RuleKind = 'replication' | 'lifecycle';
@@ -580,6 +581,20 @@ export function ruleInQuery(search: string, kind: RuleKind): string | null {
   const idx = old ? old.indexOf(':') : -1;
   if (!old || idx <= 0 || old.includes('#') || old.slice(0, idx) !== kind) return null;
   return old.slice(idx + 1) || null;
+}
+
+/** The filter text of a Replication or Lifecycle URL: `?q=`. Pure. */
+export function ruleFilterOf(search: string): string {
+  return new URLSearchParams(search.startsWith('?') ? search.slice(1) : search).get('q') ?? '';
+}
+
+/** The rules whose name, bucket or prefix holds `q`, in any case. Pure. */
+export function visibleRules<R extends ReplicationRuleConfig | LifecycleRuleConfig>(rules: R[], q: string): R[] {
+  return filterItems(rules, q.trim(), (r) =>
+    'source' in r
+      ? [r.name, r.source.bucket, r.source.prefix, r.destination.bucket, r.destination.prefix]
+      : [r.name, r.bucket, r.prefix, typeof r.action === 'object' && r.action.type === 'transition' ? r.action.destination.bucket : null],
+  );
 }
 
 /** The words of the notice for a URL that names a rule the proxy does not have. */

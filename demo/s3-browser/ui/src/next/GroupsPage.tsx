@@ -37,6 +37,7 @@ import {
   type GroupColumn,
 } from './groupsView';
 import { FilterField } from './ListParts';
+import { filterItems } from '../masterDetailFilter';
 import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
 import type { ListTarget } from './settingWrite';
 import { leafCaption, settingsHref } from './settingsNav';
@@ -318,6 +319,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const [renaming, setRenaming] = useState<IamGroup | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
+  const [memberQ, setMemberQ] = useState('');
   const memberNote = useId();
   const group = groups.data?.find((g) => g.name === name);
   // The group as it was when the user began to type.
@@ -364,6 +366,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   }
   const userList = users.data ?? [];
   const members = membersOf(group, userList).filter((u) => !hidden.has(u.id));
+  const shownMembers = filterItems(members, memberQ.trim(), (u) => [u.name]);
   const others = nonMembersOf(group, userList);
   const subject = `Members of ${group.name}`;
   const done = () => refetchIam(qc);
@@ -474,6 +477,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => setRuleEdit({ held: null })} />}
       </BoxedGroup>
 
+      {members.length > 0 && <FilterField label="Filter members" value={memberQ} onChange={setMemberQ} />}
       <BoxedGroup
         level={2}
         title="Members"
@@ -489,7 +493,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         }
       >
         {members.length === 0 && <EmptyRow>No members</EmptyRow>}
-        {members.map((u) => (
+        {members.length > 0 && shownMembers.length === 0 && <EmptyRow>{`No member matches “${memberQ.trim()}”`}</EmptyRow>}
+        {shownMembers.map((u) => (
           <PropertyRow
             key={u.id}
             label={u.name}

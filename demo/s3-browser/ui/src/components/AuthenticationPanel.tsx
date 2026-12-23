@@ -6,6 +6,8 @@ import {
   type AuthProvider, type ProviderTestForm, type ProviderTestResult,
 } from '../adminApi';
 import { useAdminConfig, useIamMode } from '../queries/config';
+import { filterItems } from '../masterDetailFilter';
+import ListFilter from './ListFilter';
 import { oauthCallbackUrl } from '../oauthCallback';
 import { isStaleVersion } from '../adminApi';
 import { useAuthProviders, useCreateAuthProvider, useUpdateAuthProvider, useDeleteAuthProvider } from '../queries/authProviders';
@@ -55,11 +57,13 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
   const providersQuery = useAuthProviders();
   const rulesQuery = useGroupMappingRules();
   const identitiesQuery = useExternalIdentities();
+  const [loginFilter, setLoginFilter] = useState('');
   const groupsQuery = useGroups();
 
   const providers = providersQuery.data ?? [];
   const rules = rulesQuery.data ?? [];
   const identities = identitiesQuery.data ?? [];
+  const shownIdentities = filterItems(identities, loginFilter.trim(), (i) => [i.email, i.external_sub, i.display_name]);
   const groups = groupsQuery.data ?? [];
 
   const loading =
@@ -523,7 +527,9 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
         />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.xxs }}>
-          {identities.map(id => {
+          <ListFilter label="Filter login activity" value={loginFilter} onChange={setLoginFilter} style={{ marginBottom: SPACE.xs }} />
+          {shownIdentities.length === 0 && <Text type="secondary">{`No sign-in matches “${loginFilter.trim()}”`}</Text>}
+          {shownIdentities.map(id => {
             const provider = providers.find(p => p.id === id.provider_id);
             return (
               <div key={id.id} style={{

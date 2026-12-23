@@ -66,6 +66,9 @@ import {
 } from '../../jobsView';
 import { stopDoneText } from './stopTexts';
 import { carryRuleUids, ruleUid } from '../../ruleUid';
+import { filterItems } from '../../masterDetailFilter';
+import ListFilter from '../ListFilter';
+import { listCount } from '../../utils';
 import { tickPeriodMs, useNow } from '../../hooks/useNow';
 import { qk } from '../../queries/keys';
 import { useJobs } from '../../queries/jobs';
@@ -584,6 +587,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, ed, qc, watchJobs, gate]);
 
+  const [ruleFilter, setRuleFilter] = useState('');
   // ── Display rows: server rows + drafts/pending-deletes overlay. ──
   const displayRows: JobDisplayRow[] = useMemo(() => {
     const mine = { rules: ed.value.rules, baseline: ed.baseline.rules };
@@ -595,6 +599,11 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       edited,
     );
   }, [serverRows, kind, ed.value.rules, ed.baseline.rules, edited]);
+
+  const shownRows = useMemo(
+    () => filterItems(displayRows, ruleFilter.trim(), (d) => [d.row.name, d.row.scope.bucket, d.row.scope.prefix, d.row.scope.target, d.row.scope.target_prefix]),
+    [displayRows, ruleFilter],
+  );
 
   // ── Drawer ──
   // The drawer's open rule and active tab are URL-deep-linked via
@@ -1050,7 +1059,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       <div style={cardStyle}>
         {displayRows.length > 0 && (
           <Text type="secondary" style={{ display: 'block', fontSize: 13, marginBottom: 16 }}>
-            {`${displayRows.length} rule${displayRows.length === 1 ? '' : 's'}. Select one for its definition, runs and failures.`}
+            {`${listCount(shownRows.length, displayRows.length, 'rule')}. Select one for its definition, runs and failures.`}
           </Text>
         )}
 
@@ -1093,8 +1102,9 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
         </FormField>
 
         <div style={{ marginTop: 16 }}>
+          {displayRows.length > 0 && <ListFilter label="Filter rules" value={ruleFilter} onChange={setRuleFilter} style={{ marginBottom: 12 }} />}
           <RecordList
-            rows={displayRows}
+            rows={shownRows}
             columns={columns}
             rowKey={(d) => d.row.id}
             onRowClick={(d) => openDrawer(d.row.id)}
@@ -1102,7 +1112,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
             isDimmed={(d) => !!d.pendingDelete && !d.draft && stagedForRemoval(d.row.name)}
             // The page header carries "New … rule": the empty state names it
             // instead of repeating the button (PageActions).
-            empty={<EmptyState icon={<ScheduleOutlined />} title={spec.empty.title} hint={spec.empty.hint} />}
+            empty={displayRows.length > 0 ? <EmptyState icon={<ScheduleOutlined />} title={`No rule matches “${ruleFilter.trim()}”`} hint="Clear the filter to see every rule." /> : <EmptyState icon={<ScheduleOutlined />} title={spec.empty.title} hint={spec.empty.hint} />}
           />
         </div>
       </div>

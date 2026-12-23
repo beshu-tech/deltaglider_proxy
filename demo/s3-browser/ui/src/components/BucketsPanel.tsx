@@ -63,7 +63,9 @@ import { getSectionVersioned } from '../adminApi';
 import { applySection, sectionApplyErrorText } from '../applySection';
 import { bucketsWhoseEncryptionChanged, dominantTransition, manualReencryptTransition, type ReencryptTransition } from '../bucketEncryption';
 import type { EffectiveEncryption } from '../adminApi';
-import { numericCompare } from '../utils';
+import { listCount, numericCompare } from '../utils';
+import { filterItems } from '../masterDetailFilter';
+import ListFilter from './ListFilter';
 import { BUCKET_SETTINGS_PARAM, parseAdminQuery } from '../urlState';
 import { focusWhenPresent } from '../kit/focus';
 
@@ -166,6 +168,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
     [originsData]
   );
   const [createOpen, setCreateOpen] = useState(false);
+  const [bucketFilter, setBucketFilter] = useState('');
   /** Expanded row: `real:<name>` for buckets, the row `_id` for drafts. */
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   // A deep link (`?bucket=`) opens its bucket's card once the bucket list
@@ -370,6 +373,9 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
   const sortedReal = [...realBuckets].sort((a, b) => numericCompare(a, b));
   const orphanRows = rows.filter((r) => !r.name || !realBuckets.includes(r.name));
   const overrideCount = rows.filter((r) => r.name && realBuckets.includes(r.name)).length;
+  // A draft with no name yet stays: the filter must not hide the row the user is typing.
+  const shownReal = filterItems(sortedReal, bucketFilter.trim(), (n) => [n]);
+  const shownOrphans = orphanRows.filter((r) => !r.name || filterItems([r.name], bucketFilter.trim(), (n) => [n]).length > 0);
 
   // The page's actions sit in the page header (PageActions): "New bucket"
   // is the primary; settings for a bucket that does not exist yet is the
@@ -420,13 +426,18 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
         ) : (
           <>
         <Text type="secondary" style={{ display: 'block', fontSize: 13 }}>
-          {`${sortedReal.length} bucket${sortedReal.length === 1 ? '' : 's'}` +
+          {listCount(shownReal.length, sortedReal.length, 'bucket') +
             (overrideCount > 0 ? ` · ${overrideCount} with custom settings` : ', all on defaults') +
             '. Click a bucket to edit its settings.'}
         </Text>
 
+        {sortedReal.length > 0 && <ListFilter label="Filter buckets" value={bucketFilter} onChange={setBucketFilter} style={{ marginTop: 12 }} />}
+        {sortedReal.length > 0 && shownReal.length === 0 && (
+          <Text type="secondary" style={{ display: 'block', marginTop: 12 }}>{`No bucket matches “${bucketFilter.trim()}”`}</Text>
+        )}
+
         <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {sortedReal.map((name) => {
+          {shownReal.map((name) => {
             const row = rowByName.get(name) ?? null;
             const key = `real:${name}`;
             return (
@@ -468,7 +479,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
             );
           })}
 
-          {orphanRows.map((row) => (
+          {shownOrphans.map((row) => (
             <BucketCard
               key={`${row._id}:${cardEpoch}`}
               name={row.name}

@@ -23,11 +23,13 @@ import { useAdminConfig } from '../queries/config';
 import { contentColumn, CONTENT_WIDE, SPACE, CARD_GAP, useCardStyles } from './shared-styles';
 import { plainError } from '../plainError';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
-import { formatDuration } from '../utils';
+import { formatDuration, listCount } from '../utils';
 import { useColors } from '../ThemeContext';
 import { EmptyState, QueryState } from './StatePlaceholders';
 import { groupSessions, shortSessionId, userNamesOf, type SessionGroup } from './sessionGroups';
 import { useUsers } from '../queries/users';
+import { filterItems } from '../masterDetailFilter';
+import ListFilter from './ListFilter';
 
 const { Text } = Typography;
 
@@ -44,8 +46,10 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
   const rows = sessions.data ?? [];
   const [busy, setBusy] = useState<string | null>(null);
   const [revokeKey, setRevokeKey] = useState('');
+  const [sessionFilter, setSessionFilter] = useState('');
   const { cardStyle } = useCardStyles();
   const groups = useMemo(() => groupSessions(sessions.data ?? [], names), [sessions.data, names]);
+  const shownGroups = useMemo(() => filterItems(groups, sessionFilter.trim(), (g) => [g.label, g.method, ...g.sessions.flatMap((x) => [x.id, x.ip])]), [groups, sessionFilter]);
 
   useSessionExpiredOn(sessions.error, onSessionExpired);
 
@@ -152,7 +156,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
         {sessions.data && (
           <Text type="secondary">
             {rows.length} live session{rows.length === 1 ? '' : 's'}
-            {groups.length > 0 && ` · ${groups.length} signed-in user${groups.length === 1 ? '' : 's'}`}
+            {groups.length > 0 && ` · ${listCount(shownGroups.length, groups.length, 'signed-in user')}`}
           </Text>
         )}
       </div>
@@ -162,9 +166,11 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
         isEmpty={(d) => d.length === 0}
         empty={<EmptyState icon={<TeamOutlined />} title="Nobody is signed in" hint="A session starts when someone signs in to the admin settings or the file browser." />}
       >
-        {(data) => (
+        {() => (
           <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.md }}>
-            {groupSessions(data, names).map((g) => (
+            {groups.length > 0 && <ListFilter label="Filter sessions" value={sessionFilter} onChange={setSessionFilter} />}
+            {groups.length > 0 && shownGroups.length === 0 && <Text type="secondary">{`No session matches “${sessionFilter.trim()}”`}</Text>}
+            {shownGroups.map((g) => (
               <SessionGroupCard
                 key={g.key}
                 group={g}

@@ -1,14 +1,14 @@
 import { formatDateTime } from '../dateTime';
+import ListFilter from './ListFilter';
 import { useMemo, useState } from 'react';
 import { FAILED_STEP, FAILED_WHY, RECORDS_HINT } from './eventDeliveryTexts';
 import { withKeyboardSort } from '../tableSort';
 import { confirmDialog } from '../confirmDialog';
-import { Button, Input, message, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Button, message, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import {
   DeleteOutlined,
   InboxOutlined,
   ReloadOutlined,
-  SearchOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType, TablePaginationConfig } from 'antd/es/table';
@@ -379,14 +379,12 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
   return (
     <div style={{ ...contentColumn(CONTENT_WIDE), display: 'flex', flexDirection: 'column', gap: SPACE.sm }}>
       <div style={{ display: 'flex', gap: SPACE.xs, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Input
-          aria-label="Search loaded rows"
+        <ListFilter
+          label="Search loaded rows"
           placeholder="Search loaded rows..."
-          prefix={<SearchOutlined style={{ color: colors.TEXT_MUTED }} />}
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={setFilter}
           style={{ flex: narrow ? '1 1 100%' : '0 1 300px', minWidth: 0 }}
-          allowClear
         />
         <Select
           aria-label="Status filter"

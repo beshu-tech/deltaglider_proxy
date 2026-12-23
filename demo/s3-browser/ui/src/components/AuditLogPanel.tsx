@@ -22,11 +22,11 @@
  * For long-term audit, stdout remains authoritative: this panel
  * is a triage convenience, not a compliance substitute.
  */
+import ListFilter from './ListFilter';
 import { useMemo, useState } from 'react';
-import { Typography, Input, Button, Tag, Space } from 'antd';
+import { Typography, Button, Tag, Space } from 'antd';
 import {
   ReloadOutlined,
-  SearchOutlined,
   FileTextOutlined,
   InfoCircleOutlined,
 } from '@ant-design/icons';
@@ -264,15 +264,12 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
     >
       {/* Toolbar */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: SPACE.md }}>
-        <Input
-          aria-label="Filter audit entries"
-          size="middle"
+        <ListFilter
+          label="Filter audit entries"
           placeholder={narrow ? 'Action, user, IP or path' : 'Filter by action, user, IP or path'}
-          prefix={<SearchOutlined style={{ color: colors.TEXT_MUTED }} />}
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={setFilter}
           style={narrow ? { flex: '1 1 100%', minWidth: 0 } : { width: 360 }}
-          allowClear
         />
         <Button
           size="middle"

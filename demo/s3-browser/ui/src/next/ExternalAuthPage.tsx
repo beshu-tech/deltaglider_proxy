@@ -51,6 +51,8 @@ import {
   updateProviderPatch,
 } from './externalAuthView';
 import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
+import { FilterField } from './ListParts';
+import { filterItems } from '../masterDetailFilter';
 import { leafCaption, settingsHref } from './settingsNav';
 import { usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
@@ -78,6 +80,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const [providerEdit, setProviderEdit] = useState<Edit<AuthProvider>>(null);
   const [ruleEdit, setRuleEdit] = useState<Edit<MappingRule>>(null);
   const [ask, setAsk] = useState<Ask>(null);
+  const [signInQ, setSignInQ] = useState('');
   const [email, setEmail] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -125,6 +128,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const all = providers.data;
   const ruleList = rules.data;
   const people = identities.data;
+  const shownPeople = filterItems(people, signInQ.trim(), (i) => [i.email, i.external_sub, all.find((p) => p.id === i.provider_id)?.name]);
   const groupList = groups.data;
   const callbackUrl = oauthCallbackUrl(config.data?.oauth_callback_url, window.location.origin);
 
@@ -302,9 +306,11 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             />
           </BoxedGroup>
 
-          <BoxedGroup level={2} title={`Sign-Ins (${people.length})`} caption="A person who matches a rule gets a user at the first sign-in">
+          {people.length > 0 && <FilterField label="Filter sign-ins" value={signInQ} onChange={setSignInQ} />}
+          <BoxedGroup level={2} title={`Sign-Ins (${shownPeople.length === people.length ? people.length : `${shownPeople.length} of ${people.length}`})`} caption="A person who matches a rule gets a user at the first sign-in">
             {people.length === 0 && <EmptyRow>No external sign-ins</EmptyRow>}
-            {people.map((i) => {
+            {people.length > 0 && shownPeople.length === 0 && <EmptyRow>{`No sign-in matches “${signInQ.trim()}”`}</EmptyRow>}
+            {shownPeople.map((i) => {
               const row = identityRow(i, all);
               return <PropertyRow key={i.id} label={row.title} below={row.subtitle} />;
             })}

@@ -1,7 +1,8 @@
 import { CONTENT_WIDE, SPACE } from './shared-styles';
+import ListFilter from './ListFilter';
 import type { ReactNode } from 'react';
-import { Button, Typography, Input } from 'antd';
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { Button, Typography } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { ErrorState, LoadingState } from './StatePlaceholders';
 import PageActions from './PageActions';
@@ -155,15 +156,7 @@ export default function MasterDetailPanel<T>({
                 </Button>
               </PageActions>
             )}
-            <Input
-              aria-label={searchPlaceholder || 'Search'}
-              prefix={<SearchOutlined style={{ color: colors.TEXT_MUTED }} />}
-              placeholder={searchPlaceholder}
-              value={search}
-              onChange={e => onSearchChange(e.target.value)}
-              allowClear
-              size="small"
-            />
+            <ListFilter label={searchPlaceholder || 'Search'} placeholder={searchPlaceholder} value={search} onChange={onSearchChange} size="small" />
           </div>
 
           <div style={{ flex: 1, overflow: 'auto', padding: '4px 0' }}>
