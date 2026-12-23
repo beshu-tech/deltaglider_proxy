@@ -41,7 +41,7 @@ test('browser Back with typed input in a dialog asks first, and Keep Editing kee
   await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('back-guard-user');
 });
 
-test('browser Back with typed input leaves the page when the answer is Discard', async ({ page }) => {
+test('browser Back with typed input closes the dialog and stays on the page when the answer is Discard', async ({ page }) => {
   await openUsersInApp(page);
   await page.locator('button.kit-btn--pill', { hasText: 'New User…' }).click();
   const dialog = page.getByRole('dialog', { name: 'New User' });
@@ -50,15 +50,16 @@ test('browser Back with typed input leaves the page when the answer is Discard',
   await page.goBack();
   await question(page).getByRole('button', { name: 'Discard' }).click();
   await expect(page.getByRole('dialog', { name: 'New User' })).toBeHidden();
-  await expect(page.getByRole('heading', { level: 1, name: 'Users' })).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1, name: 'Users' })).toBeVisible();
 });
 
-test('browser Back with an untouched dialog asks nothing', async ({ page }) => {
+test('browser Back with an untouched dialog closes it, asks nothing and stays on the page', async ({ page }) => {
   await openUsersInApp(page);
   await page.locator('button.kit-btn--pill', { hasText: 'New User…' }).click();
   await expect(page.getByRole('dialog', { name: 'New User' })).toBeVisible();
 
   await page.goBack();
   await expect(question(page)).toBeHidden();
-  await expect(page.getByRole('heading', { level: 1, name: 'Users' })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'New User' })).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1, name: 'Users' })).toBeVisible();
 });

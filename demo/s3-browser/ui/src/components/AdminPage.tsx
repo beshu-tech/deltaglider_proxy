@@ -139,8 +139,13 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
   // The YAML modals are the URL's `?modal=yaml|iam` (+ `mode=export`), so a reload, a shared link and Forward reopen them.
   const overlayQuery = parseAdminQuery(search ?? '');
   const overlayMode = overlayQuery.mode === 'export' ? 'export' : 'import';
-  const yamlModalMode = overlayQuery.modal === 'yaml' ? overlayMode : null;
-  const iamYamlMode = overlayQuery.modal === 'iam' ? overlayMode : null;
+  // A closed dialog is hidden at once, before Back has changed the URL: its unsaved-input guard must not ask a second time.
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const yamlModalMode = overlayQuery.modal === 'yaml' && dismissed !== 'yaml' ? overlayMode : null;
+  const iamYamlMode = overlayQuery.modal === 'iam' && dismissed !== 'iam' ? overlayMode : null;
+  useEffect(() => {
+    if (!overlayQuery.modal) setDismissed(null);
+  }, [overlayQuery.modal]);
   const backup = useBackupImportExport();
   const adminConfig = useAdminConfig({ enabled: authed && canAdmin });
 
@@ -150,12 +155,17 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
   const { markPushed, closeOverlay } = useOverlayClose();
 
   const openModal = useCallback((modal: 'yaml' | 'iam', mode: 'import' | 'export') => {
+    setDismissed(null);
     navigate(buildViewUrl('admin', adminPath, mode === 'export' ? { modal, mode } : { modal }));
     markPushed();
   }, [navigate, adminPath, markPushed]);
   const openYamlModal = useCallback((mode: 'import' | 'export') => openModal('yaml', mode), [openModal]);
   const openIamYamlModal = useCallback((mode: 'import' | 'export') => openModal('iam', mode), [openModal]);
-  const closeModal = useCallback(() => closeOverlay(buildViewUrl('admin', adminPath), navigate), [closeOverlay, navigate, adminPath]);
+  const openedModal = overlayQuery.modal ?? null;
+  const closeModal = useCallback(() => {
+    setDismissed(openedModal);
+    closeOverlay(buildViewUrl('admin', adminPath), navigate);
+  }, [closeOverlay, navigate, adminPath, openedModal]);
 
   // Global keyboard shortcuts (Wave 10 / 10.1 §10.3):
   //

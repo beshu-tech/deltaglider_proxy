@@ -2772,6 +2772,7 @@ test.describe('Replication and Lifecycle', () => {
         expect.soft(await keyboardDefects(page), `${tag}: lifecycle tab stops`).toEqual([]);
         await page.getByRole('button', { name: 'Add Rule…' }).click();
         const lc = page.getByRole('dialog', { name: 'Add Rule' });
+        await lc.getByRole('textbox', { name: 'Name' }).fill('rc-lc');
         await lc.getByRole('combobox', { name: 'Bucket' }).fill('rc-lc-none');
         // A new rule is off, as on the server: it asks nothing until it is turned on.
         await expect(lc.getByText(/A deleted object cannot be restored/)).toHaveCount(0);
