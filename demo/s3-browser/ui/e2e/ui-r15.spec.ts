@@ -158,13 +158,18 @@ test.describe('an icon-only button names itself in a tooltip', () => {
     await shot(page, 'next-row-menu-tooltip');
   });
 
-  test('classic: every icon-only button and link, the pager arrows included, has a title that starts with its name', async ({ page, baseURL }) => {
-    await signIn(page, baseURL, 'classic');
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await mockOutbox(page);
-    const bucket = `r16i-${Date.now().toString(36)}`;
-    expect((await page.context().request.put(`/${bucket}`)).ok()).toBe(true);
-    for (const path of [...CLASSIC_PAGES, `/_/browse/${bucket}/`]) {
+  // One test per page: each has its own 30 s budget, so a slow host fails one page and names it.
+  for (const page_ of [...CLASSIC_PAGES, '/_/browse/<bucket>/']) {
+    test(`classic ${page_}: every icon-only button and link, the pager arrows included, has a title that starts with its name`, async ({ page, baseURL }) => {
+      await signIn(page, baseURL, 'classic');
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await mockOutbox(page);
+      let path = page_;
+      if (page_.includes('<bucket>')) {
+        const bucket = `r16i-${Date.now().toString(36)}`;
+        expect((await page.context().request.put(`/${bucket}`)).ok()).toBe(true);
+        path = page_.replace('<bucket>', bucket);
+      }
       await page.goto(`${path}?ui=classic`);
       await expect(page.locator('main, [role="main"]').first()).toBeVisible({ timeout: 30_000 });
       // The page draws its lists and filters after its first answers: look at the whole page.
@@ -176,7 +181,7 @@ test.describe('an icon-only button names itself in a tooltip', () => {
           .map((b) => b.getAttribute('aria-label')),
       );
       expect(bare, path).toEqual([]);
-    }
-    await shot(page, 'classic-icon-buttons');
-  });
+      await shot(page, `classic-icon-buttons-${page_.replace(/\W+/g, '-')}`);
+    });
+  }
 });
