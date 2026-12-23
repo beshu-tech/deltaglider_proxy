@@ -132,6 +132,14 @@ test('next Event log at 1440px: an object key stays whole on one line', async ({
   for (const r of facts.rows) expect(r.width, JSON.stringify(facts)).toBeGreaterThan(facts.table / 3);
 });
 
+// Every classic admin page (adminNavigation.tsx).
+const CLASSIC_PAGES = [
+  'dashboard', 'diagnostics/trace', 'diagnostics/delta-efficiency', 'diagnostics/audit', 'diagnostics/logs',
+  'access/credentials', 'access/users', 'access/groups', 'access/external-auth', 'access/admission', 'access/sessions',
+  'storage/backends', 'storage/buckets', 'storage/replication', 'storage/lifecycle', 'jobs',
+  'integrations/event-delivery', 'integrations/event-outbox', 'system',
+].map((p) => `/_/admin/${p}`);
+
 test.describe('an icon-only button names itself in a tooltip', () => {
   test('next: the row menu of an object', async ({ page, baseURL }) => {
     await signIn(page, baseURL, 'next');
@@ -150,16 +158,19 @@ test.describe('an icon-only button names itself in a tooltip', () => {
     await shot(page, 'next-row-menu-tooltip');
   });
 
-  test('classic: every icon-only button has a title that starts with its name', async ({ page, baseURL }) => {
+  test('classic: every icon-only button and link, the pager arrows included, has a title that starts with its name', async ({ page, baseURL }) => {
     await signIn(page, baseURL, 'classic');
     await page.setViewportSize({ width: 1280, height: 800 });
-    for (const path of ['/_/admin/diagnostics/audit', '/_/admin/access/users', '/_/admin/storage/backends']) {
+    await mockOutbox(page);
+    const bucket = `r16i-${Date.now().toString(36)}`;
+    expect((await page.context().request.put(`/${bucket}`)).ok()).toBe(true);
+    for (const path of [...CLASSIC_PAGES, `/_/browse/${bucket}/`]) {
       await page.goto(`${path}?ui=classic`);
       await expect(page.locator('main, [role="main"]').first()).toBeVisible({ timeout: 30_000 });
       // The page draws its lists and filters after its first answers: look at the whole page.
       await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
       const bare = await page.evaluate(() =>
-        [...document.querySelectorAll('button')]
+        [...document.querySelectorAll('button, a')]
           .filter((b) => !(b.textContent ?? '').trim() && b.getAttribute('aria-label') && b.getBoundingClientRect().width > 0)
           .filter((b) => !(b.getAttribute('title') ?? '').startsWith(b.getAttribute('aria-label') ?? '\0'))
           .map((b) => b.getAttribute('aria-label')),
