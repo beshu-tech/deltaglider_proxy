@@ -10,7 +10,6 @@ import type { LifecyclePreview } from '../adminApi';
 import { isActiveJobStatus, liveCopySummary, nextRunText, type JobRow } from '../jobsView';
 import { formatBytes, relativeTime } from '../utils';
 import { copyRuleName } from '../components/ruleClone';
-import { nextUniqueRuleName } from '../components/ruleNames';
 import { missingBucketsText } from '../ruleBuckets';
 import { normalizePrefix } from '../storagePath';
 import { filterItems } from '../masterDetailFilter';
@@ -45,9 +44,9 @@ export interface ReplicationForm {
   exclude: string;
 }
 
-export function replicationFormOf(r: ReplicationRuleConfig | null, existing: readonly { name: string }[]): ReplicationForm {
+export function replicationFormOf(r: ReplicationRuleConfig | null): ReplicationForm {
   return {
-    name: r?.name ?? nextUniqueRuleName(existing, 'rule'),
+    name: r?.name ?? '',
     enabled: r?.enabled ?? true,
     srcBucket: r?.source.bucket ?? '',
     srcPrefix: r?.source.prefix ?? '',
@@ -101,12 +100,12 @@ export interface LifecycleForm {
   batch: string;
 }
 
-export function lifecycleFormOf(r: LifecycleRuleConfig | null, existing: readonly { name: string }[]): LifecycleForm {
+export function lifecycleFormOf(r: LifecycleRuleConfig | null): LifecycleForm {
   const a = r?.action;
   const retain = typeof a === 'object' && a.type === 'retain-newest' ? a : null;
   const move = typeof a === 'object' && a.type !== 'retain-newest' ? a : null;
   return {
-    name: r?.name ?? nextUniqueRuleName(existing, 'expire-old'),
+    name: r?.name ?? '',
     // Off, as the server's default (config_sections.rs:885-888): a new rule is inert until turned on.
     enabled: r?.enabled ?? false,
     bucket: r?.bucket ?? '',

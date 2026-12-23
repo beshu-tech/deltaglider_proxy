@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { Autocomplete, Dialog as RacDialog, Header, Input, ListBox, ListBoxItem, ListBoxSection, Modal, ModalOverlay, TextField } from 'react-aria-components';
 import { ReturnFocus } from './focus';
 import { Icon, type IconName } from './Icon';
+import { useBackClosesOverlay } from './overlayStack';
 
 export interface PaletteItem {
   /** Unique in the list. */
@@ -39,6 +40,7 @@ export function Palette({ label, placeholder, query, onQueryChange, sections, st
   onClose: () => void;
 }) {
   const body = useRef<HTMLElement>(null);
+  useBackClosesOverlay(onClose);
   // An open ends in a navigation: focus goes to the new page, not back to the opener.
   const opened = useRef(false);
   // react-aria moves the active row 500 ms after typing; meanwhile the field can name a row that left the list.

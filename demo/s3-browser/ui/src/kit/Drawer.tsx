@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { trapTarget } from './logic';
+import { useBackClosesOverlay } from './overlayStack';
 
 /** What Tab reaches in the drawer. */
 const STOP = 'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
@@ -11,6 +12,7 @@ const STOP = 'a[href], button:not(:disabled), input:not(:disabled):not([type="hi
  */
 export function Drawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
+  useBackClosesOverlay(onClose);
   useEffect(() => {
     // A touch press may leave focus on <body>: the toggle then is the one button that says its drawer is open.
     const active = document.activeElement;

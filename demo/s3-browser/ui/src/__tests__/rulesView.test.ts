@@ -210,29 +210,29 @@ describe('rulesView: the switch-on dialog', () => {
 
 describe('rulesView: forms', () => {
   test(`[${uses('defaults')}] a new replication rule has the server defaults`, () => {
-    const r = replicationRuleOf({ ...replicationFormOf(null, [{ name: 'rule-1' }]), srcBucket: 'a', dstBucket: 'b' });
-    expect(r).toMatchObject({ name: 'rule', enabled: true, interval: '24h', batch_size: 100, conflict: 'newer-wins', replicate_deletes: false });
-    // The default name is the plain one when no rule has it (R11-7).
-    expect(lifecycleFormOf(null, [{ name: 'other' }] as LifecycleRuleConfig[]).name).toBe('expire-old');
-    expect(lifecycleFormOf(null, [{ name: 'expire-old' }] as LifecycleRuleConfig[]).name).toBe('expire-old-2');
+    const r = replicationRuleOf({ ...replicationFormOf(null), name: 'mirror', srcBucket: 'a', dstBucket: 'b' });
+    expect(r).toMatchObject({ name: 'mirror', enabled: true, interval: '24h', batch_size: 100, conflict: 'newer-wins', replicate_deletes: false });
+    // R17-K: the name starts empty (the dialog shows a placeholder), so typing never appends to a made-up name.
+    expect(replicationFormOf(null).name).toBe('');
+    expect(lifecycleFormOf(null).name).toBe('');
     // A new lifecycle rule is off, as on the server.
-    expect(lifecycleRuleOf({ ...lifecycleFormOf(null, []), bucket: 'b' }).enabled).toBe(false);
+    expect(lifecycleRuleOf({ ...lifecycleFormOf(null), bucket: 'b' }).enabled).toBe(false);
   });
   test('a form round-trips a stored rule; prefixes end in /', () => {
     const stored = repl({ source: { bucket: 'src', prefix: 'a/' }, include_globs: ['*.log'] });
-    expect(replicationRuleOf(replicationFormOf(stored, []))).toEqual(stored);
-    expect(replicationRuleOf({ ...replicationFormOf(stored, []), srcPrefix: 'b' }).source.prefix).toBe('b/');
+    expect(replicationRuleOf(replicationFormOf(stored))).toEqual(stored);
+    expect(replicationRuleOf({ ...replicationFormOf(stored), srcPrefix: 'b' }).source.prefix).toBe('b/');
     const l = lc({ action: { type: 'retain-newest', count: 2 }, expire_after: undefined });
-    expect(lifecycleRuleOf(lifecycleFormOf(l, []))).toEqual(l);
+    expect(lifecycleRuleOf(lifecycleFormOf(l))).toEqual(l);
   });
   test('errors: a taken name, a typo in the batch, a missing bucket', () => {
-    const f = replicationFormOf(null, []);
+    const f = replicationFormOf(null);
     const e = replicationErrors({ ...f, name: 'taken', batch: '1o', srcBucket: '' }, ['taken']);
     expect(Object.keys(e).sort()).toEqual(['batch_size', 'destination', 'name', 'source']);
-    expect(lifecycleErrors({ ...lifecycleFormOf(null, []), bucket: 'b' }, [])).toEqual({});
+    expect(lifecycleErrors({ ...lifecycleFormOf(null), name: 'l', bucket: 'b' }, [])).toEqual({});
   });
   test('errors: a destination bucket that does not exist, or one that holds the source (UX r9 #8)', () => {
-    const f = { ...replicationFormOf(null, []), name: 'r', srcBucket: 'src', dstBucket: 'does-not-exist' };
+    const f = { ...replicationFormOf(null), name: 'r', srcBucket: 'src', dstBucket: 'does-not-exist' };
     const exists = (b: string) => b !== 'does-not-exist';
     expect(replicationErrors(f, [], exists).destination).toMatch(/does-not-exist does not exist/);
     expect(replicationErrors(f, [], () => null).destination).toBeUndefined();
@@ -243,7 +243,7 @@ describe('rulesView: forms', () => {
     expect(replicationErrors({ ...same, srcPrefix: 'a/', dstPrefix: 'a/b/' }, [], exists).destination).toMatch(/inside the source/);
   });
   test('errors: a destination inside the source prefix, a missing source bucket (UX r10 #1, #2)', () => {
-    const f = { ...replicationFormOf(null, []), name: 'r', srcBucket: 'releases', dstBucket: 'releases', srcPrefix: 'builds/', dstPrefix: 'builds/sub/' };
+    const f = { ...replicationFormOf(null), name: 'r', srcBucket: 'releases', dstBucket: 'releases', srcPrefix: 'builds/', dstPrefix: 'builds/sub/' };
     const exists = (b: string) => b !== 'nope-src';
     expect(replicationErrors(f, [], exists).destination).toMatch(/inside the source/);
     expect(replicationErrors({ ...f, srcPrefix: '', dstPrefix: 'mirror/' }, [], exists).destination).toMatch(/inside the source/);
@@ -281,7 +281,7 @@ describe('rulesView: list edits', () => {
     const dup = duplicateOf(src, [a, { name: 'a-copy' }]);
     expect(dup.name).toBe('a-copy-2');
     // The dialog of a duplicate carries the fields of its start.
-    expect(carryUnknown('replication', dup, replicationRuleOf(replicationFormOf(dup, [])))).toEqual(dup);
+    expect(carryUnknown('replication', dup, replicationRuleOf(replicationFormOf(dup)))).toEqual(dup);
   });
 });
 

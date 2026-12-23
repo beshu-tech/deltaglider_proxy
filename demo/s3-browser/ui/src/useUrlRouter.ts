@@ -1,6 +1,7 @@
 import { confirmDialog } from './confirmDialog';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDirtySections } from './useDirtySection';
+import { closeTopOverlay, hasOpenOverlay } from './kit/overlayStack';
 import { holdsUnsavedInput, pendingDropQuestion, pendingLeaveQuestion } from './leaveGuard';
 import {
   BASE,
@@ -164,6 +165,12 @@ export function useUrlRouter(): UrlRouter {
       const target = currentUrl();
       // The same URL is a modal's own history entry (useBackClosesModal): the page is not left.
       if (target === committedUrl.current) return;
+      // Back with a dialog open closes it and stays on the page. The press is undone first, so a close that changes the URL acts on the page's entry.
+      if (hasOpenOverlay()) {
+        window.history.pushState(null, '', committedUrl.current);
+        closeTopOverlay();
+        return;
+      }
       const ok = confirmLeave(committedUrl.current, target);
       if (ok === true) {
         committedUrl.current = target;

@@ -73,7 +73,7 @@ async function createUser(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('dialog', { name: 'User Created' });
 }
 
-test('Back with an unsaved new secret asks in place; Cancel stays, Close Without the Key leaves, Forward shows no stale dialog', async () => {
+test('Back with an unsaved new secret asks in place; Cancel stays, the next Back closes the dialog, Forward shows no stale dialog', async () => {
   const user = userEvent.setup();
   start(DANA_URL, LIST);
   await createUser(user);
@@ -85,16 +85,13 @@ test('Back with an unsaved new secret asks in place; Cancel stays, Close Without
   expect(await screen.findByRole('dialog', { name: 'User Created' })).toBeInTheDocument();
   expect(window.location.pathname + window.location.search).toBe(LIST);
 
+  // R17-J: Back closes the dialog and stays on the list (after one question, the next press closes at once); the next Back leaves it.
   await back();
-  await user.click(await screen.findByRole('button', { name: 'Close Without the Key' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(window.location.pathname + window.location.search).toBe(LIST);
+  await back();
   await waitFor(() => expect(window.location.pathname + window.location.search).toBe(DANA_URL));
   expect(await screen.findByRole('heading', { level: 1, name: 'dana' })).toBeInTheDocument();
-  expect(screen.queryByRole('dialog')).toBeNull();
-
-  // The router put the list back as an entry while it asked: Back reaches it, with no dialog.
-  await back();
-  await waitFor(() => expect(window.location.pathname + window.location.search).toBe(LIST));
-  expect(await screen.findByRole('heading', { level: 1, name: 'Users' })).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -105,7 +102,10 @@ test('a tab close or reload asks while the new secret is unsaved, and not after 
   expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(false);
   await user.click(within(keys).getByRole('button', { name: 'Copy Both Keys' }));
   await waitFor(() => expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(true));
-  // Saved: Back leaves at once, and Forward shows the list with no dialog.
+  // Saved: Back closes the dialog at once; the next Back leaves, and Forward shows the list with no dialog.
+  await back();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(window.location.pathname + window.location.search).toBe(LIST);
   await back();
   await waitFor(() => expect(window.location.pathname + window.location.search).toBe(DANA_URL));
   expect(await screen.findByRole('heading', { level: 1, name: 'dana' })).toBeInTheDocument();
@@ -128,9 +128,8 @@ test('Back with an unsaved rotated secret asks in place first', async () => {
   expect(await screen.findByRole('dialog', { name: 'Close Without the Secret Key?' })).toBeInTheDocument();
   expect(window.location.pathname + window.location.search).toBe(CI_URL);
   await user.click(screen.getByRole('button', { name: 'Close Without the Key' }));
-  await waitFor(() => expect(window.location.pathname + window.location.search).toBe(DANA_URL));
-  expect(await screen.findByRole('heading', { level: 1, name: 'dana' })).toBeInTheDocument();
-  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(window.location.pathname + window.location.search).toBe(CI_URL);
 });
 
 test('one user page to another: the next user never shows the dialog of the first', async () => {
@@ -138,6 +137,9 @@ test('one user page to another: the next user never shows the dialog of the firs
   start(DANA_URL, CI_URL);
   await user.click(await screen.findByRole('button', { name: 'Rotate Secret Key…' }));
   expect(await screen.findByRole('alertdialog', { name: /Rotate Secret Key of ci-uploader/ })).toBeInTheDocument();
+  await back();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(window.location.pathname + window.location.search).toBe(CI_URL);
   await back();
   expect(await screen.findByRole('heading', { level: 1, name: 'dana' })).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).toBeNull();

@@ -55,6 +55,7 @@ const NOT_IDENTITY: Record<string, string> = {
   'conditionPrefixRows.ts rowIdCounter': 'a counter',
   'components/permissionRows.ts permissionRowIdCounter': 'a counter',
   'components/bucketPolicyPayload.ts rowIdCounter': 'a counter',
+  'kit/overlayStack.ts open': 'the close functions of the open dialogs and drawers, no user data',
   'useUrlRouter.ts askingDrop': 'the question in progress, no data of a user',
   'leaveGuard.ts dropGuards': 'the session-end guards of the mounted dialogs',
   'leaveGuard.ts guards': 'the leave guards of the mounted pages',

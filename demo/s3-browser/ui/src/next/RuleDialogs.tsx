@@ -95,7 +95,7 @@ const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}<
 /** Add Rule and Edit Rule of replication. A save that deletes, replaces or writes unencrypted says so first. */
 export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, onSessionExpired }: RuleDialogProps<ReplicationRuleConfig>) {
   const warning = useId();
-  const [form, setForm] = useState<ReplicationForm>(() => replicationFormOf(held ?? start ?? null, rules));
+  const [form, setForm] = useState<ReplicationForm>(() => replicationFormOf(held ?? start ?? null));
   const { touch, shown } = useTouched<ReplicationField>();
   const rule = carryUnknown('replication', held ?? start, replicationRuleOf(form));
   const errors = { ...replicationErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name), ctx.exists) };
@@ -119,7 +119,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
       describedBy={effect && effect.lines.length > 0 ? warning : undefined}
     >
       <BoxedGroup caption={bad(shown('name', errors.name)) ?? 'Letters, digits and - _ . only. The run history of the rule uses this name'}>
-        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(shown('name', errors.name))} />
+        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(shown('name', errors.name))} placeholder="mirror-releases" />
       </BoxedGroup>
       <BoxedGroup>
         <SwitchRow title="Enabled" subtitle="Off: the rule does not run on schedule nor copy new writes; Run Now still runs it" isSelected={form.enabled} onChange={set('enabled')} />
@@ -155,7 +155,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
 /** Add Rule and Edit Rule of lifecycle. A save of a rule that deletes or copies says what and when first. */
 export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, onSessionExpired }: RuleDialogProps<LifecycleRuleConfig>) {
   const warning = useId();
-  const [form, setForm] = useState<LifecycleForm>(() => lifecycleFormOf(held ?? start ?? null, rules));
+  const [form, setForm] = useState<LifecycleForm>(() => lifecycleFormOf(held ?? start ?? null));
   const { touch, shown } = useTouched<LifecycleField>();
   const rule = carryUnknown('lifecycle', held ?? start, lifecycleRuleOf(form));
   const errors = { ...lifecycleErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name)) };
@@ -180,7 +180,7 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
       describedBy={effect && effect.lines.length > 0 ? warning : undefined}
     >
       <BoxedGroup caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The run history of the rule uses this name'}>
-        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(err('name'))} />
+        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(err('name'))} placeholder="expire-old" />
       </BoxedGroup>
       <BoxedGroup>
         <SwitchRow title="Enabled" subtitle="Off: the rule does not run, and Run Now is refused" isSelected={form.enabled} onChange={set('enabled')} />

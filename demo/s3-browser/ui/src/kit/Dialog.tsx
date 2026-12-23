@@ -3,6 +3,7 @@ import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-co
 import { Button } from './Button';
 import { ReturnFocus } from './focus';
 import { breakableTree } from './Breakable';
+import { useBackClosesOverlay } from './overlayStack';
 
 /** What a dialog acts on ("Backend", "hetzner-fsn1"): its body starts with it, so the name is read where the title is cut or scrolled away. */
 export interface DialogTarget {
@@ -51,6 +52,9 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
     setBusy(false);
     setError(null);
   }, [isOpen]);
+  useBackClosesOverlay(() => {
+    if (!busy) onCancel();
+  }, isOpen);
   const run = () => {
     if (busy) return;
     const work = onAction?.();
