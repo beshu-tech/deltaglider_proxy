@@ -2,7 +2,7 @@
   "defaults_404": {
     "body": {
       "error": "not_found",
-      "message": "unknown section 'nope'; valid names: admission, access, storage, advanced"
+      "message": "Unknown section 'nope'; valid names: admission, access, storage, advanced."
     },
     "content_type": "application/json",
     "status": 404
@@ -15,7 +15,7 @@
   "export_404": {
     "body": {
       "error": "not_found",
-      "message": "unknown section 'nope'; valid names: admission, access, storage, advanced"
+      "message": "Unknown section 'nope'; valid names: admission, access, storage, advanced."
     },
     "content_type": "application/json",
     "status": 404
@@ -33,7 +33,7 @@
   "iam_apply_bad_yaml": {
     "body": {
       "error": "invalid_request",
-      "message": "invalid YAML: access: invalid type: sequence, expected struct AccessSection at line 1 column 9"
+      "message": "Invalid YAML: access: invalid type: sequence, expected struct AccessSection at line 1 column 9."
     },
     "content_type": "application/json",
     "status": 400
@@ -41,7 +41,7 @@
   "iam_apply_invalid": {
     "body": {
       "error": "invalid_request",
-      "message": "IAM import failed (no state changed): user 'dana': references unknown group 'Missing'"
+      "message": "IAM import failed (no state changed): user 'dana': references unknown group 'Missing'."
     },
     "content_type": "application/json",
     "status": 400
@@ -54,7 +54,7 @@
   "iam_validate_bad_yaml": {
     "body": {
       "error": "invalid_request",
-      "message": "invalid YAML: access: invalid type: sequence, expected struct AccessSection at line 1 column 9"
+      "message": "Invalid YAML: access: invalid type: sequence, expected struct AccessSection at line 1 column 9."
     },
     "content_type": "application/json",
     "status": 400
@@ -62,7 +62,7 @@
   "iam_validate_invalid": {
     "body": {
       "error": "invalid_request",
-      "message": "validation failed: user 'dana': references unknown group 'Missing'"
+      "message": "Validation failed: user 'dana': references unknown group 'Missing'."
     },
     "content_type": "application/json",
     "status": 400
@@ -70,7 +70,7 @@
   "remove_bootstrap_409": {
     "body": {
       "error": "conflict",
-      "message": "this change leaves the proxy without authentication: no IAM user, no bootstrap SigV4 pair and no `authentication: none` would remain. Create an IAM user or set a bootstrap pair first"
+      "message": "This change leaves the proxy without authentication: no IAM user, no bootstrap SigV4 pair and no `authentication: none` would remain. Create an IAM user or set a bootstrap pair first."
     },
     "content_type": "application/json",
     "status": 409
@@ -92,7 +92,7 @@
   "sync_floor_reset_404": {
     "body": {
       "error": "not_found",
-      "message": "no config sync bucket configured"
+      "message": "No config sync bucket configured."
     },
     "content_type": "application/json",
     "status": 404
@@ -100,7 +100,7 @@
   "sync_now_404": {
     "body": {
       "error": "not_found",
-      "message": "no config sync bucket configured"
+      "message": "No config sync bucket configured."
     },
     "content_type": "application/json",
     "status": 404
@@ -108,7 +108,7 @@
   "sync_status_404": {
     "body": {
       "error": "not_found",
-      "message": "no config sync bucket configured"
+      "message": "No config sync bucket configured."
     },
     "content_type": "application/json",
     "status": 404

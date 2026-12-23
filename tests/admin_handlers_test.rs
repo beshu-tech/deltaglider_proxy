@@ -1055,7 +1055,7 @@ async fn groups_crud_members_clone_and_errors() {
     assert!(
         v["message"]
             .as_str()
-            .is_some_and(|e| e.starts_with("invalid permissions:")),
+            .is_some_and(|e| e.starts_with("Invalid permissions:")),
         "the 400 names the bad permission: {v}"
     );
     let (code, v) = json_of(create(json!({ "name": "" })).await.unwrap()).await;
@@ -2767,7 +2767,7 @@ async fn session_gate_error_bodies_keep_their_shape() {
     let unauthorized = || {
         ErrorBody::Json(json!({
             "error": "unauthorized",
-            "message": "sign in to use the admin API",
+            "message": "Sign in to use the admin API.",
         }))
     };
 
@@ -2808,7 +2808,7 @@ async fn session_gate_error_bodies_keep_their_shape() {
             StatusCode::FORBIDDEN,
             ErrorBody::Json(json!({
                 "error": "admin_session_required",
-                "message": "this session can use only the object browser; sign in as an admin to use the admin API",
+                "message": "This session can use only the object browser; sign in as an admin to use the admin API.",
             }))
         )
     );

@@ -1,7 +1,7 @@
 {
   "backend_create_dup": {
     "body": {
-      "error": "Backend 'aws-dr' already exists",
+      "error": "Backend 'aws-dr' already exists.",
       "requires_restart": false,
       "success": false
     },
@@ -9,7 +9,7 @@
   },
   "backend_create_empty": {
     "body": {
-      "error": "Backend name cannot be empty",
+      "error": "Backend name cannot be empty.",
       "requires_restart": false,
       "success": false
     },
@@ -32,7 +32,7 @@
   },
   "backend_delete_missing": {
     "body": {
-      "error": "Backend 'ghost' not found",
+      "error": "Backend 'ghost' not found.",
       "requires_restart": false,
       "success": false
     },
@@ -71,7 +71,7 @@
   "bucket_create_unknown_backend": {
     "body": {
       "error": "invalid_request",
-      "message": "Unknown backend 'ghost'"
+      "message": "Unknown backend 'ghost'."
     },
     "status": 400
   },
@@ -82,7 +82,7 @@
   "rule_delete_replication_missing": {
     "body": {
       "error": "not_found",
-      "message": "job not found"
+      "message": "Job not found."
     },
     "status": 404
   },

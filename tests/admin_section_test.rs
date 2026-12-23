@@ -754,7 +754,7 @@ async fn export_with_unknown_section_returns_404() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let body = resp.text().await.unwrap();
-    assert!(body.contains("unknown section"));
+    assert!(body.contains("Unknown section"));
 }
 
 // ═══════════════════════════════════════════════════
