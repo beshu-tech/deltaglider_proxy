@@ -4219,6 +4219,14 @@ async fn bucket_busy_state_only_for_a_principal_that_may_list_the_bucket() {
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK, "browser-connect");
+    server
+        .s3_client()
+        .await
+        .create_bucket()
+        .bucket("db-archive")
+        .send()
+        .await
+        .unwrap();
     let status = |c: &reqwest::Client, bucket: &str| {
         let url = format!("{endpoint}/_/api/admin/jobs/bucket/{bucket}");
         let c = c.clone();

@@ -1186,3 +1186,50 @@ fn lifecycle_compares_etags_by_identity() {
     );
     assert_eq!(calls(&probe).len(), 1);
 }
+
+/// An admin handler that names a bucket answers 404 for one that no backend has
+/// (`admin::require_bucket`); a file that admits a bucket without the check needs a reason here.
+#[test]
+fn an_admin_file_that_admits_a_bucket_also_checks_that_it_exists() {
+    // job_runs: a history filter (a deleted bucket keeps its runs). maintenance: a batch that answers per bucket.
+    let own_answer = ["src/api/admin/job_runs.rs", "src/api/admin/maintenance.rs"];
+    let mut missing = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src/api/admin") {
+        let prod = crate::source_scan::prod_text(&text);
+        if prod.contains(".admit(")
+            && !prod.contains("require_bucket(")
+            && !own_answer.contains(&rel.as_str())
+        {
+            missing.push(rel);
+        }
+    }
+    assert!(missing.is_empty(), "no require_bucket in: {missing:?}");
+}
+
+/// No sentence of the proxy names an API path: the UI and the CLI say what to do in their own
+/// words. Only the router, the OAuth cookie and the CLI's own requests hold paths.
+#[test]
+fn no_user_facing_text_names_an_api_path() {
+    let allowed = [
+        "src/demo.rs",
+        "src/api/admin/external_auth.rs",
+        "src/cli/config.rs",
+    ];
+    let api_path = regex_lite::Regex::new(r"/api/(admin|iam)/|/_/api\b").unwrap();
+    let mut hits = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src") {
+        if allowed.contains(&rel.as_str()) {
+            continue;
+        }
+        for line in crate::source_scan::prod_text(&text).lines() {
+            if !line.trim_start().starts_with("//") && api_path.is_match(line) {
+                hits.push(format!("{rel}: {}", line.trim()));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "an API path in a sentence:\n{}",
+        hits.join("\n")
+    );
+}

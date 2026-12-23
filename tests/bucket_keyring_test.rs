@@ -340,7 +340,7 @@ async fn override_added_on_history(env: Env, bucket: &str, backend_patch: serde_
     let resp = env.storage_patch_ok(patch).await;
     let warnings = resp["warnings"].to_string();
     assert!(
-        warnings.contains("reencrypt") && warnings.contains("releases-b"),
+        warnings.contains("re-encrypt") && warnings.contains("releases-b"),
         "the apply names the re-encrypt job: {resp}"
     );
 

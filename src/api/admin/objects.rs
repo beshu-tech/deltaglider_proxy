@@ -27,6 +27,7 @@
 //! retrieve into a STORED/ZIP64 archive ([`crate::zip_stream`]), so server
 //! memory does not grow with the selection or the object size.
 
+use super::extract::AdminPath;
 use crate::api::admin::extract::AdminQuery;
 use crate::api::handlers::AppState;
 use crate::config_db::job_store::StartedVia;
@@ -571,6 +572,7 @@ pub(crate) async fn start_delete_job(
 ) -> Result<(StatusCode, Json<JobStarted>), AdminError> {
     use crate::maintenance::delete::{self as job, DeleteParams};
     let bucket = req.bucket.admit(state)?;
+    super::require_bucket(state, &bucket).await?;
     if req.prefixes.is_empty() && req.keys.is_empty() {
         return Err(AdminError::invalid("nothing to delete"));
     }
@@ -713,13 +715,7 @@ pub(crate) async fn start_transfer_job(
     use crate::maintenance::bulk_copy::{self as job, StorageId, TransferItem, TransferParams};
     let source = req.source_bucket.admit(state)?;
     let dest = req.dest_bucket.admit(state)?;
-    // A refusal answers now; the admission ends here (the job admits each page).
-    let admitted = if moving {
-        move_gates(&state.s3_state, &dest, &source).await?
-    } else {
-        copy_gates(&state.s3_state, &dest).await?
-    };
-    drop(admitted);
+    // A malformed body answers 400 before any bucket lookup.
     let verb = if moving { "move" } else { "copy" };
     if req.items.is_empty() {
         return Err(AdminError::invalid(format!("no items to {verb}")));
@@ -731,6 +727,15 @@ pub(crate) async fn start_transfer_job(
             job::MAX_ITEMS
         )));
     }
+    super::require_bucket(state, &source).await?;
+    super::require_bucket(state, &dest).await?;
+    // A refusal answers now; the admission ends here (the job admits each page).
+    let admitted = if moving {
+        move_gates(&state.s3_state, &dest, &source).await?
+    } else {
+        copy_gates(&state.s3_state, &dest).await?
+    };
+    drop(admitted);
     let actor = BulkActor::for_session(state, session)?;
     let params = TransferParams {
         source_bucket: source.to_string(),
@@ -939,7 +944,7 @@ fn owned_bulk_job(
 pub async fn get_bulk_job(
     Extension(session): Extension<BulkSession>,
     State(state): State<Arc<crate::api::admin::AdminState>>,
-    axum::extract::Path(id): axum::extract::Path<i64>,
+    AdminPath(id): AdminPath<i64>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
     let db = db.lock().await;
@@ -964,7 +969,7 @@ pub async fn cancel_bulk_job(
     Extension(session): Extension<BulkSession>,
     State(state): State<Arc<crate::api::admin::AdminState>>,
     headers: axum::http::HeaderMap,
-    axum::extract::Path(id): axum::extract::Path<i64>,
+    AdminPath(id): AdminPath<i64>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     use crate::config_db::job_store::CancelOutcome;
     let actor = BulkActor::for_session(&state, &session)?;
@@ -1330,6 +1335,11 @@ pub async fn download_zip(
             .map_err(AdminError::invalid)?;
         super::admit_bucket(&state, b)?;
     }
+    let buckets: std::collections::BTreeSet<&str> =
+        parsed.iter().map(|(b, _)| b.as_str()).collect();
+    for b in buckets {
+        super::require_bucket(&state, b).await?;
+    }
     if parsed.len() > MAX_BULK_OBJECTS {
         return Err(AdminError::invalid(format!(
             "too many keys ({} > limit {})",
@@ -1645,6 +1655,7 @@ pub async fn list_all(
             &*q.prefix
         )));
     }
+    super::require_bucket(&state, &bucket).await?;
     // The S3 LIST's walk and budget (review D7): a scoped user reads only
     // its visible prefixes, under `filtered_list_max_engine_pages` pages in
     // all; the per-key filter is the S3 LIST's.

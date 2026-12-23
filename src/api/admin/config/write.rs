@@ -663,15 +663,15 @@ pub(super) fn prepare_with_refs(
     }
     if steps.bootstrap_guard && incoming.bootstrap_password_hash != old.bootstrap_password_hash {
         let via = match write.surface {
-            Surface::Section { .. } => "/config/section",
-            _ => "/config/apply",
+            Surface::Section { .. } => "a section write",
+            _ => "a config apply",
         };
         reject!(
             Stage::Bootstrap,
             StatusCode::FORBIDDEN,
             format!(
-                "bootstrap_password_hash cannot be changed via {via}; use PUT \
-                 /api/admin/password (verifies the current password)"
+                "The bootstrap password hash cannot be changed by {via}. Use the admin password \
+                 change, which verifies the current password"
             )
         );
     }
@@ -1395,7 +1395,7 @@ mod tests {
             (r.stage, r.status),
             (Stage::Bootstrap, StatusCode::FORBIDDEN)
         );
-        assert!(r.error.contains("/config/apply"), "{}", r.error);
+        assert!(r.error.contains("a config apply"), "{}", r.error);
         // Validate = apply: the document validate refuses it the same way.
         let dv = write(Surface::Document { yaml }, Mode::DryRun);
         let r = prepare(&old, built(changed), &dv).unwrap_err();
@@ -1431,7 +1431,7 @@ mod tests {
         );
         let r = prepare(&old, built(Config::default()), &w).unwrap_err();
         assert_eq!(r.stage, Stage::Bootstrap);
-        assert!(r.error.contains("/config/section"), "{}", r.error);
+        assert!(r.error.contains("a section write"), "{}", r.error);
     }
 
     #[test]

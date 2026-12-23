@@ -145,7 +145,10 @@ async fn test_declarative_mode_returns_403_on_user_create() {
     let body: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "iam_declarative");
     assert!(
-        body["message"].as_str().unwrap().contains("config/apply"),
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("apply the full document"),
         "error body must point to the declarative workflow: {body}"
     );
 }

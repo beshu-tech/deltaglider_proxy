@@ -336,7 +336,7 @@ pub const DATA_DIR: &str = "DGP_DATA_DIR";
 /// with the reason. The drift test accepts these and nothing else unbound.
 pub const NOT_GUI_VISIBLE: &[(&str, &str)] = &[(
     "DGP_BOOTSTRAP_PASSWORD_HASH",
-    "infra secret; never persisted, rotated with PUT /api/admin/password",
+    "infra secret; never persisted, rotated with the admin password change",
 )];
 
 /// YAML path of a backend's encryption field.

@@ -2339,17 +2339,14 @@ fn boot_conversion_advice(bucket: &str, key: &str, why: &str, non_atomic: bool) 
     if non_atomic {
         format!(
             "{head} Its backend has no atomic writes, so the bucket is read-only and no \
-             conversion can run there. Move it to a backend with atomic writes with a migrate \
-             job: POST /_/api/admin/jobs with {{\"kind\": \"migrate\", \"params\": \
-             {{\"bucket\": \"{bucket}\", \"target_backend\": \"<backend>\"}}}} (Migrate on \
-             the bucket card) — see {}",
+             conversion can run there. Move it to a backend with atomic writes: start a migrate \
+             job with Migrate on the bucket card. See {}",
             deltaglider_proxy::coordination::capability::CAPABILITY_DOC_URL
         )
     } else {
         format!(
-            "{head} Convert them: POST /_/api/admin/jobs with {{\"kind\": \"reencrypt\", \
-             \"params\": {{\"buckets\": [\"{bucket}\"], \"open_window\": true}}}} opens a \
-             conversion window (the history stays readable) and starts the job"
+            "{head} Convert them: start a re-encrypt job with a conversion window on the bucket \
+             card (the history stays readable)"
         )
     }
 }
@@ -2395,10 +2392,13 @@ mod tests {
     #[test]
     fn the_boot_advice_on_a_non_atomic_backend_is_a_migrate() {
         let a = boot_conversion_advice("db-archive", "k.txt", "no atomic writes", true);
-        assert!(a.contains("\"migrate\"") && a.contains("read-only"), "{a}");
-        assert!(!a.contains("reencrypt"), "{a}");
+        assert!(a.contains("migrate job") && a.contains("read-only"), "{a}");
+        assert!(!a.contains("re-encrypt"), "{a}");
         let b = boot_conversion_advice("db-archive", "k.txt", "a key claim", false);
-        assert!(b.contains("\"reencrypt\"") && !b.contains("migrate"), "{b}");
+        assert!(
+            b.contains("re-encrypt job") && !b.contains("migrate"),
+            "{b}"
+        );
     }
 
     /// Open access still checks the signature of a signed request, with

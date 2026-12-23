@@ -12,7 +12,7 @@
   "doc_apply_403": {
     "body": {
       "applied": false,
-      "error": "bootstrap_password_hash cannot be changed via /config/apply; use PUT /api/admin/password (verifies the current password)",
+      "error": "The bootstrap password hash cannot be changed by a config apply. Use the admin password change, which verifies the current password",
       "persisted": false,
       "requires_restart": false
     },
@@ -85,7 +85,7 @@
   },
   "doc_validate_403": {
     "body": {
-      "error": "bootstrap_password_hash cannot be changed via /config/apply; use PUT /api/admin/password (verifies the current password)",
+      "error": "The bootstrap password hash cannot be changed by a config apply. Use the admin password change, which verifies the current password",
       "ok": false
     },
     "etag": false,
@@ -120,7 +120,7 @@
   },
   "section_403": {
     "body": {
-      "error": "bootstrap_password_hash cannot be changed via /config/section; use PUT /api/admin/password (verifies the current password)",
+      "error": "The bootstrap password hash cannot be changed by a section write. Use the admin password change, which verifies the current password",
       "ok": false,
       "requires_restart": false
     },
@@ -147,7 +147,7 @@
   },
   "section_backend_legacy_key_422": {
     "body": {
-      "error": "Section 'storage' refused (no state changed): config refused: backend 'default': this change removes the legacy (decrypt-only) key id 'k-1'. Objects that still carry it would become unreadable. Check GET /_/api/admin/backends/default/legacy-key-usage (it scans every bucket on the backend); when it answers safe_to_clear, send the change again with the header `X-DGP-Confirm-Key-Removal: k-1` (`config apply --confirm-key-removal k-1`)",
+      "error": "Section 'storage' refused (no state changed): config refused: backend 'default': this change removes the legacy (decrypt-only) key id 'k-1'. Objects that still carry it would become unreadable. Use Clear Legacy Key on the Backends page: it checks every bucket on the backend first. To confirm the removal in this change, send the header `X-DGP-Confirm-Key-Removal: k-1` (`config apply --confirm-key-removal k-1`)",
       "ok": false,
       "requires_restart": false
     },
@@ -209,11 +209,11 @@
           }
         }
       },
-      "error": "Section 'advanced' refused (no state changed): config refused: event_delivery.destinations[local].url is refused by the outbound-URL policy: URL scheme 'http' is not allowed (use https://). This URL works only with event_delivery.allow_local on: change or remove destination 'local', or have that setting on",
+      "error": "Section 'advanced' refused (no state changed): config refused: The URL of event destination 'local' is refused by the outbound-URL policy: URL scheme 'http' is not allowed (use https://). This URL works only when event delivery allows local addresses: change or remove destination 'local', or turn that setting on",
       "ok": false,
       "requires_restart": false,
       "warnings": [
-        "event_delivery.destinations[local].url will be refused when events are delivered: URL scheme 'http' is not allowed (use https://). This URL works only with event_delivery.allow_local on: change or remove destination 'local', or have that setting on"
+        "The URL of event destination 'local' will be refused when events are delivered: URL scheme 'http' is not allowed (use https://). This URL works only when event delivery allows local addresses: change or remove destination 'local', or turn that setting on"
       ]
     },
     "etag": false,

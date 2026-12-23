@@ -3,6 +3,7 @@
 //! User handlers: list, create, update, delete, rotate keys, canned policies,
 //! plus rebuild_iam_index and mask_user helpers.
 
+use super::extract::AdminPath;
 use crate::api::admin::extract::AdminJson;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -156,6 +157,10 @@ pub(crate) fn next_iam_copy_name(
     unreachable!("unbounded copy-name search should always return")
 }
 
+/// The rule of [`iam::keygen::access_key_id_is_valid`], as the 400 says it.
+const ACCESS_KEY_ID_RULE: &str =
+    "The access key ID must not be empty, and must use ASCII characters and no spaces.";
+
 /// 400 unless `access_key_id` has a usable format
 /// ([`iam::keygen::access_key_id_is_valid`]). Create, clone and rotate run
 /// it before they write the key.
@@ -164,7 +169,7 @@ fn check_access_key_id(access_key_id: &str) -> Result<(), AdminError> {
         return Ok(());
     }
     tracing::warn!("Invalid access key format: {:?}", access_key_id);
-    Err(AdminError::invalid("invalid access key format"))
+    Err(AdminError::invalid(ACCESS_KEY_ID_RULE))
 }
 
 #[derive(Deserialize)]
@@ -348,9 +353,9 @@ pub async fn create_user(
         .secret_access_key
         .unwrap_or_else(iam::generate_secret_access_key);
 
-    check_access_key_id(&access_key_id)?;
-
     check_user_name(&body.name)?;
+
+    check_access_key_id(&access_key_id)?;
 
     let mut perms = body.permissions.clone();
     normalize_permissions(&mut perms);
@@ -387,7 +392,7 @@ pub async fn create_user(
 /// POST /api/admin/users/:id/clone — duplicate a user with fresh credentials.
 pub async fn clone_user(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(user_id): axum::extract::Path<i64>,
+    AdminPath(user_id): AdminPath<i64>,
     headers: HeaderMap,
     body: Option<Json<CloneUserRequest>>,
 ) -> Result<(StatusCode, Json<Versioned<IamUser>>), AdminError> {
@@ -460,7 +465,7 @@ pub async fn clone_user(
 /// PUT /api/admin/users/:id — update a user.
 pub async fn update_user(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(user_id): axum::extract::Path<i64>,
+    AdminPath(user_id): AdminPath<i64>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateUserRequest>,
@@ -855,7 +860,7 @@ async fn revoke_rotated_identity(state: &Arc<AdminState>, old_access_key: &str) 
 pub async fn delete_user(
     State(state): State<Arc<AdminState>>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
-    axum::extract::Path(user_id): axum::extract::Path<i64>,
+    AdminPath(user_id): AdminPath<i64>,
     headers: HeaderMap,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
@@ -988,7 +993,7 @@ fn revocation_identities_for_user(db: &crate::config_db::ConfigDb, user_id: i64)
 /// Otherwise auto-generates new ones.
 pub async fn rotate_user_keys(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(user_id): axum::extract::Path<i64>,
+    AdminPath(user_id): AdminPath<i64>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     headers: HeaderMap,
     body: Option<Json<RotateKeysRequest>>,

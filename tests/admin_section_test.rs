@@ -986,7 +986,7 @@ async fn section_put_advanced_rejects_bootstrap_password_hash_change() {
         body["error"]
             .as_str()
             .unwrap()
-            .contains("bootstrap_password_hash"),
+            .contains("bootstrap password hash"),
         "error must name the rejected field, got: {body}"
     );
 }
@@ -1481,7 +1481,10 @@ async fn apply_refuses_a_local_webhook_unless_allow_local() {
     let status = resp.status();
     let body = resp.text().await.unwrap();
     assert!(status.is_client_error(), "must refuse: {status} {body}");
-    assert!(body.contains("allow_local"), "says how to opt in: {body}");
+    assert!(
+        body.contains("allows local addresses"),
+        "says how to opt in: {body}"
+    );
 
     let resp = admin
         .put(&url)

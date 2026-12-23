@@ -43,7 +43,9 @@ Some endpoints answer with a body of their own, which the sections below describ
 
 ### Bad input
 
-A request body or query string that the proxy cannot accept gets `400` with the error body. The message names the field and the rule that the value breaks, for example `dest_prefix: invalid path "../x/": '.' and '..' segments are not allowed`. The code is `invalid_path` for an object key or prefix with a `.` or `..` segment, a leading `/` or a NUL character, `invalid_bucket` for a bucket name that breaks the S3 naming rules, and `invalid_request` for every other bad input, such as a missing field or a body that is not valid JSON. A body sent without the `application/json` content type gets `415` with the same JSON shape.
+A request body, query string or path parameter that the proxy cannot accept gets `400` with the error body. The message is one plain sentence that names the field and the rule that the value breaks, for example `dest_prefix: invalid path "../x/": '.' and '..' segments are not allowed`, `The field "name" must be text.` or `The field "name" is required.`. The code is `invalid_path` for an object key or prefix with a `.` or `..` segment, a leading `/` or a NUL character, `invalid_bucket` for a bucket name that breaks the S3 naming rules, and `invalid_request` for every other bad input, such as a missing field or a body that is not valid JSON. A body sent without the `application/json` content type gets `415` with the same JSON shape.
+
+A request that names a bucket that no backend has gets `404` with the message `Bucket X does not exist.`, on every route that acts on a bucket (usage, object list and search, ZIP, jobs, the filter preview and the preview of a lifecycle rule). Two answers differ by design: the encryption preview of a bucket name that you plan to create, and a job for several buckets, which answers for each bucket in `errors`.
 
 ### Unavailable databases
 

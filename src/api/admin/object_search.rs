@@ -161,6 +161,7 @@ pub async fn search_objects(
             &*q.prefix
         )));
     }
+    super::require_bucket(&state, &bucket).await?;
     let binding = SearchBinding {
         bucket: &bucket,
         prefix: &q.prefix,

@@ -1736,6 +1736,14 @@ async fn usage_scans_and_reads_and_legacy_migrate() {
         .clone();
     assert_eq!(row["object_count"], 3, "{row}");
     assert_eq!(row["scan"]["job_id"], v["scan"]["job_id"], "{row}");
+    server
+        .s3_client()
+        .await
+        .create_bucket()
+        .bucket("never-used")
+        .send()
+        .await
+        .unwrap();
     let v = common::usage_of(&admin, &ep, "never-used", "").await;
     assert_eq!(v["never_scanned"], true, "{v}");
     assert_eq!(v["object_count"], 0, "{v}");
@@ -3416,4 +3424,258 @@ async fn rotating_another_users_keys_ends_only_that_users_sessions() {
     );
     assert!(session_valid(&me, &ep).await);
     assert!(!session_valid(&them, &ep).await);
+}
+
+const GHOST: &str = "ghostbucket";
+
+/// Every admin request that names a bucket, with `GHOST` as the bucket.
+fn requests_that_name_a_bucket() -> Vec<(&'static str, String, Option<Value>)> {
+    let job = |kind: &str, params: Value| Some(json!({ "kind": kind, "params": params }));
+    let a = "/_/api/admin";
+    vec![
+        ("GET", format!("{a}/usage/{GHOST}"), None),
+        ("GET", format!("{a}/jobs/bucket/{GHOST}"), None),
+        (
+            "GET",
+            format!("{a}/objects/list?bucket={GHOST}&prefix=p/"),
+            None,
+        ),
+        (
+            "GET",
+            format!("{a}/objects/search?bucket={GHOST}&q=x"),
+            None,
+        ),
+        (
+            "GET",
+            format!("{a}/objects/zip?bucket={GHOST}&keys=%5B%22a%22%5D"),
+            None,
+        ),
+        (
+            "GET",
+            format!("{a}/diagnostics/delta-efficiency?bucket={GHOST}"),
+            None,
+        ),
+        (
+            "POST",
+            format!("{a}/diagnostics/delta-efficiency/verify"),
+            Some(json!({ "bucket": GHOST, "prefix": "p/" })),
+        ),
+        (
+            "GET",
+            format!("{a}/backends/default/legacy-key-usage?bucket={GHOST}"),
+            None,
+        ),
+        (
+            "POST",
+            format!("{a}/jobs/filter-preview"),
+            Some(json!({ "bucket": GHOST, "include_globs": ["*.zip"] })),
+        ),
+        (
+            "POST",
+            format!("{a}/jobs/lifecycle:ghost-rule/preview"),
+            None,
+        ),
+        (
+            "POST",
+            format!("{a}/jobs"),
+            job("scan", json!({ "bucket": GHOST })),
+        ),
+        (
+            "POST",
+            format!("{a}/jobs"),
+            job("delete", json!({ "bucket": GHOST, "keys": ["a"] })),
+        ),
+        (
+            "POST",
+            format!("{a}/jobs"),
+            job(
+                "migrate",
+                json!({ "bucket": GHOST, "target_backend": "default" }),
+            ),
+        ),
+        (
+            "POST",
+            format!("{a}/jobs"),
+            job(
+                "copy",
+                json!({
+                    "source_bucket": GHOST,
+                    "dest_bucket": GHOST,
+                    "items": [{ "source_key": "a", "relative": "a" }]
+                }),
+            ),
+        ),
+    ]
+}
+
+/// A bucket that the backend does not have is the caller's 404 on every admin route that names one, never a 500.
+async fn assert_every_bucket_route_answers_404_for_a_missing_bucket(server: &TestServer) {
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let mut wrong = Vec::new();
+    for (method, path, body) in requests_that_name_a_bucket() {
+        let url = format!("{ep}{path}");
+        let req = match method {
+            "POST" => admin.post(url),
+            _ => admin.get(url),
+        };
+        let req = match body {
+            Some(b) => req.json(&b),
+            None => req,
+        };
+        let resp = req.send().await.unwrap();
+        let status = resp.status();
+        let text = resp.text().await.unwrap();
+        if status != StatusCode::NOT_FOUND || !text.contains("Bucket ghostbucket does not exist.") {
+            wrong.push(format!("{method} {path} -> {status} {text}"));
+        }
+    }
+    assert!(wrong.is_empty(), "not 404:\n{}", wrong.join("\n"));
+    // By design: the create dialog previews a bucket that does not exist yet.
+    let preview = admin
+        .get(format!(
+            "{ep}/_/api/admin/buckets/{GHOST}/encryption-preview?backend=default"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::OK);
+    // By design: a job for several buckets answers per bucket.
+    for kind in ["reencrypt", "backfill-metadata"] {
+        let body: Value = admin
+            .post(format!("{ep}/_/api/admin/jobs"))
+            .json(&json!({ "kind": kind, "params": { "buckets": [GHOST] } }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            body["errors"][0]["error"], "bucket not found",
+            "{kind}: {body}"
+        );
+    }
+}
+
+/// A lifecycle rule on a bucket that does not exist (a save accepts it with a warning).
+const GHOST_RULE_YAML: &str = r#"
+lifecycle:
+  enabled: true
+  tick_interval: "1h"
+  rules:
+    - name: ghost-rule
+      enabled: true
+      bucket: ghostbucket
+      prefix: ""
+      action:
+        type: delete
+      expire_after: "1d"
+      batch_size: 100
+      include_globs: []
+      exclude_globs: []
+"#;
+
+#[tokio::test]
+async fn every_bucket_route_answers_404_for_a_missing_bucket_on_the_filesystem() {
+    let server = TestServer::builder()
+        .extra_yaml_storage_section(GHOST_RULE_YAML)
+        .build()
+        .await;
+    assert_every_bucket_route_answers_404_for_a_missing_bucket(&server).await;
+}
+
+/// Needs MinIO.
+#[tokio::test]
+async fn every_bucket_route_answers_404_for_a_missing_bucket_on_s3() {
+    skip_unless_minio!();
+    let server = TestServer::builder()
+        .s3_endpoint(&common::minio_endpoint_url())
+        .env("DGP_BACKEND_ALLOW_LOCAL", "true")
+        .extra_yaml_storage_section(GHOST_RULE_YAML)
+        .build()
+        .await;
+    assert_every_bucket_route_answers_404_for_a_missing_bucket(&server).await;
+}
+
+/// A refused admin body is a 400 with one plain sentence that names the field and the rule: no serde text, no `invalid ...` fragment.
+#[tokio::test]
+async fn a_refused_user_body_says_the_field_and_the_rule() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let cases = [
+        (json!({ "name": "" }), "user name cannot be blank"),
+        (
+            json!({ "name": "", "access_key_id": "" }),
+            "user name cannot be blank",
+        ),
+        (json!({ "name": "  " }), "user name cannot be blank"),
+        (
+            json!({ "name": "ok-name", "access_key_id": "" }),
+            "The access key ID must not be empty, and must use ASCII characters and no spaces.",
+        ),
+        (
+            json!({ "name": "ok-name", "access_key_id": "has space" }),
+            "The access key ID must not be empty, and must use ASCII characters and no spaces.",
+        ),
+        (json!({ "name": 123 }), "The field \"name\" must be text."),
+        (
+            json!({ "name": "ok-name", "enabled": "yes" }),
+            "The field \"enabled\" must be true or false.",
+        ),
+        (
+            json!({ "name": "ok-name", "permissions": "all" }),
+            "The field \"permissions\" must be a list.",
+        ),
+        (json!({}), "The field \"name\" is required."),
+    ];
+    for (body, expected) in cases {
+        let resp = admin
+            .post(format!("{ep}/_/api/admin/users"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
+        let answer: Value = resp.json().await.unwrap();
+        let message = answer["message"].as_str().unwrap();
+        assert!(message.contains(expected), "{body}: {message}");
+        assert!(
+            !message.contains("invalid type")
+                && !message.contains("expected ")
+                && !message.contains('`'),
+            "{body}: {message}"
+        );
+    }
+}
+
+/// A path id that is no number is a 400 with a JSON body and a plain sentence, as for the body and the query.
+#[tokio::test]
+async fn a_path_id_that_is_no_number_is_a_plain_400() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    for (method, path) in [
+        ("PUT", "users/abc"),
+        ("DELETE", "groups/abc"),
+        ("POST", "event-outbox/abc/requeue"),
+    ] {
+        let resp = admin
+            .request(method.parse().unwrap(), format!("{ep}/_/api/admin/{path}"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{method} {path}");
+        let answer: Value = resp
+            .json()
+            .await
+            .unwrap_or_else(|e| panic!("{method} {path}: not JSON: {e}"));
+        let message = answer["message"].as_str().unwrap();
+        assert!(
+            message.contains("must be a whole number") && !message.contains('`'),
+            "{method} {path}: {message}"
+        );
+    }
 }

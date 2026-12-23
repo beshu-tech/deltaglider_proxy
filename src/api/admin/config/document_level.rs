@@ -737,7 +737,7 @@ pub async fn export_declarative_iam(
         return Err(AdminError::conflict(format!(
             "full-IAM export cannot represent two users named '{name}': the reconciler \
                  keys users by name, so this database's same-name pair would not round-trip. \
-                 Use the admin backup (POST /_/api/admin/backup) for a lossless artifact, or \
+                 Use the admin backup for a lossless copy, or \
                  rename one of the users."
         )));
     }

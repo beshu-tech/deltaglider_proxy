@@ -11,10 +11,11 @@
 //! A scan starts at `POST /jobs {kind: "scan", params: {bucket, prefix}}`.
 //! No read starts one, and no reader keeps a cache.
 
+use super::extract::AdminPath;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -136,10 +137,11 @@ pub async fn get_all_usage(
 /// `GET /_/api/admin/usage/{bucket}?prefix=P`.
 pub async fn get_bucket_usage(
     State(state): State<Arc<AdminState>>,
-    Path(bucket): Path<AdminBucket>,
+    AdminPath(bucket): AdminPath<AdminBucket>,
     AdminQuery(q): AdminQuery<PrefixQuery>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let bucket = bucket.admit(&state)?;
+    super::require_bucket(&state, &bucket).await?;
     let prefix = q.prefix.into_string();
     let Some(census) = state.s3_state.census.as_ref() else {
         return Ok(Json(

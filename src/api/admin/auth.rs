@@ -1843,9 +1843,9 @@ fn iam_declarative_refusal() -> axum::response::Response {
     super::AdminError::coded(
         "iam_declarative",
         StatusCode::FORBIDDEN,
-        "IAM is managed via the YAML document (access.iam_mode: declarative). \
-         Edit your config file and POST the full document to /api/admin/config/apply \
-         instead of mutating users/groups/providers through this endpoint.",
+        "IAM is managed in the YAML config (the IAM mode is declarative). \
+         Edit your config file and apply the full document (Import YAML in the UI) \
+         instead of changing users, groups and providers here.",
     )
     .into_response()
 }
@@ -1940,10 +1940,9 @@ mod tests {
         let b = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
         assert_eq!(
             std::str::from_utf8(&b).unwrap(),
-            "{\"error\":\"iam_declarative\",\"message\":\"IAM is managed via the YAML document \
-             (access.iam_mode: declarative). Edit your config file and POST the full document to \
-             /api/admin/config/apply instead of mutating users/groups/providers through this \
-             endpoint.\"}"
+            "{\"error\":\"iam_declarative\",\"message\":\"IAM is managed in the YAML config (the \
+             IAM mode is declarative). Edit your config file and apply the full document (Import \
+             YAML in the UI) instead of changing users, groups and providers here.\"}"
         );
     }
 

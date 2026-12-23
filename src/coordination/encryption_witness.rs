@@ -659,8 +659,7 @@ impl Mismatch {
             format!("bucket '{}' on backend '{}'", self.bucket, self.backend)
         };
         let publish = format!(
-            "run `deltaglider_proxy witness publish {}` (POST \
-             /_/api/admin/encryption-witness/publish) on an instance that has the encryption \
+            "run `deltaglider_proxy witness publish {}` on an instance that has the encryption \
              that you want",
             self.subject()
         );

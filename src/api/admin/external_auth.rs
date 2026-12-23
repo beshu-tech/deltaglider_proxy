@@ -2,9 +2,10 @@
 
 //! API handlers for external authentication: OAuth flow, provider CRUD, group mapping.
 
+use super::extract::AdminPath;
 use crate::api::admin::extract::{AdminJson, AdminQuery};
 use axum::{
-    extract::{Path, State},
+    extract::State,
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -158,7 +159,7 @@ fn extract_oauth_state_cookie(headers: &HeaderMap) -> Option<String> {
 pub async fn oauth_authorize(
     State(state): State<Arc<AdminState>>,
     crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
-    Path(provider_name): Path<String>,
+    AdminPath(provider_name): AdminPath<String>,
     AdminQuery(params): AdminQuery<OAuthAuthorizeQuery>,
     req_headers: HeaderMap,
 ) -> Response {
@@ -851,7 +852,7 @@ async fn update_provider_row(
 /// PUT /api/admin/ext-auth/providers/:id — update a provider.
 pub async fn update_provider(
     State(state): State<Arc<AdminState>>,
-    Path(id): Path<i64>,
+    AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateAuthProviderRequest>,
 ) -> Response {
@@ -873,7 +874,7 @@ pub async fn update_provider(
 /// DELETE /api/admin/ext-auth/providers/:id — delete a provider.
 pub async fn delete_provider(
     State(state): State<Arc<AdminState>>,
-    Path(id): Path<i64>,
+    AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
 ) -> Result<impl IntoResponse, AdminError> {
     let target = {
@@ -1019,7 +1020,7 @@ async fn run_provider_test(
 /// over the saved provider; nothing is saved.
 pub async fn test_provider(
     State(state): State<Arc<AdminState>>,
-    Path(id): Path<i64>,
+    AdminPath(id): AdminPath<i64>,
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, AdminError> {
     let form = test_form(&body)?;
@@ -1092,7 +1093,7 @@ pub async fn create_mapping(
 /// PUT /api/admin/ext-auth/mappings/:id — update a mapping rule.
 pub async fn update_mapping(
     State(state): State<Arc<AdminState>>,
-    Path(id): Path<i64>,
+    AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateMappingRuleRequest>,
 ) -> Result<impl IntoResponse, AdminError> {
@@ -1136,7 +1137,7 @@ pub async fn update_mapping(
 /// DELETE /api/admin/ext-auth/mappings/:id — delete a mapping rule.
 pub async fn delete_mapping(
     State(state): State<Arc<AdminState>>,
-    Path(id): Path<i64>,
+    AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
 ) -> Result<impl IntoResponse, AdminError> {
     let db = state

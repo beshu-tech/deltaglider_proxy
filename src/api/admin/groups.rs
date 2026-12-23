@@ -2,6 +2,7 @@
 
 //! Group handlers: list, create, update, delete, add/remove members.
 
+use super::extract::AdminPath;
 use crate::api::admin::extract::AdminJson;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -174,7 +175,7 @@ pub async fn create_group(
 /// POST /api/admin/groups/:id/clone — duplicate a group.
 pub async fn clone_group(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(group_id): axum::extract::Path<i64>,
+    AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
     body: Option<Json<CloneGroupRequest>>,
 ) -> Result<(StatusCode, Json<Versioned<Group>>), AdminError> {
@@ -230,7 +231,7 @@ pub async fn clone_group(
 /// PUT /api/admin/groups/:id — update a group.
 pub async fn update_group(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(group_id): axum::extract::Path<i64>,
+    AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateGroupRequest>,
 ) -> Result<Json<Versioned<Group>>, AdminError> {
@@ -327,7 +328,7 @@ pub async fn update_group(
 /// DELETE /api/admin/groups/:id — delete a group.
 pub async fn delete_group(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(group_id): axum::extract::Path<i64>,
+    AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
 ) -> Result<StatusCode, AdminError> {
     let db = state
@@ -356,7 +357,7 @@ pub async fn delete_group(
 /// POST /api/admin/groups/:id/members — add a user to a group.
 pub async fn add_group_member(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(group_id): axum::extract::Path<i64>,
+    AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<AddGroupMemberRequest>,
 ) -> Result<StatusCode, AdminError> {
@@ -395,7 +396,7 @@ pub async fn add_group_member(
 /// DELETE /api/admin/groups/:id/members/:user_id — remove a user from a group.
 pub async fn remove_group_member(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path((group_id, user_id)): axum::extract::Path<(i64, i64)>,
+    AdminPath((group_id, user_id)): AdminPath<(i64, i64)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, AdminError> {
     let db = state

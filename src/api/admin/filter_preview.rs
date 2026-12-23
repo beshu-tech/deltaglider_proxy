@@ -261,6 +261,7 @@ pub async fn filter_preview(
     AdminJson(req): AdminJson<FilterPreviewRequest>,
 ) -> Result<Json<FilterPreviewResponse>, AdminError> {
     let bucket = req.bucket.admit(&state)?;
+    super::require_bucket(&state, &bucket).await?;
     let (keys, truncated) = match req.keys {
         Some(keys) => {
             if keys.len() > MAX_NAMED_KEYS {

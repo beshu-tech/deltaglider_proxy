@@ -298,7 +298,7 @@ impl S3Backend {
                  {total} bytes, more than the 5 GiB of one PUT request, needs a multipart \
                  upload, and the storage backend{backend} is not proven to enforce a condition \
                  on CompleteMultipartUpload (the capability probe checks it at start and at \
-                 \"Check again\"; GET /_/api/admin/backends shows `conditional_complete`)"
+                 \"Check again\" on the backend card)"
             );
             warn!("S3 PUT: {why}");
             return Err(StorageError::ConditionalMultipartRefused(why));

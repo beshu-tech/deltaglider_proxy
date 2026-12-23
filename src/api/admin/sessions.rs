@@ -6,9 +6,10 @@
 //! restarting the whole proxy — rotating the IAM key does NOT invalidate an
 //! already-minted session cookie. All routes are admin-GUI-gated.
 
+use super::extract::AdminPath;
 use crate::api::admin::extract::AdminJson;
 use axum::{
-    extract::{Path, State},
+    extract::State,
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
     Json,
@@ -41,7 +42,7 @@ pub async fn list_sessions(
 /// can't accidentally lock themselves out mid-cleanup.
 pub async fn revoke_session(
     State(state): State<Arc<AdminState>>,
-    Path(id): Path<String>,
+    AdminPath(id): AdminPath<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     if let Some(own) = super::auth::extract_session_token(&state.sessions, &headers) {

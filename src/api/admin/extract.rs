@@ -58,15 +58,95 @@ fn strip_position(e: &serde_json::Error) -> String {
     full.strip_suffix(&suffix).unwrap_or(&full).to_string()
 }
 
+/// The names between backticks in `text`, in order.
+fn backticked(text: &str) -> Vec<&str> {
+    text.split('`').skip(1).step_by(2).collect()
+}
+
+/// Pure: the sentence for a serde data error at `path` (`.` is the body itself). serde's own words
+/// never reach a client. An error that serde did not raise (a field rule such as a bucket name)
+/// keeps its own sentence: `path: rule`.
+pub fn data_error_sentence(path: &str, serde_text: &str) -> String {
+    let whole = path.is_empty() || path == ".";
+    let field = |name: &str| {
+        let full = if whole {
+            name.to_string()
+        } else {
+            format!("{path}.{name}")
+        };
+        format!("The field \"{full}\"")
+    };
+    let subject = if whole {
+        "The request body".to_string()
+    } else {
+        field_subject(path)
+    };
+    let names = backticked(serde_text);
+    let list = |from: usize| names[from..].join(", ");
+    if serde_text.starts_with("missing field") {
+        return format!(
+            "{} is required.",
+            field(names.first().copied().unwrap_or(""))
+        );
+    }
+    if serde_text.starts_with("unknown field") {
+        let allowed = list(1);
+        return format!(
+            "{} is not known here.{}",
+            field(names.first().copied().unwrap_or("")),
+            if allowed.is_empty() {
+                String::new()
+            } else {
+                format!(" Use one of: {allowed}.")
+            }
+        );
+    }
+    if serde_text.starts_with("unknown variant") {
+        return format!("{subject} must be one of: {}.", list(1));
+    }
+    let expected = serde_text.rsplit("expected ").next().unwrap_or("");
+    let rule = if serde_text.starts_with("invalid type") || serde_text.starts_with("invalid value")
+    {
+        match expected {
+            e if e.contains("string") || e.contains("char") => Some("must be text"),
+            e if e.contains("boolean") => Some("must be true or false"),
+            e if e.starts_with('u') || e.starts_with("usize") => {
+                Some("must be a whole number of 0 or more")
+            }
+            e if e.starts_with('i') => Some("must be a whole number"),
+            e if e.starts_with('f') => Some("must be a number"),
+            e if e.contains("sequence") || e.contains("tuple") => Some("must be a list"),
+            e if e.contains("map") || e.contains("struct") => Some("must be an object"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    match rule {
+        Some(rule) => format!("{subject} {rule}."),
+        None => input_error_message(path, serde_text),
+    }
+}
+
+fn field_subject(path: &str) -> String {
+    format!("The field \"{path}\"")
+}
+
 fn json_rejection(rej: JsonRejection) -> AdminInputRejection {
     // A data error carries the field path (axum deserializes through
     // serde_path_to_error); a syntax or content-type error does not.
     let inner = std::error::Error::source(&rej)
         .and_then(|e| e.source())
         .and_then(|e| e.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>());
-    let message = match inner {
-        Some(e) => input_error_message(&e.path().to_string(), &strip_position(e.inner())),
-        None => rej.body_text(),
+    let message = match (inner, &rej) {
+        (Some(e), _) => data_error_sentence(&e.path().to_string(), &strip_position(e.inner())),
+        (None, JsonRejection::MissingJsonContentType(_)) => {
+            "Send the body as JSON, with the header Content-Type: application/json.".to_string()
+        }
+        (None, JsonRejection::JsonSyntaxError(_)) => {
+            "The request body is not valid JSON.".to_string()
+        }
+        (None, _) => rej.body_text(),
     };
     // 415 (not JSON) keeps its status; every other bad body is a 400.
     let status = if rej.status() == StatusCode::UNSUPPORTED_MEDIA_TYPE {
@@ -87,7 +167,7 @@ pub fn admin_params<T: DeserializeOwned>(params: serde_json::Value) -> Result<T,
         } else {
             format!("params.{path}")
         };
-        let message = input_error_message(&field, &strip_position(e.inner()));
+        let message = data_error_sentence(&field, &strip_position(e.inner()));
         AdminError::coded(input_error_code(&message), StatusCode::BAD_REQUEST, message)
     })
 }
@@ -98,10 +178,17 @@ fn query_rejection(rej: QueryRejection) -> AdminInputRejection {
         .strip_prefix("Failed to deserialize query string: ")
         .unwrap_or(&text)
         .to_string();
+    let sentence = match message.strip_prefix("missing field") {
+        Some(_) => format!(
+            "The query parameter \"{}\" is required.",
+            backticked(&message).first().copied().unwrap_or("")
+        ),
+        None => format!("query string: {message}"),
+    };
     AdminError::coded(
         input_error_code(&message),
         StatusCode::BAD_REQUEST,
-        format!("query string: {message}"),
+        sentence,
     )
 }
 
@@ -133,6 +220,43 @@ where
             .map(|axum::extract::Query(v)| AdminQuery(v))
             .map_err(query_rejection)
     }
+}
+
+/// Path-parameter extractor: `axum::extract::Path` with a JSON error body and a plain sentence.
+pub struct AdminPath<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for AdminPath<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = AdminInputRejection;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        axum::extract::Path::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Path(v)| AdminPath(v))
+            .map_err(path_rejection)
+    }
+}
+
+/// Pure: the sentence for a path parameter that does not parse. The rule of a validated type
+/// (`AdminBucket`) arrives as its own sentence; a number that is no number says so.
+fn path_rejection(rej: axum::extract::rejection::PathRejection) -> AdminInputRejection {
+    use axum::extract::rejection::PathRejection as P;
+    let message = match &rej {
+        P::FailedToDeserializePathParams(e) => {
+            let text = e.body_text();
+            let text = text.strip_prefix("Invalid URL: ").unwrap_or(&text);
+            if text.contains("to a `i64`") || text.contains("to a `u64`") {
+                "The id in the path must be a whole number.".to_string()
+            } else {
+                text.to_string()
+            }
+        }
+        _ => rej.body_text(),
+    };
+    AdminError::coded(input_error_code(&message), StatusCode::BAD_REQUEST, message)
 }
 
 /// The peer address when the listener gives one (unit-test routers do not).
@@ -229,7 +353,7 @@ mod tests {
             b["message"]
                 .as_str()
                 .unwrap()
-                .starts_with("count: invalid type"),
+                .starts_with("The field \"count\" must be a whole number"),
             "{b}"
         );
         let (s, b) = call(json_req("{not json")).await;
@@ -281,6 +405,70 @@ mod tests {
         );
     }
 
+    /// serde's words never reach a client: each data error is one sentence with the field and the rule.
+    #[test]
+    fn a_data_error_is_a_plain_sentence() {
+        for (path, serde, want) in [
+            (
+                "name",
+                "invalid type: integer `123`, expected a string",
+                "The field \"name\" must be text.",
+            ),
+            (
+                "on",
+                "invalid type: string \"x\", expected a boolean",
+                "The field \"on\" must be true or false.",
+            ),
+            (
+                "n",
+                "invalid type: string \"x\", expected u32",
+                "The field \"n\" must be a whole number of 0 or more.",
+            ),
+            (
+                "n",
+                "invalid value: integer `-1`, expected u64",
+                "The field \"n\" must be a whole number of 0 or more.",
+            ),
+            (
+                "p",
+                "invalid type: string \"all\", expected a sequence",
+                "The field \"p\" must be a list.",
+            ),
+            (
+                "p[0]",
+                "invalid type: string \"all\", expected struct Permission",
+                "The field \"p[0]\" must be an object.",
+            ),
+            (
+                ".",
+                "missing field `name`",
+                "The field \"name\" is required.",
+            ),
+            (
+                "p[0]",
+                "missing field `actions`",
+                "The field \"p[0].actions\" is required.",
+            ),
+            (
+                "mode",
+                "unknown variant `x`, expected `a` or `b`",
+                "The field \"mode\" must be one of: a, b.",
+            ),
+            (
+                ".",
+                "unknown field `x`, expected `a` or `b`",
+                "The field \"x\" is not known here. Use one of: a, b.",
+            ),
+            (
+                "bucket",
+                "invalid bucket name: too short",
+                "bucket: invalid bucket name: too short",
+            ),
+        ] {
+            assert_eq!(data_error_sentence(path, serde), want, "{path}: {serde}");
+        }
+    }
+
     #[test]
     fn codes_and_messages() {
         assert_eq!(input_error_code("invalid path \"..\": x"), "invalid_path");
@@ -306,11 +494,15 @@ mod tests {
         let re =
             regex_lite::Regex::new(r"(\w+\)|\bbody)\s*:\s*(axum::extract::|axum::)?(Json|Query)<")
                 .unwrap();
+        let path_re = regex_lite::Regex::new(r"(^|[^A-Za-z])Path<").unwrap();
         let mut bad = Vec::new();
         for p in crate::source_scan::rust_files("src/api/admin") {
             let src = std::fs::read_to_string(&p).unwrap();
+            let own = p.ends_with("extract.rs") || p.ends_with("path_guard.rs");
             for (i, line) in src.lines().enumerate() {
-                if re.is_match(line) {
+                let code = line.trim_start();
+                let raw_path = !own && !code.starts_with("//") && path_re.is_match(line);
+                if re.is_match(line) || raw_path {
                     bad.push(format!("{}:{}: {}", p.display(), i + 1, line.trim()));
                 }
             }

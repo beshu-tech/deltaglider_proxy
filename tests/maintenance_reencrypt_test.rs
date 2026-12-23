@@ -836,7 +836,7 @@ async fn test_read_after_rotation_without_shim_hard_fails() {
     let (status, text) =
         send_storage_encryption(&admin, &endpoint, discard.clone(), Some(KEY_ID)).await;
     assert_eq!(status, reqwest::StatusCode::UNPROCESSABLE_ENTITY, "{text}");
-    assert!(text.contains("leave `legacy_key` out"), "{text}");
+    assert!(text.contains("leave the legacy key out"), "{text}");
     // Two steps: rotate (A moves to the legacy slot), then clear A with its id.
     put_storage_encryption(
         &admin,

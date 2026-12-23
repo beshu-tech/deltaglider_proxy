@@ -2,9 +2,10 @@
 
 //! Admin API for managing named backends (multi-backend routing).
 
+use super::extract::AdminPath;
 use crate::api::admin::extract::AdminJson;
 use crate::storage::{StorageBackend, StorageBackendExt};
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
@@ -236,7 +237,7 @@ pub struct CapabilityProbeResponse {
 /// encrypted buckets at once; one that does not makes them read-only.
 pub async fn probe_backend_capability(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(name): axum::extract::Path<String>,
+    AdminPath(name): AdminPath<String>,
     headers: HeaderMap,
 ) -> Result<Json<CapabilityProbeResponse>, AdminError> {
     let cfg = state.config.read().await.clone();
@@ -271,7 +272,7 @@ pub async fn probe_backend_capability(
 /// the synthesized `"default"`.
 pub async fn probe_backend(
     State(state): State<Arc<AdminState>>,
-    axum::extract::Path(name): axum::extract::Path<String>,
+    AdminPath(name): AdminPath<String>,
     headers: HeaderMap,
 ) -> Result<Json<crate::coordination::health::HealthEntry>, AdminError> {
     let target = {
@@ -607,7 +608,7 @@ pub struct EncryptionPreviewQuery {
 /// resolving it itself (issue #116 P2, review defect 5).
 pub async fn bucket_encryption_preview(
     State(state): State<Arc<AdminState>>,
-    Path(bucket): Path<super::path_guard::AdminBucket>,
+    AdminPath(bucket): AdminPath<super::path_guard::AdminBucket>,
     crate::api::admin::extract::AdminQuery(q): crate::api::admin::extract::AdminQuery<
         EncryptionPreviewQuery,
     >,
@@ -819,7 +820,7 @@ pub async fn create_backend(
 /// DELETE /api/admin/backends/:name — remove a named backend.
 pub async fn delete_backend(
     State(state): State<Arc<AdminState>>,
-    Path(name): Path<String>,
+    AdminPath(name): AdminPath<String>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
     apply_backend_edit(
@@ -1090,7 +1091,7 @@ impl LegacyKeyUsage {
 
 pub async fn legacy_key_usage(
     State(state): State<Arc<AdminState>>,
-    Path(name): Path<String>,
+    AdminPath(name): AdminPath<String>,
     crate::api::admin::extract::AdminQuery(q): crate::api::admin::extract::AdminQuery<
         LegacyKeyUsageQuery,
     >,
@@ -1110,7 +1111,11 @@ pub async fn legacy_key_usage(
         ..Default::default()
     };
     let bucket = match q.bucket {
-        Some(b) => Some(b.admit(&state)?.into_string()),
+        Some(b) => {
+            let b = b.admit(&state)?.into_string();
+            super::require_bucket(&state, &b).await?;
+            Some(b)
+        }
         None => None,
     };
     {

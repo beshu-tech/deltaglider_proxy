@@ -468,7 +468,7 @@ fn unproven_multipart(bucket: &str) -> EngineError {
     EngineError::Storage(StorageError::ConditionalMultipartRefused(format!(
         "the object is above the 5 GiB of one PUT request, so its rewrite needs a multipart \
          upload, and the backend of bucket '{bucket}' is not proven to enforce a condition on \
-         CompleteMultipartUpload (`conditional_complete` in GET /_/api/admin/backends; \"Check \
+         CompleteMultipartUpload (the backend card shows it; \"Check \
          again\" probes it); the rewrite is not stored without its condition"
     )))
 }

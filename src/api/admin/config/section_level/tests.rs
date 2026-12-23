@@ -724,7 +724,9 @@ async fn no_surface_prints_a_destination_value() {
     let warnings = match cfg.clone().check_all() {
         Ok(w) | Err(w) => w,
     };
-    assert!(warnings.iter().any(|w| w.contains("destinations[ops].url")));
+    assert!(warnings
+        .iter()
+        .any(|w| w.contains("event destination 'ops'")));
     clean("check_all", &warnings.join("\n"));
     let refused = cfg
         .event_delivery

@@ -695,13 +695,10 @@ impl Config {
             }
             let keys = resolve_site_keys(KeyScope::Bucket(name), enc);
             let readable = self.key_ids_readable_by(name);
-            let backend = old.bucket_storage(name).map(|(b, _)| b).unwrap_or_default();
-            let usage = format!("/_/api/admin/backends/{backend}/legacy-key-usage?bucket={name}");
             for lost in lost_keys(&keys, &readable) {
                 errors.extend(lost_key_error(
                     &format!("bucket '{name}'"),
                     &lost,
-                    &usage,
                     confirmed,
                 ));
             }
@@ -730,12 +727,10 @@ impl Config {
                 .into_iter()
                 .map(|(id, print, _)| (id, print))
                 .collect();
-            let usage = format!("/_/api/admin/backends/{}/legacy-key-usage", backend.name);
             for lost in lost_keys(&before, &readable) {
                 errors.extend(lost_key_error(
                     &format!("backend '{}'", backend.name),
                     &lost,
-                    &usage,
                     confirmed,
                 ));
             }
@@ -779,9 +774,8 @@ impl Config {
             };
             notes.push(format!(
                 "bucket '{name}': new writes use {} instead of {}. Objects stored before keep \
-                 their old form and stay readable. To rewrite them, start the re-encrypt job: \
-                 POST /_/api/admin/jobs with {{\"kind\": \"reencrypt\", \"params\": \
-                 {{\"buckets\": [\"{name}\"]}}}}",
+                 their old form and stay readable. To rewrite them, start a re-encrypt \
+                 job on the bucket",
                 describe(&a),
                 describe(&b)
             ));
@@ -821,12 +815,7 @@ fn lost_keys(before: &SiteKeys, readable: &[(String, String)]) -> Vec<LostKey> {
 /// The refusal for one lost id, or `None` when the request confirmed it.
 /// An active key and a key that changed under its id are never confirmable: the
 /// usage scan counts only the legacy id, so an active key leaves in two steps.
-fn lost_key_error(
-    owner: &str,
-    lost: &LostKey,
-    usage: &str,
-    confirmed: &[String],
-) -> Option<String> {
+fn lost_key_error(owner: &str, lost: &LostKey, confirmed: &[String]) -> Option<String> {
     let id = &lost.id;
     if lost.key_changed {
         return Some(format!(
@@ -837,9 +826,9 @@ fn lost_key_error(
     if lost.primary {
         return Some(format!(
             "{owner}: this change removes key id '{id}', which it writes with. Objects written \
-             under it would become unreadable. Set the new key (or `mode: none`) and leave \
-             `legacy_key` out: the old key then moves to `legacy_key`. Then run the re-encrypt \
-             job, check GET {usage}, and remove the legacy key when it answers safe_to_clear"
+             under it would become unreadable. Set the new key (or mode none) and leave the \
+             legacy key out: the old key then moves to the legacy key. Then run a re-encrypt \
+             job. When no object uses the legacy key any more, remove it with Clear Legacy Key"
         ));
     }
     if confirmed.iter().any(|c| c == id) {
@@ -847,9 +836,9 @@ fn lost_key_error(
     }
     Some(format!(
         "{owner}: this change removes the legacy (decrypt-only) key id '{id}'. Objects that \
-         still carry it would become unreadable. Check GET {usage} (it scans every bucket on \
-         the backend); when it answers safe_to_clear, send the change again with the header \
-         `X-DGP-Confirm-Key-Removal: {id}` (`config apply --confirm-key-removal {id}`)"
+         still carry it would become unreadable. Use Clear Legacy Key on the Backends page: it \
+         checks every bucket on the backend first. To confirm the removal in this change, send \
+         the header `X-DGP-Confirm-Key-Removal: {id}` (`config apply --confirm-key-removal {id}`)"
     ))
 }
 

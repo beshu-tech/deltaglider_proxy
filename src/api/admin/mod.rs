@@ -292,6 +292,18 @@ pub(crate) fn admit_bucket(
         .map_err(AdminError::forbidden)
 }
 
+/// THE existence check of an admin request that names a bucket: a bucket that no backend has is the
+/// caller's 404 (the one mapping of [`crate::storage::StorageError::BucketNotFound`]), never a 500.
+pub(crate) async fn require_bucket(state: &AdminState, bucket: &str) -> Result<(), AdminError> {
+    use crate::storage::StorageBackend;
+    let engine = state.s3_state.engine.load_full();
+    match engine.storage().head_bucket(bucket).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(crate::storage::StorageError::BucketNotFound(bucket.to_string()).into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Middleware: a state-changing admin request runs to its end even when the
 /// client disconnects. hyper drops the handler future with the connection,
 /// and a mutation cut halfway (a config persisted but neither committed nor

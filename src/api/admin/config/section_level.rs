@@ -35,8 +35,9 @@
 //! while keeping the same hot-reload + persist semantics as the full-
 //! document path.
 
+use crate::api::admin::extract::AdminPath;
 use crate::api::admin::extract::{AdminJson, AdminQuery};
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -170,7 +171,7 @@ fn reject(status: StatusCode, error: impl Into<String>) -> Response {
 /// by the document-level export.
 pub async fn get_section(
     State(state): State<Arc<AdminState>>,
-    Path(name): Path<String>,
+    AdminPath(name): AdminPath<String>,
     AdminQuery(query): AdminQuery<SectionGetQuery>,
 ) -> impl IntoResponse {
     let Some(section) = SectionName::parse(&name) else {
@@ -252,7 +253,7 @@ fn emit_section<T: serde::Serialize>(
 /// pre-PUT state so the Apply dialog can display it.
 pub async fn put_section(
     State(state): State<Arc<AdminState>>,
-    Path(name): Path<String>,
+    AdminPath(name): AdminPath<String>,
     headers: HeaderMap,
     body: AdminJson<serde_json::Value>,
 ) -> impl IntoResponse {
@@ -267,7 +268,7 @@ pub async fn put_section(
 /// confirmation modal, and a second click fires the real PUT.
 pub async fn validate_section(
     State(state): State<Arc<AdminState>>,
-    Path(name): Path<String>,
+    AdminPath(name): AdminPath<String>,
     headers: HeaderMap,
     body: AdminJson<serde_json::Value>,
 ) -> impl IntoResponse {

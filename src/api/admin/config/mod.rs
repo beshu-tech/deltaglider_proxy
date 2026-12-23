@@ -925,8 +925,8 @@ fn sync_now_reply(
             SyncNowResponse {
                 downloaded: false,
                 status: format!(
-                    "The synced config DB was not merged: {e}. GET \
-                     /_/api/admin/config/sync shows the sync state"
+                    "The synced config DB was not merged: {e}. The sync \
+                     status shows the sync state"
                 ),
             },
         ),

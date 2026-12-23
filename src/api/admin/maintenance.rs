@@ -21,12 +21,13 @@
 //!   included) so non-admin browser users see busy state + progress; the
 //!   response carries only status/phase/counts — no config detail.
 
+use super::extract::AdminPath;
 use super::{AdminError, AdminState};
 use crate::config_db::job_store::{current_unix_seconds, CancelOutcome, JobRun, RunStatus};
 use crate::maintenance::migrate::{pick_transient_key, MigrateParams, MigrateTarget};
 use crate::maintenance::{display_percent, resolve_desired};
 use crate::storage::encrypting::conversion::OpenMode;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -485,18 +486,7 @@ pub(crate) async fn start_migrate(
     }
 
     // The bucket must actually exist (the old handler skipped this check).
-    let engine = state.s3_state.engine.load().clone();
-    let exists = engine
-        .list_bucket_origins()
-        .await
-        .map_err(AdminError::from)?
-        .into_iter()
-        .any(|b| b.name.eq_ignore_ascii_case(&bucket_key));
-    if !exists {
-        return Err(AdminError::not_found(format!(
-            "bucket '{bucket}' not found"
-        )));
-    }
+    super::require_bucket(state, &bucket).await?;
 
     // Resolve source backend + validate target + pick the transient key
     // under one config read.
@@ -727,7 +717,7 @@ pub async fn delete_finished_job(
 /// Every admin may cancel every one-off, a browser job of another user too.
 pub async fn cancel_job(
     State(state): State<Arc<AdminState>>,
-    Path(id): Path<i64>,
+    AdminPath(id): AdminPath<i64>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
@@ -779,7 +769,7 @@ pub async fn bucket_status(
     State(state): State<Arc<AdminState>>,
     crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: axum::http::HeaderMap,
-    Path(bucket): Path<super::path_guard::AdminBucket>,
+    AdminPath(bucket): AdminPath<super::path_guard::AdminBucket>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let bucket = bucket.admit(&state)?;
     // Session-light, but bucket-scoped: only a principal that may list the
@@ -793,6 +783,7 @@ pub async fn bucket_status(
         .as_deref()
         .and_then(|t| super::auth::bucket_view_session(&state, t, client_ip, &bucket))
         .ok_or_else(|| AdminError::forbidden("the session may not list this bucket"))?;
+    super::require_bucket(&state, &bucket).await?;
     let owner = token
         .as_deref()
         .map(crate::session::SessionStore::owner_tag);

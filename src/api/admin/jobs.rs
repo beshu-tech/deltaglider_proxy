@@ -23,9 +23,10 @@
 //! SUBSYSTEM (stable even as maintenance grows more kinds); `kind` is
 //! reported separately.
 
+use super::extract::AdminPath;
 use crate::api::admin::extract::AdminQuery;
 use crate::coordination::CoordinationLease;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -868,7 +869,7 @@ pub async fn list_jobs(
 /// one-off and a rule run (`<rule job id>#<run id>`) answer as in
 /// `GET /jobs/runs`, with their origin.
 pub async fn get_job(
-    Path(id): Path<String>,
+    AdminPath(id): AdminPath<String>,
     State(state): State<Arc<AdminState>>,
 ) -> Result<Response, AdminError> {
     use super::job_runs::run_view;
@@ -936,7 +937,7 @@ pub struct RuleRunsQuery {
 /// replication rule and its kept result (`replication::verify::VerifyView`).
 /// A verify starts at `POST /jobs` and stops like every one-off run.
 pub async fn job_verify_status(
-    Path(id): Path<String>,
+    AdminPath(id): AdminPath<String>,
     State(state): State<Arc<AdminState>>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let (sub, key) = parse_job_id(&id).ok_or(not_found())?;
@@ -951,7 +952,7 @@ pub async fn job_verify_status(
 /// lifecycle rule that runs now (`running: false` when none runs). The GUI
 /// polls it while its `POST …/preview` waits. No walk is started.
 pub async fn job_preview_status(
-    Path(id): Path<String>,
+    AdminPath(id): AdminPath<String>,
     State(state): State<Arc<AdminState>>,
 ) -> Result<Json<crate::lifecycle::PreviewStatus>, AdminError> {
     let (sub, key) = parse_job_id(&id).ok_or(not_found())?;
@@ -972,18 +973,24 @@ pub async fn job_preview_status(
 /// `preview` route carries the GET above, and a literal segment shadows the
 /// `:action` param at this path, so it carries this POST too.
 pub async fn job_preview(
-    Path(id): Path<String>,
+    AdminPath(id): AdminPath<String>,
     state: State<Arc<AdminState>>,
     query: AdminQuery<ActionQuery>,
     headers: HeaderMap,
 ) -> Result<Response, AdminError> {
-    job_action(Path((id, "preview".to_string())), state, query, headers).await
+    job_action(
+        AdminPath((id, "preview".to_string())),
+        state,
+        query,
+        headers,
+    )
+    .await
 }
 
 /// GET /_/api/admin/jobs/:id/runs — newest first, at most 100 per page;
 /// `next_before` is there when older runs follow.
 pub async fn job_runs(
-    Path(id): Path<String>,
+    AdminPath(id): AdminPath<String>,
     AdminQuery(q): AdminQuery<RuleRunsQuery>,
     State(state): State<Arc<AdminState>>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
@@ -1055,7 +1062,7 @@ pub struct FailuresQuery {
 
 /// GET /_/api/admin/jobs/:id/failures
 pub async fn job_failures(
-    Path(id): Path<String>,
+    AdminPath(id): AdminPath<String>,
     AdminQuery(q): AdminQuery<FailuresQuery>,
     State(state): State<Arc<AdminState>>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
@@ -1129,7 +1136,7 @@ pub async fn job_failures(
 /// POST /_/api/admin/jobs/:id/:action — uniform action dispatch. A 204
 /// has no body (source guard `no_content_responses_carry_no_body`).
 pub async fn job_action(
-    Path((id, action)): Path<(String, String)>,
+    AdminPath((id, action)): AdminPath<(String, String)>,
     State(state): State<Arc<AdminState>>,
     AdminQuery(q): AdminQuery<ActionQuery>,
     headers: HeaderMap,
@@ -1186,7 +1193,7 @@ pub async fn job_action(
         Route::OneoffCancel => {
             let job_id: i64 = name.parse().map_err(|_| not_found())?;
             let Json(resp) =
-                super::maintenance::cancel_job(State(state), Path(job_id), headers).await?;
+                super::maintenance::cancel_job(State(state), AdminPath(job_id), headers).await?;
             Ok((StatusCode::OK, Json(resp)).into_response())
         }
         Route::OneoffDelete => {
@@ -1235,9 +1242,8 @@ async fn kill_run(
     instance: Option<&str>,
     headers: &HeaderMap,
 ) -> Result<Response, AdminError> {
-    let run_id = run_id.ok_or_else(|| {
-        AdminError::invalid("kill needs run_id, the id of the run to stop (GET /jobs gives it)")
-    })?;
+    let run_id = run_id
+        .ok_or_else(|| AdminError::invalid("The request must name the run to stop (run_id)."))?;
     let in_config = {
         let cfg = state.config.read().await;
         match kind {

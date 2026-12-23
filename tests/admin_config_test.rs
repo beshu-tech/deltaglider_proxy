@@ -1149,7 +1149,7 @@ advanced:
     assert!(body["error"]
         .as_str()
         .unwrap()
-        .contains("bootstrap_password_hash"));
+        .contains("bootstrap password hash"));
 }
 
 #[tokio::test]
@@ -2195,7 +2195,7 @@ async fn an_unusable_duration_or_count_is_refused_and_never_stored() {
         (
             "storage",
             json!({ "lifecycle": { "tick_interval": "banana" } }),
-            "lifecycle.tick_interval is \"banana\"",
+            "The lifecycle tick interval is \"banana\"",
         ),
         (
             "storage",
@@ -2205,22 +2205,22 @@ async fn an_unusable_duration_or_count_is_refused_and_never_stored() {
         (
             "storage",
             json!({ "replication": { "tick_interval": "soon" } }),
-            "replication.tick_interval is \"soon\"",
+            "The replication tick interval is \"soon\"",
         ),
         (
             "storage",
             json!({ "replication": { "transfers": 0 } }),
-            "replication.transfers is 0",
+            "The replication transfer count is 0",
         ),
         (
             "advanced",
             json!({ "event_delivery": { "retry_base": "fast" } }),
-            "event_delivery.retry_base is \"fast\"",
+            "The event delivery retry base is \"fast\"",
         ),
         (
             "storage",
             json!({ "lifecycle": { "rules": [{ "name": "r", "bucket": "b", "expire_after": "banana" }] } }),
-            "lifecycle rule 'r' expire_after is \"banana\". Write a number and a unit, for example 30s, 5m or 1h.",
+            "The lifecycle rule 'r' expire after is \"banana\". Write a number and a unit, for example 30s, 5m or 1h.",
         ),
     ] {
         let resp = admin
@@ -2273,7 +2273,7 @@ async fn an_unusable_duration_or_count_is_refused_and_never_stored() {
         );
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {text}");
         assert!(
-            text.contains("lifecycle.tick_interval is \"banana\""),
+            text.contains("The lifecycle tick interval is \"banana\""),
             "{path}: {text}"
         );
     }

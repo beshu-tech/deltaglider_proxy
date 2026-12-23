@@ -412,8 +412,13 @@ pub fn validate_jobs(cfg: &JobsConfig) -> Vec<String> {
     ) {
         if hb >= ttl {
             warnings.push(format!(
-                "advanced.jobs.heartbeat_interval must be lower than advanced.jobs.lease_ttl; \
-                 half the TTL ({}s) applies",
+                "{} Half the lease TTL ({}s) applies.",
+                must_be_lower(
+                    "advanced.jobs.heartbeat_interval",
+                    cfg.heartbeat_interval.as_deref().unwrap_or_default(),
+                    "advanced.jobs.lease_ttl",
+                    cfg.lease_ttl.as_deref().unwrap_or_default(),
+                ),
                 (ttl / 2).max(1)
             ));
         }
@@ -559,7 +564,8 @@ pub fn parse_object_timeout(text: &str) -> Result<ObjectTimeout, String> {
         // A duration that parses is outside the range: say so.
         Err(problem) if humantime::parse_duration(text).is_ok() => Err(problem),
         Err(_) => Err(format!(
-            "replication.object_timeout is \"{text}\". Write auto, or a number and a unit, for example 30s or 10m."
+            "The {} is \"{text}\". Write auto, or a number and a unit, for example 30s or 10m.",
+            setting_words("replication.object_timeout")
         )),
     }
 }
@@ -1094,9 +1100,9 @@ pub enum DestinationTarget<'a> {
     },
 }
 
-/// The YAML path of a destination's URL: what a message names in its place.
+/// What a message calls the URL of a destination.
 fn url_label(d: &EventDestination) -> String {
-    format!("event_delivery.destinations[{}].url", d.name)
+    format!("The URL of event destination '{}'", d.name)
 }
 
 /// Pure: what to do about the refused URL `u` of `who` ("destination 'x'").
@@ -1109,8 +1115,8 @@ pub(crate) fn refused_url_advice(who: &str, u: &str) -> String {
         format!("No setting allows this URL: change or remove {who}")
     } else {
         format!(
-            "This URL works only with event_delivery.allow_local on: change or remove \
-             {who}, or have that setting on"
+            "This URL works only when event delivery allows local addresses: change or remove \
+             {who}, or turn that setting on"
         )
     }
 }
@@ -1984,9 +1990,8 @@ impl SectionedConfig {
         // dropping them in the flat projection (into_flat_unchecked).
         if !self.access.external_identities.is_empty() {
             return Err(format!(
-                "access.external_identities is only valid in a full-IAM import file \
-                 (POST /_/api/admin/config/declarative-iam-validate|apply) — the main \
-                 config file does not manage OAuth bindings ({} found)",
+                "External identities (OAuth bindings) belong only in a full-IAM import file. The main \
+                 config file does not manage them ({} found)",
                 self.access.external_identities.len()
             ));
         }
@@ -2293,9 +2298,11 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
 
     if let (Some(lease_ttl), Some(heartbeat)) = (lease_ttl, heartbeat) {
         if heartbeat >= lease_ttl {
-            warnings.push(format!(
-                "replication.heartbeat_interval={} must be lower than replication.lease_ttl={}",
-                cfg.heartbeat_interval, cfg.lease_ttl
+            warnings.push(must_be_lower(
+                "replication.heartbeat_interval",
+                &cfg.heartbeat_interval,
+                "replication.lease_ttl",
+                &cfg.lease_ttl,
             ));
         }
     }
@@ -2307,20 +2314,30 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
     // Concurrency knobs: warn on out-of-range, the worker clamps at use.
     if cfg.transfers == 0 || cfg.transfers > 64 {
         warnings.push(format!(
-            "replication.transfers={} out of range [1,64]; clamped at runtime",
-            cfg.transfers
+            "{} Values outside it are clamped at run time.",
+            count_problem("replication.transfers", cfg.transfers.into(), 1, 64)
         ));
     }
     if cfg.upload_concurrency == 0 || cfg.upload_concurrency > 16 {
         warnings.push(format!(
-            "replication.upload_concurrency={} out of range [1,16]; clamped at runtime",
-            cfg.upload_concurrency
+            "{} Values outside it are clamped at run time.",
+            count_problem(
+                "replication.upload_concurrency",
+                cfg.upload_concurrency.into(),
+                1,
+                16
+            )
         ));
     }
     if cfg.dir_concurrency == 0 || cfg.dir_concurrency > 16 {
         warnings.push(format!(
-            "replication.dir_concurrency={} out of range [1,16]; clamped at runtime",
-            cfg.dir_concurrency
+            "{} Values outside it are clamped at run time.",
+            count_problem(
+                "replication.dir_concurrency",
+                cfg.dir_concurrency.into(),
+                1,
+                16
+            )
         ));
     }
 
@@ -2330,15 +2347,15 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
         let source_norm = crate::replication::normalize_prefix(&rule.source.prefix);
         if source_norm != rule.source.prefix {
             warnings.push(format!(
-                "replication rule '{}' source.prefix {:?} will be normalized to {:?}",
-                rule.name, rule.source.prefix, source_norm
+                "The source prefix {:?} of replication rule '{}' will be normalized to {:?}",
+                rule.source.prefix, rule.name, source_norm
             ));
         }
         let dest_norm = crate::replication::normalize_prefix(&rule.destination.prefix);
         if dest_norm != rule.destination.prefix {
             warnings.push(format!(
-                "replication rule '{}' destination.prefix {:?} will be normalized to {:?}",
-                rule.name, rule.destination.prefix, dest_norm
+                "The destination prefix {:?} of replication rule '{}' will be normalized to {:?}",
+                rule.destination.prefix, rule.name, dest_norm
             ));
         }
 
@@ -2375,9 +2392,11 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
         );
 
         if rule.batch_size == 0 || rule.batch_size > MAX_BATCH_SIZE {
-            warnings.push(format!(
-                "replication rule '{}' batch_size={} outside [1, {}]",
-                rule.name, rule.batch_size, MAX_BATCH_SIZE
+            warnings.push(count_problem(
+                &format!("replication rule '{}' batch_size", rule.name),
+                rule.batch_size.into(),
+                1,
+                MAX_BATCH_SIZE.into(),
             ));
         }
 
@@ -2479,6 +2498,40 @@ fn limit_text(d: std::time::Duration) -> String {
     format!("{secs}s")
 }
 
+/// THE words of a setting in a message: `replication.heartbeat_interval` reads "replication
+/// heartbeat interval". Text inside quotes (a rule name) stays as written. Pure.
+pub(crate) fn setting_words(label: &str) -> String {
+    if label == "replication.transfers" {
+        return "replication transfer count".to_string();
+    }
+    let words: Vec<String> = label
+        .split('\'')
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 1 {
+                format!("'{part}'")
+            } else {
+                part.replace(['.', '_'], " ")
+            }
+        })
+        .collect();
+    let text = words.join("");
+    let text = text.strip_prefix("advanced ").unwrap_or(&text);
+    text.split(' ')
+        .map(|w| if w == "ttl" { "TTL" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The pair check of two durations: `low` must be lower than `high`. Pure.
+fn must_be_lower(low_label: &str, low: &str, high_label: &str, high: &str) -> String {
+    format!(
+        "The {} ({low}) must be lower than the {} ({high}).",
+        setting_words(low_label),
+        setting_words(high_label)
+    )
+}
+
 /// What every message about an unusable duration tells the operator to write.
 pub(crate) const DURATION_EXAMPLE: &str = "Write a number and a unit, for example 30s, 5m or 1h.";
 
@@ -2492,17 +2545,18 @@ pub(crate) fn parse_duration_setting(
     text: &str,
     range: DurationRange,
 ) -> Result<std::time::Duration, String> {
+    let words = setting_words(label);
     let d = humantime::parse_duration(text)
-        .map_err(|_| format!("{label} is \"{text}\". {DURATION_EXAMPLE}"))?;
+        .map_err(|_| format!("The {words} is \"{text}\". {DURATION_EXAMPLE}"))?;
     if d < range.min {
         return Err(format!(
-            "{label} is {text}, below the minimum of {}.",
+            "The {words} is {text}, below the minimum of {}.",
             limit_text(range.min)
         ));
     }
     if d > range.max {
         return Err(format!(
-            "{label} is {text}, {DURATION_TOO_LONG} The most is {}.",
+            "The {words} is {text}, {DURATION_TOO_LONG} The most is {}.",
             limit_text(range.max)
         ));
     }
@@ -2512,7 +2566,12 @@ pub(crate) fn parse_duration_setting(
 /// [`parse_duration_setting`] for the age of an object.
 pub(crate) fn chrono_duration_setting(label: &str, text: &str) -> Result<chrono::Duration, String> {
     let d = parse_duration_setting(label, text, ranges::AGE)?;
-    chrono::Duration::from_std(d).map_err(|_| format!("{label} is {text}, {DURATION_TOO_LONG}"))
+    chrono::Duration::from_std(d).map_err(|_| {
+        format!(
+            "The {} is {text}, {DURATION_TOO_LONG}",
+            setting_words(label)
+        )
+    })
 }
 
 /// The plain problem of a duration, or `None` when the proxy can use it.
@@ -2540,9 +2599,16 @@ fn duration_setting(label: String, text: &str, range: DurationRange) -> Setting 
     }
 }
 
+/// The plain problem of a count outside `min..=max`.
+fn count_problem(label: &str, value: u64, min: u64, max: u64) -> String {
+    format!(
+        "The {} is {value}. Use a number from {min} to {max}.",
+        setting_words(label)
+    )
+}
+
 fn count_setting(label: String, value: u64, min: u64, max: u64) -> Setting {
-    let problem = (value < min || value > max)
-        .then(|| format!("{label} is {value}. Use a number from {min} to {max}."));
+    let problem = (value < min || value > max).then(|| count_problem(&label, value, min, max));
     Setting {
         label,
         text: value.to_string(),
@@ -2718,7 +2784,7 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
 
     if cfg.max_failures_retained == 0 {
         warnings.push(
-            "lifecycle.max_failures_retained=0 hides lifecycle run failures from API responses"
+            "The number of lifecycle failures kept is 0, so lifecycle run failures do not show in the API or on the Jobs page"
                 .to_string(),
         );
     }
@@ -2779,27 +2845,27 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
             LifecycleAction::RetainNewest(action) => {
                 if action.count == 0 {
                     warnings.push(format!(
-                        "lifecycle rule '{}' retain-newest count=0 would delete everything — use a delete rule if that is intended",
+                        "lifecycle rule '{}' retain-newest count is 0 and would delete everything — use a delete rule if that is intended",
                         rule.name
                     ));
                 }
                 if let Some(min_age) = &action.qualify.min_age {
                     warnings.extend(duration_problem(
-                        &format!("lifecycle rule '{}' qualify.min_age", rule.name),
+                        &format!("lifecycle rule '{}' qualify min age", rule.name),
                         min_age,
                         ranges::AGE,
                     ));
                 }
                 if let Some(protect) = &action.protect_younger_than {
                     warnings.extend(duration_problem(
-                        &format!("lifecycle rule '{}' protect_younger_than", rule.name),
+                        &format!("lifecycle rule '{}' protect younger than", rule.name),
                         protect,
                         ranges::AGE,
                     ));
                 }
                 if rule.expire_after.is_some() {
                     warnings.push(format!(
-                        "lifecycle rule '{}' sets expire_after but uses retain-newest — expire_after is ignored for count-based rules",
+                        "lifecycle rule '{}' sets expire_after but uses retain-newest: count-based rules ignore expire_after",
                         rule.name
                     ));
                 }
@@ -2815,7 +2881,8 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
                         let label = format!("lifecycle rule '{}' expire_after", rule.name);
                         match parse_duration_setting(&label, expire_after, ranges::AGE) {
                             Ok(d) if d.as_secs() == 0 => warnings.push(format!(
-                                "{label} is {expire_after}, which would expire everything immediately."
+                                "The {} is {expire_after}, which would expire everything immediately.",
+                                setting_words(&label)
                             )),
                             Ok(_) => {}
                             Err(problem) => warnings.push(problem),
@@ -2826,9 +2893,11 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
         }
 
         if rule.batch_size == 0 || rule.batch_size > MAX_LIFECYCLE_BATCH_SIZE {
-            warnings.push(format!(
-                "lifecycle rule '{}' batch_size={} outside [1, {}]",
-                rule.name, rule.batch_size, MAX_LIFECYCLE_BATCH_SIZE
+            warnings.push(count_problem(
+                &format!("lifecycle rule '{}' batch_size", rule.name),
+                rule.batch_size.into(),
+                1,
+                MAX_LIFECYCLE_BATCH_SIZE.into(),
             ));
         }
 
@@ -2850,14 +2919,12 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
 pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
     let mut warnings = Vec::new();
     if cfg.enabled && cfg.destinations.is_empty() {
-        warnings.push(
-            "event_delivery.enabled=true but no destination is configured; dispatcher will stay inactive"
-                .to_string(),
-        );
+        warnings
+            .push("Event delivery is on, but no destination is set. No event is sent".to_string());
     }
     if cfg.enabled && !cfg.destinations.is_empty() && cfg.enabled_destinations().next().is_none() {
         warnings.push(
-            "event_delivery.enabled=true but every destination is off; no event is sent or kept"
+            "Event delivery is on, but every destination is off. No event is sent or kept"
                 .to_string(),
         );
     }
@@ -2910,19 +2977,22 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
 
     if cfg.batch_size == 0 || cfg.batch_size > 500 {
         warnings.push(format!(
-            "event_delivery.batch_size={} outside [1, 500]; dispatcher will clamp it",
-            cfg.batch_size
+            "{} The dispatcher uses the nearest limit.",
+            count_problem("event_delivery.batch_size", cfg.batch_size.into(), 1, 500)
         ));
     }
     if cfg.max_attempts == 0 {
-        warnings.push("event_delivery.max_attempts=0; dispatcher will treat it as 1".to_string());
+        warnings.push(
+            "The maximum delivery attempts are 0. The dispatcher makes 1 attempt".to_string(),
+        );
     }
     if cfg.prune_batch == 0 {
-        warnings.push("event_delivery.prune_batch=0 disables delivered-row pruning".to_string());
+        warnings
+            .push("The prune batch size is 0, so delivered events are never pruned".to_string());
     }
     if cfg.delivered_max_rows == 0 {
         warnings.push(
-            "event_delivery.delivered_max_rows=0 prunes delivered rows on the next dispatcher tick"
+            "The maximum number of delivered events kept is 0, so the dispatcher prunes each delivered event on its next tick"
                 .to_string(),
         );
     }
@@ -2995,6 +3065,97 @@ pub(crate) fn detect_replication_cycles(rules: &[ReplicationRule]) -> Vec<String
 
 #[cfg(test)]
 mod tests {
+    /// A message names a setting in words: no `key=value`, no dotted setting path (R16-3).
+    #[test]
+    fn every_config_message_names_settings_in_words() {
+        let rule: ReplicationRule = serde_yaml::from_str(
+            "name: r\nsource: {bucket: a, prefix: x}\ndestination: {bucket: b, prefix: y}\ninterval: 1s\nbatch_size: 0\n",
+        )
+        .unwrap();
+        let repl = ReplicationConfig {
+            tick_interval: "1s".into(),
+            lease_ttl: "300s".into(),
+            heartbeat_interval: "1.5h".into(),
+            object_timeout: "soon".into(),
+            transfers: 0,
+            upload_concurrency: 99,
+            dir_concurrency: 0,
+            rules: vec![rule],
+            ..Default::default()
+        };
+        let mut lifecycle_rule: LifecycleRule = serde_yaml::from_str(
+            "name: l\nbucket: a\nprefix: x\naction: {type: retain-newest, count: 1, qualify: {min_age: zz}, protect_younger_than: yy}\nexpire_after: 1d\nbatch_size: 0\n",
+        )
+        .unwrap();
+        if let LifecycleAction::RetainNewest(a) = &mut lifecycle_rule.action {
+            a.count = 0;
+        }
+        let life = LifecycleConfig {
+            tick_interval: "1s".into(),
+            max_failures_retained: 0,
+            rules: vec![lifecycle_rule],
+            ..Default::default()
+        };
+        let events = EventDeliveryConfig {
+            enabled: true,
+            batch_size: 0,
+            max_attempts: 0,
+            prune_batch: 0,
+            delivered_max_rows: 0,
+            tick_interval: "x".into(),
+            ..Default::default()
+        };
+        let jobs = JobsConfig {
+            lease_ttl: Some("20s".into()),
+            heartbeat_interval: Some("30s".into()),
+        };
+        let cfg = crate::config::Config {
+            replication: repl.clone(),
+            lifecycle: life.clone(),
+            event_delivery: events.clone(),
+            jobs: jobs.clone(),
+            ..Default::default()
+        };
+        let mut all = validate_replication(&repl);
+        all.extend(validate_lifecycle(&life));
+        all.extend(validate_event_delivery(&events));
+        all.extend(validate_jobs(&jobs));
+        all.extend(refused_settings(&crate::config::Config::default(), &cfg));
+        let key_value = regex_lite::Regex::new(r"[A-Za-z_]=\S").unwrap();
+        let path = regex_lite::Regex::new(
+            r"\b(replication|lifecycle|event_delivery|advanced|storage|access)\.[a-z_]+",
+        )
+        .unwrap();
+        assert!(all.len() >= 20, "the config is bad enough: {all:#?}");
+        for message in &all {
+            assert!(!key_value.is_match(message), "key=value: {message}");
+            assert!(!path.is_match(message), "setting path: {message}");
+        }
+        assert!(
+            all.iter().any(|m| m
+                == "The replication heartbeat interval (1.5h) must be lower than the replication lease TTL (300s)."),
+            "{all:#?}"
+        );
+    }
+
+    #[test]
+    fn setting_words_reads_a_key_as_words() {
+        for (key, words) in [
+            (
+                "replication.heartbeat_interval",
+                "replication heartbeat interval",
+            ),
+            ("replication.lease_ttl", "replication lease TTL"),
+            ("advanced.jobs.lease_ttl", "jobs lease TTL"),
+            (
+                "replication rule 'a.b_c' batch_size",
+                "replication rule 'a.b_c' batch size",
+            ),
+        ] {
+            assert_eq!(setting_words(key), words);
+        }
+    }
+
     /// A write that sets a duration or count the proxy cannot use is refused, with a plain
     /// message; the same value that was already there is not (it stays a warning).
     #[test]
@@ -3004,51 +3165,51 @@ mod tests {
         let old = Config::default();
         let edits: Vec<(&str, Edit)> = vec![
             (
-                "lifecycle.tick_interval is \"banana\"",
+                "The lifecycle tick interval is \"banana\"",
                 Box::new(|c| c.lifecycle.tick_interval = "banana".into()),
             ),
             (
-                "lifecycle.tick_interval is 10s, below the minimum of 1m",
+                "The lifecycle tick interval is 10s, below the minimum of 1m",
                 Box::new(|c| c.lifecycle.tick_interval = "10s".into()),
             ),
             (
-                "replication.tick_interval is \"\"",
+                "The replication tick interval is \"\"",
                 Box::new(|c| c.replication.tick_interval = String::new()),
             ),
             (
-                "replication.lease_ttl is \"1x\"",
+                "The replication lease TTL is \"1x\"",
                 Box::new(|c| c.replication.lease_ttl = "1x".into()),
             ),
             (
-                "replication.object_timeout is \"soon\". Write auto",
+                "The replication object timeout is \"soon\". Write auto",
                 Box::new(|c| c.replication.object_timeout = "soon".into()),
             ),
             (
-                "replication.transfers is 0",
+                "The replication transfer count is 0",
                 Box::new(|c| c.replication.transfers = 0),
             ),
             (
-                "replication.upload_concurrency is 17",
+                "The replication upload concurrency is 17",
                 Box::new(|c| c.replication.upload_concurrency = 17),
             ),
             (
-                "event_delivery.retry_base is \"fast\"",
+                "The event delivery retry base is \"fast\"",
                 Box::new(|c| c.event_delivery.retry_base = "fast".into()),
             ),
             (
-                "event_delivery.batch_size is 501",
+                "The event delivery batch size is 501",
                 Box::new(|c| c.event_delivery.batch_size = 501),
             ),
             (
-                "event_delivery.max_attempts is 0",
+                "The event delivery max attempts is 0",
                 Box::new(|c| c.event_delivery.max_attempts = 0),
             ),
             (
-                "advanced.jobs.lease_ttl is 1s, below the minimum of 15s",
+                "The jobs lease TTL is 1s, below the minimum of 15s",
                 Box::new(|c| c.jobs.lease_ttl = Some("1s".into())),
             ),
             (
-                "advanced.jobs.heartbeat_interval is \"x\"",
+                "The jobs heartbeat interval is \"x\"",
                 Box::new(|c| c.jobs.heartbeat_interval = Some("x".into())),
             ),
         ];
@@ -3140,7 +3301,8 @@ mod tests {
             let refused = refused_settings(&old, &new);
             assert!(
                 refused.iter().any(|m| m.starts_with(&format!(
-                    "{label} is {huge}, {DURATION_TOO_LONG} The most is "
+                    "The {} is {huge}, {DURATION_TOO_LONG} The most is ",
+                    setting_words(label)
                 ))),
                 "{label}: {refused:?}"
             );
@@ -3207,7 +3369,8 @@ mod tests {
             assert!(
                 refused
                     .iter()
-                    .any(|m| m.starts_with(&format!("{label} is {text}, {said}"))),
+                    .any(|m| m
+                        .starts_with(&format!("The {} is {text}, {said}", setting_words(label)))),
                 "{label}: {refused:?}"
             );
         }
@@ -3262,8 +3425,8 @@ mod tests {
         new.replication.rules[0].batch_size = 0;
         let refused = refused_settings(&old, &new);
         assert_eq!(refused.len(), 2, "{refused:?}");
-        assert!(refused[0].contains("replication rule 'mirror' interval is \"banana\""));
-        assert!(refused[1].contains("replication rule 'mirror' batch_size is 0"));
+        assert!(refused[0].contains("The replication rule 'mirror' interval is \"banana\""));
+        assert!(refused[1].contains("The replication rule 'mirror' batch size is 0"));
     }
 
     /// Every message about a duration, from every checker, says what to write and never shows the parser's words.
@@ -3389,7 +3552,7 @@ mod tests {
         // #221: refusal and warning name the destination, and never say to set what was just turned off.
         for text in [&off[0], &local(false).refused_webhook_urls()[0].1] {
             assert!(
-                text.contains("change or remove destination 'hook', or have that setting on"),
+                text.contains("change or remove destination 'hook', or turn that setting on"),
                 "{text}"
             );
             assert!(!text.contains("Set event_delivery"), "{text}");
@@ -3444,7 +3607,7 @@ mod tests {
             ] {
                 assert!(!text.contains(part), "names {part}: {text}");
             }
-            assert!(text.contains("event_delivery.destinations["), "{text}");
+            assert!(text.contains("event destination"), "{text}");
         }
     }
 
@@ -3488,13 +3651,16 @@ mod tests {
         // Each names the YAML path and the reason, never the URL (a secret).
         assert!(
             w.iter()
-                .any(|m| m.contains("destinations[a].url") && m.contains("scheme 'http'")),
+                .any(|m| m.contains("event destination 'a'") && m.contains("scheme 'http'")),
             "{w:?}"
         );
-        assert!(w.iter().any(|m| m.contains("destinations[b].url")), "{w:?}");
+        assert!(
+            w.iter().any(|m| m.contains("event destination 'b'")),
+            "{w:?}"
+        );
         assert!(!w.iter().any(|m| m.contains("/x")), "{w:?}");
         assert!(
-            !w.iter().any(|m| m.contains("destinations[c]")),
+            !w.iter().any(|m| m.contains("event destination 'c'")),
             "a valid https URL is fine: {w:?}"
         );
     }
@@ -3629,8 +3795,8 @@ mod tests {
             heartbeat_interval: Some("x".into()),
         });
         assert_eq!(w.len(), 2, "{w:?}");
-        assert!(w[0].contains("advanced.jobs.lease_ttl") && w[0].contains("minimum"));
-        assert!(w[1].contains("advanced.jobs.heartbeat_interval"));
+        assert!(w[0].contains("jobs lease TTL") && w[0].contains("minimum"));
+        assert!(w[1].contains("jobs heartbeat interval"));
         let w = validate_jobs(&JobsConfig {
             lease_ttl: Some("30s".into()),
             heartbeat_interval: Some("30s".into()),
@@ -4187,8 +4353,8 @@ mod tests {
             ..Default::default()
         };
         let warnings = validate_replication(&cfg);
-        assert!(warnings.iter().any(|w| w.contains("lease_ttl")));
-        assert!(warnings.iter().any(|w| w.contains("heartbeat_interval")));
+        assert!(warnings.iter().any(|w| w.contains("lease TTL")));
+        assert!(warnings.iter().any(|w| w.contains("heartbeat interval")));
     }
 
     /// NEW-09: a destination that contains its source (equal, or a parent
@@ -4367,7 +4533,7 @@ mod tests {
         };
         cfg.rules[0].batch_size = 0;
         let warnings = validate_replication(&cfg);
-        assert!(warnings.iter().any(|w| w.contains("batch_size")));
+        assert!(warnings.iter().any(|w| w.contains("batch size")));
     }
 
     #[test]
@@ -4389,11 +4555,11 @@ mod tests {
         let mut cfg = ReplicationConfig::default();
         assert!(validate_replication(&cfg)
             .iter()
-            .all(|w| !w.contains("object_timeout")));
+            .all(|w| !w.contains("object timeout")));
         cfg.object_timeout = "soon".into();
         assert!(validate_replication(&cfg)
             .iter()
-            .any(|w| w.contains("object_timeout")));
+            .any(|w| w.contains("object timeout")));
     }
 
     #[test]
@@ -4538,7 +4704,7 @@ mod tests {
         };
         let warnings = validate_lifecycle(&cfg);
         assert!(
-            warnings.iter().any(|w| w.contains("count=0")),
+            warnings.iter().any(|w| w.contains("count is 0")),
             "warnings: {warnings:?}"
         );
     }
@@ -4560,7 +4726,7 @@ mod tests {
         };
         let warnings = validate_lifecycle(&cfg);
         assert!(
-            warnings.iter().any(|w| w.contains("min_age")),
+            warnings.iter().any(|w| w.contains("min age")),
             "warnings: {warnings:?}"
         );
     }

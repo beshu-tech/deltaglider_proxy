@@ -236,6 +236,7 @@ pub(crate) async fn start_scan(
     req: StartScan,
 ) -> Result<(StatusCode, Json<super::objects::JobStarted>), AdminError> {
     let bucket = req.bucket.admit(state)?.into_string();
+    super::require_bucket(state, &bucket).await?;
     let prefix = req.prefix.into_string();
     if !prefix.is_empty() && req.what != ScanWhat::Totals {
         return Err(AdminError::invalid(

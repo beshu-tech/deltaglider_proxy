@@ -2,6 +2,7 @@
 
 //! Admin diagnostics for the durable object-event outbox.
 
+use super::extract::AdminPath;
 use super::{AdminError, AdminState};
 use crate::api::admin::extract::{AdminJson, AdminQuery};
 use crate::event_delivery::known_status;
@@ -9,7 +10,7 @@ use crate::event_outbox::{
     current_unix_seconds, EventOutboxListQuery as DbEventOutboxListQuery, EventOutboxRecord,
     EventOutboxSort, EventOutboxSortOrder, EventOutboxStatusCounts,
 };
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -166,7 +167,7 @@ pub async fn list(
 }
 
 pub async fn requeue_one(
-    Path(id): Path<i64>,
+    AdminPath(id): AdminPath<i64>,
     State(state): State<Arc<AdminState>>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<RequeueEventOutboxResponse>, AdminError> {

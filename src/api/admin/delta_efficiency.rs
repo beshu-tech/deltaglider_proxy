@@ -721,6 +721,7 @@ pub async fn get_delta_efficiency(
     AdminQuery(q): AdminQuery<EfficiencyQuery>,
 ) -> Result<axum::response::Response, AdminError> {
     let bucket = q.bucket.admit(&state)?;
+    super::require_bucket(&state, &bucket).await?;
     let min_deltas = clamp_min_deltas(q.min_deltas);
     let plane = state.job_plane()?;
     let db = plane.db.lock().await;
@@ -797,6 +798,7 @@ pub async fn verify_delta_efficiency(
     AdminJson(req): AdminJson<VerifyRequest>,
 ) -> Result<Json<VerifyResponse>, AdminError> {
     let bucket = req.bucket.admit(&state)?;
+    super::require_bucket(&state, &bucket).await?;
     let engine = state.s3_state.engine.load_full();
     let scan = engine
         .storage()

@@ -632,7 +632,7 @@ mod tests {
         r.expire_after = Some("5x".to_string());
         let errs = lifecycle_rule_errors(&r);
         assert!(
-            errs.iter().any(|e| e.contains("expire_after is \"5x\"")),
+            errs.iter().any(|e| e.contains("expire after is \"5x\"")),
             "{errs:?}"
         );
     }
@@ -669,7 +669,7 @@ mod tests {
         let errs = lifecycle_rule_errors(&r);
         assert!(
             errs.iter()
-                .any(|e| e.contains("qualify.min_age is \"not-a-duration\". Write a number")),
+                .any(|e| e.contains("qualify min age is \"not-a-duration\". Write a number")),
             "{errs:?}"
         );
     }
@@ -882,7 +882,7 @@ mod tests {
         let errs = lifecycle_rule_errors(&r);
         assert!(
             errs.iter()
-                .any(|e| e.contains("protect_younger_than is \"not-a-duration\". Write a number")),
+                .any(|e| e.contains("protect younger than is \"not-a-duration\". Write a number")),
             "{errs:?}"
         );
     }

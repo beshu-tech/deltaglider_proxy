@@ -96,6 +96,7 @@ pub async fn preview(
     // surfacing the same error deeper in preview_rule.
     check_rule_runnable(&rule, &lifecycle_cfg.rules)?;
     backend_gate(&state, &rule, true)?;
+    super::require_bucket(&state, &rule.bucket).await?;
 
     let engine = state.s3_state.engine.load().clone();
     lifecycle::preview_rule(

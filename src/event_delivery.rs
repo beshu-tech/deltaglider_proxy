@@ -2234,7 +2234,7 @@ mod tests {
         let refused = client
             .check_ssrf(&c, "http://127.0.0.1:5056/hook", "webhook endpoint")
             .unwrap_err();
-        assert!(refused.contains("only with event_delivery.allow_local on"));
+        assert!(refused.contains("only when event delivery allows local addresses"));
         c.allow_local = true;
         client
             .check_ssrf(&c, "http://127.0.0.1:5056/hook", "webhook endpoint")
@@ -2277,7 +2277,7 @@ mod tests {
             row.last_error
                 .as_deref()
                 .unwrap_or("")
-                .contains("allow_local"),
+                .contains("allows local addresses"),
             "the error says how to opt in: {row:?}"
         );
     }
