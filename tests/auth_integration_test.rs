@@ -1389,6 +1389,81 @@ async fn test_wrong_secret_signatures_are_rate_limited() {
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
+/// Admin sign-in from one address, one request at a time: the waits after
+/// each wrong password spread the failures over more than one window, and
+/// they still end in 429. Then the right password from that address also
+/// waits; another address signs in.
+#[tokio::test]
+async fn one_at_a_time_wrong_passwords_end_in_a_wait() {
+    async fn server(trusted: &str) -> TestServer {
+        TestServer::builder()
+            .auth("testkey", "testsecret")
+            .env("DGP_TRUSTED_PROXY_CIDRS", trusted)
+            .env("DGP_RATE_LIMIT_MAX_ATTEMPTS", "16")
+            .env("DGP_RATE_LIMIT_WINDOW_SECS", "5")
+            .env("DGP_RATE_LIMIT_LOCKOUT_SECS", "60")
+            .env("DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS", "1000")
+            .build()
+            .await
+    }
+    async fn login(server: &TestServer, from: &str, password: &str) -> reqwest::Response {
+        reqwest::Client::new()
+            .post(format!("{}/_/api/admin/login", server.endpoint()))
+            .header("x-forwarded-for", from)
+            .json(&json!({ "password": password }))
+            .send()
+            .await
+            .unwrap()
+    }
+    // Wrong passwords from `from` (None: a new forged address each time) until the first refusal that is not 401.
+    async fn until_refused(server: &TestServer, from: Option<&str>) -> (usize, reqwest::Response) {
+        for n in 1..=40 {
+            let forged = format!("198.51.100.{n}");
+            let r = login(server, from.unwrap_or(&forged), "wrong-password").await;
+            if r.status() != StatusCode::UNAUTHORIZED {
+                return (n, r);
+            }
+        }
+        panic!("40 wrong passwords and no refusal");
+    }
+    let (trusted, untrusted) = tokio::join!(server("127.0.0.0/8,::1/128"), server("192.0.2.1/32"));
+    let started = std::time::Instant::now();
+    let ((n, r), (forged_n, forged)) = tokio::join!(
+        until_refused(&trusted, Some("203.0.113.5")),
+        until_refused(&untrusted, None),
+    );
+    assert!(
+        started.elapsed() > Duration::from_secs(5),
+        "precondition: the failures took longer than one window"
+    );
+    assert_eq!((n, r.status()), (17, StatusCode::TOO_MANY_REQUESTS));
+    assert!(r.headers().contains_key("retry-after"));
+    let body: serde_json::Value = r.json().await.unwrap();
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Too many failed sign-in attempts. Try again in"),
+        "{body}"
+    );
+    // A forged X-Forwarded-For from a peer that is no trusted proxy names no other address.
+    assert_eq!(
+        (forged_n, forged.status()),
+        (17, StatusCode::TOO_MANY_REQUESTS)
+    );
+    let pw = common::TEST_BOOTSTRAP_PASSWORD;
+    assert_eq!(
+        login(&trusted, "203.0.113.5", pw).await.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "the right password from the waiting address"
+    );
+    assert_eq!(
+        login(&trusted, "203.0.113.6", pw).await.status(),
+        StatusCode::OK,
+        "another address"
+    );
+}
+
 /// Anyone at an address can lock out a key id by sending bad signatures for
 /// it (the id is public). With the production limiter (100 failures), the
 /// locked-out key's correctly signed request from the same address is still

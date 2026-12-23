@@ -9,10 +9,10 @@ The auth rate limiter protects SigV4 authentication and the admin login endpoint
 | Setting | Default | Env var |
 |---------|---------|---------|
 | Max failures before lockout | 100 | `DGP_RATE_LIMIT_MAX_ATTEMPTS` |
-| Rolling window | 300 s (5 min) | `DGP_RATE_LIMIT_WINDOW_SECS` |
+| Quiet time that ends a count | 300 s (5 min) | `DGP_RATE_LIMIT_WINDOW_SECS` |
 | Lockout duration | 600 s (10 min) | `DGP_RATE_LIMIT_LOCKOUT_SECS` |
 
-After a lockout expires, the failure counter resets and the IP (or the key at that IP) can authenticate again. A successful request does not reset the counter of its IP address: the counter holds the guesses at every secret that the address tried, and one success proves only one secret. The counter ends when its window ends or when the lockout ends. A successful admin sign-in (the bootstrap password, `login-as`, `recover-db`) clears the per-account counter of the account it proved.
+After a lockout expires, the failure counter resets and the IP (or the key at that IP) can authenticate again. A successful request does not reset the counter of its IP address: the counter holds the guesses at every secret that the address tried, and one success proves only one secret. The counter ends when no failure arrives for one full window (5 minutes by default), or when the lockout ends. The window starts again at each failure, so a client that sends one request at a time and waits each progressive delay still reaches the lockout: the delays slow the failures down, but they never end the count. A successful admin sign-in (the bootstrap password, `login-as`, `recover-db`) clears the per-account counter of the account it proved.
 
 ### Per-account lockout
 
@@ -21,7 +21,7 @@ The admin sign-in endpoints also count failures for each account, from every IP 
 | Setting | Default | Env var |
 |---------|---------|---------|
 | Max failures for one account before it locks | 10 | `DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS` |
-| Rolling window | 3600 s (1 h) | `DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS` |
+| Quiet time that ends a count | 3600 s (1 h) | `DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS` |
 | Lockout duration | 3600 s (1 h) | `DGP_RATE_LIMIT_ACCOUNT_LOCKOUT_SECS` |
 
 A locked account still admits two kinds of caller, so that the attacker cannot lock the operator out. The first is an IP address that signed in to that account successfully within the last 30 days. The second is a direct request from the host itself: its TCP peer is a loopback address and it carries no forwarding header, for example a request through an SSH tunnel. The per-IP limit still applies to both.
@@ -202,10 +202,10 @@ During a LIST request that needs per-object metadata, the proxy sends HEAD reque
 | Env var | Default | Description |
 |---------|---------|-------------|
 | `DGP_RATE_LIMIT_MAX_ATTEMPTS` | 100 | Auth failures before lockout |
-| `DGP_RATE_LIMIT_WINDOW_SECS` | 300 | Rolling window for failure counting |
+| `DGP_RATE_LIMIT_WINDOW_SECS` | 300 | A failure count ends after this many seconds with no failure |
 | `DGP_RATE_LIMIT_LOCKOUT_SECS` | 600 | Lockout duration after max failures |
 | `DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS` | 10 | Failed sign-ins for one account, from any IP, before that account locks |
-| `DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS` | 3600 | Rolling window for the per-account failure count |
+| `DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS` | 3600 | The per-account failure count ends after this many seconds with no failure |
 | `DGP_RATE_LIMIT_ACCOUNT_LOCKOUT_SECS` | 3600 | Per-account lockout duration |
 | `DGP_TRUST_PROXY_HEADERS` | false | Trust `X-Forwarded-For` / `X-Real-IP` for IP extraction (only behind a reverse proxy) |
 | `DGP_TRUSTED_PROXY_CIDRS` | unset | Networks of the trusted reverse proxies; required when `DGP_TRUST_PROXY_HEADERS=true` |

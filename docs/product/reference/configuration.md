@@ -773,7 +773,7 @@ Per-IP brute-force protection for auth endpoints. See [Rate limits and concurren
 | Setting | Env var | Default |
 |---------|---------|---------|
 | Max failures before lockout | `DGP_RATE_LIMIT_MAX_ATTEMPTS` | `100` |
-| Rolling window | `DGP_RATE_LIMIT_WINDOW_SECS` | `300` (5 min) |
+| Quiet time that ends a count | `DGP_RATE_LIMIT_WINDOW_SECS` | `300` (5 min) |
 | Lockout duration | `DGP_RATE_LIMIT_LOCKOUT_SECS` | `600` (10 min) |
 
 ## TLS
@@ -1405,10 +1405,10 @@ These variables tune the streaming multipart copy of large objects (replication 
 | `DGP_REPLAY_WINDOW_SECS` | 2 × clock skew (1800) | SigV4 replay detection window for mutating requests (0 disables) |
 | `DGP_SECURE_COOKIES` | auto | `Secure` flag on session cookies: `true` always, `false` never; unset = when the listener serves TLS or a trusted `X-Forwarded-Proto: https` arrives |
 | `DGP_RATE_LIMIT_MAX_ATTEMPTS` | 100 | Max auth failures before lockout |
-| `DGP_RATE_LIMIT_WINDOW_SECS` | 300 | Rate-limit rolling window |
+| `DGP_RATE_LIMIT_WINDOW_SECS` | 300 | A failure count ends after this many seconds with no failure |
 | `DGP_RATE_LIMIT_LOCKOUT_SECS` | 600 | Lockout duration |
 | `DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS` | 10 | Failed logins for one account, from any IP address, before that account locks |
-| `DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS` | 3600 | Rolling window for the per-account count of failed logins |
+| `DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS` | 3600 | The per-account count of failed logins ends after this many seconds with no failure |
 | `DGP_RATE_LIMIT_ACCOUNT_LOCKOUT_SECS` | 3600 | Per-account lockout duration |
 
 ### TLS / config sync / encryption at rest / misc variables

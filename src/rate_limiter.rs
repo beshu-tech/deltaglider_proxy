@@ -2,9 +2,9 @@
 
 //! Per-IP rate limiter for authentication endpoints.
 //!
-//! Uses a token bucket approach: each IP gets `max_attempts` attempts within a
-//! rolling `window`. After exhausting attempts, the IP is locked out for `lockout`
-//! duration. Expired entries are periodically cleaned up.
+//! Each IP gets `max_attempts` failures; a count ends only after a full
+//! `window` with no failure. After the last allowed failure, the IP is locked
+//! out for `lockout` duration. Expired entries are periodically cleaned up.
 
 use dashmap::DashMap;
 use std::net::IpAddr;
@@ -50,7 +50,7 @@ pub struct RateLimiter {
     unproven: Arc<DashMap<IpAddr, usize>>,
     /// Maximum failed attempts before lockout (per-IP).
     max_attempts: u32,
-    /// Rolling window for counting attempts (per-IP).
+    /// A count ends after this long with no failure (per-IP).
     window: Duration,
     /// Lockout duration after max_attempts exceeded (per-IP).
     lockout: Duration,
@@ -63,8 +63,9 @@ pub struct RateLimiter {
 struct RateLimitEntry {
     /// Number of failed attempts in the current window.
     count: u32,
-    /// When the first failure in the current window occurred.
-    window_start: Instant,
+    /// When the last failure was counted; a full window after it with no
+    /// failure ends the count.
+    last_failure: Instant,
     /// When lockout was triggered (None if not locked out).
     lockout_start: Option<Instant>,
 }
@@ -73,12 +74,12 @@ impl RateLimitEntry {
     fn new(now: Instant) -> Self {
         Self {
             count: 0,
-            window_start: now,
+            last_failure: now,
             lockout_start: None,
         }
     }
 
-    /// Count one failure under the policy (`max` failures in `window`, then
+    /// Count one failure under the policy (`max` failures with no pause of `window`, then
     /// a `lockout`). Returns `true` when the entry is locked out now. THE
     /// counting rule of every bucket (per IP, per key, per account).
     fn count_failure(
@@ -96,11 +97,13 @@ impl RateLimitEntry {
                 return true;
             }
         }
-        // An expired window resets the counter.
-        if now.duration_since(self.window_start) >= window {
+        // A full window with no failure ends the count. Never a fixed time
+        // after the first failure: the progressive delay spreads the
+        // failures of a client that waits it over more than one window.
+        if now.duration_since(self.last_failure) >= window {
             self.count = 0;
-            self.window_start = now;
         }
+        self.last_failure = now;
         self.count += 1;
         if self.count >= max {
             self.lockout_start = Some(now);
@@ -174,7 +177,7 @@ impl RateLimiter {
     /// Create a new rate limiter.
     ///
     /// - `max_attempts`: max failures before lockout (per-IP)
-    /// - `window`: time window for counting failures (per-IP)
+    /// - `window`: a count ends after this long with no failure (per-IP)
     /// - `lockout`: lockout duration after exceeding max_attempts (per-IP)
     ///
     /// The per-account policy defaults to a STRICTER profile
@@ -229,7 +232,7 @@ impl RateLimiter {
 
     /// Create a rate limiter from the settings of `tuning`:
     /// - `DGP_RATE_LIMIT_MAX_ATTEMPTS`: max failures before lockout (default: 100, per-IP)
-    /// - `DGP_RATE_LIMIT_WINDOW_SECS`: rolling window in seconds (default: 300 = 5 min, per-IP)
+    /// - `DGP_RATE_LIMIT_WINDOW_SECS`: quiet time that ends a count, in seconds (default: 300 = 5 min, per-IP)
     /// - `DGP_RATE_LIMIT_LOCKOUT_SECS`: lockout duration in seconds (default: 600 = 10 min, per-IP)
     /// - `DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS`: per-account cap (default: 10)
     /// - `DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS`: per-account window (default: 3600 = 1h)
@@ -335,7 +338,7 @@ impl RateLimiter {
 
     /// Make room in a full `key_entries`: drop what expired, then, down to
     /// three quarters of the cap, the entries that are not locked out and
-    /// have the oldest window (a locked-out entry goes last). This forgets
+    /// have the oldest last failure (a locked-out entry goes last). This forgets
     /// failure counts; it never refuses a request.
     fn evict_key_entries(&self, now: Instant) {
         self.key_entries
@@ -348,7 +351,7 @@ impl RateLimiter {
         let mut order: Vec<(bool, Instant, KeyEntryId)> = self
             .key_entries
             .iter()
-            .map(|e| (e.lockout_start.is_some(), e.window_start, *e.key()))
+            .map(|e| (e.lockout_start.is_some(), e.last_failure, *e.key()))
             .collect();
         order.sort_unstable_by_key(|(locked, start, _)| (*locked, *start));
         for (_, _, id) in order.into_iter().take(len - target) {
@@ -362,7 +365,7 @@ impl RateLimiter {
         remaining(entry.lockout_start?, self.lockout, Instant::now())
     }
 
-    /// Failed signatures of `access_key` from `ip` in the current window.
+    /// Failed signatures of `access_key` from `ip` in the current count.
     pub fn key_failure_count(&self, ip: &IpAddr, access_key: &str) -> u32 {
         self.key_entries
             .get(&key_entry_id(ip, access_key))
@@ -523,7 +526,7 @@ fn should_keep_entry(
         }
     }
     // Keep entries within the active window
-    now.duration_since(entry.window_start) < window
+    now.duration_since(entry.last_failure) < window
 }
 
 /// Whether proxy-set headers (X-Forwarded-For, X-Real-IP) should be trusted
@@ -1128,6 +1131,40 @@ mod tests {
         for count in 17..1000 {
             assert_eq!(progressive_delay_for(count), MAX_PROGRESSIVE_DELAY);
         }
+    }
+
+    /// A client that sends one request at a time and waits each delay still
+    /// reaches the lockout: the waits spread 100 failures over more than one
+    /// window, and a count that ended with the window never got there.
+    #[test]
+    fn a_client_that_waits_each_delay_still_reaches_the_lockout() {
+        let (max, window, lockout) = (100, Duration::from_secs(300), Duration::from_secs(600));
+        let mut now = Instant::now();
+        let t_first = now;
+        let mut entry = RateLimitEntry::new(now);
+        for n in 1..=max {
+            now += progressive_delay_for(entry.count) + Duration::from_millis(50);
+            let locked = entry.count_failure(now, max, window, lockout);
+            assert_eq!(locked, n == max, "failure {n}");
+        }
+        assert!(
+            now.duration_since(t_first) > window,
+            "precondition: the failures took longer than one window"
+        );
+    }
+
+    /// A full window with no failure starts a new count; a shorter pause does not.
+    #[test]
+    fn a_quiet_window_starts_a_new_count() {
+        let (window, lockout) = (Duration::from_secs(300), Duration::from_secs(600));
+        let t0 = Instant::now();
+        let mut entry = RateLimitEntry::new(t0);
+        for at in [0, 299, 400] {
+            entry.count_failure(t0 + Duration::from_secs(at), 10, window, lockout);
+        }
+        assert_eq!(entry.count, 3, "no pause was as long as the window");
+        entry.count_failure(t0 + Duration::from_secs(700), 10, window, lockout);
+        assert_eq!(entry.count, 1, "a full window with no failure");
     }
 
     #[test]

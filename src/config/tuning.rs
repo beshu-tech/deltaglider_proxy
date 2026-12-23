@@ -618,13 +618,13 @@ tunables! {
         num rate_limit_max_attempts: u32 = Num::new(100);
             env "DGP_RATE_LIMIT_MAX_ATTEMPTS", "Security", "100", "Max failed auth attempts before IP lockout (default: 100)";
         num rate_limit_window_secs: u64 = Num::new(300);
-            env "DGP_RATE_LIMIT_WINDOW_SECS", "Security", "300", "Rate limit rolling window in seconds (default: 300)";
+            env "DGP_RATE_LIMIT_WINDOW_SECS", "Security", "300", "A failure count ends after this many seconds with no failure (default: 300)";
         num rate_limit_lockout_secs: u64 = Num::new(600);
             env "DGP_RATE_LIMIT_LOCKOUT_SECS", "Security", "600", "Rate limit lockout duration in seconds (default: 600)";
         num rate_limit_account_max_attempts: u32 = Num::new(10);
             env "DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS", "Security", "10", "Failed logins per account (any IP) before that account locks (default: 10)";
         num rate_limit_account_window_secs: u64 = Num::new(3600);
-            env "DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS", "Security", "3600", "Rolling window for the per-account login-failure count (default: 3600)";
+            env "DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS", "Security", "3600", "A per-account login-failure count ends after this many seconds with no failure (default: 3600)";
         num rate_limit_account_lockout_secs: u64 = Num::new(3600);
             env "DGP_RATE_LIMIT_ACCOUNT_LOCKOUT_SECS", "Security", "3600", "Per-account lockout duration after the limit (default: 3600)";
         num ingest_memory_max_bytes: u64 = Num::new(crate::deltaglider::memory_budget::DEFAULT_INGEST_MEMORY_MAX_BYTES);
