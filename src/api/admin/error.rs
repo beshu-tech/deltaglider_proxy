@@ -75,14 +75,53 @@ pub struct AdminError {
     reason: Option<&'static str>,
 }
 
+/// Texts that the admin UI matches as they are (`plainError.ts`, `bucketJobsView.ts`): they keep their first letter.
+const UI_PARSED_PREFIXES: &[&str] = &[
+    "the data directory '",
+    "replication rule",
+    "destination bucket '",
+];
+
+/// Pure: a user sentence. It starts with a capital letter and ends with a full stop. A first word
+/// that is no plain word (`request_id`, `a.b`) and a text that the UI parses keep their first
+/// letter; a text that ends with an OS error in brackets keeps its end.
+pub(crate) fn sentence(message: &str) -> String {
+    let text = message.trim();
+    let Some(first) = text.chars().next() else {
+        return String::new();
+    };
+    let word = text.split_whitespace().next().unwrap_or("");
+    let plain_word = word
+        .trim_end_matches([',', ':'])
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c == '\'' || c == '-');
+    let mut out = String::with_capacity(text.len() + 1);
+    if first.is_ascii_lowercase()
+        && plain_word
+        && !UI_PARSED_PREFIXES.iter().any(|p| text.starts_with(p))
+    {
+        out.push(first.to_ascii_uppercase());
+        out.push_str(&text[first.len_utf8()..]);
+    } else {
+        out.push_str(text);
+    }
+    let os_error = out.ends_with(')') && out.rfind("(os error ").is_some();
+    if !out.ends_with(['.', '!', '?']) && !os_error {
+        out.push('.');
+    }
+    out
+}
+
 impl AdminError {
     /// Any status, with the code of the status. Prefer the named
     /// constructors below. The message of a 5xx goes to the log only.
+    /// THE choke point of the text: every constructor ends here, so every
+    /// message is a sentence ([`sentence`]).
     pub(crate) fn status(status: StatusCode, message: impl Into<String>) -> Self {
         Self {
             status,
             code: code_for_status(status),
-            message: message.into(),
+            message: sentence(&message.into()),
             public: false,
             atomic_writes: None,
             reason: None,
@@ -405,10 +444,12 @@ fn storage_fault(e: &StorageError) -> Fault {
             client(StatusCode::NOT_FOUND, format!("Bucket {b} does not exist."))
         }
         S::AlreadyExists(name) => client(StatusCode::CONFLICT, format!("{name} exists already.")),
-        S::BucketNotEmpty(_) | S::BucketReserved(_) => client(StatusCode::CONFLICT, e.to_string()),
-        S::InvalidBucketName(_) | S::InvalidKey(_) | S::KeyTooLong(_) | S::MetadataTooLarge(_) => {
-            client(StatusCode::BAD_REQUEST, e.to_string())
-        }
+        S::BucketNotEmpty(b) => client(StatusCode::CONFLICT, format!("Bucket {b} is not empty.")),
+        S::BucketReserved(message) => client(StatusCode::CONFLICT, message.clone()),
+        S::InvalidBucketName(message)
+        | S::InvalidKey(message)
+        | S::KeyTooLong(message)
+        | S::MetadataTooLarge(message) => client(StatusCode::BAD_REQUEST, message.clone()),
         S::KeyNotHeld { key, write, .. } => {
             tracing::warn!("admin API 400: {e}");
             client(StatusCode::BAD_REQUEST, key_not_held_message(key, *write))
@@ -584,7 +625,7 @@ mod tests {
     #[tokio::test]
     async fn every_client_error_carries_its_code_and_message() {
         for status in CLIENT_ERRORS {
-            let r = AdminError::status(status, "invalid permissions: x").into_response();
+            let r = AdminError::status(status, "Invalid permissions: x.").into_response();
             let (st, ct, body) = parts(r).await;
             assert_eq!(st, status);
             assert_eq!(ct.as_deref(), Some("application/json"));
@@ -592,7 +633,7 @@ mod tests {
                 body,
                 serde_json::json!({
                     "error": code_for_status(status),
-                    "message": "invalid permissions: x",
+                    "message": "Invalid permissions: x.",
                 }),
                 "{status}"
             );
@@ -601,10 +642,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_coded_error_sends_its_code() {
-        let e = AdminError::coded("iam_declarative", StatusCode::FORBIDDEN, "edit the YAML");
+        let e = AdminError::coded("iam_declarative", StatusCode::FORBIDDEN, "Edit the YAML.");
         assert_eq!(
             parts(e.into_response()).await.2,
-            serde_json::json!({ "error": "iam_declarative", "message": "edit the YAML" })
+            serde_json::json!({ "error": "iam_declarative", "message": "Edit the YAML." })
         );
     }
 
@@ -635,14 +676,14 @@ mod tests {
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             body,
-            serde_json::json!({ "error": "unavailable", "message": "jobs DB not available" })
+            serde_json::json!({ "error": "unavailable", "message": "Jobs DB not available." })
         );
         let e = AdminError::internal_explained("not saved (no change)", "EACCES /etc/x.yaml");
         let (st, _, body) = parts(e.into_response()).await;
         assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
             body,
-            serde_json::json!({ "error": "internal", "message": "not saved (no change)" })
+            serde_json::json!({ "error": "internal", "message": "Not saved (no change)." })
         );
     }
 
@@ -676,7 +717,7 @@ mod tests {
         );
         let no_db = E::no_config_db();
         assert_eq!(no_db.status_code(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(no_db.message(), "config DB not available");
+        assert_eq!(no_db.message(), "Config DB not available.");
     }
 
     /// Every handler that finds no config DB answers the one
@@ -713,11 +754,11 @@ mod tests {
     fn db_error_converts_to_its_status_and_text() {
         let e: AdminError = ConfigDbError::NotFound("provider 9".into()).into();
         assert_eq!(e.status_code(), StatusCode::NOT_FOUND);
-        assert_eq!(e.message(), "Not found: provider 9");
+        assert_eq!(e.message(), "Not found: provider 9.");
         let e: AdminError = ConfigDbError::Sqlite(rusqlite::Error::QueryReturnedNoRows).into();
         assert_eq!(
             (e.status_code(), e.message()),
-            (StatusCode::NOT_FOUND, "not found")
+            (StatusCode::NOT_FOUND, "Not found.")
         );
         let unique = rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error {
@@ -732,7 +773,7 @@ mod tests {
             (
                 StatusCode::CONFLICT,
                 "conflict",
-                "A group with this name exists"
+                "A group with this name exists."
             )
         );
     }
@@ -740,21 +781,21 @@ mod tests {
     #[test]
     fn a_unique_violation_says_what_exists_and_never_the_database_text() {
         for (sqlite, said) in [
-            (Some("UNIQUE constraint failed: users.name"), "A user with this name exists"),
-            (Some("UNIQUE constraint failed: groups.name"), "A group with this name exists"),
+            (Some("UNIQUE constraint failed: users.name"), "A user with this name exists."),
+            (Some("UNIQUE constraint failed: groups.name"), "A group with this name exists."),
             (
                 Some("UNIQUE constraint failed: auth_providers.name"),
-                "An authentication provider with this name exists",
+                "An authentication provider with this name exists.",
             ),
             (
                 Some("UNIQUE constraint failed: users.access_key_id"),
-                "A user with this access key id exists",
+                "A user with this access key id exists.",
             ),
             (
                 Some("UNIQUE constraint failed: external_identities.provider_id, external_identities.external_sub"),
-                "A value that must be unique is already in use",
+                "A value that must be unique is already in use.",
             ),
-            (None, "A value that must be unique is already in use"),
+            (None, "A value that must be unique is already in use."),
         ] {
             let unique = rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error {
@@ -847,6 +888,52 @@ mod tests {
         assert_eq!(status(refused(400)), StatusCode::BAD_REQUEST);
         assert_eq!(status(refused(409)), StatusCode::CONFLICT);
         assert_eq!(status(refused(500)), StatusCode::BAD_REQUEST);
+    }
+
+    /// What the client reads is a sentence, unless the 5xx is scrubbed (its fixed text is matched by the UI).
+    fn assert_is_sentence(e: &AdminError, what: &str) {
+        let (code, message) = e.wire();
+        if code == INTERNAL_CODE {
+            return;
+        }
+        assert_eq!(message, sentence(message), "{what}: {message:?}");
+        assert!(
+            message.starts_with(|c: char| !c.is_ascii_lowercase())
+                && message.ends_with(['.', '!', '?']),
+            "{what}: {message:?}"
+        );
+    }
+
+    #[test]
+    fn a_message_becomes_a_sentence() {
+        for (said, want) in [
+            ("rule not found", "Rule not found."),
+            ("Rule not found.", "Rule not found."),
+            (
+                "a user or group that the request names does not exist",
+                "A user or group that the request names does not exist.",
+            ),
+            (
+                "Reload it and make your change again",
+                "Reload it and make your change again.",
+            ),
+            ("request_id names job 4", "request_id names job 4."),
+            ("q is required", "Q is required."),
+            ("Really?", "Really?"),
+            (
+                "the data directory '/x' is missing",
+                "the data directory '/x' is missing.",
+            ),
+            ("replication rule 'r': bad", "replication rule 'r': bad."),
+            (
+                "/x: No such file (os error 2)",
+                "/x: No such file (os error 2)",
+            ),
+            ("  spaced  ", "Spaced."),
+        ] {
+            assert_eq!(sentence(said), want, "{said:?}");
+        }
+        assert_eq!(sentence(""), "");
     }
 
     /// THE list of error kinds and their admin status. The matches in `storage_fault` and
@@ -993,11 +1080,9 @@ mod tests {
             ("Other", StorageError::Other(st()), C::INTERNAL_SERVER_ERROR),
         ];
         for (name, e, want) in storage {
-            assert_eq!(
-                AdminError::from(e).status_code(),
-                want,
-                "StorageError::{name}"
-            );
+            let err = AdminError::from(e);
+            assert_eq!(err.status_code(), want, "StorageError::{name}");
+            assert_is_sentence(&err, &format!("StorageError::{name}"));
         }
         let codec: Vec<(&str, CodecError, C)> = vec![
             (
@@ -1028,11 +1113,9 @@ mod tests {
         ];
         for (name, e, want) in codec {
             let e = EngineError::Codec(e);
-            assert_eq!(
-                AdminError::from(e).status_code(),
-                want,
-                "CodecError::{name}"
-            );
+            let err = AdminError::from(e);
+            assert_eq!(err.status_code(), want, "CodecError::{name}");
+            assert_is_sentence(&err, &format!("CodecError::{name}"));
         }
         let engine: Vec<(&str, EngineError, C)> = vec![
             ("NotFound", EngineError::NotFound("k".into()), C::NOT_FOUND),
@@ -1090,11 +1173,9 @@ mod tests {
             ),
         ];
         for (name, e, want) in engine {
-            assert_eq!(
-                AdminError::from(e).status_code(),
-                want,
-                "EngineError::{name}"
-            );
+            let err = AdminError::from(e);
+            assert_eq!(err.status_code(), want, "EngineError::{name}");
+            assert_is_sentence(&err, &format!("EngineError::{name}"));
         }
         // An I/O error that the key causes is the client's; a full disk is a retry.
         let name_too_long = std::io::Error::from_raw_os_error(libc::ENAMETOOLONG);
@@ -1134,7 +1215,10 @@ mod tests {
         let e: AdminError = StorageError::Other("k".into()).into();
         assert_eq!(e.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(e.code(), INTERNAL_CODE);
-        assert_eq!(e.message(), StorageError::Other("k".into()).to_string());
+        assert_eq!(
+            e.message(),
+            sentence(&StorageError::Other("k".into()).to_string())
+        );
     }
 
     #[test]

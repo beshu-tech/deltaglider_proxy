@@ -79,7 +79,7 @@ fn iam_name_error(kind: &str, name: &str) -> Option<String> {
     } else if name.chars().count() > USER_NAME_MAX_LEN {
         "name is longer than 64 characters"
     } else if !name.chars().all(is_user_name_char) {
-        "name can contain only letters, digits and the characters + = , . @ _ -"
+        "name can contain only letters, digits and these characters: - _ . , + = @"
     } else if matches!(name, "." | "..") {
         "name cannot be '.' or '..'"
     } else {
@@ -1327,7 +1327,7 @@ mod tests {
         );
         assert_eq!(
             group_name_error("qa group with spaces!").as_deref(),
-            Some("group name can contain only letters, digits and the characters + = , . @ _ -")
+            Some("group name can contain only letters, digits and these characters: - _ . , + = @")
         );
         for ok in ["Engineering", "admins", "backup-group", "home-readers"] {
             assert_eq!(group_name_error(ok), None, "{ok:?} is a valid group name");

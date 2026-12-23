@@ -665,7 +665,7 @@ fn mutation(
         status,
         Json(BackendMutationResponse {
             success: error.is_none(),
-            error,
+            error: error.map(|e| super::error::sentence(&e)),
             requires_restart: false,
             ..Default::default()
         }),
@@ -734,29 +734,21 @@ pub async fn create_backend(
 ) -> impl IntoResponse {
     let name = body.name.trim().to_string();
     if name.is_empty() {
-        return (
-            axum::http::StatusCode::BAD_REQUEST,
-            Json(BackendMutationResponse {
-                success: false,
-                error: Some("Backend name cannot be empty".into()),
-                requires_restart: false,
-                ..Default::default()
-            }),
+        return mutation(
+            StatusCode::BAD_REQUEST,
+            Some("Backend name cannot be empty".into()),
         );
+    }
+
+    // A name in use is refused before any other check, so no probe failure hides it.
+    if let Some(error) = state.config.read().await.backend_name_refusal(&name) {
+        return mutation(StatusCode::CONFLICT, Some(error));
     }
 
     let backend_config = match build_backend_config(&body) {
         Ok(bc) => bc,
         Err(e) => {
-            return (
-                axum::http::StatusCode::BAD_REQUEST,
-                Json(BackendMutationResponse {
-                    success: false,
-                    error: Some(e),
-                    requires_restart: false,
-                    ..Default::default()
-                }),
-            );
+            return mutation(StatusCode::BAD_REQUEST, Some(e));
         }
     };
 
@@ -773,17 +765,12 @@ pub async fn create_backend(
         let verdict =
             crate::coordination::health::probe_backend_health(&backend_config, None).await;
         if !verdict.is_healthy() {
-            return (
-                axum::http::StatusCode::BAD_REQUEST,
-                Json(BackendMutationResponse {
-                    success: false,
-                    error: Some(format!(
-                        "backend '{name}' failed its connection probe — {} Nothing was changed.",
-                        verdict.cause()
-                    )),
-                    requires_restart: false,
-                    ..Default::default()
-                }),
+            return mutation(
+                StatusCode::BAD_REQUEST,
+                Some(format!(
+                    "backend '{name}' failed its connection probe — {} Nothing was changed.",
+                    verdict.cause()
+                )),
             );
         }
         state

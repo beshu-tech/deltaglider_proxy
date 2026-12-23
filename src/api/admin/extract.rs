@@ -26,6 +26,9 @@ pub struct AdminJson<T>(pub T);
 /// Query-string extractor: `axum::extract::Query` with a JSON error body.
 pub struct AdminQuery<T>(pub T);
 
+/// The sentence for a body that is no JSON object.
+const NOT_AN_OBJECT: &str = "The request body must be a JSON object.";
+
 /// The rejection of both extractors.
 pub type AdminInputRejection = AdminError;
 
@@ -67,6 +70,19 @@ fn backticked(text: &str) -> Vec<&str> {
 /// never reach a client. An error that serde did not raise (a field rule such as a bucket name)
 /// keeps its own sentence: `path: rule`.
 pub fn data_error_sentence(path: &str, serde_text: &str) -> String {
+    // A JSON array where an object belongs: serde reads its items as the fields, in order.
+    let (root, rest) = match path.strip_prefix("params") {
+        Some(r) if r.is_empty() || r.starts_with('.') => ("params", r.trim_start_matches('.')),
+        _ => ("", path),
+    };
+    let at_root = rest.is_empty() || rest == ".";
+    if rest.starts_with('[') || (at_root && serde_text.starts_with("invalid length")) {
+        return if root.is_empty() {
+            NOT_AN_OBJECT.to_string()
+        } else {
+            "The field \"params\" must be a JSON object.".to_string()
+        };
+    }
     let whole = path.is_empty() || path == ".";
     let field = |name: &str| {
         let full = if whole {
@@ -246,10 +262,14 @@ where
     type Rejection = AdminInputRejection;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
-        axum::Json::<T>::from_request(req, state)
+        // Every admin body is a JSON object: serde would read an array as the fields in order.
+        let axum::Json(value) = axum::Json::<serde_json::Value>::from_request(req, state)
             .await
-            .map(|axum::Json(v)| AdminJson(v))
-            .map_err(json_rejection)
+            .map_err(json_rejection)?;
+        if !value.is_object() {
+            return Err(AdminError::invalid(NOT_AN_OBJECT));
+        }
+        from_value::<T>(value).map(AdminJson)
     }
 }
 
@@ -387,7 +407,7 @@ mod tests {
         assert_eq!(body["error"], "invalid_path", "{body}");
         assert_eq!(
             body["message"],
-            "dest_prefix: invalid path \"../x/\": '.' and '..' segments are not allowed",
+            "dest_prefix: invalid path \"../x/\": '.' and '..' segments are not allowed.",
             "{body}"
         );
     }
@@ -403,7 +423,7 @@ mod tests {
             b["message"]
                 .as_str()
                 .unwrap()
-                .starts_with("bucket: invalid bucket name"),
+                .starts_with("Bucket: invalid bucket name"),
             "{b}"
         );
         let (s, b) = call(json_req(
@@ -461,6 +481,27 @@ mod tests {
             let (s, b) = call(req).await;
             assert_eq!(s, StatusCode::BAD_REQUEST, "{query}");
             assert_eq!(b["message"], want, "{query}: {b}");
+        }
+    }
+
+    /// A JSON array body is no object: one plain sentence, whatever the items are.
+    #[tokio::test]
+    async fn an_array_body_says_that_an_object_is_needed() {
+        for body in [
+            r#"["x"]"#,
+            "[]",
+            r#"["releases","",1]"#,
+            "[1,2,3,4]",
+            "null",
+            "1",
+            r#""x""#,
+        ] {
+            let (s, b) = call(json_req(body)).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(
+                b["message"], "The request body must be a JSON object.",
+                "{body}: {b}"
+            );
         }
     }
 
@@ -539,6 +580,26 @@ mod tests {
                 "p[0]",
                 "invalid type: string \"all\", expected struct Permission",
                 "The field \"p[0]\" must be an object.",
+            ),
+            (
+                "[0]",
+                "invalid type: string \"x\", expected a string",
+                "The request body must be a JSON object.",
+            ),
+            (
+                ".",
+                "invalid length 0, expected struct Body1 with 3 elements",
+                "The request body must be a JSON object.",
+            ),
+            (
+                "params.[0]",
+                "invalid type: integer `1`, expected a string",
+                "The field \"params\" must be a JSON object.",
+            ),
+            (
+                "params",
+                "invalid length 1, expected struct P with 2 elements",
+                "The field \"params\" must be a JSON object.",
             ),
             (
                 ".",

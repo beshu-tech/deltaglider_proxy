@@ -270,6 +270,11 @@ pub(super) fn sdk_refuses_prefix_as_a_name<E: std::fmt::Debug + ProvideErrorMeta
     refuses_prefix_as_a_name(backend_error_code(e))
 }
 
+/// The sentences that a client reads when the backend refuses a name: no operation name in them.
+const BACKEND_REFUSED_BUCKET_NAME: &str = "The storage backend refused the bucket name.";
+const BACKEND_REFUSED_KEY_NAME: &str = "The storage backend refused the key name.";
+const BACKEND_REFUSED_KEY_TOO_LONG: &str = "The storage backend refused the key as too long.";
+
 /// THE mapping from a backend's answer — the op, the HTTP status (`None` =
 /// none came), the structured error code, whether the response body broke
 /// off — to a [`StorageError`]. Pure: the table test over every
@@ -290,11 +295,12 @@ pub(super) fn classify_response(
     if code == "NoSuchBucket" {
         return StorageError::BucketNotFound(bucket.to_string());
     }
-    // The backend refuses the bucket name: a client error, whatever the op.
-    if code == "InvalidBucketName" {
-        return StorageError::InvalidBucketName(format!(
-            "{op}: the storage backend refused the bucket name"
-        ));
+    // The backend refuses the bucket name: a client error, whatever the op. A HEAD has no
+    // body, so a bare 400 on HeadBucket is the same refusal.
+    if code == "InvalidBucketName"
+        || (matches!(op, S3Op::HeadBucket) && status == Some(400) && code.is_empty())
+    {
+        return StorageError::InvalidBucketName(BACKEND_REFUSED_BUCKET_NAME.to_string());
     }
     // DeleteBucket on a bucket that still holds objects or old versions
     // (B2 keeps every version): a 409 to the client, not a 500.
@@ -306,14 +312,12 @@ pub(super) fn classify_response(
     // that a retry gets again, not a 500 or a 503. Any status.
     if code == "EntityTooLarge" {
         return StorageError::EntityTooLarge(format!(
-            "{op} on bucket '{bucket}': the storage backend refused the object as too large"
+            "The storage backend refused the object in bucket '{bucket}' as too large."
         ));
     }
     // The backend refuses the key's length: a client error, not a 500.
     if code == "KeyTooLongError" {
-        return StorageError::KeyTooLong(format!(
-            "{op}: the storage backend refused the key as too long"
-        ));
+        return StorageError::KeyTooLong(BACKEND_REFUSED_KEY_TOO_LONG.to_string());
     }
     // The backend does not know the multipart upload: a 404 that is NOT a
     // missing key (it fell into `NoSuchKey` below).
@@ -323,7 +327,7 @@ pub(super) fn classify_response(
     // The backend refuses the key's characters (MinIO: a control character,
     // a space-only name, an over-long segment): a client error, not a 500.
     if matches!(code, "XMinioInvalidObjectName" | "InvalidObjectName") {
-        return StorageError::InvalidKey(format!("{op}: the storage backend refused the key name"));
+        return StorageError::InvalidKey(BACKEND_REFUSED_KEY_NAME.to_string());
     }
     // The backend gave up on the request (a slow body, a conflicting
     // operation in flight): a retry can succeed. Whatever the status is
@@ -343,7 +347,7 @@ pub(super) fn classify_response(
     // the op NOT being bucket-level so a 404 on a bucket op stays a
     // BucketNotFound concern, not a key NotFound.
     if !op.is_bucket_level() && (code == "NoSuchKey" || matches!(status, Some(404))) {
-        return StorageError::NotFound(format!("{} key not found", op));
+        return StorageError::NotFound(format!("in bucket '{bucket}'"));
     }
     // Bucket-level 404 → the bucket is absent. HEAD responses carry NO
     // body, so the NoSuchBucket marker check above can never match for

@@ -296,6 +296,12 @@ pub(crate) fn admit_bucket(
 /// caller's 404 (the one mapping of [`crate::storage::StorageError::BucketNotFound`]), never a 500.
 pub(crate) async fn require_bucket(state: &AdminState, bucket: &str) -> Result<(), AdminError> {
     use crate::storage::StorageBackend;
+    // A name no backend takes is the request's fault: a plain 400, no backend request.
+    if let Err(why) = crate::security::validate_bucket_name(bucket) {
+        return Err(AdminError::invalid(format!(
+            "The bucket name \"{bucket}\" is not valid. {why}"
+        )));
+    }
     let engine = state.s3_state.engine.load_full();
     match engine.storage().head_bucket(bucket).await {
         Ok(true) => Ok(()),

@@ -182,10 +182,10 @@ mod tests {
         let b = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
         assert_eq!(
             std::str::from_utf8(&b).unwrap(),
-            "{\"error\":\"cross_origin_request\",\"message\":\"state-changing admin requests \
+            "{\"error\":\"cross_origin_request\",\"message\":\"State-changing admin requests \
              must come from the proxy's own origin. Behind a reverse proxy, forward the original \
              Host header (or set DGP_TRUST_PROXY_HEADERS=true and DGP_TRUSTED_PROXY_CIDRS so \
-             X-Forwarded-Host counts)\"}"
+             X-Forwarded-Host counts).\"}"
         );
     }
 }

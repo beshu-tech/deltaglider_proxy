@@ -137,6 +137,14 @@ mod classify_tests {
                 "InvalidBucketState",
                 "ClientRefused",
             ),
+            // A HEAD has no body: a bare 400 on HeadBucket is the refusal of the name.
+            (S3Op::HeadBucket, Some(400), "", "InvalidBucketName"),
+            (
+                S3Op::HeadBucket,
+                Some(400),
+                "AuthorizationHeaderMalformed",
+                "S3",
+            ),
             // A bare 400, or a code of the proxy's own credentials or region, is no client fault.
             (S3Op::CreateBucket, Some(400), "", "S3"),
             (
@@ -181,6 +189,72 @@ mod classify_tests {
         // A response that broke off is transient.
         let got = errors::classify_response("b", &S3Op::GetObject, None, "", true, "x");
         assert!(matches!(got, E::Transient(_)), "{got:?}");
+    }
+
+    /// The text of a refusal that a client reads names no operation: no `head_object:` in it, and it is a sentence.
+    #[test]
+    fn a_refusal_text_names_no_operation() {
+        use crate::storage::StorageError as E;
+        let ops = [
+            S3Op::ListObjects,
+            S3Op::CreateBucket,
+            S3Op::HeadBucket,
+            S3Op::PutObject,
+            S3Op::GetObject,
+            S3Op::DeleteObject,
+            S3Op::HeadObject,
+            S3Op::CreateMpu,
+            S3Op::UploadPart,
+            S3Op::CompleteMpu,
+            S3Op::AbortMpu,
+            S3Op::Other("delete_bucket"),
+        ];
+        let codes = [
+            ("XMinioInvalidObjectName", Some(400)),
+            ("InvalidObjectName", Some(400)),
+            ("KeyTooLongError", Some(400)),
+            ("EntityTooLarge", Some(400)),
+            ("InvalidBucketName", Some(400)),
+            ("", Some(404)),
+            ("", Some(400)),
+        ];
+        for op in &ops {
+            for (code, status) in codes {
+                let text = match errors::classify_response("b", op, status, code, false, "detail") {
+                    E::InvalidKey(m)
+                    | E::KeyTooLong(m)
+                    | E::EntityTooLarge(m)
+                    | E::InvalidBucketName(m)
+                    | E::NotFound(m) => m,
+                    _ => continue,
+                };
+                let what = format!("{op} {status:?} {code}: {text:?}");
+                assert!(!text.contains(&op.to_string()), "{what}");
+                assert!(
+                    !text.contains("_object") && !text.contains("_bucket"),
+                    "{what}"
+                );
+            }
+        }
+        let text = |code| match errors::classify_response(
+            "b",
+            &S3Op::HeadObject,
+            Some(400),
+            code,
+            false,
+            "d",
+        ) {
+            E::InvalidKey(m) | E::KeyTooLong(m) => m,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            text("XMinioInvalidObjectName"),
+            "The storage backend refused the key name."
+        );
+        assert_eq!(
+            text("KeyTooLongError"),
+            "The storage backend refused the key as too long."
+        );
     }
 
     /// storage-14: a HEAD without an ETag is an explicit Unfenced.

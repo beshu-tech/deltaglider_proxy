@@ -2740,6 +2740,58 @@ pub(crate) fn settings(cfg: &crate::config::Config) -> Vec<Setting> {
             MAX_LIFECYCLE_BATCH_SIZE.into(),
         ));
     }
+    out.extend(bucket_settings(cfg));
+    out
+}
+
+/// The plain problem of a bucket name that no S3 backend takes, or `None`.
+fn bucket_name_problem(label: &str, name: &str) -> Option<String> {
+    crate::security::validate_bucket_name(name)
+        .err()
+        .map(|why| {
+            format!(
+                "The {} \"{name}\" is not a valid bucket name. {why}",
+                setting_words(label)
+            )
+        })
+}
+
+/// Every bucket name of the replication and lifecycle rules, judged by THE bucket-name rule.
+/// A transition destination is trimmed as the planner trims it; an empty one has its own error.
+fn bucket_settings(cfg: &crate::config::Config) -> Vec<Setting> {
+    let mut out = Vec::new();
+    let mut push = |label: String, name: &str| {
+        out.push(Setting {
+            problem: bucket_name_problem(&label, name),
+            label,
+            text: name.to_string(),
+        });
+    };
+    for rule in &cfg.replication.rules {
+        push(
+            format!("replication rule '{}' source bucket", rule.name),
+            &rule.source.bucket,
+        );
+        push(
+            format!("replication rule '{}' destination bucket", rule.name),
+            &rule.destination.bucket,
+        );
+    }
+    for rule in &cfg.lifecycle.rules {
+        push(
+            format!("lifecycle rule '{}' bucket", rule.name),
+            &rule.bucket,
+        );
+        if let LifecycleAction::Transition(t) = &rule.action {
+            let dest = t.destination.bucket.trim();
+            if !dest.is_empty() {
+                push(
+                    format!("lifecycle rule '{}' destination bucket", rule.name),
+                    dest,
+                );
+            }
+        }
+    }
     out
 }
 
@@ -3421,12 +3473,100 @@ mod tests {
         let mut new = old.clone();
         new.replication
             .rules
-            .push(rule("mirror", ("a", ""), ("b", ""), "banana"));
+            .push(rule("mirror", ("src-a", ""), ("dst-b", ""), "banana"));
         new.replication.rules[0].batch_size = 0;
         let refused = refused_settings(&old, &new);
         assert_eq!(refused.len(), 2, "{refused:?}");
         assert!(refused[0].contains("The replication rule 'mirror' interval is \"banana\""));
         assert!(refused[1].contains("The replication rule 'mirror' batch size is 0"));
+    }
+
+    /// A bucket name that no S3 backend takes is refused in every rule field that names a bucket, with the rule's name and the reason.
+    #[test]
+    fn a_bucket_name_that_no_backend_takes_is_refused_in_every_rule_field() {
+        use crate::config::Config;
+        let old = Config::default();
+        let mut new = old.clone();
+        new.replication
+            .rules
+            .push(rule("mirror", ("ab", ""), ("Releases", ""), "24h"));
+        let mut delete = lifecycle_rule_retain(LifecycleAction::Delete);
+        delete.name = "expire".into();
+        delete.expire_after = Some("30d".into());
+        delete.bucket = "a_b".into();
+        let mut transition = delete.clone();
+        transition.name = "move".into();
+        transition.bucket = "db-archive".into();
+        transition.action = LifecycleAction::Transition(LifecycleTransitionAction {
+            destination: BucketPrefix {
+                bucket: " x ".into(),
+                prefix: String::new(),
+            },
+            delete_source_after_success: false,
+        });
+        new.lifecycle.rules = vec![delete, transition];
+        let refused = refused_settings(&old, &new);
+        for (said, why) in [
+            (
+                "The replication rule 'mirror' source bucket \"ab\" is not a valid bucket name.",
+                "has 3 to 63 characters (this one has 2)",
+            ),
+            (
+                "The replication rule 'mirror' destination bucket \"Releases\" is not a valid bucket name.",
+                "lowercase letters",
+            ),
+            (
+                "The lifecycle rule 'expire' bucket \"a_b\" is not a valid bucket name.",
+                "lowercase letters",
+            ),
+            (
+                "The lifecycle rule 'move' destination bucket \"x\" is not a valid bucket name.",
+                "has 3 to 63 characters (this one has 1)",
+            ),
+        ] {
+            assert!(
+                refused.iter().any(|m| m.contains(said) && m.contains(why)),
+                "{said}: {refused:#?}"
+            );
+        }
+        assert_eq!(refused.len(), 4, "{refused:#?}");
+        // Every write path refuses it, with the same words.
+        assert!(matches!(
+            new.rule_gates(&old),
+            Err(crate::config::RuleGateRefusal::Values(_))
+        ));
+        // A name that was there before stays a warning: an unrelated edit is not blocked.
+        assert!(refused_settings(&new, &new).is_empty());
+        // A good name passes, and an empty transition destination keeps its own error.
+        let mut good = old.clone();
+        good.replication
+            .rules
+            .push(rule("mirror", ("releases", ""), ("db-archive", ""), "24h"));
+        assert!(refused_settings(&old, &good).is_empty());
+    }
+
+    /// Every `bucket` field of a rule section is judged by `bucket_settings`: a new one that is left out fails here.
+    #[test]
+    fn every_bucket_field_is_in_the_bucket_settings() {
+        let src = include_str!("config_sections.rs");
+        let prod = &src[..src.find("mod tests {").unwrap()];
+        let fields: Vec<&str> = prod
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("pub bucket: String,"))
+            .collect();
+        // `LifecycleRule::bucket` and `BucketPrefix::bucket` (a replication side, a transition destination).
+        assert_eq!(fields.len(), 2, "a new bucket field needs a bucket setting");
+        let list = &prod[prod.find("fn bucket_settings(").unwrap()
+            ..prod.find("pub(crate) fn refused_settings(").unwrap()];
+        for needle in [
+            "rule.source.bucket",
+            "rule.destination.bucket",
+            "rule.bucket",
+            "t.destination.bucket",
+        ] {
+            assert!(list.contains(needle), "{needle}");
+        }
     }
 
     /// Every message about a duration, from every checker, says what to write and never shows the parser's words.

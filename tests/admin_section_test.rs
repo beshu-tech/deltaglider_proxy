@@ -1323,7 +1323,7 @@ async fn section_put_storage_rejects_fatal_lifecycle_rule_with_400() {
                 "rules": [{
                     "name": "expire-old",
                     "enabled": true,
-                    "bucket": "b",
+                    "bucket": "bucket-b",
                     "prefix": "",
                     // delete action, NO expire_after — fatal.
                     "batch_size": 100,
@@ -1348,6 +1348,70 @@ async fn section_put_storage_rejects_fatal_lifecycle_rule_with_400() {
             .unwrap_or("")
             .contains("requires expire_after"),
         "error must name the missing field: {body}"
+    );
+}
+
+#[tokio::test]
+async fn section_put_storage_refuses_a_bucket_name_that_no_backend_takes() {
+    // A rule on "ab" saved fine and failed at its first preview with a 500. One shared
+    // bucket-name check refuses it at the save, in a lifecycle rule and a replication rule.
+    let server = TestServer::builder()
+        .auth("SECBN1", "SECBNSECRET")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let put = |body: serde_json::Value| {
+        admin
+            .put(format!(
+                "{}/_/api/admin/config/section/storage",
+                server.endpoint()
+            ))
+            .json(&body)
+            .send()
+    };
+    let lifecycle = put(json!({
+        "lifecycle": {
+            "enabled": true,
+            "tick_interval": "1h",
+            "rules": [{
+                "name": "lc-ab", "enabled": true, "bucket": "ab", "prefix": "",
+                "expire_after": "1d", "batch_size": 100,
+                "include_globs": [], "exclude_globs": []
+            }]
+        }
+    }))
+    .await
+    .unwrap();
+    assert_eq!(lifecycle.status(), StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = lifecycle.json().await.unwrap();
+    let error = body["error"].as_str().unwrap_or("");
+    assert!(
+        error.contains(
+            "The lifecycle rule 'lc-ab' bucket \"ab\" is not a valid bucket name. \
+             A bucket name has 3 to 63 characters (this one has 2)."
+        ),
+        "{body}"
+    );
+    let replication = put(json!({
+        "replication": {
+            "enabled": true,
+            "rules": [{
+                "name": "rep-bad", "enabled": true,
+                "source": { "bucket": "releases", "prefix": "" },
+                "destination": { "bucket": "My_Bucket", "prefix": "" },
+                "interval": "24h", "batch_size": 100
+            }]
+        }
+    }))
+    .await
+    .unwrap();
+    assert_eq!(replication.status(), StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = replication.json().await.unwrap();
+    assert!(
+        body["error"].as_str().unwrap_or("").contains(
+            "The replication rule 'rep-bad' destination bucket \"My_Bucket\" is not a valid bucket name."
+        ),
+        "{body}"
     );
 }
 

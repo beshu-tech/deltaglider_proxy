@@ -248,6 +248,39 @@ async fn test_backend_list() {
     assert!(body["backends"].is_array());
 }
 
+/// A name in use is refused before the path and the probe are judged: the answer is "name exists", not the probe failure.
+#[tokio::test]
+async fn a_backend_name_in_use_is_refused_before_the_probe() {
+    let server = TestServer::builder()
+        .auth("BEKEY3", "BESECRET3")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let url = format!("{}/_/api/admin/backends", server.endpoint());
+    let tmp = tempfile::tempdir().unwrap();
+    let first = admin
+        .post(&url)
+        .json(
+            &json!({ "name": "twin", "type": "filesystem", "path": tmp.path().to_str().unwrap() }),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+    // The same name, a path that the probe refuses (it holds no data directory).
+    let empty = tempfile::tempdir().unwrap();
+    std::fs::write(empty.path().join("x"), b"x").unwrap();
+    let second = admin
+        .post(&url)
+        .json(&json!({ "name": "twin", "type": "filesystem", "path": empty.path().to_str().unwrap() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::CONFLICT);
+    let body: serde_json::Value = second.json().await.unwrap();
+    assert_eq!(body["error"], "Backend 'twin' already exists.", "{body}");
+}
+
 #[tokio::test]
 async fn test_backend_create_and_delete_filesystem() {
     let server = TestServer::builder()
@@ -505,7 +538,7 @@ storage:
     rules:
       - name: expire-old
         enabled: true
-        bucket: b
+        bucket: bucket-b
         prefix: ""
         # delete action, NO expire_after — fatal.
         batch_size: 100
@@ -579,7 +612,7 @@ storage:
     rules:
       - name: expire-old
         enabled: true
-        bucket: b
+        bucket: bucket-b
         prefix: ""
         batch_size: 100
         include_globs: ["old/**"]
@@ -1750,7 +1783,7 @@ async fn config_write_surfaces_answer_as_the_golden_file() {
     }));
     record(&mut out, "section_local_webhook", r.send().await.unwrap()).await;
     let lifecycle = json!({ "lifecycle": { "enabled": true, "tick_interval": "1h", "rules": [{
-        "name": "expire-old", "enabled": true, "bucket": "b", "prefix": "",
+        "name": "expire-old", "enabled": true, "bucket": "bucket-b", "prefix": "",
         "batch_size": 100, "include_globs": ["old/**"], "exclude_globs": []
     }] } });
     let r = admin.put(url("/section/storage")).json(&lifecycle);
@@ -2225,7 +2258,7 @@ async fn an_unusable_duration_or_count_is_refused_and_never_stored() {
         ),
         (
             "storage",
-            json!({ "lifecycle": { "rules": [{ "name": "r", "bucket": "b", "expire_after": "banana" }] } }),
+            json!({ "lifecycle": { "rules": [{ "name": "r", "bucket": "bucket-b", "expire_after": "banana" }] } }),
             "The lifecycle rule 'r' expire after is \"banana\". Write a number and a unit, for example 30s, 5m or 1h.",
         ),
     ] {

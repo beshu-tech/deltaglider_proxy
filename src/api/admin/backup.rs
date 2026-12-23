@@ -2188,11 +2188,11 @@ mod tests {
     #[test]
     fn a_refused_restore_names_its_reason_and_a_500_does_not() {
         use super::{restore_iam_failure, AdminError};
-        let refused = AdminError::conflict("the restore leaves no credential");
+        let refused = AdminError::conflict("The restore leaves no credential.");
         let e = restore_iam_failure(refused, "legacy JSON backup");
         assert_eq!(
             e.detail.as_deref(),
-            Some("the restore leaves no credential")
+            Some("The restore leaves no credential.")
         );
         let e = restore_iam_failure(AdminError::internal("sqlite: /var/db"), "iam.json");
         assert_eq!(e.detail.as_deref(), Some("Internal Server Error"));

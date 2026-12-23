@@ -1060,7 +1060,7 @@ async fn groups_crud_members_clone_and_errors() {
     );
     let (code, v) = json_of(create(json!({ "name": "" })).await.unwrap()).await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "an empty group name: {v}");
-    assert_eq!(v["message"], "group name cannot be blank", "{v}");
+    assert_eq!(v["message"], "Group name cannot be blank.", "{v}");
 
     // Update.
     let put = |id: i64, body: Value| {
@@ -1386,8 +1386,8 @@ async fn users_rotate_clone_delete_and_empty_name() {
 
     // Reserved and empty names.
     for (name, reason) in [
-        ("$anonymous", "user name cannot start with '$'"),
-        ("", "user name cannot be blank"),
+        ("$anonymous", "User name cannot start with '$'."),
+        ("", "User name cannot be blank."),
     ] {
         let (code, v) = json_of(
             admin
@@ -2583,14 +2583,15 @@ async fn admin_error_bodies_keep_their_shape() {
             .unwrap();
     }
 
-    let cases: Vec<(&str, reqwest::RequestBuilder, StatusCode, ErrorBody)> = vec![
+    let cases: Vec<(&str, reqwest::RequestBuilder, StatusCode, ErrorBody)> =
+        vec![
         (
             "group duplicate",
             admin
                 .post(api("/groups"))
                 .json(&json!({ "name": "shape-dup" })),
             StatusCode::CONFLICT,
-            err("conflict", "A group with this name exists"),
+            err("conflict", "A group with this name exists."),
         ),
         (
             "user duplicate",
@@ -2598,13 +2599,13 @@ async fn admin_error_bodies_keep_their_shape() {
                 .post(api("/users"))
                 .json(&json!({ "name": "shape-dup-user", "permissions": [] })),
             StatusCode::CONFLICT,
-            err("conflict", "A user with this name exists"),
+            err("conflict", "A user with this name exists."),
         ),
         (
             "group blank name",
             admin.post(api("/groups")).json(&json!({ "name": "" })),
             StatusCode::BAD_REQUEST,
-            err("invalid_request", "group name cannot be blank"),
+            err("invalid_request", "Group name cannot be blank."),
         ),
         (
             "group name with a space",
@@ -2614,7 +2615,7 @@ async fn admin_error_bodies_keep_their_shape() {
             StatusCode::BAD_REQUEST,
             err(
                 "invalid_request",
-                "group name can contain only letters, digits and the characters + = , . @ _ -",
+                "Group name can contain only letters, digits and these characters: - _ . , + = @.",
             ),
         ),
         (
@@ -2624,7 +2625,7 @@ async fn admin_error_bodies_keep_their_shape() {
                 .header("if-match", "*")
                 .json(&json!({ "name": "x" })),
             StatusCode::NOT_FOUND,
-            err("not_found", "not found"),
+            err("not_found", "Not found."),
         ),
         (
             "user reserved name",
@@ -2632,7 +2633,7 @@ async fn admin_error_bodies_keep_their_shape() {
                 .post(api("/users"))
                 .json(&json!({ "name": "$x", "permissions": [] })),
             StatusCode::BAD_REQUEST,
-            err("invalid_request", "user name cannot start with '$'"),
+            err("invalid_request", "User name cannot start with '$'."),
         ),
         (
             "user name with a space",
@@ -2642,7 +2643,7 @@ async fn admin_error_bodies_keep_their_shape() {
             StatusCode::BAD_REQUEST,
             err(
                 "invalid_request",
-                "user name can contain only letters, digits and the characters + = , . @ _ -",
+                "User name can contain only letters, digits and these characters: - _ . , + = @.",
             ),
         ),
         (
@@ -2651,55 +2652,55 @@ async fn admin_error_bodies_keep_their_shape() {
                 .delete(api("/ext-auth/mappings/999999"))
                 .header("if-match", "*"),
             StatusCode::NOT_FOUND,
-            err("not_found", "Not found: Mapping rule ID 999999"),
+            err("not_found", "Not found: Mapping rule ID 999999."),
         ),
         (
             "provider test missing",
             admin.post(api("/ext-auth/providers/999999/test")),
             StatusCode::NOT_FOUND,
-            err("not_found", "Not found: Auth provider ID 999999"),
+            err("not_found", "Not found: Auth provider ID 999999."),
         ),
         (
             "outbox bad status",
             admin.get(api("/event-outbox?status=bogus")),
             StatusCode::BAD_REQUEST,
-            err("invalid_request", "unknown outbox status: bogus"),
+            err("invalid_request", "Unknown outbox status: bogus."),
         ),
         (
             "outbox requeue missing",
             admin.post(api("/event-outbox/999999/requeue")),
             StatusCode::CONFLICT,
-            err("conflict", "event is not failed or does not exist"),
+            err("conflict", "Event is not failed or does not exist."),
         ),
         (
             "job id unknown",
             admin.post(api("/jobs/nope:x/pause")),
             StatusCode::NOT_FOUND,
-            err("not_found", "job not found"),
+            err("not_found", "Job not found."),
         ),
         (
             "job action unknown",
             admin.post(api("/jobs/replication:x/bogus")),
             StatusCode::NOT_FOUND,
-            err("not_found", "unknown action 'bogus'"),
+            err("not_found", "Unknown action 'bogus'."),
         ),
         (
             "replication rule missing",
             admin.post(api("/jobs/replication:missing/pause")),
             StatusCode::NOT_FOUND,
-            err("not_found", "rule not found"),
+            err("not_found", "Rule not found."),
         ),
         (
             "lifecycle rule missing",
             admin.post(api("/jobs/lifecycle:missing/run-now")),
             StatusCode::NOT_FOUND,
-            err("not_found", "rule not found"),
+            err("not_found", "Rule not found."),
         ),
         (
             "maintenance runs of a bad id",
             admin.get(api("/jobs/maintenance:abc/runs")),
             StatusCode::NOT_FOUND,
-            err("not_found", "job not found"),
+            err("not_found", "Job not found."),
         ),
         (
             "reencrypt without buckets",
@@ -2707,13 +2708,13 @@ async fn admin_error_bodies_keep_their_shape() {
                 &serde_json::json!({ "kind": "reencrypt", "params": json!({ "buckets": [] }) }),
             ),
             StatusCode::BAD_REQUEST,
-            err("invalid_request", "no buckets given"),
+            err("invalid_request", "No buckets given."),
         ),
         (
             "backend missing",
             admin.post(api("/backends/nope/probe")),
             StatusCode::NOT_FOUND,
-            err("not_found", "no backend named 'nope'"),
+            err("not_found", "No backend named 'nope'."),
         ),
         (
             "copy without items",
@@ -2723,19 +2724,19 @@ async fn admin_error_bodies_keep_their_shape() {
                 "source_bucket": "src", "dest_bucket": "dst", "items": []
             }) })),
             StatusCode::BAD_REQUEST,
-            err("invalid_request", "no items to copy"),
+            err("invalid_request", "No items to copy."),
         ),
         (
             "revoke-user without identity",
             admin.post(api("/sessions/revoke-user")).json(&json!({})),
             StatusCode::BAD_REQUEST,
-            err("invalid_request", "identity (or access_key_id) is required"),
+            err("invalid_request", "Identity (or access_key_id) is required."),
         ),
         (
             "session missing",
             admin.delete(api("/sessions/nope")),
             StatusCode::NOT_FOUND,
-            err("not_found", "no such session"),
+            err("not_found", "No such session."),
         ),
     ];
     let mut wrong = Vec::new();
@@ -3466,47 +3467,47 @@ async fn rotating_another_users_keys_ends_only_that_users_sessions() {
 
 const GHOST: &str = "ghostbucket";
 
-/// Every admin request that names a bucket, with `GHOST` as the bucket.
-fn requests_that_name_a_bucket() -> Vec<(&'static str, String, Option<Value>)> {
+/// Every admin request that names a bucket, with `bucket` as the bucket.
+fn requests_that_name_a_bucket(bucket: &str) -> Vec<(&'static str, String, Option<Value>)> {
     let job = |kind: &str, params: Value| Some(json!({ "kind": kind, "params": params }));
     let a = "/_/api/admin";
     vec![
-        ("GET", format!("{a}/usage/{GHOST}"), None),
-        ("GET", format!("{a}/jobs/bucket/{GHOST}"), None),
+        ("GET", format!("{a}/usage/{bucket}"), None),
+        ("GET", format!("{a}/jobs/bucket/{bucket}"), None),
         (
             "GET",
-            format!("{a}/objects/list?bucket={GHOST}&prefix=p/"),
+            format!("{a}/objects/list?bucket={bucket}&prefix=p/"),
             None,
         ),
         (
             "GET",
-            format!("{a}/objects/search?bucket={GHOST}&q=x"),
+            format!("{a}/objects/search?bucket={bucket}&q=x"),
             None,
         ),
         (
             "GET",
-            format!("{a}/objects/zip?bucket={GHOST}&keys=%5B%22a%22%5D"),
+            format!("{a}/objects/zip?bucket={bucket}&keys=%5B%22a%22%5D"),
             None,
         ),
         (
             "GET",
-            format!("{a}/diagnostics/delta-efficiency?bucket={GHOST}"),
+            format!("{a}/diagnostics/delta-efficiency?bucket={bucket}"),
             None,
         ),
         (
             "POST",
             format!("{a}/diagnostics/delta-efficiency/verify"),
-            Some(json!({ "bucket": GHOST, "prefix": "p/" })),
+            Some(json!({ "bucket": bucket, "prefix": "p/" })),
         ),
         (
             "GET",
-            format!("{a}/backends/default/legacy-key-usage?bucket={GHOST}"),
+            format!("{a}/backends/default/legacy-key-usage?bucket={bucket}"),
             None,
         ),
         (
             "POST",
             format!("{a}/jobs/filter-preview"),
-            Some(json!({ "bucket": GHOST, "include_globs": ["*.zip"] })),
+            Some(json!({ "bucket": bucket, "include_globs": ["*.zip"] })),
         ),
         (
             "POST",
@@ -3516,19 +3517,19 @@ fn requests_that_name_a_bucket() -> Vec<(&'static str, String, Option<Value>)> {
         (
             "POST",
             format!("{a}/jobs"),
-            job("scan", json!({ "bucket": GHOST })),
+            job("scan", json!({ "bucket": bucket })),
         ),
         (
             "POST",
             format!("{a}/jobs"),
-            job("delete", json!({ "bucket": GHOST, "keys": ["a"] })),
+            job("delete", json!({ "bucket": bucket, "keys": ["a"] })),
         ),
         (
             "POST",
             format!("{a}/jobs"),
             job(
                 "migrate",
-                json!({ "bucket": GHOST, "target_backend": "default" }),
+                json!({ "bucket": bucket, "target_backend": "default" }),
             ),
         ),
         (
@@ -3537,8 +3538,8 @@ fn requests_that_name_a_bucket() -> Vec<(&'static str, String, Option<Value>)> {
             job(
                 "copy",
                 json!({
-                    "source_bucket": GHOST,
-                    "dest_bucket": GHOST,
+                    "source_bucket": bucket,
+                    "dest_bucket": bucket,
                     "items": [{ "source_key": "a", "relative": "a" }]
                 }),
             ),
@@ -3551,7 +3552,7 @@ async fn assert_every_bucket_route_answers_404_for_a_missing_bucket(server: &Tes
     let ep = server.endpoint();
     let admin = admin_http_client(&ep).await;
     let mut wrong = Vec::new();
-    for (method, path, body) in requests_that_name_a_bucket() {
+    for (method, path, body) in requests_that_name_a_bucket(GHOST) {
         let url = format!("{ep}{path}");
         let req = match method {
             "POST" => admin.post(url),
@@ -3596,6 +3597,40 @@ async fn assert_every_bucket_route_answers_404_for_a_missing_bucket(server: &Tes
     }
 }
 
+/// A bucket name that no backend takes is the caller's plain 400 on every admin route that names one, never a 404 or a 500.
+#[tokio::test]
+async fn every_bucket_route_answers_a_plain_400_for_a_bad_bucket_name() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let mut wrong = Vec::new();
+    for (method, path, body) in requests_that_name_a_bucket("ab") {
+        // The rule routes name a rule, not a bucket.
+        if path.contains("/preview") {
+            continue;
+        }
+        let url = format!("{ep}{path}");
+        let req = match method {
+            "POST" => admin.post(url),
+            _ => admin.get(url),
+        };
+        let req = match body {
+            Some(b) => req.json(&b),
+            None => req,
+        };
+        let resp = req.send().await.unwrap();
+        let status = resp.status();
+        let text = resp.text().await.unwrap();
+        if status != StatusCode::BAD_REQUEST
+            || !text.contains("3 to 63 characters (this one has 2).")
+            || text.contains("internal")
+        {
+            wrong.push(format!("{method} {path} -> {status} {text}"));
+        }
+    }
+    assert!(wrong.is_empty(), "not a plain 400:\n{}", wrong.join("\n"));
+}
+
 /// A lifecycle rule on a bucket that does not exist (a save accepts it with a warning).
 const GHOST_RULE_YAML: &str = r#"
 lifecycle:
@@ -3636,6 +3671,48 @@ async fn every_bucket_route_answers_404_for_a_missing_bucket_on_s3() {
     assert_every_bucket_route_answers_404_for_a_missing_bucket(&server).await;
 }
 
+const BAD_NAME_RULE_YAML: &str = r#"
+lifecycle:
+  enabled: true
+  tick_interval: "1h"
+  rules:
+    - name: lc-ab
+      enabled: true
+      bucket: ab
+      prefix: ""
+      action:
+        type: delete
+      expire_after: "1d"
+      batch_size: 100
+      include_globs: []
+      exclude_globs: []
+"#;
+
+/// A rule that names a bucket no backend takes (it was written before the save refused it): its preview is a plain 400, never the scrubbed 500.
+#[tokio::test]
+async fn the_preview_of_a_rule_with_a_bad_bucket_name_is_a_plain_400() {
+    let server = TestServer::builder()
+        .extra_yaml_storage_section(BAD_NAME_RULE_YAML)
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let resp = admin
+        .post(format!(
+            "{ep}/_/api/admin/jobs/lifecycle:lc-ab/preview?fresh=true"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(
+        body["message"],
+        "The bucket name \"ab\" is not valid. A bucket name has 3 to 63 characters (this one has 2).",
+        "{body}"
+    );
+}
+
 /// A refused admin body is a 400 with one plain sentence that names the field and the rule: no serde text, no `invalid ...` fragment.
 #[tokio::test]
 async fn a_refused_user_body_says_the_field_and_the_rule() {
@@ -3643,12 +3720,12 @@ async fn a_refused_user_body_says_the_field_and_the_rule() {
     let ep = server.endpoint();
     let admin = admin_http_client(&ep).await;
     let cases = [
-        (json!({ "name": "" }), "user name cannot be blank"),
+        (json!({ "name": "" }), "User name cannot be blank."),
         (
             json!({ "name": "", "access_key_id": "" }),
-            "user name cannot be blank",
+            "User name cannot be blank.",
         ),
-        (json!({ "name": "  " }), "user name cannot be blank"),
+        (json!({ "name": "  " }), "User name cannot be blank."),
         (
             json!({ "name": "ok-name", "access_key_id": "" }),
             "The access key ID must not be empty, and must use ASCII characters and no spaces.",

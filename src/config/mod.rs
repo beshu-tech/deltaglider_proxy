@@ -1963,6 +1963,15 @@ impl Config {
         })
     }
 
+    /// The refusal of a backend name that is in use, or `None`. THE check: adding a
+    /// backend asks it before its connection probe, and `add_named_backend` asks it again.
+    pub fn backend_name_refusal(&self, name: &str) -> Option<String> {
+        self.backends
+            .iter()
+            .any(|b| b.name == name)
+            .then(|| format!("Backend '{name}' already exists"))
+    }
+
     /// Add the backend `named`; with `set_default`, it becomes the default.
     /// Without it, the effective default before the add is pinned in
     /// `default_backend`, so adding a backend never moves an existing bucket.
@@ -1972,8 +1981,8 @@ impl Config {
         named: NamedBackendConfig,
         set_default: bool,
     ) -> Result<(), String> {
-        if self.backends.iter().any(|b| b.name == named.name) {
-            return Err(format!("Backend '{}' already exists", named.name));
+        if let Some(refusal) = self.backend_name_refusal(&named.name) {
+            return Err(refusal);
         }
         let previous_default = self.default_backend_name();
         let name = named.name.clone();
