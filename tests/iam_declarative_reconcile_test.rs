@@ -368,7 +368,7 @@ async fn reconcile_rejects_gui_to_declarative_empty_yaml() {
         .post(format!("{}/_/api/admin/users", server.endpoint()))
         .json(&json!({
             "name": "pre-existing",
-            "access_key_id": "AKIAPRE0001",
+            "access_key_id": "AKIAPRE000000001",
             "secret_access_key": "sk-pre-0123456789",
             "permissions": [
                 { "effect": "Allow", "actions": ["read"], "resources": ["*"] }
@@ -684,7 +684,7 @@ async fn export_declarative_iam_round_trips_as_noop() {
         .post(format!("{}/_/api/admin/users", server.endpoint()))
         .json(&json!({
             "name": "alice",
-            "access_key_id": "AKIA_EXP_ALICE",
+            "access_key_id": "AKIA_EXP_ALICE01",
             "secret_access_key": "sk-alice-exp-0001",
             "permissions": [
                 { "effect": "Allow", "actions": ["read"], "resources": ["*"] }
@@ -879,7 +879,7 @@ async fn validate_empty_yaml_declarative_flip_previews_refusal() {
         .post(format!("{}/_/api/admin/users", server.endpoint()))
         .json(&json!({
             "name": "pre",
-            "access_key_id": "AKIA_PRE",
+            "access_key_id": "AKIA_PRE00000001",
             "secret_access_key": "sk-pre-0123456789",
             "permissions": [{ "effect": "Allow", "actions": ["read"], "resources": ["*"] }]
         }))
@@ -955,7 +955,7 @@ async fn declarative_mode_blocks_admin_api_iam_mutations() {
         .post(format!("{}/_/api/admin/users", server.endpoint()))
         .json(&json!({
             "name": "sneaky",
-            "access_key_id": "AKIA_SNEAK",
+            "access_key_id": "AKIA_SNEAK000001",
             "secret_access_key": "sk-s",
             "permissions": []
         }))
@@ -1122,7 +1122,7 @@ async fn reconcile_rejects_gui_to_declarative_with_only_a_provider() {
         .post(format!("{endpoint}/_/api/admin/users"))
         .json(&json!({
             "name": "pre-existing",
-            "access_key_id": "AKIAPRE0001",
+            "access_key_id": "AKIAPRE000000001",
             "secret_access_key": "sk-pre-0123456789",
             "permissions": [{ "effect": "Allow", "actions": ["read"], "resources": ["*"] }]
         }))

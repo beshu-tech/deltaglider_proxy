@@ -798,7 +798,7 @@ async fn test_config_apply_rejected_iam_gate_does_not_publish_public_prefix() {
         .post(format!("{}/_/api/admin/users", server.endpoint()))
         .json(&json!({
             "name": "seed-user",
-            "access_key_id": "AKIASEED00001",
+            "access_key_id": "AKIASEED00000001",
             "secret_access_key": "seed-secret-0001",
             "permissions": [{ "effect": "Allow", "actions": ["read"], "resources": ["*"] }]
         }))
