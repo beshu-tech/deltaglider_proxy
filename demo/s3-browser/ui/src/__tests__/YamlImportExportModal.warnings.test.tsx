@@ -10,9 +10,9 @@ import { warningSentence } from '../next/settingWrite';
 afterEach(() => vi.unstubAllGlobals());
 
 const REFUSAL = 'replication.lease_ttl: 99999999999y is longer than the proxy can use. Write a duration such as 30s or 5m';
-const HEARTBEAT = 'replication.heartbeat_interval=1.5h must be lower than replication.lease_ttl=300s';
+const HEARTBEAT = 'The replication heartbeat interval (1.5h) must be lower than the replication lease TTL (300s)';
 
-test('a refusal that the warnings repeat shows once, and a heartbeat warning has no key=value', async () => {
+test('a refusal that the warnings repeat shows once, and a heartbeat warning shows as the server words it', async () => {
   const http = mockFetch();
   http.on('GET', '/_/api/admin/config/export', () => new Response('x', { headers: { etag: '"v1"' } }));
   http.on('POST', '/_/api/admin/config/validate', json({ ok: false, error: REFUSAL, warnings: [REFUSAL, HEARTBEAT] }));
@@ -23,7 +23,7 @@ test('a refusal that the warnings repeat shows once, and a heartbeat warning has
   await screen.findByText('Validation error');
   expect(screen.getAllByText(/is longer than the proxy can use/)).toHaveLength(1);
   expect(screen.getByText('1 warning')).toBeInTheDocument();
-  expect(screen.getByText('replication.heartbeat_interval (1.5h) must be lower than replication.lease_ttl (300s)')).toBeInTheDocument();
+  expect(screen.getByText('The replication heartbeat interval (1.5h) must be lower than the replication lease TTL (300s)')).toBeInTheDocument();
 });
 
 test('a warning sentence keeps an instruction with key=value as it is', () => {
