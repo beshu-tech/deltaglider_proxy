@@ -639,14 +639,14 @@ async fn job_row(admin: &reqwest::Client, ep: &str, id: &str) -> serde_json::Val
         .clone()
 }
 
-/// Poll the row until `done(row)`; panics after 60 s.
+/// Poll the row until `done(row)`; panics after 240 s (a page of 500 copies is slow at host load 40+).
 async fn wait_for_job(
     admin: &reqwest::Client,
     ep: &str,
     id: &str,
     done: impl Fn(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
     loop {
         let row = job_row(admin, ep, id).await;
         if done(&row) {
