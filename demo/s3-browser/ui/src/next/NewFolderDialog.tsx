@@ -5,9 +5,8 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { createFolderMarker } from '../s3client';
 import { DialogStatus } from './DialogParts';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { folderNameError } from './objectsView';
-import { fieldSentence } from './usersView';
 
 /**
  * New Folder: a name, then Create Folder stores the folder's marker object
@@ -42,7 +41,7 @@ export default function NewFolderDialog({ bucket, prefix, folders, onClose, onCr
       onCreated(folder, name);
     } catch (e) {
       setBusy(false);
-      if (!onFailure(e)) setError(fieldSentence(failureText(e, 'The proxy did not create the folder')));
+      if (!onFailure(e)) setError(failureSentence(e, 'The proxy did not create the folder'));
     }
   };
 

@@ -13,7 +13,7 @@ import { useToast } from '../kit/toastContext';
 import type { ReencryptTransition } from '../bucketEncryption';
 import { Callout, DialogStatus, LinkedText, Note } from './DialogParts';
 import { proposalExplain, PROPOSAL_TITLE, proposalWhile } from './jobStartView';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import {
   actionLabel,
   emptyListText,
@@ -28,7 +28,6 @@ import {
   skippedText,
   startedText,
 } from './jobStartView';
-import { fieldSentence } from './usersView';
 
 type Job = 'heal' | 'reencrypt';
 interface Refusal {
@@ -102,7 +101,7 @@ function useStart(job: Job, onClose: () => void, onSessionExpired: () => void) {
       keep(keepFailed(selected, res.errors));
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(failureText(e, job === 'heal' ? 'The proxy did not start the metadata job' : 'The proxy did not start the re-encryption')));
+      else setError(failureSentence(e, job === 'heal' ? 'The proxy did not start the metadata job' : 'The proxy did not start the re-encryption'));
     }
     sending.current = false;
     setBusy(false);
@@ -128,7 +127,7 @@ function Refusals({ list, job }: { list: Refusal[]; job: Job }) {
 
 function Listing({ loading, failed, children }: { loading: boolean; failed: unknown; children: ReactNode }) {
   if (loading) return <LoadingState label="Loading the buckets" />;
-  if (failed) return <Note role="alert" error>{fieldSentence(failureText(failed, 'The proxy did not list the buckets'))}</Note>;
+  if (failed) return <Note role="alert" error>{failureSentence(failed, 'The proxy did not list the buckets')}</Note>;
   return <>{children}</>;
 }
 

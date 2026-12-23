@@ -3,10 +3,9 @@ import type { SectionName } from '../adminApi';
 import { ActionDialog } from '../kit/ActionDialog';
 import type { DialogTarget } from '../kit/Dialog';
 import { Callout, DialogStatus, Note } from './DialogParts';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { useReviewedWrite } from './reviewedWrite';
 import { answerNotes, type WriteAnswer } from './settingWrite';
-import { fieldSentence } from './usersView';
 
 /** What a stale version says: the section changed after the dialog read it. */
 const conflictText = (section: SectionName) => `The ${section} settings changed in another tab or by another admin. Nothing is applied. Press Continue to check the change against the new version`;
@@ -44,8 +43,8 @@ export function SectionChangeDialog({ section, title, target, verb, destructive,
 }) {
   const effectId = useId();
   const flow = useReviewedWrite<Shown>(section, onSessionExpired, {
-    refusal: (error) => fieldSentence(failureText(error ?? '', 'The proxy refused the change')),
-    failure: (e, fallback) => fieldSentence(failureText(e, fallback)),
+    refusal: (error) => failureSentence(error ?? '', 'The proxy refused the change'),
+    failure: (e, fallback) => failureSentence(e, fallback),
     conflict: conflictText(section),
   });
   const staged = flow.reviewed;

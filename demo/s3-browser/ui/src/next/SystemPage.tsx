@@ -22,7 +22,7 @@ import { useStorageStatus } from '../queries/storageStatus';
 import { DECLARATIVE_IMPORT_BLOCKED } from '../iamImportSummary';
 import { CachesDialog, LargestFileDialog, ListenDialog, LogLevelDialog, SyncBucketDialog, TlsDialog } from './SystemDialogs';
 import { ExportYamlDialog, ImportIamDialog, ImportSettingsDialog, RestoreBackupDialog, RestoredDialog, SectionYamlDialog } from './SystemYamlDialogs';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { leafCaption, titleCase } from './settingsNav';
 import { type WriteAnswer } from './settingWrite';
 import {
@@ -51,7 +51,6 @@ import {
 } from './systemView';
 import { mayRetry } from './retryOffer';
 import { usePageWrites } from './useSettingWrite';
-import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
 
 type Open = 'size' | 'listen' | 'tls' | 'caches' | 'log' | 'sync' | 'section' | 'exportSettings' | 'importSettings' | 'exportIam' | 'importIam' | null;
@@ -119,7 +118,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
         level={1}
         icon="warning"
         title="System Settings Cannot Be Loaded"
-        description={fieldSentence(failureText(advanced.error ?? config.error, 'The system settings did not load'))}
+        description={failureSentence(advanced.error ?? config.error, 'The system settings did not load')}
         action={<Button variant="pill" onPress={() => void Promise.all([advanced.refetch(), config.refetch()])}>Retry</Button>}
       />
     );
@@ -172,7 +171,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
       toast({ title: 'Backup downloaded' });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: fieldSentence(failureText(e, 'The proxy did not make the backup')), action: mayRetry(e) ? { label: 'Retry', onAction: () => void download() } : undefined });
+      else toast({ title: failureSentence(e, 'The proxy did not make the backup'), action: mayRetry(e) ? { label: 'Retry', onAction: () => void download() } : undefined });
     } finally {
       downloading.current = false;
     }
@@ -184,7 +183,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
       toast({ title: `Published this instance's setting. The witness now reports: ${res.status}` });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: fieldSentence(failureText(e, 'The proxy did not publish the setting')), action: mayRetry(e) ? { label: 'Retry', onAction: () => void runPublish(list) } : undefined });
+      else toast({ title: failureSentence(e, 'The proxy did not publish the setting'), action: mayRetry(e) ? { label: 'Retry', onAction: () => void runPublish(list) } : undefined });
     }
   };
   const askPublish = (list: WitnessMismatch[]) => {

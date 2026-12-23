@@ -1,10 +1,11 @@
 /** R17 class: an admin failure whose cause is the target or the account gets one plain sentence (the shared mapping). */
 import { afterEach, describe, expect, test } from 'vitest';
 import { noteAccount } from '../accountStatus';
-import { ADMIN_FAILURE, adminFailureKind, goneText } from '../adminFailure';
-import { ApiError, isSessionExpired } from '../errorHandling';
+import { ADMIN_FAILURE, type AdminEntity, adminEntityOf, adminFailureKind, goneText } from '../adminFailure';
+import { ApiError, isSessionExpired, throwApiError } from '../errorHandling';
+import { fieldSentence } from '../next/usersView';
 import { bulkFailureSentence } from '../failureReason';
-import { failureText } from '../next/errorText';
+import { failureSentence, failureText } from '../next/errorText';
 import { resultTitle } from '../next/delayedDelete';
 import { plainError } from '../plainError';
 
@@ -47,7 +48,8 @@ describe('plainError and failureText use the mapping', () => {
   test('a bare "not found" is a gone item, never "Not found."', () => {
     const e = new ApiError('Save user failed (404): not found', 404, undefined, 'not found');
     expect(plainError(e, 'The proxy could not save the user.').text).toBe('This item no longer exists.');
-    expect(failureText(e, 'The proxy did not change the user', undefined, 'user')).toBe('This user no longer exists.');
+    const user = new ApiError('Save user failed (404): not found', 404, undefined, 'not found', undefined, 'user');
+    expect(failureText(user, 'The proxy did not change the user')).toBe('This user no longer exists.');
   });
 
   test('a demoted administrator reads the role, not a session text', () => {
@@ -81,5 +83,50 @@ describe('the reason of a failed bulk delete', () => {
     const job = { objects_done: 0, objects_failed: 1, objects_skipped_changed: 0, reason: 'You do not have permission to do this. Ask an administrator for access.' };
     expect(resultTitle(job, 1)).toBe('1 object could not be deleted. You do not have permission to do this. Ask an administrator for access.');
     expect(resultTitle({ ...job, reason: null }, 1)).toBe('1 object could not be deleted');
+  });
+});
+
+describe('R18-4: a missing admin entity is named by the path of the request', () => {
+  const ENTITIES: Array<[string, string]> = [
+    ['/_/api/admin/users/7', 'user'],
+    ['/_/api/admin/groups/3', 'group'],
+    ['/_/api/admin/backends/hetzner-fsn1', 'backend'],
+    ['/_/api/admin/buckets/releases', 'bucket'],
+    ['/_/api/admin/ext-auth/providers/okta', 'provider'],
+    ['/_/api/admin/ext-auth/mappings/4', 'mapping rule'],
+    ['/_/api/admin/sessions/abc', 'session'],
+    ['/_/api/admin/objects/jobs/9', 'job'],
+    ['/_/api/admin/jobs/12', 'job'],
+    ['/_/api/admin/event-outbox/5', 'event'],
+  ];
+
+  test.each(ENTITIES)('%s is a %s', (path, entity) => {
+    expect(adminEntityOf(`http://localhost:9000${path}?x=1`)).toBe(entity);
+    expect(goneText(entity as AdminEntity)).toBe(`This ${entity} no longer exists.`);
+  });
+
+  test('a path of no entity, and a plain S3 URL, name nothing', () => {
+    expect(adminEntityOf('http://localhost/_/api/admin/users')).toBeUndefined();
+    expect(adminEntityOf('http://localhost/releases/a.bin')).toBeUndefined();
+    expect(goneText()).toBe('This item no longer exists.');
+  });
+
+  test('a real 404 of each entity reads with its own noun through the one choke point (throwApiError)', async () => {
+    for (const [path, entity] of ENTITIES) {
+      const res = Object.defineProperty(new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'content-type': 'application/json' } }), 'url', { value: `http://localhost${path}` });
+      const err = await throwApiError(res, 'Save').catch((e: unknown) => e);
+      expect(plainError(err, 'The proxy did not save it.').text).toBe(`This ${entity} no longer exists.`);
+    }
+  });
+
+  test('a failure line keeps the final period of a whole admin sentence and of several sentences, and drops it for one other sentence', () => {
+    const wrap = (detail: string, status = 400, entity?: AdminEntity) => failureSentence(new ApiError('x', status, 'bad', detail, undefined, entity), 'The proxy did not save it.');
+    expect(failureSentence(new ApiError('x', 404, undefined, 'not found', undefined, 'group'), 'f')).toBe('This group no longer exists.');
+    expect(failureSentence(new ApiError('x', 403, 'admin_address_not_allowed', 'x'), 'f')).toBe(ADMIN_FAILURE['other-address'].text);
+    expect(wrap('the user changed after you loaded it, so nothing was saved. Reload it and make your change again')).toBe(
+      'The user changed after you loaded it, so nothing was saved. Reload it and make your change again.',
+    );
+    expect(wrap('a user or group that the request names does not exist')).toBe('A user or group that the request names does not exist');
+    expect(fieldSentence('Enter a name.')).toBe('Enter a name');
   });
 });

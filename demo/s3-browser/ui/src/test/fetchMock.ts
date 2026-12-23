@@ -66,7 +66,10 @@ export function mockFetch() {
       const hit = typeof r.path === 'string' ? r.path === path.split('?')[0] : r.path.test(path);
       if (r.method === method && hit) {
         const reply = r.reply(req);
-        return abortable(typeof reply === 'function' ? reply() : reply.clone(), req.signal);
+        const made = typeof reply === 'function' ? reply() : reply.clone();
+        // A real response knows the URL it answers: the proxy's admin errors name their entity by it.
+        const named = (res: Response) => Object.defineProperty(res, 'url', { value: url.startsWith('http') ? url : `http://localhost${url}` });
+        return abortable(made instanceof Promise ? made.then(named) : named(made), req.signal);
       }
     }
     unmatched.push(`${method} ${path}`);

@@ -13,7 +13,7 @@ import { useTouched } from '../kit/useTouched';
 import { durationError, LIMITS, limitText } from '../components/jobs/humanDuration';
 import { relativeTime } from '../utils';
 import { Callout, DialogError, DialogStatus, Note } from './DialogParts';
-import { failureText, sentenceText } from './errorText';
+import { failureText, sentenceText, failureSentence } from './errorText';
 import { mayRetry } from './retryOffer';
 import { endedText, endedTone } from './ruleRun';
 import {
@@ -40,7 +40,6 @@ import {
 } from './rulesView';
 import { withParams } from '../nextUi';
 import { settingsHref, verifyHref } from './settingsNav';
-import { fieldSentence } from './usersView';
 
 const CONFLICTS: Array<{ value: Conflict; label: string; subtitle: string }> = [
   { value: 'newer-wins', label: 'Replace when the source is newer', subtitle: 'By creation time; an equal time keeps the destination object' },
@@ -83,7 +82,7 @@ function useSave(save: () => Promise<void>, onSessionExpired: () => void) {
       await save();
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(failureText(e, 'The proxy did not save the rule')));
+      else setError(failureSentence(e, 'The proxy did not save the rule'));
       setBusy(false);
     }
   };
@@ -326,7 +325,7 @@ export function RuleHistoryDialog({ kind, id, name, onClose }: { kind: RuleKind;
     <Dialog isOpen title={`Runs of ${name}`} onCancel={onClose}>
       <BoxedGroup title="Newest Runs">
         {runs.isLoading && <EmptyRow>Loading the runs</EmptyRow>}
-        {runs.error && <EmptyRow>{fieldSentence(failureText(runs.error, 'The proxy did not send the runs'))}</EmptyRow>}
+        {runs.error && <EmptyRow>{failureSentence(runs.error, 'The proxy did not send the runs')}</EmptyRow>}
         {runs.data && list.length === 0 && <EmptyRow>No runs</EmptyRow>}
         {list.map((r) => (
           <PropertyRow key={r.id} label={relativeTime(r.started_at * 1000)} value={<StatusText tone={endedTone(r)}>{r.status === 'running' || r.status === 'queued' || r.status === 'cancelling' ? 'Running' : endedText(kind, r)}</StatusText>} below={[r.triggered_by === 'run-now' ? 'Started by Run Now' : 'Started by the schedule', runFailureReason(r.id, failures.data?.failures ?? [])].filter(Boolean).join('. ')} />

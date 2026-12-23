@@ -16,10 +16,9 @@ import { Dialog } from '../kit/Dialog';
 import { NO_VALUE } from '../kit/logic';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { FilterField, ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
-import { fieldSentence } from './usersView';
 import {
   identitySignOut,
   identitySignOutResult,
@@ -66,7 +65,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
     navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: sessionSortValue(next.sort ?? sort) || null }), { replace: true });
 
   const dialogError = (e: unknown, fallback: string) => {
-    if (!isSessionExpired(e)) return fieldSentence(failureText(e, fallback));
+    if (!isSessionExpired(e)) return failureSentence(e, fallback);
     onSessionExpired();
     return null;
   };

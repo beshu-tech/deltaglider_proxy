@@ -17,12 +17,11 @@ import { PathBar } from '../kit/PathBar';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
-import { failureReason } from '../failureReason';
-import { failureText } from './errorText';
+import { failureLine } from '../failureReason';
+import { failureSentence } from './errorText';
 import { ListHead, LoadFailed } from './ListParts';
 import { HealMetadataDialog, ReencryptBucketsDialog } from './JobStartDialogs';
 import { ruleHref, settingsHref } from './settingsNav';
-import { fieldSentence } from './usersView';
 import {
   ALL,
   bucketChoices,
@@ -392,7 +391,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
         {withFailures && (
           <BoxedGroup level={2} title="Failures" caption={failuresCaption(record)}>
             {failures.isLoading && <EmptyRow>Loading the failures</EmptyRow>}
-            {failures.error && <EmptyRow>{fieldSentence(failureText(failures.error, 'The proxy did not send the failures'))}</EmptyRow>}
+            {failures.error && <EmptyRow>{failureSentence(failures.error, 'The proxy did not send the failures')}</EmptyRow>}
             {failures.data && failureList.length === 0 && <EmptyRow>No failures recorded</EmptyRow>}
             {failureList.map((f) => (
               <PropertyRow
@@ -401,7 +400,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
                 below={
                   <span className="next-lines">
                     <code className="kit-mono"><PathText text={failureObject(f)} /></code>
-                    <span>{failureReason(f.error)}</span>
+                    <span>{failureLine(f.error)}</span>
                   </span>
                 }
               />

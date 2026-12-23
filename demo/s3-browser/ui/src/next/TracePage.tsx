@@ -12,7 +12,7 @@ import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { useTouched } from '../kit/useTouched';
 import { ruleSourceText } from './accessView';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { leafCaption } from './settingsNav';
 import {
   answerWords,
@@ -29,7 +29,7 @@ import {
   type TraceAnswer,
   type TraceForm,
 } from './traceView';
-import { fieldSentence, ruleSentence } from './usersView';
+import { ruleSentence } from './usersView';
 
 /** Settings › Request Rule Tester: one sample request through the proxy's own trace; every verdict on the page is the server's. */
 export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }) {
@@ -80,7 +80,7 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
   };
 
   // The server judges the form key (a `${filename}` token); its 400 text, which names `form_key`, stays at the field.
-  const formKeyRefusal = error instanceof ApiError && error.status === 400 && Boolean(body?.form_key) && Boolean(error.detail?.startsWith('form_key')) ? fieldSentence(failureText(error, 'The proxy refused the form key')) : null;
+  const formKeyRefusal = error instanceof ApiError && error.status === 400 && Boolean(body?.form_key) && Boolean(error.detail?.startsWith('form_key')) ? failureSentence(error, 'The proxy refused the form key') : null;
   const ipError = shown('ip', errors.ip);
   const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
   const senders = senderOptions(mode ?? undefined, users.data ?? []);
@@ -120,7 +120,7 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
       <div className="next-stack" role="status" aria-label="Test answer">
         {error != null && !formKeyRefusal && (
           <BoxedGroup level={2} title="No Answer">
-            <EmptyRow>{fieldSentence(failureText(error, 'The proxy did not test the request'))}</EmptyRow>
+            <EmptyRow>{failureSentence(error, 'The proxy did not test the request')}</EmptyRow>
           </BoxedGroup>
         )}
         {answer && words && (

@@ -26,10 +26,9 @@ import {
   VERIFY_COST,
   verifiedLines,
 } from './compressionView';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { withParams } from '../nextUi';
 import { leafCaption, settingsHref } from './settingsNav';
-import { fieldSentence } from './usersView';
 import { formatDateTime } from '../dateTime';
 
 const HREF = settingsHref({ page: 'compression' });
@@ -144,7 +143,7 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
         <Placeholder
           icon="warning"
           title="The Scan Result Cannot Be Loaded"
-          description={fieldSentence(failureText(rawError, 'The scan result did not load'))}
+          description={failureSentence(rawError, 'The scan result did not load')}
           action={<Button variant="pill" onPress={() => runScan(true)}>Retry</Button>}
         />
       )}
@@ -179,7 +178,7 @@ function Results({ response, onSessionExpired }: { response: DeltaEfficiencyResp
         onSessionExpired();
         return;
       }
-      const message = fieldSentence(failureText(e, 'The proxy could not verify this folder'));
+      const message = failureSentence(e, 'The proxy could not verify this folder');
       setVerify((prev) => new Map(prev).set(key, { status: 'error', message }));
     }
   };

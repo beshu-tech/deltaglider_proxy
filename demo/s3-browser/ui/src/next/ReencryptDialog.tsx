@@ -8,8 +8,7 @@ import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { reencryptChangeText, reencryptRefusalText, reencryptWhileText } from './bucketJobsView';
 import { DialogStatus, Note } from './DialogParts';
-import { failureText } from './errorText';
-import { fieldSentence } from './usersView';
+import { failureSentence } from './errorText';
 
 /**
  * Re-Encrypt Bucket: the classic one-bucket request (startReencrypt with
@@ -46,7 +45,7 @@ export function ReencryptDialog({ bucket, effective, onClose, onStarted, onSessi
       setError(reencryptRefusalText(reason));
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(failureText(e, 'The proxy did not start the re-encryption')));
+      else setError(failureSentence(e, 'The proxy did not start the re-encryption'));
     }
     sending.current = false;
     setBusy(false);

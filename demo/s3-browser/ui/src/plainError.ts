@@ -16,7 +16,7 @@
  * (`plainError.test.ts`).
  */
 import { isAccountDisabled } from './accountStatus';
-import { ADMIN_FAILURE, adminFailureKind } from './adminFailure';
+import { ADMIN_FAILURE, type AdminEntity, adminFailureKind, goneText } from './adminFailure';
 import { ApiError } from './errorHandling';
 import { queryClient } from './queries/client';
 import { qk } from './queries/keys';
@@ -121,6 +121,8 @@ interface ErrorFacts {
   reason?: string;
   /** The full operator-facing text, for `details`. */
   raw: string;
+  /** The admin entity that the failed request named by its path. */
+  entity?: AdminEntity;
 }
 
 type SdkLikeError = {
@@ -140,7 +142,7 @@ const WIRE_SHAPE = /^.*? failed(?: \((\d{3})\))?(?: \[([\w.:-]+)\])?: (.*?)(?: \
 function errorFacts(err: unknown): ErrorFacts {
   if (err instanceof ApiError) {
     const wire = WIRE_SHAPE.exec(err.message);
-    return { status: err.status, code: err.code, detail: err.detail ?? wire?.[3], reason: err.reason, raw: err.message };
+    return { status: err.status, code: err.code, detail: err.detail ?? wire?.[3], reason: err.reason, raw: err.message, entity: err.entity };
   }
   const sdk = (err && typeof err === 'object' ? err : {}) as SdkLikeError;
   if (sdk.$metadata) {
@@ -194,7 +196,7 @@ export function needsSignIn(err: unknown): boolean {
 }
 
 /** Pure: the plain sentence for an S3 (or HTTP) failure, or null. */
-function knownRequestSentence({ status, code, detail, reason }: ErrorFacts): string | null {
+function knownRequestSentence({ status, code, detail, reason, entity }: ErrorFacts): string | null {
   if (reason === 'uploads-paused') return "Uploads are paused. The server's disk is full. Try again later.";
   if (detail && NAMES_A_DOC.test(detail)) return null; // the proxy's own reason is better
   const quota = detail && /Bucket quota exceeded: (.+?) used \+ (.+?) upload > (.+?) limit/.exec(detail);
@@ -228,6 +230,7 @@ function knownRequestSentence({ status, code, detail, reason }: ErrorFacts): str
       break;
   }
   const failure = adminFailureKind({ status, code, detail });
+  if (failure === 'gone') return goneText(entity);
   if (failure && failure !== 'ended') return ADMIN_FAILURE[failure].text;
   const byStatus = status !== undefined ? STATUS_SENTENCE[status] : undefined;
   if (byStatus) return byStatus;

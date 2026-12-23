@@ -9,10 +9,9 @@ import { ActionRow, BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { jobProgressText, jobStateText, jobTitle, jobWritesText, lastJobNote, lastJobTone, staleJobText } from './bucketJobsView';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { stopAsk, stopVerb } from './jobRunsView';
 import type { useBucketJob } from './useBucketJob';
-import { fieldSentence } from './usersView';
 import { formatClock } from '../dateTime';
 
 const clock = (ms: number) => formatClock(ms);
@@ -51,7 +50,7 @@ export function BucketJobGroup({ name, active, last, stale = false, onSessionExp
       await qc.invalidateQueries({ queryKey: qk.jobs.all() });
       return null;
     } catch (e) {
-      if (!isSessionExpired(e)) return fieldSentence(failureText(e, 'The proxy did not stop the job'));
+      if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not stop the job');
       onSessionExpired();
       return null;
     }

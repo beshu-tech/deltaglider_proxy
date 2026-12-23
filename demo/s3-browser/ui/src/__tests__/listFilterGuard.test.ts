@@ -6,9 +6,9 @@ import { expect, test } from 'vitest';
 const read = (rel: string) => readFileSync(join(__dirname, '..', rel), 'utf8');
 
 /** New interface: the list pages with a filter (FilterField of ListParts). */
-const NEXT_LISTS = ['BucketsPage', 'UsersPage', 'GroupsPage', 'SessionsPage', 'AuditLogPage', 'EventLogPage', 'RulesPage', 'ExternalAuthPage'];
+const NEXT_LISTS = ['BucketsPage', 'UsersPage', 'GroupsPage', 'SessionsPage', 'AuditLogPage', 'EventLogPage', 'RulesPage', 'ExternalAuthPage', 'AdmissionPage', 'DeliveryPage'];
 /** Classic: the panels with a filter (ListFilter; the master-detail panels use it through MasterDetailPanel). */
-const CLASSIC_LISTS = ['jobs/RulesPanel', 'BucketsPanel', 'SessionsPanel', 'AuditLogPanel', 'EventOutboxPanel', 'MasterDetailPanel', 'AuthenticationPanel'];
+const CLASSIC_LISTS = ['jobs/RulesPanel', 'BucketsPanel', 'SessionsPanel', 'AuditLogPanel', 'EventOutboxPanel', 'MasterDetailPanel', 'AuthenticationPanel', 'AdmissionPanel', 'WebhookDeliveryPanel'];
 /** Pages of the new interface with a table that is not an admin list: the object browser and its search. */
 const NOT_ADMIN_LISTS = new Set(['ObjectsPage', 'SearchPanel']);
 

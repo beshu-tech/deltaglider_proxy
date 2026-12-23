@@ -17,11 +17,10 @@ import { ruleFilterOf } from './rulesView';
 import { useToast } from '../kit/toastContext';
 import { deleteEffect, moved, moveEffect, publicRules, RULES_SCOPE_NOTE, ruleChange, ruleRow, withoutRule, withRule, type Effect, type Setting } from './admissionView';
 import { RuleDialog } from './AdmissionDialogs';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { leafCaption, settingsHref } from './settingsNav';
 import { sectionListTarget } from './settingWrite';
 import { usePageWrites } from './useSettingWrite';
-import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
 
 type Wire = { blocks?: AdmissionBlock[] } | null;
@@ -73,7 +72,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
         level={1}
         icon="warning"
         title="Request Rules Cannot Be Loaded"
-        description={fieldSentence(failureText(rules.error ?? config.error, 'The admission rules did not load'))}
+        description={failureSentence(rules.error ?? config.error, 'The admission rules did not load')}
         action={<Button variant="pill" onPress={() => void Promise.all([rules, config].filter((q) => q.error).map((q) => q.refetch()))}>Retry</Button>}
       />
     );

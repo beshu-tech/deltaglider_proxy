@@ -13,11 +13,10 @@ import { Dialog } from '../kit/Dialog';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { FilterField, ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import { usePageWrites } from './useSettingWrite';
-import { fieldSentence } from './usersView';
 import {
   attemptsText,
   deliveryText,
@@ -103,7 +102,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
       toast({ title: n === 1 ? '1 failed event deleted' : `${n.toLocaleString('en-US')} failed events deleted` });
       return null;
     } catch (e) {
-      if (!isSessionExpired(e)) return fieldSentence(failureText(e, 'The proxy did not delete the failed events'));
+      if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not delete the failed events');
       onSessionExpired();
       return null;
     }

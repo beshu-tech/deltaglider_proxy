@@ -26,10 +26,9 @@ import { useIamMode } from '../queries/config';
 import { downloadText, writeClipboard } from '../useCopyToClipboard';
 import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
 import { Callout, DialogStatus, Note } from './DialogParts';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { useReviewedIamYaml, useReviewedSettingsYaml } from './reviewedWrite';
 import { warningSentence, type WriteAnswer } from './settingWrite';
-import { fieldSentence } from './usersView';
 import { quantity } from '../utils';
 
 interface Base {
@@ -56,7 +55,7 @@ function useLoadedText(load: () => Promise<string>, key: string, onSessionExpire
       (e) => {
         if (!live) return;
         if (isSessionExpired(e)) onSessionExpired();
-        else setState({ key, text: '', error: fieldSentence(failureText(e, fallback)) });
+        else setState({ key, text: '', error: failureSentence(e, fallback) });
       },
     );
     return () => {
@@ -136,8 +135,8 @@ export function ExportYamlDialog({ kind, onClose, onSessionExpired }: Base & { k
 }
 
 const YAML_WORDS = {
-  refusal: (error: string | undefined) => fieldSentence(failureText(error ?? '', 'The proxy refused the YAML')),
-  failure: (e: unknown, fallback: string) => fieldSentence(failureText(e, fallback)),
+  refusal: (error: string | undefined) => failureSentence(error ?? '', 'The proxy refused the YAML'),
+  failure: (e: unknown, fallback: string) => failureSentence(e, fallback),
 };
 
 const SETTINGS_CONFLICT = 'The configuration changed after the check, so nothing was saved. Check the YAML again';
@@ -256,7 +255,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
       return;
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(restoreFileSentence(e) ?? fieldSentence(failureText(e, 'The proxy did not restore the backup')));
+      else setError(restoreFileSentence(e) ?? failureSentence(e, 'The proxy did not restore the backup'));
     }
     setBusy(false);
   };

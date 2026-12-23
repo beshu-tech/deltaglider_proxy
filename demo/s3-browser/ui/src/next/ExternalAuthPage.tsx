@@ -31,7 +31,7 @@ import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { ProviderDialog, RuleDialog } from './ExternalAuthDialogs';
 import {
   createProviderRequest,
@@ -55,7 +55,6 @@ import { FilterField } from './ListParts';
 import { filterItems } from '../masterDetailFilter';
 import { leafCaption, settingsHref } from './settingsNav';
 import { usePageWrites } from './useSettingWrite';
-import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
 
 // A dialog holds the item from when it opened (null: a new one).
@@ -95,7 +94,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     ]);
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: fieldSentence(failureText(e, fallback)) });
+    else toast({ title: failureSentence(e, fallback) });
   };
 
   const heading = (
@@ -120,7 +119,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
         level={1}
         icon="warning"
         title="External Authentication Cannot Be Loaded"
-        description={fieldSentence(failureText(loadFailure, 'The providers did not load'))}
+        description={failureSentence(loadFailure, 'The providers did not load')}
         action={<Button variant="pill" onPress={() => void Promise.all([providers, rules, identities, groups].filter((q) => q.error).map((q) => q.refetch()))}>Retry</Button>}
       />
     );
@@ -174,7 +173,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       return null;
     } catch (e) {
       if (isStaleVersion(e)) void refetch();
-      if (!isSessionExpired(e)) return fieldSentence(failureText(e, 'The proxy did not save the change'));
+      if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not save the change');
       onSessionExpired();
       return null;
     }

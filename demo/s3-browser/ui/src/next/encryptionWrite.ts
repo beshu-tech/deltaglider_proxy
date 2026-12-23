@@ -3,7 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, getSectionVersioned, type ConfirmHeaders, type SectionApplyResponse } from '../adminApi';
 import { applySection, sectionApplyErrorText } from '../applySection';
 import type { StorageSectionBackends } from '../backendEncryptionPayload';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { fieldSentence } from './usersView';
 
 /** The body of the change, built from the section as the server holds it now (a backend change replaces the whole `backends` list). */
@@ -18,5 +18,5 @@ export async function applyChange(qc: QueryClient, make: MakeBody, confirm: Conf
 /** A failed request in one sentence: a stale version names the retry; anything else is the plain failure. */
 export function writeFailure(e: unknown, fallback: string): string {
   if (e instanceof ConfigConflictError) return fieldSentence(sectionApplyErrorText(e, fallback));
-  return fieldSentence(failureText(e, fallback));
+  return failureSentence(e, fallback);
 }

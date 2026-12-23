@@ -28,8 +28,7 @@ import {
   type TuningField,
   type TuningForm,
 } from './deliveryView';
-import { failureText } from './errorText';
-import { fieldSentence } from './usersView';
+import { failureSentence } from './errorText';
 import { slackPreview } from '../slackView';
 import { SlackGuide, SlackPreviewRows } from './SlackGuide';
 
@@ -53,7 +52,7 @@ function useSave(save: () => Promise<void>, onSessionExpired: () => void, fallba
       await save();
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(failureText(e, fallback)));
+      else setError(failureSentence(e, fallback));
       setBusy(false);
       running.current = false;
     }

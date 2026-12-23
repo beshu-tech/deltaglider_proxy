@@ -1,6 +1,6 @@
 import { Tag, Typography } from 'antd';
 import type { JobFailureEntry } from '../../adminApi';
-import { failureReason } from '../../failureReason';
+import { failureLine } from '../../failureReason';
 import { failuresCountText, groupFailureErrors } from '../../jobsView';
 import { failureObject } from '../../next/jobRunsView';
 import { useColors } from '../../ThemeContext';
@@ -86,8 +86,8 @@ export default function FailuresList({
             label: 'Error',
             track: 'minmax(0,1.5fr)',
             render: (f) => (
-              <span className="dg-fail-text" title={failureReason(f.error)} style={{ color: c.ACCENT_RED }}>
-                {failureReason(f.error)}
+              <span className="dg-fail-text" title={failureLine(f.error)} style={{ color: c.ACCENT_RED }}>
+                {failureLine(f.error)}
               </span>
             ),
           },

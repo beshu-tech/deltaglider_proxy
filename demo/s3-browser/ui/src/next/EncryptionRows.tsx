@@ -15,7 +15,7 @@ import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { clearLegacyAsk, conversionLine } from './encryptionView';
-import { failureText } from './errorText';
+import { failureText, failureSentence } from './errorText';
 import { settingsHref } from './settingsNav';
 import { fieldSentence } from './usersView';
 
@@ -88,7 +88,7 @@ export function ConversionRow({ bucket, view, backend, capability, onSessionExpi
         onSessionExpired();
         return null;
       }
-      const text = fieldSentence(failureText(e, `The conversion of ${bucket} could not be resumed`));
+      const text = failureSentence(e, `The conversion of ${bucket} could not be resumed`);
       setError(text);
       return text;
     } finally {
@@ -180,7 +180,7 @@ export function LegacyKeyGroup({ owner, backend, bucket, legacyKeyId, readOnly, 
   const status = usage.isFetching
     ? 'Checking which objects still use the legacy key…'
     : usage.error
-      ? fieldSentence(failureText(usage.error, 'The proxy could not check the objects under the old key'))
+      ? failureSentence(usage.error, 'The proxy could not check the objects under the old key')
       : u
         ? usageSummary(u)
         : `Check Usage reads the metadata of up to ${LEGACY_KEY_SCAN_LIMIT.toLocaleString('en-US')} objects on this backend. On a local backend, 20,000 objects take about a second; a remote backend takes longer`;

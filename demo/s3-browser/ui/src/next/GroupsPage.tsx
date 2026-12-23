@@ -24,7 +24,7 @@ import { PathBar } from '../kit/PathBar';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { Badge } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { AddMembersDialog, NewGroupDialog, RenameGroupDialog } from './GroupDialogs';
 import {
   deleteGroupText,
@@ -43,7 +43,7 @@ import type { ListTarget } from './settingWrite';
 import { leafCaption, settingsHref } from './settingsNav';
 import { PermissionRuleDialog } from './UserDialogs';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
-import { fieldSentence, ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
+import { ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
 import { WriteBanner } from './WriteBanner';
 import { formatDateTime } from '../dateTime';
 import TruncatedName from '../components/TruncatedName';
@@ -67,7 +67,7 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
       level={level}
       icon="warning"
       title="Groups Cannot Be Loaded"
-      description={fieldSentence(failureText(error, 'The groups did not load'))}
+      description={failureSentence(error, 'The groups did not load')}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );
@@ -104,7 +104,7 @@ function useDeleteGroupWork(onSessionExpired: () => void, after: (g: IamGroup) =
       return null;
     } catch (e) {
       if (isStaleVersion(e)) void refetchIam(qc);
-      if (!isSessionExpired(e)) return fieldSentence(failureText(e, 'The proxy did not delete the group'));
+      if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not delete the group');
       onSessionExpired();
       return null;
     }
@@ -312,7 +312,11 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
   useSessionExpiredOn(groups.error, onSessionExpired);
   useSessionExpiredOn(users.error, onSessionExpired);
-  const page = usePageWrites(onSessionExpired);
+  // A deleted group: its page goes back to the list.
+  const page = usePageWrites(onSessionExpired, () => {
+    void refetchIam(qc);
+    navigate(LIST_HREF, { replace: true });
+  });
   const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
   const [adding, setAdding] = useState(false);
   // The group as it was when the dialog opened.

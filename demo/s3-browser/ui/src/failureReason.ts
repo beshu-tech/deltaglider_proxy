@@ -12,6 +12,13 @@ export function failureReason(raw: string): string {
   return bucket ? `The bucket ${bucket[1]} does not exist` : raw;
 }
 
+/** A recorded failure as a line of a failure list: `failureReason` with a capital and a final period. */
+export function failureLine(raw: string): string {
+  const text = failureReason(raw).trim();
+  const first = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(first) ? first : `${first}.`;
+}
+
 /**
  * The reason of a bulk job that failed for some objects, from the first recorded
  * failure ("AccessDenied: dana may not delete releases/a" = no permission), or
@@ -19,11 +26,11 @@ export function failureReason(raw: string): string {
  */
 export function bulkFailureSentence(failures: ReadonlyArray<{ error: string }> | undefined): string | null {
   const first = failures?.[0]?.error;
-  return first ? failureSentence(first) : null;
+  return first ? objectFailureSentence(first) : null;
 }
 
 /** One recorded failure of one object as a plain sentence ("You do not have permission to do this. …"). */
-export function failureSentence(error: string): string {
+export function objectFailureSentence(error: string): string {
   const denied = /^AccessDenied\b/.test(error);
   const err = denied ? new ApiError(error, 403, 'AccessDenied', error) : error;
   return plainError(err, 'The proxy refused it').text;

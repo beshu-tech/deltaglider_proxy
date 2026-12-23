@@ -8,8 +8,7 @@ import { useTouched } from '../kit/useTouched';
 import { METHODS } from '../schemas/admissionSchema';
 import { blockOf, ruleChange, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Setting, type Signed } from './admissionView';
 import { Callout, DialogStatus } from './DialogParts';
-import { failureText } from './errorText';
-import { fieldSentence } from './usersView';
+import { failureSentence } from './errorText';
 
 const ACTIONS: Array<{ value: ActionKind; label: string; subtitle: string }> = [
   { value: 'deny', label: 'Deny', subtitle: 'A 403 Access Denied answer' },
@@ -55,7 +54,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
       await save(block, effect?.key ?? '');
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(failureText(e, 'The proxy did not save the rule')));
+      else setError(failureSentence(e, 'The proxy did not save the rule'));
       setBusy(false);
     }
   };

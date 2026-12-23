@@ -8,7 +8,7 @@ import UsersPanel from '../components/UsersPanel';
 import { ToastProvider } from '../kit/Toast';
 import { NavigationContext } from '../NavigationContext';
 import { LifecyclePreviewDialog } from '../next/RuleDialogs';
-import { UsersList } from '../next/UsersPage';
+import { UserDetail, UsersList } from '../next/UsersPage';
 import { sessionEndKind } from '../sessionEnd';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
@@ -70,9 +70,29 @@ test('R17-D next: Disable on a user deleted elsewhere says so, offers no Retry, 
   );
   await user.click(await screen.findByRole('button', { name: 'dana Menu' }));
   await user.click(screen.getByRole('menuitem', { name: /^Disable/ }));
-  expect(await screen.findByText('This user no longer exists')).toBeInTheDocument();
+  expect(await screen.findByText('This user no longer exists.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   await waitFor(() => expect(screen.queryByRole('link', { name: 'dana' })).toBeNull());
+});
+
+test('R18-4 next: Disable on the page of a user deleted elsewhere names the user, leaves the page and drops the row', async () => {
+  http.on('PUT', '/_/api/admin/users/1', () => {
+    users = [];
+    return json(NOT_FOUND, 404);
+  });
+  const navigate = vi.fn();
+  const user = userEvent.setup();
+  renderWithQuery(
+    <RouterProvider navigate={vi.fn()}>
+      <ToastProvider>
+        <UserDetail name="dana" navigate={navigate} onSessionExpired={vi.fn()} />
+      </ToastProvider>
+    </RouterProvider>,
+  );
+  await user.click(await screen.findByRole('switch', { name: /Enabled/ }));
+  expect(await screen.findByText('This user no longer exists.')).toBeInTheDocument();
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.stringContaining('/users'), { replace: true }));
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });
 
 test('R17-N: a preview that fails for good ends with a full stop and offers no Retry', async () => {

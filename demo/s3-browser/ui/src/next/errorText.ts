@@ -1,19 +1,26 @@
-import { adminFailureKind, goneText } from '../adminFailure';
+import { isAdminFailureSentence } from '../adminFailure';
 import { BulkActionFailed } from '../bulkBatches';
-import { ApiError } from '../errorHandling';
 import { plainError } from '../plainError';
 import { quantity } from '../utils';
+import { fieldSentence } from './usersView';
 
 const RETRY = 'Try again; if it fails again, the proxy log tells why';
 
 /** The plain sentence of a failure; one with no known cause also says what to do next (`next`). Pure. */
-export function failureText(err: unknown, fallback: string, next = RETRY, subject?: string): string {
-  if (err instanceof BulkActionFailed) return `${failureText(err.cause, fallback, next, subject).replace(/\.$/, '')}. ${bulkTail(err)}`;
-  // A missing target the page can name: "This user no longer exists."
-  if (subject && err instanceof ApiError && adminFailureKind(err) === 'gone') return goneText(subject);
+export function failureText(err: unknown, fallback: string, next = RETRY): string {
+  if (err instanceof BulkActionFailed) return `${failureText(err.cause, fallback, next).replace(/\.$/, '')}. ${bulkTail(err)}`;
   const { text } = plainError(err, fallback);
   const what = fallback.replace(/\.$/, '');
   return text.replace(/\.$/, '').toLowerCase() === what.toLowerCase() ? `${what}. ${next}` : text;
+}
+
+/**
+ * A failure as one line of a page, a dialog or a toast: no final period for one sentence, as every field message.
+ * A line of several sentences, and a whole sentence of the admin failures, keep theirs.
+ */
+export function failureSentence(err: unknown, fallback: string, next = RETRY): string {
+  const text = failureText(err, fallback, next);
+  return isAdminFailureSentence(text) || /[.!?]\s+\S/.test(text) ? text : fieldSentence(text);
 }
 
 const PAST = { delete: 'deleted', copy: 'copied', move: 'moved' } as const;

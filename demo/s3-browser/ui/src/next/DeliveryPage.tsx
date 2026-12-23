@@ -44,12 +44,11 @@ import {
   type Effect,
   type ReplicationFacts,
 } from './deliveryView';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
 import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
-import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
 
 type AdvancedBody = { event_delivery?: EventDeliveryWire } | null;
@@ -147,7 +146,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
         level={1}
         icon="warning"
         title="Event Delivery Cannot Be Loaded"
-        description={fieldSentence(failureText(advanced.error, 'The delivery settings did not load'))}
+        description={failureSentence(advanced.error, 'The delivery settings did not load')}
         action={<Button variant="pill" onPress={() => void advanced.refetch()}>Retry</Button>}
       />
     );
@@ -182,7 +181,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
         onSessionExpired();
         return null;
       }
-      return fieldSentence(failureText(e, failText));
+      return failureSentence(e, failText);
     }
   };
 
@@ -256,7 +255,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
           value={state ? <StatusText tone={state.tone}>{state.text}</StatusText> : <StatusText tone="neutral">Not known</StatusText>}
           below={
             <span className="next-lines">
-              {counts ? <span>{`${counts.pending} waiting · ${counts.failed} failed`}</span> : <span>{fieldSentence(failureText(outbox.error, 'The proxy did not send the event log counts'))}</span>}
+              {counts ? <span>{`${counts.pending} waiting · ${counts.failed} failed`}</span> : <span>{failureSentence(outbox.error, 'The proxy did not send the event log counts')}</span>}
               {lastError && <span>{`Last error: ${shortError(lastError)}`}</span>}
             </span>
           }

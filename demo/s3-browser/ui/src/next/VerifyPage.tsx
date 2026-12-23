@@ -13,7 +13,7 @@ import { Banner } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { Button } from '../kit/Button';
-import { failureText } from './errorText';
+import { failureText, failureSentence } from './errorText';
 import { ruleHref, settingsHref, verifyHref } from './settingsNav';
 import { fieldSentence } from './usersView';
 import {
@@ -154,7 +154,7 @@ export function VerifyPage({ rule, onSessionExpired }: Props) {
         level={1}
         icon="warning"
         title="The Verification Cannot Be Loaded"
-        description={fieldSentence(failureText(status.error, 'The verify status did not load'))}
+        description={failureSentence(status.error, 'The verify status did not load')}
         action={<Button variant="pill" onPress={() => void status.refetch()}>Retry</Button>}
       />
     );

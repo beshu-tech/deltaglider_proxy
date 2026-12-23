@@ -24,10 +24,9 @@ import {
   type SignedInAs,
 } from './credentialsView';
 import { Callout, DialogStatus } from './DialogParts';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { SectionChangeDialog } from './SectionChangeDialog';
 import type { WriteAnswer } from './settingWrite';
-import { fieldSentence } from './usersView';
 
 /** Whether this session is the admin password or a user; null until the answer (or on a failure). Not cached. */
 function useSignedInAs(): SignedInAs {
@@ -176,10 +175,10 @@ export function AdminPasswordDialog({ multiInstance, onClose, onDone, onSessionE
         onDone();
         return;
       }
-      setError(fieldSentence(failureText(res.error ?? '', 'The proxy refused the password change')));
+      setError(failureSentence(res.error ?? '', 'The proxy refused the password change'));
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(failureText(e, 'The proxy did not change the password')));
+      else setError(failureSentence(e, 'The proxy did not change the password'));
     }
     setBusy(false);
   };

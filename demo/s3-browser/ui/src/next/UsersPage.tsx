@@ -10,10 +10,7 @@ import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { isGone } from '../adminFailure';
-import { failureText as failureTextOf } from './errorText';
-
-/** The failure sentence of a Users screen: a missing user is named. */
-const failureText = (err: unknown, fallback: string, next?: string) => failureTextOf(err, fallback, next, 'user');
+import { failureSentence } from './errorText';
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
 import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
@@ -54,7 +51,6 @@ import {
   bulkGroupSentence,
   bulkGroupTitle,
   bulkGroupToast,
-  fieldSentence,
   groupsOf,
   groupSubtitle,
   normalizeRules,
@@ -101,7 +97,7 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
       level={level}
       icon="warning"
       title="Users Cannot Be Loaded"
-      description={fieldSentence(failureText(error, 'The users did not load'))}
+      description={failureSentence(error, 'The users did not load')}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );
@@ -111,21 +107,24 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
 /** For a dialog's work: what went wrong as a sentence, or null after a session expiry (the app signs in again). */
 function failedTextOf(onSessionExpired: () => void) {
   return (e: unknown, fallback: string): string | null => {
-    if (!isSessionExpired(e)) return fieldSentence(failureText(e, fallback));
+    if (!isSessionExpired(e)) return failureSentence(e, fallback);
     onSessionExpired();
     return null;
   };
 }
 
-function useFailed(onSessionExpired: () => void) {
+function useFailed(onSessionExpired: () => void, onGone?: () => void) {
   const toast = useToast();
   const invalidate = useInvalidateIamLists();
   return (e: unknown, fallback: string, retry?: () => void) => {
-    // A user that is gone leaves the list.
-    if (isGone(e)) invalidate();
+    // A user that is gone leaves the list, and the page of that user.
+    if (isGone(e)) {
+      invalidate();
+      onGone?.();
+    }
     if (isSessionExpired(e)) onSessionExpired();
     else toast({
-      title: fieldSentence(failureText(e, fallback)),
+      title: failureSentence(e, fallback),
       // A refusal, and a stale version, would come back the same.
       action: retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined,
     });
@@ -221,7 +220,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       try {
         await addGroupMember(group.id, user.id);
       } catch (e) {
-        notes.push(`The user is not in ${group.name}: ${fieldSentence(failureText(e, 'the proxy did not add it', 'Add it on the user page'))}`);
+        notes.push(`The user is not in ${group.name}: ${failureSentence(e, 'the proxy did not add it', 'Add it on the user page')}`);
       }
       invalidate();
     }
@@ -522,7 +521,9 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const toast = useToast();
   const copy = useCopy();
   const qc = useQueryClient();
-  const failed = useFailed(onSessionExpired);
+  // A deleted user: its page goes back to the list.
+  const leave = () => navigate(LIST_HREF, { replace: true });
+  const failed = useFailed(onSessionExpired, leave);
   const failedText = failedTextOf(onSessionExpired);
   const users = useUsers();
   const groups = useGroups();
@@ -537,7 +538,10 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const [deleting, setDeleting] = useState(false);
   const signedInKey = useSignedInKey();
   const groupNote = useId();
-  const page = usePageWrites(onSessionExpired);
+  const page = usePageWrites(onSessionExpired, () => {
+    invalidate();
+    leave();
+  });
   const found = users.data?.find((u) => u.name === name);
   const refresh = () => qc.invalidateQueries({ queryKey: qk.users.list() });
   // Applies at once; a refusal puts the switch back.

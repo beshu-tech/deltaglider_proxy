@@ -7,10 +7,9 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { getFileName } from '../utils';
 import { Callout, DialogStatus } from './DialogParts';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { nameState } from '../objectExists';
 import { caseOnlyRename, folderOf, renameNameError, renameResult, stemEnd } from './rename';
-import { fieldSentence } from './usersView';
 
 /**
  * Rename of one object in its folder: a one-item move job with
@@ -74,7 +73,7 @@ export default function RenameDialog({ bucket, objectKey, canList, canRead, onCl
       else setError(result.message);
     } catch (e) {
       setBusy(false);
-      if (!onFailure(e)) setError(fieldSentence(failureText(e, `“${oldName}” was not renamed`)));
+      if (!onFailure(e)) setError(failureSentence(e, `“${oldName}” was not renamed`));
     }
   };
 

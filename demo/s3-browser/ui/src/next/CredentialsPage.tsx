@@ -16,10 +16,9 @@ import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { AdminPasswordDialog, AuthModeDialog, BootstrapCredentialsDialog, IamModeDialog } from './CredentialsDialogs';
 import { accessFacts, AUTH_MODE_LABEL, authModeDoneTitle, IAM_MODE_LABEL, removeBootstrapText, signingState, type AccessBody, type S3Facts } from './credentialsView';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { leafCaption } from './settingsNav';
 import { usePageWrites } from './useSettingWrite';
-import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
 
 type Open = 'iam' | 'auth' | 'keys' | 'remove' | 'password' | null;
@@ -56,7 +55,7 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
         level={1}
         icon="warning"
         title="Access Settings Cannot Be Loaded"
-        description={fieldSentence(failureText(facts.error ?? config.error ?? users.error, 'The access settings did not load'))}
+        description={failureSentence(facts.error ?? config.error ?? users.error, 'The access settings did not load')}
         action={<Button variant="pill" onPress={() => void Promise.all([facts.refetch(), config.refetch(), users.refetch()])}>Retry</Button>}
       />
     );
@@ -87,7 +86,7 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
       if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
         return 'This proxy cannot remove the bootstrap credentials here. Remove access.access_key_id and access.secret_access_key from the YAML configuration instead';
       }
-      return fieldSentence(failureText(e, 'The proxy did not remove the bootstrap credentials'));
+      return failureSentence(e, 'The proxy did not remove the bootstrap credentials');
     }
   };
   const applied = (title: string) => (answer: Parameters<typeof page.report>[0]) => {

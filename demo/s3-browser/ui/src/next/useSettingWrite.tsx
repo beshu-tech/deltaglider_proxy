@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isGone } from '../adminFailure';
 import { isSessionExpired } from '../errorHandling';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { mayRetry } from './retryOffer';
 import { answerNotes, EditGoneError, ListChangedError, throwIfRefused, writeList, type ListTarget, type Versioned, type WriteAnswer } from './settingWrite';
-import { fieldSentence } from './usersView';
 
 interface WriteConflict {
   text: string;
@@ -39,13 +39,14 @@ export interface PageWrites {
   list: <V>(target: ListTarget<V>, base: Versioned<V>, edit: (current: V) => V | null, opts: ListWriteOptions) => Promise<boolean>;
 }
 
-export function usePageWrites(onSessionExpired: () => void): PageWrites {
+/** `onGone`: the page shows one entity (a user, a group) and a write found it deleted: the page leaves it. */
+export function usePageWrites(onSessionExpired: () => void, onGone?: () => void): PageWrites {
   const toast = useToast();
   const [notes, setNotes] = useState<string[]>([]);
   const [conflict, setConflict] = useState<WriteConflict | null>(null);
-  const latest = useRef({ toast, onSessionExpired });
+  const latest = useRef({ toast, onSessionExpired, onGone });
   useEffect(() => {
-    latest.current = { toast, onSessionExpired };
+    latest.current = { toast, onSessionExpired, onGone };
   });
 
   const report = useCallback((answer: WriteAnswer | void | null) => {
@@ -55,8 +56,12 @@ export function usePageWrites(onSessionExpired: () => void): PageWrites {
 
   const fail = useCallback((e: unknown, failText: string, retry?: () => void) => {
     if (isSessionExpired(e)) latest.current.onSessionExpired();
-    else latest.current.toast({
-      title: fieldSentence(failureText(e, failText)),
+    else if (isGone(e) && latest.current.onGone) {
+      // Nothing to retry: the page goes back to its list, and the toast says why.
+      latest.current.toast({ title: failureSentence(e, failText) });
+      latest.current.onGone();
+    } else latest.current.toast({
+      title: failureSentence(e, failText),
       // A refusal, and a stale version, would come back the same.
       action: retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined,
     });

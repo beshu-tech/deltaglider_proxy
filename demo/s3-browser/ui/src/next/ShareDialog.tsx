@@ -7,9 +7,8 @@ import { getPresignedUrl } from '../s3client';
 import { writeClipboard } from '../useCopyToClipboard';
 import { getFileName } from '../utils';
 import { DialogStatus } from './DialogParts';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { SHARE_LIFETIMES, SHARE_UNITS, shareExpiry, shareSeconds, type ShareLifetime, type ShareUnit } from './shareLinks';
-import { fieldSentence } from './usersView';
 
 /**
  * Share Link: how long a presigned link to one object works, the exact time
@@ -44,7 +43,7 @@ export default function ShareDialog({ bucket, objectKey, onClose, onCopied }: {
       await writeClipboard(url);
       onCopied(expiry);
     } catch (e) {
-      setError(fieldSentence(failureText(e, 'The proxy cannot sign a link')));
+      setError(failureSentence(e, 'The proxy cannot sign a link'));
       setBusy(false);
     }
   };

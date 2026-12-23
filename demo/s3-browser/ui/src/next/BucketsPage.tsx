@@ -405,7 +405,11 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   const toast = useToast();
   const { config, rows, loading, error, retry } = useBucketData(onSessionExpired);
   const witness = useEncryptionWitness();
-  const page = usePageWrites(onSessionExpired);
+  // A deleted bucket: its page goes back to the list.
+  const page = usePageWrites(onSessionExpired, () => {
+    retry();
+    navigate(LIST_HREF, { replace: true });
+  });
   const row = rows?.find((r) => r.name === name);
   const qc = useQueryClient();
   const s = row?.settings;

@@ -3,9 +3,8 @@ import type { ReactNode } from 'react';
 import { Button } from '../kit/Button';
 import { Icon } from '../kit/Icon';
 import { Placeholder } from '../kit/StatePage';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { leafCaption } from './settingsNav';
-import { fieldSentence } from './usersView';
 
 /** The filter of a list; the label is a sentence ("Filter groups"), the placeholder adds the ellipsis. */
 export function FilterField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
@@ -23,7 +22,7 @@ export function LoadFailed({ title, error, onRetry }: { title: string; error: un
     <Placeholder
       icon="warning"
       title={title}
-      description={fieldSentence(failureText(error, 'The list did not load'))}
+      description={failureSentence(error, 'The list did not load')}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );

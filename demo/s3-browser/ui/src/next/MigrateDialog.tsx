@@ -13,8 +13,7 @@ import { StatusText } from '../kit/Status';
 import { downgradeAckText, migrateEncryptionText, migrateRefusalText, migrateStopText, movesText, targetSubtitle, whileMigratingText } from './bucketJobsView';
 import type { BucketRow } from './bucketsView';
 import { Callout, DialogStatus, Note } from './DialogParts';
-import { failureText } from './errorText';
-import { fieldSentence } from './usersView';
+import { failureSentence } from './errorText';
 
 /**
  * Migrate Bucket: the target, what the move does to the encryption of the
@@ -64,7 +63,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
       if (isSessionExpired(e)) onSessionExpired();
       // A refusal names its reason; the dialog says it in its own words, next to the options that change it.
       else if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.detail) setError(migrateRefusalText(e.detail));
-      else setError(fieldSentence(failureText(e, 'The proxy did not start the migration')));
+      else setError(failureSentence(e, 'The proxy did not start the migration'));
       sending.current = false;
       setBusy(false);
     }

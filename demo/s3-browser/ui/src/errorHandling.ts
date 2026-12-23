@@ -1,4 +1,4 @@
-import { adminFailureKind } from './adminFailure';
+import { type AdminEntity, adminEntityOf, adminFailureKind } from './adminFailure';
 
 /**
  * An admin JSON error body. The admin error type always sends
@@ -110,10 +110,13 @@ export class ApiError extends Error {
   readonly detail?: string;
   /** The proxy's machine reason (`x-deltaglider-reason`, or the JSON `reason`), e.g. `uploads-paused`. */
   readonly reason?: string;
+  /** The admin entity that the failed request named by its path (`/api/admin/users/7`: a user). */
+  readonly entity?: AdminEntity;
 
-  constructor(message: string, status: number, code?: string, detail?: string, reason?: string) {
+  constructor(message: string, status: number, code?: string, detail?: string, reason?: string, entity?: AdminEntity) {
     super(message);
     this.reason = reason;
+    this.entity = entity;
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
@@ -134,6 +137,7 @@ export async function throwApiError(res: Response, context: string): Promise<nev
     code,
     message,
     res.headers.get(REASON_HEADER) || bodyReason,
+    adminEntityOf(res.url ?? ''),
   );
 }
 
@@ -191,6 +195,7 @@ export function normalizeS3Error(err: unknown, context: string): ApiError {
     prior?.code ?? (e?.Code || e?.code || e?.name),
     prior?.detail ?? e?.message,
     prior?.reason ?? e?.$response?.headers?.[REASON_HEADER],
+    prior?.entity,
   );
 }
 

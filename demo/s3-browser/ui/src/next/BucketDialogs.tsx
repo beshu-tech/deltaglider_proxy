@@ -15,12 +15,12 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { deleteBucketText, newBucketNameError, normalPrefix, prefixError, prefixNote, type ContentCheck } from './bucketsView';
 import { DialogStatus } from './DialogParts';
-import { failureText } from './errorText';
+import { failureSentence } from './errorText';
 import { fieldSentence } from './usersView';
 
 /** The sentence of a failed dialog write, or null after a session expiry (the app signs in again). */
 function dialogError(e: unknown, fallback: string, onSessionExpired: () => void): string | null {
-  if (!isSessionExpired(e)) return fieldSentence(failureText(e, fallback));
+  if (!isSessionExpired(e)) return failureSentence(e, fallback);
   onSessionExpired();
   return null;
 }

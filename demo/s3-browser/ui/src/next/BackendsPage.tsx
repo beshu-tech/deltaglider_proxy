@@ -156,7 +156,11 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const editReasonId = useId();
   const removeReasonId = useId();
   const encReasonId = useId();
-  const page = usePageWrites(onSessionExpired);
+  // A deleted backend: its page goes back to the list.
+  const page = usePageWrites(onSessionExpired, () => {
+    void Promise.all([qc.invalidateQueries({ queryKey: qk.backends.list() }), qc.invalidateQueries({ queryKey: qk.backends.origins() })]);
+    navigate(LIST_HREF, { replace: true });
+  });
   // The confirmation and reviewed version the next default write carries (set by the dialog that asked for it).
   const confirmNext = useRef<{ confirm: ConfirmHeaders; version: string | null } | undefined>(undefined);
 

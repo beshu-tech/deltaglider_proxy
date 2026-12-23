@@ -18,9 +18,41 @@ export const ADMIN_FAILURE: Record<AdminFailureKind, { text: string; action: Adm
   'other-address': { text: 'Your account can use the admin pages only from other network addresses.', action: 'stay' },
 };
 
-/** The sentence of a missing target that the page can name: "This user no longer exists." */
-export function goneText(subject: string): string {
-  return `This ${subject} no longer exists.`;
+/** The admin things that a request can name by its path: a failed request about one of them knows what is gone. */
+export type AdminEntity = 'user' | 'group' | 'backend' | 'bucket' | 'provider' | 'mapping rule' | 'session' | 'job' | 'event';
+
+/** The path of each admin entity under `/api/admin/`; the first prefix that matches wins. */
+const ENTITY_PATHS: ReadonlyArray<readonly [prefix: string, entity: AdminEntity]> = [
+  ['users/', 'user'],
+  ['groups/', 'group'],
+  ['backends/', 'backend'],
+  ['buckets/', 'bucket'],
+  ['ext-auth/providers/', 'provider'],
+  ['ext-auth/mappings/', 'mapping rule'],
+  ['sessions/', 'session'],
+  ['objects/jobs/', 'job'],
+  ['jobs/', 'job'],
+  ['event-outbox/', 'event'],
+];
+
+/** Pure: the entity that the URL of an admin request names (`…/api/admin/users/7` is a user), or undefined. */
+export function adminEntityOf(url: string): AdminEntity | undefined {
+  const at = url.indexOf('/api/admin/');
+  if (at < 0) return undefined;
+  const rest = url.slice(at + '/api/admin/'.length).split(/[?#]/, 1)[0];
+  return ENTITY_PATHS.find(([prefix]) => rest.startsWith(prefix))?.[1];
+}
+
+/** The sentence of a missing target: "This user no longer exists." With no entity it says "item". */
+export function goneText(entity?: AdminEntity): string {
+  return entity ? `This ${entity} no longer exists.` : ADMIN_FAILURE.gone.text;
+}
+
+const GONE_SENTENCE = /^This (?:user|group|backend|bucket|provider|mapping rule|session|job|event|item) no longer exists\.$/;
+
+/** Pure: a sentence of the table above (or a gone sentence): it is a whole sentence of its own, so a page keeps its final period. */
+export function isAdminFailureSentence(text: string): boolean {
+  return GONE_SENTENCE.test(text) || Object.values(ADMIN_FAILURE).some((f) => f.text === text);
 }
 
 /** Error codes of a 403 from a live session that is not (or no longer) an enabled administrator. */
