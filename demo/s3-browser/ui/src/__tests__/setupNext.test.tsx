@@ -236,7 +236,7 @@ test('R3-14: no endpoint example uses http, and the help says why', async () => 
   renderWithQuery(<Page />);
   await user.click(await screen.findByRole('radio', { name: /^S3-compatible/ }));
   await user.click(screen.getByRole('button', { name: 'Next' }));
-  expect(await screen.findByText(/allow_local: true/)).toBeInTheDocument();
+  expect(await screen.findByText(/unless an administrator allows it/)).toBeInTheDocument();
   for (const b of screen.getAllByRole('button', { name: /^Use / })) expect(b.getAttribute('aria-label')).not.toMatch(/Use http:/);
 });
 

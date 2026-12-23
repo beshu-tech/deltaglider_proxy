@@ -75,7 +75,7 @@ test('a settled rule row keeps its counts and shows its live copies', async () =
   expect(within(r).getByText(/last live copy/)).toHaveTextContent(/^last live copy \dm ago · 5 copied · 1 failed$/);
   expect(within(r).getByText('PUT db-archive/a.bin: 503 SlowDown')).toBeInTheDocument();
   // R10-5: the failure count shows once, in the meter; the link only says what it opens.
-  expect(within(r).getByRole('button', { name: /2 failed\. Show failures/ })).toHaveTextContent(/^Show failures$/);
+  expect(within(r).getByRole('button', { name: /^Show failures of .*: 2 failed$/ })).toHaveTextContent(/^Show failures$/);
 });
 
 test('Failures: total, live-copy tag; Runs: finish time', async () => {

@@ -54,6 +54,15 @@
 .next-main:focus {
   outline: none;
 }
+/* A phone gives the Objects table the room of the page margin and the cell padding: a name keeps it. */
+@media (max-width: 599px) {
+  #objects-main {
+    padding-inline: 12px;
+  }
+  #objects-main .kit-table__cell:not(.kit-table__cell--control) {
+    padding-inline: 8px;
+  }
+}
 /* A pane over the view covers the end of the main column: the path bar ends where the pane starts (its width: kit.css .kit-pane--overlay, plus 25px of padding and border; the sidebar's: .next-side). */
 .next-main[data-pane='overlay'] .kit-path {
   max-width: calc(100cqw - min(360px, 100cqw - 48px) - 69px);

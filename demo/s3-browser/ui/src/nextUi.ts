@@ -17,15 +17,19 @@ function params(search: string): URLSearchParams {
 
 /** `url` with each named parameter set ('' or null removes it); the others keep their order. */
 export function withParams(url: string, values: Record<string, string | null>): string {
-  const q = url.indexOf('?');
-  const path = q < 0 ? url : url.slice(0, q);
-  const p = new URLSearchParams(q < 0 ? '' : url.slice(q + 1));
+  // The fragment stays at the end: a link to a heading keeps its anchor.
+  const h = url.indexOf('#');
+  const hash = h < 0 ? '' : url.slice(h);
+  const base = h < 0 ? url : url.slice(0, h);
+  const q = base.indexOf('?');
+  const path = q < 0 ? base : base.slice(0, q);
+  const p = new URLSearchParams(q < 0 ? '' : base.slice(q + 1));
   for (const [name, value] of Object.entries(values)) {
     p.delete(name);
     if (value) p.set(name, value);
   }
   const qs = p.toString();
-  return qs ? `${path}?${qs}` : path;
+  return (qs ? `${path}?${qs}` : path) + hash;
 }
 
 /** True when the query string asks for the new interface. */

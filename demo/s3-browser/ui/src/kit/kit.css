@@ -181,6 +181,12 @@
 .kit-topbar__end {
   justify-content: flex-end;
 }
+/* A phone gives the title what its two sides leave: equal sides would cut a bucket name with space to spare. */
+@media (max-width: 599px) {
+  .kit-topbar {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+}
 .kit-topbar__center {
   min-width: 0;
   display: flex;

@@ -141,7 +141,7 @@ test('a failed object shows in the detail with its error', async () => {
   const failures = await screen.findByRole('heading', { name: 'Failures' });
   expect(failures).toBeInTheDocument();
   expect(await screen.findByText('releases/gone.zip')).toBeInTheDocument();
-  expect(screen.getByText('NoSuchKey: the source object does not exist')).toBeInTheDocument();
+  expect(screen.getByText('NoSuchKey: the source object does not exist.')).toBeInTheDocument();
 });
 
 test('Remove From List deletes the record and goes back to the list', async () => {

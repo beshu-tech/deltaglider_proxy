@@ -818,6 +818,8 @@ export default function ObjectsPage({
   const switcher = views.length > 1;
   // With no view switcher the title names the bucket: at its root the path bar would only repeat it.
   const titleIsBucket = phone || !switcher;
+  // No bucket to list and nothing to add: the sidebar (and its drawer button) would be an empty column.
+  const sideEmpty = buckets !== null && buckets.length === 0 && !bucketsError && !caps.canCreateBucket;
   const openGoTo = useOpenGoTo();
   const mainMenu = useMainMenu({
     toClassic: () => navigate(toBrowseUrl(window.location.pathname + window.location.search)),
@@ -918,7 +920,7 @@ export default function ObjectsPage({
           <TopBar
             start={
               <>
-                {narrowShell && <DrawerToggle label="Buckets" isOpen={drawerOpen} onPress={() => setDrawerOpen(true)} />}
+                {narrowShell && !sideEmpty && <DrawerToggle label="Buckets" isOpen={drawerOpen} onPress={() => setDrawerOpen(true)} />}
                 {uploadHere && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={pickFiles} />}
               </>
             }
@@ -956,8 +958,8 @@ export default function ObjectsPage({
           </Banner>
         )}
         <div className="next-body" ref={bodyRef}>
-          {!narrowShell && <div className="next-side">{sidebar}</div>}
-          {narrowShell && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
+          {!narrowShell && !sideEmpty && <div className="next-side">{sidebar}</div>}
+          {narrowShell && !sideEmpty && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main" data-pane={s3.inspectorObject && !selectionMode && mode === 'overlay' ? 'overlay' : undefined}>
             <h1 className="kit-sr-only">{pageHeading('browser', bucket, { folder: prefix })}</h1>
             {(filterOpen || q) && !searchOpen && (

@@ -18,6 +18,9 @@ describe('nextUi', () => {
   test('the flag is added and removed; other parameters keep their order', () => {
     expect(withNextFlag('/_/admin/storage/backends')).toBe('/_/admin/storage/backends?ui=next');
     expect(withNextFlag('/_/admin/storage/backends?ui=next')).toBe('/_/admin/storage/backends?ui=next');
+    // A link to a heading keeps its anchor (R18-11).
+    expect(withNextFlag('/_/docs/reference-configuration#s3-backend')).toBe('/_/docs/reference-configuration?ui=next#s3-backend');
+    expect(withoutNextFlag('/_/docs/a?ui=next#x')).toBe('/_/docs/a#x');
     expect(withoutNextFlag('/_/browse/b/?q=x&ui=next&object=k')).toBe('/_/browse/b/?q=x&object=k');
   });
 
