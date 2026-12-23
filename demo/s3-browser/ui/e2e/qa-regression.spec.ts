@@ -392,7 +392,7 @@ test('3. bulk copy, move, ZIP, delete; refusals for move-into-source and path es
   expect(r.status()).toBe(400);
   expect(await r.json()).toEqual({
     error: 'invalid_path',
-    message: `params.dest_prefix: invalid path "../escape/": '.' and '..' segments are not allowed`,
+    message: `params.dest_prefix: invalid path "../escape/": '.' and '..' segments are not allowed.`,
   });
   expect((await listKeys(BUCKET)).some((k) => k.includes('escape'))).toBe(false);
 
