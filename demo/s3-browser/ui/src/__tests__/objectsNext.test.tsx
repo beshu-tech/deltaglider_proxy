@@ -144,6 +144,7 @@ test('keys that stopped working lead to Sign In, with no count of a failed listi
 test('a refused bucket list shows its message once and hides the actions that need keys', async () => {
   const http = mockFetch();
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null }));
   http.on('GET', /^\/(\?|$)/, () => new Response('<Error><Code>InvalidAccessKeyId</Code><Message>x</Message></Error>', { status: 403, headers: { 'content-type': 'application/xml' } }));
   show(BOOTSTRAP, false, { objects: [] }, vi.fn(), true);
   await screen.findByRole('button', { name: 'Sign In…' });

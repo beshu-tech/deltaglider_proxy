@@ -41,7 +41,7 @@ import useComputeSize from './useComputeSize';
 import { NavigationContext } from './NavigationContext';
 import { canRequestPrefixUsageScan, canSeeBucket, canUse, knowsNoAccess, writablePrefixesForBucket } from './permissions';
 import { askBeforeDroppingEdits, hasEditsToDrop, useUrlRouter } from './useUrlRouter';
-import { requestRelogin } from './sessionRelogin';
+import { registerAccountLostHandler, requestRelogin } from './sessionRelogin';
 import { sessionEndKind } from './sessionEnd';
 import { ADMIN_FAILURE } from './adminFailure';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
@@ -481,6 +481,7 @@ export default function App() {
     void endSession('sign-out', true);
   };
   sessionExpiredRef.current = handleSessionExpired;
+  useEffect(() => registerAccountLostHandler(() => void sessionExpiredRef.current()), []);
 
   const handleBucketChange = useCallback((newBucket: string) => {
     // changeBucket() already navigates the URL to /browse/<bucket>/ (PUSH).

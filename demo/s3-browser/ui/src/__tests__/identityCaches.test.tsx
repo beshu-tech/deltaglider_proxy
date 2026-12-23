@@ -61,6 +61,7 @@ const NOT_IDENTITY: Record<string, string> = {
   'sessionRelogin.ts handler': 'the mounted sign-in dialog',
   'sessionRelogin.ts pending': 'the prompt in progress',
   'sessionRelogin.ts declined': 'a flag, no data of a user',
+  'sessionRelogin.ts accountLost': 'the app handler of a lost role, no data of a user',
   'components/admin/useAdminGate.ts handoff': 'a gate hands over to the next gate of one navigation, and clears itself',
   'components/admin/useAdminGate.ts signedInSide': 'a gate clears it when it unmounts, which a sign-out does',
   's3client.ts activeBucket': 'the signed-in identity: disconnect() empties it (identityQueryCache.test.tsx)',

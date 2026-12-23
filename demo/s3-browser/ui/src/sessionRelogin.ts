@@ -44,3 +44,18 @@ export function requestRelogin(opts: { background?: boolean } = {}): Promise<Rel
   }
   return pending;
 }
+
+let accountLost: (() => void) | null = null;
+
+/** The app registers what happens when an admin request says the account is no longer an administrator. */
+export function registerAccountLostHandler(fn: () => void): () => void {
+  accountLost = fn;
+  return () => {
+    if (accountLost === fn) accountLost = null;
+  };
+}
+
+/** Tells the app (once per call) that an admin request was refused for a lost role; the request still fails for its caller. */
+export function noteAccountLost(): void {
+  accountLost?.();
+}

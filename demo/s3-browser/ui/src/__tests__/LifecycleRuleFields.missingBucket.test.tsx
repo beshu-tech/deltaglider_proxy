@@ -34,7 +34,7 @@ test('a move to a missing destination bucket is named too', () => {
 });
 
 test('two missing buckets say "buckets" and "they exist"', () => {
-  expect(missingBucketsText(['a', 'b'])).toBe('The buckets a and b do not exist. The rule is saved, but it does nothing until they exist.');
+  expect(missingBucketsText(['alpha', 'beta'])).toBe('The buckets alpha and beta do not exist. The rule is saved, but it does nothing until they exist.');
   expect(missingBucketsText([])).toBeNull();
 });
 
