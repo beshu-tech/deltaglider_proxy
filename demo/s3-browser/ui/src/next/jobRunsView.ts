@@ -370,7 +370,7 @@ export function failuresCaption(run: Pick<RunEntry, 'kind'>): string | undefined
 
 /** One failure: the object (and where it was to go), in one line. */
 export function failureObject(f: { bucket?: string | null; object_key: string; dest_bucket?: string | null; dest_key?: string | null }): string {
-  const obj = `${f.bucket ? `${f.bucket}/` : ''}${f.object_key || 'the whole job'}`;
+  const obj = f.object_key ? `${f.bucket ? `${f.bucket}/` : ''}${f.object_key}` : f.bucket ? `${f.bucket} (the whole job)` : 'the whole job';
   const bucket = f.dest_bucket && f.dest_bucket !== f.bucket ? `${f.dest_bucket}/` : '';
   return f.dest_key && (bucket || f.dest_key !== f.object_key) ? `${obj} → ${bucket}${f.dest_key}` : obj;
 }

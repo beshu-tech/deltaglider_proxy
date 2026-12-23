@@ -341,6 +341,7 @@ describe('records and links', () => {
     expect(failureObject({ bucket: 'releases', object_key: 'a.zip', dest_key: 'b/a.zip' })).toBe('releases/a.zip → b/a.zip');
     expect(failureObject({ bucket: 'releases', object_key: 'a.zip', dest_bucket: 'downloads', dest_key: 'a.zip' })).toBe('releases/a.zip → downloads/a.zip');
     expect(failureObject({ object_key: '' })).toBe('the whole job');
+    expect(failureObject({ bucket: 'ghost', object_key: '' })).toBe('ghost (the whole job)');
   });
 
   test(`retention words come from the server constants (${FACTS.retention.says})`, () => {

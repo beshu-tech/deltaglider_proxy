@@ -135,6 +135,7 @@ export function EmptyState({
   action,
   secondaryAction,
   compact = false,
+  headingLevel,
 }: {
   icon?: ReactNode;
   title: ReactNode;
@@ -142,8 +143,11 @@ export function EmptyState({
   action?: ReactNode;
   secondaryAction?: ReactNode;
   compact?: boolean;
+  /** The title is the heading of the whole page (1), or of a part of it. */
+  headingLevel?: 1 | 2;
 }) {
   const { TEXT_PRIMARY, TEXT_MUTED } = useColors();
+  const Title = headingLevel ? (`h${headingLevel}` as const) : 'div';
   return (
     <div
       data-state="empty"
@@ -162,16 +166,17 @@ export function EmptyState({
           {icon}
         </div>
       )}
-      <div
+      <Title
         className="dg-display"
         style={{
           fontSize: compact ? TYPE.base : TYPE.lg,
           color: TEXT_PRIMARY,
           lineHeight: 1.3,
+          ...(headingLevel ? { margin: 0 } : {}),
         }}
       >
         {title}
-      </div>
+      </Title>
       {hint && (
         <div
           style={{

@@ -18,3 +18,10 @@ test('with buckets but no write permission the old text stays', () => {
   render(<UploadScreen canUpload={false} bucketCount={2} {...page} />);
   expect(screen.getByText('You cannot upload to this bucket')).toBeInTheDocument();
 });
+
+test('every identity gets one h1 on the Upload page: no buckets, no write permission, or the page (R16-5)', () => {
+  const { rerender } = render(<UploadScreen canUpload={false} bucketCount={0} {...page} />);
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['There are no buckets']);
+  rerender(<UploadScreen canUpload={false} bucketCount={2} {...page} />);
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['You cannot upload to this bucket']);
+});

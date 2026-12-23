@@ -239,6 +239,9 @@ export function destinationFormOf(d: Destination | null, taken: readonly string[
   };
 }
 
+/** A new row with no name and no value: the admin added it and has not typed in it, so it is no header. */
+const emptyRow = (h: HeaderForm) => !h.stored && h.name.trim() === '' && h.value.trim() === '';
+
 /** A field of a stored secret that holds no text keeps the stored value (spaces are no text). */
 const keeps = (isStored: boolean, value: string) => isStored && value.trim() === '';
 
@@ -251,7 +254,8 @@ export function destinationOf(f: DestinationForm): Destination {
   const opt = (v: string) => v.trim() || undefined;
   if (f.type === 'webhook') {
     out.url = keeps(f.urlStored, f.url) ? SECRET_MASK : f.url.trim();
-    if (f.headers.length > 0) out.headers = Object.fromEntries(f.headers.map((h) => [h.name.trim(), keeps(h.stored, h.value) ? SECRET_MASK : h.value]));
+    const rows = f.headers.filter((h) => !emptyRow(h));
+    if (rows.length > 0) out.headers = Object.fromEntries(rows.map((h) => [h.name.trim(), keeps(h.stored, h.value) ? SECRET_MASK : h.value]));
   } else if (f.slackConnect === 'webhook') {
     out.url = keeps(f.slackUrlStored, f.slackUrl) ? SECRET_MASK : f.slackUrl.trim();
     if (opt(f.username)) out.username = opt(f.username);
@@ -359,7 +363,9 @@ export function headerErrors(headers: readonly HeaderForm[]): Record<string, str
   const seen = new Set<string>();
   for (const h of headers) {
     const name = h.name.trim();
-    if (!HEADER_NAME_RE.test(name)) out[h.id] = `name "${name}" is not valid: use letters, digits and - only`;
+    if (emptyRow(h)) continue;
+    if (name === '') out[h.id] = 'enter a header name';
+    else if (!HEADER_NAME_RE.test(name)) out[h.id] = `name "${name}" is not valid: use letters, digits and - only`;
     else if (!h.stored && h.value.trim() === '') out[h.id] = 'enter a value';
     else if (/[\r\n]/.test(h.value)) out[h.id] = 'the value has a line break';
     else if (seen.has(name.toLowerCase())) out[h.id] = 'another header has this name';

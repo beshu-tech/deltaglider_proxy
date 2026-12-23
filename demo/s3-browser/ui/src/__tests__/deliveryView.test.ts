@@ -10,6 +10,7 @@ import {
   destinationLines,
   destinationOf,
   effectiveTick,
+  headerErrors,
   hasTarget,
   toggleEffect,
   withToggled,
@@ -423,6 +424,18 @@ describe('deliveryView: review fixes', () => {
       { id: 'c', name: 'X-Empty', value: '', stored: false },
     ] };
     expect(destinationErrors(f, null, [], false).headers).toBe('Header 1: name "Bad Name" is not valid: use letters, digits and - only. Header 3: enter a value');
+  });
+
+  test('an untouched empty header row has no error and is not saved; a value without a name asks for the name (R16-6)', () => {
+    const empty = { id: 'a', name: '', value: '', stored: false };
+    const f = { ...destinationFormOf(null), url: 'https://a.example', headers: [empty] };
+    expect(headerErrors(f.headers)).toEqual({});
+    expect(destinationErrors(f, null, [], false).headers).toBeUndefined();
+    expect(destinationOf(f).headers).toBeUndefined();
+    const f2 = { ...f, headers: [empty, { id: 'b', name: 'X-Ok', value: 'y', stored: false }] };
+    expect(destinationOf(f2).headers).toEqual({ 'X-Ok': 'y' });
+    expect(headerErrors([{ ...empty, value: 'secret' }])).toEqual({ a: 'enter a header name' });
+    expect(headerErrors([{ ...empty, name: '  ' }])).toEqual({});
   });
 
   test('the captions of Attempts and of the list say when a failed event leaves and which errors are retried', () => {

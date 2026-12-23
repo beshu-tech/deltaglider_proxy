@@ -2,6 +2,7 @@ import { Tag, Typography } from 'antd';
 import type { JobFailureEntry } from '../../adminApi';
 import { failureReason } from '../../failureReason';
 import { failuresCountText, groupFailureErrors } from '../../jobsView';
+import { failureObject } from '../../next/jobRunsView';
 import { useColors } from '../../ThemeContext';
 import TimeAgo from '../TimeAgo';
 import RecordList from './RecordList';
@@ -72,13 +73,10 @@ export default function FailuresList({
             label: 'Object',
             track: 'minmax(0,1.2fr)',
             render: (f) => {
-              const obj = `${f.bucket ? `${f.bucket}/` : ''}${f.object_key || '(job-level)'}`;
+              const obj = failureObject(f);
               return (
                 <span className="dg-fail-text" title={obj} style={{ fontFamily: 'var(--font-mono)' }}>
                   {obj}
-                  {f.dest_key && f.dest_key !== f.object_key && (
-                    <span style={{ color: c.TEXT_MUTED }}> → {f.dest_key}</span>
-                  )}
                 </span>
               );
             },
