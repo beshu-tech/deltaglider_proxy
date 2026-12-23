@@ -50,15 +50,15 @@ function useInvalidateOutbox() {
 
 export function useRequeueEvent() {
   const invalidate = useInvalidateOutbox();
-  return useMutation({ mutationFn: (id: number) => requeueEventOutbox(id), onSuccess: invalidate });
+  return useMutation({ mutationFn: (id: number) => requeueEventOutbox(id), onSettled: invalidate });
 }
 
 export function useRequeueEvents() {
   const invalidate = useInvalidateOutbox();
-  return useMutation({ mutationFn: (ids: number[]) => requeueEventOutboxMany(ids), onSuccess: invalidate });
+  return useMutation({ mutationFn: (ids: number[]) => requeueEventOutboxMany(ids), onSettled: invalidate });
 }
 
 export function usePurgeFailedEvents() {
   const invalidate = useInvalidateOutbox();
-  return useMutation({ mutationFn: () => purgeFailedEventOutbox(), onSuccess: invalidate });
+  return useMutation({ mutationFn: () => purgeFailedEventOutbox(), onSettled: invalidate });
 }

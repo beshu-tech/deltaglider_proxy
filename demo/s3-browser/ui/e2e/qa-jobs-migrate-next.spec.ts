@@ -97,6 +97,19 @@ async function migrateJobs(page: Page, bucket: string): Promise<JobLite[]> {
   return ((await res.json()) as { jobs: JobLite[] }).jobs.filter((j) => j.kind === 'migrate' && j.name === bucket);
 }
 
+/** Turning encryption on queues a re-encrypt of every bucket of the backend (the 2000 objects of the stop test too). The job lane runs one such job at a time, in order, so a migrate waits for them. */
+async function reencryptsIdle(page: Page) {
+  await expect
+    .poll(
+      async () => {
+        const res = await page.request.get('/_/api/admin/jobs');
+        return ((await res.json()) as { jobs: JobLite[] }).jobs.filter((j) => j.kind === 'reencrypt' && ['queued', 'running'].includes(j.status)).length;
+      },
+      { timeout: 240_000, intervals: [500] },
+    )
+    .toBe(0);
+}
+
 /** Every file of `bucket` in the data dir of the target backend (none when the dir is absent). */
 function targetFiles(bucket: string): string[] {
   const dir = join(proxy.targetDir, bucket);
@@ -256,6 +269,7 @@ test('A move to a plaintext backend: the acknowledgement, the confirmation heade
   expect(bare.status(), await bare.text()).toBe(400);
   expect(await migrateJobs(page, bucket)).toEqual([]);
 
+  await reencryptsIdle(page);
   await openBucket(page, bucket);
   const { response, posts } = await startMigrate(page, bucket, TARGET, true);
   expect(response.status(), await response.text()).toBeLessThan(300);

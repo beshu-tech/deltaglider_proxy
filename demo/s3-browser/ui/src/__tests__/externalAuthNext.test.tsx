@@ -229,3 +229,40 @@ test('a provider and a rule: Save and Delete send the version of the row, and a 
     for (const method of ['PUT', 'DELETE']) expect(http.callsTo(method, path).map((c) => c.headers['if-match'])).toEqual([version]);
   }
 });
+
+test('a provider and a rule that another admin deleted: Save and Delete say so by name, close the dialog, and the row goes (R18-4)', async () => {
+  const GONE = json({ error: 'not_found', message: 'Not found' }, 404);
+  const rows = [
+    { row: 'Google', noun: 'Provider', save: 'Save', path: `${API}/providers/1`, list: `${API}/providers`, left: [OKTA], text: 'This provider no longer exists' },
+    { row: 'Email pattern *@co.com', noun: 'Rule', save: 'Save Rule', path: `${API}/mappings/7`, list: `${API}/mappings`, left: [], text: 'This mapping rule no longer exists' },
+  ];
+  const user = userEvent.setup();
+  view();
+  for (const { row, noun, save, path, list, left, text } of rows) {
+    http.on('PUT', path, GONE);
+    http.on('DELETE', path, GONE);
+    const edit = async () => {
+      await user.click(within(await menu(row)).getByRole('menuitem', { name: `Edit ${noun}…` }));
+      return screen.findByRole('dialog');
+    };
+    const dialog = await edit();
+    http.on('GET', list, json(left));
+    await user.click(within(dialog).getByRole('button', { name: save }));
+    expect(await screen.findByText(new RegExp(`^${text}`))).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: `${row} Menu` })).toBeNull());
+  }
+});
+
+test('Delete of a provider that another admin deleted: the confirmation closes with its sentence, and the row goes (R18-4)', async () => {
+  http.on('DELETE', `${API}/providers/2`, json({ error: 'not_found', message: 'Not found' }, 404));
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await menu('Okta')).getByRole('menuitem', { name: 'Delete Provider…' }));
+  const ask = await screen.findByRole('alertdialog');
+  http.on('GET', `${API}/providers`, json([GOOGLE]));
+  await user.click(within(ask).getByRole('button', { name: 'Delete Provider' }));
+  expect(await screen.findByText('This provider no longer exists.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Okta Menu' })).toBeNull());
+});

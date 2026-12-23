@@ -100,7 +100,7 @@ export function useCloneUser() {
   return useMutation<IamUser, Error, CloneUserVars>({
     mutationFn: ({ id, name, copyGroupMemberships }) =>
       cloneUser(id, { name, copy_group_memberships: copyGroupMemberships }),
-    onSuccess: invalidate,
+    onSettled: invalidate,
     ...SECRET_RESULT,
   });
 }

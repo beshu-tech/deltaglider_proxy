@@ -31,6 +31,7 @@ import { savingClearsTheSecret, withNetworkPolicy } from '../providerSecret';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../queries/keys';
 import { ApiError } from '../errorHandling';
+import { isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { IAM_DIRTY_KEYS, confirmDiscardEdits, useDirtyFlag, useFormBaseline } from '../useDirtyFlag';
 import { useApplyHandler } from '../useDirtySection';
@@ -211,8 +212,8 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
           },
         });
       } catch (e) {
-        // The row shows the stored rule again, so the operator edits what is there now.
-        if (isStaleVersion(e)) dropPendingRule(rule.id);
+        // The row shows the stored rule again (or is gone), so the operator edits what is there now.
+        if (isStaleVersion(e) || isGone(e)) dropPendingRule(rule.id);
         throw e;
       }
       // Each saved rule at once: a later refusal must not send it again with its old version.
@@ -452,6 +453,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                   await deleteRuleMutation.mutateAsync(rule);
                   dropPendingRule(rule.id);
                 } catch (e) {
+                  if (isGone(e)) dropPendingRule(rule.id);
                   message.error(plainError(e, 'The proxy could not delete the rule.').text);
                 }
               }}

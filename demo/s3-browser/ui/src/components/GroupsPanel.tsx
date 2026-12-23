@@ -20,6 +20,7 @@ import { groupPermissionSummary, filterItems } from '../masterDetailFilter';
 import MasterDetailPanel from './MasterDetailPanel';
 import IamSourceBanner from './IamSourceBanner';
 import { ApiError, isSessionExpired } from '../errorHandling';
+import { goneText, isGone } from '../adminFailure';
 import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
 import { focusFirstInvalid } from '../kit/focus';
@@ -425,7 +426,11 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
     } catch (e) {
       // The server's name refusal (400 rule, 409 exists) belongs on the field.
       const fieldError = e instanceof ApiError ? serverNameErrorText('group', e.status, e.detail ?? '') : null;
-      if (isStaleVersion(e)) setStale(true);
+      if (isGone(e)) {
+        // The group left the list: the form closes, so the sentence goes where it stays.
+        message.error(goneText('group'));
+        onDeleted?.();
+      } else if (isStaleVersion(e)) setStale(true);
       else if (fieldError) {
         setServerNameError(fieldError);
         focusFirstInvalid();
@@ -442,7 +447,10 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       await deleteGroupMutation.mutateAsync({ id: group.id, version });
       onDeleted?.();
     } catch (e) {
-      if (isStaleVersion(e)) setStale(true);
+      if (isGone(e)) {
+        message.error(goneText('group'));
+        onDeleted?.();
+      } else if (isStaleVersion(e)) setStale(true);
       else setError(plainError(e, 'The proxy could not delete the group.'));
     } finally {
       setDeleting(false);

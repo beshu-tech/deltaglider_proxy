@@ -114,3 +114,18 @@ test('a stale save is refused, and "Load current values" starts the form again f
   await user.click(screen.getByTestId('group-save'));
   await waitFor(() => expect(server.get().description).toBe('theirs!'));
 });
+
+test('R18-4 classic: Save on a group deleted elsewhere names it, closes the form and the row leaves the list', async () => {
+  let groups: unknown[] = [GROUP];
+  http.on('GET', '/_/api/admin/groups', () => json(groups));
+  http.on('PUT', '/_/api/admin/groups/7', () => {
+    groups = [];
+    return json({ message: 'not found' }, 404);
+  });
+  const user = userEvent.setup();
+  renderWithQuery(<GroupsPanel initialGroupId={7} />);
+  await user.type(await screen.findByTestId('group-name'), 'x');
+  await user.click(await screen.findByTestId('group-save'));
+  expect(await screen.findByText('This group no longer exists.')).toBeInTheDocument();
+  expect(await screen.findByText('Create the first group')).toBeInTheDocument();
+});

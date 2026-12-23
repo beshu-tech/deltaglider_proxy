@@ -14,6 +14,7 @@ import {
   type AuthProvider,
   type MappingRule,
 } from '../adminApi';
+import { isGone } from '../adminFailure';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { oauthCallbackUrl } from '../oauthCallback';
@@ -67,7 +68,14 @@ const GROUPS_HREF = settingsHref({ page: 'groups' });
 export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const page = usePageWrites(onSessionExpired);
+  const refetch = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: qk.authProviders.list() }),
+      qc.invalidateQueries({ queryKey: qk.groupMappingRules.list() }),
+      qc.invalidateQueries({ queryKey: qk.externalIdentities.list() }),
+    ]);
+  // An item that another admin deleted: the sentence shows, and the list is read again so its row goes.
+  const page = usePageWrites(onSessionExpired, () => void refetch());
   const providers = useAuthProviders();
   const rules = useGroupMappingRules();
   const identities = useExternalIdentities();
@@ -86,15 +94,12 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const [syncing, setSyncing] = useState(false);
   const ruleNote = useId();
 
-  const refetch = () =>
-    Promise.all([
-      qc.invalidateQueries({ queryKey: qk.authProviders.list() }),
-      qc.invalidateQueries({ queryKey: qk.groupMappingRules.list() }),
-      qc.invalidateQueries({ queryKey: qk.externalIdentities.list() }),
-    ]);
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: failureSentence(e, fallback) });
+    else {
+      if (isGone(e)) void refetch();
+      toast({ title: failureSentence(e, fallback) });
+    }
   };
 
   const heading = (
@@ -173,6 +178,12 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       return null;
     } catch (e) {
       if (isStaleVersion(e)) void refetch();
+      if (isGone(e)) {
+        // Deleted elsewhere: the dialog closes with the sentence, and the row goes.
+        setAsk(null);
+        failed(e, 'The proxy did not save the change');
+        return null;
+      }
       if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not save the change');
       onSessionExpired();
       return null;
@@ -327,8 +338,15 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           onSessionExpired={onSessionExpired}
           save={async (form) => {
             const held = providerEdit.held;
-            if (held) await orRefetch(saveAuthProvider(qc, held, updateProviderPatch(form, held)));
-            else await createAuthProvider(createProviderRequest(form));
+            try {
+              if (held) await orRefetch(saveAuthProvider(qc, held, updateProviderPatch(form, held)));
+              else await createAuthProvider(createProviderRequest(form));
+            } catch (e) {
+              if (!held || !isGone(e)) throw e;
+              setProviderEdit(null);
+              failed(e, 'The proxy did not save the provider');
+              return;
+            }
             setProviderEdit(null);
             toast({ title: held ? `Provider ${form.name.trim()} saved` : `Provider ${form.name.trim()} added` });
             await refetch();
@@ -344,8 +362,15 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           onSessionExpired={onSessionExpired}
           save={async (form) => {
             const held = ruleEdit.held;
-            if (held) await orRefetch(saveMappingRule(qc, held, ruleRequest(form)));
-            else await createMappingRule(ruleRequest(form));
+            try {
+              if (held) await orRefetch(saveMappingRule(qc, held, ruleRequest(form)));
+              else await createMappingRule(ruleRequest(form));
+            } catch (e) {
+              if (!held || !isGone(e)) throw e;
+              setRuleEdit(null);
+              failed(e, 'The proxy did not save the rule');
+              return;
+            }
             setRuleEdit(null);
             toast({ title: held ? 'Rule saved' : 'Rule added' });
             await refetch();

@@ -22,6 +22,7 @@ import { useRevokeSession, useRevokeUserSessions, useSessions } from '../queries
 import { useAdminConfig } from '../queries/config';
 import { contentColumn, CONTENT_WIDE, SPACE, CARD_GAP, useCardStyles } from './shared-styles';
 import { plainError } from '../plainError';
+import { isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { formatDuration, listCount } from '../utils';
 import { useColors } from '../ThemeContext';
@@ -62,7 +63,12 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
     try {
       setBusy(busyKey);
       for (const id of ids) {
-        await revokeSessionMutation.mutateAsync(id);
+        try {
+          await revokeSessionMutation.mutateAsync(id);
+        } catch (e) {
+          // A session that ended elsewhere is signed out all the same: the list reads again and drops it.
+          if (!isGone(e)) throw e;
+        }
         ended += 1;
       }
       message.success(ended === 1 ? 'The session is signed out.' : `${ended.toLocaleString('en-US')} sessions are signed out.`);

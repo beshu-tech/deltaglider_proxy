@@ -12,6 +12,7 @@ import type { BackendEncryptionMode, BackendHealthEntry, BackendInfo, ConfirmHea
 import { conversionCountText, offersPurge, versionedWarnings } from '../conversionView';
 import PurgeVersionsBox from './PurgeVersionsBox';
 import { confirmDialog } from '../confirmDialog';
+import { isGone } from '../adminFailure';
 import { focusFirstInvalid } from '../kit/focus';
 import { confirmDiscardEdits, NEW_BACKEND_DIRTY_KEY, useDirtyFlag } from '../useDirtyFlag';
 import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, getSectionVersioned, validateSection } from '../adminApi';
@@ -359,6 +360,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
       }
     } catch (e) {
       setSaveResult({ ok: false, message: plainError(e, 'The proxy did not remove the backend.').text });
+      // Removed elsewhere: the card goes with the sentence.
+      if (isGone(e)) await refresh();
     }
   };
 

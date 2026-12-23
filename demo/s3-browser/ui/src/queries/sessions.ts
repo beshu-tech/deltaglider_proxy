@@ -19,10 +19,10 @@ function useInvalidateSessions() {
 
 export function useRevokeSession() {
   const invalidate = useInvalidateSessions();
-  return useMutation<void, Error, string>({ mutationFn: revokeSession, onSuccess: invalidate });
+  return useMutation<void, Error, string>({ mutationFn: revokeSession, onSettled: invalidate });
 }
 
 export function useRevokeUserSessions() {
   const invalidate = useInvalidateSessions();
-  return useMutation<RevokeUserResult, Error, string>({ mutationFn: revokeUserSessions, onSuccess: invalidate });
+  return useMutation<RevokeUserResult, Error, string>({ mutationFn: revokeUserSessions, onSettled: invalidate });
 }

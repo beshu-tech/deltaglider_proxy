@@ -74,6 +74,20 @@ describe('Sessions', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Sign Out… Session bob000' })).toBeNull());
   });
 
+  test('Sign Out of a session that ended elsewhere: the dialog closes with the sentence and the row goes (R18-4)', async () => {
+    http.on('GET', '/_/api/admin/sessions', json({ sessions: [BOB, MINE] }));
+    http.on('DELETE', '/_/api/admin/sessions/bob0000000', json({ error: 'not_found', message: 'Not found' }, 404));
+    const user = userEvent.setup();
+    screenOf(page());
+    await user.click(await screen.findByRole('button', { name: 'Sign Out… Session bob000' }));
+    const ask = screen.getByRole('alertdialog', { name: 'Sign Out This Session?' });
+    http.on('GET', '/_/api/admin/sessions', json({ sessions: [MINE] }));
+    await user.click(within(ask).getByRole('button', { name: 'Sign Out' }));
+    expect(await screen.findByText('This session no longer exists.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Sign Out… Session bob000' })).toBeNull());
+  });
+
   test('Sign Out Every Session of an identity: with one instance and no session, nothing to sign out; else it asks and reports', async () => {
     http.on('GET', '/_/api/admin/sessions', json({ sessions: [BOB, MINE] }));
     http.on('POST', '/_/api/admin/sessions/revoke-user', json({ revoked: 1, revoked_local: 1, persisted: true, pushed: false, propagation_bound_secs: null }));

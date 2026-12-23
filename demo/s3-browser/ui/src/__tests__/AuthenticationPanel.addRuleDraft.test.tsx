@@ -90,3 +90,19 @@ test.each(['saved', 'deleted'])('a %s draft leaves nothing to save', async (how)
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull());
   expect(http.callsTo('POST', '/_/api/admin/ext-auth/mappings')).toHaveLength(how === 'saved' ? 1 : 0);
 });
+
+test('R18-4 classic: Save rules on a rule deleted elsewhere names it and leaves no unsaved edit behind', async () => {
+  const RULE = { id: 11, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@acme.example', group_id: 3, created_at: '' };
+  let rules: unknown[] = [RULE];
+  http.on('GET', '/_/api/admin/ext-auth/mappings', () => json(rules));
+  http.on('PUT', '/_/api/admin/ext-auth/mappings/11', () => {
+    rules = [];
+    return json({ message: 'not found' }, 404);
+  });
+  const user = userEvent.setup();
+  renderWithQuery(<AuthenticationPanel />);
+  await user.type(await screen.findByRole('textbox', { name: 'Match value' }), 'x');
+  await user.click(screen.getByRole('button', { name: 'Save rules' }));
+  expect(await screen.findByText('This mapping rule no longer exists.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull());
+});

@@ -84,7 +84,7 @@ export function useCloneGroup() {
   const invalidate = useInvalidateIamLists();
   return useMutation<IamGroup, Error, CloneGroupVars>({
     mutationFn: ({ id, name, copyMembers }) => cloneGroup(id, { name, copy_members: copyMembers }),
-    onSuccess: invalidate,
+    onSettled: invalidate,
   });
 }
 
@@ -97,6 +97,6 @@ export function useAddGroupMember() {
   const invalidate = useInvalidateIamLists();
   return useMutation<void, Error, GroupMemberVars>({
     mutationFn: ({ groupId, userId }) => addGroupMember(groupId, userId),
-    onSuccess: invalidate,
+    onSettled: invalidate,
   });
 }

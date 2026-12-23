@@ -191,3 +191,19 @@ test('a session without an identity is named by how it signed in', async () => {
   await screen.findByText(/^1 live session/);
   expect(screen.getByRole('region', { name: 'Sessions of Anonymous (open access)' })).toBeInTheDocument();
 });
+
+test('R18-4: a session that ended elsewhere does not stop the sign-out of the others', async () => {
+  let rows = [session('s-mine', 'dana', true), session('s-b0', 'ci'), session('s-b1', 'ci'), session('s-b2', 'ci')];
+  http.on('GET', LIST, () => json({ sessions: rows }));
+  http.on('DELETE', /\/_\/api\/admin\/sessions\/s-b\d$/, (req) => {
+    const id = req.path.slice(req.path.lastIndexOf('/') + 1);
+    rows = rows.filter((r) => r.id !== id);
+    return id === 's-b1' ? json({ message: 'not found' }, 404) : new Response(null, { status: 204 });
+  });
+  const user = userEvent.setup();
+  renderWithQuery(<SessionsPanel />);
+  await user.click(await screen.findByRole('button', { name: /Sign out 3 others|Sign out all 3/ }));
+  await user.click(within(await lastDialog()).getByRole('button', { name: 'Sign out' }));
+  await waitFor(() => expect(http.calls.filter((c) => c.method === 'DELETE')).toHaveLength(3));
+  expect(await screen.findByText('3 sessions are signed out.')).toBeInTheDocument();
+});
