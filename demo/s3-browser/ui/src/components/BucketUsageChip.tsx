@@ -119,6 +119,8 @@ export default function BucketUsageChip({
   // Plain text after the breadcrumb, not a box: a framed pill the height of
   // the header read as a second breadcrumb tab. The Header's 52px line
   // height is reset so the row stays one line of text.
+  // The tooltip is the name of the button, and says what it does now.
+  const scanLabel = scanning ? `Scanning bucket ${bucket}` : `${counter ? 'Rescan' : 'Scan'} bucket ${bucket} (full scan)`;
   return (
     <span
       title={scannedTitle + quotaTitle}
@@ -167,8 +169,8 @@ export default function BucketUsageChip({
         type="button"
         onClick={() => !scanning && rescan.mutate()}
         disabled={scanning}
-        title={scanning ? 'Scanning the bucket' : counter ? 'Rescan (full scan)' : 'Scan the bucket'}
-        aria-label={`${counter ? 'Rescan' : 'Scan'} bucket ${bucket} (full scan)`}
+        title={scanLabel}
+        aria-label={scanLabel}
         style={{
           display: 'inline-flex', padding: 0, border: 'none', background: 'none',
           cursor: scanning ? 'default' : 'pointer',

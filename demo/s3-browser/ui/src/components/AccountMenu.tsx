@@ -297,6 +297,7 @@ export default function AccountMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Account menu: ${label}`}
+        title={`Account menu: ${label}`}
         onPointerDown={() => {
           focusOnOpenRef.current = null;
         }}

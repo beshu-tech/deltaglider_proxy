@@ -60,6 +60,7 @@ export default function DocSearch({ docs, onSelect }: Props) {
           <button
             type="button"
             aria-label="Clear the search"
+            title="Clear the search"
             className="dg-icon-target"
             onClick={() => setQuery('')}
             style={{ padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
