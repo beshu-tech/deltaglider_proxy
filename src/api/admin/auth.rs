@@ -176,6 +176,8 @@ pub struct WhoamiUserInfo {
     pub name: String,
     pub access_key_id: String,
     pub is_admin: bool,
+    /// False for a disabled user whose session is still open.
+    pub enabled: bool,
     pub permissions: Vec<crate::iam::Permission>,
 }
 
@@ -512,9 +514,8 @@ fn mint_session_at(
 
 /// 503 `sessions_full`: the store holds the most sessions it keeps; nobody else is signed out.
 fn sessions_full() -> super::AdminError {
-    super::AdminError::coded(
+    super::AdminError::unavailable_coded(
         "sessions_full",
-        StatusCode::SERVICE_UNAVAILABLE,
         "The proxy has the largest number of open sessions that it keeps, so you were not \
          signed in. Try again when other users sign out or their sessions end.",
     )
@@ -1015,6 +1016,7 @@ pub async fn resolve_iam_identity(
             name: user.name,
             access_key_id: user.access_key_id,
             is_admin,
+            enabled: user.enabled,
             permissions: user.permissions,
         }),
         auth_method: Some("iam"),
@@ -1049,6 +1051,7 @@ async fn session_user_info(
             name: "admin".into(),
             access_key_id: "bootstrap".into(),
             is_admin: true,
+            enabled: true,
             permissions: vec![crate::iam::Permission {
                 id: 0,
                 effect: "Allow".into(),
@@ -1065,6 +1068,7 @@ async fn session_user_info(
                 name: user.name,
                 access_key_id: user.access_key_id,
                 is_admin,
+                enabled: user.enabled,
                 permissions: user.permissions,
             })
         }
@@ -1087,6 +1091,7 @@ async fn session_user_info(
                 name: display_name,
                 access_key_id: effective.access_key_id,
                 is_admin,
+                enabled: effective.enabled,
                 permissions: effective.permissions,
             })
         }
@@ -1411,6 +1416,34 @@ fn unauthorized() -> AdminError {
     AdminError::status(StatusCode::UNAUTHORIZED, "sign in to use the admin API")
 }
 
+/// The refusal of a live session that may not use an admin route: an admin
+/// session whose user is no longer an enabled admin gets `not_admin`, any
+/// other session `admin_session_required`.
+fn admin_route_refusal(state: &AdminState, token: &str, client_ip: Option<IpAddr>) -> AdminError {
+    let admin_kind = state
+        .sessions
+        .admin_gui_auth_method(token, client_ip)
+        .is_some();
+    let iam_known = state.credential_view(&state.iam_state.load()).is_ok();
+    match (admin_kind, iam_known) {
+        (true, true) => not_admin(),
+        (true, false) => AdminError::unavailable_coded(
+            "users_not_loaded",
+            "The proxy is still loading its users. Try again in a moment.",
+        ),
+        (false, _) => admin_session_required(),
+    }
+}
+
+/// 403 `{"error": "not_admin"}`: an admin session whose user was demoted or disabled.
+fn not_admin() -> AdminError {
+    AdminError::coded(
+        "not_admin",
+        StatusCode::FORBIDDEN,
+        "Your account is no longer an administrator.",
+    )
+}
+
 /// 403 `{"error": "admin_session_required"}`: a live session of the wrong
 /// kind (a browser-only session on an admin route).
 pub(crate) fn admin_session_required() -> AdminError {
@@ -1554,7 +1587,7 @@ pub async fn require_admin_gui_session(
         return Err(unauthorized());
     }
     if !admin_gui_session_ok(&state, &token, client_ip) {
-        return Err(admin_session_required());
+        return Err(admin_route_refusal(&state, &token, client_ip));
     }
 
     let actor = state
@@ -1640,7 +1673,7 @@ pub async fn require_bulk_session(
                 )
             }) {
                 Some(pair) => pair,
-                None => return Err(admin_session_required()),
+                None => return Err(admin_route_refusal(&state, &token, client_ip)),
             }
         };
     // Its reads of large objects count against its own share, like the S3
@@ -1937,6 +1970,35 @@ pub async fn clear_s3_session_creds(
 
 #[cfg(test)]
 mod tests {
+
+    /// A refused sign-in at the session bound tells the client why (the 503
+    /// keeps its text), and a demoted admin gets its own code.
+    #[tokio::test]
+    async fn session_refusals_keep_their_text_and_codes() {
+        use axum::http::StatusCode;
+        use axum::response::IntoResponse;
+        assert_eq!(super::not_admin().code(), "not_admin");
+        assert_eq!(super::not_admin().status_code(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            super::admin_session_required().code(),
+            "admin_session_required"
+        );
+        let resp = super::sessions_full().into_response();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], "sessions_full");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("you were not signed in"),
+            "{body}"
+        );
+    }
+
     /// Review A14 / N3: deny-all has its own mode, and its password sign-in
     /// hands out no anonymous keys.
     #[test]

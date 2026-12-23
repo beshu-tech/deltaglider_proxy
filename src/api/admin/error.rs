@@ -151,6 +151,14 @@ impl AdminError {
         }
     }
 
+    /// [`AdminError::unavailable`] with its own code.
+    pub(crate) fn unavailable_coded(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            ..Self::unavailable(message)
+        }
+    }
+
     /// 503 for a refused write while a disk is full: the fixed text and
     /// `reason: "uploads-paused"`. It takes no detail, so no path can leak.
     pub(crate) fn uploads_paused() -> Self {

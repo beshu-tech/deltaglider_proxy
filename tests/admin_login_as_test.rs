@@ -1251,3 +1251,71 @@ async fn a_job_started_by_an_iam_admin_names_that_admin_on_the_jobs_list_and_det
         .unwrap();
     assert_eq!(detail["started_by"], "ux-admin", "{detail}");
 }
+
+/// An admin session whose user is demoted or disabled answers 403 `not_admin`
+/// on admin routes, not `admin_session_required` (a browser-only session), and
+/// `whoami` reports `is_admin` and `enabled` as they are now.
+#[tokio::test]
+async fn a_demoted_or_disabled_admin_gets_not_admin_and_whoami_tells_why() {
+    for (case, change, enabled) in [
+        (
+            "demoted",
+            json!({ "permissions": [{ "actions": ["read", "list"], "resources": ["*"] }] }),
+            true,
+        ),
+        ("disabled", json!({ "enabled": false }), false),
+    ] {
+        let server = TestServer::builder()
+            .auth("BOOTSTRAPN", "BOOTSTRAPNSECRET")
+            .build()
+            .await;
+        let ep = server.endpoint();
+        let admin = admin_http_client(&ep).await;
+        let (ak, sk) = create_user(&admin, &ep, "dana", admin_perms()).await;
+        let dana = login_as(&ep, &ak, &sk).await;
+        let who: serde_json::Value = dana
+            .get(format!("{ep}/_/api/whoami"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(who["user"]["enabled"], true, "{case}: {who}");
+        let resp = admin
+            .put(format!(
+                "{ep}/_/api/admin/users/{}",
+                user_id(&admin, &ep, &ak).await
+            ))
+            .header("if-match", "*")
+            .json(&change)
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.status().is_success(), "{case}: {}", resp.status());
+
+        let resp = dana
+            .get(format!("{ep}/_/api/admin/config"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{case}");
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["error"], "not_admin", "{case}: {body}");
+        assert_eq!(
+            body["message"], "Your account is no longer an administrator.",
+            "{case}"
+        );
+
+        let who: serde_json::Value = dana
+            .get(format!("{ep}/_/api/whoami"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(who["user"]["is_admin"], false, "{case}: {who}");
+        assert_eq!(who["user"]["enabled"], enabled, "{case}: {who}");
+    }
+}
