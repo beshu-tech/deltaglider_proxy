@@ -61,3 +61,16 @@ test('splitLinkSegments', () => {
   // A link that is not ours keeps its URL as its text.
   assert.equal(multi[1].text, 'https://example.com/x');
 });
+
+// R18-11: the Add backend refusal names an in-app doc path; it is a link, with the anchor kept.
+test('splitLinkSegments links an in-app docs path and keeps the prose full stop out of it', () => {
+  const segs = splitLinkSegments('An operator can allow it in the server configuration. See /_/docs/reference/configuration#s3-backend.');
+  assert.deepEqual(
+    segs.map((s) => [s.kind, s.text, s.href]),
+    [
+      ['text', 'An operator can allow it in the server configuration. See ', undefined],
+      ['link', 'Open the docs page', '/_/docs/reference-configuration#s3-backend'],
+      ['text', '.', undefined],
+    ],
+  );
+});

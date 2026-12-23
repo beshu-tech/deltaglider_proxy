@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { adminStepErrors, appliedWarningsTitle, fsPathError, joinList, keysAfterSetup, overwriteText, s3StepError, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
+import { SETUP_TEXT, adminStepErrors, appliedWarningsTitle, envBackendText, fsPathError, joinList, keysAfterSetup, overwriteText, s3StepError, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
 
 const NO_ENV = { adminAccessKeyId: false, adminSecretKey: false, backendKind: null } as const;
 const admin = (o: Partial<Parameters<typeof adminStepErrors>[0]> = {}) => ({ adminAccessKeyId: '', adminSecretKey: '', adminSecretKeyConfirm: '', ...o });
@@ -68,4 +68,19 @@ test('a tab takes the new bootstrap keys only when it signed with the replaced o
   expect(keysAfterSetup(answers, NO_ENV, 'AKIA-DANA', 'OLD')).toBeNull();
   expect(keysAfterSetup(answers, { ...NO_ENV, adminSecretKey: true }, 'OLD', 'OLD')).toBeNull();
   expect(keysAfterSetup(answers, { ...NO_ENV, adminAccessKeyId: true }, 'OLD', 'OLD')).toEqual({ ...taken, accessKeyId: 'OLD' });
+});
+
+// R18-5: the first-run wizard speaks plain words: it never names a config key or an environment variable.
+const CONFIG_KEY_OR_ENV = /\bDGP_[A-Z0-9_]+\b|\b[a-z]+(?:_[a-z0-9]+)+\b/;
+
+test('no wizard sentence names a config key or an environment variable', () => {
+  const sentences = [
+    ...Object.values(SETUP_TEXT).flatMap((v) => (typeof v === 'string' ? [v] : [])),
+    envBackendText('s3'),
+    envBackendText('filesystem'),
+    overwriteText(['the bucket policies'], ''),
+    overwriteText(null, 'The check failed.'),
+    appliedWarningsTitle(2),
+  ];
+  expect(sentences.filter((t) => CONFIG_KEY_OR_ENV.test(t))).toEqual([]);
 });

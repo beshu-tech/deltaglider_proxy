@@ -3,6 +3,7 @@
  * `no_overwrite` (the server never replaces an object unasked). The rules
  * and words are pure (renameNext.test.tsx drives them through the dialog).
  */
+import { nameSegmentError } from '../nameSegment';
 import type { BulkTransferOutcome } from '../bulkTransfer';
 import { getFileName } from '../utils';
 
@@ -22,6 +23,8 @@ export function renameNameError(name: string, key: string): string | null {
   if (name.includes('/')) return 'A name cannot hold “/”: use Move To… for another folder';
   if (name === '.' || name === '..') return 'A name cannot be “.” or “..”';
   if (name.includes('\0')) return 'A name cannot hold a NUL character';
+  const segment = nameSegmentError(name, 'A name');
+  if (segment) return segment;
   if (new TextEncoder().encode(folderOf(key) + name).length > MAX_KEY_BYTES) return 'The name is too long: a full path holds 1,024 bytes at most';
   return null;
 }

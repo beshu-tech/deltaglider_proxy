@@ -1,3 +1,4 @@
+import { nameSegmentError } from '../nameSegment';
 import { type RowKey, parseRowKey } from '../rowKey';
 
 /**
@@ -87,7 +88,8 @@ export function keyPathError(path: string): string | null {
   if (path.split('/').some((seg) => seg === '.' || seg === '..')) {
     return `The path "${path}" contains a "." or ".." folder. Folder names cannot be "." or "..".`;
   }
-  return null;
+  const bad = path.split('/').map((seg) => nameSegmentError(seg, 'A folder name')).find((e) => e !== null);
+  return bad ? `${bad}.` : null;
 }
 
 /**

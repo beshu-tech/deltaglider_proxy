@@ -46,13 +46,21 @@ function linkLabel(url: string, inApp: string | null): string {
  *  text is its label ("How to check a backend"), not the URL. */
 export function splitLinkSegments(text: string): LinkSegment[] {
   const out: LinkSegment[] = [];
-  const re = /https:\/\/[^\s)"'<>]+/g;
+  // A deltaglider.com URL, any https URL, or a path of the in-app docs (`/_/docs/…`, as the proxy writes it in a refusal).
+  const re = /https:\/\/[^\s)"'<>]+|\/_\/docs\/[A-Za-z0-9/_.#-]+/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const trimmed = m[0].replace(/[.,;:!?]+$/, '');
     if (trimmed.length === 0) continue;
     if (m.index > last) out.push({ kind: 'text', text: text.slice(last, m.index) });
+    if (trimmed.startsWith('/_/docs/')) {
+      // The same route as the deltaglider.com form: one flat id, then the anchor.
+      const [path, anchor] = trimmed.slice('/_/docs/'.length).split('#', 2);
+      out.push({ kind: 'link', text: 'Open the docs page', href: `/_/docs/${pathToId(path)}${anchor ? `#${anchor}` : ''}` });
+      last = m.index + trimmed.length;
+      continue;
+    }
     const inApp = docsUrlToInAppHref(trimmed);
     out.push({ kind: 'link', text: linkLabel(trimmed, inApp), href: inApp ?? trimmed });
     last = m.index + trimmed.length;

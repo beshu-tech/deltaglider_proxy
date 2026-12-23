@@ -89,7 +89,7 @@ export const SETUP_TEXT = {
   s3ConnectTitle: 'Connect to your S3-compatible store',
   s3ConnectCaption: 'Enter the endpoint and credentials. Test the connection before you continue. You cannot go on until the test passes, because a typo is easier to find now than later.',
   s3ConnectEnvCaption: 'Environment variables connect this proxy to its S3 store. Their values are shown below.',
-  endpointHelp: 'Leave empty for AWS default. Start with https://. The proxy refuses an http:// or loopback endpoint (such as a local MinIO) unless you set allow_local: true on the backend in the YAML file, or DGP_BACKEND_ALLOW_LOCAL=true, so this wizard cannot set one up.',
+  endpointHelp: 'Leave empty for AWS default. Start with https://. The proxy refuses an http:// or loopback endpoint (such as a local MinIO) unless an administrator allows it for the backend in the configuration file, so this wizard cannot set one up.',
   regionHelp: 'Region of the S3 endpoint. Required by AWS SigV4; many S3-compatible stores accept any value.',
   accessKeyHelp: 'Access key the proxy uses to reach the upstream S3 backend.',
   secretKeyHelp: 'Secret paired with the access key ID. Stored in the backend config; never exposed to S3 clients.',

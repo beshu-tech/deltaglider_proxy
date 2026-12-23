@@ -2,6 +2,7 @@
  * Pure rules of the Objects screen: row order, the words of the counts and
  * of the destructive dialogs. React-free (objectsView.test.ts).
  */
+import { nameSegmentError } from '../nameSegment';
 import { downBackendVerb } from '../backendHealth';
 import { buildRows, sortRows, type BrowserRow, type SortState } from '../browserNav';
 import { count } from '../bulkBatches';
@@ -136,6 +137,8 @@ export function folderNameError(name: string, prefix: string, folders: string[])
   if (name.includes('/')) return 'A folder name cannot hold “/”';
   if (name === '.' || name === '..') return 'A folder name cannot be “.” or “..”';
   if (name.includes('\0')) return 'A folder name cannot hold a NUL character';
+  const segment = nameSegmentError(name, 'A folder name');
+  if (segment) return segment;
   if (new TextEncoder().encode(`${prefix}${name}/`).length > MAX_KEY_BYTES) return 'The name is too long: a full path holds 1,024 bytes at most';
   if (folders.includes(`${prefix}${name}/`)) return `A folder named “${name}” already exists here`;
   return null;
