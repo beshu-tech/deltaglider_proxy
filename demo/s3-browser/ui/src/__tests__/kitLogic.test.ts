@@ -15,8 +15,10 @@ describe('kit logic', () => {
   test('a select on a phone stacks under its label only when the chosen value is long, whatever the longest option is', () => {
     expect(isLongChoice('Every bucket')).toBe(false);
     expect(isLongChoice('Every status')).toBe(false);
-    expect(isLongChoice('r'.repeat(18))).toBe(false);
-    expect(isLongChoice('r'.repeat(19))).toBe(true);
+    expect(isLongChoice('r'.repeat(14))).toBe(false);
+    expect(isLongChoice('r'.repeat(15))).toBe(true);
+    // 17 digits are 143 px at 14 px: more than the 158 px that a select of a 390 px row may take.
+    expect(isLongChoice('e2e-1797984424448')).toBe(true);
     expect(isLongChoice('releases-mirror-of-the-long-name-bucket')).toBe(true);
   });
 

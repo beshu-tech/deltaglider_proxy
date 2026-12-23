@@ -1,7 +1,7 @@
 // Pure helpers of the kit: no JSX, so the component files stay Fast Refresh boundaries.
 
 /** A chosen value of more characters than this does not fit beside its label on a phone (half the row). */
-const LONG_CHOICE_CHARS = 18;
+const LONG_CHOICE_CHARS = 14;
 
 /** True when the chosen label needs the whole row of a select on a phone. Pure. */
 export function isLongChoice(label: string): boolean {

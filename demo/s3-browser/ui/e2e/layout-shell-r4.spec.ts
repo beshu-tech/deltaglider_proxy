@@ -71,6 +71,8 @@ test.describe('open access', () => {
     test('no dropdown and no placeholder of a Settings page is clipped', async ({ page, baseURL }) => {
       test.setTimeout(120_000);
       await signIn(page, baseURL);
+      // A bucket of 17 digits and letters is the value that a select of the page may hold (other specs create such names).
+      expect((await page.context().request.put('/a-179798442444800')).ok()).toBe(true);
       const clipped: string[] = [];
       for (const path of SETTINGS) {
         await ready(page, path);
