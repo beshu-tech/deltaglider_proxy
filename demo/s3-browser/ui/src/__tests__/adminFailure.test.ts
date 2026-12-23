@@ -26,6 +26,15 @@ describe('the kind of an admin failure', () => {
     expect(isSessionExpired(new ApiError('x', 404, undefined, 'not found'))).toBe(false);
   });
 
+  test('an admin at an address the rule does not allow gets its own sentence, stays on the page and is not asked to sign in', () => {
+    const e = new ApiError('x', 403, 'admin_address_not_allowed');
+    expect(adminFailureKind(e)).toBe('other-address');
+    expect(ADMIN_FAILURE['other-address']).toEqual({ text: 'Your account can use the admin pages only from other network addresses.', action: 'stay' });
+    expect(isSessionExpired(e)).toBe(false);
+    expect(plainError(e, 'The proxy could not save.').text).toBe('Your account can use the admin pages only from other network addresses.');
+    expect(failureText(e, 'The proxy could not save.')).toBe('Your account can use the admin pages only from other network addresses.');
+  });
+
   test('every kind has one sentence and one action', () => {
     expect(goneText('user')).toBe('This user no longer exists.');
     expect(ADMIN_FAILURE['not-admin']).toEqual({ text: 'You are no longer an administrator.', action: 'leave-admin' });

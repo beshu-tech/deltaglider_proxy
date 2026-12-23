@@ -28,10 +28,12 @@ test('a 403 not_admin tells the app that the account is lost, and the caller sti
 test('a 403 of another cause (a browser-only session asks for an admin page on its own), a 404 and the session probe tell nothing', async () => {
   http.on('PUT', '/_/api/admin/groups/1', () => json({ error: 'iam_declarative', message: 'No.' }, 403));
   http.on('GET', '/_/api/admin/backends', () => json({ error: 'admin_session_required', message: 'No.' }, 403));
+  http.on('GET', '/_/api/admin/users', () => json({ error: 'admin_address_not_allowed', message: 'No.' }, 403));
   http.on('GET', '/_/api/admin/groups/2', () => json({ message: 'not found' }, 404));
   http.on('GET', '/_/api/admin/session', () => json({ error: 'not_admin' }, 403));
   await adminFetch('/api/admin/groups/1', 'PUT', {});
   await adminFetch('/api/admin/backends');
+  await adminFetch('/api/admin/users');
   await adminFetch('/api/admin/groups/2');
   await adminFetch('/api/admin/session');
   expect(lost).not.toHaveBeenCalled();
