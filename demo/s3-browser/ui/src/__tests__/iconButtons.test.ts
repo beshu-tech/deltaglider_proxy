@@ -54,3 +54,27 @@ test('a classic switch with no text names itself through LabelledSwitch, so its 
     .flatMap((s) => switchesWithAriaLabel(s.file, s.text));
   expect(hits).toEqual([]);
 });
+
+// R16-7: a link that names itself with aria-label (an icon-only link) also shows that name as a tooltip, in both interfaces.
+function namedLinksWithoutTitle(file: string, text: string): string[] {
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const hits: string[] = [];
+  const attr = (n: ts.JsxOpeningLikeElement, name: string) => n.attributes.properties.some((p) => ts.isJsxAttribute(p) && p.name.getText() === name);
+  const visit = (n: ts.Node) => {
+    const el = ts.isJsxOpeningElement(n) ? n.parent : undefined;
+    const hasText = !!el && el.children.some((c) => ts.isJsxText(c) && /\w/.test(c.text));
+    if ((ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningElement(n)) && ['a', 'Link'].includes(n.tagName.getText()) && attr(n, 'aria-label') && !attr(n, 'title') && !hasText) {
+      hits.push(`${file}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return hits;
+}
+
+test('a link that names itself with aria-label has a title', () => {
+  expect(files.flatMap((s) => namedLinksWithoutTitle(s.file, s.text))).toEqual([]);
+  expect(namedLinksWithoutTitle('x.tsx', '<a href="/" aria-label="Home"><Icon /></a>')).toHaveLength(1);
+  expect(namedLinksWithoutTitle('x.tsx', '<a href="/" aria-label="Home" title="Home" />')).toHaveLength(0);
+  expect(namedLinksWithoutTitle('x.tsx', '<a href="/" aria-label="Sign in with X"><Icon />Sign in with X</a>')).toHaveLength(0);
+});

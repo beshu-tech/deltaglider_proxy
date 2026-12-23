@@ -139,6 +139,7 @@ export default function Breadcrumb({ bucket, prefix, onNavigate, canAdmin = fals
             href={hrefFor('')}
             onClick={onCrumbClick('')}
             aria-label="Home"
+            title="Home"
             style={{ color: prefix ? TEXT_SECONDARY : ACCENT_BLUE, fontSize: 14, flexShrink: 0, transition: 'color 0.15s', textDecoration: 'none', cursor: 'pointer' }}
           >
             <HomeFilled aria-hidden="true" />
@@ -209,6 +210,7 @@ export default function Breadcrumb({ bucket, prefix, onNavigate, canAdmin = fals
                   href={hrefFor(seg.prefix)}
                   onClick={onCrumbClick(seg.prefix)}
                   aria-label={seg.collapsed ? 'Parent folder' : undefined}
+                  title={seg.collapsed ? 'Parent folder' : undefined}
                   style={{ ...segmentBase, color: TEXT_SECONDARY, maxWidth: 140, transition: 'color 0.15s', ...(seg.collapsed ? { minWidth: 24, justifyContent: 'center' } : {}) }}
                 >
                   {seg.collapsed ? seg.label : <TruncatedName text={seg.label} />}

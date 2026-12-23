@@ -13,11 +13,11 @@ import '@fontsource-variable/fraunces/full.css'
 import './theme.css'
 import { installThemeVars } from './themeVars'
 import { installModalFocusReturn } from './modalFocus'
-import { installClearButtonTitles } from './kit/clearTitles'
+import { installControlTitles } from './kit/controlTitles'
 
 installThemeVars()
 installModalFocusReturn()
-installClearButtonTitles()
+installControlTitles()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
