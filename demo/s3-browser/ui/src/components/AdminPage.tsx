@@ -161,6 +161,11 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
   }, [navigate, adminPath, markPushed]);
   const openYamlModal = useCallback((mode: 'import' | 'export') => openModal('yaml', mode), [openModal]);
   const openIamYamlModal = useCallback((mode: 'import' | 'export') => openModal('iam', mode), [openModal]);
+  // An applied import reloads the page: the URL must not carry the dialog into the reload.
+  const reloadWithoutModal = useCallback(() => {
+    navigate(buildViewUrl('admin', adminPath), { replace: true });
+    window.location.reload();
+  }, [navigate, adminPath]);
   const openedModal = overlayQuery.modal ?? null;
   const closeModal = useCallback(() => {
     setDismissed(openedModal);
@@ -353,7 +358,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
           // from the updated /config endpoint. The alternative (piping
           // refresh signals to every tab's child component) is too
           // fragile for a surface this cross-cutting.
-          window.location.reload();
+          reloadWithoutModal();
         }}
       />
       <FullIamYamlModal
@@ -363,7 +368,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
         onApplied={() => {
           // Full IAM was reconciled — reload so every IAM-aware panel
           // (Users, Groups, Auth providers) re-fetches from the DB.
-          window.location.reload();
+          reloadWithoutModal();
         }}
       />
       <ReloginModal />
