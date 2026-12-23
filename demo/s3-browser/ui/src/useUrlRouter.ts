@@ -1,6 +1,7 @@
 import { confirmDialog } from './confirmDialog';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDirtySections } from './useDirtySection';
+import { isClassicSearch, withParams } from './nextUi';
 import { closeTopOverlay, hasOpenOverlay } from './kit/overlayStack';
 import { holdsUnsavedInput, pendingDropQuestion, pendingLeaveQuestion } from './leaveGuard';
 import {
@@ -32,6 +33,13 @@ function readLocation(): UrlLocation {
   const { view, subPath } = parseViewLocation(window.location.pathname);
   const browser = parseBrowserLocation(window.location.pathname, window.location.search);
   return { view, subPath, browser, search: window.location.search };
+}
+
+/** A move inside a tab that asked for the classic interface keeps `ui=classic`; `ui=next` is never carried, it is a choice of its own link. */
+function carryClassicFlag(fromUrl: string, toUrl: string): string {
+  const q = (u: string) => new URLSearchParams(u.includes('?') ? u.slice(u.indexOf('?') + 1).split('#')[0] : '');
+  if (toUrl.includes('#') || q(toUrl).has('ui') || !isClassicSearch(`?${q(fromUrl)}`)) return toUrl;
+  return withParams(toUrl, { ui: 'classic' });
 }
 
 function currentUrl(): string {
@@ -139,9 +147,10 @@ export function useUrlRouter(): UrlRouter {
 
   const navigate = useCallback((url: string, opts?: { replace?: boolean; asked?: boolean }) => {
     // `url` is already BASE-prefixed by build*Url; tolerate a missing BASE.
-    const fullPath = url.startsWith(BASE)
+    const base = url.startsWith(BASE)
       ? url
       : BASE + url.replace(/^\//, '');
+    const fullPath = carryClassicFlag(currentUrl(), base);
     if (currentUrl() === fullPath) {
       return;
     }

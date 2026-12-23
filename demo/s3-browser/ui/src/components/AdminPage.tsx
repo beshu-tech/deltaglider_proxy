@@ -136,11 +136,11 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
   const gate = useAdminGate('classic');
   const { authed } = gate;
   const [pendingGroupId, setPendingGroupId] = useState<number | null>(null);
-  // YAML import/export modal state. Mode flips between 'import'
-  // (paste YAML → validate → apply) and 'export' (fetch current
-  // canonical YAML → copy to clipboard).
-  const [yamlModalMode, setYamlModalMode] = useState<'import' | 'export' | null>(null);
-  const [iamYamlMode, setIamYamlMode] = useState<'import' | 'export' | null>(null);
+  // The YAML modals are the URL's `?modal=yaml|iam` (+ `mode=export`), so a reload, a shared link and Forward reopen them.
+  const overlayQuery = parseAdminQuery(search ?? '');
+  const overlayMode = overlayQuery.mode === 'export' ? 'export' : 'import';
+  const yamlModalMode = overlayQuery.modal === 'yaml' ? overlayMode : null;
+  const iamYamlMode = overlayQuery.modal === 'iam' ? overlayMode : null;
   const backup = useBackupImportExport();
   const adminConfig = useAdminConfig({ enabled: authed && canAdmin });
 
@@ -149,35 +149,13 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
   // the page. On direct-load/shared link, closeOverlay replaces the URL.
   const { markPushed, closeOverlay } = useOverlayClose();
 
-  const openYamlModal = useCallback((mode: 'import' | 'export') => {
-    setYamlModalMode(mode);
-    navigate(buildViewUrl('admin', adminPath, { modal: 'yaml' }));
+  const openModal = useCallback((modal: 'yaml' | 'iam', mode: 'import' | 'export') => {
+    navigate(buildViewUrl('admin', adminPath, mode === 'export' ? { modal, mode } : { modal }));
     markPushed();
   }, [navigate, adminPath, markPushed]);
-
-  const closeYamlModal = useCallback(() => {
-    closeOverlay(buildViewUrl('admin', adminPath), navigate);
-    setYamlModalMode(null);
-  }, [closeOverlay, navigate, adminPath]);
-
-  const openIamYamlModal = useCallback((mode: 'import' | 'export') => {
-    setIamYamlMode(mode);
-    navigate(buildViewUrl('admin', adminPath, { modal: 'iam' }));
-    markPushed();
-  }, [navigate, adminPath, markPushed]);
-
-  const closeIamYamlModal = useCallback(() => {
-    closeOverlay(buildViewUrl('admin', adminPath), navigate);
-    setIamYamlMode(null);
-  }, [closeOverlay, navigate, adminPath]);
-
-  // Sync modal state with URL on Back/Forward (popstate). When the URL
-  // no longer carries ?modal=…, close the corresponding modal.
-  useEffect(() => {
-    const q = parseAdminQuery(search ?? '');
-    if (q.modal !== 'yaml' && yamlModalMode !== null) setYamlModalMode(null);
-    if (q.modal !== 'iam' && iamYamlMode !== null) setIamYamlMode(null);
-  }, [search, yamlModalMode, iamYamlMode]);
+  const openYamlModal = useCallback((mode: 'import' | 'export') => openModal('yaml', mode), [openModal]);
+  const openIamYamlModal = useCallback((mode: 'import' | 'export') => openModal('iam', mode), [openModal]);
+  const closeModal = useCallback(() => closeOverlay(buildViewUrl('admin', adminPath), navigate), [closeOverlay, navigate, adminPath]);
 
   // Global keyboard shortcuts (Wave 10 / 10.1 §10.3):
   //
@@ -359,7 +337,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
       <YamlImportExportModal
         open={yamlModalMode !== null}
         mode={yamlModalMode ?? 'export'}
-        onClose={closeYamlModal}
+        onClose={closeModal}
         onApplied={() => {
           // Soft refresh — reload the page so every panel re-fetches
           // from the updated /config endpoint. The alternative (piping
@@ -371,7 +349,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
       <FullIamYamlModal
         open={iamYamlMode !== null}
         mode={iamYamlMode ?? 'export'}
-        onClose={closeIamYamlModal}
+        onClose={closeModal}
         onApplied={() => {
           // Full IAM was reconciled — reload so every IAM-aware panel
           // (Users, Groups, Auth providers) re-fetches from the DB.
