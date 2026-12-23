@@ -104,17 +104,6 @@ interface Props {
   onClose: () => void;
 }
 
-/**
- * Escape inside an open dropdown (an autocomplete, a select) closes the
- * dropdown only. The drawer closes on Escape too, and it listens on an
- * ancestor of the field, so the key must stop at the field.
- */
-function stopEscapeFromOpenDropdown(e: React.KeyboardEvent) {
-  if (e.key !== 'Escape') return;
-  const t = e.target as HTMLElement | null;
-  if (t?.getAttribute('aria-expanded') === 'true') e.stopPropagation();
-}
-
 /** The drawer title: one line; a long rule name is cut in the middle (D5). */
 const TITLE_ROW: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 };
 
@@ -500,7 +489,7 @@ export default function JobDrawer({
         )
       }
     >
-      <div onKeyDown={stopEscapeFromOpenDropdown}>
+      <>
       {walk && (
         <div
           style={{
@@ -587,7 +576,7 @@ export default function JobDrawer({
             : []),
         ]}
       />
-      </div>
+      </>
     </Drawer>
   );
 }

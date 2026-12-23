@@ -190,6 +190,8 @@ export default function SimpleAutoComplete({
               const pick = flatEntries[Math.min(highlightIndex, flatEntries.length - 1)];
               if (pick) applyOption(pick.value);
             } else if (e.key === 'Escape') {
+              // An open list takes this Esc: the drawer or dialog around the field stays.
+              if (showDrop) e.stopPropagation();
               e.preventDefault();
               setOpen(false);
             }
