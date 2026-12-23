@@ -143,6 +143,7 @@ async fn test_update_provider_partial() {
             server.endpoint(),
             id
         ))
+        .header("if-match", "*")
         .json(&json!({"enabled": false}))
         .send()
         .await
@@ -165,6 +166,7 @@ async fn test_delete_provider() {
             server.endpoint(),
             id
         ))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();
@@ -324,6 +326,7 @@ async fn test_update_and_delete_mapping_rule() {
             server.endpoint(),
             rule_id
         ))
+        .header("if-match", "*")
         .json(&json!({"match_value": "new.com"}))
         .send()
         .await
@@ -339,6 +342,7 @@ async fn test_update_and_delete_mapping_rule() {
             server.endpoint(),
             rule_id
         ))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();
@@ -372,6 +376,7 @@ async fn mapping_mutations_rebuild_iam_index() {
             "{}/_/api/admin/ext-auth/mappings/{}",
             endpoint, rule_id
         ))
+        .header("if-match", "*")
         .json(&json!({"match_value": "new.com"}))
         .send()
         .await
@@ -386,6 +391,7 @@ async fn mapping_mutations_rebuild_iam_index() {
             "{}/_/api/admin/ext-auth/mappings/{}",
             endpoint, rule_id
         ))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();
@@ -417,6 +423,7 @@ async fn provider_mutations_bump_ext_auth_version() {
             "{}/_/api/admin/ext-auth/providers/{}",
             endpoint, pid
         ))
+        .header("if-match", "*")
         .json(&json!({"display_name": "ACME Updated"}))
         .send()
         .await
@@ -431,6 +438,7 @@ async fn provider_mutations_bump_ext_auth_version() {
             "{}/_/api/admin/ext-auth/providers/{}",
             endpoint, pid
         ))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();
@@ -584,6 +592,7 @@ async fn test_whoami_disabled_provider_excluded() {
             server.endpoint(),
             id
         ))
+        .header("if-match", "*")
         .json(&json!({"enabled": false}))
         .send()
         .await
@@ -824,6 +833,7 @@ async fn put_provider(
             "{}/_/api/admin/ext-auth/providers/{}",
             endpoint, id
         ))
+        .header("if-match", "*")
         .json(&body)
         .send()
         .await
@@ -984,15 +994,24 @@ async fn a_stale_write_of_an_iam_row_is_refused_and_changes_nothing() {
         assert_eq!(stored[field], theirs, "{route}: the first edit is kept");
         assert_eq!(stored["version"], first["version"], "{route}");
 
-        // No If-Match: not checked (scripts).
-        assert_eq!(put(&mine, None).await.unwrap().status(), StatusCode::OK);
+        // No If-Match: refused; `*` writes over any version.
+        let none = put(&mine, None).await.unwrap();
+        assert_eq!(none.status(), StatusCode::PRECONDITION_REQUIRED, "{route}");
+        assert_eq!(
+            none.json::<serde_json::Value>().await.unwrap()["error"],
+            "version_required"
+        );
+        assert_eq!(
+            put(&mine, Some("*")).await.unwrap().status(),
+            StatusCode::OK
+        );
     }
 
     // A key rotation is checked too; a membership change is no edit of the row.
     let id = user["id"].as_i64().unwrap();
     let rotate = admin
         .post(format!("{api}/users/{id}/rotate-keys"))
-        .header("If-Match", "\"stale\"");
+        .header("If-Match", format!("\"{}\"", "0".repeat(32)));
     assert_eq!(rotate.send().await.unwrap().status(), StatusCode::CONFLICT);
     let users = format!("{api}/users");
     let before = listed(&admin, &users, id).await;

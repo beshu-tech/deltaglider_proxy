@@ -760,6 +760,7 @@ async fn test_disabled_user_rejected() {
             h.server.endpoint(),
             temp_user.id
         ))
+        .header("if-match", "*")
         .json(&json!({ "enabled": false }))
         .send()
         .await

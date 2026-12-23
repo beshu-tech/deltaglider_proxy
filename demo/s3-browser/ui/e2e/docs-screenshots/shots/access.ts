@@ -75,7 +75,7 @@ type Rule = { id: number };
 async function removeProviders(): Promise<void> {
   const ctx = await adminApi();
   const list = await json<Provider[]>(ctx.get('/_/api/admin/ext-auth/providers'), 'providers');
-  for (const p of list) await ctx.delete(`/_/api/admin/ext-auth/providers/${p.id}`);
+  for (const p of list) await ctx.delete(`/_/api/admin/ext-auth/providers/${p.id}`, { headers: { 'If-Match': '*' } });
   await ctx.dispose();
 }
 
@@ -87,7 +87,7 @@ async function oktaWithoutRules(): Promise<void> {
     await json(ctx.post('/_/api/admin/ext-auth/providers', { data: OKTA }), 'create okta');
   }
   const rules = await json<Rule[]>(ctx.get('/_/api/admin/ext-auth/mappings'), 'mappings');
-  for (const r of rules) await ctx.delete(`/_/api/admin/ext-auth/mappings/${r.id}`);
+  for (const r of rules) await ctx.delete(`/_/api/admin/ext-auth/mappings/${r.id}`, { headers: { 'If-Match': '*' } });
   await ctx.dispose();
 }
 
@@ -107,7 +107,7 @@ async function sent(p: Promise<Reply>, what: string): Promise<void> {
 async function withoutUser(page: Page, name: string): Promise<void> {
   const users = await json<Named[]>(page.request.get('/_/api/admin/users'), 'users');
   const u = users.find((x) => x.name === name);
-  if (u) await sent(page.request.delete(`/_/api/admin/users/${u.id}`, { headers: { Origin: BASE } }), `delete ${name}`);
+  if (u) await sent(page.request.delete(`/_/api/admin/users/${u.id}`, { headers: { Origin: BASE, 'If-Match': '*' } }), `delete ${name}`);
   await page.reload();
 }
 
@@ -121,7 +121,7 @@ async function restoreUser(api: APIRequestContext, name: string): Promise<void> 
 async function withoutEngineering(page: Page): Promise<void> {
   const groups = await json<Named[]>(page.request.get('/_/api/admin/groups'), 'groups');
   const g = groups.find((x) => x.name === ENGINEERING.name);
-  if (g) await sent(page.request.delete(`/_/api/admin/groups/${g.id}`, { headers: { Origin: BASE } }), 'delete Engineering');
+  if (g) await sent(page.request.delete(`/_/api/admin/groups/${g.id}`, { headers: { Origin: BASE, 'If-Match': '*' } }), 'delete Engineering');
   await page.reload();
 }
 

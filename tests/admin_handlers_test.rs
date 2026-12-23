@@ -1066,6 +1066,7 @@ async fn groups_crud_members_clone_and_errors() {
     let put = |id: i64, body: Value| {
         admin
             .put(format!("{ep}/_/api/admin/groups/{id}"))
+            .header("if-match", "*")
             .json(&body)
             .send()
     };
@@ -1170,7 +1171,12 @@ async fn groups_crud_members_clone_and_errors() {
     assert_audited(&admin, &ep, "remove_member", "g-bob").await;
 
     // Delete.
-    let del = |id: i64| admin.delete(format!("{ep}/_/api/admin/groups/{id}")).send();
+    let del = |id: i64| {
+        admin
+            .delete(format!("{ep}/_/api/admin/groups/{id}"))
+            .header("if-match", "*")
+            .send()
+    };
     assert_eq!(del(gid).await.unwrap().status(), StatusCode::NO_CONTENT);
     assert_eq!(del(gid).await.unwrap().status(), StatusCode::NOT_FOUND);
     assert_audited(&admin, &ep, "delete_group", "team").await;
@@ -1209,6 +1215,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     let (code, v) = json_of(
         admin
             .post(format!("{ep}/_/api/admin/users/{id}/rotate-keys"))
+.header("if-match", "*")
             .json(&json!({ "access_key_id": "ROTATEDKEY0001", "secret_access_key": "rotated-secret-0001" }))
             .send()
             .await
@@ -1232,6 +1239,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     let (code, v) = json_of(
         admin
             .post(format!("{ep}/_/api/admin/users/{id}/rotate-keys"))
+            .header("if-match", "*")
             .send()
             .await
             .unwrap(),
@@ -1241,6 +1249,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     assert_ne!(v["access_key_id"], "ROTATEDKEY0001");
     let code = admin
         .post(format!("{ep}/_/api/admin/users/999999/rotate-keys"))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap()
@@ -1253,6 +1262,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
         let (code, v) = json_of(
             admin
                 .post(format!("{ep}/_/api/admin/users/{id}/rotate-keys"))
+                .header("if-match", "*")
                 .json(&json!({ "access_key_id": bad, "secret_access_key": "s3cr3t-value" }))
                 .send()
                 .await
@@ -1265,6 +1275,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     let (code, v) = json_of(
         admin
             .post(format!("{ep}/_/api/admin/users/{id}/rotate-keys"))
+            .header("if-match", "*")
             .json(&json!({ "secret_access_key": "" }))
             .send()
             .await
@@ -1275,6 +1286,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     let (code, v) = json_of(
         admin
             .put(format!("{ep}/_/api/admin/users/{id}"))
+            .header("if-match", "*")
             .json(&json!({ "secret_access_key": "" }))
             .send()
             .await
@@ -1324,7 +1336,12 @@ async fn users_rotate_clone_delete_and_empty_name() {
     );
     assert_eq!(s3_status(&server, &cak, &csk).await, 200);
     let cid = c["id"].as_i64().unwrap();
-    let del = |i: i64| admin.delete(format!("{ep}/_/api/admin/users/{i}")).send();
+    let del = |i: i64| {
+        admin
+            .delete(format!("{ep}/_/api/admin/users/{i}"))
+            .header("if-match", "*")
+            .send()
+    };
     assert_eq!(del(cid).await.unwrap().status(), StatusCode::NO_CONTENT);
     assert_eq!(s3_status(&server, &cak, &csk).await, 403);
     assert_eq!(del(cid).await.unwrap().status(), StatusCode::NOT_FOUND);
@@ -1332,6 +1349,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
 
     let code = admin
         .put(format!("{ep}/_/api/admin/users/{id}"))
+        .header("if-match", "*")
         .json(&json!({ "name": "" }))
         .send()
         .await
@@ -1358,6 +1376,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     assert_eq!(code, StatusCode::CONFLICT, "a clone onto a taken name");
     let code = admin
         .put(format!("{ep}/_/api/admin/users/999999"))
+        .header("if-match", "*")
         .json(&json!({ "name": "nobody" }))
         .send()
         .await
@@ -1416,6 +1435,7 @@ async fn user_edit_with_new_keys_is_one_atomic_request() {
     let put = |body: Value| {
         admin
             .put(format!("{ep}/_/api/admin/users/{id}"))
+            .header("if-match", "*")
             .json(&body)
             .send()
     };
@@ -1545,6 +1565,7 @@ async fn group_edit_with_members_is_one_atomic_request() {
     let put = |body: Value| {
         admin
             .put(format!("{ep}/_/api/admin/groups/{gid}"))
+            .header("if-match", "*")
             .json(&body)
             .send()
     };
@@ -1653,6 +1674,7 @@ async fn group_edit_keeps_a_member_change_that_another_writer_made() {
     let (code, v) = json_of(
         admin
             .put(format!("{ep}/_/api/admin/groups/{gid}"))
+            .header("if-match", "*")
             .json(&json!({ "description": "edited" }))
             .send()
             .await
@@ -1675,6 +1697,7 @@ async fn group_edit_keeps_a_member_change_that_another_writer_made() {
     let (code, v) = json_of(
         admin
             .put(format!("{ep}/_/api/admin/groups/{gid}"))
+            .header("if-match", "*")
             .json(&json!({ "remove_member_ids": [bob] }))
             .send()
             .await
@@ -1840,6 +1863,7 @@ async fn oauth_authorize_reports_an_unreachable_provider_and_crud_errors() {
     ] {
         let code = admin
             .request(method.clone(), format!("{ep}/_/api/admin/ext-auth/{path}"))
+            .header("if-match", "*")
             .json(
                 &json!({ "name": "x", "match_type": "email_exact", "match_field": "email",
                            "match_value": "a@b.c", "group_id": 1 }),
@@ -1852,6 +1876,7 @@ async fn oauth_authorize_reports_an_unreachable_provider_and_crud_errors() {
     }
     let code = admin
         .delete(format!("{ep}/_/api/admin/ext-auth/providers/{pid}"))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap()
@@ -2483,6 +2508,7 @@ async fn a_provider_type_other_than_oidc_is_refused() {
     let (code, body) = json_of(
         admin
             .put(format!("{ep}/_/api/admin/ext-auth/providers/{}", p["id"]))
+            .header("if-match", "*")
             .json(&json!({ "provider_type": "okta" }))
             .send()
             .await
@@ -2595,6 +2621,7 @@ async fn admin_error_bodies_keep_their_shape() {
             "user missing",
             admin
                 .put(api("/users/999999"))
+                .header("if-match", "*")
                 .json(&json!({ "name": "x" })),
             StatusCode::NOT_FOUND,
             err("not_found", "not found"),
@@ -2620,7 +2647,9 @@ async fn admin_error_bodies_keep_their_shape() {
         ),
         (
             "mapping missing",
-            admin.delete(api("/ext-auth/mappings/999999")),
+            admin
+                .delete(api("/ext-auth/mappings/999999"))
+                .header("if-match", "*"),
             StatusCode::NOT_FOUND,
             err("not_found", "Not found: Mapping rule ID 999999"),
         ),
@@ -3105,6 +3134,7 @@ async fn trace_with_a_user_names_the_deciding_rule_and_its_source() {
     let (code, v) = json_of(
         admin
             .put(format!("{ep}/_/api/admin/groups/{gid}"))
+            .header("if-match", "*")
             .json(&json!({ "add_member_ids": [id] }))
             .send()
             .await
@@ -3151,6 +3181,7 @@ async fn trace_with_a_user_names_the_deciding_rule_and_its_source() {
     let (code, v) = json_of(
         admin
             .put(format!("{ep}/_/api/admin/users/{id}"))
+            .header("if-match", "*")
             .json(&json!({ "enabled": false }))
             .send()
             .await
@@ -3202,6 +3233,7 @@ async fn user_delete_refuses_the_callers_own_user() {
     assert_eq!(r.status(), StatusCode::OK);
     let (code, v) = json_of(
         me.delete(format!("{ep}/_/api/admin/users/{}", id(&a1)))
+            .header("if-match", "*")
             .send()
             .await
             .unwrap(),
@@ -3213,6 +3245,7 @@ async fn user_delete_refuses_the_callers_own_user() {
     // The session is still good, and the user is still there.
     let r = me
         .delete(format!("{ep}/_/api/admin/users/{}", id(&a2)))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();
@@ -3231,6 +3264,7 @@ async fn user_put_refuses_self_disable_and_the_last_admin() {
     let id = |u: &Value| u["id"].as_i64().unwrap();
     let put = |c: &reqwest::Client, uid: i64| {
         c.put(format!("{ep}/_/api/admin/users/{uid}"))
+            .header("if-match", "*")
             .json(&json!({ "enabled": false }))
             .send()
     };
@@ -3276,6 +3310,7 @@ async fn user_put_refuses_self_disable_and_the_last_admin() {
     let (code, v) = json_of(
         admin
             .put(format!("{ep}/_/api/admin/users/{}", id(&a1)))
+            .header("if-match", "*")
             .json(&json!({ "enabled": true }))
             .send()
             .await
@@ -3354,8 +3389,10 @@ async fn rotating_your_own_keys_keeps_you_signed_in_with_the_new_keys() {
         let other_tab = signed_in_as(&ep, &me_user).await;
         let req = if rotate {
             me.post(format!("{ep}/_/api/admin/users/{uid}/rotate-keys"))
+                .header("if-match", "*")
         } else {
             me.put(format!("{ep}/_/api/admin/users/{uid}"))
+                .header("if-match", "*")
                 .json(&json!({ "secret_access_key": "own-rotated-secret-0123456789abcdef" }))
         };
         let (code, rotated) = json_of(req.send().await.unwrap()).await;
@@ -3414,6 +3451,7 @@ async fn rotating_another_users_keys_ends_only_that_users_sessions() {
     let them = signed_in_as(&ep, &a2).await;
     let r = me
         .post(format!("{ep}/_/api/admin/users/{}/rotate-keys", a2["id"]))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();
@@ -3678,4 +3716,221 @@ async fn a_path_id_that_is_no_number_is_a_plain_400() {
             "{method} {path}: {message}"
         );
     }
+}
+
+/// Every versioned write (the list `src/api/admin/row_version.rs` pins as
+/// `VERSIONED_WRITES`) refuses a missing version (428), a version of the
+/// wrong type in the header or any `version` field in the body (400) and a
+/// stale version (409), and writes nothing in each case.
+#[tokio::test]
+async fn every_versioned_write_needs_a_current_version() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    let dana = create_user(
+        &admin,
+        &ep,
+        "dana",
+        json!([{ "actions": ["read"], "resources": ["*"] }]),
+    )
+    .await;
+    let uid = dana["id"].as_i64().unwrap();
+    let post = |p: &str, body: Value| {
+        let req = admin.post(api(p)).json(&body);
+        async move {
+            let r = req.send().await.unwrap();
+            assert_eq!(
+                r.status(),
+                StatusCode::CREATED,
+                "{}",
+                r.text().await.unwrap()
+            );
+            r.json::<Value>().await.unwrap()
+        }
+    };
+    let gid = post("/groups", json!({ "name": "Engineering" })).await["id"]
+        .as_i64()
+        .unwrap();
+    let pid = post(
+        "/ext-auth/providers",
+        json!({ "name": "corp-sso", "provider_type": "oidc", "enabled": false,
+                "client_id": "client", "client_secret": "secret-0123456789",
+                "issuer_url": "https://idp.example.com" }),
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let rid = post(
+        "/ext-auth/mappings",
+        json!({ "match_type": "email_domain", "match_value": "example.com", "group_id": gid }),
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let export = admin
+        .get(api("/config/declarative-iam-export?include_secrets=true"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let yaml = serde_json::from_str::<Value>(&export)
+        .ok()
+        .and_then(|v| v["yaml"].as_str().map(str::to_string))
+        .unwrap_or(export);
+
+    use reqwest::Method;
+    let routes: Vec<(Method, String, Option<Value>)> = vec![
+        (
+            Method::PUT,
+            format!("/users/{uid}"),
+            Some(json!({ "name": "dana2" })),
+        ),
+        (
+            Method::POST,
+            format!("/users/{uid}/rotate-keys"),
+            Some(json!({})),
+        ),
+        (Method::DELETE, format!("/users/{uid}"), None),
+        (
+            Method::PUT,
+            format!("/groups/{gid}"),
+            Some(json!({ "description": "x" })),
+        ),
+        (Method::DELETE, format!("/groups/{gid}"), None),
+        (
+            Method::PUT,
+            format!("/ext-auth/providers/{pid}"),
+            Some(json!({ "display_name": "x" })),
+        ),
+        (Method::DELETE, format!("/ext-auth/providers/{pid}"), None),
+        (
+            Method::PUT,
+            format!("/ext-auth/mappings/{rid}"),
+            Some(json!({ "priority": 5 })),
+        ),
+        (Method::DELETE, format!("/ext-auth/mappings/{rid}"), None),
+        (
+            Method::POST,
+            "/config/declarative-iam-apply".into(),
+            Some(json!({ "yaml": yaml })),
+        ),
+    ];
+    let state = || async {
+        let mut all = Vec::new();
+        for p in [
+            "/users",
+            "/groups",
+            "/ext-auth/providers",
+            "/ext-auth/mappings",
+        ] {
+            all.push(
+                admin
+                    .get(api(p))
+                    .send()
+                    .await
+                    .unwrap()
+                    .text()
+                    .await
+                    .unwrap(),
+            );
+        }
+        all
+    };
+    let before = state().await;
+    let stale = "0".repeat(32);
+    let mut wrong = Vec::new();
+    for (method, path, body) in &routes {
+        let mut cases: Vec<(&str, Option<String>, Option<Value>, StatusCode, &str)> = vec![
+            (
+                "no version",
+                None,
+                body.clone(),
+                StatusCode::PRECONDITION_REQUIRED,
+                "version_required",
+            ),
+            (
+                "number",
+                Some("123".into()),
+                body.clone(),
+                StatusCode::BAD_REQUEST,
+                "invalid_version",
+            ),
+            (
+                "bool",
+                Some("true".into()),
+                body.clone(),
+                StatusCode::BAD_REQUEST,
+                "invalid_version",
+            ),
+            (
+                "stale",
+                Some(format!("\"{stale}\"")),
+                body.clone(),
+                StatusCode::CONFLICT,
+                "stale_version",
+            ),
+        ];
+        if let Some(b) = body {
+            for v in [json!(5), json!(true), json!(stale)] {
+                let mut with = b.clone();
+                with["version"] = v;
+                cases.push((
+                    "body version",
+                    Some("*".into()),
+                    Some(with),
+                    StatusCode::BAD_REQUEST,
+                    "invalid_version",
+                ));
+            }
+        }
+        for (what, header, body, status, code) in cases {
+            let mut req = admin.request(method.clone(), api(path));
+            if let Some(h) = header {
+                req = req.header("if-match", h);
+            }
+            if let Some(b) = body {
+                req = req.json(&b);
+            }
+            let r = req.send().await.unwrap();
+            let got = r.status();
+            let v: Value = r.json().await.unwrap_or(Value::Null);
+            if got != status || v["error"] != code {
+                wrong.push(format!("{method} {path} {what}: {got} {v}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(state().await, before, "a refused write changed a row");
+}
+
+/// Test Connection of an endpoint that the proxy refuses says so in a plain
+/// sentence with the kind `endpoint`, not `credentials`, and names no setting.
+#[tokio::test]
+async fn test_connection_of_a_refused_endpoint_is_an_endpoint_error() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let v: Value = admin
+        .post(format!("{ep}/_/api/admin/test-s3"))
+        .json(&json!({
+            "endpoint": "http://169.254.169.254",
+            "access_key_id": "AKTEST", "secret_access_key": "secret-0123456789",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["success"], false, "{v}");
+    assert_eq!(v["error_kind"], "endpoint", "{v}");
+    let text = v["error"].as_str().unwrap();
+    assert!(text.contains("server configuration"), "{text}");
+    assert!(
+        !text.contains("allow_local") && !text.contains("DGP_"),
+        "{text}"
+    );
 }

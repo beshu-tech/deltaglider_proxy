@@ -19,7 +19,9 @@ use crate::iam::{
 };
 use crate::session::AuthMethod;
 
-use super::row_version::{check_if_match, versioned_user, Versioned};
+use super::row_version::{
+    check_if_match, versioned_user, RowPrecondition, Versioned, VersionedJson,
+};
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
 #[derive(Deserialize)]
@@ -355,7 +357,7 @@ pub async fn create_user(
 
     check_user_name(&body.name)?;
 
-    check_access_key_id(&access_key_id)?;
+    check_new_keys(&access_key_id, &secret_access_key)?;
 
     let mut perms = body.permissions.clone();
     normalize_permissions(&mut perms);
@@ -394,14 +396,14 @@ pub async fn clone_user(
     State(state): State<Arc<AdminState>>,
     AdminPath(user_id): AdminPath<i64>,
     headers: HeaderMap,
-    body: Option<Json<CloneUserRequest>>,
+    body: Option<AdminJson<CloneUserRequest>>,
 ) -> Result<(StatusCode, Json<Versioned<IamUser>>), AdminError> {
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
-    let body = body.map(|Json(body)| body);
+    let body = body.map(|AdminJson(body)| body);
     let source = db.get_user_by_id(user_id).inspect_err(|e| {
         tracing::warn!("Failed to load source user {} for clone: {}", user_id, e);
     })?;
@@ -468,7 +470,8 @@ pub async fn update_user(
     AdminPath(user_id): AdminPath<i64>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     headers: HeaderMap,
-    AdminJson(body): AdminJson<UpdateUserRequest>,
+    sent: RowPrecondition,
+    VersionedJson(body): VersionedJson<UpdateUserRequest>,
 ) -> Result<axum::response::Response, AdminError> {
     let db = state
         .config_db
@@ -476,7 +479,7 @@ pub async fn update_user(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    check_if_match(&headers, &db.get_user_by_id(user_id)?)?;
+    check_if_match(&sent, &db.get_user_by_id(user_id)?)?;
 
     // A disable is judged as the batch judges it: own user and last admin are 409.
     if body.enabled == Some(false) {
@@ -823,7 +826,7 @@ fn plan_key_rotation(
     let secret = secret_access_key
         .map(str::to_string)
         .unwrap_or_else(iam::generate_secret_access_key);
-    check_rotation_keys(new_key, &secret)?;
+    check_new_keys(new_key, &secret)?;
     Ok(Some(KeyRotation {
         access_key_id: new_key.to_string(),
         secret_access_key: secret,
@@ -831,12 +834,12 @@ fn plan_key_rotation(
     }))
 }
 
-/// THE rule for keys that a rotation stores, on both paths: a usable access
-/// key id, and a secret that is not empty (an empty secret would sign with
-/// an empty key). 400 before anything is written.
-fn check_rotation_keys(access_key_id: &str, secret_access_key: &str) -> Result<(), AdminError> {
+/// THE rule for keys that an admin write stores (create, rotate, edit): a
+/// usable access key id and a secret that [`iam::secret::check_new`] allows.
+/// 400 before anything is written.
+fn check_new_keys(access_key_id: &str, secret_access_key: &str) -> Result<(), AdminError> {
     check_access_key_id(access_key_id)?;
-    iam::secret::check(secret_access_key).map_err(|why| AdminError::invalid(why.to_string()))
+    iam::secret::check_new(secret_access_key).map_err(AdminError::invalid)
 }
 
 /// Rotating a key does NOT invalidate already-minted session cookies:
@@ -862,9 +865,10 @@ pub async fn delete_user(
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     AdminPath(user_id): AdminPath<i64>,
     headers: HeaderMap,
+    sent: RowPrecondition,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    match delete_user_inner(&state, session.as_deref(), user_id, &headers).await {
+    match delete_user_inner(&state, session.as_deref(), user_id, &headers, &sent).await {
         Ok(status) => status.into_response(),
         Err(DeleteRefusal::Lockout(e)) => AdminError::conflict(e.to_string()).into_response(),
         Err(DeleteRefusal::Other(e)) => e.into_response(),
@@ -888,6 +892,7 @@ async fn delete_user_inner(
     session: Option<&super::auth::AdminSessionCheck>,
     user_id: i64,
     headers: &HeaderMap,
+    sent: &RowPrecondition,
 ) -> Result<StatusCode, DeleteRefusal> {
     let db = state
         .config_db
@@ -895,7 +900,7 @@ async fn delete_user_inner(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    check_if_match(headers, &db.get_user_by_id(user_id)?)?;
+    check_if_match(sent, &db.get_user_by_id(user_id)?)?;
 
     // A14: under the DB lock, so a concurrent delete or config change sees
     // this one. Deleting a missing id changes nothing (the delete answers 404).
@@ -996,7 +1001,8 @@ pub async fn rotate_user_keys(
     AdminPath(user_id): AdminPath<i64>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     headers: HeaderMap,
-    body: Option<Json<RotateKeysRequest>>,
+    sent: RowPrecondition,
+    body: Option<VersionedJson<RotateKeysRequest>>,
 ) -> Result<axum::response::Response, AdminError> {
     let db = state
         .config_db
@@ -1005,7 +1011,7 @@ pub async fn rotate_user_keys(
     let db = db.lock().await;
 
     let (new_access_key, new_secret_key) = match body {
-        Some(Json(req)) => (
+        Some(VersionedJson(req)) => (
             req.access_key_id
                 .unwrap_or_else(iam::generate_access_key_id),
             req.secret_access_key
@@ -1016,11 +1022,11 @@ pub async fn rotate_user_keys(
             iam::generate_secret_access_key(),
         ),
     };
-    check_rotation_keys(&new_access_key, &new_secret_key)?;
+    check_new_keys(&new_access_key, &new_secret_key)?;
 
     // Capture the OLD key before rotation: sessions minted with it must die.
     let current = db.get_user_by_id(user_id)?;
-    check_if_match(&headers, &current)?;
+    check_if_match(&sent, &current)?;
     let old_access_key = current.access_key_id;
 
     // The same write as a user edit that rotates the keys.
@@ -1081,18 +1087,18 @@ mod tests {
         assert_eq!(r.old_access_key_id, "CURRENTKEY01");
         assert!(!r.secret_access_key.is_empty());
         // A secret alone keeps the access key id.
-        let r = plan(None, Some("given-secret")).unwrap().unwrap();
+        let r = plan(None, Some("given-secret-0001")).unwrap().unwrap();
         assert_eq!(
             (r.access_key_id.as_str(), r.secret_access_key.as_str()),
-            ("CURRENTKEY01", "given-secret")
+            ("CURRENTKEY01", "given-secret-0001")
         );
         // Both.
-        let r = plan(Some("NEWKEY000001"), Some("given-secret"))
+        let r = plan(Some("NEWKEY000001"), Some("given-secret-0001"))
             .unwrap()
             .unwrap();
         assert_eq!(
             (r.access_key_id.as_str(), r.secret_access_key.as_str()),
-            ("NEWKEY000001", "given-secret")
+            ("NEWKEY000001", "given-secret-0001")
         );
         // An unusable access key id is a 400, before anything is written.
         for bad in ["", "HAS SPACE", "AKé"] {

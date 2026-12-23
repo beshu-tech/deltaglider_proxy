@@ -738,6 +738,21 @@ pub async fn test_s3_connection(
         allow_local: false,
     };
 
+    // An endpoint the proxy refuses is not a credentials problem: say so first.
+    if let crate::config::BackendConfig::S3 {
+        endpoint: Some(ep), ..
+    } = &test_config
+    {
+        if let Err(why) = crate::storage::check_s3_endpoint(ep, false) {
+            return Json(TestS3Response {
+                success: false,
+                buckets: None,
+                error: Some(why),
+                error_kind: Some("endpoint".to_string()),
+            });
+        }
+    }
+
     // Build a temporary client
     let client = match crate::storage::S3Backend::build_client(&test_config).await {
         Ok(c) => c,

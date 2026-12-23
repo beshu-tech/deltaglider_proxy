@@ -369,7 +369,7 @@ async fn reconcile_rejects_gui_to_declarative_empty_yaml() {
         .json(&json!({
             "name": "pre-existing",
             "access_key_id": "AKIAPRE0001",
-            "secret_access_key": "sk-pre",
+            "secret_access_key": "sk-pre-0123456789",
             "permissions": [
                 { "effect": "Allow", "actions": ["read"], "resources": ["*"] }
             ]
@@ -685,7 +685,7 @@ async fn export_declarative_iam_round_trips_as_noop() {
         .json(&json!({
             "name": "alice",
             "access_key_id": "AKIA_EXP_ALICE",
-            "secret_access_key": "sk-alice-exp",
+            "secret_access_key": "sk-alice-exp-0001",
             "permissions": [
                 { "effect": "Allow", "actions": ["read"], "resources": ["*"] }
             ]
@@ -731,7 +731,7 @@ async fn export_declarative_iam_round_trips_as_noop() {
     );
     // Secret redacted — must NOT contain the plaintext.
     assert!(
-        !yaml_text.contains("sk-alice-exp"),
+        !yaml_text.contains("sk-alice-exp-0001"),
         "export must redact user secret_access_key, got:\n{yaml_text}"
     );
 
@@ -757,7 +757,7 @@ async fn export_declarative_iam_round_trips_as_noop() {
             if map.get(&name_key) == Some(&alice_value) {
                 map.insert(
                     serde_yaml::Value::String("secret_access_key".into()),
-                    serde_yaml::Value::String("sk-alice-exp".into()),
+                    serde_yaml::Value::String("sk-alice-exp-0001".into()),
                 );
             }
         }
@@ -880,7 +880,7 @@ async fn validate_empty_yaml_declarative_flip_previews_refusal() {
         .json(&json!({
             "name": "pre",
             "access_key_id": "AKIA_PRE",
-            "secret_access_key": "sk-pre",
+            "secret_access_key": "sk-pre-0123456789",
             "permissions": [{ "effect": "Allow", "actions": ["read"], "resources": ["*"] }]
         }))
         .send()
@@ -1123,7 +1123,7 @@ async fn reconcile_rejects_gui_to_declarative_with_only_a_provider() {
         .json(&json!({
             "name": "pre-existing",
             "access_key_id": "AKIAPRE0001",
-            "secret_access_key": "sk-pre",
+            "secret_access_key": "sk-pre-0123456789",
             "permissions": [{ "effect": "Allow", "actions": ["read"], "resources": ["*"] }]
         }))
         .send()

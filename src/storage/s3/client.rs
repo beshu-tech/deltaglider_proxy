@@ -35,15 +35,33 @@ pub(crate) fn check_s3_endpoint(
     allow_local: bool,
 ) -> Result<crate::security::UrlKind, String> {
     let kind = s3_endpoint_kind(allow_local);
-    crate::security::validate_outbound_url(ep, kind).map_err(|e| {
-        format!(
-            "Refusing to use S3 endpoint {ep:?}: {e}. \
-             Set `allow_local: true` in the backend config (or \
-             DGP_BACKEND_ALLOW_LOCAL=true env) to permit http:// + \
-             private IPs for dev/CI."
-        )
-    })?;
+    crate::security::validate_outbound_url(ep, kind).map_err(|e| endpoint_refusal(ep, &e))?;
     Ok(kind)
+}
+
+/// Pure: the sentence of a refused endpoint. The setting names are in the
+/// linked docs only, because the Add backend dialog has no such control.
+fn endpoint_refusal(ep: &str, e: &crate::security::UrlValidationError) -> String {
+    use crate::security::UrlValidationError as E;
+    let why = match e {
+        E::Empty => "it is empty".to_string(),
+        E::Parse(_) => "it is not a valid URL".to_string(),
+        E::BadScheme(scheme) => format!("it uses {scheme}://, and only https:// is allowed"),
+        E::NoHost => "it has no host name".to_string(),
+        E::ForbiddenIp(_) => {
+            "its address is in a loopback, link-local, private or cloud-metadata network"
+                .to_string()
+        }
+        E::ForbiddenHost(_) => {
+            "its host name (such as localhost or a name that ends in .internal) is not allowed"
+                .to_string()
+        }
+    };
+    format!(
+        "The proxy does not connect to the endpoint {ep:?}, because {why}. An operator can \
+         allow http:// and private-network endpoints for a backend in the server \
+         configuration. See /_/docs/reference/configuration#s3-backend."
+    )
 }
 
 /// Point `builder` at the operator-supplied endpoint `ep`, SSRF-guarded:
@@ -379,5 +397,32 @@ mod upload_timeout_tests {
         assert_eq!(t.read_timeout(), Some(Duration::from_secs(900)));
         assert_eq!(t.operation_timeout(), None);
         assert!(complete_timeout() < LONG_TIMEOUT, "the default is bounded");
+    }
+}
+
+#[cfg(test)]
+mod endpoint_refusal_tests {
+    use super::check_s3_endpoint;
+
+    /// The refusal says what is refused and who can allow it, with no setting names.
+    #[test]
+    fn a_refused_endpoint_is_a_plain_sentence() {
+        for (ep, why) in [
+            ("http://s3.example.com", "it uses http://"),
+            ("https://127.0.0.1:9000", "loopback, link-local, private"),
+            ("https://localhost:9000", "host name"),
+            ("not a url", "not a valid URL"),
+        ] {
+            let text = check_s3_endpoint(ep, false).unwrap_err();
+            assert!(text.contains(why), "{ep}: {text}");
+            assert!(text.contains("server configuration"), "{text}");
+            assert!(
+                text.contains("/_/docs/reference/configuration#s3-backend"),
+                "{text}"
+            );
+            for word in ["allow_local", "DGP_", "dev/CI", "Refusing"] {
+                assert!(!text.contains(word), "{ep}: {word} in {text}");
+            }
+        }
     }
 }

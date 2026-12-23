@@ -168,6 +168,7 @@ async fn test_login_as_disabled_user_rejected() {
             server.endpoint(),
             user_id
         ))
+        .header("if-match", "*")
         .json(&json!({ "enabled": false }))
         .send()
         .await
@@ -380,6 +381,7 @@ async fn test_iam_audit_targets_carry_names() {
     ] {
         ok(admin
             .delete(format!("{ep}/_/api/admin/{path}"))
+            .header("if-match", "*")
             .send()
             .await
             .unwrap());
@@ -706,6 +708,7 @@ async fn a_delete_job_stops_when_its_admin_is_disabled_or_demoted() {
                 "{ep}/_/api/admin/users/{}",
                 user_id(&admin, &ep, &ak).await
             ))
+            .header("if-match", "*")
             .json(&change)
             .send()
             .await
@@ -884,6 +887,7 @@ async fn a_transfer_job_stops_when_its_principal_is_disabled_or_demoted() {
                 "{ep}/_/api/admin/users/{}",
                 user_id(&admin, &ep, &ak).await
             ))
+            .header("if-match", "*")
             .json(&change)
             .send()
             .await
@@ -1052,6 +1056,7 @@ async fn a_restored_user_without_a_usable_secret_never_authenticates() {
         let id = row["id"].as_i64().unwrap();
         let r = admin
             .put(format!("{ep}/_/api/admin/users/{id}"))
+            .header("if-match", "*")
             .json(&json!({ "enabled": true }))
             .send()
             .await
@@ -1061,6 +1066,7 @@ async fn a_restored_user_without_a_usable_secret_never_authenticates() {
         // A new secret in the same edit makes it usable.
         let r = admin
             .put(format!("{ep}/_/api/admin/users/{id}"))
+            .header("if-match", "*")
             .json(&json!({ "enabled": true, "secret_access_key": "admin-new-secret-0001" }))
             .send()
             .await
@@ -1318,4 +1324,78 @@ async fn a_demoted_or_disabled_admin_gets_not_admin_and_whoami_tells_why() {
         assert_eq!(who["user"]["is_admin"], false, "{case}: {who}");
         assert_eq!(who["user"]["enabled"], enabled, "{case}: {who}");
     }
+}
+
+/// A secret that an admin chooses has at least 16 characters: create,
+/// rotate and an edit that sets keys refuse a shorter one with a sentence
+/// that names the rule; a generated secret and a 16-character one pass.
+#[tokio::test]
+async fn a_chosen_secret_has_at_least_16_characters() {
+    let server = TestServer::builder()
+        .auth("BOOTNS03", "BOOTNS03SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let rule = "The secret access key must have at least 16 characters.";
+    let short = "fifteen-chars-x";
+    assert_eq!(short.len(), 15);
+    let r = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&json!({
+            "name": "dana", "access_key_id": "AKSHORT01",
+            "secret_access_key": short, "permissions": readonly_perms()
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(body["message"], rule, "{body}");
+
+    let r = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&json!({
+            "name": "dana", "access_key_id": "AKSHORT01",
+            "secret_access_key": "sixteen-chars-xx", "permissions": readonly_perms()
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let id = r.json::<serde_json::Value>().await.unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let rotate = admin
+        .post(format!("{ep}/_/api/admin/users/{id}/rotate-keys"))
+        .header("if-match", "*")
+        .json(&json!({ "secret_access_key": short }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rotate.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        rotate.json::<serde_json::Value>().await.unwrap()["message"],
+        rule
+    );
+    let edit = admin
+        .put(format!("{ep}/_/api/admin/users/{id}"))
+        .header("if-match", "*")
+        .json(&json!({ "secret_access_key": short }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(edit.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        edit.json::<serde_json::Value>().await.unwrap()["message"],
+        rule
+    );
+    let generated = admin
+        .post(format!("{ep}/_/api/admin/users/{id}/rotate-keys"))
+        .header("if-match", "*")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(generated.status(), StatusCode::OK);
 }

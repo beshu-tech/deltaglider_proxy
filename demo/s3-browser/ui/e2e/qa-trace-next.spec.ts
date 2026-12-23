@@ -193,7 +193,7 @@ test.afterAll(async () => {
   if (!listed.ok()) failures.push(`list the users: ${await listed.text()}`);
   for (const who of [READER, NOBODY]) {
     const user = users.find((u) => u.name === who.name);
-    if (user) await step(`delete user ${who.name}`, () => admin.delete(`/_/api/admin/users/${user.id}`));
+    if (user) await step(`delete user ${who.name}`, () => admin.delete(`/_/api/admin/users/${user.id}`, { headers: { 'If-Match': '*' } }));
   }
   // The state itself: the sections read as they did.
   const names = [READER, NOBODY].map((u) => u.name);

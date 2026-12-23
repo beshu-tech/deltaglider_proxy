@@ -212,6 +212,7 @@ async fn test_declarative_mode_refuses_full_iam_import() {
             "{}/_/api/admin/config/declarative-iam-apply",
             server.endpoint()
         ))
+        .header("if-match", "*")
         .json(&json!({ "yaml": yaml }))
         .send()
         .await
@@ -523,9 +524,10 @@ async fn test_full_iam_import_refuses_a_set_that_changed_after_its_check() {
         let yaml = yaml.to_string();
         async move {
             let mut req = admin.post(url).json(&json!({ "yaml": yaml }));
-            if let Some(v) = version {
-                req = req.header("If-Match", format!("\"{v}\""));
-            }
+            req = match version {
+                Some(v) => req.header("If-Match", format!("\"{v}\"")),
+                None => req.header("If-Match", "*"),
+            };
             req.send().await.unwrap()
         }
     };
@@ -618,9 +620,10 @@ async fn test_full_iam_import_refuses_membership_and_identity_changes_after_chec
         let yaml = yaml.to_string();
         async move {
             let mut req = admin.post(url).json(&json!({ "yaml": yaml }));
-            if let Some(v) = version {
-                req = req.header("If-Match", format!("\"{v}\""));
-            }
+            req = match version {
+                Some(v) => req.header("If-Match", format!("\"{v}\"")),
+                None => req.header("If-Match", "*"),
+            };
             req.send().await.unwrap()
         }
     };

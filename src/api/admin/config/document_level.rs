@@ -904,7 +904,10 @@ fn import_lockout_check(
 pub async fn apply_declarative_iam(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
-    AdminJson(body): AdminJson<ConfigDocumentRequest>,
+    sent: super::super::row_version::RowPrecondition,
+    super::super::row_version::VersionedJson(body): super::super::row_version::VersionedJson<
+        ConfigDocumentRequest,
+    >,
 ) -> Result<Json<IamImportSummary>, AdminError> {
     let db_arc = state
         .config_db
@@ -915,7 +918,7 @@ pub async fn apply_declarative_iam(
     let db = db_arc.lock().await;
     // The check and the write are one step under this lock: a set that changed since the check is refused.
     super::super::row_version::check_set_if_match(
-        &headers,
+        &sent,
         &super::super::row_version::iam_set_version(&db)?,
     )?;
     let diff = crate::iam::preview_declarative_iam(&db, &snapshot)

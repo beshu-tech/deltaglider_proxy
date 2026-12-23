@@ -1249,6 +1249,7 @@ async fn test_user_lifecycle_crud() {
             server.endpoint(),
             user.id
         ))
+        .header("if-match", "*")
         .json(&json!({
             "name": "lifecycle_user",
             "permissions": [{"effect": "Allow", "actions": ["*"], "resources": ["*"]}]
@@ -1295,6 +1296,7 @@ async fn test_user_lifecycle_crud() {
             server.endpoint(),
             user.id
         ))
+        .header("if-match", "*")
         .json(&json!({
             "name": "lifecycle_user",
             "enabled": false,
@@ -1316,6 +1318,7 @@ async fn test_user_lifecycle_crud() {
             server.endpoint(),
             user.id
         ))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();
@@ -2117,6 +2120,7 @@ async fn test_presigned_url_rejected_after_user_disabled() {
             server.endpoint(),
             user.id
         ))
+        .header("if-match", "*")
         .json(&json!({
             "name": "presigned_disable_target",
             "enabled": false,
@@ -2769,6 +2773,7 @@ async fn test_admin_session_ends_when_user_is_disabled_or_demoted() {
     let before = get_iam_version(&admin, &server.endpoint()).await;
     let resp = admin
         .put(format!("{users_url}/{}", ops.id))
+        .header("if-match", "*")
         .json(&json!({"enabled": false}))
         .send()
         .await
@@ -2791,6 +2796,7 @@ async fn test_admin_session_ends_when_user_is_disabled_or_demoted() {
     let before = get_iam_version(&admin, &server.endpoint()).await;
     let resp = admin
         .put(format!("{users_url}/{}", ops2.id))
+        .header("if-match", "*")
         .json(&json!({"permissions": [{"actions": ["read"], "resources": ["*"]}]}))
         .send()
         .await
@@ -3134,6 +3140,7 @@ async fn test_admin_log_stream_ends_when_admin_is_disabled() {
             server.endpoint(),
             ops.id
         ))
+        .header("if-match", "*")
         .json(&json!({"enabled": false}))
         .send()
         .await
@@ -3174,6 +3181,7 @@ async fn test_duplicate_user_names_are_refused() {
     assert_eq!(resp.status(), StatusCode::CONFLICT, "create");
     let resp = admin
         .put(format!("{users_url}/{}", other.id))
+        .header("if-match", "*")
         .json(&json!({"name": "dana"}))
         .send()
         .await
@@ -3189,6 +3197,7 @@ async fn test_duplicate_user_names_are_refused() {
     // Unchanged name on update is fine.
     let resp = admin
         .put(format!("{users_url}/{}", dana.id))
+        .header("if-match", "*")
         .json(&json!({"name": "dana", "enabled": true}))
         .send()
         .await
@@ -3214,6 +3223,7 @@ async fn test_rename_to_reserved_principal_name_is_refused() {
     for name in ["$anonymous", "$bootstrap", "$x"] {
         let resp = admin
             .put(&url)
+            .header("if-match", "*")
             .json(&json!({"name": name}))
             .send()
             .await
@@ -3222,6 +3232,7 @@ async fn test_rename_to_reserved_principal_name_is_refused() {
     }
     let resp = admin
         .put(&url)
+        .header("if-match", "*")
         .json(&json!({"name": "alice", "enabled": false}))
         .send()
         .await
@@ -4330,6 +4341,7 @@ async fn review_b1_removing_authentication_none_then_the_last_user_keeps_s3_clos
     assert!(resp.status().is_success(), "{}", resp.text().await.unwrap());
     let del = admin
         .delete(format!("{ep}/_/api/admin/users/{}", alice.id))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap()
@@ -4430,6 +4442,7 @@ async fn review_a14_the_last_user_delete_without_a_credential_is_refused() {
         if id != alice.id {
             let s = admin
                 .delete(format!("{ep}/_/api/admin/users/{id}"))
+                .header("if-match", "*")
                 .send()
                 .await
                 .unwrap()
@@ -4439,6 +4452,7 @@ async fn review_a14_the_last_user_delete_without_a_credential_is_refused() {
     }
     let r = admin
         .delete(format!("{ep}/_/api/admin/users/{}", alice.id))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();
@@ -4520,6 +4534,7 @@ async fn review_a14_a_full_iam_import_that_leaves_no_credential_is_refused() {
     for op in ["declarative-iam-validate", "declarative-iam-apply"] {
         let r = admin
             .post(format!("{ep}/_/api/admin/config/{op}"))
+            .header("if-match", "*")
             .json(&json!({ "yaml": "access:\n  iam_users: []\n" }))
             .send()
             .await

@@ -139,6 +139,12 @@ fn json_rejection(rej: JsonRejection) -> AdminInputRejection {
         .and_then(|e| e.source())
         .and_then(|e| e.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>());
     let message = match (inner, &rej) {
+        (Some(e), _) if e.inner().is_eof() && e.inner().line() == 1 && e.inner().column() == 0 => {
+            "The request body is empty. Send a JSON object.".to_string()
+        }
+        (Some(e), _) if e.inner().is_syntax() || e.inner().is_eof() => {
+            "The request body is not valid JSON.".to_string()
+        }
         (Some(e), _) => data_error_sentence(&e.path().to_string(), &strip_position(e.inner())),
         (None, JsonRejection::MissingJsonContentType(_)) => {
             "Send the body as JSON, with the header Content-Type: application/json.".to_string()
@@ -155,6 +161,14 @@ fn json_rejection(rej: JsonRejection) -> AdminInputRejection {
         StatusCode::BAD_REQUEST
     };
     AdminError::coded(input_error_code(&message), status, message)
+}
+
+/// A JSON value as [`AdminJson`] parses a body: a data error names its field.
+pub fn from_value<T: DeserializeOwned>(value: serde_json::Value) -> Result<T, AdminError> {
+    serde_path_to_error::deserialize(value).map_err(|e: serde_path_to_error::Error<_>| {
+        let message = data_error_sentence(&e.path().to_string(), &strip_position(e.inner()));
+        AdminError::coded(input_error_code(&message), StatusCode::BAD_REQUEST, message)
+    })
 }
 
 /// The `params` of a job start, parsed as [`AdminJson`] parses a body: a
@@ -178,18 +192,50 @@ fn query_rejection(rej: QueryRejection) -> AdminInputRejection {
         .strip_prefix("Failed to deserialize query string: ")
         .unwrap_or(&text)
         .to_string();
-    let sentence = match message.strip_prefix("missing field") {
-        Some(_) => format!(
-            "The query parameter \"{}\" is required.",
-            backticked(&message).first().copied().unwrap_or("")
-        ),
-        None => format!("query string: {message}"),
-    };
+    let sentence = query_error_sentence(&message);
     AdminError::coded(
         input_error_code(&message),
         StatusCode::BAD_REQUEST,
         sentence,
     )
+}
+
+/// Pure: the sentence for a query-string error (`field: rule` from serde).
+/// A field rule of a validated type keeps its own sentence; no parser words.
+fn query_error_sentence(message: &str) -> String {
+    if message.starts_with("missing field") {
+        return format!(
+            "The query parameter \"{}\" is required.",
+            backticked(message).first().copied().unwrap_or("")
+        );
+    }
+    let (field, rule) = message.split_once(": ").unwrap_or(("", message));
+    let subject = if field.is_empty() {
+        "The query string".to_string()
+    } else {
+        format!("The query parameter \"{field}\"")
+    };
+    let plain = match rule {
+        r if r.contains("invalid digit")
+            || r.contains("parse integer")
+            || r.contains("number too")
+            || r.contains("too large")
+            || r.contains("too small") =>
+        {
+            "must be a whole number of 0 or more"
+        }
+        r if r.contains("float") => "must be a number",
+        r if r.contains("`true` or `false`") => "must be true or false",
+        r if r.starts_with("unknown variant") => {
+            return format!(
+                "{subject} must be one of: {}.",
+                backticked(r)[1..].join(", ")
+            );
+        }
+        r if input_error_code(r) != "invalid_request" => return input_error_message(field, r),
+        _ => "is not valid",
+    };
+    format!("{subject} {plain}.")
 }
 
 impl<T, S> FromRequest<S> for AdminJson<T>
@@ -204,6 +250,25 @@ where
             .await
             .map(|axum::Json(v)| AdminJson(v))
             .map_err(json_rejection)
+    }
+}
+
+/// `Option<AdminJson<T>>`: no `Content-Type` is "no body"; any body is parsed
+/// as [`AdminJson`] parses it, so a bad one gets the same plain 400.
+impl<T, S> axum::extract::OptionalFromRequest<S> for AdminJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AdminInputRejection;
+
+    async fn from_request(req: Request, state: &S) -> Result<Option<Self>, Self::Rejection> {
+        if !req.headers().contains_key(axum::http::header::CONTENT_TYPE) {
+            return Ok(None);
+        }
+        <Self as FromRequest<S>>::from_request(req, state)
+            .await
+            .map(Some)
     }
 }
 
@@ -363,6 +428,42 @@ mod tests {
         );
     }
 
+    /// No serde or parser words reach a client: a body that is not JSON, an
+    /// empty body and a bad query value each get one plain sentence.
+    #[tokio::test]
+    async fn syntax_empty_and_query_errors_are_plain_sentences() {
+        for (body, want) in [
+            ("{1:2}", "The request body is not valid JSON."),
+            ("{\"bucket\":", "The request body is not valid JSON."),
+            ("", "The request body is empty. Send a JSON object."),
+        ] {
+            let (s, b) = call(json_req(body)).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{body:?}");
+            assert_eq!(b["message"], want, "{body:?}: {b}");
+        }
+        for (query, want) in [
+            (
+                "bucket=releases&dest_prefix=x&count=abc",
+                "The query parameter \"count\" must be a whole number of 0 or more.",
+            ),
+            (
+                "bucket=releases&dest_prefix=x&count=-1",
+                "The query parameter \"count\" must be a whole number of 0 or more.",
+            ),
+            (
+                "bucket=releases&dest_prefix=x",
+                "The query parameter \"count\" is required.",
+            ),
+        ] {
+            let req = axum::http::Request::get(format!("/q?{query}"))
+                .body(Body::empty())
+                .unwrap();
+            let (s, b) = call(req).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{query}");
+            assert_eq!(b["message"], want, "{query}: {b}");
+        }
+    }
+
     /// Pins the wire bytes of a rejection: content type and key order.
     #[tokio::test]
     async fn rejection_body_bytes_are_pinned() {
@@ -486,14 +587,15 @@ mod tests {
         assert_eq!(input_error_message(".", "rule"), "rule");
     }
 
-    /// Source guard: admin handlers take bodies and queries through
-    /// `AdminJson` / `AdminQuery`, never the plain-text-rejecting axum types.
-    /// (`Option<Json<T>>` stays allowed: there a bad body means "no body".)
+    /// Source guard: admin handlers take bodies, queries and path parameters
+    /// through `AdminJson` / `AdminQuery` / `AdminPath` (also as `Option<…>`),
+    /// never the axum types whose rejection is plain text.
     #[test]
     fn admin_handlers_use_admin_extractors() {
-        let re =
-            regex_lite::Regex::new(r"(\w+\)|\bbody)\s*:\s*(axum::extract::|axum::)?(Json|Query)<")
-                .unwrap();
+        let re = regex_lite::Regex::new(
+            r"(\w+\)|\bbody)\s*:\s*(Option<)?(axum::extract::|axum::)?(Json|Query|Form)<",
+        )
+        .unwrap();
         let path_re = regex_lite::Regex::new(r"(^|[^A-Za-z])Path<").unwrap();
         let mut bad = Vec::new();
         for p in crate::source_scan::rust_files("src/api/admin") {

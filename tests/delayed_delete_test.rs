@@ -694,6 +694,7 @@ async fn a_lost_delete_permission_during_the_delay_deletes_nothing() {
     let before = common::get_iam_version(&admin, &ep).await;
     let resp = admin
         .put(format!("{ep}/_/api/admin/users/{}", user["id"]))
+        .header("if-match", "*")
         .json(&json!({ "permissions": [{
             "actions": ["read", "list"],
             "resources": [format!("{bucket}/dana/*")]

@@ -24,7 +24,7 @@ use crate::iam::keygen;
 use crate::rate_limiter;
 use crate::session::AuthMethod;
 
-use super::row_version::{check_if_match, versioned};
+use super::row_version::{check_if_match, versioned, RowPrecondition, VersionedJson};
 use super::{
     audit_log, audit_log_traffic, trigger_config_sync,
     users::{after_iam_write, rebuild_iam_index},
@@ -827,7 +827,7 @@ pub async fn create_provider(
 async fn update_provider_row(
     state: &Arc<AdminState>,
     id: i64,
-    req_headers: &HeaderMap,
+    sent: &RowPrecondition,
     body: &UpdateAuthProviderRequest,
 ) -> Result<AuthProviderConfig, Response> {
     let refused = |e: AdminError| e.into_response();
@@ -837,7 +837,7 @@ async fn update_provider_row(
         .ok_or_else(|| refused(AdminError::no_config_db()))?;
     let db = db.lock().await;
     let current = db.get_auth_provider(id).map_err(|e| refused(e.into()))?;
-    check_if_match(req_headers, &current).map_err(refused)?;
+    check_if_match(sent, &current).map_err(refused)?;
     // Validate the provider as it will be after the update.
     check_provider(
         body.provider_type
@@ -858,9 +858,10 @@ pub async fn update_provider(
     State(state): State<Arc<AdminState>>,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
-    AdminJson(body): AdminJson<UpdateAuthProviderRequest>,
+    sent: RowPrecondition,
+    VersionedJson(body): VersionedJson<UpdateAuthProviderRequest>,
 ) -> Response {
-    let updated = match update_provider_row(&state, id, &req_headers, &body).await {
+    let updated = match update_provider_row(&state, id, &sent, &body).await {
         Ok(p) => p,
         Err(refusal) => return refusal,
     };
@@ -880,6 +881,7 @@ pub async fn delete_provider(
     State(state): State<Arc<AdminState>>,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
+    sent: RowPrecondition,
 ) -> Result<impl IntoResponse, AdminError> {
     let target = {
         let db = state
@@ -888,7 +890,7 @@ pub async fn delete_provider(
             .ok_or_else(AdminError::no_config_db)?;
         let db = db.lock().await;
         let current = db.get_auth_provider(id)?;
-        check_if_match(&req_headers, &current)?;
+        check_if_match(&sent, &current)?;
         db.delete_auth_provider(id)?;
         super::named_target(Some(&current.name), id)
     };
@@ -1099,7 +1101,8 @@ pub async fn update_mapping(
     State(state): State<Arc<AdminState>>,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
-    AdminJson(body): AdminJson<UpdateMappingRuleRequest>,
+    sent: RowPrecondition,
+    VersionedJson(body): VersionedJson<UpdateMappingRuleRequest>,
 ) -> Result<impl IntoResponse, AdminError> {
     // Validate match_type / match_value when either is being changed.
     // On a partial update we may have a type without a value (or vice
@@ -1121,7 +1124,7 @@ pub async fn update_mapping(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    check_if_match(&req_headers, &db.get_group_mapping_rule(id)?)?;
+    check_if_match(&sent, &db.get_group_mapping_rule(id)?)?;
     let rule = db.update_group_mapping_rule(id, &body).inspect_err(|e| {
         tracing::warn!("Failed to update mapping rule: {}", e);
     })?;
@@ -1143,6 +1146,7 @@ pub async fn delete_mapping(
     State(state): State<Arc<AdminState>>,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
+    sent: RowPrecondition,
 ) -> Result<impl IntoResponse, AdminError> {
     let db = state
         .config_db
@@ -1150,7 +1154,7 @@ pub async fn delete_mapping(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
     let rule = db.get_group_mapping_rule(id)?;
-    check_if_match(&req_headers, &rule)?;
+    check_if_match(&sent, &rule)?;
     let target = rule_target(&db, &rule);
 
     db.delete_group_mapping_rule(id).inspect_err(|e| {

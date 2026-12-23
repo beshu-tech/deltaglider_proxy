@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::iam::{normalize_permissions, validate_permissions, Group, Permission};
 
-use super::row_version::{check_if_match, versioned, Versioned};
+use super::row_version::{check_if_match, versioned, RowPrecondition, Versioned, VersionedJson};
 use super::users::{
     after_iam_write, check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index,
 };
@@ -177,14 +177,14 @@ pub async fn clone_group(
     State(state): State<Arc<AdminState>>,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
-    body: Option<Json<CloneGroupRequest>>,
+    body: Option<AdminJson<CloneGroupRequest>>,
 ) -> Result<(StatusCode, Json<Versioned<Group>>), AdminError> {
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
-    let body = body.map(|Json(body)| body);
+    let body = body.map(|AdminJson(body)| body);
     let source = db.get_group_by_id(group_id).inspect_err(|e| {
         tracing::warn!("Failed to load source group {} for clone: {}", group_id, e);
     })?;
@@ -233,7 +233,8 @@ pub async fn update_group(
     State(state): State<Arc<AdminState>>,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
-    AdminJson(body): AdminJson<UpdateGroupRequest>,
+    sent: RowPrecondition,
+    VersionedJson(body): VersionedJson<UpdateGroupRequest>,
 ) -> Result<Json<Versioned<Group>>, AdminError> {
     let db = state
         .config_db
@@ -241,7 +242,7 @@ pub async fn update_group(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    check_if_match(&headers, &db.get_group_by_id(group_id)?)?;
+    check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
 
     // Refuse a RENAME to a name outside the rule. A row that already carries
     // one (created before names were checked, or by declarative YAML) stays
@@ -330,13 +331,14 @@ pub async fn delete_group(
     State(state): State<Arc<AdminState>>,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
+    sent: RowPrecondition,
 ) -> Result<StatusCode, AdminError> {
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
-    check_if_match(&headers, &db.get_group_by_id(group_id)?)?;
+    check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
     let target = group_target(&db, group_id);
 
     db.delete_group(group_id).inspect_err(|e| {

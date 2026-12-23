@@ -1285,22 +1285,23 @@ fn zip_safe_name(name: String) -> String {
 /// The `(bucket, key)` pairs of a ZIP request. With `bucket` (the GUI's
 /// form, review A12): `raw` is a JSON array of keys below `prefix`.
 /// Without: the legacy `bucket/key` list.
+const KEYS_NOT_A_LIST: &str = "The \"keys\" parameter must be a JSON list of text values.";
+
 fn parse_zip_keys(
     bucket: Option<&str>,
     prefix: &str,
     raw: &str,
 ) -> Result<Vec<(String, String)>, String> {
     if let Some(bucket) = bucket {
-        let keys: Vec<String> = serde_json::from_str(raw)
-            .map_err(|e| format!("?keys is not a JSON array of strings: {e}"))?;
+        let keys: Vec<String> =
+            serde_json::from_str(raw).map_err(|_| KEYS_NOT_A_LIST.to_string())?;
         return Ok(keys
             .into_iter()
             .map(|k| (bucket.to_string(), format!("{prefix}{k}")))
             .collect());
     }
     let entries: Vec<String> = if raw.trim_start().starts_with('[') {
-        serde_json::from_str(raw)
-            .map_err(|e| format!("?keys is not a JSON array of strings: {e}"))?
+        serde_json::from_str(raw).map_err(|_| KEYS_NOT_A_LIST.to_string())?
     } else {
         raw.split(',')
             .filter(|s| !s.is_empty())
@@ -1312,7 +1313,9 @@ fn parse_zip_keys(
         .map(|item| {
             item.split_once('/')
                 .map(|(b, k)| (b.to_string(), k.to_string()))
-                .ok_or_else(|| format!("?keys entry {item:?} is not bucket/key"))
+                .ok_or_else(|| {
+                    format!("The \"keys\" entry {item:?} must have the form bucket/key.")
+                })
         })
         .collect()
 }
@@ -2076,7 +2079,18 @@ mod tests {
             super::parse_zip_keys(Some("b"), "r/", r#"["x, y.pdf","z/w"]"#).unwrap(),
             [pair("b", "r/x, y.pdf"), pair("b", "r/z/w")]
         );
-        assert!(super::parse_zip_keys(Some("b"), "", "x,y").is_err());
+        assert_eq!(
+            super::parse_zip_keys(Some("b"), "", "x,y").unwrap_err(),
+            "The \"keys\" parameter must be a JSON list of text values."
+        );
+        assert_eq!(
+            super::parse_zip_keys(None, "", "[1]").unwrap_err(),
+            "The \"keys\" parameter must be a JSON list of text values."
+        );
+        assert_eq!(
+            super::parse_zip_keys(None, "", "x").unwrap_err(),
+            "The \"keys\" entry \"x\" must have the form bucket/key."
+        );
         assert_eq!(
             super::parse_zip_keys(None, "", "b/x,c/y").unwrap(),
             [pair("b", "x"), pair("c", "y")]

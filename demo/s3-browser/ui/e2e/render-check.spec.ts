@@ -2117,10 +2117,10 @@ test.describe('Credentials and External Authentication', () => {
     // Deleting a provider deletes its rules; deleting the group deletes the rest.
     const ctx = await admin(baseURL);
     for (const p of (await (await ctx.get('/_/api/admin/ext-auth/providers')).json()) as Array<{ id: number; name: string }>) {
-      if (p.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/ext-auth/providers/${p.id}`);
+      if (p.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/ext-auth/providers/${p.id}`, { headers: { 'If-Match': '*' } });
     }
     for (const g of (await (await ctx.get('/_/api/admin/groups')).json()) as Array<{ id: number; name: string }>) {
-      if (g.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/groups/${g.id}`);
+      if (g.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/groups/${g.id}`, { headers: { 'If-Match': '*' } });
     }
     await ctx.dispose();
   });
@@ -3509,9 +3509,9 @@ test.describe('Users', () => {
   test.afterAll(async ({ baseURL }) => {
     // Every user, also the ones the dialog created: no user returns the proxy to open access.
     const ctx = await admin(baseURL);
-    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`);
+    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`, { headers: { 'If-Match': '*' } });
     for (const g of (await (await ctx.get('/_/api/admin/groups')).json()) as Array<{ id: number; name: string }>) {
-      if (g.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/groups/${g.id}`);
+      if (g.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/groups/${g.id}`, { headers: { 'If-Match': '*' } });
     }
     expect((await (await ctx.get('/_/api/whoami')).json()).mode).toBe('open');
     await ctx.dispose();
@@ -3989,7 +3989,7 @@ test.describe('Users', () => {
         await rule.getByRole('checkbox', { name: /^Read/ }).focus();
         await page.keyboard.press('Space');
         const ctx = await admin(baseURL);
-        const other = await ctx.put(`/_/api/admin/groups/${id}`, { data: { permissions: [{ id: 0, effect: 'Allow', actions: ['list'], resources: ['*'] }] } });
+        const other = await ctx.put(`/_/api/admin/groups/${id}`, { headers: { 'If-Match': '*' }, data: { permissions: [{ id: 0, effect: 'Allow', actions: ['list'], resources: ['*'] }] } });
         expect(other.ok(), await other.text()).toBe(true);
         await ctx.dispose();
         await rule.getByRole('button', { name: 'Add Rule' }).click();
@@ -4073,7 +4073,7 @@ test.describe('Users', () => {
     const ctx = await admin(baseURL);
     const users = (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number; name: string }>;
     const ci = users.find((u) => u.name === CI)!;
-    expect((await ctx.put(`/_/api/admin/groups/${id}`, { data: { add_member_ids: [ci.id], permissions: [{ id: 0, effect: 'Allow', actions: ['read'], resources: ['undo/*'] }] } })).ok()).toBe(true);
+    expect((await ctx.put(`/_/api/admin/groups/${id}`, { headers: { 'If-Match': '*' }, data: { add_member_ids: [ci.id], permissions: [{ id: 0, effect: 'Allow', actions: ['read'], resources: ['undo/*'] }] } })).ok()).toBe(true);
     await ctx.dispose();
 
     await signInWithKeys(page, groupPage(name));
@@ -4205,7 +4205,7 @@ test.describe('First user', () => {
 
   test.afterAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
-    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`);
+    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`, { headers: { 'If-Match': '*' } });
     await ctx.dispose();
   });
 

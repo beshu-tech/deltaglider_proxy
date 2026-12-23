@@ -196,6 +196,7 @@ async fn an_admin_demoted_or_disabled_after_login_gets_the_browser_view() {
         assert_eq!(full["state"], "healthy", "{name}: {full}");
         let resp = admin
             .put(format!("{ep}/_/api/admin/users/{}", user["id"]))
+            .header("if-match", "*")
             .json(&change)
             .send()
             .await

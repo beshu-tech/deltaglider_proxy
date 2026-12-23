@@ -14,7 +14,8 @@ export interface RowRef {
 /** A write that overwrites no edit of another admin: one switch, or the members to add and to remove. */
 export const unchecked = (id: number): RowRef => ({ id, version: null });
 
-export const ifMatch = (row: RowRef): Record<string, string> => (row.version ? { 'If-Match': `"${row.version}"` } : {});
+/** The proxy refuses a row write with no `If-Match` (428); `*` writes over any version. */
+export const ifMatch = (row: RowRef): Record<string, string> => ({ 'If-Match': row.version ? `"${row.version}"` : '*' });
 
 /** The proxy refused the write because the row changed after the user saw it. */
 export const isStaleVersion = (e: unknown): boolean => e instanceof ApiError && e.code === 'stale_version';

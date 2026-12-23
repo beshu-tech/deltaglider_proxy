@@ -76,6 +76,22 @@ fn is_visible(c: char) -> bool {
             | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}'))
 }
 
+/// The fewest characters of a secret that a caller chooses (a generated one has 40).
+pub const MIN_NEW_SECRET_CHARS: usize = 16;
+
+/// Pure: the rule for a secret that a caller CHOOSES (admin create, rotate,
+/// edit): [`check`] and at least [`MIN_NEW_SECRET_CHARS`] characters. A
+/// stored secret is not checked again, so an older short one still signs.
+pub fn check_new(secret: &str) -> Result<(), String> {
+    check(secret).map_err(|why| why.to_string())?;
+    if secret.chars().count() < MIN_NEW_SECRET_CHARS {
+        return Err(format!(
+            "The secret access key must have at least {MIN_NEW_SECRET_CHARS} characters."
+        ));
+    }
+    Ok(())
+}
+
 /// Pure: whether a stored secret may sign.
 pub fn is_usable(secret: &str) -> bool {
     check(secret).is_ok()
@@ -85,6 +101,16 @@ pub fn is_usable(secret: &str) -> bool {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_chosen_secret_has_a_minimum_length_and_a_stored_one_does_not() {
+        assert!(check_new("fifteen-chars-x").is_err());
+        assert!(check_new("sixteen-chars-xx").is_ok());
+        assert!(check_new("               x").is_ok());
+        assert!(check_new("                ").is_err());
+        assert!(check_new(&crate::iam::generate_secret_access_key()).is_ok());
+        assert!(is_usable("short"), "an old short secret still signs");
+    }
 
     #[test]
     fn the_rule_refuses_empty_blank_and_env_references() {

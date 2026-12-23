@@ -907,6 +907,7 @@ async fn ha_concurrent_creates_on_two_nodes_both_survive() {
         .unwrap();
     let resp = admin_b
         .delete(format!("{ep_b}/_/api/admin/users/{seed_id}"))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap();

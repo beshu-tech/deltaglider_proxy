@@ -2,9 +2,12 @@
 
 //! Conditional writes of the IAM rows: users, groups, providers, mapping rules.
 //!
-//! Every answer that carries a row carries its `version`; a write that sends
-//! it back in `If-Match` gets 409 `stale_version` when the row changed in
-//! between. A write without `If-Match` is not checked (scripts, the CLI).
+//! Every answer that carries a row carries its `version`. Every write of a
+//! row sends a version in `If-Match`, read by ONE extractor
+//! ([`RowPrecondition`]): the version it loaded (409 `stale_version` when the
+//! row changed in between), or `*` to write over any version. No header is
+//! 428 `version_required`; a header that holds no version, or a `version`
+//! field in the body ([`VersionedJson`]), is 400 `invalid_version`.
 //!
 //! The version is a keyed hash of the row's content ([`content_hash`]), so
 //! every writer (the admin API, a sync merge, a backup import) moves it with
@@ -13,17 +16,162 @@
 //! change at every OIDC login, and an edit sends only the members it adds or
 //! removes), `updated_at`, and the row ids of the permissions.
 
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
+use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::config::version::{content_hash, if_match_conflicts};
+use super::config::version::content_hash;
+use super::extract::AdminJson;
 use super::AdminError;
 use crate::config_db::auth_providers::{AuthProviderConfig, ExternalIdentity, GroupMappingRule};
 use crate::iam::{Group, IamUser};
 
 /// The code of the 409 of a stale `If-Match`.
 pub(super) const STALE_VERSION: &str = "stale_version";
+
+/// The code of the 428 of a write with no `If-Match`.
+pub(super) const VERSION_REQUIRED: &str = "version_required";
+
+/// The code of the 400 of an `If-Match` that holds no version, or a body `version`.
+pub(super) const INVALID_VERSION: &str = "invalid_version";
+
+/// The `If-Match` of a versioned write. Only the extractor makes one (the
+/// field is private), and the checks take only this: a handler that does
+/// not extract it cannot check, and cannot skip the check either.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowPrecondition(Expected);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Expected {
+    /// `If-Match: *`: the caller writes over any version.
+    Any,
+    /// One version or more; the write runs when the stored one is among them.
+    OneOf(Vec<String>),
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for RowPrecondition {
+    type Rejection = AdminError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        precondition(&parts.headers)
+    }
+}
+
+/// Pure: the precondition of a request, or why it has none. Fails closed:
+/// a header that is there but does not parse is never "no header".
+fn precondition(headers: &HeaderMap) -> Result<RowPrecondition, AdminError> {
+    let mut values = headers
+        .get_all(axum::http::header::IF_MATCH)
+        .iter()
+        .peekable();
+    if values.peek().is_none() {
+        return Err(AdminError::coded(
+            VERSION_REQUIRED,
+            StatusCode::PRECONDITION_REQUIRED,
+            "Send the version that you loaded in the If-Match header, or If-Match: * to \
+             write over any version. Nothing was saved.",
+        ));
+    }
+    let invalid = || {
+        AdminError::coded(
+            INVALID_VERSION,
+            StatusCode::BAD_REQUEST,
+            "The If-Match header must hold the version that the row showed, or *. \
+             Nothing was saved.",
+        )
+    };
+    let mut tags = Vec::new();
+    for value in values {
+        let text = value.to_str().map_err(|_| invalid())?;
+        for raw in text.split(',') {
+            let tag = raw.trim();
+            let tag = tag.strip_prefix("W/").unwrap_or(tag);
+            let tag = tag
+                .strip_prefix('"')
+                .and_then(|t| t.strip_suffix('"'))
+                .unwrap_or(tag);
+            tags.push(tag.to_string());
+        }
+    }
+    if tags == ["*"] {
+        return Ok(RowPrecondition(Expected::Any));
+    }
+    if tags.is_empty() || !tags.iter().all(|t| is_version(t)) {
+        return Err(invalid());
+    }
+    Ok(RowPrecondition(Expected::OneOf(tags)))
+}
+
+/// Pure: the shape of a version ([`content_hash`]: 32 lowercase hex digits).
+fn is_version(tag: &str) -> bool {
+    tag.len() == 32 && tag.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl RowPrecondition {
+    /// Pure: does the write of a row whose version is now `current` conflict?
+    fn conflicts(&self, current: &str) -> bool {
+        match &self.0 {
+            Expected::Any => false,
+            Expected::OneOf(tags) => !tags.iter().any(|t| t == current),
+        }
+    }
+
+    /// A write that names no version: for a test that writes over any version.
+    #[cfg(test)]
+    pub(crate) fn any() -> Self {
+        Self(Expected::Any)
+    }
+}
+
+/// The JSON body of a versioned write: [`AdminJson`] that refuses a `version`
+/// field, because the version travels in `If-Match` (a body field was never read).
+pub struct VersionedJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for VersionedJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AdminError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let AdminJson(value) = AdminJson::<Value>::from_request(req, state).await?;
+        refuse_body_version(&value)?;
+        super::extract::from_value(value).map(VersionedJson)
+    }
+}
+
+impl<T, S> axum::extract::OptionalFromRequest<S> for VersionedJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AdminError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Option<Self>, Self::Rejection> {
+        if !req.headers().contains_key(axum::http::header::CONTENT_TYPE) {
+            return Ok(None);
+        }
+        <Self as FromRequest<S>>::from_request(req, state)
+            .await
+            .map(Some)
+    }
+}
+
+/// Pure: a body with a top-level `version` field is refused, whatever its type.
+fn refuse_body_version(body: &Value) -> Result<(), AdminError> {
+    if body.get("version").is_none() {
+        return Ok(());
+    }
+    Err(AdminError::coded(
+        INVALID_VERSION,
+        StatusCode::BAD_REQUEST,
+        "The version goes in the If-Match header, not in the body. Nothing was saved.",
+    ))
+}
 
 /// A row type with a version.
 pub(super) trait VersionedRow: Serialize {
@@ -141,8 +289,8 @@ pub(super) fn iam_set_version(db: &crate::config_db::ConfigDb) -> Result<String,
 
 /// Refuse a write whose `If-Match` is not `stored`, the version of the whole IAM set.
 /// Call it under the config DB lock that the write holds.
-pub(super) fn check_set_if_match(headers: &HeaderMap, stored: &str) -> Result<(), AdminError> {
-    if !if_match_conflicts(headers, stored, &None) {
+pub(super) fn check_set_if_match(sent: &RowPrecondition, stored: &str) -> Result<(), AdminError> {
+    if !sent.conflicts(stored) {
         return Ok(());
     }
     Err(AdminError::coded(
@@ -157,10 +305,10 @@ pub(super) fn check_set_if_match(headers: &HeaderMap, stored: &str) -> Result<()
 /// Refuse a write whose `If-Match` is not the version of the stored row.
 /// Call it under the config DB lock that the write holds.
 pub(super) fn check_if_match<T: VersionedRow>(
-    headers: &HeaderMap,
+    sent: &RowPrecondition,
     stored: &T,
 ) -> Result<(), AdminError> {
-    if !if_match_conflicts(headers, &row_version(stored), &None) {
+    if !sent.conflicts(&row_version(stored)) {
         return Ok(());
     }
     Err(AdminError::coded(
@@ -224,20 +372,113 @@ mod tests {
         );
     }
 
+    fn check(headers: &HeaderMap, stored: &IamUser) -> Result<(), AdminError> {
+        check_if_match(&precondition(headers)?, stored)
+    }
+
     #[test]
-    fn only_a_stale_if_match_is_refused() {
+    fn a_missing_malformed_or_stale_if_match_is_refused() {
         let stored = user(json!({}));
         let now = row_version(&stored);
-        assert!(check_if_match(&HeaderMap::new(), &stored).is_ok());
-        for good in [now.clone(), format!("\"{now}\""), "*".into()] {
-            assert!(check_if_match(&sent(&good), &stored).is_ok(), "{good}");
+        let e = check(&HeaderMap::new(), &stored).unwrap_err();
+        assert_eq!(
+            (e.status_code(), e.code()),
+            (StatusCode::PRECONDITION_REQUIRED, VERSION_REQUIRED)
+        );
+        for good in [
+            now.clone(),
+            format!("\"{now}\""),
+            format!("W/\"{now}\""),
+            "*".into(),
+        ] {
+            assert!(check(&sent(&good), &stored).is_ok(), "{good}");
         }
+        assert!(check(
+            &sent(&format!("\"{}\", \"{now}\"", "0".repeat(32))),
+            &stored
+        )
+        .is_ok());
         let stale = row_version(&user(json!({"name": "old"})));
-        for bad in [stale.as_str(), "", "\"\""] {
-            let e = check_if_match(&sent(bad), &stored).unwrap_err();
-            assert_eq!(e.status_code(), StatusCode::CONFLICT, "{bad:?}");
-            assert_eq!(e.code(), STALE_VERSION);
+        let e = check(&sent(&stale), &stored).unwrap_err();
+        assert_eq!(
+            (e.status_code(), e.code()),
+            (StatusCode::CONFLICT, STALE_VERSION)
+        );
+        for bad in [
+            "",
+            "\"\"",
+            "123",
+            "true",
+            "null",
+            "{}",
+            "*, *",
+            "x",
+            &now.to_uppercase(),
+        ] {
+            let e = check(&sent(bad), &stored).unwrap_err();
+            assert_eq!(
+                (e.status_code(), e.code()),
+                (StatusCode::BAD_REQUEST, INVALID_VERSION),
+                "{bad:?}"
+            );
         }
+    }
+
+    /// The handlers that take a [`RowPrecondition`]: the route walk in
+    /// `tests/admin_handlers_test.rs` (`every_versioned_write_needs_a_current_version`)
+    /// sends each of them a missing, wrong and stale version.
+    const VERSIONED_WRITES: &[&str] = &[
+        "apply_declarative_iam",
+        "delete_group",
+        "delete_mapping",
+        "delete_provider",
+        "delete_user",
+        "rotate_user_keys",
+        "update_group",
+        "update_mapping",
+        "update_provider",
+        "update_user",
+    ];
+
+    /// Source guard: the list above is every handler that takes a
+    /// precondition, and such a handler takes its body as `VersionedJson`.
+    #[test]
+    fn versioned_writes_are_listed_and_take_a_versioned_body() {
+        let mut found = Vec::new();
+        let mut bad = Vec::new();
+        for p in crate::source_scan::rust_files("src/api/admin") {
+            let src = std::fs::read_to_string(&p).unwrap();
+            for item in src.split("\npub async fn ").skip(1) {
+                let name = item.split('(').next().unwrap_or("").to_string();
+                let signature = item.split(" {\n").next().unwrap_or("");
+                if !signature.contains("RowPrecondition") {
+                    continue;
+                }
+                if signature.contains("AdminJson<") {
+                    bad.push(format!("{}: {name}", p.display()));
+                }
+                found.push(name);
+            }
+        }
+        found.sort();
+        assert_eq!(found, VERSIONED_WRITES);
+        assert!(bad.is_empty(), "take the body as VersionedJson: {bad:?}");
+    }
+
+    #[test]
+    fn a_version_in_the_body_is_refused_whatever_its_type() {
+        for body in [
+            json!({"version": 5}),
+            json!({"version": "x"}),
+            json!({"version": null}),
+        ] {
+            let e = refuse_body_version(&body).unwrap_err();
+            assert_eq!(
+                (e.status_code(), e.code()),
+                (StatusCode::BAD_REQUEST, INVALID_VERSION)
+            );
+        }
+        assert!(refuse_body_version(&json!({"name": "x"})).is_ok());
     }
 
     #[test]

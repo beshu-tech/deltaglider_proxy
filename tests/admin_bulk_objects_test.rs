@@ -1633,6 +1633,7 @@ async fn test_delete_job_owner_cancels_after_a_key_rotation() {
             "{ep}/_/api/admin/users/{}/rotate-keys",
             dana["id"].as_i64().unwrap()
         ))
+        .header("if-match", "*")
         .json(&json!({}))
         .send()
         .await

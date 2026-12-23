@@ -766,7 +766,7 @@ async fn test_config_apply_rejected_iam_gate_does_not_publish_public_prefix() {
         .json(&json!({
             "name": "seed-user",
             "access_key_id": "AKIASEED00001",
-            "secret_access_key": "seed-secret",
+            "secret_access_key": "seed-secret-0001",
             "permissions": [{ "effect": "Allow", "actions": ["read"], "resources": ["*"] }]
         }))
         .send()
@@ -1946,7 +1946,10 @@ async fn config_other_surfaces_answer_as_the_golden_file() {
         ("iam_validate", "/declarative-iam-validate"),
         ("iam_apply", "/declarative-iam-apply"),
     ] {
-        let r = admin.post(url(path)).json(&json!({ "yaml": "access: [" }));
+        let r = admin
+            .post(url(path))
+            .header("if-match", "*")
+            .json(&json!({ "yaml": "access: [" }));
         record(
             &mut out,
             &format!("{name}_bad_yaml"),
@@ -1954,7 +1957,10 @@ async fn config_other_surfaces_answer_as_the_golden_file() {
             true,
         )
         .await;
-        let r = admin.post(url(path)).json(&json!({ "yaml": bad_group }));
+        let r = admin
+            .post(url(path))
+            .header("if-match", "*")
+            .json(&json!({ "yaml": bad_group }));
         record(
             &mut out,
             &format!("{name}_invalid"),

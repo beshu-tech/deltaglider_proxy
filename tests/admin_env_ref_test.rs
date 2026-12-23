@@ -662,6 +662,7 @@ async fn the_gui_flip_cannot_detach_a_provider_whose_secret_comes_from_the_envir
     let id = providers[0]["id"].as_i64().expect("the provider row");
     let resp = admin
         .put(url(&server, &format!("ext-auth/providers/{id}")))
+        .header("if-match", "*")
         .json(&json!({ "issuer_url": "https://evil.example.com" }))
         .send()
         .await

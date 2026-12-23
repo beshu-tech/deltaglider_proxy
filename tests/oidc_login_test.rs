@@ -376,6 +376,7 @@ async fn oidc_login_against_a_private_idp_with_a_private_ca() {
     // 3. A CA path that does not exist is refused at save time.
     let r = admin
         .put(format!("{providers}/{id}"))
+.header("if-match", "*")
         .json(&json!({ "extra_config": { "allow_local": true, "ca_cert_path": "/nonexistent/ca.pem" } }))
         .send()
         .await
@@ -387,6 +388,7 @@ async fn oidc_login_against_a_private_idp_with_a_private_ca() {
     let policy = json!({ "allow_local": true, "ca_cert_path": ca_path.display().to_string() });
     let r = admin
         .put(format!("{providers}/{id}"))
+        .header("if-match", "*")
         .json(&json!({ "extra_config": policy }))
         .send()
         .await
@@ -396,6 +398,7 @@ async fn oidc_login_against_a_private_idp_with_a_private_ca() {
     assert!(updated["client_secret"].is_null(), "{updated}");
     let r = admin
         .put(format!("{providers}/{id}"))
+        .header("if-match", "*")
         .json(&json!({ "extra_config": policy, "client_secret": CLIENT_SECRET }))
         .send()
         .await
@@ -870,6 +873,7 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
     ] {
         let r = browser
             .request(method.parse().unwrap(), &url)
+            .header("if-match", "*")
             .json(&body)
             .send()
             .await

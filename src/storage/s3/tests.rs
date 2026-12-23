@@ -1513,7 +1513,8 @@ mod classify_tests {
                 .await
                 .expect_err(&format!("must reject endpoint {bad}"));
             assert!(
-                err.to_string().contains("Refusing to use S3 endpoint"),
+                err.to_string()
+                    .contains("The proxy does not connect to the endpoint"),
                 "expected SSRF guard error for {bad}, got: {err}"
             );
         }
