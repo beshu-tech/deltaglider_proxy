@@ -3843,7 +3843,8 @@ async fn every_versioned_write_needs_a_current_version() {
     let stale = "0".repeat(32);
     let mut wrong = Vec::new();
     for (method, path, body) in &routes {
-        let mut cases: Vec<(&str, Option<String>, Option<Value>, StatusCode, &str)> = vec![
+        type Case<'a> = (&'a str, Option<String>, Option<Value>, StatusCode, &'a str);
+        let mut cases: Vec<Case> = vec![
             (
                 "no version",
                 None,

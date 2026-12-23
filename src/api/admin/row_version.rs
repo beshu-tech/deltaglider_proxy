@@ -118,12 +118,6 @@ impl RowPrecondition {
             Expected::OneOf(tags) => !tags.iter().any(|t| t == current),
         }
     }
-
-    /// A write that names no version: for a test that writes over any version.
-    #[cfg(test)]
-    pub(crate) fn any() -> Self {
-        Self(Expected::Any)
-    }
 }
 
 /// The JSON body of a versioned write: [`AdminJson`] that refuses a `version`

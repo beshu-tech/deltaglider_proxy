@@ -26,7 +26,7 @@ const MAX_SESSIONS: usize = 1024;
 /// Open-mode sessions: no user, so they share one cap and replace only each other.
 const MAX_OPEN_SESSIONS: usize = 512;
 
-/// The store holds [`MAX_SESSIONS`] live sessions: a new sign-in is refused.
+/// The store holds the most live sessions that it keeps: a new sign-in is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionsFull;
 
