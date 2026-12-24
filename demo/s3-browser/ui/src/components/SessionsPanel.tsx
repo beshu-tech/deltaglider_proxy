@@ -24,7 +24,9 @@ import { contentColumn, CONTENT_WIDE, SPACE, CARD_GAP, useCardStyles } from './s
 import { plainError } from '../plainError';
 import { goneText, isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
-import { formatDuration, listCount } from '../utils';
+import { listCount } from '../utils';
+import { agoWithDate } from '../dateTime';
+import { RelativeTime } from './RelativeTime';
 import { useColors } from '../ThemeContext';
 import { EmptyState, QueryState } from './StatePlaceholders';
 import { groupSessions, shortSessionId, userNamesOf, type SessionGroup } from './sessionGroups';
@@ -87,7 +89,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
   const signOutOne = async (s: SessionSummary, group: SessionGroup) => {
     const ok = await confirmDialog({
       title: 'Sign out this session?',
-      content: `${group.label}, signed in ${formatDuration(s.age_secs)} ago${s.ip ? ` from ${s.ip}` : ''}. The browser of this session returns to the sign-in screen at its next request.`,
+      content: `${group.label}, signed in ${agoWithDate(sessions.dataUpdatedAt - s.age_secs * 1000, { now: sessions.dataUpdatedAt })}${s.ip ? ` from ${s.ip}` : ''}. The browser of this session returns to the sign-in screen at its next request.`,
       okText: 'Sign out',
     });
     if (ok) await revokeIds([s.id], s.id);
@@ -186,6 +188,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
                 group={g}
                 cardStyle={cardStyle}
                 busy={busy}
+                asOfMs={sessions.dataUpdatedAt}
                 onSignOut={(s) => void signOutOne(s, g)}
                 onSignOutOthers={() => void signOutOthers(g)}
               />
@@ -223,12 +226,15 @@ function SessionGroupCard({
   group,
   cardStyle,
   busy,
+  asOfMs,
   onSignOut,
   onSignOutOthers,
 }: {
   group: SessionGroup;
   cardStyle: CSSProperties;
   busy: string | null;
+  /** The time of the fetch, which `age_secs` counts back from. */
+  asOfMs: number;
   onSignOut: (s: SessionSummary) => void;
   onSignOutOthers: () => void;
 }) {
@@ -259,7 +265,7 @@ function SessionGroupCard({
             style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, padding: `${SPACE.xs}px 0`, borderTop: `1px solid ${BORDER}`, flexWrap: 'wrap' }}
           >
             <div style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
-              Signed in {formatDuration(s.age_secs)} ago{s.ip ? ` from ${s.ip}` : ''}
+              Signed in <RelativeTime at={asOfMs - s.age_secs * 1000} now={asOfMs} />{s.ip ? ` from ${s.ip}` : ''}
               <span style={{ color: TEXT_MUTED }} title={`Session ID ${s.id}`}>
                 {' '}· {s.admin_gui ? 'Admin settings' : 'File browser'} · ID {shortSessionId(s.id)}
               </span>

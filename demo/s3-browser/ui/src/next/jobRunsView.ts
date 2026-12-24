@@ -6,6 +6,7 @@ import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText, waiting
 import { NO_VALUE } from '../kit/logic';
 import { isRuleRun, runFiltersFromQuery, runFiltersToQuery, runOriginLabel, runSubject, runTitle, RUN_KIND_OPTIONS } from '../runsView';
 import { formatBytes, formatDuration, relativeTime } from '../utils';
+import { formatDateTime } from '../dateTime';
 import { stopText } from './rulesView';
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'neutral';
@@ -205,6 +206,12 @@ export function runTimeText(run: Pick<RunEntry, 'status' | 'started_at' | 'finis
   if (end === null) return started;
   const took = formatDuration(Math.max(0, end - run.started_at));
   return run.finished_at ? `${started}, took ${took}` : `${started}, running for ${took}`;
+}
+
+/** The absolute time that `runTimeText` counts from (start, else creation), or null. */
+export function runStartedAtText(run: Pick<RunEntry, 'started_at' | 'created_at'>): string | null {
+  const at = run.started_at || run.created_at;
+  return at ? formatDateTime(at * 1000) : null;
 }
 
 /** The heading of a run: its kind and what tells it from the next (runsView.runTitle). */

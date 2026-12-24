@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import { plainError } from './plainError';
+import { downloadBlob } from './utils';
 
 interface CopyOptions {
   /** Toast shown on a successful clipboard write. */
@@ -31,18 +32,9 @@ interface CopyOptions {
   resetMs?: number;
 }
 
-/** Save `text` as a file through a Blob download. */
-export function downloadText(text: string, filename: string, mimeType = 'text/plain'): void {
-  const blob = new Blob([text], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  try {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+/** Save `text` as a file through a Blob download. `said` tells the user: no download is silent. */
+export function downloadText(text: string, filename: string, said: () => void, mimeType = 'text/plain'): void {
+  downloadBlob(new Blob([text], { type: mimeType }), filename, said);
 }
 
 /**
@@ -103,7 +95,7 @@ export function useCopyToClipboard() {
     const fallback = (warn: string) => {
       if (fallbackFilename) {
         message.warning(`${warn}. The proxy downloads the file instead.`);
-        downloadText(text, fallbackFilename, fallbackMimeType);
+        downloadText(text, fallbackFilename, () => undefined, fallbackMimeType);
       } else {
         message.error(warn);
       }

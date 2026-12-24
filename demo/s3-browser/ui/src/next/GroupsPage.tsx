@@ -14,7 +14,8 @@ import { qk } from '../queries/keys';
 import { saveGroup } from '../queries/rowWrites';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
-import { listCount, relativeTime } from '../utils';
+import { listCount } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, EntryRow, PropertyRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
@@ -46,7 +47,6 @@ import { PermissionRuleDialog } from './UserDialogs';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
 import { WriteBanner } from './WriteBanner';
-import { formatDateTime } from '../dateTime';
 import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
@@ -468,7 +468,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         <div className="next-viewhead">
           <h1 className="next-title kit-mono" tabIndex={-1}>{group.name}</h1>
         </div>
-        {created && <p className="next-caption"><span title={formatDateTime(created)}>{`Created ${relativeTime(created)}`}</span></p>}
+        {created && <p className="next-caption"><>Created <RelativeTime at={created} /></></p>}
       </header>
 
       <BoxedGroup level={2} title="Group">

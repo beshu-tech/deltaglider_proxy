@@ -1,4 +1,4 @@
-// TimeAgo re-renders on its own clock: "12s ago" moves between polls.
+// RelativeTime re-renders on its own clock: "12s ago" moves between polls.
 import { expect, test } from 'vitest';
 import { tickPeriodMs } from '../hooks/useNow';
 

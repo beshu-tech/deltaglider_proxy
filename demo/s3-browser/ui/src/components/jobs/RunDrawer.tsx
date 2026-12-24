@@ -12,7 +12,7 @@ import { useNavigation } from '../../NavigationContext';
 import { buildViewUrl } from '../../urlState';
 import { useNow } from '../../hooks/useNow';
 import { formatBytes } from '../../utils';
-import TimeAgo from '../TimeAgo';
+import { RelativeSeconds } from '../RelativeTime';
 import OutcomeMeter from './OutcomeMeter';
 import FailuresList from './FailuresList';
 import './OutcomeMeter.css';
@@ -33,10 +33,10 @@ export default function RunDrawer({ run, onClose }: Props) {
   const facts: [string, React.ReactNode][] = [
     ['Started by', runOriginLabel(run)],
     ['Scope', scopeText(run.scope) || '—'],
-    ['Started', <TimeAgo key="s" ts={run.started_at} />],
+    ['Started', <RelativeSeconds key="s" ts={run.started_at} />],
     [
       'Finished',
-      run.finished_at ? <TimeAgo key="f" ts={run.finished_at} /> : isActiveJobStatus(run.status) ? 'still running' : '—',
+      run.finished_at ? <RelativeSeconds key="f" ts={run.finished_at} /> : isActiveJobStatus(run.status) ? 'still running' : '—',
     ],
     ['Took', runDuration(run.started_at, run.finished_at, nowSec) ?? '—'],
     [run.kind === 'replication' ? 'Copied' : 'Acted on', p.processed.toLocaleString()],

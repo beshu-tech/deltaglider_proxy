@@ -44,7 +44,7 @@ import StrategyBand from './StrategyBand';
 import { formatBytes } from '../../utils';
 import { qk } from '../../queries/keys';
 import { useRun, useJobFailures, useJobRuns } from '../../queries/jobs';
-import TimeAgo from '../TimeAgo';
+import { RelativeSeconds } from '../RelativeTime';
 import RecordList from './RecordList';
 import FailuresList from './FailuresList';
 import OutcomeMeter from './OutcomeMeter';
@@ -353,7 +353,7 @@ export default function JobDrawer({
               >
                 {r.triggered_by === 'scheduler' ? '⏱' : '▸'}
               </span>
-              <TimeAgo ts={r.started_at} />
+              <RelativeSeconds ts={r.started_at} />
             </span>
           ),
         },
@@ -391,7 +391,7 @@ export default function JobDrawer({
           track: 'max-content',
           render: (r) => (
             <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-              {r.finished_at ? <TimeAgo ts={r.finished_at} /> : isActiveJobStatus(r.status) ? 'running' : '—'}
+              {r.finished_at ? <RelativeSeconds ts={r.finished_at} /> : isActiveJobStatus(r.status) ? 'running' : '—'}
             </Text>
           ),
         },
@@ -543,7 +543,7 @@ export default function JobDrawer({
               <Typography.Text type="secondary">copying</Typography.Text>
               <PathText text={f.key} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
               <Typography.Text type="secondary" style={{ whiteSpace: 'nowrap' }}>
-                {formatBytes(f.size)} · <TimeAgo ts={f.started_unix} />
+                {formatBytes(f.size)} · <RelativeSeconds ts={f.started_unix} />
               </Typography.Text>
             </div>
           ))}

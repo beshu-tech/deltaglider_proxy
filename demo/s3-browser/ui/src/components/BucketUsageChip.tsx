@@ -10,7 +10,7 @@ import { about, counterOf, NOT_SCANNED } from '../usageCounter';
 import { formatBytes, noun } from '../utils';
 import { useAdminConfig } from '../queries/config';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
-import { relativeTime } from '../utils';
+import { agoWithDate } from '../dateTime';
 import { SPACE } from './shared-styles';
 import { tint } from '../themeVars';
 
@@ -97,7 +97,7 @@ export default function BucketUsageChip({
   const scannedTitle =
     scope +
     (data.last_scan_at != null
-      ? `Last full scan ${relativeTime(data.last_scan_at * 1000)}`
+      ? `Last full scan ${agoWithDate(data.last_scan_at * 1000)}`
       : 'Not reconciled: the running total of writes and deletes can be wrong (the bucket was never scanned, the last scan ran while writes changed the bucket, or a write could not read the object it replaced). Use ⟳ to reconcile when no writes are running') +
     (estimate
       ? '. The last scan could not read the size of some objects, so it kept the running total' +

@@ -23,7 +23,7 @@ import { reachability } from './backendsView';
 import { ScanningLine } from './ScanningLine';
 import { CADENCES, COUNTER_LEAD, dashboardFigures, liveFigures, nextSnapshot, perSecond, rateText, usageFigures, MAX_HISTORY, WARM_UP_POINTS, type Cadence, type HistoryPoint, type Totals } from './dashboardView';
 import { failureText } from './errorText';
-import { runHeading, runStatusWord, runTimeText } from './jobRunsView';
+import { runHeading, runStartedAtText, runStatusWord, runTimeText } from './jobRunsView';
 import { ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import { formatClockShort } from '../dateTime';
@@ -292,7 +292,7 @@ function RecentJobsCard() {
               subtitle={
                 <>
                   <StatusText tone={status.tone}>{status.text}</StatusText>
-                  {` · ${runTimeText(r, now)}`}
+                  <span title={runStartedAtText(r) ?? undefined}>{` · ${runTimeText(r, now)}`}</span>
                 </>
               }
             />

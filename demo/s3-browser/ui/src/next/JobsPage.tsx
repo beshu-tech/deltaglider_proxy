@@ -9,7 +9,7 @@ import { useBucketNames } from '../queries/backends';
 import { useJobFailures, useRun, useRunList } from '../queries/jobs';
 import { qk } from '../queries/keys';
 import { isRuleRun } from '../runsView';
-import { relativeTime } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, LinkRow, PropertyRow, SelectRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
@@ -46,6 +46,7 @@ import {
   runListCount,
   runStatusWord,
   runSubjectText,
+  runStartedAtText,
   runTimeText,
   scopeLine,
   showsFailures,
@@ -88,7 +89,7 @@ function RunSummary({ run, now }: { run: RunEntry; now: number }) {
         {' · '}
         {runListCount(run)}
       </span>
-      <span className="next-quiet">{`${startedByText(run)} · ${runTimeText(run, now)}`}</span>
+      <span className="next-quiet" title={runStartedAtText(run) ?? undefined}>{`${startedByText(run)} · ${runTimeText(run, now)}`}</span>
     </span>
   );
 }
@@ -389,7 +390,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
           <PropertyRow label="Data" value={dataText(record)} />
           <PropertyRow label="Scope" value={<code className="kit-mono">{scopeLine(record)}</code>} />
           <PropertyRow label="Started By" value={startedByText(record)} />
-          <PropertyRow label="Time" below={runTimeText(record, now)} />
+          <PropertyRow label="Time" value={runStartedAtText(record) ?? undefined} below={runTimeText(record, now)} />
         </BoxedGroup>
         <BoxedGroup>
           {actions.includes('stop') && <ActionRow label={`${stopVerb(record)}…`} isDisabled={stop?.phase === 'sending'} onPress={() => setAsking('stop')} />}
@@ -405,7 +406,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
             {failureList.map((f) => (
               <PropertyRow
                 key={f.id}
-                label={relativeTime(f.occurred_at * 1000, { now })}
+                label={<RelativeTime at={f.occurred_at * 1000} now={now} />}
                 below={
                   <span className="next-lines">
                     <code className="kit-mono"><PathText text={failureObject(f)} /></code>

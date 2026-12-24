@@ -54,7 +54,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
   const phone = useIsNarrow(BREAKPOINT.phone);
   const { q, sort } = parseSessionsQuery(search);
   const all = useMemo(() => sessions.data ?? [], [sessions.data]);
-  const rows = useMemo(() => visibleSessions(all, q, sort, names), [all, q, sort, names]);
+  const rows = useMemo(() => visibleSessions(all, q, sort, sessions.dataUpdatedAt, names), [all, q, sort, sessions.dataUpdatedAt, names]);
   const [ending, setEnding] = useState<SessionRow | null>(null);
   const [identity, setIdentity] = useState('');
   const [asking, setAsking] = useState<ReturnType<typeof identitySignOut> | null>(null);
@@ -110,7 +110,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
         <span className="next-lines">
           <TruncatedName text={r.who} />
           {phone ? (
-            phoneDetails(r).map((line) => <span key={line} className="next-quiet next-wrap" title={`Session ID ${r.session.id}`}>{line}</span>)
+            phoneDetails(r).map((line) => <span key={line} className="next-quiet next-wrap" title={`Signed in ${r.at}. Session ID ${r.session.id}`}>{line}</span>)
           ) : (
             <span className="next-quiet kit-truncate" data-truncate="" title={`Session ID ${r.session.id}`}>{r.method}</span>
           )}
@@ -120,7 +120,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
     ...(phone
       ? []
       : [
-          { id: 'age' as const, label: 'Signed In', sortable: true, render: (r: SessionRow) => <span className="next-quiet">{r.since}</span> },
+          { id: 'age' as const, label: 'Signed In', sortable: true, render: (r: SessionRow) => <span className="next-quiet" title={r.at}>{r.since}</span> },
           { id: 'from' as const, label: 'From', render: (r: SessionRow) => <span className="next-quiet kit-mono">{r.from ?? NO_VALUE}</span> },
           { id: 'where' as const, label: 'Where', render: (r: SessionRow) => <span className="next-quiet">{r.where}</span> },
         ]),

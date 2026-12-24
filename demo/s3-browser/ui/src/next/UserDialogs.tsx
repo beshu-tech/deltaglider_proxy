@@ -9,7 +9,6 @@ import { useLeaveGuard } from '../leaveGuard';
 import { firstUserSwitchText } from '../firstUser';
 import { failureSentence } from './errorText';
 import { useBucketNames } from '../queries/backends';
-import { downloadText } from '../useCopyToClipboard';
 import { IAM_NAME_HELP } from '../userName';
 import { DEFAULT_PRESET } from '../userPresets';
 import { useAdminConfig } from '../queries/config';
@@ -42,7 +41,7 @@ import {
   secretCloseStep,
   type NewUserForm,
 } from './usersView';
-import { useCopy } from './useObjectActions';
+import { useCopy, useSaveText } from './useObjectActions';
 import { Callout, DialogStatus, Note } from './DialogParts';
 import { clientEndpoint, clientSnippets, maskedText, type ClientId } from './clientSnippets';
 
@@ -67,6 +66,7 @@ const MASK = '••••••••••••••••';
  */
 function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void }) {
   const copy = useCopy();
+  const save = useSaveText();
   const [shown, setShown] = useState(false);
   const endpoint = clientEndpoint(useAdminConfig().data?.public_url, window.location.origin);
   const saved = (ok: boolean) => {
@@ -103,7 +103,7 @@ function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void 
           label="Download Keys"
           onPress={() => {
             const file = keysFile(keys.user, keys.accessKeyId, keys.secret, endpoint);
-            downloadText(file.text, file.name);
+            save(file.text, file.name);
             onSaved();
           }}
         />

@@ -40,6 +40,16 @@ test('lists the live sessions grouped by principal and labels the caller’s own
   expect(screen.queryByRole('button', { name: 'Sign out session s-mine' })).toBeNull();
 });
 
+test('a sign-in time shows its absolute time in the zone of the browser', async () => {
+  http.on('GET', LIST, json({ sessions: [session('s-ci', 'ci-uploader')] }));
+  renderWithQuery(<SessionsPanel />);
+  const region = await screen.findByRole('region', { name: 'Sessions of ci-uploader' });
+  const el = within(region).getByText('1m ago');
+  const shown = el.getAttribute('title') ?? '';
+  expect(shown).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}:\d{2} [AP]M .+$/);
+  expect(Math.abs(Date.parse(shown.replace(/ (UTC|GMT.*|[A-Z]{3,4})$/, ' UTC')) - (Date.now() - 90_000))).toBeLessThan(86_400_000 * 2);
+});
+
 test('a session of a known access key shows the user name', async () => {
   http.on('GET', LIST, json({ sessions: [session('s-a', 'AKDANA')] }));
   renderWithQuery(<SessionsPanel />);

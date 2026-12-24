@@ -24,7 +24,7 @@ import { failureText } from './errorText';
 import { useAdminConfig } from '../queries/config';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import { qk } from '../queries/keys';
-import { relativeTime } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { ActionRow, BoxedGroup, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
@@ -53,7 +53,6 @@ import { leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 import { useCopy } from './useObjectActions';
-import { formatDateTime } from '../dateTime';
 
 interface PageProps {
   navigate: (url: string, opts?: { replace?: boolean }) => void;
@@ -346,7 +345,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           value={<StatusText tone={state.tone}>{state.label}</StatusText>}
         />
         {health && (
-          <PropertyRow label="Last Checked" value={<span title={formatDateTime(health.probed_at * 1000)}>{relativeTime(health.probed_at * 1000)}</span>} />
+          <PropertyRow label="Last Checked" value={<RelativeTime at={health.probed_at * 1000} />} />
         )}
         {atomic && (
           <PropertyRow

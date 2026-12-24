@@ -64,7 +64,7 @@ describe('Sessions', () => {
     screenOf(page());
     await user.click(await screen.findByRole('button', { name: 'Sign Out… Session bob000' }));
     const ask = screen.getByRole('alertdialog', { name: 'Sign Out This Session?' });
-    expect(ask).toHaveTextContent('bob, signed in 1h ago from 10.0.0.7. Its browser goes back to the sign-in screen at its next request');
+    expect(ask).toHaveTextContent(/bob, signed in 1h ago \([A-Z][a-z]{2} \d{1,2}, \d{4}, .+ [AP]M .+\) from 10\.0\.0\.7\. Its browser goes back to the sign-in screen at its next request/);
     await user.click(within(ask).getByRole('button', { name: 'Sign Out' }));
     expect(await within(ask).findByText(/nope|permission/i)).toBeInTheDocument();
     http.on('DELETE', '/_/api/admin/sessions/bob0000000', () => new Response(null, { status: 204 }));

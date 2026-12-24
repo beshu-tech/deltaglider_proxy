@@ -916,68 +916,6 @@ code, kbd, pre, samp, .ant-typography code,
   color: var(--menu-item-hover-text);
 }
 
-/* The share split button's expiry menu: the same panel and rows as the account menu. */
-.dg-share-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  min-width: 100%;
-  width: max-content;
-  margin-top: 4px;
-  padding: 6px;
-  box-sizing: border-box;
-  border: 1px solid var(--menu-border);
-  border-radius: var(--menu-radius);
-  background: var(--menu-panel-bg);
-  box-shadow: var(--menu-shadow);
-  backdrop-filter: var(--surface-blur);
-  -webkit-backdrop-filter: var(--surface-blur);
-}
-.dg-share-menu-label {
-  padding: 6px 10px 8px;
-  color: var(--dg-text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.dg-share-menu-option {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: var(--menu-item-radius);
-  color: var(--menu-item-text);
-  font-size: 13px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.dg-share-menu-option[aria-selected='true'] {
-  font-weight: 600;
-}
-.dg-share-menu-option:is(:hover, :focus-visible) {
-  background: var(--menu-item-hover);
-  color: var(--menu-item-hover-text);
-}
-.dg-share-menu-check {
-  width: 12px;
-  font-size: 12px;
-  color: var(--dg-accent-blue);
-  visibility: hidden;
-}
-.dg-share-menu-option[aria-selected='true'] .dg-share-menu-check {
-  visibility: visible;
-}
-.dg-share-menu-option:is(:hover, :focus-visible) .dg-share-menu-check {
-  color: inherit;
-}
-.dg-share-menu-default {
-  margin-left: auto;
-  padding-left: 12px;
-  font-size: 12px;
-  font-weight: 400;
-  opacity: 0.7;
-}
-
 .account-menu-section {
   margin: 10px 0 6px;
   padding-top: 10px;

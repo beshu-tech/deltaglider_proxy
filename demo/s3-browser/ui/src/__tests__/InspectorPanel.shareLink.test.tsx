@@ -32,7 +32,9 @@ const OBJ = { key: 'builds/app.zip', size: 5, lastModified: '2026-01-01T00:00:00
 async function share() {
   const user = userEvent.setup();
   renderWithQuery(<InspectorPanel canList={false} bucket="releases" object={OBJ} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
-  await user.click(await screen.findByRole('button', { name: 'Share link (7 days)' }));
+  await user.click(await screen.findByRole('button', { name: 'Share link' }));
+  await user.click(await screen.findByRole('radio', { name: '7 days' }));
+  await user.click(screen.getByRole('button', { name: 'Create link' }));
 }
 
 test('a signed link is shown with its expiry', async () => {
@@ -49,4 +51,27 @@ test('when signing fails there is an error and no link that claims to be signed'
   expect(screen.queryByText('Signed link ready')).toBeNull();
   expect(screen.queryByTestId('share-url')).toBeNull();
   expect(screen.queryByText(/Expires in/)).toBeNull();
+});
+
+test('the Share choices are the lifetimes of the new interface, and the end time is said before the link is made', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<InspectorPanel canList={false} bucket="releases" object={OBJ} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
+  await user.click(await screen.findByRole('button', { name: 'Share link' }));
+  expect(screen.getAllByRole('radio').map((r) => r.getAttribute('value'))).toEqual(['1h', '24h', '7d', 'custom']);
+  expect(screen.getByText(/Anyone with the link can download “app.zip” until [A-Z][a-z]{2} \d{1,2}, \d{4}, .+ [AP]M .+/)).toBeInTheDocument();
+  await user.click(screen.getByRole('radio', { name: 'Custom' }));
+  const amount = screen.getByRole('textbox', { name: 'Duration' });
+  await user.clear(amount);
+  await user.type(amount, '8');
+  await user.click(screen.getByRole('combobox', { name: 'Unit' }));
+  await user.click(await screen.findByText('Days'));
+  expect(await screen.findByText('A link works for 7 days at most')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Create link' })).toBeDisabled();
+  await user.clear(amount);
+  await user.type(amount, '90');
+  await user.click(screen.getByRole('combobox', { name: 'Unit' }));
+  await user.click(await screen.findByText('Minutes'));
+  await user.click(screen.getByRole('button', { name: 'Create link' }));
+  expect(s3.getPresignedUrl).toHaveBeenLastCalledWith('builds/app.zip', 'releases', 5400);
+  expect(await screen.findByText(/Expires in 1h 30m/)).toBeInTheDocument();
 });

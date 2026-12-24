@@ -1,7 +1,8 @@
 import { Button } from 'antd';
 import { ClockCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
-import { formatBytes, relativeTime, noun } from '../utils';
+import { formatBytes, noun } from '../utils';
+import { RelativeTime } from './RelativeTime';
 import { fmtNum } from './dashboard/chartDefaults';
 import type { QueueProgress } from '../hooks/useBucketScanQueue';
 import { scanCallToAction } from '../scanQueue';
@@ -93,11 +94,11 @@ export default function ScanStatusBanner({
           <>
             <strong>{cachedCount}</strong> of{' '}
             <strong>{bucketCount}</strong> buckets scanned · Newest:{' '}
-            <span style={{ color: colors.TEXT_PRIMARY }}>{relativeTime(newestCompletedAt)}</span>
+            <RelativeTime at={newestCompletedAt} style={{ color: colors.TEXT_PRIMARY }} />
             {oldestCompletedAt && oldestCompletedAt !== newestCompletedAt && (
               <>
                 {' '}· Oldest:{' '}
-                <span style={{ color: colors.TEXT_PRIMARY }}>{relativeTime(oldestCompletedAt)}</span>
+                <RelativeTime at={oldestCompletedAt} style={{ color: colors.TEXT_PRIMARY }} />
               </>
             )}
             {unscannedCount > 0 && (

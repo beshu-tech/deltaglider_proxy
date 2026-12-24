@@ -52,6 +52,7 @@ import {
 import { mayRetry } from './retryOffer';
 import { usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
+import { downloadBlob } from '../utils';
 
 type Open = 'size' | 'listen' | 'tls' | 'caches' | 'log' | 'sync' | 'section' | 'exportSettings' | 'importSettings' | 'exportIam' | 'importIam' | null;
 
@@ -159,16 +160,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
     downloading.current = true;
     try {
       const { blob, filename } = await exportBackup();
-      const url = URL.createObjectURL(blob);
-      try {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.click();
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-      toast({ title: 'Backup downloaded' });
+      downloadBlob(blob, filename, () => toast({ title: 'Backup downloaded' }));
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
       else toast({ title: failureSentence(e, 'The proxy did not make the backup'), action: mayRetry(e) ? { label: 'Retry', onAction: () => void download() } : undefined });

@@ -4,6 +4,7 @@ import { sessionMethod, sessionPrincipal, shortSessionId, type UserNames } from 
 import type { TableSort } from '../kit/logic';
 import { filterItems } from '../masterDetailFilter';
 import { agoText } from '../utils';
+import { formatDateTimeBefore } from '../dateTime';
 import { listSort, listSortValue } from './listQuery';
 
 export type SessionColumn = 'who' | 'age';
@@ -26,6 +27,8 @@ export interface SessionRow {
   who: string;
   method: string;
   since: string;
+  /** The absolute time of the sign-in, in the zone of the browser. */
+  at: string;
   from: string | null;
   where: string;
   shortId: string;
@@ -36,12 +39,13 @@ export function phoneDetails(r: SessionRow): string[] {
   return [`${r.method} · ${r.since}`, ...(r.from ? [`From ${r.from}`] : [])];
 }
 
-function sessionRow(s: SessionSummary, names?: UserNames): SessionRow {
+function sessionRow(s: SessionSummary, asOfMs: number, names?: UserNames): SessionRow {
   return {
     session: s,
     who: sessionPrincipal(s, names).label,
     method: sessionMethod(s.auth),
     since: agoText(s.age_secs),
+    at: formatDateTimeBefore(s.age_secs, asOfMs),
     from: s.ip,
     where: s.admin_gui ? 'Admin settings' : 'File browser',
     shortId: shortSessionId(s.id),
@@ -49,8 +53,8 @@ function sessionRow(s: SessionSummary, names?: UserNames): SessionRow {
 }
 
 /** The rows to show: filtered by who, how, address or ID; then sorted (by who: then newest first). */
-export function visibleSessions(sessions: SessionSummary[], q: string, sort: TableSort<SessionColumn>, names?: UserNames): SessionRow[] {
-  const rows = filterItems(sessions.map((s) => sessionRow(s, names)), q.trim(), (r) => [r.who, r.method, r.from ?? '', r.session.id, r.where]);
+export function visibleSessions(sessions: SessionSummary[], q: string, sort: TableSort<SessionColumn>, asOfMs: number, names?: UserNames): SessionRow[] {
+  const rows = filterItems(sessions.map((s) => sessionRow(s, asOfMs, names)), q.trim(), (r) => [r.who, r.method, r.from ?? '', r.session.id, r.where]);
   const byAge = (a: SessionRow, b: SessionRow) => a.session.age_secs - b.session.age_secs;
   const cmp = sort.column === 'who' ? (a: SessionRow, b: SessionRow) => a.who.localeCompare(b.who) || byAge(a, b) : byAge;
   const sorted = [...rows].sort(cmp);
@@ -59,7 +63,7 @@ export function visibleSessions(sessions: SessionSummary[], q: string, sort: Tab
 
 /** The text of the Sign Out confirmation of one session. */
 export function signOutText(r: SessionRow): string {
-  return `${r.who}, signed in ${r.since}${r.from ? ` from ${r.from}` : ''}. Its browser goes back to the sign-in screen at its next request`;
+  return `${r.who}, signed in ${r.since} (${r.at})${r.from ? ` from ${r.from}` : ''}. Its browser goes back to the sign-in screen at its next request`;
 }
 
 /** What Sign Out Every Session asks, from the sessions this instance knows; null when there is nothing to sign out. */

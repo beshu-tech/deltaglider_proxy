@@ -18,7 +18,6 @@ import {
   type BucketEncryptionChange,
   type BucketEncryptionChoice,
 } from '../bucketEncryption';
-import { downloadText } from '../useCopyToClipboard';
 import { ActionDialog } from '../kit/ActionDialog';
 import { ActionRow, BoxedGroup, Breakable, CheckRow, EntryRow, ExpanderRow, PropertyRow, RadioRows } from '../kit/BoxedList';
 import { IconButton } from '../kit/Button';
@@ -55,7 +54,7 @@ import {
 import { writeFailure } from './encryptionWrite';
 import { useReviewedWrite } from './reviewedWrite';
 import { warningSentence } from './settingWrite';
-import { useCopy } from './useObjectActions';
+import { useCopy, useSaveText } from './useObjectActions';
 import { PURGE_EXPLANATION, PURGE_LABEL } from '../conversionView';
 
 type Conversions = NonNullable<SectionApplyResponse['conversions']>;
@@ -320,6 +319,7 @@ function BucketKeyRows({ bucket, backend, input, onChange, usedKeyIds, downloade
   tailFor: string;
 }) {
   const copy = useCopy();
+  const save = useSaveText();
   const sourceLabel = useId();
   const problems = bucketKeyProblems(input, usedKeyIds);
   const binding = keyBinding(bucket, input);
@@ -350,7 +350,7 @@ function BucketKeyRows({ bucket, backend, input, onChange, usedKeyIds, downloade
             icon="download"
             label="Download Key File"
             onPress={() => {
-              downloadText(keyFileText({ bucket, backend, keyId: input.keyId, key: input.key }), keyFileName(bucket, input.keyId));
+              save(keyFileText({ bucket, backend, keyId: input.keyId, key: input.key }), keyFileName(bucket, input.keyId));
               onDownloaded(binding);
             }}
           />

@@ -76,7 +76,7 @@ import { useJobs } from '../../queries/jobs';
 import { useNavigation } from '../../NavigationContext';
 import { buildViewUrl, parseAdminQuery } from '../../urlState';
 import { useOverlayClose } from '../../hooks/useOverlayClose';
-import TimeAgo from '../TimeAgo';
+import { RelativeSeconds } from '../RelativeTime';
 import RecordList, { type RecordColumn } from './RecordList';
 import RowActionsMenu, { type RowActionConfirm } from '../RowActionsMenu';
 import { cloneRule } from '../ruleClone';
@@ -299,7 +299,7 @@ function LastRunCell({ row, schedulerOn }: { row: JobRow; schedulerOn: boolean }
       {(cell.finishedAt || !cell.running) && (
         <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
           {cell.running && cell.finishedAt ? 'last: ' : ''}
-          <TimeAgo ts={cell.finishedAt} />
+          <RelativeSeconds ts={cell.finishedAt} />
         </Text>
       )}
       {next && (
@@ -842,7 +842,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
             {liveCopies && (
               // Event-driven copies write no run row: this is where they show.
               <Text type="secondary" style={{ display: 'block', fontSize: 11, marginTop: 2 }}>
-                last live copy {liveCopies.at ? <TimeAgo ts={liveCopies.at} /> : '—'}
+                last live copy {liveCopies.at ? <RelativeSeconds ts={liveCopies.at} /> : '—'}
                 {liveCopies.counts ? ` · ${liveCopies.counts}` : ''}
               </Text>
             )}

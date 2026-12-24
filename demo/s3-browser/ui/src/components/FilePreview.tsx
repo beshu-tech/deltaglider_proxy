@@ -111,7 +111,7 @@ export default function FilePreview({ open, object, bucket, onClose }: FilePrevi
   const handleDownload = async () => {
     if (!object) return;
     try {
-      downloadFromUrl(await getDownloadUrl(object.key, bucket, filename), filename);
+      downloadFromUrl(await getDownloadUrl(object.key, bucket, filename), filename, () => void message.success(`The download of “${filename}” started`));
     } catch (e) {
       // A failed download is not a failed preview: the preview stays.
       void message.error(plainError(e, 'The download could not start. Try again.').text);

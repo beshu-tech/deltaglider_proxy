@@ -1,5 +1,6 @@
 import { useColors } from '../ThemeContext';
-import { formatBytes, quantity, relativeTime } from '../utils';
+import { formatBytes, quantity } from '../utils';
+import { agoWithDate } from '../dateTime';
 import { savingsColors, summarizeScopeSavings } from '../savings';
 import { SPACE } from './shared-styles';
 import { useTweenedCount } from '../hooks/useTweenedCount';
@@ -58,7 +59,7 @@ export default function DeltaSavingsChip({ summary, compact = false }: Props) {
     : `${compact ? `${formatBytes(target)} saved · ` : ''}${quantity(summary.deltaCount, 'delta')} of ${quantity(summary.totalCount, 'object')} · ` +
       `${formatBytes(summary.originalBytes)} → ${formatBytes(summary.storedBytes)}${refDetail}` +
       (summary.estimated ? ' · estimated: the original size of some objects is not known' : '') +
-      ` · scanned ${relativeTime(summary.scannedAt)}`;
+      ` · scanned ${agoWithDate(summary.scannedAt)}`;
 
   return (
     <div

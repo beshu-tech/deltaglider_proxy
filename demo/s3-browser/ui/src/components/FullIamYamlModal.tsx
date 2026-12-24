@@ -27,7 +27,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Space, Typography, Tag, Input } from 'antd';
+import { Alert, Button, Space, Typography, Tag, Input, message } from 'antd';
+import { downloadBlob } from '../utils';
 import { GuardedModal } from './GuardedModal';
 import {
   CopyOutlined,
@@ -138,15 +139,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
   );
 
   const handleDownload = useCallback(() => {
-    const blob = new Blob([yaml], { type: 'application/yaml' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'deltaglider-iam.yaml';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([yaml], { type: 'application/yaml' }), 'deltaglider-iam.yaml', () => void message.success('“deltaglider-iam.yaml” downloaded'));
   }, [yaml]);
 
   const handleValidate = useCallback(async () => {

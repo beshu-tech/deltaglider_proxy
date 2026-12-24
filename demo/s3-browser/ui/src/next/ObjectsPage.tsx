@@ -28,7 +28,8 @@ import { needsSignIn } from '../plainError';
 import { failureText } from './errorText';
 import { CompressedNote, FilesOnlyTip } from './ListingNotes';
 import { MISSING_ON_BACKEND_HINT, NO_BUCKET_VISIBLE_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
-import { formatBytes, prefixSegments, quantity, relativeTime } from '../utils';
+import { formatBytes, prefixSegments, quantity } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { runningInto } from './uploadsView';
 import { isCommandCombo } from '../keyboard';
 import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
@@ -84,7 +85,6 @@ import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 import { pageHeading } from '../pageTitle';
-import { formatDateTime } from '../dateTime';
 import TruncatedName from '../components/TruncatedName';
 
 declare module 'react-aria-components' {
@@ -635,7 +635,7 @@ export default function ObjectsPage({
             label: 'Modified',
             sortable: true,
             render: (r: BrowserRow) =>
-              r._isFolder || !r.lastModified ? NO_VALUE : <span title={formatDateTime(r.lastModified)}>{relativeTime(r.lastModified)}</span>,
+              r._isFolder || !r.lastModified ? NO_VALUE : <RelativeTime at={r.lastModified} />,
           },
           {
             id: 'stored' as const,

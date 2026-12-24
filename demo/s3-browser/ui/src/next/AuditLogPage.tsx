@@ -6,7 +6,8 @@ import { withParams } from '../nextUi';
 import { useAuditLog } from '../queries/audit';
 import { useIsNarrow } from '../useIsNarrow';
 import { auditUser } from '../auditWords';
-import { listCount, relativeTime } from '../utils';
+import { listCount } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { BoxedGroup, SelectRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
@@ -16,7 +17,6 @@ import { StatusText } from '../kit/Status';
 import { FilterField, ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import { AUDIT_KINDS, auditExtra, auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn, type AuditKind } from './auditView';
-import { formatDateTime } from '../dateTime';
 import { identifierWords } from '../words';
 
 interface PageProps {
@@ -50,7 +50,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
 
   const action = (e: AuditEntry) => (isRefusal(e.action) ? <StatusText tone="bad">{identifierWords(e.action)}</StatusText> : e.action ? identifierWords(e.action) : NO_VALUE);
   const when = (e: AuditEntry) => (
-    <span className="next-quiet" title={formatDateTime(e.timestamp)}>{relativeTime(e.timestamp, { now })}</span>
+    <RelativeTime className="next-quiet" at={e.timestamp} now={now} />
   );
   // A block in the grow column, so a long job or path is cut to the cell instead of widening the table.
   const what = (e: AuditEntry) => (

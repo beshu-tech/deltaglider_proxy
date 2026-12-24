@@ -22,7 +22,8 @@ import { useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '.
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { userPresets } from '../userPresets';
-import { listCount, relativeTime } from '../utils';
+import { listCount } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { Checkbox } from '../kit/Checkbox';
@@ -68,7 +69,6 @@ import {
   withRule,
   type UserColumn,
 } from './usersView';
-import { formatDateTime } from '../dateTime';
 import TruncatedName from '../components/TruncatedName';
 
 interface PageProps {
@@ -686,7 +686,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           <h1 className="next-title kit-mono" tabIndex={-1}>{user.name}</h1>
         </div>
         <p className="next-caption">
-          <span title={formatDateTime(created)}>{`Created ${relativeTime(created)}`}</span>
+          <>Created <RelativeTime at={created} /></>
           {user.auth_source === 'external' ? ' · Signs in with an external provider' : ''}
         </p>
       </header>

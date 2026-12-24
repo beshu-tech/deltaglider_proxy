@@ -30,7 +30,7 @@ function sources(dir: string): string[] {
 
 describe('one date format', () => {
   it('no file formats a date on its own', () => {
-    const own = /toLocaleDateString|toLocaleTimeString|Date\([^)]*\)\.toLocaleString|dateStyle:/;
+    const own = /toLocaleDateString|toLocaleTimeString|[Dd]ate\w*\)?\.toLocaleString|\bts\.toLocaleString|dateStyle:|timeStyle:|Intl\.DateTimeFormat|title=\{[^}]*toISOString/;
     const bad = sources(join(__dirname, '..')).filter((f) => !f.endsWith('dateTime.ts') && own.test(readFileSync(f, 'utf8')));
     expect(bad, 'use formatDateTime, formatDate or formatClock from src/dateTime.ts').toEqual([]);
   });

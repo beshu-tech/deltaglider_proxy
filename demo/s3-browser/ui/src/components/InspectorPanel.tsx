@@ -1,10 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Drawer, Button, Modal, message, Skeleton, Space, Spin } from 'antd';
-import { CaretDownOutlined, DownloadOutlined, DeleteOutlined, LinkOutlined, FileOutlined, CloseOutlined, CheckCircleFilled, CheckOutlined, CopyOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons';
+import { Drawer, Button, Modal, message, Skeleton, Spin } from 'antd';
+import { DownloadOutlined, DeleteOutlined, LinkOutlined, FileOutlined, CloseOutlined, CheckCircleFilled, CopyOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons';
 import { deleteObject, getDownloadUrl, getPresignedUrl } from '../s3client';
 import { headOpened } from '../objectExists';
 import { GlobalOutlined } from '@ant-design/icons';
-import { formatBytes, getFileName, downloadFromUrl, relativeTime } from '../utils';
+import { formatBytes, formatDuration, getFileName, downloadFromUrl } from '../utils';
 import { plainError } from '../plainError';
 import StorageTypeTag from './StorageTypeTag';
 import { CARD_RADIUS, SPACE } from './shared-styles';
@@ -17,24 +17,17 @@ import { getPreviewMode } from './filePreviewMode';
 import { confirmDelete } from './confirmDelete';
 import { objectDeleteConfirmText } from '../bulkSelection';
 import { useAdminConfig } from '../queries/config';
-import { useOnClickOutside } from '../useDocumentEvent';
 import { useBackClosesModal } from '../hooks/useOverlayClose';
 import { useCopyToClipboard } from '../useCopyToClipboard';
-import { activateOnKey } from '../keyboard';
 import { passthroughSentence, storedWholeReason } from '../passthroughReason';
 import { useNavigation } from '../NavigationContext';
 import { bucketSettingsUrl } from '../urlState';
 import { objectStorageHeadline, storageSentence } from '../deltaSummary';
 import { tint } from '../themeVars';
-import { Z } from '../theme';
-import { formatDateTime } from '../dateTime';
+import { agoWithDate, formatDateTime } from '../dateTime';
 import IconButton from './IconButton';
-
-const SHARE_DURATIONS = [
-  { label: '1 hour', seconds: 3600 },
-  { label: '24 hours', seconds: 86400 },
-  { label: '7 days', seconds: 7 * 24 * 3600 - 1 },
-];
+import ShareChoice from './ShareChoice';
+import { SHARE_LIFETIMES } from '../next/shareLinks';
 
 /** Long keys wrap after a `/`, `.`, `_` or `-`, not inside a word. */
 function withBreakHints(text: string): React.ReactNode[] {
@@ -123,72 +116,6 @@ function InfoRow({ label, value, title }: { label: string; value: string; title?
   );
 }
 
-/** Split button: main button generates a 7-day link, chevron opens duration picker. */
-function ShareDurationButton({
-  durations,
-  onSelect,
-}: {
-  durations: { label: string; seconds: number }[];
-  onSelect: (seconds: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useOnClickOutside([ref], () => setOpen(false), open);
-  // AntD primary buttons, like Download beside it: every style's button skin applies as is.
-
-  return (
-    <div ref={ref}>
-      <Space.Compact block>
-        <Button
-          type="primary"
-          size="large"
-          icon={<LinkOutlined />}
-          onClick={() => { onSelect(durations[durations.length - 1].seconds); setOpen(false); }}
-          aria-label="Share link (7 days)"
-          style={{ flex: 1, fontWeight: 600 }}
-        >
-          Share
-        </Button>
-        <IconButton
-          type="primary"
-          size="large"
-          icon={<CaretDownOutlined rotate={open ? 180 : 0} />}
-          onClick={() => setOpen(!open)}
-          label="Choose link duration"
-          aria-expanded={open}
-        />
-      </Space.Compact>
-      {/* Duration dropdown: the menu family's classes (theme.css), wide enough for its longest row. */}
-      {open && (
-        <div role="listbox" aria-label="Link expiry duration" className="dg-share-menu" style={{ zIndex: Z.menu }}>
-          <div className="dg-share-menu-label">Link expires after</div>
-          {durations.map((d) => {
-            // The main Share button uses the last (longest) duration: the
-            // list marks it, so the default is visible before a choice.
-            const isDefault = d.seconds === durations[durations.length - 1].seconds;
-            return (
-              <div
-                key={d.seconds}
-                role="option"
-                className="dg-share-menu-option"
-                tabIndex={0}
-                aria-selected={isDefault}
-                onClick={() => { onSelect(d.seconds); setOpen(false); }}
-                onKeyDown={activateOnKey(() => { onSelect(d.seconds); setOpen(false); })}
-              >
-                <CheckOutlined aria-hidden="true" className="dg-share-menu-check" />
-                <span>{d.label}</span>
-                {isDefault && <span className="dg-share-menu-default">Default</span>}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function InspectorPanel({
   object,
   onClose,
@@ -220,7 +147,7 @@ export default function InspectorPanel({
 
   // Modal state for download / share operations (must be declared before early return)
   const [modalState, setModalState] = useState<
-    | { mode: 'share'; phase: 'loading' | 'ready' | 'error'; url?: string; error?: string; expiresAt?: number }
+    | { mode: 'share'; phase: 'choose' | 'loading' | 'ready' | 'error'; url?: string; error?: string; expiresAt?: number }
     | null
   >(null);
   const [shareDuration, setShareDuration] = useState<number | null>(null);
@@ -434,16 +361,15 @@ export default function InspectorPanel({
     try {
       const url = await getDownloadUrl(reqKey, currentBucket, fileName);
       if (latestKeyRef.current !== reqKey) return;
-      downloadFromUrl(url, fileName);
+      downloadFromUrl(url, fileName, () => void messageApi.success(`The download of “${fileName}” started`));
     } catch (e) {
       if (latestKeyRef.current !== reqKey) return;
       messageApi.error(plainError(e, 'The download could not start. Try again.').text);
     }
   };
 
-  const handleCopyLink = async (expiresInSeconds?: number) => {
+  const handleCopyLink = async (seconds: number) => {
     const reqKey = object.key;
-    const seconds = expiresInSeconds ?? SHARE_DURATIONS[2].seconds;
     const expiresAt = Date.now() + seconds * 1000;
     setModalState({ mode: 'share', phase: 'loading' });
     setShareDuration(seconds);
@@ -451,7 +377,7 @@ export default function InspectorPanel({
       // No fallback to the bare object URL (F60): it is not signed and never
       // expires, so it would sit under "Signed link ready" and a duration it
       // does not have. A failed signing is an error.
-      const url = await getPresignedUrl(reqKey, currentBucket, expiresInSeconds);
+      const url = await getPresignedUrl(reqKey, currentBucket, seconds);
       // Stale-commit guard: don't surface A's URL after the user moved to B.
       if (latestKeyRef.current !== reqKey) return;
       setModalState({ mode: 'share', phase: 'ready', url, expiresAt });
@@ -550,10 +476,18 @@ export default function InspectorPanel({
                   Download
                 </Button>
                 <div style={{ flex: 1, position: 'relative' }}>
-                  <ShareDurationButton
-                    durations={SHARE_DURATIONS}
-                    onSelect={(seconds) => handleCopyLink(seconds)}
-                  />
+                  <Button
+                    block
+                    type="primary"
+                    size="large"
+                    icon={<LinkOutlined />}
+                    onClick={() => setModalState({ mode: 'share', phase: 'choose' })}
+                    aria-label="Share link"
+                    aria-haspopup="dialog"
+                    style={{ fontWeight: 600 }}
+                  >
+                    Share
+                  </Button>
                 </div>
               </div>
             )}
@@ -706,10 +640,7 @@ export default function InspectorPanel({
               {/* Relative, like the table, and the exact time beside it. */}
               <InfoRow
                 label="Last modified"
-                value={object.lastModified
-                  ? `${relativeTime(object.lastModified)} · ${formatDateTime(object.lastModified)}`
-                  : '—'}
-                title={object.lastModified ? new Date(object.lastModified).toISOString() : undefined}
+                value={object.lastModified ? agoWithDate(object.lastModified) : '—'}
               />
             </InspectorSection>
 
@@ -796,6 +727,7 @@ export default function InspectorPanel({
       >
         {modalState?.mode === 'share' && (
           <>
+            {modalState.phase === 'choose' && <ShareChoice name={getFileName(object.key)} onCreate={(seconds) => void handleCopyLink(seconds)} onCancel={closeModal} />}
             {modalState.phase === 'loading' && (
               <div style={MODAL_CENTER_STACK}>
                 <LoadingSpinner size={40} color={ACCENT_BLUE} />
@@ -817,7 +749,7 @@ export default function InspectorPanel({
                     Signed link ready
                   </div>
                   <div style={{ fontSize: 12, color: TEXT_MUTED, marginBottom: 12, fontFamily: "var(--font-ui)" }}>
-                    Expires in {SHARE_DURATIONS.find(d => d.seconds === shareDuration)?.label ?? 'unknown'}
+                    Expires in {shareDuration == null ? 'unknown' : SHARE_LIFETIMES.find((l) => l.seconds === shareDuration)?.label ?? formatDuration(shareDuration)}
                     {modalState.expiresAt != null && (
                       <>, on {formatDateTime(modalState.expiresAt)}</>
                     )}

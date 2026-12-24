@@ -53,7 +53,7 @@ import { plainError } from '../../plainError';
 import PageActions from '../PageActions';
 import { EmptyState, ErrorState, LoadingState } from '../StatePlaceholders';
 import { useCardStyles, contentColumn, CONTENT_WIDE } from '../shared-styles';
-import TimeAgo from '../TimeAgo';
+import { RelativeSeconds } from '../RelativeTime';
 import RowActionsMenu from '../RowActionsMenu';
 import ReencryptProposalModal from '../ReencryptProposalModal';
 import BackfillMetadataModal from '../BackfillMetadataModal';
@@ -110,7 +110,7 @@ function WhenCell({ run }: { run: RunEntry }) {
   return (
     <div style={{ fontSize: 12, whiteSpace: 'nowrap', lineHeight: 1.4 }}>
       <Text style={{ fontSize: 12, display: 'block' }}>
-        <TimeAgo ts={run.started_at ?? run.created_at} />
+        <RelativeSeconds ts={run.started_at ?? run.created_at} />
       </Text>
       {took && (
         <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>

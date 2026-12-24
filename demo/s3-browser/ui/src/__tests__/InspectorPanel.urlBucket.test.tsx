@@ -31,5 +31,6 @@ test('HEAD, share and delete name the bucket of the URL', async () => {
   );
   await waitFor(() => expect(s3.heads).toEqual(['debug']));
   await userEvent.click(await screen.findByRole('button', { name: /share/i }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Create link' }));
   await waitFor(() => expect(s3.signed).toEqual(['debug']));
 });

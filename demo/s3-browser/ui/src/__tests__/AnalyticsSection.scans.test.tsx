@@ -83,7 +83,9 @@ test('a scanned bucket card shows one age and one Rescan that scans only that bu
   renderWithQuery(<AnalyticsSection config={null} />);
   expect(await screen.findByText('Storage and savings')).toBeInTheDocument();
   await screen.findByRole('button', { name: /^Rescan releases$/ });
-  expect(screen.getAllByText(/^scanned .+ ago$/)).toHaveLength(1);
+  const age = screen.getAllByText(/ ago$/).filter((el) => / · scanned .+\sago$/.test(el.parentElement?.textContent ?? ''));
+  expect(age).toHaveLength(1);
+  expect(age[0]).toHaveAttribute('title', expect.stringMatching(/^[A-Z][a-z]{2} \d{1,2}, \d{4}, .+ [AP]M .+$/));
   expect(screen.getAllByRole('button', { name: /^Rescan releases$/ })).toHaveLength(1);
   expect(screen.queryByRole('button', { name: /^Rescan db-archive$/ })).toBeNull();
   screen.getByRole('button', { name: /^Rescan releases$/ }).click();

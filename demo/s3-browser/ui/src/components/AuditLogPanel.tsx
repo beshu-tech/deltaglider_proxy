@@ -33,14 +33,14 @@ import {
 import { useColors } from '../ThemeContext';
 import { useAuditLog } from '../queries/audit';
 import { EmptyState, LoadingState, QueryState } from './StatePlaceholders';
-import { listCount, relativeTime } from '../utils';
+import { listCount } from '../utils';
+import { RelativeTime } from './RelativeTime';
 import { contentColumn, CONTENT_WIDE, SPACE } from './shared-styles';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useIsNarrow } from '../useIsNarrow';
 import TruncatedName from './TruncatedName';
 import ScrollBox from './ScrollBox';
-import { formatDateTime } from '../dateTime';
 import { identifierWords } from '../words';
 import { auditTargetWords, auditUser } from '../auditWords';
 import LabelledSwitch from './LabelledSwitch';
@@ -147,9 +147,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
     </Tag>
   );
   const time = (e: Entry) => (
-    <span title={formatDateTime(e.timestamp)} style={{ color: colors.TEXT_SECONDARY, fontSize: 11 }}>
-      {relativeTime(e.timestamp, { now })}
-    </span>
+    <RelativeTime at={e.timestamp} now={now} style={{ color: colors.TEXT_SECONDARY, fontSize: 11 }} />
   );
 
   /** Phone: one card per entry — time + action on line 1, user · ip · bucket · target on line 2. */

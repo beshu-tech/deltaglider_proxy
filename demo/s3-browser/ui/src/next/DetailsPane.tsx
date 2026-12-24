@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { headOpened, objectExists, type ObjectHead } from '../objectExists';
-import { formatBytes, getFileName, relativeTime } from '../utils';
+import { formatBytes, getFileName } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { failureText } from './errorText';
 import { storageChip, storageSentence } from '../deltaSummary';
 import type { AdminConfig } from '../adminApi';
@@ -154,7 +155,7 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
           mono
           action={<IconButton label="Copy Path" icon="copy" onPress={() => void copy(key, 'Path copied')} />}
         />
-        <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? formatDateTime(modified) : NO_VALUE} />
+        <PropertyRow label="Modified" below={modified ? <RelativeTime at={modified} /> : undefined} value={modified ? formatDateTime(modified) : NO_VALUE} />
         <PropertyRow label="Content Type" below={headers['content-type'] ?? (head || headFailed ? NO_VALUE : '…')} mono />
         <PropertyRow label="Tags" value="Not supported" />
       </BoxedGroup>

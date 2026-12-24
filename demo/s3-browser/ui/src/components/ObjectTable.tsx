@@ -3,7 +3,8 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, use
 import { Table, Typography, Alert, Progress, Checkbox, theme, Button, Select } from 'antd';
 import { FolderOutlined, FileOutlined, LoadingOutlined, CalculatorOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import type { S3Object } from '../types';
-import { formatBytes, relativeTime } from '../utils';
+import { formatBytes } from '../utils';
+import { RelativeTime } from './RelativeTime';
 import type { ColumnsType, TableProps } from 'antd/es/table';
 import { withKeyboardSort } from '../tableSort';
 import type { GetRef } from 'antd';
@@ -21,7 +22,7 @@ import { buildRows, sortRows, type BrowserRow, type SortColumn, type SortState }
 import { storageChip } from '../deltaSummary';
 import { useIsNarrow } from '../useIsNarrow';
 import type { RowKey } from '../rowKey';
-import { formatClock, formatDateTime } from '../dateTime';
+import { formatClock } from '../dateTime';
 import { PAGER_LOCALE } from './pagerLocale';
 
 /** The minimum table width (fixed columns ~370 + a Name minimum). */
@@ -542,7 +543,7 @@ export default function ObjectTable({
               {sizeSubline && (
                 <span data-testid="object-size-subline" style={{ fontSize: 11, color: TEXT_MUTED, fontFamily: 'var(--font-ui)', lineHeight: 1.3 }}>
                   {formatBytes(record.size)}
-                  {record.lastModified ? ` · ${relativeTime(new Date(record.lastModified))}` : ''}
+                  {record.lastModified ? <> · <RelativeTime at={record.lastModified} /></> : ''}
                   {headCache[record.key]?.storageType ? ` · ${storageChip(headCache[record.key].storageType).label}` : ''}
                 </span>
               )}
@@ -589,9 +590,7 @@ export default function ObjectTable({
         if (!record.lastModified) return <span style={{ fontSize: 12, color: TEXT_MUTED }}>--</span>;
         const date = new Date(record.lastModified);
         return (
-          <span title={formatDateTime(date)} style={{ fontSize: 12, color: TEXT_SECONDARY, cursor: 'default' }}>
-            {relativeTime(date)}
-          </span>
+          <RelativeTime at={date} style={{ fontSize: 12, color: TEXT_SECONDARY, cursor: 'default' }} />
         );
       },
     }]),

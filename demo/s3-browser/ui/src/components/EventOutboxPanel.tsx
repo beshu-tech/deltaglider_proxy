@@ -1,6 +1,6 @@
 import { formatDateTime } from '../dateTime';
 import ListFilter from './ListFilter';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { FAILED_STEP, FAILED_WHY, RECORDS_HINT } from './eventDeliveryTexts';
 import { withKeyboardSort } from '../tableSort';
 import { confirmDialog } from '../confirmDialog';
@@ -35,7 +35,7 @@ import {
   useRequeueEvent,
   useRequeueEvents,
 } from '../queries/eventOutbox';
-import { relativeTime } from '../utils';
+import { RelativeSeconds } from './RelativeTime';
 import { countTone, endpointDeliverySummary, eventStatusTone } from '../statusTone';
 import { tint } from '../themeVars';
 import { PAGER_LOCALE } from './pagerLocale';
@@ -57,22 +57,22 @@ function fmtUnix(ts: number | null | undefined): string {
   return formatDateTime(ts * 1000);
 }
 
-/** Unix SECONDS → relative label. `future: true` because a row's
+/** Unix SECONDS → relative time with its absolute time on hover. `future` because a row's
  *  `next_attempt_at` is scheduled ahead ("in 5m"). */
-function fmtRelative(ts: number | null | undefined): string {
-  return relativeTime(ts ? ts * 1000 : null, { future: true });
+function fmtRelative(ts: number | null | undefined) {
+  return <RelativeSeconds ts={ts} future />;
 }
 
 /** Second line of the Timing cell: what happens next to this event. */
-function nextStep(row: EventOutboxRecord): string {
-  if (row.delivered_at) return `delivered ${fmtRelative(row.delivered_at)}`;
+function nextStep(row: EventOutboxRecord): ReactNode {
+  if (row.delivered_at) return <>delivered {fmtRelative(row.delivered_at)}</>;
   if (row.status === 'failed') return FAILED_STEP;
   if (row.next_attempt_at) {
     return row.next_attempt_at * 1000 <= Date.now()
       ? 'next try due now'
-      : `next try ${fmtRelative(row.next_attempt_at)}`;
+      : <>next try {fmtRelative(row.next_attempt_at)}</>;
   }
-  return `queued ${fmtRelative(row.created_at)}`;
+  return <>queued {fmtRelative(row.created_at)}</>;
 }
 
 /** A bulk-action label: the count only when there is something to act on

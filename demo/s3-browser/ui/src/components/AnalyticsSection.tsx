@@ -36,7 +36,9 @@ import { useColors } from '../ThemeContext';
 import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries/bucketScans';
 import { indexUsage, type AdminConfig, type BucketUsage } from '../adminApi';
 import { useBucketScanQueue, type QueueProgress } from '../hooks/useBucketScanQueue';
-import { formatBytes, relativeTime } from '../utils';
+import { formatBytes } from '../utils';
+import { agoWithDate } from '../dateTime';
+import { RelativeTime } from './RelativeTime';
 import { COST_RATE_STORAGE_KEY, monthlyCost, parseCostRate, summarizeScopeSavings } from '../savings';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
 import DashboardGrid from './dashboard/DashboardGrid';
@@ -324,9 +326,9 @@ export default function AnalyticsSection({ config }: Props) {
   // Buckets-panel header subline: coverage + freshness in one quiet line.
   const coverageSubtitle = [
     `${cachedRows.length.toLocaleString('en-US')} of ${bucketRows.length.toLocaleString('en-US')} scanned`,
-    newestCompletedAt ? `newest ${relativeTime(newestCompletedAt)}` : null,
+    newestCompletedAt ? `newest ${agoWithDate(newestCompletedAt)}` : null,
     oldestCompletedAt && oldestCompletedAt !== newestCompletedAt
-      ? `oldest ${relativeTime(oldestCompletedAt)}`
+      ? `oldest ${agoWithDate(oldestCompletedAt)}`
       : null,
     staleCount > 0 ? `${staleCount} stale` : null,
   ]
@@ -638,9 +640,9 @@ function CoverageStrip({
       <div style={{ fontSize: 11, color: colors.TEXT_MUTED, lineHeight: 1.5 }}>
         {newestCompletedAt ? (
           <>
-            Newest scan {relativeTime(newestCompletedAt)}
+            Newest scan <RelativeTime at={newestCompletedAt} />
             {oldestCompletedAt && oldestCompletedAt !== newestCompletedAt && (
-              <> · oldest {relativeTime(oldestCompletedAt)}</>
+              <> · oldest <RelativeTime at={oldestCompletedAt} /></>
             )}
           </>
         ) : (

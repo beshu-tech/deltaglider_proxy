@@ -102,6 +102,7 @@ export default function UploadPage({
   const folderInputRef = useRef<HTMLInputElement>(null);
   const pageDropRef = useRef<HTMLDivElement>(null);
   const queueHeadingRef = useRef<HTMLDivElement>(null);
+  const endActionRef = useRef<HTMLButtonElement>(null);
   const queryClient = useQueryClient();
 
   const bucket = getBucket();
@@ -357,6 +358,13 @@ export default function UploadPage({
   const toneColor = tone === 'success' ? ACCENT_GREEN : tone === 'partial' ? ACCENT_AMBER : tone === 'failed' ? ACCENT_RED : TEXT_MUTED;
   const ToneIcon = tone === 'success' ? CheckCircleFilled : tone === 'partial' ? ExclamationCircleFilled : tone === 'failed' ? CloseCircleFilled : MinusCircleFilled;
   const showBanner = tone === 'success' || tone === 'partial' || tone === 'failed' || tone === 'cancelled';
+  // When the upload ends the Upload button is gone: focus lost to <body> moves to the end action of the banner.
+  useEffect(() => {
+    if (!showBanner) return;
+    const now = document.activeElement;
+    if (now && now !== document.body && !queueHeadingRef.current?.contains(now)) return;
+    endActionRef.current?.focus();
+  }, [showBanner]);
 
   // Session figures: only real numbers; no "None", no zero tiles (D8).
   const saved = stats.savingsPct !== null && stats.savingsPct > 0 ? stats.savingsPct : null;
@@ -716,11 +724,11 @@ export default function UploadPage({
                     </Button>
                   )}
                   {outcome.done > 0 ? (
-                    <Button type="primary" size="large" icon={<CheckCircleFilled />} onClick={finish} style={{ fontWeight: 600 }}>
+                    <Button ref={endActionRef} type="primary" size="large" icon={<CheckCircleFilled />} onClick={finish} style={{ fontWeight: 600 }}>
                       Done
                     </Button>
                   ) : (
-                    <Button icon={<ArrowLeftOutlined />} onClick={handleBack}>
+                    <Button ref={endActionRef} icon={<ArrowLeftOutlined />} onClick={handleBack}>
                       Back to browser
                     </Button>
                   )}

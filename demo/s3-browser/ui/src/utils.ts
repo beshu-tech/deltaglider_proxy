@@ -37,8 +37,8 @@ export function getFileName(key: string): string {
   return key.split('/').pop() || key;
 }
 
-/** Hand `url` to the browser's own downloader (streams to disk; no Blob). */
-export function downloadFromUrl(url: string, filename: string): void {
+/** Hand `url` to the browser's own downloader (streams to disk; no Blob). `said` tells the user: no download is silent. */
+export function downloadFromUrl(url: string, filename: string, said: () => void): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
@@ -46,6 +46,23 @@ export function downloadFromUrl(url: string, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+  said();
+}
+
+/** Save `blob` as a file. `said` tells the user: no download is silent. */
+export function downloadBlob(blob: Blob, filename: string, said: () => void): void {
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  said();
 }
 
 /** "1 item" / "3 items" — count-aware pluralisation. */

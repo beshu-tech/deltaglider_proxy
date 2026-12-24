@@ -24,7 +24,8 @@ import { Typography, Input, Button, Tag, Select, Space, Switch } from 'antd';
 import { DownOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useColors } from '../ThemeContext';
-import { noun, relativeTime } from '../utils';
+import { noun } from '../utils';
+import { RelativeTime } from './RelativeTime';
 import { EmptyState, ErrorState } from './StatePlaceholders';
 import type { LogEntry, LogFilters } from '../adminApi';
 import { countText, shownLines, streamText } from '../next/logsView';
@@ -33,7 +34,6 @@ import { isSessionExpired } from '../errorHandling';
 import { CARD_RADIUS, contentColumn, CONTENT_WIDE, SPACE } from './shared-styles';
 import { activateOnKey } from '../keyboard';
 import { rovingTarget } from '../rovingList';
-import { formatDateTime } from '../dateTime';
 
 const { Text } = Typography;
 const NO_OP = () => {};
@@ -276,14 +276,8 @@ export default function LogsPanel({ onSessionExpired }: Props) {
                 <Tag color={levelColour(e.level)} style={{ margin: 0, minWidth: 48, textAlign: 'center' }}>
                   {e.level}
                 </Tag>
-                <span
-                  title={formatDateTime(e.ts)}
-                  // Width in `ch` (monospace): the longest relativeTime output,
-                  // "23h 59m ago", is 11 characters.
-                  style={{ color: c.TEXT_MUTED, width: '11ch', flexShrink: 0, whiteSpace: 'nowrap' }}
-                >
-                  {relativeTime(e.ts, { now })}
-                </span>
+                {/* Width in `ch` (monospace): the longest relative time, "23h 59m ago", is 11 characters. */}
+                <RelativeTime at={e.ts} now={now} style={{ color: c.TEXT_MUTED, width: '11ch', flexShrink: 0, whiteSpace: 'nowrap' }} />
                 <span style={{ color: c.TEXT_SECONDARY, flexShrink: 0, whiteSpace: 'nowrap' }}>
                   {e.target.replace(/^deltaglider_proxy::/, '')}
                 </span>

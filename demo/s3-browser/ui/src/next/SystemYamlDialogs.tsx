@@ -23,7 +23,8 @@ import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { useIamMode } from '../queries/config';
-import { downloadText, writeClipboard } from '../useCopyToClipboard';
+import { writeClipboard } from '../useCopyToClipboard';
+import { useSaveText } from './useObjectActions';
 import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
 import { Callout, DialogStatus, Note } from './DialogParts';
 import { failureSentence } from './errorText';
@@ -108,6 +109,7 @@ export function SectionYamlDialog({ onClose, onSessionExpired }: Base) {
 /** The settings, or the full IAM, as YAML: read, copy or save as a file. The IAM export holds live secrets. */
 export function ExportYamlDialog({ kind, onClose, onSessionExpired }: Base & { kind: 'settings' | 'iam' }) {
   const copy = useCopyText();
+  const save = useSaveText();
   const iam = kind === 'iam';
   const loaded = useLoadedText(() => (iam ? exportFullIamYaml(true) : exportConfigYaml()), kind, onSessionExpired, 'The proxy did not export the YAML');
   const file = iam ? 'deltaglider-iam.yaml' : 'deltaglider_proxy.yaml';
@@ -127,7 +129,7 @@ export function ExportYamlDialog({ kind, onClose, onSessionExpired }: Base & { k
       )}
       <ReadText label={iam ? 'Full IAM YAML' : 'Settings YAML'} text={loaded.text} placeholder={loaded.error ? '' : 'Loading…'} />
       <BoxedGroup>
-        <ActionRow label={`Save as ${file}`} icon="download" isDisabled={!loaded.text} onPress={() => downloadText(loaded.text, file, 'application/yaml')} />
+        <ActionRow label={`Save as ${file}`} icon="download" isDisabled={!loaded.text} onPress={() => save(loaded.text, file, 'application/yaml')} />
       </BoxedGroup>
       {loaded.error && <Note role="alert" error>{loaded.error}</Note>}
     </ActionDialog>

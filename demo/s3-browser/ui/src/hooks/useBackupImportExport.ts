@@ -17,6 +17,7 @@ import {
 import { isZipFile } from '../components/admin/backupFile';
 import { restoreSummaryLines } from '../components/admin/backupRestore';
 import { plainError } from '../plainError';
+import { downloadBlob } from '../utils';
 
 export function useBackupImportExport() {
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
@@ -24,13 +25,7 @@ export function useBackupImportExport() {
   const exportFullBackup = useCallback(async () => {
     try {
       const { blob, filename } = await exportBackup();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      message.success('Full backup exported');
+      downloadBlob(blob, filename, () => void message.success('Full backup exported'));
     } catch (e) {
       message.error(plainError(e, 'The export failed.').text);
     }

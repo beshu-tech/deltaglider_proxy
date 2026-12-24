@@ -145,7 +145,7 @@ export function SwitchRow({ title, subtitle, isSelected, onChange, isDisabled, i
  * path) under the name, where it wraps at its separators.
  */
 export function PropertyRow({ label, value, below, mono, action }: {
-  label: string;
+  label: ReactNode;
   value?: ReactNode;
   below?: ReactNode;
   mono?: boolean;

@@ -15,7 +15,7 @@
  * suggestion is `<bucket>-<yyyy>-<mm>`.
  */
 import { useEffect, useId, useState } from 'react';
-import { Alert, Button, Input, Radio, Space, Typography } from 'antd';
+import { Alert, Button, Input, Radio, Space, Typography, message } from 'antd';
 import { DownloadOutlined, SafetyOutlined, WarningOutlined } from '@ant-design/icons';
 import { generateAesKeyHex } from '../aesKeyGen';
 import { downloadText, useCopyToClipboard } from '../useCopyToClipboard';
@@ -168,7 +168,8 @@ export default function BucketKeySetup({ bucket, backend, usedKeyIds = [], onCha
               size="small"
               icon={<DownloadOutlined />}
               onClick={() => {
-                downloadText(keyFileText({ bucket, backend, keyId, key: generated }), keyFileName(bucket, keyId));
+                const file = keyFileName(bucket, keyId);
+                downloadText(keyFileText({ bucket, backend, keyId, key: generated }), file, () => void message.success(`“${file}” downloaded`));
                 setDownloadedFor(binding);
               }}
             >

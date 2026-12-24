@@ -14,6 +14,7 @@ import {
   purgeText,
   statusChoices,
 } from '../next/eventLogView';
+import { formatDateTime } from '../dateTime';
 import { listSort, listSortValue } from '../next/listQuery';
 import { identitySignOut, identitySignOutResult, parseSessionsQuery, phoneDetails, sessionSortValue, signOutText, visibleSessions } from '../next/sessionsView';
 
@@ -31,6 +32,8 @@ describe('the sort of a list in the URL', () => {
 
 const session = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({ id, ip: '10.0.0.1', age_secs: 60, admin_gui: true, auth: 'iam', identity: 'AKALICE', current: false, ...over });
 
+const AS_OF = Date.UTC(2026, 11, 24, 8, 51, 22);
+
 describe('Sessions', () => {
   const rows = [
     session('aaaaaaaaaa', { age_secs: 3600, identity: 'AKBOB' }),
@@ -38,27 +41,33 @@ describe('Sessions', () => {
     session('cccccccccc', { age_secs: 600, identity: null, auth: 'bootstrap', ip: null, admin_gui: false }),
   ];
 
+  test('every row states the absolute time of its sign-in, counted back from the fetch', () => {
+    const [row] = visibleSessions(rows, 'ccc', parseSessionsQuery('').sort, AS_OF);
+    expect(row.at).toBe(formatDateTime(AS_OF - 600_000));
+    expect(row.at).toMatch(/^Dec 24, 2026, .+ [AP]M .+$/);
+  });
+
   test('newest first by default; by who, then newest; the filter reads who, how, address and ID', () => {
     expect(parseSessionsQuery('').sort).toEqual({ column: 'age', order: 'ascend' });
-    expect(visibleSessions(rows, '', parseSessionsQuery('').sort).map((r) => r.session.id)).toEqual(['bbbbbbbbbb', 'cccccccccc', 'aaaaaaaaaa']);
+    expect(visibleSessions(rows, '', parseSessionsQuery('').sort, AS_OF).map((r) => r.session.id)).toEqual(['bbbbbbbbbb', 'cccccccccc', 'aaaaaaaaaa']);
     const byWho = parseSessionsQuery('?sort=who-asc').sort;
     expect(sessionSortValue(byWho)).toBe('who-asc');
-    expect(visibleSessions(rows, '', byWho).map((r) => r.who)).toEqual(['AKALICE', 'AKBOB', 'Bootstrap admin']);
-    expect(visibleSessions(rows, 'bootstrap', byWho).map((r) => r.session.id)).toEqual(['cccccccccc']);
-    expect(visibleSessions(rows, 'aaaaaa', byWho).map((r) => r.who)).toEqual(['AKBOB']);
-    const [row] = visibleSessions(rows, 'ccc', byWho);
+    expect(visibleSessions(rows, '', byWho, AS_OF).map((r) => r.who)).toEqual(['AKALICE', 'AKBOB', 'Bootstrap admin']);
+    expect(visibleSessions(rows, 'bootstrap', byWho, AS_OF).map((r) => r.session.id)).toEqual(['cccccccccc']);
+    expect(visibleSessions(rows, 'aaaaaa', byWho, AS_OF).map((r) => r.who)).toEqual(['AKBOB']);
+    const [row] = visibleSessions(rows, 'ccc', byWho, AS_OF);
     expect(row).toMatchObject({ method: 'Bootstrap password', since: '10m ago', from: null, where: 'File browser', shortId: 'cccccc' });
   });
 
   test('on a phone the lines under a name hold how, when and the address; no address, no line', () => {
     const sort = parseSessionsQuery('').sort;
-    expect(phoneDetails(visibleSessions(rows, 'AKBOB', sort)[0])).toEqual([expect.stringMatching(/ · 1h\u00A0ago$/), 'From 10.0.0.1']);
-    expect(phoneDetails(visibleSessions(rows, 'ccc', sort)[0])).toEqual(['Bootstrap password · 10m ago']);
+    expect(phoneDetails(visibleSessions(rows, 'AKBOB', sort, AS_OF)[0])).toEqual([expect.stringMatching(/ · 1h\u00A0ago$/), 'From 10.0.0.1']);
+    expect(phoneDetails(visibleSessions(rows, 'ccc', sort, AS_OF)[0])).toEqual(['Bootstrap password · 10m ago']);
   });
 
   test('the confirmation says whose session, since when and from where', () => {
-    const [bob] = visibleSessions(rows, 'AKBOB', parseSessionsQuery('').sort);
-    expect(signOutText(bob)).toBe('AKBOB, signed in 1h ago from 10.0.0.1. Its browser goes back to the sign-in screen at its next request');
+    const [bob] = visibleSessions(rows, 'AKBOB', parseSessionsQuery('').sort, AS_OF);
+    expect(signOutText(bob)).toBe(`AKBOB, signed in 1h\u00A0ago (${formatDateTime(AS_OF - 3600_000)}) from 10.0.0.1. Its browser goes back to the sign-in screen at its next request`);
   });
 
   test('Sign Out Every Session: the sessions here, else the other instances, else nothing to do', () => {

@@ -4,7 +4,7 @@ import { failureLine } from '../../failureReason';
 import { failuresCountText, groupFailureErrors } from '../../jobsView';
 import { failureObject } from '../../next/jobRunsView';
 import { useColors } from '../../ThemeContext';
-import TimeAgo from '../TimeAgo';
+import { RelativeSeconds } from '../RelativeTime';
 import RecordList from './RecordList';
 import { CheckCircleOutlined } from '@ant-design/icons';
 import { EmptyState } from '../StatePlaceholders';
@@ -56,7 +56,7 @@ export default function FailuresList({
             track: 'max-content',
             render: (f) => (
               <span style={{ whiteSpace: 'nowrap' }}>
-                <TimeAgo ts={f.occurred_at} />
+                <RelativeSeconds ts={f.occurred_at} />
                 {f.trigger && (
                   <Tag
                     style={{ marginLeft: 4, fontSize: 11 }}

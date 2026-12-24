@@ -11,7 +11,7 @@ import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { durationError, LIMITS, limitText } from '../components/jobs/humanDuration';
-import { relativeTime } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { Callout, DialogError, DialogStatus, Note } from './DialogParts';
 import { failureText, sentenceText, failureSentence } from './errorText';
 import { mayRetry } from './retryOffer';
@@ -328,7 +328,7 @@ export function RuleHistoryDialog({ kind, id, name, onClose }: { kind: RuleKind;
         {runs.error && <EmptyRow>{failureSentence(runs.error, 'The proxy did not send the runs')}</EmptyRow>}
         {runs.data && list.length === 0 && <EmptyRow>No runs</EmptyRow>}
         {list.map((r) => (
-          <PropertyRow key={r.id} label={relativeTime(r.started_at * 1000)} value={<StatusText tone={endedTone(r)}>{r.status === 'running' || r.status === 'queued' || r.status === 'cancelling' ? 'Running' : endedText(kind, r)}</StatusText>} below={[r.triggered_by === 'run-now' ? 'Started by Run Now' : 'Started by the schedule', runFailureReason(r.id, failures.data?.failures ?? [])].filter(Boolean).join('. ')} />
+          <PropertyRow key={r.id} label={<RelativeTime at={r.started_at * 1000} />} value={<StatusText tone={endedTone(r)}>{r.status === 'running' || r.status === 'queued' || r.status === 'cancelling' ? 'Running' : endedText(kind, r)}</StatusText>} below={[r.triggered_by === 'run-now' ? 'Started by Run Now' : 'Started by the schedule', runFailureReason(r.id, failures.data?.failures ?? [])].filter(Boolean).join('. ')} />
         ))}
       </BoxedGroup>
       <BoxedGroup>

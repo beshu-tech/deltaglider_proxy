@@ -53,7 +53,9 @@ import {
 import { useColors } from '../../ThemeContext';
 import { useTweenedCount } from '../../hooks/useTweenedCount';
 import { useObjRate } from '../../hooks/useObjRate';
-import { relativeTime, noun } from '../../utils';
+import { noun } from '../../utils';
+import { RelativeTime } from '../RelativeTime';
+import { formatDateTime } from '../../dateTime';
 import PlainErrorAlert from '../PlainErrorAlert';
 import { plainError } from '../../plainError';
 import { EmptyState } from '../StatePlaceholders';
@@ -531,7 +533,7 @@ export function ParityResult({
           : tint(c.ACCENT_AMBER, 30);
 
   const scannedDate = new Date(outcome.scanned_at * 1000);
-  const scannedAbsolute = scannedDate.toLocaleString();
+  const scannedAbsolute = formatDateTime(scannedDate);
   const recheckedDate = outcome.rechecked_at ? new Date(outcome.rechecked_at * 1000) : null;
   const unresolved = outcome.unresolved ?? 0;
 
@@ -567,7 +569,7 @@ export function ParityResult({
                   {lastAttempt.error}
                 </div>
               )}
-              The result below is from the last audit that finished, {relativeTime(scannedDate)}.
+              The result below is from the last audit that finished, <RelativeTime at={scannedDate} />.
             </>
           }
         />
@@ -675,10 +677,10 @@ export function ParityResult({
           style={{ fontSize: 12, color: c.TEXT_MUTED, marginTop: 16 }}
           title={`Scanned at ${scannedAbsolute}`}
         >
-          Checked {relativeTime(scannedDate)} ·{' '}
+          Checked <RelativeTime at={scannedDate} /> ·{' '}
           {recheckedDate && (
-            <span title={`Re-checked at ${recheckedDate.toLocaleString()}`}>
-              unread objects re-checked {relativeTime(recheckedDate)} ·{' '}
+            <span title={`Re-checked at ${formatDateTime(recheckedDate)}`}>
+              unread objects re-checked <RelativeTime at={recheckedDate} /> ·{' '}
             </span>
           )}
           {pure
@@ -1017,7 +1019,7 @@ function ReverifyBanner({
         </Text>
         <Text type="secondary" style={{ fontSize: 13, color: c.TEXT_MUTED }}>
           {scanned != null && prog.text ? `${prog.text} · ${rate} · ` : ''}
-          the result below is from {relativeTime(since)} and is being refreshed.
+          the result below is from <RelativeTime at={since} /> and is being refreshed.
         </Text>
       </div>
       {onCancel && (

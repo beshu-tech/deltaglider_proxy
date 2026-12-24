@@ -16,7 +16,9 @@ import { useState } from 'react';
 import { PlayCircleOutlined, StopOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import type { AdminConfig } from '../adminApi';
-import { formatBytes, relativeTime, noun } from '../utils';
+import { formatBytes, noun } from '../utils';
+import { RelativeTime } from './RelativeTime';
+import { agoWithDate } from '../dateTime';
 import { fmtNum } from './dashboard/chartDefaults';
 import type { BucketRow } from './AnalyticsSection';
 import { useIsNarrow } from '../useIsNarrow';
@@ -24,7 +26,6 @@ import { BREAKPOINT } from './shared-styles';
 import TruncatedName from './TruncatedName';
 import { savingsColors } from '../savings';
 import { tint } from '../themeVars';
-import { formatDateTime } from '../dateTime';
 import IconButton from './IconButton';
 
 interface Props {
@@ -236,9 +237,7 @@ function FleetRow({
               {b.completedAt && (
                 <>
                   {' '}·{' '}
-                  <span title={formatDateTime(b.completedAt)}>
-                    scanned {relativeTime(b.completedAt)}
-                  </span>
+                  scanned <RelativeTime at={b.completedAt} />
                 </>
               )}
             </>
@@ -393,7 +392,7 @@ function FleetRow({
           icon={b.completedAt ? <ReloadOutlined /> : <PlayCircleOutlined />}
           onClick={() => onScanOne(b.bucket)}
           style={{ gridArea: 'action' }}
-          hint={b.completedAt ? `scanned ${relativeTime(b.completedAt)}` : undefined}
+          hint={b.completedAt ? `scanned ${agoWithDate(b.completedAt)}` : undefined}
           label={b.completedAt ? `Rescan ${b.bucket}` : `Scan ${b.bucket}`}
           disabled={!scansLoaded}
         />

@@ -7,7 +7,8 @@ import { DataTable, type Column } from '../kit/DataTable';
 import { Icon } from '../kit/Icon';
 import { Placeholder } from '../kit/StatePage';
 import type { TableSort } from '../kit/logic';
-import { formatBytes, relativeTime } from '../utils';
+import { formatBytes } from '../utils';
+import { RelativeTime } from '../components/RelativeTime';
 import { failureText } from './errorText';
 import {
   IDLE,
@@ -23,7 +24,6 @@ import {
   wantsSearchStart,
   type SearchStatus,
 } from './searchView';
-import { formatDateTime } from '../dateTime';
 import PathText from '../components/PathText';
 import { BREAKPOINT } from '../components/shared-styles';
 import { useIsNarrow } from '../useIsNarrow';
@@ -165,7 +165,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
             <Icon name="file" />
             <PathText text={m.key} />
           </Link>
-          {phone && <span className="next-quiet next-caption">{relativeTime(m.last_modified)}</span>}
+          {phone && <RelativeTime className="next-quiet next-caption" at={m.last_modified} />}
         </span>
       ),
     },
@@ -176,7 +176,7 @@ export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHre
           {
             id: 'modified' as const,
             label: 'Modified',
-            render: (m: SearchMatch) => <span title={formatDateTime(m.last_modified)}>{relativeTime(m.last_modified)}</span>,
+            render: (m: SearchMatch) => <RelativeTime at={m.last_modified} />,
           },
         ]),
   ];

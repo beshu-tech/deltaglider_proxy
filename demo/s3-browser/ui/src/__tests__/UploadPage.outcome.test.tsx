@@ -123,3 +123,23 @@ test('a row in flight is a progressbar with a value (D44)', async () => {
   expect(bar).toHaveAttribute('aria-valuenow', '0');
   expect(screen.getByText(/Uploading: 0 of 1 files finished/)).toBeInTheDocument();
 });
+
+test('R21-8: pressing Upload with the keyboard leaves focus on the Done action when the upload ends, and on Back when nothing landed', async () => {
+  uploadObject.mockResolvedValue({});
+  const user = userEvent.setup();
+  const view = renderWithQuery(<UploadPage prefix="" onBack={() => {}} onDone={() => {}} initialFiles={[new File(['a'], 'a.bin')]} />);
+  const send = await screen.findByRole('button', { name: /Upload 1 file/ });
+  send.focus();
+  await user.keyboard('{Enter}');
+  const done = await screen.findByRole('button', { name: /Done$/ });
+  await waitFor(() => expect(document.activeElement).toBe(done));
+  view.unmount();
+
+  uploadObject.mockRejectedValue(QUOTA_ERROR);
+  renderWithQuery(<UploadPage prefix="" onBack={() => {}} onDone={() => {}} initialFiles={[new File(['b'], 'b.bin')]} />);
+  const send2 = await screen.findByRole('button', { name: /Upload 1 file/ });
+  send2.focus();
+  await user.keyboard('{Enter}');
+  await screen.findByText('No files were uploaded');
+  await waitFor(() => expect(document.activeElement).toHaveTextContent(/Back to browser/));
+});
