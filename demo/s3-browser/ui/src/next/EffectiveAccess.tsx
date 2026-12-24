@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { traceAdmission, type IamGroup, type IamUser } from '../adminApi';
 import { useDebounced } from '../hooks/useDebounced';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
-import { useBucketNames } from '../queries/backends';
+import { useBucketOrigins } from '../queries/backends';
 import { qk } from '../queries/keys';
 import { BoxedGroup, EmptyRow, EntryRow, PropertyRow, SelectRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
@@ -13,7 +13,8 @@ import { ruleSentence } from './usersView';
 
 /** Settings › Users › one user › Effective Access: the proxy's own answer for one request of this user. */
 export function EffectiveAccess({ user, groups, onSessionExpired }: { user: IamUser; groups: IamGroup[]; onSessionExpired: () => void }) {
-  const buckets = useBucketNames();
+  const origins = useBucketOrigins();
+  const buckets = (origins.data?.buckets ?? []).map((b) => b.name);
   const [action, setAction] = useState<AccessAction>('read');
   const [bucket, setBucket] = useState('');
   const [key, setKey] = useState('');
@@ -35,7 +36,9 @@ export function EffectiveAccess({ user, groups, onSessionExpired }: { user: IamU
     <>
       <BoxedGroup level={2} title="Effective Access" intro="The proxy answers with the same check as for a real request of this user">
         <SelectRow title="Action" value={action} onChange={setAction} options={ACCESS_ACTIONS} />
-        {buckets.length > 0 ? (
+        {origins.isPending ? (
+          <SelectRow title="Bucket" value="" onChange={setBucket} options={[{ value: '', label: 'Loading…' }]} isDisabled />
+        ) : buckets.length > 0 ? (
           <SelectRow title="Bucket" value={shownBucket} onChange={setBucket} options={buckets.map((b) => ({ value: b, label: b }))} />
         ) : (
           <EntryRow label="Bucket" mono value={bucket} onChange={setBucket} />

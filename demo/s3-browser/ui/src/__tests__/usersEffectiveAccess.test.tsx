@@ -84,3 +84,31 @@ test('a refused trace shows the reason, not an answer', async () => {
   await waitFor(() => expect(answer).toHaveTextContent(/User 3 not found/i));
   expect(within(answer).queryByText('Allowed')).toBeNull();
 });
+
+test('the Bucket row is one disabled dropdown while the list loads, then a dropdown: it never turns into a text field', async () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  http.on('GET', '/_/api/admin/buckets', async () => {
+    await held;
+    return json({ buckets: [{ name: 'releases', creation_date: null, backend_name: 'main' }] });
+  });
+  open();
+  await screen.findByRole('heading', { name: 'Effective Access' });
+  expect(screen.queryByRole('textbox', { name: 'Bucket' })).toBeNull();
+  expect(screen.getByRole('combobox', { name: 'Bucket' })).toBeDisabled();
+  release();
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Bucket' })).toBeEnabled());
+  expect(screen.getByRole('combobox', { name: 'Bucket' })).toHaveValue('releases');
+  expect(screen.queryByRole('textbox', { name: 'Bucket' })).toBeNull();
+});
+
+test.each([
+  ['no bucket', () => json({ buckets: [] })],
+  ['a list that does not load', () => json({ error: 'internal', message: 'down' }, 500)],
+])('%s: the Bucket row becomes a text field once, after the list is known', async (_name, reply) => {
+  http.on('GET', '/_/api/admin/buckets', reply);
+  open();
+  await screen.findByRole('heading', { name: 'Effective Access' });
+  expect(await screen.findByRole('textbox', { name: 'Bucket' })).toBeEnabled();
+  expect(screen.queryByRole('combobox', { name: 'Bucket' })).toBeNull();
+});

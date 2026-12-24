@@ -3478,6 +3478,8 @@ test.describe('Users', () => {
   // Fixed test keys of a throwaway admin user: once a user exists, sign-in asks for keys.
   const ADMIN_KEY = 'RCADMINKEY000001';
   const ADMIN_SECRET = 'rc-admin-secret-0123456789abcdef';
+  // A bucket of the proxy: the Effective Access row lists it.
+  const EA_BUCKET = 'rc-users-ea';
 
   async function signInWithKeys(page: Page, url: string) {
     await page.goto(url);
@@ -3488,6 +3490,8 @@ test.describe('Users', () => {
 
   test.beforeAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
+    const made = await ctx.post('/_/api/admin/buckets', { data: { name: EA_BUCKET, backend_name: 'default' } });
+    expect([200, 201, 409], await made.text()).toContain(made.status());
     const group = await ctx.post('/_/api/admin/groups', { data: { name: GROUP, description: '', permissions: [{ id: 0, effect: 'Allow', actions: ['read', 'list'], resources: ['*'] }] } });
     expect(group.ok(), await group.text()).toBe(true);
     const users = [
@@ -3516,6 +3520,10 @@ test.describe('Users', () => {
     }
     expect((await (await ctx.get('/_/api/whoami')).json()).mode).toBe('open');
     await ctx.dispose();
+    // Open access again: the S3 delete needs no signature.
+    const api = await request.newContext({ baseURL });
+    await api.delete(`/${EA_BUCKET}`);
+    await api.dispose();
   });
 
   for (const theme of THEMES) {
@@ -3769,8 +3777,10 @@ test.describe('Users', () => {
         // Effective Access: the proxy's answer, with the rules that decided and their source.
         await page.goto(`/_/admin/access/users/${CI}?ui=next`);
         await expect(page.getByRole('heading', { level: 2, name: 'Effective Access' })).toBeVisible({ timeout: 30_000 });
-        const bucketEntry = page.getByRole('textbox', { name: 'Bucket' });
-        if (await bucketEntry.count()) await bucketEntry.fill('releases');
+        // The proxy holds a bucket, so the row is a dropdown as soon as the list is in.
+        const bucketPick = page.getByRole('combobox', { name: 'Bucket' });
+        await expect(bucketPick).toBeEnabled();
+        await bucketPick.selectOption(EA_BUCKET);
         await page.getByRole('textbox', { name: 'Key' }).fill('firmware/v1.bin');
         const answer = page.getByRole('status', { name: 'Effective access answer' });
         await expect(answer).toContainText('Allowed');
@@ -3781,6 +3791,27 @@ test.describe('Users', () => {
       });
     }
   }
+
+  test('Effective Access: the Bucket row is a disabled dropdown while the list loads, never a text field', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await signInWithKeys(page, LIST);
+    await expect(page.getByRole('button', { name: 'New User' })).toBeVisible({ timeout: 30_000 });
+    // Hold the list of buckets: the row waits for it.
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route((url) => url.pathname === '/_/api/admin/buckets', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/_/admin/access/users/${CI}?ui=next`);
+    await expect(page.getByRole('heading', { level: 2, name: 'Effective Access' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('combobox', { name: 'Bucket' })).toBeDisabled();
+    await expect(page.getByRole('textbox', { name: 'Bucket' })).toHaveCount(0);
+    release();
+    await expect(page.getByRole('combobox', { name: 'Bucket' })).toBeEnabled();
+    await expect(page.getByRole('textbox', { name: 'Bucket' })).toHaveCount(0);
+    await page.unroute((url) => url.pathname === '/_/api/admin/buckets');
+  });
 
   test('Users: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
     test.setTimeout(240_000);
