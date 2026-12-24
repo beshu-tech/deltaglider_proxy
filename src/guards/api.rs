@@ -1192,18 +1192,26 @@ fn lifecycle_compares_etags_by_identity() {
 #[test]
 fn an_admin_file_that_admits_a_bucket_also_checks_that_it_exists() {
     // job_runs: a history filter (a deleted bucket keeps its runs). maintenance: a batch that answers per bucket.
-    // config/setup: the wizard's public bucket may be made after the policy.
-    let own_answer = [
-        "src/api/admin/job_runs.rs",
-        "src/api/admin/maintenance.rs",
+    let own_answer = ["src/api/admin/job_runs.rs", "src/api/admin/maintenance.rs"];
+    // The one admit line a file may hold: the wizard's public bucket may be made after its policy.
+    let one_line = [(
         "src/api/admin/config/setup.rs",
-    ];
+        "self.public_bucket.map(|b| b.admit(state))",
+    )];
     let mut missing = Vec::new();
     for (rel, text) in crate::source_scan::prod_sources("src/api/admin") {
         let prod = crate::source_scan::prod_text(&text);
+        let excused = one_line.iter().any(|(file, line)| {
+            *file == rel
+                && prod
+                    .lines()
+                    .filter(|l| l.contains(".admit("))
+                    .all(|l| l.contains(line))
+        });
         if prod.contains(".admit(")
             && !prod.contains("require_bucket(")
             && !own_answer.contains(&rel.as_str())
+            && !excused
         {
             missing.push(rel);
         }

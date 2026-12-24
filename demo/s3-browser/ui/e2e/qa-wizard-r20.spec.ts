@@ -40,7 +40,7 @@ for (const ui of ['classic', 'next'] as const) {
     await signIn(page, ui);
     const before = await sections(page);
     expect(JSON.stringify(before.advanced)).toContain('listen_addr');
-    const bucket = `wiz-${ui}-${Date.now().toString(36)}`;
+    const bucket = `wiz.${ui}.${Date.now().toString(36)}`;
     const label = (classic: string, next: string) => (ui === 'next' ? next : classic);
 
     await page.goto('/_/admin/setup');

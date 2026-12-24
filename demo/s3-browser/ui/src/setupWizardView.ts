@@ -2,7 +2,7 @@
  * The setup wizard's state, texts and rules, shared by the classic and the new
  * interface (components/SetupWizard.tsx, next/SetupPage.tsx). Pure: no React, no I/O.
  */
-import type { TestS3Response } from './adminApi';
+import type { SetupChange, TestS3Response } from './adminApi';
 import { bucketNameError } from './bucketName';
 import { parseAdminQuery } from './urlState';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from './utils';
@@ -108,17 +108,13 @@ export const SETUP_TEXT = {
   publicYesText: 'Anyone can download objects from this bucket without credentials. The wizard does not create the bucket: it must exist, or you create it under Buckets with this name.',
   bucketNameHelp: 'Lowercase letters, digits, dots, and hyphens, 3 to 63 characters. The wizard makes this bucket publicly readable.',
   reviewTitle: 'Review + apply',
-  reviewCaption: 'The wizard writes only the settings below. Every other setting of this proxy stays as it is. The YAML shows the same settings, for your records or for GitOps.',
+  reviewCaption: 'The wizard writes only the settings below. Every other setting of this proxy stays as it is.',
+  partialYamlNote: 'This YAML holds only the settings that the wizard writes. It is not a complete configuration, so do not import or apply it as one: an import replaces the whole configuration, and every setting that it leaves out goes back to its default. For a complete configuration, use Export YAML.',
   changesTitle: 'What changes',
   changesChecking: 'Checking what changes…',
   changesNone: 'Nothing changes: the proxy already has these settings.',
   copyNote: 'The copy holds the secret keys only while they show. Use Show secrets before you copy, or type the keys into the file.',
   nextHeading: 'What happens next',
-  nextItems: [
-    'The proxy applies these settings at once and saves them in its configuration file.',
-    'S3 clients can immediately sign with the bootstrap key you set.',
-    'You land on the admin Dashboard.',
-  ],
   configuredTitle: 'This proxy is already configured',
   checkFailedTitle: 'Could not check the current configuration',
   applyFailed: 'The proxy did not apply the setup and gave no reason.',
@@ -136,6 +132,26 @@ export function configuredText(checkError: string | null): string {
   return checkError ? `${checkError} ${scope}` : `This proxy is already set up. ${scope}`;
 }
 
+/**
+ * The lines of "What happens next". `bootstrapKeysSign` comes from the server's dry run: false
+ * while IAM users exist; undefined until the dry run answers (then the signing line is left out).
+ */
+export function nextItems(bootstrapKeysSign: boolean | undefined): string[] {
+  const signing =
+    bootstrapKeysSign === undefined
+      ? []
+      : [
+          bootstrapKeysSign
+            ? 'S3 clients can immediately sign with the bootstrap key you set.'
+            : 'IAM users exist, so S3 clients sign with their own IAM keys. The bootstrap key that you set does not sign requests while IAM users exist, and this browser keeps its keys.',
+        ];
+  return [
+    'The proxy checks the connection to the storage backend, then applies these settings at once and saves them in its configuration file. If it cannot connect, nothing changes and you see why.',
+    ...signing,
+    'You land on the admin Dashboard.',
+  ];
+}
+
 /** The words of a backend field in a change line. */
 const BACKEND_FIELDS: Record<string, string> = {
   type: 'type',
@@ -148,35 +164,25 @@ const BACKEND_FIELDS: Record<string, string> = {
   allow_local: 'local endpoint permission',
 };
 
-/** Plain lines for the config paths a setup changes, one per setting or backend, in the server's order. */
-export function setupChangeLines(paths: readonly string[]): string[] {
-  const lines: string[] = [];
-  const backends = new Map<string, string[]>();
-  const add = (line: string) => {
-    if (!lines.includes(line)) lines.push(line);
-  };
-  for (const p of paths) {
-    const backend = p.match(/^storage\.backends\[([^\]]+)\](?:\.(.+))?$/);
-    if (backend) {
-      const [, name, field] = backend;
-      const line = `backend:${name}`;
-      if (!backends.has(line)) {
-        backends.set(line, []);
-        add(line);
+/** Plain lines for the changes of a setup, one per change, in the server's order. */
+export function setupChangeLines(changes: readonly SetupChange[]): string[] {
+  return changes.map((c) => {
+    switch (c.setting) {
+      case 'access_key_id':
+        return 'The admin access key ID.';
+      case 'secret_access_key':
+        return 'The admin secret access key.';
+      case 'authentication':
+        return 'Open access ends: S3 clients must sign their requests.';
+      case 'backend': {
+        const fields = [...new Set(c.fields.map((f) => BACKEND_FIELDS[f] ?? 'another setting'))];
+        return `The storage backend “${c.backend}”: ${fields.length ? joinList(fields) : 'all settings'}.`;
       }
-      backends.get(line)!.push(field ? BACKEND_FIELDS[field] ?? 'another setting' : 'all settings');
-      continue;
+      case 'public_bucket':
+        return `Anyone can read the bucket “${c.bucket}”.`;
+      case 'other':
+        return 'Another setting.';
     }
-    const bucket = p.match(/^storage\.buckets\.([^.]+)\./);
-    if (bucket) add(`Anyone can read the bucket “${bucket[1]}”.`);
-    else if (p === 'access.access_key_id') add('The admin access key ID.');
-    else if (p === 'access.secret_access_key') add('The admin secret access key.');
-    else if (p === 'access.authentication') add('Open access ends: S3 clients must sign their requests.');
-    else add('Another setting.');
-  }
-  return lines.map((l) => {
-    const fields = backends.get(l);
-    return fields ? `The storage backend “${l.slice('backend:'.length)}”: ${joinList([...new Set(fields)])}.` : l;
   });
 }
 
@@ -241,14 +247,17 @@ export function testBody(t: TestOutcome): string {
 
 /**
  * The bootstrap S3 keys that this tab signs with after an apply; null: keep its keys. Only a tab
- * that signed with the replaced bootstrap keys, or with none, takes the new ones. Pure.
+ * that signed with the replaced bootstrap keys, or with none, takes the new ones, and only while
+ * the bootstrap keys sign requests (no IAM users). Pure.
  */
 export function keysAfterSetup(
   state: Pick<WizardState, 'adminAccessKeyId' | 'adminSecretKey'>,
   env: Pick<SetupEnvControl, 'adminAccessKeyId' | 'adminSecretKey'>,
   signedWith: string,
   replacedKeyId: string,
+  bootstrapKeysSign: boolean,
 ): { accessKeyId: string; secretAccessKey: string } | null {
+  if (!bootstrapKeysSign) return null;
   const accessKeyId = env.adminAccessKeyId ? replacedKeyId : state.adminAccessKeyId || replacedKeyId;
   if (env.adminSecretKey || !state.adminSecretKey || !accessKeyId) return null;
   return signedWith && signedWith !== replacedKeyId ? null : { accessKeyId, secretAccessKey: state.adminSecretKey };

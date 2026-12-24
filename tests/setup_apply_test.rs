@@ -58,7 +58,7 @@ async fn a_setup_apply_keeps_every_setting_it_does_not_edit() {
         "access_key_id": "WIZKEY0002",
         "secret_access_key": "wizard-secret-0002",
         "backend": { "type": "filesystem", "path": data },
-        "public_bucket": "pubbkt",
+        "public_bucket": "pub.bkt.example",
     });
     let (status, dry) = setup(&admin, &ep, "setup/validate", body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{dry}");
@@ -74,10 +74,11 @@ async fn a_setup_apply_keeps_every_setting_it_does_not_edit() {
     assert_eq!(applied["applied"], true, "{applied}");
     assert_eq!(applied["requires_restart"], false, "{applied}");
     let want = json!([
-        "access.access_key_id",
-        "access.secret_access_key",
-        "storage.buckets.pubbkt.public"
+        { "setting": "access_key_id" },
+        { "setting": "secret_access_key" },
+        { "setting": "public_bucket", "bucket": "pub.bkt.example" }
     ]);
+    assert_eq!(applied["bootstrap_keys_sign"], true, "{applied}");
     assert_eq!(applied["changes"], want);
     assert_eq!(
         dry["changes"], want,
@@ -89,7 +90,10 @@ async fn a_setup_apply_keeps_every_setting_it_does_not_edit() {
         assert_eq!(after[name], before[name], "section {name} changed");
     }
     let mut storage = after["storage"].clone();
-    storage["buckets"].as_object_mut().unwrap().remove("pubbkt");
+    storage["buckets"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pub.bkt.example");
     assert_eq!(storage, before["storage"]);
     let mut access = after["access"].as_object().unwrap().clone();
     for key in ["access_key_id", "secret_access_key"] {
@@ -132,7 +136,7 @@ async fn a_setup_apply_rewrites_only_the_lines_it_changes() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{r}");
-    assert_eq!(r["changes"], json!(["access.access_key_id"]));
+    assert_eq!(r["changes"], json!([{ "setting": "access_key_id" }]));
     let second = std::fs::read_to_string(server.config_path()).unwrap();
     let a: Vec<&str> = first.lines().collect();
     let b: Vec<&str> = second.lines().collect();
@@ -160,4 +164,28 @@ async fn a_setup_body_with_another_setting_changes_nothing() {
     }
     assert_eq!(sections(&admin, &ep).await, before);
     admin_http_client(&ep).await;
+}
+
+/// While IAM users exist, S3 clients sign with IAM keys: the setup says the bootstrap pair does not sign.
+#[tokio::test]
+async fn a_setup_with_iam_users_says_the_bootstrap_keys_do_not_sign() {
+    let server = configured().build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let body = json!({ "access_key_id": "WIZKEY0006" });
+    let (status, r) = setup(&admin, &ep, "setup/validate", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["bootstrap_keys_sign"], true, "{r}");
+    let before = crate::common::get_iam_version(&admin, &ep).await;
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&json!({ "name": "dana", "permissions": [{ "actions": ["read"], "resources": ["*"] }] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    crate::common::wait_for_iam_rebuild(&admin, &ep, before).await;
+    let (status, r) = setup(&admin, &ep, "setup/validate", body).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["bootstrap_keys_sign"], false, "{r}");
 }

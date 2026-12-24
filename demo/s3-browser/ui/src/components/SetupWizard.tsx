@@ -70,6 +70,7 @@ import {
   fsPathError,
   MAX_STEP,
   configuredText,
+  nextItems,
   setupChangeLines,
   s3StepError,
   SETUP_TEXT,
@@ -674,6 +675,9 @@ function ReviewStep({ yaml, preview, review, cardStyle }: { yaml: string; previe
         {SETUP_TEXT.reviewCaption}
       </Text>
       <ReviewChangesList review={review} />
+      <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+        {SETUP_TEXT.partialYamlNote}
+      </Text>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginBottom: 8 }}>
         <Button size="small" aria-pressed={revealed} onClick={() => setRevealed((v) => !v)}>
           {revealed ? 'Hide secrets' : 'Show secrets'}
@@ -718,7 +722,7 @@ function ReviewStep({ yaml, preview, review, cardStyle }: { yaml: string; previe
         title={SETUP_TEXT.nextHeading}
         description={
           <ul style={{ margin: 0, paddingLeft: 16, fontSize: 13, lineHeight: 1.6 }}>
-            {SETUP_TEXT.nextItems.map((t) => <li key={t}>{t}</li>)}
+            {nextItems(review.kind === 'ready' ? review.bootstrapKeysSign : undefined).map((t) => <li key={t}>{t}</li>)}
           </ul>
         }
       />

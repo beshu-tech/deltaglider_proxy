@@ -631,9 +631,20 @@ export interface SetupAnswers {
   public_bucket?: string;
 }
 
-/** A setup write's answer: the apply outcome and the config paths it changes. */
+/** One change of a setup, as the server names it (never a value). */
+export type SetupChange =
+  | { setting: 'access_key_id' }
+  | { setting: 'secret_access_key' }
+  | { setting: 'authentication' }
+  | { setting: 'backend'; backend: string; fields: string[] }
+  | { setting: 'public_bucket'; bucket: string }
+  | { setting: 'other'; path: string };
+
+/** A setup write's answer: the apply outcome and what it changes. */
 export interface SetupResponse extends ConfigApplyResponse {
-  changes: string[];
+  changes: SetupChange[];
+  /** False while IAM users exist: S3 clients then sign with IAM keys, not the bootstrap pair. */
+  bootstrap_keys_sign: boolean;
 }
 
 async function setupRequest(path: string, answers: SetupAnswers): Promise<SetupResponse> {

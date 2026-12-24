@@ -73,7 +73,10 @@ fn given(v: &Option<String>) -> Option<String> {
 
 impl SetupAnswers {
     /// Admit the public bucket: `403` for the coordination bucket.
-    fn admit(self, state: &AdminState) -> Result<SetupAnswers<ClientBucket>, AdminError> {
+    fn admit_public_bucket(
+        self,
+        state: &AdminState,
+    ) -> Result<SetupAnswers<ClientBucket>, AdminError> {
         let public_bucket = self.public_bucket.map(|b| b.admit(state)).transpose()?;
         Ok(SetupAnswers {
             access_key_id: self.access_key_id,
@@ -135,7 +138,7 @@ impl<B: AsRef<str>> SetupAnswers<B> {
 }
 
 /// Set the wizard's connection on a backend. The same type keeps the fields
-/// the wizard does not ask (local access, session token); another type starts fresh.
+/// the wizard does not ask (local access; the session token while the key ID stays); another type starts fresh.
 fn set_connection(target: &mut BackendConfig, answer: &SetupBackend) {
     match (target, answer) {
         (BackendConfig::Filesystem { path }, SetupBackend::Filesystem { path: new }) => {
@@ -148,6 +151,7 @@ fn set_connection(target: &mut BackendConfig, answer: &SetupBackend) {
                 force_path_style,
                 access_key_id,
                 secret_access_key,
+                session_token,
                 ..
             },
             SetupBackend::S3 {
@@ -162,6 +166,10 @@ fn set_connection(target: &mut BackendConfig, answer: &SetupBackend) {
             *region = new_region.clone();
             *force_path_style = *new_fps;
             if let Some(k) = given(new_key) {
+                // A session token belongs to the key ID it came with.
+                if access_key_id.as_deref() != Some(k.as_str()) {
+                    *session_token = None;
+                }
                 *access_key_id = Some(k);
             }
             if let Some(s) = new_secret.clone().filter(|s| !s.is_empty()) {
@@ -194,9 +202,86 @@ fn set_connection(target: &mut BackendConfig, answer: &SetupBackend) {
     }
 }
 
+/// One change of a setup, as the Review step names it: names only, never a value.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "setting", rename_all = "snake_case")]
+pub enum SetupChange {
+    AccessKeyId,
+    SecretAccessKey,
+    Authentication,
+    /// The connection of one backend; `fields` are its changed keys (`path`, `endpoint`).
+    Backend {
+        backend: String,
+        fields: Vec<String>,
+    },
+    /// A bucket that anyone may now read.
+    PublicBucket {
+        bucket: String,
+    },
+    /// Any other setting (a config path); a setup never makes one.
+    Other {
+        path: String,
+    },
+}
+
+/// What differs between `old` and `new`. Each kind of change the wizard makes is
+/// matched on the config fields; whatever else differs is an [`SetupChange::Other`].
+pub(crate) fn setup_changes(old: &Config, new: &Config) -> Vec<SetupChange> {
+    let mut out = Vec::new();
+    // `rest` is `new` with each recognised change put back to `old`.
+    let mut rest = new.clone();
+    if old.access_key_id != new.access_key_id {
+        out.push(SetupChange::AccessKeyId);
+        rest.access_key_id = old.access_key_id.clone();
+    }
+    if old.secret_access_key != new.secret_access_key {
+        out.push(SetupChange::SecretAccessKey);
+        rest.secret_access_key = old.secret_access_key.clone();
+    }
+    if old.authentication != new.authentication {
+        out.push(SetupChange::Authentication);
+        rest.authentication = old.authentication.clone();
+    }
+    let name = new.default_backend_name();
+    let entry = |c: &Config| c.backends.iter().find(|b| b.name == name).cloned();
+    let (was, now) = (entry(old), entry(new));
+    if was != now {
+        let mut fields = Vec::new();
+        let json = |e: &Option<NamedBackendConfig>| serde_json::to_value(e).unwrap_or_default();
+        leaf_diff("", &json(&was), &json(&now), &mut fields);
+        out.push(SetupChange::Backend {
+            backend: name.clone(),
+            fields,
+        });
+        rest.backends = rest
+            .backends
+            .into_iter()
+            .filter_map(|b| if b.name == name { was.clone() } else { Some(b) })
+            .collect();
+    }
+    for (bucket, policy) in &new.buckets {
+        let whole_bucket_public = policy.public_prefixes == [String::new()];
+        if old.buckets.get(bucket) != Some(policy) && whole_bucket_public {
+            out.push(SetupChange::PublicBucket {
+                bucket: bucket.clone(),
+            });
+            match old.buckets.get(bucket) {
+                Some(p) => rest.buckets.insert(bucket.clone(), p.clone()),
+                None => rest.buckets.remove(bucket),
+            };
+        }
+    }
+    out.extend(
+        changed_paths(old, &rest)
+            .into_iter()
+            .map(|path| SetupChange::Other { path }),
+    );
+    out
+}
+
 /// The config paths that differ between `old` and `new` (`access.access_key_id`,
 /// `storage.backends[default].path`): names only, never a value.
-pub(crate) fn changed_paths(old: &Config, new: &Config) -> Vec<String> {
+fn changed_paths(old: &Config, new: &Config) -> Vec<String> {
     use crate::config_sections::SectionedConfig;
     let tree = |c: &Config| serde_json::to_value(SectionedConfig::from_flat(c)).unwrap_or_default();
     let mut out = Vec::new();
@@ -270,8 +355,10 @@ fn leaf_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut
 pub struct SetupResponse {
     #[serde(flatten)]
     pub result: ConfigApplyResponse,
-    /// The config paths this setup changes (validate) or changed (apply).
-    pub changes: Vec<String>,
+    /// What this setup changes (validate) or changed (apply).
+    pub changes: Vec<SetupChange>,
+    /// False while IAM users exist: then S3 clients sign with IAM keys, not the bootstrap pair.
+    pub bootstrap_keys_sign: bool,
 }
 
 async fn run_setup(
@@ -288,13 +375,17 @@ async fn run_setup(
         extra_env: &no_env,
         job_rules: JobRules::Now,
     };
+    let bootstrap_keys_sign = !matches!(
+        &**state.iam_state.load(),
+        crate::iam::IamState::Iam(index) if !index.is_empty()
+    );
     let mut changes = Vec::new();
     let result = write::run(state, write, |running| {
         let mut incoming = running.clone();
         answers
             .apply_to(&mut incoming)
             .map_err(|e| Rejection::new(Stage::Build, StatusCode::BAD_REQUEST, e))?;
-        changes = changed_paths(running, &incoming);
+        changes = setup_changes(running, &incoming);
         Ok(Built {
             incoming,
             warnings: Vec::new(),
@@ -328,6 +419,7 @@ async fn run_setup(
         SetupResponse {
             result: resp,
             changes,
+            bootstrap_keys_sign,
         },
     )
 }
@@ -338,7 +430,7 @@ pub async fn apply_setup(
     headers: HeaderMap,
     super::super::extract::AdminJson(answers): super::super::extract::AdminJson<SetupAnswers>,
 ) -> impl IntoResponse {
-    let answers = match answers.admit(&state) {
+    let answers = match answers.admit_public_bucket(&state) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -352,7 +444,7 @@ pub async fn validate_setup(
     headers: HeaderMap,
     super::super::extract::AdminJson(answers): super::super::extract::AdminJson<SetupAnswers>,
 ) -> impl IntoResponse {
-    let answers = match answers.admit(&state) {
+    let answers = match answers.admit_public_bucket(&state) {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
@@ -383,28 +475,33 @@ mod tests {
     /// Each answer set changes exactly its own paths, and nothing else.
     #[test]
     fn a_setup_changes_only_the_answers_it_holds() {
-        let cases: Vec<(SetupAnswers<String>, Vec<&str>)> = vec![
+        use SetupChange as C;
+        let backend = |fields: &[&str]| C::Backend {
+            backend: "main".into(),
+            fields: fields.iter().map(|f| f.to_string()).collect(),
+        };
+        let cases: Vec<(SetupAnswers<String>, Vec<SetupChange>)> = vec![
             (SetupAnswers::default(), vec![]),
             (
                 SetupAnswers {
                     access_key_id: Some("NEWKEY0002".into()),
                     ..Default::default()
                 },
-                vec!["access.access_key_id", "access.authentication"],
+                vec![C::AccessKeyId, C::Authentication],
             ),
             (
                 SetupAnswers {
                     secret_access_key: Some("new-secret-0002".into()),
                     ..Default::default()
                 },
-                vec!["access.authentication", "access.secret_access_key"],
+                vec![C::SecretAccessKey, C::Authentication],
             ),
             (
                 SetupAnswers {
                     backend: Some(s3("https://s3.example.com", "", "")),
                     ..Default::default()
                 },
-                vec!["storage.backends[main].endpoint"],
+                vec![backend(&["endpoint"])],
             ),
             (
                 SetupAnswers {
@@ -413,30 +510,41 @@ mod tests {
                     }),
                     ..Default::default()
                 },
-                vec![
-                    "storage.backends[main].access_key_id",
-                    "storage.backends[main].allow_local",
-                    "storage.backends[main].endpoint",
-                    "storage.backends[main].force_path_style",
-                    "storage.backends[main].path",
-                    "storage.backends[main].region",
-                    "storage.backends[main].secret_access_key",
-                    "storage.backends[main].type",
-                ],
+                vec![backend(&[
+                    "access_key_id",
+                    "allow_local",
+                    "endpoint",
+                    "force_path_style",
+                    "path",
+                    "region",
+                    "secret_access_key",
+                    "type",
+                ])],
             ),
             (
                 SetupAnswers {
                     public_bucket: Some("pub".into()),
                     ..Default::default()
                 },
-                vec!["storage.buckets.pub.public"],
+                vec![C::PublicBucket {
+                    bucket: "pub".into(),
+                }],
+            ),
+            (
+                SetupAnswers {
+                    public_bucket: Some("my.site.example".into()),
+                    ..Default::default()
+                },
+                vec![C::PublicBucket {
+                    bucket: "my.site.example".into(),
+                }],
             ),
         ];
         for (answers, want) in cases {
             let old = configured();
             let mut new = old.clone();
             answers.apply_to(&mut new).unwrap();
-            assert_eq!(changed_paths(&old, &new), want, "{answers:?}");
+            assert_eq!(setup_changes(&old, &new), want, "{answers:?}");
             assert_eq!(new.bootstrap_password_hash, old.bootstrap_password_hash);
             assert_eq!(new.listen_addr, old.listen_addr);
             assert_eq!(new.cache_size_mb, old.cache_size_mb);
@@ -460,6 +568,49 @@ mod tests {
         .apply_to(&mut new)
         .unwrap();
         assert_eq!(new, old);
+    }
+
+    /// Any change the wizard does not make is named as another setting, by its path.
+    #[test]
+    fn a_change_outside_the_answers_is_another_setting() {
+        let old = configured();
+        let mut new = old.clone();
+        new.cache_size_mb += 1;
+        new.buckets.get_mut("keep").unwrap().public_prefixes = vec!["docs/".into()];
+        assert_eq!(
+            setup_changes(&old, &new),
+            vec![
+                SetupChange::Other {
+                    path: "advanced.cache_size_mb".into()
+                },
+                SetupChange::Other {
+                    path: "storage.buckets.keep.public_prefixes".into()
+                },
+            ]
+        );
+    }
+
+    /// A new key ID ends the session token of the old one; the same key ID keeps it.
+    #[test]
+    fn a_new_s3_key_id_drops_the_old_session_token() {
+        let mut old = configured();
+        if let BackendConfig::S3 { session_token, .. } = &mut old.backends[0].backend {
+            *session_token = Some("tok".into());
+        }
+        let token = |c: &Config| match &c.backends[0].backend {
+            BackendConfig::S3 { session_token, .. } => session_token.clone(),
+            _ => unreachable!(),
+        };
+        for (key, kept) in [("S3KEY", true), ("NEWS3KEY", false), ("", true)] {
+            let mut new = old.clone();
+            SetupAnswers::<String> {
+                backend: Some(s3("http://127.0.0.1:9000", key, "")),
+                ..Default::default()
+            }
+            .apply_to(&mut new)
+            .unwrap();
+            assert_eq!(token(&new).is_some(), kept, "{key}");
+        }
     }
 
     /// The body names the wizard's answers only: any other key, or a bad bucket name, is refused.

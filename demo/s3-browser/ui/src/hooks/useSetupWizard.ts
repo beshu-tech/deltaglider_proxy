@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useDirtyFlag } from '../useDirtyFlag';
 import { focusFirstInvalid, focusWhenPresent } from '../kit/focus';
-import { applySetup, testS3Connection, validateSetup } from '../adminApi';
+import { applySetup, testS3Connection, validateSetup, type SetupChange } from '../adminApi';
 import { plainError } from '../plainError';
 import { useAdminConfig, useConfigSections } from '../queries/config';
 import { describeExistingSetup, hasOwnSettings } from '../setupDetect';
@@ -45,7 +45,7 @@ function focusWizard(target: WizardFocus | 'test-button') {
 }
 
 /** The Review step's list of changes. */
-export type ReviewChanges = { kind: 'checking' } | { kind: 'ready'; changes: string[] } | { kind: 'failed'; text: string };
+export type ReviewChanges = { kind: 'checking' } | { kind: 'ready'; changes: SetupChange[]; bootstrapKeysSign: boolean } | { kind: 'failed'; text: string };
 
 /** What an apply came to. */
 export type ApplyOutcome = { kind: 'done' } | { kind: 'warnings'; warnings: string[] } | { kind: 'failed'; text: string };
@@ -149,7 +149,7 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
       if (live) setReview(next);
     };
     validateSetup(JSON.parse(answersKey) as typeof answers).then(
-      (r) => show(r.error ? { kind: 'failed', text: r.error } : { kind: 'ready', changes: r.changes ?? [] }),
+      (r) => show(r.error ? { kind: 'failed', text: r.error } : { kind: 'ready', changes: r.changes ?? [], bootstrapKeysSign: r.bootstrap_keys_sign !== false }),
       (e) => show({ kind: 'failed', text: plainError(e, 'The proxy could not check what changes.').text }),
     );
     return () => {
@@ -216,7 +216,7 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
         focusWizard('failure');
         return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };
       }
-      const keys = keysAfterSetup(state, envControl, getCredentials().accessKeyId, configQuery.data?.access_key_id ?? '');
+      const keys = keysAfterSetup(state, envControl, getCredentials().accessKeyId, configQuery.data?.access_key_id ?? '', resp.bootstrap_keys_sign !== false);
       if (keys) await setCredentials(keys.accessKeyId, keys.secretAccessKey);
       // The page that follows must not ask: the dirty mark ends before apply returns.
       flushSync(() => setApplied(true));

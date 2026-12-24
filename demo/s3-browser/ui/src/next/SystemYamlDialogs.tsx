@@ -168,7 +168,7 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
     >
       {warnings ? (
         <>
-          <Callout id={note}>The running configuration is replaced at once, and the file is written. Secrets that the YAML leaves out stay as they are</Callout>
+          <Callout id={note}>The running configuration is replaced at once, and the file is written. Every setting that the YAML leaves out goes back to its default, except secrets: they stay as they are</Callout>
           {warnings.length === 0 ? (
             <Note><StatusText tone="ok">The YAML is valid</StatusText></Note>
           ) : (

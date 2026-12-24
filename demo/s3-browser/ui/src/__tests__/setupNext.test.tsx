@@ -37,7 +37,7 @@ function Page() {
 function config(over: Record<string, unknown> = {}, sections: Record<string, unknown> = {}) {
   http.on('GET', '/_/api/admin/config', json({ backends: [], default_backend: null, env_overrides: [], ...over }));
   for (const s of ['admission', 'access', 'storage', 'advanced']) http.on('GET', `/_/api/admin/config/section/${s}`, json(sections[s] ?? {}));
-  http.on('POST', '/_/api/admin/config/setup/validate', json({ applied: false, persisted: false, requires_restart: false, warnings: [], changes: ['access.access_key_id', 'access.secret_access_key', 'storage.backends[default].path'] }));
+  http.on('POST', '/_/api/admin/config/setup/validate', json({ applied: false, persisted: false, requires_restart: false, warnings: [], changes: [{ setting: 'access_key_id' }, { setting: 'secret_access_key' }, { setting: 'backend', backend: 'default', fields: ['path'] }], bootstrap_keys_sign: true }));
 }
 
 beforeEach(() => {
@@ -196,6 +196,29 @@ test('the tab signs with the new bootstrap keys after the apply, and the warning
   expect(await screen.findByText('listen_addr needs a restart')).toBeInTheDocument();
   expect(getCredentials()).toEqual({ accessKeyId: 'NEWADMIN', secretAccessKey: 'new-secret-1234' });
   disconnect();
+});
+
+test('while IAM users exist the review says so, and the tab keeps its keys after the apply', async () => {
+  config();
+  const iam = { applied: false, persisted: false, requires_restart: false, warnings: [], changes: [{ setting: 'access_key_id' }], bootstrap_keys_sign: false };
+  http.on('POST', '/_/api/admin/config/setup/validate', json(iam));
+  http.on('POST', '/_/api/admin/config/setup', json({ ...iam, applied: true, persisted: true }));
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
+  await user.type(screen.getByRole('textbox', { name: 'Data Directory' }), '/srv/dg');
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Access Key ID' }), 'NEWADMIN');
+  const [secret, again] = screen.getAllByLabelText(/Secret Access Key/);
+  await user.type(secret, 'new-secret-1234');
+  await user.type(again, 'new-secret-1234');
+  for (let i = 0; i < 2; i++) await user.click(await screen.findByRole('button', { name: 'Next' }));
+  expect(await screen.findByText(/IAM users exist, so S3 clients sign with their own IAM keys/)).toBeInTheDocument();
+  expect(screen.queryByText('S3 clients can immediately sign with the bootstrap key you set.')).toBeNull();
+  expect(screen.getByText(/It is not a complete configuration, so do not import or apply it as one/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Save and Start' }));
+  await waitFor(() => expect(go).toHaveBeenLastCalledWith('/_/admin/dashboard?ui=next'));
+  expect(getCredentials().accessKeyId).not.toBe('NEWADMIN');
 });
 
 test('a refused apply says why and stays on the review', async () => {

@@ -11,7 +11,7 @@ beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config', json({ backends: [], default_backend: null, env_overrides: [] }));
   for (const s of ['admission', 'access', 'storage', 'advanced']) http.on('GET', `/_/api/admin/config/section/${s}`, json({}));
-  http.on('POST', '/_/api/admin/config/setup/validate', json({ applied: false, persisted: false, requires_restart: false, warnings: [], changes: ['access.access_key_id', 'access.secret_access_key', 'storage.backends[default].path'] }));
+  http.on('POST', '/_/api/admin/config/setup/validate', json({ applied: false, persisted: false, requires_restart: false, warnings: [], changes: [{ setting: 'access_key_id' }, { setting: 'secret_access_key' }, { setting: 'backend', backend: 'default', fields: ['path'] }], bootstrap_keys_sign: true }));
   Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -55,6 +55,18 @@ test('the review lists what the apply changes, from the server dry run of the an
   expect(list).toHaveTextContent('The storage backend “default”: data directory.');
   const dry = http.callsTo('POST', '/_/api/admin/config/setup/validate');
   expect(dry[dry.length - 1]?.body).toEqual({ access_key_id: 'NEWADMIN', secret_access_key: 'new-secret-1234', backend: { type: 'filesystem', path: '/srv/dg' } });
+});
+
+test('while IAM users exist the review says that the bootstrap key does not sign; the YAML is not a whole configuration', async () => {
+  http.on('POST', '/_/api/admin/config/setup/validate', json({ applied: false, persisted: false, requires_restart: false, warnings: [], changes: [{ setting: 'public_bucket', bucket: 'my.site.example' }], bootstrap_keys_sign: false }));
+  const user = userEvent.setup();
+  await toAdminStep(user);
+  await user.click(screen.getByRole('button', { name: /Next/ }));
+  await user.click(await screen.findByRole('button', { name: /Next/ }));
+  expect(await screen.findByRole('list', { name: 'What changes' })).toHaveTextContent('Anyone can read the bucket “my.site.example”.');
+  expect(screen.getByText(/IAM users exist, so S3 clients sign with their own IAM keys/)).toBeInTheDocument();
+  expect(screen.queryByText('S3 clients can immediately sign with the bootstrap key you set.')).toBeNull();
+  expect(screen.getByText(/It is not a complete configuration, so do not import or apply it as one/)).toBeInTheDocument();
 });
 
 test('a public bucket needs a name the server accepts', async () => {

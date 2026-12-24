@@ -12,6 +12,7 @@ import {
   envBackendText,
   MAX_STEP,
   configuredText,
+  nextItems,
   setupChangeLines,
   SETUP_TEXT,
   STEP_TITLES,
@@ -325,12 +326,12 @@ function ReviewStep({ yaml, preview, review }: { yaml: string; preview: string; 
       <pre className="next-preview-text kit-mono" tabIndex={0} role="region" aria-label="The configuration that the wizard applies">
         {shown}
       </pre>
-      <BoxedGroup caption={revealed ? undefined : SETUP_TEXT.copyNote} captionId={`${id}-copy`}>
+      <BoxedGroup caption={revealed ? SETUP_TEXT.partialYamlNote : `${SETUP_TEXT.partialYamlNote} ${SETUP_TEXT.copyNote}`} captionId={`${id}-copy`}>
         <ActionRow label={revealed ? 'Hide Secrets' : 'Show Secrets'} icon={revealed ? 'eyeOff' : 'eye'} onPress={() => setRevealed((v) => !v)} />
         <ActionRow label="Copy YAML" icon="copy" onPress={() => void copy()} />
       </BoxedGroup>
       <BoxedGroup title={SETUP_TEXT.nextHeading}>
-        {SETUP_TEXT.nextItems.map((t) => <PropertyRow key={t} label={t} />)}
+        {nextItems(review.kind === 'ready' ? review.bootstrapKeysSign : undefined).map((t) => <PropertyRow key={t} label={t} />)}
       </BoxedGroup>
     </section>
   );

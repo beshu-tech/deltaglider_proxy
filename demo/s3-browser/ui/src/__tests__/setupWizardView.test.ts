@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { SETUP_TEXT, adminStepErrors, appliedWarningsTitle, envBackendText, fsPathError, joinList, configuredText, keysAfterSetup, s3StepError, setupChangeLines, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
+import { SETUP_TEXT, adminStepErrors, appliedWarningsTitle, envBackendText, fsPathError, joinList, configuredText, keysAfterSetup, nextItems, s3StepError, setupChangeLines, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
+import type { SetupChange } from '../adminApi';
 
 const NO_ENV = { adminAccessKeyId: false, adminSecretKey: false, backendKind: null } as const;
 const admin = (o: Partial<Parameters<typeof adminStepErrors>[0]> = {}) => ({ adminAccessKeyId: '', adminSecretKey: '', adminSecretKeyConfirm: '', ...o });
@@ -64,11 +65,22 @@ test('the notice of a configured proxy names what the wizard changes and that th
 test('a tab takes the new bootstrap keys only when it signed with the replaced ones, or with none', () => {
   const answers = { adminAccessKeyId: 'NEW', adminSecretKey: 'new-secret-1234' };
   const taken = { accessKeyId: 'NEW', secretAccessKey: 'new-secret-1234' };
-  expect(keysAfterSetup(answers, NO_ENV, 'OLD', 'OLD')).toEqual(taken);
-  expect(keysAfterSetup(answers, NO_ENV, '', '')).toEqual(taken);
-  expect(keysAfterSetup(answers, NO_ENV, 'AKIA-DANA', 'OLD')).toBeNull();
-  expect(keysAfterSetup(answers, { ...NO_ENV, adminSecretKey: true }, 'OLD', 'OLD')).toBeNull();
-  expect(keysAfterSetup(answers, { ...NO_ENV, adminAccessKeyId: true }, 'OLD', 'OLD')).toEqual({ ...taken, accessKeyId: 'OLD' });
+  expect(keysAfterSetup(answers, NO_ENV, 'OLD', 'OLD', true)).toEqual(taken);
+  expect(keysAfterSetup(answers, NO_ENV, '', '', true)).toEqual(taken);
+  expect(keysAfterSetup(answers, NO_ENV, 'AKIA-DANA', 'OLD', true)).toBeNull();
+  expect(keysAfterSetup(answers, { ...NO_ENV, adminSecretKey: true }, 'OLD', 'OLD', true)).toBeNull();
+  expect(keysAfterSetup(answers, { ...NO_ENV, adminAccessKeyId: true }, 'OLD', 'OLD', true)).toEqual({ ...taken, accessKeyId: 'OLD' });
+  // While IAM users exist the bootstrap keys sign nothing: the tab keeps its keys.
+  expect(keysAfterSetup(answers, NO_ENV, 'OLD', 'OLD', false)).toBeNull();
+  expect(keysAfterSetup(answers, NO_ENV, '', '', false)).toBeNull();
+});
+
+test('What happens next says how S3 clients sign after the apply, from the dry run', () => {
+  expect(nextItems(true)).toContain('S3 clients can immediately sign with the bootstrap key you set.');
+  expect(nextItems(false).join(' ')).toMatch(/IAM users exist, so S3 clients sign with their own IAM keys/);
+  expect(nextItems(false).join(' ')).not.toMatch(/sign with the bootstrap key you set/);
+  expect(nextItems(undefined).join(' ')).not.toMatch(/sign/);
+  for (const v of [true, false, undefined]) expect(nextItems(v)[0]).toMatch(/checks the connection to the storage backend/);
 });
 
 // R18-5: the first-run wizard speaks plain words: it never names a config key or an environment variable.
@@ -81,30 +93,37 @@ test('no wizard sentence names a config key or an environment variable', () => {
     envBackendText('filesystem'),
     configuredText(null),
     configuredText('The check failed.'),
-    ...setupChangeLines(SETUP_CHANGE_PATHS),
+    ...setupChangeLines(SETUP_CHANGES),
+    ...[true, false, undefined].flatMap((v) => nextItems(v)),
     appliedWarningsTitle(2),
   ];
   expect(sentences.filter((t) => CONFIG_KEY_OR_ENV.test(t))).toEqual([]);
 });
 
-// Every path a setup write can change (src/api/admin/config/setup.rs `apply_to`).
-const SETUP_CHANGE_PATHS = [
-  'access.access_key_id',
-  'access.secret_access_key',
-  'access.authentication',
-  ...['type', 'path', 'endpoint', 'region', 'force_path_style', 'access_key_id', 'secret_access_key', 'allow_local'].map((f) => `storage.backends[default].${f}`),
-  'storage.backends[default]',
-  'storage.buckets.downloads.public',
+// Every kind of change a setup write names (src/api/admin/config/setup.rs `SetupChange`).
+const SETUP_CHANGES: SetupChange[] = [
+  { setting: 'access_key_id' },
+  { setting: 'secret_access_key' },
+  { setting: 'authentication' },
+  { setting: 'backend', backend: 'default', fields: ['type', 'path', 'endpoint', 'region', 'force_path_style', 'access_key_id', 'secret_access_key', 'allow_local', 'encryption.mode'] },
+  { setting: 'backend', backend: 'local-disk', fields: [] },
+  { setting: 'public_bucket', bucket: 'downloads' },
+  { setting: 'other', path: 'advanced.listen_addr' },
 ];
 
 test('each change of a setup write reads as one plain line; a backend is one line', () => {
-  expect(setupChangeLines(SETUP_CHANGE_PATHS)).toEqual([
+  expect(setupChangeLines(SETUP_CHANGES)).toEqual([
     'The admin access key ID.',
     'The admin secret access key.',
     'Open access ends: S3 clients must sign their requests.',
-    'The storage backend “default”: type, data directory, endpoint, region, address style, access key ID, secret access key, local endpoint permission and all settings.',
+    'The storage backend “default”: type, data directory, endpoint, region, address style, access key ID, secret access key, local endpoint permission and another setting.',
+    'The storage backend “local-disk”: all settings.',
     'Anyone can read the bucket “downloads”.',
+    'Another setting.',
   ]);
   expect(setupChangeLines([])).toEqual([]);
-  expect(setupChangeLines(['advanced.listen_addr'])).toEqual(['Another setting.']);
+});
+
+test('a bucket name with dots reads whole in its change line', () => {
+  expect(setupChangeLines([{ setting: 'public_bucket', bucket: 'my.site.example' }])).toEqual(['Anyone can read the bucket “my.site.example”.']);
 });

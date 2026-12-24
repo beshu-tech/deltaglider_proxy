@@ -231,6 +231,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             <Text code>deltaglider_proxy config lint</Text>); if the
             document is clean you can then apply it. Apply swaps the
             in-memory config atomically and persists to disk.{' '}
+            <Text strong>Every setting that the document leaves out goes back to its default.</Text>{' '}
             <Text strong>Secrets</Text> (SigV4 credentials, bootstrap
             hash, AES key) are preserved from the running server if
             absent in your pasted YAML.
