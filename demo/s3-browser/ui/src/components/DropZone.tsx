@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Typography, message, theme } from 'antd';
+import { Typography, theme } from 'antd';
+import { message } from '../toast';
 import { CloudUploadOutlined } from '@ant-design/icons';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
 import { SPACE } from './shared-styles';

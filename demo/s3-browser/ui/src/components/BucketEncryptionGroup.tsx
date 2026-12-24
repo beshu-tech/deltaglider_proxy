@@ -28,7 +28,9 @@
  * state afterwards on the "Now:" line (ConversionStatusInline).
  */
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Input, Radio, Space, Tag, Typography, message } from 'antd';
+import { Button, Checkbox, Input, Radio, Space, Tag, Typography } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import RowListEditor from './RowListEditor';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';

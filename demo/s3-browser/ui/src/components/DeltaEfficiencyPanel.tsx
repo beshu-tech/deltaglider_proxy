@@ -13,7 +13,8 @@
  * destructive operation we don't want one-click.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Typography, Button, Tag, Alert, Space, Select, Input, Spin } from 'antd';
+import { Typography, Button, Tag, Space, Select, Input, Spin } from 'antd';
+import { Alert } from './Alert';
 import { ReloadOutlined, ThunderboltOutlined, CopyOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { clamp, formatBytes, noun } from '../utils';

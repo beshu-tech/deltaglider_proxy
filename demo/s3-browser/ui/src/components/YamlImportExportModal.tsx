@@ -24,7 +24,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { LinkifiedText } from './LinkifiedText';
-import { Alert, Button, Checkbox, Space, Typography, Tag, Input } from 'antd';
+import { Button, Checkbox, Space, Typography, Tag, Input } from 'antd';
+import { Alert } from './Alert';
 import { GuardedModal } from './GuardedModal';
 import { CopyOutlined, CheckOutlined, UploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import {

@@ -1,4 +1,5 @@
-import { Alert, Input, Select, Switch, Typography } from 'antd';
+import { Input, Select, Switch, Typography } from 'antd';
+import { Alert } from './Alert';
 import type { LifecycleAction, LifecycleRuleConfig } from '../adminApi';
 import BucketPrefixInput from './BucketPrefixInput';
 import FormField from './FormField';

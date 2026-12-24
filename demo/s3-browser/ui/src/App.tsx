@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
-import { Layout, Spin, Grid, message } from 'antd';
+import { Layout, Spin, Grid } from 'antd';
+import { message } from './toast';
 import useS3Browser from './useS3Browser';
 import TopBar from './components/TopBar';
 import { useBucketMaintenance } from './queries/maintenance';

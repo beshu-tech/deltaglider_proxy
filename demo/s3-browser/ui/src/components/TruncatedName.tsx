@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { showText } from '../displayText';
 import { splitForMiddleEllipsis } from '../nameTruncation';
 
 /**
@@ -31,7 +32,7 @@ const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overf
 const KEEP_SPACES: CSSProperties = { whiteSpace: 'pre' };
 
 export default function TruncatedName({
-  text,
+  text: raw,
   style,
   title,
   tailChars,
@@ -44,6 +45,7 @@ export default function TruncatedName({
   tailChars?: number;
   className?: string;
 }) {
+  const text = showText(raw);
   const { head, tail } = splitForMiddleEllipsis(text, tailChars);
   const rootRef = useRef<HTMLSpanElement>(null);
   const [split, setSplit] = useState(false);

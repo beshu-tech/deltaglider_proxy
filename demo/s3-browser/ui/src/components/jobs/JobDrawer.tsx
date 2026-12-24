@@ -4,7 +4,8 @@
  */
 import { useEffect, useRef, useMemo, useState, type CSSProperties } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Drawer, Modal, Tabs, Tag, Typography } from 'antd';
+import { Button, Drawer, Modal, Tabs, Tag, Typography } from 'antd';
+import { Alert } from '../Alert';
 import { HistoryOutlined, QuestionCircleOutlined, StopOutlined } from '@ant-design/icons';
 import { EmptyState, LoadingState } from '../StatePlaceholders';
 import { lifecycleRuleErrors, replicationRuleErrors, type RuleFieldErrors } from './ruleFieldErrors';

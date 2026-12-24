@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { showNode } from '../displayText';
 import { Link, Toolbar } from 'react-aria-components';
 import { IconButton } from './Button';
 import { Icon, type IconName } from './Icon';
@@ -42,7 +43,7 @@ export function Banner({ children, action, urgent = false, info = false, onDismi
   return (
     <div className={`kit-banner${tone}`} role={urgent ? 'alert' : 'status'}>
       <Icon name={info ? 'info' : 'warning'} />
-      <span className="kit-banner__text">{children}</span>
+      <span className="kit-banner__text">{showNode(children)}</span>
       {action && <span className="kit-banner__actions">{action}</span>}
       {onDismiss && (
         <IconButton

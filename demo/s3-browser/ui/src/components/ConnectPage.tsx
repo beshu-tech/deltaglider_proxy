@@ -1,4 +1,6 @@
-import { Button, ConfigProvider, Input, Typography, Space, Alert, Spin, message } from 'antd';
+import { Button, ConfigProvider, Input, Typography, Space, Spin } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import { WarningOutlined, CheckCircleOutlined, SunOutlined, MoonOutlined } from '@ant-design/icons';
 import { useConnect, type ConnectOutcome } from '../hooks/useConnect';
 import { SIGN_IN_TEXT } from '../signInView';

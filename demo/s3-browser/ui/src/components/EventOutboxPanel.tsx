@@ -4,7 +4,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { FAILED_STEP, FAILED_WHY, RECORDS_HINT } from './eventDeliveryTexts';
 import { withKeyboardSort } from '../tableSort';
 import { confirmDialog } from '../confirmDialog';
-import { Button, message, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Button, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { message } from '../toast';
 import {
   DeleteOutlined,
   InboxOutlined,

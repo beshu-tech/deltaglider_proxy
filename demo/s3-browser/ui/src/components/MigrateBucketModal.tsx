@@ -18,7 +18,9 @@
  * bucket picker).
  */
 import { useState } from 'react';
-import { Select, Checkbox, Typography, Alert, message } from 'antd';
+import { Select, Checkbox, Typography } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import { GuardedModal } from './GuardedModal';
 import { useQueryClient } from '@tanstack/react-query';
 import { createMigrateJob } from '../adminApi';

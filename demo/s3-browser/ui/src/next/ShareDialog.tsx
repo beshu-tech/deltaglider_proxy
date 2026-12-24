@@ -1,3 +1,4 @@
+import { showText } from '../displayText';
 import { useId, useState } from 'react';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, EntryRow, RadioRows, SelectRow } from '../kit/BoxedList';
@@ -30,7 +31,7 @@ export default function ShareDialog({ bucket, objectKey, onClose, onCopied }: {
   const [error, setError] = useState<string | null>(null);
   const picked = shareSeconds(lifetime, amount, unit);
   const amountError = lifetime === 'custom' && 'error' in picked ? shown('amount', picked.error) : undefined;
-  const name = getFileName(objectKey);
+  const name = showText(getFileName(objectKey));
 
   const copy = async () => {
     if (busy || !('seconds' in picked)) return;

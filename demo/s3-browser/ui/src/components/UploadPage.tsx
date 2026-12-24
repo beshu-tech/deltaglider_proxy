@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, type CSSProperties } from 'react';
-import { Button, Typography, Input, Space, Modal, message } from 'antd';
+import { Button, Typography, Input, Space, Modal } from 'antd';
+import { message } from '../toast';
 import SimpleAutoComplete from './SimpleAutoComplete';
 import {
   CloudUploadOutlined,

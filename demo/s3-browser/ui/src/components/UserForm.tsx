@@ -1,5 +1,6 @@
 import { useState, useId } from 'react';
-import { Input, Switch, Button, Space, Divider, Typography, message } from 'antd';
+import { Input, Switch, Button, Space, Divider, Typography } from 'antd';
+import { message } from '../toast';
 import { ThunderboltOutlined, CheckCircleFilled, MinusCircleFilled, CrownFilled } from '@ant-design/icons';
 import { isStaleVersion, type IamUser, type IamPermission, type CreateUserRequest, type UpdateUserRequest } from '../adminApi';
 import { useCreateUser, useUpdateUser, useDeleteUser } from '../queries/users';

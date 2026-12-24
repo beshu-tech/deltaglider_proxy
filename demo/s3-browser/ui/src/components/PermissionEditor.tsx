@@ -1,5 +1,6 @@
 import { useEffect, useState, useId } from 'react';
-import { Input, Button, Typography, Segmented, Alert } from 'antd';
+import { Input, Button, Typography, Segmented } from 'antd';
+import { Alert } from './Alert';
 import { PlusOutlined, DeleteOutlined, FilterOutlined } from '@ant-design/icons';
 import { useCardStyles, usePermissionStyles } from './shared-styles';
 import { useColors } from '../ThemeContext';

@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useContext, useState, type ReactNode } from 'react';
+import { showText } from '../displayText';
 import { createPortal } from 'react-dom';
 import {
   Button as RacButton,
@@ -64,7 +65,7 @@ function Section({ entries: all }: { entries: MenuEntry[] }) {
     >
       {head && (
         <Header className="kit-menu__who">
-          <span className="kit-menu__who-name">{head.label}</span>
+          <span className="kit-menu__who-name">{showText(head.label)}</span>
           {head.header?.detail && <span className="kit-menu__who-detail">{head.header.detail}</span>}
         </Header>
       )}
@@ -74,7 +75,7 @@ function Section({ entries: all }: { entries: MenuEntry[] }) {
           id={e.id}
           href={e.href}
           isDisabled={e.disabledReason !== undefined}
-          textValue={e.label}
+          textValue={showText(e.label)}
           onAction={isCheckSection ? undefined : e.onAction}
           className="kit-menu__item"
         >
@@ -87,11 +88,11 @@ function Section({ entries: all }: { entries: MenuEntry[] }) {
               )}
               {e.disabledReason !== undefined ? (
                 <span className="kit-menu__text">
-                  <Text slot="label">{e.label}</Text>
+                  <Text slot="label">{showText(e.label)}</Text>
                   <Text slot="description" className="kit-menu__reason">{e.disabledReason}</Text>
                 </span>
               ) : (
-                <span>{e.label}</span>
+                <span>{showText(e.label)}</span>
               )}
             </>
           )}
@@ -110,7 +111,7 @@ export function MenuGap() {
  * An icon button that opens a menu of 3–12 items in groups. Arrow keys move,
  * Esc closes, focus returns to the button.
  */
-export function MenuButton({ label, icon, text, sections, placement = 'bottom end' }: {
+export function MenuButton({ label: rawLabel, icon, text, sections, placement = 'bottom end' }: {
   /** The accessible name and the tooltip: "Main Menu", "fw-1.4.1.tar Menu". */
   label: string;
   icon: IconName;
@@ -120,6 +121,7 @@ export function MenuButton({ label, icon, text, sections, placement = 'bottom en
   placement?: 'bottom end' | 'bottom start' | 'top end';
 }) {
   const shown = sections.filter((s) => s.length > 0);
+  const label = showText(rawLabel);
   return (
     <MenuTrigger>
       {text !== undefined ? (

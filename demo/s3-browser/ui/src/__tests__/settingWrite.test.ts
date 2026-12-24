@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { ConfigConflictError } from '../adminApi';
-import { answerNotes, EditGoneError, ListChangedError, writeList, type ListTarget } from '../next/settingWrite';
+import { answerNotes, EditGoneError, ListChangedError, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
 
 const same = (a: string[], b: string[]) => a.join() === b.join();
 
@@ -23,6 +23,26 @@ describe('answerNotes: what a page banner keeps from a write answer', () => {
       'Bucket x has no backend',
     ]);
     expect(answerNotes({ ok: true, requires_restart: true })).toEqual(['The change takes effect after a restart of the proxy']);
+  });
+});
+
+describe('warningSentence: the encryption change of a bucket in plain words', () => {
+  const tail = 'Objects stored before keep their old form and stay readable. To rewrite them, start a re-encrypt job on the bucket';
+  const server = (a: string, b: string) => `bucket 'db-archive': new writes use ${a} instead of ${b}. ${tail}`;
+  const plain = (middle: string) => `New writes to bucket db-archive use ${middle}. ${tail}`;
+  test.each([
+    ['none', "aes256-gcm-proxy (key id 'fp-3aa5')", 'no encryption instead of the bucket key'],
+    ["aes256-gcm-proxy (key id 'fp-3aa5')", 'none', 'the bucket key instead of no encryption'],
+    ["aes256-gcm-proxy (key id 'k2')", "aes256-gcm-proxy (key id 'k1')", 'another bucket key instead of the earlier one'],
+    ['sse-kms', 'sse-s3', 'AWS KMS instead of S3-managed encryption'],
+    ['sse-s3', "aes256-gcm-proxy (key id 'k1')", 'S3-managed encryption instead of the bucket key'],
+  ])('%s instead of %s', (after, before, middle) => {
+    const sentence = warningSentence(server(after, before));
+    expect(sentence).toBe(plain(middle));
+    expect(sentence).not.toMatch(/aes256|sse-|key id|none/);
+  });
+  test('another warning stays as the server wrote it', () => {
+    expect(warningSentence('Bucket x has no backend.')).toBe('Bucket x has no backend');
   });
 });
 

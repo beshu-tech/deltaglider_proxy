@@ -37,6 +37,7 @@ import {
   bucketChange,
   bucketChoiceRows,
   bucketKeyProblems,
+  bucketDowngradeWarning,
   bucketReviewText,
   enablesEncryption,
   keyChangeBlocked,
@@ -441,6 +442,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
     const text = bucketReviewText(bucket, shown.eff, shown.change, shown.rotating);
     const enabling = enablesEncryption(shown.eff, shown.change);
     const downgrade = isDowngrade(shown.eff, shown.change);
+    const warning = downgrade ? bucketDowngradeWarning(bucket) : null;
     return (
       <ActionDialog
         title={`Review the Encryption of ${bucket}`}
@@ -461,9 +463,9 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
               <BoxedGroup title="What Changes">
                 <PropertyRow label="From" value={describeBucketEncryption(shown.eff).label} />
               </BoxedGroup>
-              {text && <Note>{text}</Note>}
+              {text && text !== warning && <Note>{text}</Note>}
               {!facts.conversion && (enabling || shown.change.kind === 'bucket-key') && <Note>{ONLY_NEW_WRITES}</Note>}
-              {downgrade && <Callout>{`New writes to ${bucket} are stored as plaintext`}</Callout>}
+              {warning && <Callout>{warning}</Callout>}
             </>
           }
         />

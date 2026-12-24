@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Modal, Alert, Button, Typography, message } from 'antd';
+import { Modal, Button, Typography } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import { DownloadOutlined, FileExclamationOutlined } from '@ant-design/icons';
 import type { S3Object } from '../types';
 import { downloadObject, getDownloadUrl, getPresignedUrl } from '../s3client';

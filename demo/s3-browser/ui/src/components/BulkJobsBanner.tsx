@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Progress, message } from 'antd';
+import { Button, Progress } from 'antd';
+import { message } from '../toast';
 import { CopyOutlined, DeleteOutlined, ExportOutlined } from '@ant-design/icons';
 import { cancelBulkJob } from '../adminApi';
 import { plainError } from '../plainError';

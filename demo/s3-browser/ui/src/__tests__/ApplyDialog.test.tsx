@@ -244,3 +244,14 @@ test('a change that makes a bucket public shows the warning above the diff', () 
   render(<ApplyDialog open section="storage" response={response} onApply={vi.fn()} onCancel={vi.fn()} />);
   expect(screen.getByTestId('apply-dialog-public')).toHaveTextContent('Anyone on the internet can read and list every object in the bucket backup-hz, with no credentials.');
 });
+
+test('a warning of an encryption change is in plain words, with no mode name and no key id', () => {
+  renderDialog({
+    ok: true,
+    diff: { advanced: { log_level: { before: 'info', after: 'debug' } } },
+    warnings: ["bucket 'db-archive': new writes use none instead of aes256-gcm-proxy (key id 'fp-3aa5'). Objects stored before keep their old form and stay readable. To rewrite them, start a re-encrypt job on the bucket"],
+  });
+  const text = document.body.textContent ?? '';
+  expect(text).toContain('New writes to bucket db-archive use no encryption instead of the bucket key.');
+  expect(text).not.toMatch(/aes256|key id|use none/);
+});

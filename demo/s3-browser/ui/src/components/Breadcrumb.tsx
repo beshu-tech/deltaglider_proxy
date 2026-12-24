@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { showText } from '../displayText';
 import { HomeFilled } from '@ant-design/icons';
 import { prefixSegments } from '../utils';
 import { useColors } from '../ThemeContext';
@@ -213,7 +214,7 @@ export default function Breadcrumb({ bucket, prefix, onNavigate, canAdmin = fals
                   title={seg.collapsed ? 'Parent folder' : undefined}
                   style={{ ...segmentBase, color: TEXT_SECONDARY, maxWidth: 140, transition: 'color 0.15s', ...(seg.collapsed ? { minWidth: 24, justifyContent: 'center' } : {}) }}
                 >
-                  {seg.collapsed ? seg.label : <TruncatedName text={seg.label} />}
+                  {seg.collapsed ? showText(seg.label) : <TruncatedName text={seg.label} />}
                 </a>
               )}
             </li>

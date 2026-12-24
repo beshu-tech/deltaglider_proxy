@@ -1,5 +1,7 @@
 import { useId, useState } from 'react';
-import { Button, Typography, Input, Alert, Divider, message } from 'antd';
+import { Button, Typography, Input, Divider } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import { PlusOutlined, SearchOutlined, CopyOutlined, SafetyOutlined, CheckCircleOutlined, CloseCircleOutlined, SyncOutlined, UserOutlined } from '@ant-design/icons';
 import {
   testAuthProvider, previewMapping, syncMemberships,

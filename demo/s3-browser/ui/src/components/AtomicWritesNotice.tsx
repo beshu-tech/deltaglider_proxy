@@ -9,7 +9,8 @@
  * yet it shows a short note (the action checks).
  */
 import { useState } from 'react';
-import { Alert, Button, Typography } from 'antd';
+import { Button, Typography } from 'antd';
+import { Alert } from './Alert';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { BackendCapabilityVerdict } from '../adminApi';

@@ -386,7 +386,7 @@ describe('Bucket', () => {
     await user.click(screen.getByRole('radio', { name: /Off for This Bucket/ }));
     expect(screen.getByText(/New writes to this bucket will be stored as plaintext/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findAllByText(/New writes to releases are stored as plaintext/);
+    await screen.findByText(/New writes to releases are stored as plaintext/);
     expect(validates()[0].headers['x-dgp-confirm-encryption-downgrade']).toBe('releases');
     await user.click(screen.getByRole('button', { name: 'Apply Encryption' }));
     await waitFor(() => expect(puts()).toHaveLength(1));

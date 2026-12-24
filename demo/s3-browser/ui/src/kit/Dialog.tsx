@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
+import { showText } from '../displayText';
 import { Button } from './Button';
 import { ReturnFocus } from './focus';
 import { breakableTree } from './Breakable';
@@ -93,13 +94,13 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
             }}
           >
             <Heading slot="title" className="kit-dialog__title">
-              {title}
+              {showText(title)}
             </Heading>
             {(children !== undefined || error) && (
               <div className="kit-dialog__content">
                 {target && (
                   <p className="kit-dialog__target">
-                    {target.kind} <span className="kit-mono">{target.name}</span>
+                    {target.kind} <span className="kit-mono">{showText(target.name)}</span>
                   </p>
                 )}
                 {breakableTree(children)}

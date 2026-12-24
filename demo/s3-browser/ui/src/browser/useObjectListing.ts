@@ -8,6 +8,7 @@ import { virtualWritableChildren } from '../permissions';
 import type { S3Object } from '../types';
 import { mergeFirstPage } from '../listingRefresh';
 import { useRecoveryEpoch } from '../backendRecovery';
+import { isNoS3Keys, noS3KeysError } from '../errorHandling';
 
 /** The listed folders plus the virtual ones (the same array when there are none). */
 function withVirtualFolders(listed: string[], virtual: string[]): string[] {
@@ -99,11 +100,15 @@ export function useObjectListing({
   // The seq of the listing in flight (0 = none): `removeObject` supersedes it.
   const inFlightSeq = useRef(0);
   const queryClient = useQueryClient();
+  // Set by `reconnect`, which runs when the session has settled: before it, no keys only means that they are not restored yet.
+  const keysSettled = useRef(false);
 
   const load = useCallback(() => {
     if (!hasCredentials()) {
       setConnected(false);
       setLoading(false);
+      // Once the session settled with no keys, silence read as an empty bucket: say that it cannot list.
+      if (keysSettled.current) setError((cur: unknown) => (isNoS3Keys(cur) ? cur : noS3KeysError()));
       return;
     }
     // Another view is shown: list nothing. The URL bucket is '' there, so
@@ -276,6 +281,7 @@ export function useObjectListing({
   }, [bucket, folders, queryClient, reconcile, refresh]);
 
   const reconnect = useCallback(() => {
+    keysSettled.current = true;
     resetBrowseState();
     setConnected(hasCredentials());
     setRefreshTrigger((k) => k + 1);

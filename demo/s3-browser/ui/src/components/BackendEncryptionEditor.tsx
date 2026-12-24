@@ -16,7 +16,8 @@
  * sibling config.
  */
 import { useState, useId } from 'react';
-import { Alert, Button, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { Button, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { Alert } from './Alert';
 import {
   LockOutlined,
   SafetyOutlined,

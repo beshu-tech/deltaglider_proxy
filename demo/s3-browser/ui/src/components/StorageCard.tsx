@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, message } from 'antd';
+import { Button } from 'antd';
+import { message } from '../toast';
 import { CheckCircleOutlined, ClockCircleOutlined, PauseCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useColors } from '../ThemeContext';

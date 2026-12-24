@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
+import { showText } from '../displayText';
 import { Button } from './Button';
 import { Dialog, type DialogTarget } from './Dialog';
 import { ReturnFocus } from './focus';
@@ -147,7 +148,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
                 )}
               </span>
               <Heading slot="title" className="kit-adialog__title">
-                {title}
+                {showText(title)}
               </Heading>
               <span className="kit-adialog__end">
                 {action && (
@@ -172,7 +173,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
               <div className="kit-adialog__fields" aria-busy={isBusy || undefined} inert={isBusy || undefined}>
                 {target && (
                   <p className="kit-dialog__target">
-                    {target.kind} <span className="kit-mono">{target.name}</span>
+                    {target.kind} <span className="kit-mono">{showText(target.name)}</span>
                   </p>
                 )}
                 {breakableTree(children)}

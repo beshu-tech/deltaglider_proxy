@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from 'react';
+import { showText } from '../displayText';
 import { Icon } from './Icon';
 import { nextSort, type TableSort } from './logic';
 
@@ -40,7 +41,7 @@ export function DataTable<R, C extends string>({ label, columns, rows, rowKey, s
       .join(' ');
   return (
     <div className="kit-table-wrap">
-      <table className={stack ? 'kit-table kit-table--stack' : 'kit-table'} aria-label={label} role={stack ? 'table' : undefined}>
+      <table className={stack ? 'kit-table kit-table--stack' : 'kit-table'} aria-label={showText(label)} role={stack ? 'table' : undefined}>
         <thead role={stack ? 'rowgroup' : undefined}>
           <tr role={stack ? 'row' : undefined}>
             {columns.map((c) => {

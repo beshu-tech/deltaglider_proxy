@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
-import { Button, Progress, Spin, message } from 'antd';
+import { Button, Progress, Spin } from 'antd';
+import { message } from '../toast';
 import { DeleteOutlined, CopyOutlined, ScissorOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import DestinationPickerModal from './DestinationPickerModal';

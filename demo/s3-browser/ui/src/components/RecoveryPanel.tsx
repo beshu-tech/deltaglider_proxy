@@ -1,4 +1,5 @@
-import { Alert, Button, Space, Typography } from 'antd';
+import { Button, Space, Typography } from 'antd';
+import { Alert } from './Alert';
 import { CloudDownloadOutlined, DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 
 import SectionHeader from './SectionHeader';

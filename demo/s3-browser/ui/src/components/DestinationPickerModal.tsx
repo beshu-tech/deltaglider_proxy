@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Input, Alert, Typography, Select } from 'antd';
+import { Input, Typography, Select } from 'antd';
+import { Alert } from './Alert';
 import { GuardedModal } from './GuardedModal';
 import { listBuckets, getBucket } from '../s3client';
 import { useColors } from '../ThemeContext';

@@ -10,7 +10,8 @@
  * backend, because a key id can sit in a neighbour.
  */
 import { useState } from 'react';
-import { Alert, Button, Space } from 'antd';
+import { Button, Space } from 'antd';
+import { Alert } from './Alert';
 import { LEGACY_KEY_SCAN_LIMIT } from '../adminApi';
 import { usageSummary } from '../legacyKeyUsage';
 import { useLegacyKeyUsage } from '../queries/backends';

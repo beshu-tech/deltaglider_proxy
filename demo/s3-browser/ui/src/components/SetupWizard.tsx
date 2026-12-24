@@ -30,17 +30,11 @@
  *   * Skip where legitimate.
  *   * Total time under 3 minutes.
  */
+import { plainWarning } from '../next/settingWrite';
 import { useState } from 'react';
-import {
-  Alert,
-  Button,
-  Input,
-  Radio,
-  Spin,
-  Steps,
-  Typography,
-  message,
-} from 'antd';
+import { Button, Input, Radio, Spin, Steps, Typography } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import {
   CloudOutlined,
   CloudServerOutlined,
@@ -236,7 +230,7 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
           description={
             <>
               <ul style={{ margin: '4px 0 12px', paddingLeft: 16 }}>
-                {w.appliedWarnings.map((warning) => <li key={warning}>{warning}</li>)}
+                {w.appliedWarnings.map((warning) => <li key={warning}>{plainWarning(warning)}</li>)}
               </ul>
               <Button type="primary" onClick={onComplete}>Continue</Button>
             </>

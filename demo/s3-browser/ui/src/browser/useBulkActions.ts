@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { message } from 'antd';
+import { message } from '../toast';
 import { useQueryClient } from '@tanstack/react-query';
 import { invalidateBucketTotals } from '../queries/bucketScans';
 import { qk } from '../queries/keys';

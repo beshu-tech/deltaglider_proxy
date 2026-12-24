@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert } from 'antd';
+import { Alert } from '../components/Alert';
 import type { WhoamiResponse } from '../adminApi';
 import type { BrowserCapabilities } from '../browserCapabilities';
 import BulkActionBar from '../components/BulkActionBar';

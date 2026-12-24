@@ -10,7 +10,8 @@
  */
 import { DESTINATIONS_HELP, ENABLE_HELP, RETENTION_HELP } from './eventDeliveryTexts';
 import { useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, Space, Switch, Typography } from 'antd';
+import { Button, Input, Space, Switch, Typography } from 'antd';
+import { Alert } from './Alert';
 import { ApiOutlined } from '@ant-design/icons';
 import type { SectionApplyResponse } from '../adminApi';
 import { deliveryStateOf } from '../adminApi';

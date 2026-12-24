@@ -22,16 +22,8 @@
  * inside the match that fired.
  */
 import { useState } from 'react';
-import {
-  Alert,
-  Button,
-  Input,
-  Radio,
-  Space,
-  Switch,
-  Tag,
-  Typography,
-} from 'antd';
+import { Button, Input, Radio, Space, Switch, Tag, Typography } from 'antd';
+import { Alert } from './Alert';
 import {
   ExperimentOutlined,
   CheckCircleOutlined,

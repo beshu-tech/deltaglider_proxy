@@ -24,7 +24,8 @@
  * beforeunload, and Cmd/Ctrl+S behave like the rest of Configuration.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Typography, message } from 'antd';
+import { Button, Typography } from 'antd';
+import { message } from '../toast';
 import { PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { ErrorState, LoadingState } from './StatePlaceholders';
 import PageActions from './PageActions';

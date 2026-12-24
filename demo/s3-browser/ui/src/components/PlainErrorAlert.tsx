@@ -1,5 +1,5 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
-import { Alert } from 'antd';
+import { Alert } from './Alert';
 import type { PlainError } from '../adminApi';
 import { LinkifiedText } from './LinkifiedText';
 

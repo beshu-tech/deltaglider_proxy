@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Checkbox as RacCheckbox } from 'react-aria-components';
+import { showText } from '../displayText';
 import { Icon } from './Icon';
 
 export interface CheckboxProps {
@@ -12,9 +13,9 @@ export interface CheckboxProps {
   'aria-label'?: string;
 }
 
-export function Checkbox({ children, ...props }: CheckboxProps) {
+export function Checkbox({ children, 'aria-label': ariaLabel, ...props }: CheckboxProps) {
   return (
-    <RacCheckbox {...props} className="kit-checkbox">
+    <RacCheckbox {...props} aria-label={ariaLabel === undefined ? undefined : showText(ariaLabel)} className="kit-checkbox">
       {({ isSelected, isIndeterminate }) => (
         <>
           <span className="kit-checkbox__box" aria-hidden="true">

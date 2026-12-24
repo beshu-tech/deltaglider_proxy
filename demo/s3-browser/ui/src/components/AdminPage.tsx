@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Alert, Drawer } from 'antd';
+import { Drawer } from 'antd';
+import { Alert } from './Alert';
 import { MenuOutlined } from '@ant-design/icons';
 import { THEME_STYLES, useColors, useTheme } from '../ThemeContext';
 import { AppstoreOutlined, BgColorsOutlined } from '@ant-design/icons';

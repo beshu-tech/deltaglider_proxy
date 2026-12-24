@@ -1,12 +1,14 @@
 import { useState } from 'react';
+import { showText } from '../displayText';
 import { Button, Input, Radio, Select } from 'antd';
 import { SHARE_LIFETIMES, SHARE_UNITS, shareExpiry, shareSeconds, type ShareLifetime, type ShareUnit } from '../next/shareLinks';
 import { SPACE } from './shared-styles';
 import { useColors } from '../ThemeContext';
 
 /** Classic Share: how long the link works (the lifetimes of the new interface), the exact end time, then Create link. */
-export default function ShareChoice({ name, onCreate, onCancel }: { name: string; onCreate: (seconds: number) => void; onCancel: () => void }) {
+export default function ShareChoice({ name: rawName, onCreate, onCancel }: { name: string; onCreate: (seconds: number) => void; onCancel: () => void }) {
   const c = useColors();
+  const name = showText(rawName);
   const [lifetime, setLifetime] = useState<ShareLifetime>('24h');
   const [amount, setAmount] = useState('1');
   const [unit, setUnit] = useState<ShareUnit>('hours');

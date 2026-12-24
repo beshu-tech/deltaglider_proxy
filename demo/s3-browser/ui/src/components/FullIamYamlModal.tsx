@@ -27,7 +27,9 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Space, Typography, Tag, Input, message } from 'antd';
+import { Button, Space, Typography, Tag, Input } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import { downloadBlob } from '../utils';
 import { GuardedModal } from './GuardedModal';
 import {

@@ -5,7 +5,7 @@
  * folder sizes and the admin reads disappeared without a word.
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { message } from 'antd';
+import { message } from '../toast';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';

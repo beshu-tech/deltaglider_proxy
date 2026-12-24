@@ -15,7 +15,9 @@
  * suggestion is `<bucket>-<yyyy>-<mm>`.
  */
 import { useEffect, useId, useState } from 'react';
-import { Alert, Button, Input, Radio, Space, Typography, message } from 'antd';
+import { Button, Input, Radio, Space, Typography } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import { DownloadOutlined, SafetyOutlined, WarningOutlined } from '@ant-design/icons';
 import { generateAesKeyHex } from '../aesKeyGen';
 import { downloadText, useCopyToClipboard } from '../useCopyToClipboard';

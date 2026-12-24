@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Alert, Button, Modal, Space, Typography } from 'antd';
+import { Button, Modal, Space, Typography } from 'antd';
+import { Alert } from './Alert';
 import { CopyOutlined } from '@ant-design/icons';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import IconButton from './IconButton';

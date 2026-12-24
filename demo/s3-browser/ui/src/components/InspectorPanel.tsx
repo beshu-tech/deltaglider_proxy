@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Drawer, Button, Modal, message, Skeleton, Spin } from 'antd';
+import { Drawer, Button, Modal, Skeleton, Spin } from 'antd';
+import { message } from '../toast';
 import { DownloadOutlined, DeleteOutlined, LinkOutlined, FileOutlined, CloseOutlined, CheckCircleFilled, CopyOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons';
 import { deleteObject, getDownloadUrl, getPresignedUrl } from '../s3client';
 import { headOpened } from '../objectExists';

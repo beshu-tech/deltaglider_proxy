@@ -30,7 +30,8 @@
  * staleness is never invisible.
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Button, message } from 'antd';
+import { Button } from 'antd';
+import { message } from '../toast';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries/bucketScans';

@@ -12,25 +12,28 @@ const rule = (over: Partial<LifecycleRuleConfig> = {}): LifecycleRuleConfig =>
 const show = (r: LifecycleRuleConfig, buckets: string[]) =>
   renderWithQuery(<LifecycleRuleFields rule={r} buckets={buckets} inputRadius={{ borderRadius: 6 }} onChange={() => {}} onRename={() => {}} />);
 
+// A warning is a status (polite), not an alert (R22-4).
+const warning = () => screen.queryAllByRole('status').find((el) => /does not exist/.test(el.textContent ?? '')) ?? null;
+
 test('the classic rule editor warns, with the words of the new interface, when the bucket does not exist', () => {
   show(rule(), ['releases']);
-  expect(screen.getByRole('alert')).toHaveTextContent('The bucket nope-bucket does not exist. The rule is saved, but it does nothing until the bucket exists.');
+  expect(warning()).toHaveTextContent('The bucket nope-bucket does not exist. The rule is saved, but it does nothing until the bucket exists.');
   expect(missingBucketsText(['nope-bucket'])).toBe('The bucket nope-bucket does not exist. The rule is saved, but it does nothing until the bucket exists.');
 });
 
 test('it says nothing for a bucket that exists, and nothing while the bucket list is unknown', () => {
   show(rule({ bucket: 'releases' }), ['releases']);
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(warning()).toBeNull();
 });
 
 test('an empty list of buckets is "not known": no warning', () => {
   show(rule(), []);
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(warning()).toBeNull();
 });
 
 test('a move to a missing destination bucket is named too', () => {
   show(rule({ bucket: 'releases', action: { type: 'transition', destination: { bucket: 'gone', prefix: 'a/' }, delete_source_after_success: false } }), ['releases']);
-  expect(screen.getByRole('alert')).toHaveTextContent('The bucket gone does not exist.');
+  expect(warning()).toHaveTextContent('The bucket gone does not exist.');
 });
 
 test('two missing buckets say "buckets" and "they exist"', () => {

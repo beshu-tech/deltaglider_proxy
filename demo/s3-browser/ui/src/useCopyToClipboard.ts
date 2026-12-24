@@ -17,7 +17,7 @@
  *   - Returns whether the copy succeeded so callers can branch if needed.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { message } from 'antd';
+import { message } from './toast';
 import { plainError } from './plainError';
 import { downloadBlob } from './utils';
 

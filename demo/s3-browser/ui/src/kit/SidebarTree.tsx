@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { Icon } from './Icon';
+import { showText } from '../displayText';
 import TruncatedName from '../components/TruncatedName';
 
 interface TreeRow {
@@ -62,7 +63,7 @@ export function SidebarTree({ label, groups, current, before, after, wrap = fals
                     className={g.parent !== null ? 'kit-tree__row kit-tree__row--child' : 'kit-tree__row'}
                     aria-current={r.id === current ? 'page' : undefined}
                   >
-                    {wrap ? <span className="kit-tree__name kit-tree__name--wrap">{r.label}</span> : <TruncatedName className="kit-tree__name" text={r.label} />}
+                    {wrap ? <span className="kit-tree__name kit-tree__name--wrap">{showText(r.label)}</span> : <TruncatedName className="kit-tree__name" text={r.label} />}
                     {r.meta !== undefined && <span className="kit-tree__meta">{r.meta}</span>}
                   </Link>
                 </li>

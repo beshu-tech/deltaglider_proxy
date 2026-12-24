@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Space, Alert } from 'antd';
+import { Button, Space } from 'antd';
+import { Alert } from './Alert';
 import { LockOutlined } from '@ant-design/icons';
 import { changeAdminPassword } from '../adminApi';
 import { plainError, type PlainError } from '../plainError';

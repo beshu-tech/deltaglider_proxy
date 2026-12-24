@@ -17,7 +17,7 @@
  */
 import { isAccountDisabled } from './accountStatus';
 import { ADMIN_FAILURE, type AdminEntity, adminFailureKind, goneEntityOf, goneText } from './adminFailure';
-import { ApiError } from './errorHandling';
+import { ApiError, NO_S3_KEYS_CODE, NO_S3_KEYS_TEXT } from './errorHandling';
 import { queryClient } from './queries/client';
 import { qk } from './queries/keys';
 import { sizeWords } from './storageStatusView';
@@ -207,6 +207,8 @@ function knownRequestSentence({ status, code, detail, reason, entity }: ErrorFac
   // A session that held good keys and now gets a wrong-key answer: the account is disabled (the S3 answer hides it; `whoami` says it).
   if (code !== undefined && SIGN_IN_CODES.has(code)) return isAccountDisabled() ? ADMIN_FAILURE.disabled.text : 'The access key or the secret key is wrong. Sign in again with valid credentials.';
   switch (code) {
+    case NO_S3_KEYS_CODE:
+      return NO_S3_KEYS_TEXT;
     case 'AccessDenied':
       return 'You do not have permission to do this. Ask an administrator for access.';
     case 'EntityTooLarge': {

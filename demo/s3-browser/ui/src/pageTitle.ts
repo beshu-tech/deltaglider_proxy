@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { showText } from './displayText';
 import type { View } from './urlState';
 
 const APP = 'DeltaGlider Proxy';
@@ -18,6 +19,10 @@ export interface PageDetail {
  * never updated the tab.
  */
 export function pageTitle(view: View, bucket: string, adminPageLabel?: string, detail: PageDetail = {}): string {
+  return showText(titleOf(view, bucket, adminPageLabel, detail));
+}
+
+function titleOf(view: View, bucket: string, adminPageLabel: string | undefined, detail: PageDetail): string {
   switch (view) {
     case 'browser': {
       if (!bucket) return `Browse — ${APP}`;
@@ -44,6 +49,10 @@ export function adminTabLabel(target: { kind: 'page'; route: { page: string } } 
 
 /** The level-1 heading of a view: the tab title without the product name, so the two never repeat each other. Pure. */
 export function pageHeading(view: View, bucket: string, detail: PageDetail = {}): string {
+  return showText(headingOf(view, bucket, detail));
+}
+
+function headingOf(view: View, bucket: string, detail: PageDetail): string {
   switch (view) {
     case 'browser': {
       if (!bucket) return 'Browse buckets';

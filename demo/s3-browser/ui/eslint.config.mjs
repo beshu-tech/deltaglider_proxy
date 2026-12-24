@@ -108,6 +108,16 @@ const UI_RULES = {
         },
         {
           name: 'antd',
+          importNames: ['Alert'],
+          message: 'Use components/Alert: it sets the role (an error is an alert, the rest a status) and shows hidden controls in a name.',
+        },
+        {
+          name: 'antd',
+          importNames: ['message'],
+          message: 'Use the message of src/toast.ts: it sets the role (an error is an alert, the rest a status) and shows hidden controls in a name.',
+        },
+        {
+          name: 'antd',
           importNames: ['AutoComplete'],
           message: 'Use components/SimpleAutoComplete: AntD points aria-activedescendant at a missing option (`_list_-1`).',
         },
@@ -307,6 +317,11 @@ export default tseslint.config(
         { selector: "JSXAttribute[name.name='style']", message: 'No inline style in src/kit or src/next: add a class to kit.css or next.css.' },
       ],
     },
+  },
+  // The notice and toast wrappers are the only files that import the raw AntD Alert and message.
+  {
+    files: ['src/components/Alert.tsx', 'src/toast.ts', 'src/test/setup.ts'],
+    rules: { 'no-restricted-imports': 'off' },
   },
   // The two sanctioned wrappers are the only places allowed to touch the raw APIs.
   {

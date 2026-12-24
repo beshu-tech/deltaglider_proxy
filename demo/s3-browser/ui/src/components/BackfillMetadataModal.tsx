@@ -12,7 +12,9 @@
  * buckets that failed stay selected.
  */
 import { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Typography, message } from 'antd';
+import { Button, Checkbox, Input, Typography } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import { GuardedModal, GuardedCancel } from './GuardedModal';
 import { useQueryClient } from '@tanstack/react-query';
 import { TagsOutlined } from '@ant-design/icons';

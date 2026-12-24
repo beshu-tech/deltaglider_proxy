@@ -125,6 +125,12 @@ export class ApiError extends Error {
   }
 }
 
+/** The S3 error of a session that holds no S3 keys (an admin-password session): one code, one sentence, in both interfaces. */
+export const NO_S3_KEYS_CODE = 'NoS3Keys';
+export const NO_S3_KEYS_TEXT = 'This session holds no S3 keys. Sign in with an access key to list or open objects.';
+export const noS3KeysError = () => new ApiError(NO_S3_KEYS_TEXT, 403, NO_S3_KEYS_CODE);
+export const isNoS3Keys = (err: unknown): err is ApiError => err instanceof ApiError && err.code === NO_S3_KEYS_CODE;
+
 export async function throwApiError(res: Response, context: string): Promise<never> {
   const requestId = res.headers.get('x-amz-request-id') || res.headers.get('x-request-id') || '';
   const { code, message, reason: bodyReason, entity } = await readResponseBodyMessage(res.clone());
@@ -188,6 +194,7 @@ export function isNotFoundError(e: unknown): boolean {
 }
 
 export function normalizeS3Error(err: unknown, context: string): ApiError {
+  if (isNoS3Keys(err)) return err;
   const e = err as S3LikeError;
   const prior = err instanceof ApiError ? err : undefined;
   return new ApiError(

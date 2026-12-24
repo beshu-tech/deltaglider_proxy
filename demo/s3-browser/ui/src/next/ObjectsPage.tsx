@@ -23,7 +23,7 @@ import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
 import { OVERWRITE_ANSWERS } from '../overwriteWords';
 import { ScanningLine } from './ScanningLine';
 import { storageChip } from '../deltaSummary';
-import { isSessionExpired } from '../errorHandling';
+import { isNoS3Keys, isSessionExpired } from '../errorHandling';
 import { needsSignIn } from '../plainError';
 import { failureText } from './errorText';
 import { CompressedNote, FilesOnlyTip } from './ListingNotes';
@@ -86,6 +86,7 @@ import { useDelayedDelete } from './useDelayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 import { pageHeading } from '../pageTitle';
 import TruncatedName from '../components/TruncatedName';
+import { showText } from '../displayText';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -531,7 +532,7 @@ export default function ObjectsPage({
   };
 
   // ── Table ──
-  const nameOf = (r: BrowserRow) => (r._isFolder ? r.name.replace(/\/$/, '') : r.name);
+  const nameOf = (r: BrowserRow) => showText(r._isFolder ? r.name.replace(/\/$/, '') : r.name);
   // A phone drops the Stored As column: the marker (Delta, Original) moves under the name.
   const withStoredMarker = (name: ReactNode, r: BrowserRow) => {
     const marker = phone && !r._isFolder && r.storageType ? storageChip(r.storageType).label : null;
@@ -741,7 +742,7 @@ export default function ObjectsPage({
         icon="warning"
         title="Objects Cannot Be Listed"
         description={listFailure}
-        action={<Button variant="pill" onPress={() => s3.mutate()}>Retry</Button>}
+        action={isNoS3Keys(s3.error) ? undefined : <Button variant="pill" onPress={() => s3.mutate()}>Retry</Button>}
       />
     );
   else if (s3.loading && rows.length === 0) content = <LoadingState label="Listing objects" />;

@@ -1,4 +1,5 @@
-import { Alert, Button, Input, Space, Typography } from 'antd';
+import { Button, Input, Space, Typography } from 'antd';
+import { Alert } from '../Alert';
 import { LockOutlined } from '@ant-design/icons';
 import type { ExternalProviderInfo } from '../../adminApi';
 import type { DeniedReason } from '../../adminDenial';

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { Typography, message } from 'antd';
+import { Typography } from 'antd';
+import { message } from '../toast';
 import { UserOutlined, CopyOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { getUsers } from '../adminApi';

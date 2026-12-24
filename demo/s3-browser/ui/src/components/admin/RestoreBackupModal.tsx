@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Alert, Button, Radio, Space, Typography } from 'antd';
+import { Button, Radio, Space, Typography } from 'antd';
+import { Alert } from '../Alert';
 import { GuardedModal, GuardedCancel } from '../GuardedModal';
 import type { ImportBackupMode, ImportIamMode } from '../../adminApi';
 import { useIamMode } from '../../queries/config';

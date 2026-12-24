@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useId } from 'react';
-import { Button, Typography, Input, Divider, Checkbox, message } from 'antd';
+import { Button, Typography, Input, Divider, Checkbox } from 'antd';
+import { message } from '../toast';
 import { TeamOutlined, CopyOutlined } from '@ant-design/icons';
 import { isStaleVersion, memberDelta, type IamGroup, type IamUser } from '../adminApi';
 import { useIamMode } from '../queries/config';

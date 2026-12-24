@@ -33,7 +33,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Input, Radio, Select, Typography, message } from 'antd';
+import { Button, Input, Radio, Select, Typography } from 'antd';
+import { message } from '../toast';
 import { GuardedModal } from './GuardedModal';
 import type { InputRef } from 'antd';
 import { createBucket } from '../s3client';

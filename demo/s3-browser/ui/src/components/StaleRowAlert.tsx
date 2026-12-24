@@ -1,4 +1,5 @@
-import { Alert, Button } from 'antd';
+import { Button } from 'antd';
+import { Alert } from './Alert';
 import { SPACE } from './shared-styles';
 
 /** The save was refused because the row changed after the form opened: the one way on is the stored row. */

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { showText } from '../displayText';
 import { Button, IconButton } from './Button';
 import { isUndoKey, secondsLeft, toastLift, toastTimeout, type ToastMessage } from './logic';
 import { ToastContext } from './toastContext';
@@ -130,7 +131,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setFocused(false);
             }}
           >
-            <span className="kit-toast__title">{toast.title}</span>
+            <span className="kit-toast__title">{showText(toast.title)}</span>
             {/* Hidden from the live region: a ticking count would be read every second. */}
             {left > 0 && <span className="kit-toast__meta" aria-hidden="true">{left} s</span>}
             {hints && toast.action?.hint && <span className="kit-toast__meta">{toast.action.hint}</span>}

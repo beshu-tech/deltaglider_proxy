@@ -9,7 +9,9 @@
  * pending deletes laid over them.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, Button, Input, Space, Switch, Tag, Typography, message } from 'antd';
+import { Button, Input, Space, Switch, Tag, Typography } from 'antd';
+import { Alert } from '../Alert';
+import { message } from '../../toast';
 import {
   CaretRightOutlined,
   DeleteOutlined,

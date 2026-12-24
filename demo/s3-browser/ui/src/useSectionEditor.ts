@@ -38,7 +38,8 @@
  * leave it off for whole-section editing.
  */
 import { createElement, useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Modal, Typography, message } from 'antd';
+import { Button, Modal, Typography } from 'antd';
+import { message } from './toast';
 import { AnswerFooter } from './components/AnswerFooter';
 import { useQueryClient } from '@tanstack/react-query';
 import type { SectionApplyResponse, SectionName } from './adminApi';

@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useId, useMemo, useRef } from 'react';
-import { Layout, Button, Typography, Drawer, Input, theme, message, Modal } from 'antd';
+import { showText } from '../displayText';
+import { Layout, Button, Typography, Drawer, Input, theme, Modal } from 'antd';
+import { message } from '../toast';
 import Dropdown from './KeyboardDropdown';
 import type { MenuProps } from 'antd';
 import {
@@ -469,7 +471,7 @@ export default function Sidebar({
           disabled={isUnavailable}
           aria-current={isCurrent ? 'true' : undefined}
           aria-disabled={isUnavailable || undefined}
-          title={hoverText}
+          title={showText(hoverText)}
           style={{
             flex: 1,
             minWidth: 0,

@@ -11,7 +11,8 @@
  * mount, and it does NOT touch the editable Definition form.
  */
 import { useEffect, useState } from 'react';
-import { Alert, Button, Tag, Typography } from 'antd';
+import { Button, Tag, Typography } from 'antd';
+import { Alert } from '../Alert';
 import RecordList from './RecordList';
 import {
   CaretRightOutlined,

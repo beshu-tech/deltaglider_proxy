@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { showNode } from './displayText';
 import { Modal } from 'antd';
 
 /**
@@ -20,8 +21,8 @@ export function confirmDialog(opts: {
     // `returnFocusTo` is read by the focus wrapper of modalFocus.ts, not by AntD.
     Modal.confirm({
       returnFocusTo: opts.returnFocusTo,
-      title: opts.title,
-      content: opts.content,
+      title: showNode(opts.title),
+      content: showNode(opts.content),
       okText: opts.okText ?? 'OK',
       cancelText: opts.cancelText ?? 'Cancel',
       okButtonProps: opts.danger ? { danger: true } : undefined,

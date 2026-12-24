@@ -230,11 +230,16 @@ export function bucketChange(choice: BucketEncryptionChoice | null, rotating: bo
   }
 }
 
+/** The warning of a review that turns encryption off for a bucket: the one sentence, shown once. */
+export function bucketDowngradeWarning(bucket: string): string {
+  return `New writes to ${bucket} are stored as plaintext`;
+}
+
 /** The sentence about the bucket in the review. */
 export function bucketReviewText(bucket: string, eff: EffectiveEncryption, change: BucketEncryptionChange, rotating: boolean): string | null {
   if (change.kind === 'bucket-key') return `New writes to ${bucket} are encrypted with key id ${change.keyId}${rotating || eff.mode === 'aes256-gcm-proxy' && eff.source === 'bucket' ? '. The current key stays as a decrypt-only legacy key' : ''}`;
   if (change.kind === 'inherit') return `New writes to ${bucket} follow backend ${eff.backend}`;
-  if (change.kind === 'off') return `New writes to ${bucket} are stored as plaintext`;
+  if (change.kind === 'off') return bucketDowngradeWarning(bucket);
   if (change.kind === 'clear-legacy') return null;
   return `New writes to ${bucket} are encrypted by S3`;
 }

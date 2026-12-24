@@ -8,6 +8,22 @@ import { fieldSentence } from './usersView';
 /** What a write may answer: the facts of a section PUT. An IAM write answers none of them. */
 export type WriteAnswer = Partial<Pick<SectionApplyResponse, 'ok' | 'error' | 'warnings' | 'requires_restart' | 'restart_reasons' | 'persist_error'>>;
 
+const MODE_PLAIN: Record<string, string> = { none: 'no encryption', 'aes256-gcm-proxy': 'the bucket key', 'sse-kms': 'AWS KMS', 'sse-s3': 'S3-managed encryption' };
+
+/** The server's note of a bucket that writes in another mode (`new writes use none instead of aes256-gcm-proxy (key id 'k')`), in the words of the page, with no key id. */
+function encryptionChange(text: string): string | null {
+  const m = /^bucket '([^']+)': new writes use ([\w-]+)(?: \(key id '[^']*'\))? instead of ([\w-]+)(?: \(key id '[^']*'\))?\. (.*)$/s.exec(text);
+  if (!m) return null;
+  const [, bucket, after, before, tail] = m;
+  const middle = after === before ? 'another bucket key instead of the earlier one' : `${MODE_PLAIN[after] ?? after} instead of ${MODE_PLAIN[before] ?? before}`;
+  return `New writes to bucket ${bucket} use ${middle}. ${tail}`;
+}
+
+/** A server warning with the internal words of its encryption modes replaced; any other warning as the server wrote it. */
+export function plainWarning(text: string): string {
+  return encryptionChange(text) ?? text;
+}
+
 /**
  * A server warning as one plain sentence with no final period: it starts with a capital, and the
  * overlap warning of a rule that overlaps itself names the one rule once (a duplicated name).
@@ -16,7 +32,7 @@ export function warningSentence(text: string): string {
   const same = /^replication rules '([^']+)' and '\1' both write into the storage /.exec(text);
   const plain = same
     ? `Two replication rules are both named '${same[1]}', and they write into the same storage with overlapping prefixes. Rename one and give each a distinct destination prefix`
-    : text;
+    : plainWarning(text);
   const sentence = fieldSentence(plain);
   // A first word that is a config path (`replication.lease_ttl`) is an identifier: keep its case.
   if (/^[a-z][\w-]*[._[]/.test(sentence)) return sentence;

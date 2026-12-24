@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState } from 'react';
+import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { createGroup, deleteGroup, getGroups, ConfigConflictError, type IamGroup, type IamPermission } from '../adminApi';
@@ -174,7 +175,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
         return phone ? (
           <span className="next-lines">
             {name}
-            <span className="next-quiet kit-truncate" data-truncate="" title={rulesSummary(g.permissions)}>{rulesSummary(g.permissions)}</span>
+            <span className="next-quiet kit-truncate" data-truncate="" title={showText(rulesSummary(g.permissions))}>{showText(rulesSummary(g.permissions))}</span>
           </span>
         ) : name;
       },
@@ -186,7 +187,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
             id: 'description' as const,
             label: 'Description',
             render: (g: IamGroup) => (
-              <span className="next-quiet kit-truncate next-cell-text" data-truncate="" title={g.description || NO_VALUE}>{g.description || NO_VALUE}</span>
+              <span className="next-quiet kit-truncate next-cell-text" data-truncate="" title={showText(g.description || NO_VALUE)}>{showText(g.description || NO_VALUE)}</span>
             ),
           },
           { id: 'rules' as const, label: 'Rules', render: (g: IamGroup) => <span className="next-quiet">{rulesSummary(g.permissions)}</span> },
@@ -495,7 +496,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Groups', href: LIST_HREF }, { label: group.name, href: groupHref(group.name) }]} />
         <div className="next-viewhead">
-          <h1 className="next-title kit-mono" tabIndex={-1}>{group.name}</h1>
+          <h1 className="next-title kit-mono" tabIndex={-1}>{showText(group.name)}</h1>
         </div>
         {created && <p className="next-caption"><>Created <RelativeTime at={created} /></></p>}
       </header>

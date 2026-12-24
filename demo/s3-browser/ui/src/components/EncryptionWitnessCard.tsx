@@ -15,7 +15,9 @@
  * renders nothing.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Tag, Typography, message } from 'antd';
+import { Button, Tag, Typography } from 'antd';
+import { Alert } from './Alert';
+import { message } from '../toast';
 import { SafetyCertificateOutlined } from '@ant-design/icons';
 import { useEncryptionWitness, usePublishEncryptionWitness } from '../queries/encryptionWitness';
 import { useAdminConfig } from '../queries/config';

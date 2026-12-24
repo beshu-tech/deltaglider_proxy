@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Alert, Button, Space } from 'antd';
+import { Button, Space } from 'antd';
+import { Alert } from './Alert';
 import { CloseOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { useNavigation } from '../NavigationContext';

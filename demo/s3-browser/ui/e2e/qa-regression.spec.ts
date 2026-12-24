@@ -674,7 +674,7 @@ test('6. config: export YAML, edit + Review & apply, persisted; env refs in YAML
 
   // The literal value applies.
   dlg = await importYaml(withLevel('deltaglider_proxy=warn'));
-  await expect(dlg.getByRole('alert').filter({ hasText: 'YAML is valid' })).toBeVisible({ timeout: 30_000 });
+  await expect(dlg.getByRole('status').filter({ hasText: 'YAML is valid' })).toBeVisible({ timeout: 30_000 });
   // A successful apply reloads the admin page so every panel re-fetches.
   await Promise.all([
     page.waitForEvent('load'),

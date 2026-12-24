@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useId } from 'react';
-import { Table, Typography, Alert, Progress, Checkbox, theme, Button, Select } from 'antd';
+import { Table, Typography, Progress, Checkbox, theme, Button, Select } from 'antd';
+import { Alert } from './Alert';
 import { FolderOutlined, FileOutlined, LoadingOutlined, CalculatorOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import type { S3Object } from '../types';
 import { formatBytes } from '../utils';
@@ -23,6 +24,7 @@ import { storageChip } from '../deltaSummary';
 import { useIsNarrow } from '../useIsNarrow';
 import type { RowKey } from '../rowKey';
 import { formatClock } from '../dateTime';
+import { showText } from '../displayText';
 import { PAGER_LOCALE } from './pagerLocale';
 
 /** The minimum table width (fixed columns ~370 + a Name minimum). */
@@ -495,7 +497,7 @@ export default function ObjectTable({
           checked={selectedKeys.has(record.rowKey)}
           onClick={(e) => e.stopPropagation()}
           onChange={() => onToggleKey(record.rowKey)}
-          aria-label={`Select ${record.name}`}
+          aria-label={`Select ${showText(record.name)}`}
         />
       ),
     },
@@ -513,7 +515,7 @@ export default function ObjectTable({
           return (
             <button
               className="btn-reset"
-              title={record.name}
+              title={showText(record.name)}
               onClick={() => guardedNavigate(record.prefix)}
               style={{ fontWeight: 500, color: TEXT_PRIMARY, gap: 8, fontFamily: "var(--font-ui)", maxWidth: '100%', minWidth: 0 }}
             >
@@ -531,7 +533,7 @@ export default function ObjectTable({
           );
         }
         return (
-          <span data-testid={`object-row-${record.name}`} title={record.name} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span data-testid={`object-row-${record.name}`} title={showText(record.name)} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <FileOutlined aria-hidden="true" style={{ color: fileIconColor(record.name), fontSize: 14, flexShrink: 0 }} />
             <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1, cursor: 'pointer' }}>
               {/* Cut in the middle: versions of one file differ at the end. */}

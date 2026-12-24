@@ -1,3 +1,4 @@
+import { showText } from '../displayText';
 import { Children, cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 
 const IDENTIFIER = /([A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)+)/;
@@ -6,7 +7,7 @@ const IDENTIFIER = /([A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)+)/;
 const whole = (word: string) => <span className="kit-nobreak">{word}</span>;
 
 function split(text: string, keepHyphenWords: boolean): ReactNode {
-  return text.split(IDENTIFIER).map((part, i) =>
+  return showText(text).split(IDENTIFIER).map((part, i) =>
     i % 2 === 0 ? (
       part
     ) : (

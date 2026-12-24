@@ -16,7 +16,9 @@
  *   component's responsibility).
  * - Dialog is stateless — reopens with fresh data each time.
  */
-import { Modal, Alert, Typography, Button, Space } from 'antd';
+import { plainWarning } from '../next/settingWrite';
+import { Modal, Typography, Button, Space } from 'antd';
+import { Alert } from './Alert';
 import { LinkifiedText } from './LinkifiedText';
 import { CheckCircleOutlined, WarningOutlined, SyncOutlined } from '@ant-design/icons';
 import type { SectionApplyResponse, SectionName } from '../adminApi';
@@ -248,7 +250,7 @@ function WarningList({ items }: { items: string[] }) {
     <ul style={{ marginBottom: 0, paddingLeft: SPACE.md }}>
       {items.map((w, i) => (
         <li key={i}>
-          <LinkifiedText text={w} />
+          <LinkifiedText text={plainWarning(w)} />
         </li>
       ))}
     </ul>

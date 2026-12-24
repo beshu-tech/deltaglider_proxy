@@ -6,7 +6,8 @@
  * Edits the row of the panel's `useSectionEditor` value through `update`.
  */
 import { useState } from 'react';
-import { Button, Checkbox, Input, message, Radio, Space, Typography } from 'antd';
+import { Button, Checkbox, Input, Radio, Space, Typography } from 'antd';
+import { message } from '../toast';
 import { DeleteOutlined } from '@ant-design/icons';
 import { testEventDestination } from '../adminApi';
 import { plainError } from '../plainError';

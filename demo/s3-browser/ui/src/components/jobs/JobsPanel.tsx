@@ -9,7 +9,8 @@
  * ?bucket, ?rule, ?noop, ?job).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Segmented, Select, Space, Tag, Typography, message } from 'antd';
+import { Button, Segmented, Select, Space, Tag, Typography } from 'antd';
+import { message } from '../../toast';
 import { CloseOutlined, DeleteOutlined, FilterOutlined, HistoryOutlined, PlusOutlined, StopOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import Dropdown from '../KeyboardDropdown';

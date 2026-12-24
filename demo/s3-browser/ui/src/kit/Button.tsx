@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react';
+import { showText } from '../displayText';
 import { Button as RacButton, type ButtonProps as RacButtonProps, Tooltip as RacTooltip, TooltipTrigger } from 'react-aria-components';
 import { Icon, type IconName } from './Icon';
 import { useKeyboardHints } from './useKeyboardHints';
@@ -82,13 +83,14 @@ export interface IconButtonProps extends Omit<RacButtonProps, 'className' | 'chi
 }
 
 /** An icon button: its name is the tooltip, so the two never differ. */
-export function IconButton({ label, icon, text, textHidden, shortcut, ...props }: IconButtonProps) {
-  const showText = text !== undefined && !textHidden;
+export function IconButton({ label: rawLabel, icon, text, textHidden, shortcut, ...props }: IconButtonProps) {
+  const label = showText(rawLabel);
+  const withText = text !== undefined && !textHidden;
   return (
     <Tooltip label={label} shortcut={shortcut}>
-      <RacButton {...props} aria-label={showText ? undefined : label} className={showText ? 'kit-btn kit-btn--flat' : 'kit-btn kit-btn--flat kit-btn--icon'}>
+      <RacButton {...props} aria-label={withText ? undefined : label} className={withText ? 'kit-btn kit-btn--flat' : 'kit-btn kit-btn--flat kit-btn--icon'}>
         <Icon name={icon} />
-        {showText && <span>{text}</span>}
+        {withText && <span>{text}</span>}
       </RacButton>
     </Tooltip>
   );

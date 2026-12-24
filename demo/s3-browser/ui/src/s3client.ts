@@ -22,7 +22,7 @@ import type { S3Object, ListResult, BucketInfo } from './types';
 import { codePointCompare, detectDefaultEndpoint, numericCompare } from './utils';
 import { createBucketOnBackend, getBucketOrigins, whoami } from './adminApi';
 import { needsSignIn } from './plainError';
-import { ApiError, normalizeS3Error, requestIdSuffix } from './errorHandling';
+import { ApiError, noS3KeysError, normalizeS3Error, requestIdSuffix } from './errorHandling';
 import { noteBackendTrouble, showsBackendTrouble } from './backendTrouble';
 import { queryClient } from './queries/client';
 import { qk } from './queries/keys';
@@ -210,7 +210,7 @@ function captureWriteFacts(client: S3Client) {
 /** THE choke point of every S3 request: with no keys the server can only answer 403, which the browser logs as an error, so none is sent. */
 function getClient(): S3Client {
   if (!hasCredentials()) {
-    throw new ApiError('This session holds no S3 keys. Sign in with an access key to list or open objects.', 403, 'AccessDenied');
+    throw noS3KeysError();
   }
   if (!cachedClient) cachedClient = createClient(getEndpoint(), activeRegion, getCredentials());
   return cachedClient;

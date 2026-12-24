@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import { addGroupMember, getUsers, setUsersEnabled, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
@@ -274,7 +275,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         return phone ? (
           <span className="next-lines">
             {name}
-            <span className="next-quiet kit-truncate" data-truncate="" title={accessSummary(u)}>{accessSummary(u)}</span>
+            <span className="next-quiet kit-truncate" data-truncate="" title={showText(accessSummary(u))}>{showText(accessSummary(u))}</span>
             {userStatus(u)}
           </span>
         ) : name;
@@ -283,8 +284,8 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     ...(phone
       ? []
       : [
-          { id: 'access' as const, label: 'Access', render: (u: IamUser) => <span className="next-quiet">{accessSummary(u)}</span> },
-          { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || NO_VALUE}</span> },
+          { id: 'access' as const, label: 'Access', render: (u: IamUser) => <span className="next-quiet">{showText(accessSummary(u))}</span> },
+          { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{showText(groupsOf(u, groupList).map((g) => g.name).join(', ') || NO_VALUE)}</span> },
         ]),
     // On a phone the status goes under the name too: a third column left the name "D… …ak".
     ...(phone ? [] : [{ id: 'status' as const, label: 'Status', sortable: true, render: userStatus }]),
@@ -715,7 +716,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Users', href: LIST_HREF }, { label: user.name, href: userHref(user.name) }]} />
         <div className="next-viewhead">
-          <h1 className="next-title kit-mono" tabIndex={-1}>{user.name}</h1>
+          <h1 className="next-title kit-mono" tabIndex={-1}>{showText(user.name)}</h1>
         </div>
         <p className="next-caption">
           <>Created <RelativeTime at={created} /></>

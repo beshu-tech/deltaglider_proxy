@@ -694,7 +694,7 @@ export function LimitsPanel({ onSessionExpired }: PanelProps) {
             </FormField>
           ))}
           {(config.limits.warnings ?? []).map((warning) => (
-            <p key={warning} role="alert" style={{ color: ACCENT_AMBER, margin: `${SPACE.xs}px 0 0` }}>
+            <p key={warning} role="status" style={{ color: ACCENT_AMBER, margin: `${SPACE.xs}px 0 0` }}>
               {warning}
             </p>
           ))}

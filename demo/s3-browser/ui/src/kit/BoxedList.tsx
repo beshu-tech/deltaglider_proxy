@@ -13,6 +13,7 @@ import {
 } from 'react-aria-components';
 import { IconButton } from './Button';
 import { Icon, LeaveMark, type IconName } from './Icon';
+import { showNode, showText } from '../displayText';
 import { breakable } from './Breakable';
 import { Paragraphs } from './Paragraphs';
 import { FIELD, focusWhenPresent } from './focus';
@@ -55,7 +56,7 @@ export function BoxedGroup({ title, intro, caption, captionId, level = 3, childr
 function RowText({ title, subtitle }: { title: ReactNode; subtitle?: ReactNode }) {
   return (
     <span className="kit-row__text">
-      <span className="kit-row__label">{title}</span>
+      <span className="kit-row__label">{showNode(title)}</span>
       {subtitle !== undefined && <span className="kit-row__sub">{breakable(subtitle)}</span>}
     </span>
   );
@@ -66,7 +67,7 @@ export function LinkRow({ href, title, subtitle, value, leaves, external }: { hr
   return (
     <Link href={href} className="kit-row kit-row--link" {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
       <RowText title={title} subtitle={subtitle} />
-      {value !== undefined && <span className="kit-row__value">{value}</span>}
+      {value !== undefined && <span className="kit-row__value">{showNode(value)}</span>}
       <span className="kit-row__chevron">{leaves === undefined ? <Icon name="next" /> : <LeaveMark note={leaves} />}</span>
     </Link>
   );
@@ -109,7 +110,7 @@ export function ActionRow({ label, icon, onPress, isDisabled, reason, describedB
       aria-describedby={describedBy}
     >
       {icon && <Icon name={icon} />}
-      {isDisabled && reason ? <RowText title={label} subtitle={reason} /> : <span className="kit-row__label">{label}</span>}
+      {isDisabled && reason ? <RowText title={label} subtitle={reason} /> : <span className="kit-row__label">{showNode(label)}</span>}
     </RacButton>
   );
 }
@@ -154,10 +155,10 @@ export function PropertyRow({ label, value, below, mono, action }: {
   return (
     <div className={action !== undefined && value !== undefined ? 'kit-row kit-row--acted' : 'kit-row'}>
       <div className="kit-row__text">
-        <span className="kit-row__label">{label}</span>
+        <span className="kit-row__label">{showNode(label)}</span>
         {below !== undefined && <span className={mono ? 'kit-row__below kit-mono' : 'kit-row__below'}>{breakable(below)}</span>}
       </div>
-      {value !== undefined && <span className={mono ? 'kit-row__value kit-mono' : 'kit-row__value'}>{value}</span>}
+      {value !== undefined && <span className={mono ? 'kit-row__value kit-mono' : 'kit-row__value'}>{showNode(value)}</span>}
       {action !== undefined && <span className="kit-row__action">{action}</span>}
     </div>
   );
@@ -167,7 +168,7 @@ export function PropertyRow({ label, value, below, mono, action }: {
 export function EmptyRow({ children }: { children: string }) {
   return (
     <div className="kit-row">
-      <span className="kit-row__text kit-row__empty">{children}</span>
+      <span className="kit-row__text kit-row__empty">{showText(children)}</span>
     </div>
   );
 }
@@ -446,9 +447,9 @@ export function ExpanderRow({ title, value, children }: { title: string; value?:
       <Heading level={4} className="kit-expander__heading">
         <RacButton slot="trigger" className="kit-row kit-row--button">
           <span className="kit-row__text">
-            <span className="kit-row__label">{title}</span>
+            <span className="kit-row__label">{showNode(title)}</span>
           </span>
-          {value !== undefined && <span className="kit-row__value">{value}</span>}
+          {value !== undefined && <span className="kit-row__value">{showNode(value)}</span>}
           <span className="kit-expander__chevron">
             <Icon name="down" />
           </span>
@@ -461,6 +462,7 @@ export function ExpanderRow({ title, value, children }: { title: string; value?:
 
 /** Long keys and paths break after a separator, never inside a word. */
 export function Breakable({ text }: { text: string }) {
-  const parts = text.match(/[^/._-]*[/._-]|[^/._-]+$/g) ?? [text];
+  const shown = showText(text);
+  const parts = shown.match(/[^/._-]*[/._-]|[^/._-]+$/g) ?? [shown];
   return <>{parts.flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]))}</>;
 }

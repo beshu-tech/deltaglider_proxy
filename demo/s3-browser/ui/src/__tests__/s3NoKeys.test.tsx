@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest';
+import { NO_S3_KEYS_TEXT } from '../errorHandling';
 import { json, mockFetch } from '../test/fetchMock';
 import { disconnect, getPresignedUrl, headObject, listBuckets, listObjects } from '../s3client';
 
@@ -18,7 +19,7 @@ describe('a session with no S3 keys', () => {
       () => headObject('k', 'b'),
       () => getPresignedUrl('k', 'b'),
     ];
-    for (const call of calls) await expect(call()).rejects.toMatchObject({ status: 403 });
+    for (const call of calls) await expect(call()).rejects.toMatchObject({ status: 403, code: 'NoS3Keys', message: NO_S3_KEYS_TEXT });
     expect(http.calls.filter((c) => !c.path.startsWith('/_/'))).toEqual([]);
   });
 });

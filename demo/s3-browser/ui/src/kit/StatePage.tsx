@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { showNode, showText } from '../displayText';
 import { ProgressBar } from 'react-aria-components';
 import { Icon, type IconName } from './Icon';
 
@@ -52,8 +53,8 @@ export function Placeholder({ icon, title, description, action, level = 2 }: {
   return (
     <div className="kit-state">
       <Icon name={icon} size="lg" />
-      <Title className="kit-state__title" tabIndex={level === 1 ? -1 : undefined}>{title}</Title>
-      {description !== undefined && <p className="kit-state__text">{description}</p>}
+      <Title className="kit-state__title" tabIndex={level === 1 ? -1 : undefined}>{showText(title)}</Title>
+      {description !== undefined && <p className="kit-state__text">{showNode(description)}</p>}
       {action}
     </div>
   );
