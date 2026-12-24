@@ -1722,10 +1722,13 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
     // transition from counting starts at page 0).
     let resume = resumable_in(job, "objects");
     // No trusted total: count the bucket next to the walk.
-    let count = c
-        .total
-        .is_none()
-        .then(|| BackgroundCount::spawn(state.engine.load().clone(), job.bucket.clone()));
+    let count = c.total.is_none().then(|| {
+        BackgroundCount::spawn(
+            state.engine.load().clone(),
+            job.bucket.clone(),
+            super::live::JobKey::of(job),
+        )
+    });
     let mut step = ObjectsStep {
         db,
         state,

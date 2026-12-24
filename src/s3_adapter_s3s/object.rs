@@ -468,6 +468,13 @@ pub(super) async fn delete_objects(
         crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &input.bucket)
             .await?;
     validate_delete_objects_count(input.delete.objects.len())?;
+    // The answer names each key: refuse before any delete, not after.
+    for object in &input.delete.objects {
+        check_carried("key", &object.key)?;
+        if let Some(version) = &object.version_id {
+            check_carried("version id", version)?;
+        }
+    }
     // Per-key misses are successes, so a missing bucket is asked here.
     crate::api::handlers::ensure_bucket_exists(&svc.state, &input.bucket).await?;
     let quiet = input.delete.quiet.unwrap_or(false);

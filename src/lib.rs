@@ -64,6 +64,7 @@ pub mod tls;
 pub(crate) mod transfer;
 pub mod transfer_plan;
 pub mod types;
+pub mod xml_text;
 pub mod zip_stream;
 
 #[cfg(test)]

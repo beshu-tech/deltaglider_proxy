@@ -1192,7 +1192,11 @@ impl MigrateRun<'_> {
         // the stage drains the first time, this one every time the copy starts.
         drain_inflight_writes(self.state, self.job.id, &self.job.bucket).await?;
         let count = c.total.is_none().then(|| {
-            BackgroundCount::spawn(self.state.engine.load().clone(), self.job.bucket.clone())
+            BackgroundCount::spawn(
+                self.state.engine.load().clone(),
+                self.job.bucket.clone(),
+                super::live::JobKey::of(self.job),
+            )
         });
         let engine = self.state.engine.load().clone();
         let marker = super::conversion::observe(&engine, &self.job.bucket).await;

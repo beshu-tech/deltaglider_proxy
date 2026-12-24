@@ -27,6 +27,8 @@ pub struct Metrics {
     // -- Process & Build --
     pub process_start_time_seconds: Gauge,
     pub build_info: GaugeVec,
+    /// The one live `build_info` series, so a publish can drop the old one.
+    build_info_labels: Arc<std::sync::Mutex<Option<[String; 2]>>>,
     pub process_peak_rss_bytes: Gauge,
 
     // -- HTTP Requests --
@@ -152,6 +154,46 @@ pub fn build_info_version_label(expose: bool) -> &'static str {
         env!("CARGO_PKG_VERSION")
     } else {
         ""
+    }
+}
+
+/// `build_info`'s `backend_type` label: the type of every backend, or "mixed".
+pub fn backend_type_label(config: &crate::config::Config) -> &'static str {
+    use crate::config::BackendConfig;
+    let kind = |b: &BackendConfig| match b {
+        BackendConfig::Filesystem { .. } => "filesystem",
+        BackendConfig::S3 { .. } => "s3",
+    };
+    let mut kinds = config.backends.iter().map(|b| kind(&b.backend));
+    let first = kinds.next().unwrap_or("filesystem");
+    if kinds.all(|k| k == first) {
+        first
+    } else {
+        "mixed"
+    }
+}
+
+impl Metrics {
+    /// Set the one `deltaglider_build_info` series from `config`: at start and
+    /// after every config apply, so `backend_type` follows a backend change.
+    pub fn publish_build_info(&self, config: &crate::config::Config) {
+        let labels = [
+            build_info_version_label(crate::config::tuning::current().metrics_expose_version)
+                .to_string(),
+            backend_type_label(config).to_string(),
+        ];
+        let mut live = self
+            .build_info_labels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.build_info
+            .with_label_values(&[labels[0].as_str(), labels[1].as_str()])
+            .set(1.0);
+        if let Some(old) = live.replace(labels.clone()).filter(|old| *old != labels) {
+            let _ = self
+                .build_info
+                .remove_label_values(&[old[0].as_str(), old[1].as_str()]);
+        }
     }
 }
 
@@ -817,6 +859,7 @@ impl Metrics {
             registry,
             process_start_time_seconds,
             build_info,
+            build_info_labels: Arc::default(),
             process_peak_rss_bytes,
             http_requests_total,
             http_request_duration_seconds,
@@ -1280,6 +1323,71 @@ mod tests {
     fn build_info_version_label_is_empty_unless_opted_in() {
         assert_eq!(build_info_version_label(false), "");
         assert_eq!(build_info_version_label(true), env!("CARGO_PKG_VERSION"));
+    }
+
+    fn backend(name: &str, s3: bool) -> crate::config::NamedBackendConfig {
+        use crate::config::BackendConfig;
+        crate::config::NamedBackendConfig {
+            name: name.into(),
+            backend: if s3 {
+                BackendConfig::S3 {
+                    session_token: None,
+                    endpoint: None,
+                    region: "us-east-1".into(),
+                    force_path_style: true,
+                    access_key_id: None,
+                    secret_access_key: None,
+                    allow_local: false,
+                }
+            } else {
+                BackendConfig::Filesystem {
+                    path: "/tmp/x".into(),
+                }
+            },
+            encryption: Default::default(),
+        }
+    }
+
+    /// The label comes from every backend: an S3 + filesystem pair is "mixed".
+    #[test]
+    fn backend_type_label_follows_named_backends() {
+        let mut cfg = crate::config::Config::default();
+        assert_eq!(backend_type_label(&cfg), "filesystem", "built-in default");
+        cfg.backends = vec![backend("a", true)];
+        assert_eq!(backend_type_label(&cfg), "s3");
+        cfg.backends = vec![backend("a", true), backend("b", true)];
+        assert_eq!(backend_type_label(&cfg), "s3");
+        cfg.backends = vec![backend("a", true), backend("b", false)];
+        assert_eq!(backend_type_label(&cfg), "mixed");
+    }
+
+    /// The scraped `backend_type` values of `deltaglider_build_info`.
+    fn scraped_backend_types(m: &Metrics) -> Vec<String> {
+        use prometheus::core::Collector;
+        m.build_info
+            .collect()
+            .iter()
+            .flat_map(|f| f.get_metric().to_vec())
+            .filter(|metric| metric.get_gauge().get_value() == 1.0)
+            .flat_map(|metric| metric.get_label().to_vec())
+            .filter(|l| l.name() == "backend_type")
+            .map(|l| l.value().to_string())
+            .collect()
+    }
+
+    /// R23-6: a config apply that switches the backend moves `backend_type`,
+    /// and the old series goes away.
+    #[test]
+    fn build_info_follows_a_backend_change() {
+        let m = Metrics::new();
+        let mut cfg = crate::config::Config::default();
+        m.publish_build_info(&cfg);
+        assert_eq!(scraped_backend_types(&m), ["filesystem"]);
+        cfg.backends = vec![backend("a", true)];
+        m.publish_build_info(&cfg);
+        assert_eq!(scraped_backend_types(&m), ["s3"], "one series, the new one");
+        m.publish_build_info(&cfg);
+        assert_eq!(scraped_backend_types(&m), ["s3"], "same config twice");
     }
 
     /// An arbitrary HTTP method (axum accepts extension methods) must not

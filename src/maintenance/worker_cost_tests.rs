@@ -787,7 +787,13 @@ async fn the_worker_drains_at_start_and_wakes_when_a_row_comes_due() {
 async fn the_background_count_gives_the_total() {
     let (engine, _fake) = s3_engine().await;
     store_marked(&engine, 5).await;
-    let count = BackgroundCount::spawn(Arc::new(engine), "b".into());
+    let mut job = JobRun::oneoff_for_test("migrate", "b", RunStatus::Running, "copy");
+    job.id = 987_654;
+    let count = BackgroundCount::spawn(
+        Arc::new(engine),
+        "b".into(),
+        crate::maintenance::live::JobKey::of(&job),
+    );
     for _ in 0..200 {
         if count.get().is_some() {
             break;
@@ -795,6 +801,16 @@ async fn the_background_count_gives_the_total() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(count.get(), Some(5));
+    // R23-14: the row shows the count at once, before the walk saves a page.
+    assert_eq!(job.counters.total, None);
+    assert_eq!(crate::maintenance::live::total_of(&job), Some(5));
+    assert!(crate::maintenance::display_percent(&job).is_some());
+    drop(count);
+    assert_eq!(
+        crate::maintenance::live::total_of(&job),
+        None,
+        "stops with the count"
+    );
 }
 
 // ---- a job that waits for disk space ----

@@ -13,6 +13,7 @@ pub(super) async fn create_multipart_upload(
         crate::iam::request_principal(&req.extensions).map(|u| u.as_ref()),
     );
     let input = req.input;
+    check_carried("key", &input.key)?;
     // Earliest reject: refusing at create saves the client uploading the
     // parts at all (403-before-404). Quota: at Complete.
     let _permit =
@@ -149,6 +150,7 @@ pub(super) async fn list_parts(
     req: s3s::S3Request<s3s::dto::ListPartsInput>,
 ) -> s3s::S3Result<s3s::S3Response<s3s::dto::ListPartsOutput>> {
     let input = req.input;
+    check_carried("key", &input.key)?;
     let max_parts = non_negative_arg(input.max_parts, 1000, "max-parts")?.clamp(1, 1000);
     let marker = non_negative_arg(input.part_number_marker, 0, "part-number-marker")?;
     let (parts, is_truncated, next_marker) = svc.state.multipart.list_parts_paginated(
@@ -187,6 +189,7 @@ pub(super) async fn complete_multipart_upload(
 ) -> s3s::S3Result<s3s::S3Response<s3s::dto::CompleteMultipartUploadOutput>> {
     let writer = Reader::for_object(&req.extensions, &req.input.bucket, &req.input.key);
     let input = req.input;
+    check_carried("key", &input.key)?;
     // Defense-in-depth: the marker can be hot-applied mid-upload, so
     // Complete (the moment bytes reach the backend) re-checks. Create and
     // UploadPart refuse a critical disk first, so only a disk that turned
@@ -629,6 +632,11 @@ pub(super) async fn list_multipart_uploads(
     // `max-uploads=0` lists no upload and says 0, as `max-keys=0` does.
     let max_uploads = non_negative_arg(input.max_uploads, 1000, "max-uploads")?.min(1000);
     let enc = ListKeyEncoding::of(input.encoding_type.as_ref());
+    enc.check_echoes(&[
+        ("prefix", input.prefix.as_deref()),
+        ("delimiter", input.delimiter.as_deref()),
+        ("key marker", input.key_marker.as_deref()),
+    ])?;
     // A bucket-level LIST like ListObjects: a Filtered caller sees only the
     // uploads of keys it may list.
     let bucket_rules = rules.as_ref().map(|r| r.in_bucket(&input.bucket));
@@ -655,23 +663,28 @@ pub(super) async fn list_multipart_uploads(
     };
     let uploads = uploads
         .into_iter()
-        .map(|u| s3s::dto::MultipartUpload {
-            key: Some(enc.apply(u.key)),
-            upload_id: Some(u.upload_id),
-            initiated: Some(SystemTime::from(u.initiated).into()),
-            ..Default::default()
+        .map(|u| {
+            Ok(s3s::dto::MultipartUpload {
+                key: Some(enc.apply("key", u.key)?),
+                upload_id: Some(u.upload_id),
+                initiated: Some(SystemTime::from(u.initiated).into()),
+                ..Default::default()
+            })
         })
-        .collect();
+        .collect::<s3s::S3Result<_>>()?;
     Ok(s3s::S3Response::new(s3s::dto::ListMultipartUploadsOutput {
         bucket: Some(input.bucket),
-        delimiter: enc.apply_opt(input.delimiter),
+        delimiter: enc.apply_opt("delimiter", input.delimiter)?,
         encoding_type: input.encoding_type,
         is_truncated: Some(is_truncated),
-        key_marker: enc.apply_opt(input.key_marker),
+        key_marker: enc.apply_opt("key marker", input.key_marker)?,
         max_uploads: Some(max_uploads as i32),
-        next_key_marker: enc.apply_opt((!next_key.is_empty()).then_some(next_key)),
+        next_key_marker: enc.apply_opt(
+            "next key marker",
+            (!next_key.is_empty()).then_some(next_key),
+        )?,
         next_upload_id_marker: (!next_upload_id.is_empty()).then_some(next_upload_id),
-        prefix: enc.apply_opt(input.prefix),
+        prefix: enc.apply_opt("prefix", input.prefix)?,
         upload_id_marker: input.upload_id_marker,
         uploads: Some(uploads),
         ..Default::default()

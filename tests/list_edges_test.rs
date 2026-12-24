@@ -349,3 +349,230 @@ async fn a_key_below_dg_is_hidden_refused_and_removed_with_the_bucket() {
     client.delete_bucket().bucket(bucket).send().await.unwrap();
     assert!(!legacy.exists(), "DeleteBucket removed the leftover");
 }
+
+/// The status and the body of a raw request.
+async fn raw(req: common::S3RequestBuilder) -> (u16, String) {
+    let resp = req.send().await.unwrap();
+    let status = resp.status().as_u16();
+    (status, resp.text().await.unwrap())
+}
+
+/// R23-3. A control character in a value that an answer echoes is `400
+/// InvalidArgument`, never `500` (the s3s serializer refuses it). Every
+/// echoed field of every answer is one row. A LIST field that
+/// `encoding-type=url` encodes is served with it; every other field stays a 400.
+#[tokio::test]
+async fn a_control_character_in_an_echoed_request_value_is_a_400_never_a_500() {
+    // (query, encoded by encoding-type=url)
+    let lists = [
+        ("prefix=%01", true),
+        ("delimiter=%01", true),
+        ("marker=%01", true),
+        ("list-type=2&prefix=%01", true),
+        ("list-type=2&delimiter=%01", true),
+        ("list-type=2&start-after=%01", true),
+        ("list-type=2&continuation-token=%01", false),
+        ("list-type=2&max-keys=%01", false),
+        ("list-type=2&fetch-owner=%01", false),
+        ("uploads&prefix=%01", true),
+        ("uploads&delimiter=%01", true),
+        ("uploads&key-marker=%01", true),
+        ("uploads&upload-id-marker=%01", false),
+        ("uploads&max-uploads=%01", false),
+    ];
+    for (name, server, root) in servers().await {
+        let http = server.http();
+        let bucket_url = format!("{}/{}", server.endpoint(), server.bucket());
+        for (query, encoded) in lists {
+            for with_encoding in [false, true] {
+                let q = if with_encoding {
+                    format!("{query}&encoding-type=url")
+                } else {
+                    query.to_string()
+                };
+                let (status, body) = raw(http.get(format!("{bucket_url}?{q}"))).await;
+                let served = with_encoding && encoded;
+                let want = if served { 200 } else { 400 };
+                assert_eq!(status, want, "{name} {q}: {body}");
+                assert!(!body.contains('\u{1}'), "{name} {q}: {body}");
+                if !served {
+                    assert!(body.contains("InvalidArgument"), "{name} {q}: {body}");
+                }
+            }
+        }
+        // The key of a multipart answer has no encoding: the whole request is refused.
+        let key = format!("{bucket_url}/{root}k%01x");
+        let sent = [
+            ("CreateMultipartUpload", http.post(format!("{key}?uploads"))),
+            ("ListParts", http.get(format!("{key}?uploadId=u1"))),
+            (
+                "CompleteMultipartUpload",
+                http.post(format!("{key}?uploadId=u1")).body(
+                    "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber>\
+                     <ETag>\"a\"</ETag></Part></CompleteMultipartUpload>",
+                ),
+            ),
+            (
+                "UploadPart id",
+                http.put(format!("{bucket_url}/{root}k?partNumber=1&uploadId=u%01"))
+                    .body("x"),
+            ),
+            (
+                "AbortMultipartUpload id",
+                http.delete(format!("{bucket_url}/{root}k?uploadId=u%01")),
+            ),
+        ];
+        for (op, request) in sent {
+            let (status, body) = raw(request).await;
+            assert_eq!(status, 400, "{name} {op}: {body}");
+            assert!(body.contains("InvalidArgument"), "{name} {op}: {body}");
+            assert!(!body.contains('\u{1}'), "{name} {op}: {body}");
+        }
+    }
+}
+
+/// R23-3. DeleteObjects names every key in its answer: a key or a version
+/// id with a control character refuses the whole request before any delete.
+#[tokio::test]
+async fn delete_objects_with_a_control_character_deletes_nothing() {
+    for (name, server, root) in servers().await {
+        let http = server.http();
+        let bucket_url = format!("{}/{}", server.endpoint(), server.bucket());
+        let kept = format!("{root}kept.txt");
+        let put = http
+            .put(format!("{bucket_url}/{kept}"))
+            .body("x")
+            .send()
+            .await
+            .unwrap();
+        assert!(put.status().is_success(), "{name}");
+        for object in [
+            format!("<Key>{kept}</Key><VersionId>v\u{1}</VersionId>"),
+            format!("<Key>{root}a\u{1}b</Key>"),
+        ] {
+            let xml = format!(
+                "<Delete><Object><Key>{kept}</Key></Object><Object>{object}</Object></Delete>"
+            );
+            let (status, body) = raw(http.post(format!("{bucket_url}?delete")).body(xml)).await;
+            assert_eq!(status, 400, "{name}: {body}");
+            assert!(body.contains("InvalidArgument"), "{name}: {body}");
+            let head = http
+                .head(format!("{bucket_url}/{kept}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(head.status().as_u16(), 200, "{name}: nothing was deleted");
+        }
+    }
+}
+
+/// R23-3. An error text that names a key shows its control character, so the
+/// 400 reaches the client (it was a 500 from the serializer).
+#[tokio::test]
+async fn an_error_text_that_names_a_key_shows_the_control_character() {
+    for (name, server, root) in servers().await {
+        let http = server.http();
+        let bucket_url = format!("{}/{}", server.endpoint(), server.bucket());
+        let (status, body) = raw(http.get(format!("{bucket_url}/{root}a%01/.dg/x"))).await;
+        assert_eq!(status, 400, "{name}: {body}");
+        assert!(body.contains("⟨U+0001⟩"), "{name}: {body}");
+        let (status, body) = raw(http
+            .put(format!("{bucket_url}/{root}a%01/reference.bin"))
+            .body("x"))
+        .await;
+        assert_eq!(status, 400, "{name}: {body}");
+        assert!(!body.contains('\u{1}'), "{name}: {body}");
+    }
+}
+
+/// R23-3. A key that the backend stores with a control character (F39: the
+/// filesystem backend does) cannot be echoed in a plain LIST: 400 that names
+/// `encoding-type=url`, not 500. With the url encoding the LIST answers.
+#[tokio::test]
+async fn a_stored_key_with_a_control_character_needs_the_url_encoding() {
+    let server = TestServer::builder().build().await;
+    let http = server.http();
+    let bucket_url = format!("{}/{}", server.endpoint(), server.bucket());
+    let put = http
+        .put(format!("{bucket_url}/stored/c%01k.txt"))
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status().as_u16(), 200);
+    for query in [
+        "list-type=2&prefix=stored%2F",
+        "prefix=stored%2F",
+        "list-type=2&prefix=stored%2F&delimiter=%2F&encoding-type=nope",
+    ] {
+        let (status, body) = raw(http.get(format!("{bucket_url}?{query}"))).await;
+        assert_eq!(status, 400, "{query}: {body}");
+        assert!(body.contains("encoding-type=url"), "{query}: {body}");
+    }
+    let (status, body) = raw(http.get(format!(
+        "{bucket_url}?list-type=2&prefix=stored%2F&encoding-type=url"
+    )))
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("stored/c%01k.txt"), "{body}");
+}
+
+/// R23-6. `deltaglider_build_info{backend_type}` follows a config apply (the
+/// wizard moves a filesystem proxy to S3), in both directions.
+#[tokio::test]
+async fn build_info_backend_type_follows_a_config_apply() {
+    if !common::minio_available().await {
+        return;
+    }
+    let server = TestServer::builder()
+        .auth("BIKEY", "BISECRET")
+        .build()
+        .await;
+    let admin = common::admin_http_client(&server.endpoint()).await;
+    let backend_type = || async {
+        let text = reqwest::get(format!("{}/_/metrics", server.endpoint()))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let lines: Vec<String> = text
+            .lines()
+            .filter(|l| l.starts_with("deltaglider_build_info{"))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(lines.len(), 1, "one series only: {lines:?}");
+        lines[0].clone()
+    };
+    assert!(backend_type().await.contains("backend_type=\"filesystem\""));
+    let created = admin
+        .post(format!("{}/_/api/admin/backends", server.endpoint()))
+        .json(&serde_json::json!({
+            "name": "wizard-s3",
+            "type": "s3",
+            "endpoint": common::minio_endpoint_url(),
+            "region": "us-east-1",
+            "force_path_style": true,
+            "access_key_id": common::MINIO_ACCESS_KEY,
+            "secret_access_key": common::MINIO_SECRET_KEY,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status().as_u16(), 201, "{:?}", created.text().await);
+    assert!(
+        backend_type().await.contains("backend_type=\"mixed\""),
+        "{}",
+        backend_type().await
+    );
+    let removed = admin
+        .delete(format!(
+            "{}/_/api/admin/backends/wizard-s3",
+            server.endpoint()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removed.status().as_u16(), 200);
+    assert!(backend_type().await.contains("backend_type=\"filesystem\""));
+}

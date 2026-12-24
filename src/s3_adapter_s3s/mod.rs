@@ -817,6 +817,9 @@ mod read_cost_tests;
 mod list_facts_tests;
 
 #[cfg(test)]
+mod xml_echo_tests;
+
+#[cfg(test)]
 mod token_and_csp_proptests;
 
 #[cfg(test)]

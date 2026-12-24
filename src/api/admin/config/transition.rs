@@ -461,6 +461,8 @@ pub(crate) async fn apply_config_transition(
     if let Some(db) = ctx.app().jobs_db.as_ref() {
         crate::event_outbox::set_config_readers(db, &new_cfg);
     }
+    // The dashboard and `build_info` read the backend type of the live config.
+    ctx.app().metrics.publish_build_info(&new_cfg);
     **cfg = new_cfg;
 
     Ok(TransitionReport {

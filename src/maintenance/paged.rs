@@ -54,12 +54,18 @@ pub(crate) fn phase_walk<'a>(
 pub(crate) struct BackgroundCount {
     counted: Arc<std::sync::atomic::AtomicI64>,
     task: tokio::task::JoinHandle<()>,
+    job: super::live::JobKey,
 }
 
 impl BackgroundCount {
     /// Count the objects (keys that end in `/` excluded, as the walk skips
-    /// them) of `bucket`.
-    pub(crate) fn spawn(engine: Arc<crate::deltaglider::DynEngine>, bucket: String) -> Self {
+    /// them) of `bucket`. The count of `job` shows in its row at once
+    /// (`live::total_of`), not at the walk's next save.
+    pub(crate) fn spawn(
+        engine: Arc<crate::deltaglider::DynEngine>,
+        bucket: String,
+        job: super::live::JobKey,
+    ) -> Self {
         let counted = Arc::new(std::sync::atomic::AtomicI64::new(-1));
         let out = counted.clone();
         let task = tokio::spawn(async move {
@@ -85,12 +91,13 @@ impl BackgroundCount {
                     Some(t) if page.is_truncated => token = Some(t),
                     _ => {
                         out.store(n, std::sync::atomic::Ordering::Release);
+                        super::live::set_total(job, n);
                         return;
                     }
                 }
             }
         });
-        Self { counted, task }
+        Self { counted, task, job }
     }
 
     /// The count, once the listing ended.
@@ -103,6 +110,7 @@ impl BackgroundCount {
 impl Drop for BackgroundCount {
     fn drop(&mut self) {
         self.task.abort();
+        super::live::clear_total(self.job);
     }
 }
 

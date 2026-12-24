@@ -488,7 +488,7 @@ pub(super) fn maintenance_job_view(j: &JobRun, blocker: Option<&JobRun>) -> JobV
         percent,
         progress: JobProgress {
             processed: j.counters.processed,
-            total: j.counters.total,
+            total: crate::maintenance::live::total_of(j),
             bytes: j.counters.bytes,
             failed: j.counters.failed,
             skipped: j.counters.skipped,
@@ -1816,6 +1816,21 @@ mod tests {
             ..Default::default()
         };
         j
+    }
+
+    /// R23-14: a running migrate shows the object count as soon as the
+    /// background count ends, before its first saved page.
+    #[test]
+    fn a_running_migrate_shows_the_early_count() {
+        let mut j = run("migrate", None, RunStatus::Running, "copy");
+        j.id = 987_655;
+        let view = maintenance_job_view(&j, None);
+        assert_eq!((view.progress.total, view.percent), (None, None));
+        crate::maintenance::live::set_total(crate::maintenance::live::JobKey::of(&j), 12);
+        let view = maintenance_job_view(&j, None);
+        assert_eq!(view.progress.total, Some(12));
+        assert!(view.percent.is_some(), "the bar turns determinate");
+        crate::maintenance::live::clear_total(crate::maintenance::live::JobKey::of(&j));
     }
 
     /// Overview B5: a backfill with 1 failure of 7 read "6 scanned, 6

@@ -423,104 +423,117 @@ impl IntoResponse for S3Error {
 /// `ensure_retry_after` on the response instead.
 impl From<S3Error> for s3s::S3Error {
     fn from(err: S3Error) -> Self {
-        match err {
-            S3Error::NoSuchKey(_) => s3s::s3_error!(NoSuchKey),
-            S3Error::NoSuchBucket(_) => s3s::s3_error!(NoSuchBucket),
-            S3Error::BucketAlreadyExists(_) => s3s::s3_error!(BucketAlreadyExists),
-            S3Error::BucketNotEmpty(_) => s3s::s3_error!(BucketNotEmpty),
-            S3Error::InvalidBucketState(msg) => s3s::s3_error!(InvalidBucketState, "{}", msg),
-            S3Error::EntityTooLarge { size, max, limit } => {
-                s3s::s3_error!(EntityTooLarge, "{}", too_large_text(&size, &max, &limit))
-            }
-            S3Error::EntityTooLargeReason(msg) => s3s::s3_error!(EntityTooLarge, "{}", msg),
-            S3Error::InvalidArgument(msg) => s3s::s3_error!(InvalidArgument, "{}", msg),
-            S3Error::KeyTooLong(msg) => s3s::s3_error!(KeyTooLongError, "{}", msg),
-            S3Error::MetadataTooLarge(msg) => s3s::s3_error!(MetadataTooLarge, "{}", msg),
-            S3Error::InvalidRequest(msg) => s3s::s3_error!(InvalidRequest, "{}", msg),
-            S3Error::NoSuchUpload(id) => {
-                // Multipart upload state is in-memory and PER-INSTANCE. Behind a
-                // non-sticky load balancer, an UploadPart/Complete that lands on a
-                // different node than CreateMultipartUpload sees no such upload —
-                // indistinguishable, to the client, from a genuinely-missing id. The
-                // proxy can't tell the two apart, so we don't warn (would spam
-                // single-instance logs on legitimate retries-after-abort), but we DO
-                // enrich the client-visible message so an operator behind an LB has a
-                // pointer instead of a bare NoSuchUpload. debug-level for diagnosis.
-                tracing::debug!(
-                    "NoSuchUpload for upload_id={id} (multipart state is per-instance)"
-                );
-                s3s::s3_error!(
-                    NoSuchUpload,
-                    "the upload id is unknown to this instance; multipart upload state is \
+        xml_safe_message(wire_error(err))
+    }
+}
+
+/// `err` with its message shown by `xml_text::neutralise`: a message that echoes
+/// a key must not turn the answer into a 500 (s3s refuses a control character).
+pub(crate) fn xml_safe_message(mut err: s3s::S3Error) -> s3s::S3Error {
+    if let Some(shown) = err.message().and_then(|m| {
+        crate::xml_text::first_unsafe(m).map(|_| crate::xml_text::neutralise(m).into_owned())
+    }) {
+        err.set_message(shown);
+    }
+    err
+}
+
+fn wire_error(err: S3Error) -> s3s::S3Error {
+    match err {
+        S3Error::NoSuchKey(_) => s3s::s3_error!(NoSuchKey),
+        S3Error::NoSuchBucket(_) => s3s::s3_error!(NoSuchBucket),
+        S3Error::BucketAlreadyExists(_) => s3s::s3_error!(BucketAlreadyExists),
+        S3Error::BucketNotEmpty(_) => s3s::s3_error!(BucketNotEmpty),
+        S3Error::InvalidBucketState(msg) => s3s::s3_error!(InvalidBucketState, "{}", msg),
+        S3Error::EntityTooLarge { size, max, limit } => {
+            s3s::s3_error!(EntityTooLarge, "{}", too_large_text(&size, &max, &limit))
+        }
+        S3Error::EntityTooLargeReason(msg) => s3s::s3_error!(EntityTooLarge, "{}", msg),
+        S3Error::InvalidArgument(msg) => s3s::s3_error!(InvalidArgument, "{}", msg),
+        S3Error::KeyTooLong(msg) => s3s::s3_error!(KeyTooLongError, "{}", msg),
+        S3Error::MetadataTooLarge(msg) => s3s::s3_error!(MetadataTooLarge, "{}", msg),
+        S3Error::InvalidRequest(msg) => s3s::s3_error!(InvalidRequest, "{}", msg),
+        S3Error::NoSuchUpload(id) => {
+            // Multipart upload state is in-memory and PER-INSTANCE. Behind a
+            // non-sticky load balancer, an UploadPart/Complete that lands on a
+            // different node than CreateMultipartUpload sees no such upload —
+            // indistinguishable, to the client, from a genuinely-missing id. The
+            // proxy can't tell the two apart, so we don't warn (would spam
+            // single-instance logs on legitimate retries-after-abort), but we DO
+            // enrich the client-visible message so an operator behind an LB has a
+            // pointer instead of a bare NoSuchUpload. debug-level for diagnosis.
+            tracing::debug!("NoSuchUpload for upload_id={id} (multipart state is per-instance)");
+            s3s::s3_error!(
+                NoSuchUpload,
+                "the upload id is unknown to this instance; multipart upload state is \
                      per-instance — behind a load balancer, pin multipart requests to one \
                      node (sticky sessions)"
-                )
+            )
+        }
+        S3Error::InvalidPart(msg) => s3s::s3_error!(InvalidPart, "{}", msg),
+        S3Error::InvalidPartOrder => s3s::s3_error!(InvalidPartOrder),
+        S3Error::InvalidBucketName(msg) => s3s::s3_error!(InvalidBucketName, "{}", msg),
+        S3Error::AccessDenied => s3s::s3_error!(AccessDenied),
+        S3Error::AccessDeniedReason(msg) => s3s::s3_error!(AccessDenied, "{}", msg),
+        S3Error::Refused { status, message } => {
+            use s3s::S3ErrorCode as Code;
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::FORBIDDEN);
+            let code = match status.as_u16() {
+                400 => Code::InvalidRequest,
+                403 => Code::AccessDenied,
+                404 => Code::NoSuchKey,
+                405 => Code::MethodNotAllowed,
+                429 | 503 => Code::SlowDown,
+                501 => Code::NotImplemented,
+                _ => Code::Custom("Rejected".into()),
+            };
+            let mut err = s3s::S3Error::with_message(code, message);
+            err.set_status_code(status);
+            err
+        }
+        S3Error::PreconditionFailed => s3s::s3_error!(PreconditionFailed),
+        S3Error::NotImplemented(msg) => s3s::s3_error!(NotImplemented, "{}", msg),
+        S3Error::InvalidRange => s3s::s3_error!(InvalidRange),
+        S3Error::BadDigest => s3s::s3_error!(BadDigest),
+        S3Error::BadDigestReason(msg) => s3s::s3_error!(BadDigest, "{}", msg),
+        S3Error::InvalidDigest => s3s::s3_error!(InvalidDigest),
+        S3Error::IncompleteBody(msg) => s3s::s3_error!(IncompleteBody, "{}", msg),
+        S3Error::MalformedTrailer(msg) => s3s::s3_error!(MalformedTrailerError, "{}", msg),
+        S3Error::RequestTimeout(msg) => s3s::s3_error!(RequestTimeout, "{}", msg),
+        S3Error::MissingContentLength => s3s::s3_error!(MissingContentLength),
+        S3Error::SignatureDoesNotMatch => s3s::s3_error!(SignatureDoesNotMatch),
+        S3Error::RequestTimeTooSkewed => s3s::s3_error!(RequestTimeTooSkewed),
+        // 503 SlowDown must reach the wire as SlowDown — AWS SDKs back off on
+        // it; a 500 InternalError is treated as permanent instead.
+        S3Error::SlowDown(msg) => s3s::s3_error!(SlowDown, "{}", msg),
+        // A backend that did not answer: 503 (retryable), naming the backend.
+        S3Error::ServiceUnavailable(msg) => s3s::s3_error!(ServiceUnavailable, "{}", msg),
+        S3Error::Gated { reason, error } => {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(REASON_HEADER, axum::http::HeaderValue::from_static(reason));
+            crate::s3_adapter_s3s::error_with_headers(s3s::S3Error::from(*error), headers)
+        }
+        S3Error::UploadsPaused => {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(REASON_HEADER, UPLOADS_PAUSED_REASON_VALUE);
+            crate::s3_adapter_s3s::error_with_headers(
+                s3s::s3_error!(
+                    ServiceUnavailable,
+                    "{}",
+                    crate::disk_watch::UPLOADS_PAUSED_MESSAGE
+                ),
+                headers,
+            )
+        }
+        other @ S3Error::InternalError(_) => {
+            // The wire error carries only the code, so without this the
+            // cause (upstream timeout, a storage I/O failure) is lost and
+            // prod 500s are undebuggable. Logged once: a sanitised 500
+            // was logged where it was made.
+            if !other.cause_is_logged() {
+                tracing::error!(error = %other, code = other.code(), "mapping engine error to 500 InternalError");
             }
-            S3Error::InvalidPart(msg) => s3s::s3_error!(InvalidPart, "{}", msg),
-            S3Error::InvalidPartOrder => s3s::s3_error!(InvalidPartOrder),
-            S3Error::InvalidBucketName(msg) => s3s::s3_error!(InvalidBucketName, "{}", msg),
-            S3Error::AccessDenied => s3s::s3_error!(AccessDenied),
-            S3Error::AccessDeniedReason(msg) => s3s::s3_error!(AccessDenied, "{}", msg),
-            S3Error::Refused { status, message } => {
-                use s3s::S3ErrorCode as Code;
-                let status = StatusCode::from_u16(status).unwrap_or(StatusCode::FORBIDDEN);
-                let code = match status.as_u16() {
-                    400 => Code::InvalidRequest,
-                    403 => Code::AccessDenied,
-                    404 => Code::NoSuchKey,
-                    405 => Code::MethodNotAllowed,
-                    429 | 503 => Code::SlowDown,
-                    501 => Code::NotImplemented,
-                    _ => Code::Custom("Rejected".into()),
-                };
-                let mut err = s3s::S3Error::with_message(code, message);
-                err.set_status_code(status);
-                err
-            }
-            S3Error::PreconditionFailed => s3s::s3_error!(PreconditionFailed),
-            S3Error::NotImplemented(msg) => s3s::s3_error!(NotImplemented, "{}", msg),
-            S3Error::InvalidRange => s3s::s3_error!(InvalidRange),
-            S3Error::BadDigest => s3s::s3_error!(BadDigest),
-            S3Error::BadDigestReason(msg) => s3s::s3_error!(BadDigest, "{}", msg),
-            S3Error::InvalidDigest => s3s::s3_error!(InvalidDigest),
-            S3Error::IncompleteBody(msg) => s3s::s3_error!(IncompleteBody, "{}", msg),
-            S3Error::MalformedTrailer(msg) => s3s::s3_error!(MalformedTrailerError, "{}", msg),
-            S3Error::RequestTimeout(msg) => s3s::s3_error!(RequestTimeout, "{}", msg),
-            S3Error::MissingContentLength => s3s::s3_error!(MissingContentLength),
-            S3Error::SignatureDoesNotMatch => s3s::s3_error!(SignatureDoesNotMatch),
-            S3Error::RequestTimeTooSkewed => s3s::s3_error!(RequestTimeTooSkewed),
-            // 503 SlowDown must reach the wire as SlowDown — AWS SDKs back off on
-            // it; a 500 InternalError is treated as permanent instead.
-            S3Error::SlowDown(msg) => s3s::s3_error!(SlowDown, "{}", msg),
-            // A backend that did not answer: 503 (retryable), naming the backend.
-            S3Error::ServiceUnavailable(msg) => s3s::s3_error!(ServiceUnavailable, "{}", msg),
-            S3Error::Gated { reason, error } => {
-                let mut headers = axum::http::HeaderMap::new();
-                headers.insert(REASON_HEADER, axum::http::HeaderValue::from_static(reason));
-                crate::s3_adapter_s3s::error_with_headers(s3s::S3Error::from(*error), headers)
-            }
-            S3Error::UploadsPaused => {
-                let mut headers = axum::http::HeaderMap::new();
-                headers.insert(REASON_HEADER, UPLOADS_PAUSED_REASON_VALUE);
-                crate::s3_adapter_s3s::error_with_headers(
-                    s3s::s3_error!(
-                        ServiceUnavailable,
-                        "{}",
-                        crate::disk_watch::UPLOADS_PAUSED_MESSAGE
-                    ),
-                    headers,
-                )
-            }
-            other @ S3Error::InternalError(_) => {
-                // The wire error carries only the code, so without this the
-                // cause (upstream timeout, a storage I/O failure) is lost and
-                // prod 500s are undebuggable. Logged once: a sanitised 500
-                // was logged where it was made.
-                if !other.cause_is_logged() {
-                    tracing::error!(error = %other, code = other.code(), "mapping engine error to 500 InternalError");
-                }
-                s3s::s3_error!(InternalError, "{}", other.code())
-            }
+            s3s::s3_error!(InternalError, "{}", other.code())
         }
     }
 }
@@ -807,6 +820,44 @@ impl S3Error {
 
 #[cfg(test)]
 mod tests {
+    /// R23-3: the message of every error that carries text shows a control
+    /// character, so a key in the text cannot turn the answer into a 500.
+    #[test]
+    fn every_message_carrying_error_shows_a_control_character() {
+        let bad = || "key 'a\u{1}b' is refused".to_string();
+        let errors = [
+            S3Error::InvalidBucketState(bad()),
+            S3Error::EntityTooLargeReason(bad()),
+            S3Error::InvalidArgument(bad()),
+            S3Error::KeyTooLong(bad()),
+            S3Error::MetadataTooLarge(bad()),
+            S3Error::InvalidRequest(bad()),
+            S3Error::InvalidPart(bad()),
+            S3Error::InvalidBucketName(bad()),
+            S3Error::AccessDeniedReason(bad()),
+            S3Error::Refused {
+                status: 400,
+                message: bad(),
+            },
+            S3Error::NotImplemented(bad()),
+            S3Error::BadDigestReason(bad()),
+            S3Error::IncompleteBody(bad()),
+            S3Error::MalformedTrailer(bad()),
+            S3Error::RequestTimeout(bad()),
+            S3Error::SlowDown(bad()),
+            S3Error::ServiceUnavailable(bad()),
+        ];
+        for err in errors {
+            let label = format!("{err:?}");
+            let wire = s3s::S3Error::from(err);
+            let said = wire.message().unwrap_or_default();
+            assert!(said.contains("a⟨U+0001⟩b"), "{label}: {said}");
+            assert!(crate::xml_text::first_unsafe(said).is_none(), "{label}");
+        }
+        let clean = s3s::S3Error::from(S3Error::InvalidArgument("tab\there".into()));
+        assert_eq!(clean.message(), Some("tab\there"), "a tab stays");
+    }
+
     /// THE decision of a size budget: a need above what the idle budget
     /// admits is final (400, names the limit), at or below it is a retry.
     #[test]

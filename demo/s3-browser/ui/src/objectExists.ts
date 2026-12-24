@@ -27,6 +27,16 @@ export async function objectExists(key: string, bucket: string, canList: boolean
   }
 }
 
+/** The server's 400 for a name with a control character (a listing cannot echo it): its text names the mark. */
+const CONTROL_REFUSAL = /holds a control character \((⟨U\+[0-9A-F]{4}⟩)\)/;
+
+/** The sentence for that 400, or null: a retry never helps, so it names the fix. */
+function controlCharacterSentence(e: unknown): string | null {
+  if (!(e instanceof ApiError) || e.status !== 400) return null;
+  const mark = CONTROL_REFUSAL.exec(e.detail ?? e.message)?.[1];
+  return mark ? `The name holds a control character (${mark}). Rename the file.` : null;
+}
+
 /** What a name check learns: taken, free, or unknown (the account may not look: the write decides). */
 export type NameState = 'taken' | 'free' | 'unknown';
 
@@ -40,6 +50,8 @@ export async function nameState(key: string, bucket: string, canList: boolean, c
     return (await objectExists(key, bucket, canList)) ? 'taken' : 'free';
   } catch (e) {
     if (isDenied(e)) return 'unknown';
+    const sentence = controlCharacterSentence(e);
+    if (sentence) throw new Error(sentence, { cause: e });
     throw e;
   }
 }

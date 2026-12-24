@@ -90,6 +90,11 @@ pub(super) async fn list_objects(
     let input = req.input;
     let max_keys = client_max_keys(input.max_keys)?;
     let enc = ListKeyEncoding::of(input.encoding_type.as_ref());
+    enc.check_echoes(&[
+        ("prefix", input.prefix.as_deref()),
+        ("delimiter", input.delimiter.as_deref()),
+        ("marker", input.marker.as_deref()),
+    ])?;
     let binding = list_token::TokenBinding {
         bucket: &input.bucket,
         prefix: input.prefix.as_deref().unwrap_or(""),
@@ -118,30 +123,34 @@ pub(super) async fn list_objects(
     let contents: Vec<s3s::dto::Object> = page
         .objects
         .iter()
-        .map(|(key, meta)| s3s::dto::Object {
-            key: Some(enc.apply(key.clone())),
-            size: Some(meta.file_size as i64),
-            e_tag: parse_s3s_etag(&meta.etag()).ok(),
-            last_modified: Some(SystemTime::from(meta.created_at).into()),
-            storage_class: Some(s3s::dto::ObjectStorageClass::from_static(
-                s3s::dto::ObjectStorageClass::STANDARD,
-            )),
-            ..Default::default()
+        .map(|(key, meta)| {
+            Ok(s3s::dto::Object {
+                key: Some(enc.apply("key", key.clone())?),
+                size: Some(meta.file_size as i64),
+                e_tag: parse_s3s_etag(&meta.etag()).ok(),
+                last_modified: Some(SystemTime::from(meta.created_at).into()),
+                storage_class: Some(s3s::dto::ObjectStorageClass::from_static(
+                    s3s::dto::ObjectStorageClass::STANDARD,
+                )),
+                ..Default::default()
+            })
         })
-        .collect();
+        .collect::<s3s::S3Result<_>>()?;
     let common_prefixes: Vec<s3s::dto::CommonPrefix> = page
         .common_prefixes
         .iter()
-        .map(|p| s3s::dto::CommonPrefix {
-            prefix: Some(enc.apply(p.clone())),
+        .map(|p| {
+            Ok(s3s::dto::CommonPrefix {
+                prefix: Some(enc.apply("common prefix", p.clone())?),
+            })
         })
-        .collect();
+        .collect::<s3s::S3Result<_>>()?;
     let mut resp = s3s::S3Response::new(s3s::dto::ListObjectsOutput {
         name: Some(input.bucket.clone()),
-        prefix: enc.apply_opt(input.prefix.clone()),
-        delimiter: enc.apply_opt(input.delimiter.clone()),
-        marker: enc.apply_opt(input.marker.clone()),
-        next_marker: enc.apply_opt(next_marker),
+        prefix: enc.apply_opt("prefix", input.prefix.clone())?,
+        delimiter: enc.apply_opt("delimiter", input.delimiter.clone())?,
+        marker: enc.apply_opt("marker", input.marker.clone())?,
+        next_marker: enc.apply_opt("next marker", next_marker)?,
         max_keys: Some(max_keys as i32),
         is_truncated: Some(is_truncated),
         contents: Some(contents),
@@ -167,6 +176,12 @@ pub(super) async fn list_objects_v2(
     let include_metadata = query_flag(&req.uri, "metadata", "true");
     let input = req.input;
     let max_keys = client_max_keys(input.max_keys)?;
+    let enc = ListKeyEncoding::of(input.encoding_type.as_ref());
+    enc.check_echoes(&[
+        ("prefix", input.prefix.as_deref()),
+        ("delimiter", input.delimiter.as_deref()),
+        ("start-after", input.start_after.as_deref()),
+    ])?;
     let binding = list_token::TokenBinding {
         bucket: &input.bucket,
         prefix: input.prefix.as_deref().unwrap_or(""),
@@ -190,11 +205,10 @@ pub(super) async fn list_objects_v2(
     .await?;
     let next_token = client_token(&listed, binding, encode_v2_token);
     let page = listed.page;
-    let enc = ListKeyEncoding::of(input.encoding_type.as_ref());
-    let metadata_ext = include_metadata.then(|| {
-        // One folder check per folder of the page, not per entry.
-        let mut folders = std::collections::HashMap::new();
-        ListMetadataXmlExtensions(
+    let metadata_ext = include_metadata
+        .then(|| {
+            // One folder check per folder of the page, not per entry.
+            let mut folders = std::collections::HashMap::new();
             page.objects
                 .iter()
                 .map(|(key, meta)| {
@@ -202,14 +216,15 @@ pub(super) async fn list_objects_v2(
                         reader.narrow(principal.as_deref(), rules.as_ref(), &input.bucket, key)
                     });
                     // Matched against the rendered <Key>, so encode alike.
-                    (
-                        enc.apply(key.clone()),
+                    Ok((
+                        enc.apply("key", key.clone())?,
                         list_metadata_map(meta, entry_reader),
-                    )
+                    ))
                 })
-                .collect(),
-        )
-    });
+                .collect::<s3s::S3Result<_>>()
+                .map(ListMetadataXmlExtensions)
+        })
+        .transpose()?;
     let facts_misses = page.facts_missing_keys.len();
     let mut resp = s3s::S3Response::new(list_objects_v2_output_from_page(
         &input, max_keys, page, next_token,
@@ -373,7 +388,9 @@ pub(super) fn s3_url_encode(s: &str) -> String {
 }
 
 /// Key-field encoder for one LIST response: identity unless the client asked
-/// for `encoding-type=url`.
+/// for `encoding-type=url`. A character that XML cannot carry is refused with
+/// 400 (the s3s serializer would answer 500) unless the url encoding hides it:
+/// the same rule as the write gate (`ObjectKey::validate_ingest`).
 #[derive(Clone, Copy)]
 pub(super) struct ListKeyEncoding {
     url: bool,
@@ -386,16 +403,48 @@ impl ListKeyEncoding {
         }
     }
 
-    pub(super) fn apply(self, s: String) -> String {
+    pub(super) fn apply(self, field: &'static str, s: String) -> s3s::S3Result<String> {
         if self.url {
-            s3_url_encode(&s)
-        } else {
-            s
+            return Ok(s3_url_encode(&s));
+        }
+        match crate::xml_text::first_unsafe(&s) {
+            None => Ok(s),
+            Some(c) => Err(s3s::s3_error!(
+                InvalidArgument,
+                "The {field} holds a control character ({}), which an XML answer cannot carry. \
+                 Send encoding-type=url, or remove it.",
+                crate::xml_text::show(c)
+            )),
         }
     }
 
-    pub(super) fn apply_opt(self, s: Option<String>) -> Option<String> {
-        s.map(|s| self.apply(s))
+    pub(super) fn apply_opt(
+        self,
+        field: &'static str,
+        s: Option<String>,
+    ) -> s3s::S3Result<Option<String>> {
+        s.map(|s| self.apply(field, s)).transpose()
+    }
+
+    /// The request values that the answer echoes, checked before any work.
+    pub(super) fn check_echoes(self, fields: &[(&'static str, Option<&str>)]) -> s3s::S3Result<()> {
+        for (field, value) in fields {
+            self.apply_opt(field, value.map(str::to_owned))?;
+        }
+        Ok(())
+    }
+}
+
+/// The refusal of a value that an answer echoes with no encoding (the key of a
+/// multipart answer, a key of DeleteObjects): 400, as s3s would answer 500.
+pub(super) fn check_carried(field: &'static str, value: &str) -> s3s::S3Result<()> {
+    match crate::xml_text::first_unsafe(value) {
+        None => Ok(()),
+        Some(c) => Err(s3s::s3_error!(
+            InvalidArgument,
+            "The {field} holds a control character ({}), which an XML answer cannot carry.",
+            crate::xml_text::show(c)
+        )),
     }
 }
 
@@ -526,20 +575,22 @@ pub(super) fn list_objects_v2_output_from_page(
     let contents: s3s::dto::ObjectList = page
         .objects
         .into_iter()
-        .map(|(key, meta)| object_from_metadata(enc.apply(key), &meta))
+        .map(|(key, meta)| object_from_metadata(enc.apply("key", key)?, &meta))
         .collect::<s3s::S3Result<_>>()?;
     let common_prefixes: s3s::dto::CommonPrefixList = page
         .common_prefixes
         .into_iter()
-        .map(|prefix| s3s::dto::CommonPrefix {
-            prefix: Some(enc.apply(prefix)),
+        .map(|prefix| {
+            Ok(s3s::dto::CommonPrefix {
+                prefix: Some(enc.apply("common prefix", prefix)?),
+            })
         })
-        .collect();
+        .collect::<s3s::S3Result<_>>()?;
     let key_count = contents.len().saturating_add(common_prefixes.len());
     Ok(s3s::dto::ListObjectsV2Output {
         name: Some(input.bucket.clone()),
-        prefix: enc.apply_opt(input.prefix.clone()),
-        delimiter: enc.apply_opt(input.delimiter.clone()),
+        prefix: enc.apply_opt("prefix", input.prefix.clone())?,
+        delimiter: enc.apply_opt("delimiter", input.delimiter.clone())?,
         max_keys: Some(max_keys as i32),
         key_count: Some(i32::try_from(key_count).unwrap_or(i32::MAX)),
         continuation_token: input.continuation_token.clone(),
@@ -548,7 +599,7 @@ pub(super) fn list_objects_v2_output_from_page(
         contents: Some(contents),
         common_prefixes: Some(common_prefixes),
         encoding_type: input.encoding_type.clone(),
-        start_after: enc.apply_opt(input.start_after.clone()),
+        start_after: enc.apply_opt("start-after", input.start_after.clone())?,
         ..Default::default()
     })
 }

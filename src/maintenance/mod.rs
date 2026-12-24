@@ -220,13 +220,13 @@ pub fn display_percent(job: &JobRun) -> Option<u8> {
         RunStatus::Completed => Some(100),
         _ if job.kind == "migrate" => migrate_percent(
             &job.phase,
-            job.counters.total,
+            live::total_of(job),
             job.counters.processed + job.counters.skipped,
             live::verified(job),
         ),
         _ => progress_percent(
             &job.phase,
-            job.counters.total,
+            live::total_of(job),
             job.counters.processed,
             job.counters.skipped,
         ),

@@ -507,6 +507,29 @@ pub(crate) fn create_bucket_name_refusal(
     Some(crate::api::S3Error::InvalidBucketName(why.to_string()))
 }
 
+/// The query parameters whose value a LIST echoes through `ListKeyEncoding`,
+/// which judges a control character itself (`encoding-type=url` hides it).
+const LIST_ECHO_PARAMS: [&str; 5] = ["prefix", "delimiter", "marker", "start-after", "key-marker"];
+
+/// Pure: the refusal of a request whose query holds a control character that
+/// no answer can carry. s3s echoes a bad value into its own error text (the
+/// answer was a bare 500), and an upload id or a token is echoed as it is.
+/// The LIST parameters of [`LIST_ECHO_PARAMS`] are judged by the LIST handlers.
+pub(crate) fn query_value_refusal(uri: &axum::http::Uri) -> Option<crate::api::S3Error> {
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(uri.query()?).ok()?;
+    pairs.iter().find_map(|(name, value)| {
+        if LIST_ECHO_PARAMS.contains(&name.as_str()) {
+            return None;
+        }
+        let c = crate::xml_text::first_unsafe(value)?;
+        Some(crate::api::S3Error::InvalidArgument(format!(
+            "The query value '{}' holds a control character ({}). Remove it.",
+            crate::xml_text::neutralise(name),
+            crate::xml_text::show(c)
+        )))
+    })
+}
+
 /// The answer to a multipart POST that is no browser form upload.
 pub(crate) fn multipart_refusal() -> crate::api::S3Error {
     crate::api::S3Error::InvalidRequest(
@@ -665,7 +688,9 @@ where
             // buffers its file in memory before it refuses it.
             Some(Interception::MultipartRefused) => return multipart_refusal().into_response(),
             Some(Interception::HeadProbe | Interception::BrowserRoot) | None => {
-                return match create_bucket_name_refusal(request.method(), request.uri()) {
+                let refusal = create_bucket_name_refusal(request.method(), request.uri())
+                    .or_else(|| query_value_refusal(request.uri()));
+                return match refusal {
                     Some(refusal) => refusal.into_response(),
                     None => next.run(request).await,
                 };
@@ -1369,6 +1394,35 @@ mod tests {
         assert!(refuse(&Method::PUT, "/Bad_Name/key").is_none());
         assert!(refuse(&Method::GET, "/Bad_Name").is_none());
         assert!(refuse(&Method::PUT, "/").is_none());
+    }
+
+    /// R23-3: a control character in a query value is refused up front, except
+    /// in the LIST parameters that the LIST handlers judge (url encoding hides it).
+    #[test]
+    fn query_value_refusal_spares_only_the_list_echo_params() {
+        use super::query_value_refusal;
+        let refuse = |q: &str| query_value_refusal(&format!("/b?{q}").parse().unwrap());
+        for q in [
+            "max-keys=%01",
+            "uploadId=u%01",
+            "continuation-token=%1F",
+            "upload-id-marker=%01",
+            "versionId=v%00",
+        ] {
+            assert!(refuse(q).is_some(), "{q}");
+        }
+        for q in [
+            "prefix=a%01",
+            "delimiter=%01",
+            "marker=%01",
+            "start-after=%01",
+            "key-marker=%01",
+            "prefix=a%09b&max-keys=5",
+            "max-keys=5",
+        ] {
+            assert!(refuse(q).is_none(), "{q}");
+        }
+        assert!(query_value_refusal(&"/b".parse().unwrap()).is_none());
     }
 
     #[test]
