@@ -3363,7 +3363,7 @@ test.describe('Dashboard', () => {
         // A newer route wins: no moment with no mock, where the real proxy would answer.
         await page.route('**/_/metrics', (route) => route.fulfill({ status: 500, body: 'boom' }));
         await page.reload();
-        await expect(page.getByRole('heading', { name: 'The Metrics Cannot Be Loaded' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('heading', { name: 'Metrics Cannot Be Loaded' })).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `dashboard-failed-${tag}`);
         await page.route('**/_/metrics', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: '' }));
         await page.getByRole('button', { name: 'Retry' }).click();
