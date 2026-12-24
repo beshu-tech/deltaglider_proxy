@@ -408,6 +408,9 @@ pub struct AuthOutcome(
     /// The request's wait place in its peer bucket (none when the bucket is
     /// full); verifying the signature gives it back.
     Arc<std::sync::Mutex<Option<rate_limiter::UnprovenTicket>>>,
+    /// The limiter places the request holds while its signature is checked;
+    /// verifying the signature gives them back.
+    Arc<std::sync::Mutex<Option<Arc<rate_limiter::Attempt>>>>,
 );
 
 // 0 (the `Default`) is pending: nothing verified yet.
@@ -418,6 +421,13 @@ impl AuthOutcome {
     pub fn mark_verified(&self) {
         self.0.store(OUTCOME_VERIFIED, Ordering::Release);
         drop(self.release_ticket());
+        if let Some(attempt) = self.3.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            attempt.release();
+        }
+    }
+
+    fn hold_attempt(&self, attempt: Arc<rate_limiter::Attempt>) {
+        *self.3.lock().unwrap_or_else(|e| e.into_inner()) = Some(attempt);
     }
 
     fn hold_ticket(&self, ticket: rate_limiter::UnprovenTicket) {
@@ -1045,16 +1055,15 @@ pub async fn sigv4_auth_middleware(
     };
     let record_auth_failure = {
         let log_auth_failure = log_auth_failure.clone();
-        let rate_limiter = rate_limiter.clone();
         let audit_ua = audit_ua.clone();
-        move |reason: &str, access_key: &str| {
+        move |reason: &str, access_key: &str, attempt: Option<&rate_limiter::Attempt>| {
             log_auth_failure(reason);
             // The limiter counts per (IP, access key): `key` names the key,
             // and `trust_proxy` tells whether `ip` is the real client or a
             // shared proxy address.
-            if let (Some(rl), Some(ip)) = (&rate_limiter, &client_ip) {
-                let locked = rl.record_key_failure(ip, access_key);
-                let count = rl.key_failure_count(ip, access_key);
+            if let (Some(attempt), Some(ip)) = (attempt, &client_ip) {
+                let failed = attempt.fail();
+                let (locked, count) = (!failed.locked.is_empty(), failed.count);
                 let trust_proxy = crate::rate_limiter::trust_proxy_headers();
                 let key = crate::rate_limiter::account_log_label(access_key, true);
                 if locked {
@@ -1071,31 +1080,28 @@ pub async fn sigv4_auth_middleware(
             }
         }
     };
-    // How long (address, key id) stays locked out. It decides nothing alone:
-    // the lockout answers a request only once its signature failed.
-    let lockout_left = {
+    // Reserve the limiter places of one check before it runs, so checks in
+    // flight count against the limit. They decide nothing alone: a refused
+    // place answers a request only once its signature failed.
+    let begin_attempt = {
         let rate_limiter = rate_limiter.clone();
-        move |access_key: &str| -> Option<Duration> {
+        move |scope: rate_limiter::Scope<'_>| -> Option<Arc<rate_limiter::Attempt>> {
             let (rl, ip) = (rate_limiter.as_ref()?, client_ip.as_ref()?);
-            rl.key_lockout_remaining(ip, access_key)
+            Some(Arc::new(rl.begin(*ip, &[scope])))
         }
     };
-    // The answer of a locked-out (address, key id) to a request whose
+    // The answer of a refused (address, key id) to a request whose
     // signature failed.
-    let lockout_answer = {
-        let rate_limiter = rate_limiter.clone();
-        move |access_key: &str, left: Duration| -> Response {
-            if let (Some(rl), Some(ip)) = (&rate_limiter, &client_ip) {
-                warn!(
-                    "SECURITY | event=brute_force_blocked | ip={} | key={} | trust_proxy={} | attempts={} | action=blocked",
-                    ip,
-                    crate::rate_limiter::account_log_label(access_key, true),
-                    crate::rate_limiter::trust_proxy_headers(),
-                    rl.key_failure_count(ip, access_key)
-                );
-            }
-            lockout_response(left)
+    let lockout_answer = move |access_key: &str, left: Duration| -> Response {
+        if let Some(ip) = &client_ip {
+            warn!(
+                "SECURITY | event=brute_force_blocked | ip={} | key={} | trust_proxy={} | action=blocked",
+                ip,
+                crate::rate_limiter::account_log_label(access_key, true),
+                crate::rate_limiter::trust_proxy_headers(),
+            );
         }
+        lockout_response(left)
     };
 
     // Replay rejection is NOT a credential failure: the signature is
@@ -1192,10 +1198,12 @@ pub async fn sigv4_auth_middleware(
     let store = match route {
         AuthRoute::Credential(store) => store,
         AuthRoute::FormPost => {
-            // The form handler checks the signature: it answers the lockout
-            // only for a form whose signature fails (`LockedOut`).
-            if let Some(left) = lockout_left(crate::rate_limiter::FORM_POST_KEY) {
-                request.extensions_mut().insert(LockedOut(left));
+            // The form handler checks the signature and settles the attempt;
+            // a refused place answers only a form whose signature fails.
+            if let Some(attempt) =
+                begin_attempt(rate_limiter::Scope::Fixed(rate_limiter::FixedKey::FormPost))
+            {
+                request.extensions_mut().insert(FormAttempt(attempt));
             }
             debug!("SigV4: deferring POST form policy auth to object handler");
             return Ok(next.run(request).await);
@@ -1214,9 +1222,9 @@ pub async fn sigv4_auth_middleware(
             refusal.into_response()
         },
     )?;
-    // The lockout depends on the key id as SENT, before any lookup: it is
+    // The place depends on the key id as SENT, before any lookup: it is
     // the same for a key id that exists and one that does not.
-    let locked_for = lockout_left(&params.access_key);
+    let attempt = begin_attempt(rate_limiter::Scope::Key(&params.access_key));
     // Why the key id has no principal (unknown or disabled), if so. Such a
     // request still goes to s3s, which fails its signature like a wrong
     // secret; the answer never tells which key ids exist.
@@ -1272,6 +1280,9 @@ pub async fn sigv4_auth_middleware(
         if let Some(ticket) = rl.try_open_unproven(ip) {
             outcome.hold_ticket(ticket);
         }
+    }
+    if let Some(attempt) = &attempt {
+        outcome.hold_attempt(attempt.clone());
     }
 
     // Replay attack detection: reject a duplicate signature of a MUTATING
@@ -1368,8 +1379,12 @@ pub async fn sigv4_auth_middleware(
     if let Some((cache, sig, claim)) = replay_claim {
         settle_replay_claim(&cache, &sig, &claim, response.status());
     }
-    // A lockout answers only a request whose signature s3s did not verify.
-    if let Some(left) = lockout_refusal(locked_for, outcome.is_verified()) {
+    // A refused place answers only a request whose signature s3s did not verify.
+    let refused = attempt
+        .as_ref()
+        .and_then(|a| a.refusal())
+        .map(|(_, left)| left);
+    if let Some(left) = lockout_refusal(refused, outcome.is_verified()) {
         // The longest delay: a guess during a lockout is never cheaper than before it.
         let mut answer = lockout_answer(&params.access_key, left);
         wait_in_place(
@@ -1392,13 +1407,14 @@ pub async fn sigv4_auth_middleware(
             record_auth_failure(
                 unresolved.unwrap_or("signature_rejected"),
                 &params.access_key,
+                attempt.as_deref(),
             );
             // Progressive delay on the REFUSED response only: a verified
             // request from a shared address is never slowed by another
             // client's failures. The wait runs outside the request slots
-            // (`RefusalDelay`).
-            if let (Some(rl), Some(ip)) = (&rate_limiter, &client_ip) {
-                let delay = rl.key_progressive_delay(ip, &params.access_key);
+            // (`RefusalDelay`). An uncounted failure waits the longest.
+            if let Some(attempt) = &attempt {
+                let delay = attempt.failure_delay();
                 if !delay.is_zero() {
                     wait_in_place(&mut response, delay, ticket.take());
                 }
@@ -1445,11 +1461,12 @@ impl RefusalDelay {
     }
 }
 
-/// Request extension of a browser form POST: its (address, form key) is
-/// locked out for this long. The form handler answers it (`lockout_response`)
-/// only when the form's signature fails.
-#[derive(Debug, Clone, Copy)]
-pub struct LockedOut(pub Duration);
+/// Request extension of a browser form POST: the limiter places of its
+/// (address, form key). The form handler fails them when the form's
+/// signature fails (a refused place answers `lockout_response`); a drop
+/// gives them back.
+#[derive(Clone)]
+pub struct FormAttempt(pub Arc<rate_limiter::Attempt>);
 
 /// THE lockout answer: `503 SlowDown` with `Retry-After`, which S3 clients
 /// understand. Sent only to a request whose signature did not verify.
@@ -2354,6 +2371,47 @@ mod per_key_lockout_tests {
         );
     }
 
+    /// Checks in flight of one (address, key id) hold its budget: with every
+    /// place held, a failed signature gets the lockout answer and is not
+    /// counted, a verified one is served, and the verified check holds no
+    /// place after its answer.
+    #[tokio::test]
+    async fn checks_in_flight_hold_the_budget_of_a_key() {
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Iam(
+            IamIndex::from_users(vec![user(1, "alice", ALICE), user(2, "bob", BOB)]),
+        )));
+        let limiter = RateLimiter::new(3, Duration::from_secs(300), Duration::from_secs(600));
+        let app = axum::Router::new()
+            .fallback(s3s_stand_in)
+            .layer(axum::middleware::from_fn(sigv4_auth_middleware))
+            .layer(axum::Extension(iam))
+            .layer(axum::Extension(
+                crate::coordination::CoordinationStatus::default(),
+            ))
+            .layer(axum::Extension(limiter.clone()));
+        let peer: std::net::SocketAddr = "10.0.1.7:40000".parse().unwrap();
+        let status = |req: Request<Body>| {
+            let app = app.clone();
+            async move { app.oneshot(req).await.unwrap().status() }
+        };
+        let held: Vec<_> = [BOB, BOB, BOB, ALICE, ALICE, ALICE]
+            .iter()
+            .map(|k| limiter.begin(peer.ip(), &[rate_limiter::Scope::Key(k)]))
+            .collect();
+        assert_eq!(
+            status(signed(BOB, peer)).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(status(signed(ALICE, peer)).await, StatusCode::OK);
+        drop(held);
+        for _ in 0..3 {
+            assert_eq!(status(signed(BOB, peer)).await, StatusCode::FORBIDDEN);
+        }
+        for _ in 0..4 {
+            assert_eq!(status(signed(ALICE, peer)).await, StatusCode::OK);
+        }
+    }
+
     /// Stands in for s3s: a request that says `x-test-signature: good` has a
     /// verified signature, any other does not.
     async fn s3s_by_header(req: Request<Body>) -> StatusCode {
@@ -2659,10 +2717,18 @@ mod per_key_lockout_tests {
                     offenders.push(format!("{}:{}: {name}(..)", src.rel, c.line));
                 }
             }
+            // The address scope of `RateLimiter::begin` counts the address alone.
+            for p in &src.prod.paths {
+                if p.segs
+                    .ends_with(&["Scope".to_string(), "Address".to_string()])
+                {
+                    offenders.push(format!("{}:{}: Scope::Address", src.rel, p.line));
+                }
+            }
         }
         assert!(
             offenders.is_empty(),
-            "use the per-key limiter methods (record_key_failure, key_lockout_remaining, ...):\n{}",
+            "count per key id (Scope::Key) or per fixed key (Scope::Fixed):\n{}",
             offenders.join("\n")
         );
     }

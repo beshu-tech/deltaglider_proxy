@@ -678,13 +678,9 @@ where
             .get::<crate::iam::SharedIamState>()
             .cloned();
 
-        // A failed form-POST signature feeds the brute-force lockout, under
-        // the form-POST key of the address (`rate_limiter::FORM_POST_KEY`).
-        // Taken before `into_parts` moves the extensions.
-        let rate_limiter = request
-            .extensions()
-            .get::<crate::rate_limiter::RateLimiter>()
-            .cloned();
+        // A failed form-POST signature fails the limiter places that the
+        // SigV4 middleware reserved (`auth::FormAttempt`, the form-POST key
+        // of the address); the extensions keep them until the response.
         let metrics = request.extensions().get::<Arc<Metrics>>().cloned();
         let peer_ip = request
             .extensions()
@@ -733,27 +729,25 @@ where
                     }
                 }
                 if matches!(s3_err, crate::api::S3Error::SignatureDoesNotMatch) {
-                    // A locked-out address answers a failed signature only.
-                    if let Some(left) = parts
+                    // A refused place answers a failed signature only.
+                    if let Some(attempt) = parts
                         .extensions
-                        .get::<crate::api::auth::LockedOut>()
-                        .map(|l| l.0)
+                        .get::<crate::api::auth::FormAttempt>()
+                        .map(|a| a.0.clone())
                     {
-                        return crate::api::auth::lockout_response(left);
-                    }
-                    if let (Some(rl), Some(ip)) = (&rate_limiter, &peer_ip) {
-                        let ip = crate::rate_limiter::extract_client_ip_with_peer(
-                            &parts.headers,
-                            Some(*ip),
-                        );
-                        if let Some(ip) = ip {
-                            let locked =
-                                rl.record_key_failure(&ip, crate::rate_limiter::FORM_POST_KEY);
-                            if locked {
-                                tracing::warn!(
-                                    "SECURITY | event=brute_force_lockout | surface=form_post | ip={ip} | bucket={bucket}"
-                                );
-                            }
+                        if let Some((_, left)) = attempt.refusal() {
+                            return crate::api::auth::lockout_response(left);
+                        }
+                        if !attempt.fail().locked.is_empty() {
+                            let ip = peer_ip.and_then(|p| {
+                                crate::rate_limiter::extract_client_ip_with_peer(
+                                    &parts.headers,
+                                    Some(p),
+                                )
+                            });
+                            tracing::warn!(
+                                "SECURITY | event=brute_force_lockout | surface=form_post | ip={ip:?} | bucket={bucket}"
+                            );
                         }
                     }
                 }

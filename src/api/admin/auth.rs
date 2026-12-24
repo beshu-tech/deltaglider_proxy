@@ -278,39 +278,41 @@ pub async fn require_metrics_access(
     // never the sign-in of that address. No Authorization header = the
     // dashboard's session path, not counted.
     if presented_bearer(&headers).is_some() {
-        let rl = &state.rate_limiter;
-        let key = rate_limiter::METRICS_BEARER_KEY;
         let ip = rate_limiter::extract_client_ip_with_peer(&headers, peer_ip)
             .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
-        let pair = rl.key_state(&ip, key);
-        // A locked bearer is refused whole: an operator-chosen token must not be tested during the lockout.
-        if let Some(retry_after) = pair.lockout {
+        let attempt = state.rate_limiter.begin(
+            ip,
+            &[rate_limiter::Scope::Fixed(
+                rate_limiter::FixedKey::MetricsBearer,
+            )],
+        );
+        // A refused bearer is refused whole: an operator-chosen token must not be tested during the lockout.
+        if let Some((_, retry_after)) = attempt.refusal() {
             tracing::warn!(
                 "SECURITY | event=metrics_brute_force_blocked | scope=bearer | ip={}",
                 ip
             );
             return rate_limiter::Blocked {
                 ip,
-                failure_count: pair.count,
+                failure_count: attempt.count(rate_limiter::ScopeKind::Fixed),
                 retry_after,
             }
             .into_response();
         }
-        let delay = rate_limiter::progressive_delay_for(pair.count);
+        let delay = attempt.delay();
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
         if bearer_matches(&headers, token) {
+            attempt.release();
             return next.run(request).await.into_response();
         }
-        // A full key table counts nothing; the plain refusal still waits the longest delay.
-        if pair.table_full {
-            tokio::time::sleep(rate_limiter::MAX_PROGRESSIVE_DELAY).await;
-        } else if rl.record_key_failure(&ip, key) {
+        let failed = attempt.fail();
+        if !failed.locked.is_empty() {
             tracing::warn!(
                 "SECURITY | event=metrics_brute_force_lockout | scope=bearer | ip={} | attempts={}",
                 ip,
-                rl.key_failure_count(&ip, key)
+                failed.count
             );
         }
     }
