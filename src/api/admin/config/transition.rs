@@ -105,6 +105,9 @@ pub(crate) struct TransitionError {
     /// The structured part of the refusal body, when the refusal has one
     /// (`atomic_writes`: [`crate::coordination::atomicity::AtomicityRefusal::details`]).
     pub details: Option<serde_json::Value>,
+    /// The downgrades that no confirmation covers (`encryption_downgrades`
+    /// in the refusal body).
+    pub downgrades: Vec<crate::config::EncryptionDowngrade>,
 }
 
 impl TransitionError {
@@ -114,6 +117,7 @@ impl TransitionError {
             status: axum::http::StatusCode::CONFLICT,
             message: message.into(),
             details: None,
+            downgrades: Vec::new(),
         }
     }
 }
@@ -125,6 +129,7 @@ impl From<String> for TransitionError {
             status: axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             message,
             details: None,
+            downgrades: Vec::new(),
         }
     }
 }
@@ -137,6 +142,7 @@ impl From<crate::coordination::atomicity::AtomicityRefusal> for TransitionError 
             status: axum::http::StatusCode::CONFLICT,
             message: r.message(),
             details: Some(r.details()),
+            downgrades: Vec::new(),
         }
     }
 }
@@ -547,6 +553,23 @@ impl GateInputs {
     }
 }
 
+/// The refusal of the static gates. The downgrade list rides along only when
+/// no other gate refused too: a client that confirms them must not hide the rest.
+fn gate_refusal(
+    fatal: Vec<String>,
+    downgrades: Vec<crate::config::EncryptionDowngrade>,
+) -> TransitionError {
+    let only_downgrades = fatal.len() == downgrades.len();
+    TransitionError {
+        downgrades: if only_downgrades {
+            downgrades
+        } else {
+            Vec::new()
+        },
+        ..format!("config refused: {}", fatal.join("; ")).into()
+    }
+}
+
 /// The gates of [`transition_gates`] that need no I/O. The validate
 /// endpoints run them too, so a validate answers what the apply would (the
 /// backend probes and the declarative DB validation run on apply only).
@@ -554,7 +577,7 @@ pub(super) fn static_transition_gates(
     old_cfg: &crate::config::Config,
     new_cfg: &crate::config::Config,
     inputs: &GateInputs,
-) -> Result<(), String> {
+) -> Result<(), TransitionError> {
     let absent_buckets = &inputs.absent;
     // Every writer meets the frozen set here, the background ones too.
     super::write::frozen_check(old_cfg, new_cfg, inputs.writer)?;
@@ -571,7 +594,9 @@ pub(super) fn static_transition_gates(
     fatal.extend(new_cfg.dropped_backend_keys(old_cfg, &inputs.key_removals));
     // A bucket that would store plaintext where it encrypted needs an
     // explicit confirmation (issue #116 P3).
-    fatal.extend(new_cfg.unconfirmed_encryption_downgrades(old_cfg, inputs.downgrades.as_deref()));
+    let downgrades =
+        new_cfg.unconfirmed_encryption_downgrades(old_cfg, inputs.downgrades.as_deref());
+    fatal.extend(downgrades.iter().map(|d| d.message()));
     // A webhook URL that every delivery would refuse: refuse the apply that
     // adds it, instead of failing (and retrying) every event later.
     fatal.extend(
@@ -585,7 +610,7 @@ pub(super) fn static_transition_gates(
             .destination_gate(&old_cfg.event_delivery),
     );
     if !fatal.is_empty() {
-        return Err(format!("config refused: {}", fatal.join("; ")));
+        return Err(gate_refusal(fatal, downgrades));
     }
     // S8: the boot refuses a sync bucket without DGP_CONFIG_DB_KEY; an apply
     // must not set one up for the next restart either.
@@ -594,7 +619,7 @@ pub(super) fn static_transition_gates(
         new_cfg.config_sync_bucket.as_deref(),
         crate::config::process_env(crate::config_db::key::CONFIG_DB_KEY_ENV).as_deref(),
     )
-    .map_err(|e| format!("config refused: {e}"))
+    .map_err(|e| format!("config refused: {e}").into())
 }
 
 /// The `(backend, real bucket)` pairs that the storage lists, when `cfg` has
@@ -1367,6 +1392,34 @@ mod transition_order_tests {
 }
 
 #[cfg(test)]
+mod gate_refusal_tests {
+    use super::gate_refusal;
+    use crate::config::{DowngradeKind, EncryptionDowngrade};
+
+    fn downgrade() -> EncryptionDowngrade {
+        EncryptionDowngrade {
+            subject: "releases".into(),
+            kind: DowngradeKind::Bucket,
+            name: Some("releases".into()),
+            before: "aes256-gcm-proxy".into(),
+        }
+    }
+
+    /// A client that confirms the downgrades must not hide another refusal.
+    #[test]
+    fn the_list_rides_only_when_downgrades_are_the_sole_refusal() {
+        let sole = gate_refusal(vec![downgrade().message()], vec![downgrade()]);
+        assert_eq!(sole.downgrades.len(), 1);
+        let mixed = gate_refusal(
+            vec![downgrade().message(), "backend 'x' has no key".into()],
+            vec![downgrade()],
+        );
+        assert!(mixed.downgrades.is_empty());
+        assert!(mixed.message.contains("backend 'x' has no key"));
+    }
+}
+
+#[cfg(test)]
 mod keyless_proxy_gate_tests {
     use super::{static_transition_gates, GateInputs};
     use crate::config::{BackendEncryptionConfig, Config};
@@ -1484,7 +1537,7 @@ mod keyless_proxy_gate_tests {
         let err = static_transition_gates(&old, &keyless, &inputs(&[]))
             .expect_err("a keyless proxy backend must be refused");
         assert!(
-            err.contains("backend 'default'") && err.contains("DGP_ENCRYPTION_KEY"),
+            err.message.contains("backend 'default'") && err.message.contains("DGP_ENCRYPTION_KEY"),
             "the refusal names the backend and the env var: {err}"
         );
 

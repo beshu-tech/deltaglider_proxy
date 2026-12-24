@@ -409,6 +409,7 @@ async fn run_setup(
                 persist_error: None,
                 conversions: Vec::new(),
                 atomic_writes: None,
+                encryption_downgrades: Vec::new(),
             },
         ),
         outcome => super::document_level::shape_apply(outcome),

@@ -129,6 +129,10 @@ pub struct SectionApplyResponse {
     /// probe result in plain words and the doc link.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub atomic_writes: Option<serde_json::Value>,
+    /// The downgrades that a refused change makes and no confirmation
+    /// covers: one per bucket, backend or default route.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
 }
 
 /// Build an early-return rejection response for the section endpoints.
@@ -145,6 +149,7 @@ fn reject(status: StatusCode, error: impl Into<String>) -> Response {
         status,
         Json(SectionApplyResponse {
             atomic_writes: None,
+            encryption_downgrades: Vec::new(),
             ok: false,
             existing_warnings: Vec::new(),
             warnings: vec![],
@@ -357,6 +362,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             };
             let body = SectionApplyResponse {
                 atomic_writes: r.details,
+                encryption_downgrades: r.downgrades.into_vec(),
                 ok: false,
                 warnings,
                 existing_warnings: existing,
@@ -379,6 +385,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
         } => {
             let body = SectionApplyResponse {
                 atomic_writes: None,
+                encryption_downgrades: Vec::new(),
                 ok: true,
                 warnings: [w.preserve, w.env, w.check_new, w.preview].concat(),
                 existing_warnings: w.existing,
@@ -417,6 +424,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             };
             let body = SectionApplyResponse {
                 atomic_writes: None,
+                encryption_downgrades: Vec::new(),
                 ok: true,
                 warnings: [w.preserve, w.env, w.check_new, w.transition]
                     .concat()

@@ -539,7 +539,13 @@ pub(crate) async fn start_migrate(
         let confirmed = crate::config::confirmed_downgrades(Some(headers));
         let downgrades = flipped.unconfirmed_encryption_downgrades(&cfg, Some(&confirmed));
         if !downgrades.is_empty() {
-            return Err(AdminError::invalid(downgrades.join("; ")));
+            return Err(AdminError::invalid(
+                downgrades
+                    .iter()
+                    .map(|d| d.message())
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ));
         }
         MigrateParams {
             disk_wait: false,

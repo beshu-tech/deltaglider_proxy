@@ -38,6 +38,11 @@ export function suggestCopyName(source: string, existing: readonly string[]): st
   return n;
 }
 
+/** Why a copy cannot take `name`, or null: the rule of both UIs' Duplicate dialogs. */
+export function cloneNameProblem(name: string, noun: 'user' | 'group', existing: readonly string[]): string | null {
+  return iamNameError(name) ?? (existing.includes(name) ? `A ${noun} named ${name} exists. Choose another name.` : null);
+}
+
 /**
  * The server's name refusal as a field sentence, or null when it is another error: a 400 ("user name …" /
  * "group name …") or a 409 that says a name of this kind exists.

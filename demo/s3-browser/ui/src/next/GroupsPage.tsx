@@ -9,7 +9,7 @@ import { isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
-import { useGroups } from '../queries/groups';
+import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { saveGroup } from '../queries/rowWrites';
 import { useUsers } from '../queries/users';
@@ -27,6 +27,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { Badge } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { failureSentence } from './errorText';
+import { DuplicateDialog } from './DuplicateDialog';
 import { AddMembersDialog, NewGroupDialog, RenameGroupDialog } from './GroupDialogs';
 import {
   deleteGroupText,
@@ -131,6 +132,8 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
   useSessionExpiredOn(groups.error, onSessionExpired);
   const phone = useIsNarrow(BREAKPOINT.phone);
   const [deleting, setDeleting] = useState<IamGroup | null>(null);
+  const [duplicating, setDuplicating] = useState<IamGroup | null>(null);
+  const cloneGroup = useCloneGroup();
   const remove = useDeleteGroupWork(onSessionExpired, () => setDeleting(null));
   const { q, sort } = parseGroupsQuery(search);
   const all = useMemo(() => groups.data ?? [], [groups.data]);
@@ -138,6 +141,22 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
 
   const setQuery = (next: { q?: string; sort?: typeof sort }) =>
     navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: groupSortValue(next.sort ?? sort) || null }), { replace: true });
+
+  const duplicate = async (g: IamGroup, name: string, copyMembers: boolean): Promise<string | null> => {
+    try {
+      const copy = await cloneGroup.mutateAsync({ id: g.id, name, copyMembers });
+      setDuplicating(null);
+      toast({ title: `Group ${copy.name} created` });
+      navigate(groupHref(copy.name));
+      return null;
+    } catch (e) {
+      if (isSessionExpired(e)) {
+        onSessionExpired();
+        return null;
+      }
+      return failureSentence(e, 'The proxy did not duplicate the group');
+    }
+  };
 
   const columns: Column<IamGroup, GroupColumn | 'description' | 'rules' | 'menu'>[] = [
     {
@@ -182,7 +201,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
             labelHidden: true,
             control: true,
             render: (g: IamGroup) => {
-              const sections: MenuEntry[][] = [[{ id: 'delete', label: 'Delete Group…', onAction: () => setDeleting(g) }]];
+              const sections: MenuEntry[][] = [[{ id: 'duplicate', label: 'Duplicate Group…', onAction: () => setDuplicating(g) }, { id: 'delete', label: 'Delete Group…', onAction: () => setDeleting(g) }]];
               return <MenuButton label={`${g.name} Menu`} icon="more" sections={sections} />;
             },
           },
@@ -247,6 +266,16 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
             toast({ title: `Group ${created.name} created` });
             navigate(groupHref(created.name));
           }}
+        />
+      )}
+      {duplicating && !readOnly && (
+        <DuplicateDialog
+          noun="group"
+          source={duplicating.name}
+          existing={all.map((g) => g.name)}
+          members={duplicating.member_ids.length}
+          onConfirm={(name, copyMembers) => duplicate(duplicating, name, copyMembers)}
+          onCancel={() => setDuplicating(null)}
         />
       )}
       <DeleteGroupDialog group={deleting} onCancel={() => setDeleting(null)} onDelete={remove} />

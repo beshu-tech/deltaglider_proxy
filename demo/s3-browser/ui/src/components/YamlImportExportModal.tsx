@@ -24,7 +24,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { LinkifiedText } from './LinkifiedText';
-import { Alert, Button, Space, Typography, Tag, Input } from 'antd';
+import { Alert, Button, Checkbox, Space, Typography, Tag, Input } from 'antd';
 import { GuardedModal } from './GuardedModal';
 import { CopyOutlined, CheckOutlined, UploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import {
@@ -41,6 +41,8 @@ import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
 import { persistFailureText } from '../applySection';
 import { warningSentence } from '../next/settingWrite';
+import { downgradeSentence } from '../encryptionDowngrade';
+import { useDowngradeConfirm } from '../useDowngradeConfirm';
 
 const { Text, Paragraph } = Typography;
 
@@ -64,8 +66,13 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
   const { copy, copied } = useCopyToClipboard();
   const [validated, setValidated] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
+  // The subjects that the validated text was checked with: the apply sends the same list.
+  const [checkedWith, setCheckedWith] = useState<string[]>([]);
+  const downgrades = useDowngradeConfirm();
+  const { reset: resetDowngrades, listed: listDowngrades } = downgrades;
   const [applyResult, setApplyResult] = useState<ConfigApplyResponse | null>(null);
   const textAreaRef = useRef<TextAreaRef>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
 
   // Reset state whenever the modal opens or the mode changes.
   useEffect(() => {
@@ -75,6 +82,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     setWarnings([]);
     setValidated(false);
     setApplyResult(null);
+    resetDowngrades();
     if (mode === 'export') {
       setLoading(true);
       exportConfigYaml()
@@ -94,14 +102,14 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     return () => {
       cancelled = true;
     };
-  }, [open, mode]);
+  }, [open, mode, resetDowngrades]);
 
   const handleCopy = useCallback(
     () => copy(yaml, { successMessage: 'Copied configuration YAML to clipboard' }),
     [copy, yaml]
   );
 
-  const handleValidate = useCallback(async () => {
+  const handleValidate = useCallback(async (confirm: string[] = []) => {
     setError(null);
     setWarnings([]);
     setValidated(false);
@@ -112,11 +120,14 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     setLoading(true);
     try {
       const read = await getConfigDocumentVersion();
-      const resp = await validateConfigYaml(yaml);
+      const resp = await validateConfigYaml(yaml, { downgrades: confirm });
       setVersion(read);
       setWarnings(resp.warnings || []);
       if (resp.ok) {
+        setCheckedWith(confirm);
         setValidated(true);
+      } else if (resp.encryption_downgrades?.length) {
+        listDowngrades(resp.encryption_downgrades);
       } else if (resp.error) {
         setError({ text: resp.error });
       }
@@ -125,13 +136,18 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     } finally {
       setLoading(false);
     }
-  }, [yaml]);
+  }, [yaml, listDowngrades]);
 
   const handleApply = useCallback(async () => {
     setError(null);
     setLoading(true);
     try {
-      const resp = await applyConfigYaml(yaml, version);
+      const resp = await applyConfigYaml(yaml, version, { downgrades: checkedWith });
+      if (!resp.applied && resp.encryption_downgrades?.length) {
+        setValidated(false);
+        listDowngrades(resp.encryption_downgrades);
+        return;
+      }
       setApplyResult(resp);
       if (!resp.applied) {
         setError({ text: resp.error || 'The proxy did not apply the YAML and gave no reason.' });
@@ -148,7 +164,13 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     } finally {
       setLoading(false);
     }
-  }, [yaml, onApplied, version]);
+  }, [yaml, onApplied, version, checkedWith, listDowngrades]);
+
+  const confirming = !validated && downgrades.rows.length > 0;
+  // The list sits below the long text: bring it into view when the refusal arrives.
+  useEffect(() => {
+    if (confirming) confirmRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [confirming, downgrades.rows.length]);
 
   // The refusal is said once: a warning that the error already holds is not listed again.
   const shownWarnings = warnings.filter((w) => !error || !error.text.includes(w.replace(/\.$/, '')));
@@ -247,6 +269,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
               setError(null);
               setWarnings([]);
               setApplyResult(null);
+              resetDowngrades();
             }}
             rows={18}
             placeholder={'admission:\n  blocks: []\naccess:\n  iam_mode: gui\nstorage:\n  filesystem: /var/dgp\nadvanced:\n  cache_size_mb: 2048\n'}
@@ -276,6 +299,25 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
               showIcon
             />
           )}
+          {confirming && (
+            <div ref={confirmRef}>
+            <Alert
+              type="warning"
+              showIcon
+              title="Encryption turns off"
+              description={
+                <Space orientation="vertical" size={4}>
+                  <Text>Tick each change that you confirm. Objects that are stored now keep their encryption.</Text>
+                  {downgrades.rows.map((d) => (
+                    <Checkbox key={d.subject} checked={downgrades.isTicked(d.subject)} disabled={loading} onChange={(e) => downgrades.toggle(d.subject, e.target.checked)}>
+                      {downgradeSentence(d)}
+                    </Checkbox>
+                  ))}
+                </Space>
+              }
+            />
+            </div>
+          )}
           {shownWarnings.length > 0 && (
             <Alert
               type="warning"
@@ -296,7 +338,14 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             <Alert
               type="success"
               title="YAML is valid"
-              description="Click Apply to swap the running config."
+              description={
+                <Space orientation="vertical" size={2}>
+                  <Text>Click Apply to swap the running config.</Text>
+                  {downgrades.rows.filter((d) => checkedWith.includes(d.subject)).map((d) => (
+                    <Text key={d.subject} strong>Confirmed: {downgradeSentence(d)}</Text>
+                  ))}
+                </Space>
+              }
               showIcon
             />
           )}
@@ -325,9 +374,15 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
 
           <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
             <Button onClick={onClose}>Close</Button>
-            <Button onClick={handleValidate} loading={loading} disabled={!yaml.trim()}>
-              Validate
-            </Button>
+            {confirming ? (
+              <Button danger onClick={() => void handleValidate(downgrades.ticked)} loading={loading} disabled={downgrades.ticked.length === 0}>
+                Confirm and Validate Again
+              </Button>
+            ) : (
+              <Button onClick={() => void handleValidate()} loading={loading} disabled={!yaml.trim()}>
+                Validate
+              </Button>
+            )}
             <Button
               type="primary"
               onClick={handleApply}

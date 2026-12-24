@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Checkbox, Input, Typography } from 'antd';
 import { GuardedModal } from './GuardedModal';
-import { IAM_NAME_HELP, iamNameError, suggestCopyName } from '../userName';
+import { cloneNameProblem, IAM_NAME_HELP, suggestCopyName } from '../userName';
 import FormLabel from './FormLabel';
 
 const { Text } = Typography;
@@ -23,7 +23,7 @@ interface Props {
 export default function CloneNameModal({ noun, source, existing, members = 0, busy, onConfirm, onCancel }: Props) {
   const [name, setName] = useState(() => suggestCopyName(source, existing));
   const [copyMembers, setCopyMembers] = useState(false);
-  const problem = iamNameError(name) ?? (existing.includes(name) ? `A ${noun} named ${name} exists. Choose another name.` : null);
+  const problem = cloneNameProblem(name, noun, existing);
   const submit = () => {
     if (!problem && !busy) onConfirm(name, copyMembers);
   };

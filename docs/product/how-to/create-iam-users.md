@@ -103,7 +103,7 @@ The rotation ends every session that signed in with the old keys. When you rotat
 
 If a client cannot accept a short period of `403` responses while you roll out the new secret, overlap two credentials instead:
 
-1. Click **Duplicate user with fresh credentials** (the copy icon) on the row of the user. The copy gets the name `<name>-copy` (`ci-uploader-copy`), fresh keys, the same permissions, and the same groups, and the dialog shows its secret once. When that name is in use, the copy gets `<name>-copy2`, then `<name>-copy3`, and so on. The admin API does the same with `POST /_/api/admin/users/:id/clone`.
+1. Open the menu of the user row, and choose **Duplicate User With Fresh Credentials…** (new interface), or click **Duplicate user with fresh credentials** (the copy icon) on the row of the user (classic interface). A dialog asks for the name of the copy and suggests `<name>-copy` (`ci-uploader-copy`); when that name is in use, it suggests `<name>-copy2`, then `<name>-copy3`, and so on. Nothing is created until you click **Duplicate User**. The copy gets fresh keys, the same permissions, and the same groups, and the dialog shows its secret once. The admin API does the same with `POST /_/api/admin/users/:id/clone`.
 
    ![The list of users; the box marks the Duplicate user with fresh credentials button on the ci-uploader row.](/_/screenshots/iam-users-duplicate.webp)
 
@@ -124,7 +124,7 @@ In the admin UI:
 
    ![The form of a new Engineering group; callout 1 marks the New group button at the top right, callout 2 the Name field, callout 3 the rule that allows List and Read on releases/*, callout 4 the members dana and backup-bot, and callout 5 the Create group button.](/_/screenshots/iam-groups-new-form.webp)
 
-To start a group from an existing one, click **Duplicate group** (the copy icon) on its row. The copy gets the name `<name>-copy` and the same rules. When the group has members, the page asks whether the copy gets them too: click **Copy members** or **No members**.
+To start a group from an existing one, open the menu of its row and choose **Duplicate Group…** (new interface), or click **Duplicate group** (the copy icon) on its row (classic interface). A dialog asks for the name of the copy and suggests `<name>-copy`. The copy gets the same rules. When the group has members, the dialog has a box that asks whether the copy gets them too: tick **Copy the N members into the new group**, or leave it empty. Nothing is created until you click **Duplicate Group**.
 
 Members get the rules of the group in addition to their direct rules, and a Deny from either source wins. The user form of `dana` then lists `Engineering` under **Groups & Inherited Access**, next to the effective permissions. If you use SSO, mapping rules can add people to `Engineering` automatically when they sign in. See [How to set up OAuth/OIDC single sign-on](set-up-sso.md).
 

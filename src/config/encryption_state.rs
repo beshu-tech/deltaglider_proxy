@@ -153,6 +153,67 @@ impl std::fmt::Display for Subject {
     }
 }
 
+/// What a refused downgrade names: a bucket, a backend or the default route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DowngradeKind {
+    Bucket,
+    Backend,
+    DefaultRoute,
+}
+
+/// One downgrade that a change makes and no confirmation covers. The
+/// refusal body carries these as `encryption_downgrades`, so a client
+/// never parses the message text.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct EncryptionDowngrade {
+    /// The confirmation token: the value that the confirm header carries.
+    pub subject: String,
+    pub kind: DowngradeKind,
+    /// The bucket or backend name; absent for the default route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// How the subject encrypted before (key ids only).
+    pub before: String,
+}
+
+impl EncryptionDowngrade {
+    fn of(c: &EncryptionChange) -> Self {
+        let (kind, name) = match &c.subject {
+            Subject::Bucket(b) => (DowngradeKind::Bucket, Some(b.clone())),
+            Subject::Backend(n) => (DowngradeKind::Backend, Some(n.clone())),
+            Subject::DefaultRoute => (DowngradeKind::DefaultRoute, None),
+        };
+        Self {
+            subject: c.subject.to_string(),
+            kind,
+            name,
+            before: c.before.describe(),
+        }
+    }
+
+    /// The refusal sentence of this downgrade (the CLI and logs read it).
+    pub fn message(&self) -> String {
+        let what = match (&self.kind, &self.name) {
+            (DowngradeKind::Bucket, Some(b)) => format!("bucket '{b}'"),
+            (DowngradeKind::Backend, Some(n)) => {
+                format!("every bucket on backend '{n}' without its own encryption block")
+            }
+            _ => "every bucket that the config does not name (they follow the default \
+                  backend)"
+                .to_string(),
+        };
+        format!(
+            "this change makes {what} store new objects in plaintext (it encrypted with \
+             {} before). A downgrade needs an explicit confirmation: send the change again \
+             with the header `X-DGP-Confirm-Encryption-Downgrade: {}` (`config apply \
+             --confirm-encryption-downgrade {}`). Objects stored before keep their \
+             encryption",
+            self.before, self.subject, self.subject
+        )
+    }
+}
+
 /// One subject whose write encryption a config change changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncryptionChange {
@@ -420,40 +481,18 @@ impl Config {
         &self,
         old: &Config,
         confirmed: Option<&[String]>,
-    ) -> Vec<String> {
+    ) -> Vec<EncryptionDowngrade> {
         let Some(confirmed) = confirmed else {
             return Vec::new();
         };
         let cleared = |c: &EncryptionChange| c.kind == EncryptionChangeKind::Cleared;
         let changes = self.encryption_changes(old);
-        let mut errors = Vec::new();
-        for c in changes.iter().filter(|c| cleared(c)) {
-            if c.confirmed_by(confirmed) || c.covered_by(&changes, cleared) {
-                continue;
-            }
-            let what = match &c.subject {
-                Subject::Bucket(b) => format!("bucket '{b}'"),
-                Subject::DefaultRoute => {
-                    "every bucket that the config does not name (they follow the default \
-                     backend)"
-                        .to_string()
-                }
-                Subject::Backend(name) => {
-                    format!("every bucket on backend '{name}' without its own encryption block")
-                }
-            };
-            errors.push(format!(
-                "this change makes {what} store new objects in plaintext (it encrypted with \
-                 {} before). A downgrade needs an explicit confirmation: send the change again \
-                 with the header `X-DGP-Confirm-Encryption-Downgrade: {}` (`config apply \
-                 --confirm-encryption-downgrade {}`). Objects stored before keep their \
-                 encryption",
-                c.before.describe(),
-                c.subject,
-                c.subject
-            ));
-        }
-        errors
+        changes
+            .iter()
+            .filter(|c| cleared(c))
+            .filter(|c| !(c.confirmed_by(confirmed) || c.covered_by(&changes, cleared)))
+            .map(EncryptionDowngrade::of)
+            .collect()
     }
 
     /// Where a change from `old` to `self` makes the proxy encrypt with a
@@ -711,7 +750,9 @@ mod tests {
         );
         let errs = gate(&none, &old, &[]);
         assert_eq!(errs.len(), 1, "{errs:?}");
-        assert!(errs[0].contains("X-DGP-Confirm-Encryption-Downgrade: releases"));
+        assert!(errs[0]
+            .message()
+            .contains("X-DGP-Confirm-Encryption-Downgrade: releases"));
         assert!(gate(&none, &old, &["releases"]).is_empty());
         assert!(gate(&none, &old, &["downloads"]).len() == 1);
         // Override removed: the bucket falls back to plaintext local-disk.
@@ -731,7 +772,7 @@ mod tests {
         let plain_backend = cfg("", "    releases: { backend: local-disk }\n");
         let errs = gate(&plain_backend, &enc_backend, &[]);
         assert_eq!(errs.len(), 1, "{errs:?}");
-        assert!(errs[0].contains("backend:local-disk"), "{errs:?}");
+        assert!(errs[0].message().contains("backend:local-disk"), "{errs:?}");
         assert!(gate(&plain_backend, &enc_backend, &["backend:local-disk"]).is_empty());
         // An upgrade and a rotation need nothing.
         assert!(gate(&old, &removed, &[]).is_empty());
@@ -760,7 +801,10 @@ mod tests {
             "{changes:?}"
         );
         let errs = plain_default.unconfirmed_encryption_downgrades(&enc_default, Some(&[]));
-        assert!(errs.iter().any(|e| e.contains("route:default")), "{errs:?}");
+        assert!(
+            errs.iter().any(|e| e.subject == "route:default"),
+            "{errs:?}"
+        );
         assert!(plain_default
             .unconfirmed_encryption_downgrades(&enc_default, Some(&["route:default".into()]))
             .is_empty());
@@ -772,7 +816,10 @@ mod tests {
         .unwrap();
         let named = cfg("", "    releases: { backend: local-disk }\n");
         let errs = named.unconfirmed_encryption_downgrades(&only, Some(&[]));
-        assert!(errs.iter().any(|e| e.contains("route:default")), "{errs:?}");
+        assert!(
+            errs.iter().any(|e| e.subject == "route:default"),
+            "{errs:?}"
+        );
     }
 
     /// Two configs with one key id and different key bytes differ (KCV).

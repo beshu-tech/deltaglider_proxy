@@ -204,6 +204,10 @@ pub(super) struct Rejection {
     /// change refused for lack of atomic writes, N2); every surface puts
     /// it in its body as `atomic_writes`.
     pub details: Option<serde_json::Value>,
+    /// The downgrades that no confirmation covers; every surface puts
+    /// them in its body as `encryption_downgrades`.
+    /// Boxed: a `Rejection` rides in `Result`s (clippy `result_large_err`).
+    pub downgrades: Box<[crate::config::EncryptionDowngrade]>,
 }
 
 impl Rejection {
@@ -215,6 +219,7 @@ impl Rejection {
             warnings: Box::default(),
             diff: None,
             details: None,
+            downgrades: Box::default(),
         }
     }
 }
@@ -290,13 +295,14 @@ pub(super) async fn run(
                 .await,
             ) {
                 // What the apply would refuse, a validate refuses too.
-                Err(error) => Outcome::Rejected(Rejection {
+                Err(e) => Outcome::Rejected(Rejection {
                     stage: Stage::Transition,
-                    status: StatusCode::UNPROCESSABLE_ENTITY,
-                    error,
+                    status: e.status,
+                    error: e.message,
                     warnings: Box::new(p.warnings),
                     diff: p.diff,
-                    details: None,
+                    details: e.details,
+                    downgrades: e.downgrades.into_boxed_slice(),
                 }),
                 Ok(()) => match dry_run_gates(state, &old, &p.new_cfg).await {
                     Err(e) => Outcome::Rejected(Rejection {
@@ -306,6 +312,7 @@ pub(super) async fn run(
                         warnings: Box::new(p.warnings),
                         diff: p.diff,
                         details: e.details,
+                        downgrades: e.downgrades.into_boxed_slice(),
                     }),
                     Ok(conversions) => {
                         if write.surface.section().is_some() {
@@ -530,6 +537,7 @@ async fn apply_locked(
                 warnings: Box::new(warnings),
                 diff,
                 details: e.details,
+                downgrades: e.downgrades.into_boxed_slice(),
             });
         }
     };
@@ -659,6 +667,7 @@ pub(super) fn prepare_with_refs(
                 warnings: Box::new(w),
                 diff: None,
                 details: None,
+                downgrades: Box::default(),
             })
         };
     }

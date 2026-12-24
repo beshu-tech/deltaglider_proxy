@@ -16,14 +16,16 @@ import { isZipFile } from '../components/admin/backupFile';
 import { RESTORE_IAM_MODES, RESTORE_MODES, restoreSummaryLines } from '../components/admin/backupRestore';
 import { YAML_SECTIONS } from '../configSections';
 import { iamChangeCount, iamChangeLines } from '../iamImportSummary';
+import { downgradeSentence } from '../encryptionDowngrade';
 import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
-import { ActionRow, BoxedGroup, PropertyRow, RadioRows, SelectRow, TextAreaRow } from '../kit/BoxedList';
+import { ActionRow, BoxedGroup, CheckRow, PropertyRow, RadioRows, SelectRow, TextAreaRow } from '../kit/BoxedList';
 import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { useIamMode } from '../queries/config';
 import { writeClipboard } from '../useCopyToClipboard';
+import { useDowngradeConfirm } from '../useDowngradeConfirm';
 import { useSaveText } from './useObjectActions';
 import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
 import { Callout, DialogStatus, Note } from './DialogParts';
@@ -144,14 +146,26 @@ const YAML_WORDS = {
 const SETTINGS_CONFLICT = 'The configuration changed after the check, so nothing was saved. Check the YAML again';
 const IAM_CONFLICT = 'The users, groups, providers or rules changed after the check, so nothing was saved. Check the YAML again';
 
-/** Change the whole configuration from YAML: check it, then apply and save the text that was checked. */
+const noPeriod = (sentence: string) => sentence.replace(/\.$/, '');
+
+/**
+ * Change the whole configuration from YAML: check it, then apply and save the text that was checked.
+ * A change that turns encryption off is refused until each subject has its own tick: the confirm
+ * check sends the same text with exactly the ticked subjects, and the server judges it again.
+ */
 export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base & { onDone: (answer: WriteAnswer) => void }) {
   const qc = useQueryClient();
   const note = useId();
   const [yaml, setYaml] = useState('');
-  const flow = useReviewedSettingsYaml(onSessionExpired, { ...YAML_WORDS, conflict: SETTINGS_CONFLICT }, () => qc.invalidateQueries());
+  const downgrades = useDowngradeConfirm();
+  const flow = useReviewedSettingsYaml(onSessionExpired, { ...YAML_WORDS, conflict: SETTINGS_CONFLICT }, () => qc.invalidateQueries(), downgrades.listed);
   const staged = flow.reviewed;
   const warnings = staged?.plan ?? null;
+  const confirming = !staged && downgrades.rows.length > 0;
+  const confirmed = staged ? downgrades.rows.filter((d) => staged.confirm.includes(d.subject)) : [];
+  const check = confirming
+    ? { label: 'Confirm and Check Again', onPress: () => void flow.review(yaml, null, downgrades.ticked), isDisabled: downgrades.ticked.length === 0, isPending: flow.busy, variant: 'destructive' as const }
+    : { label: 'Check YAML', onPress: () => void flow.review(yaml, null), isDisabled: !yaml.trim(), isPending: flow.busy };
   return (
     <ActionDialog
       title="Import Settings YAML"
@@ -163,7 +177,7 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
       action={
         staged
           ? { label: 'Apply and Save', onPress: () => void flow.apply((res) => onDone({ ok: true, warnings: res.warnings, requires_restart: res.requires_restart, persist_error: res.persist_error })), isPending: flow.busy, variant: 'destructive' }
-          : { label: 'Check YAML', onPress: () => void flow.review(yaml, null), isDisabled: !yaml.trim(), isPending: flow.busy }
+          : check
       }
       isBusy={flow.busy}
       status={<DialogStatus busy={flow.busy} busyText={staged ? 'Applying the YAML…' : 'Checking the YAML…'} error={flow.error} />}
@@ -171,6 +185,11 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
       {warnings ? (
         <>
           <Callout id={note}>The running configuration is replaced at once, and the file is written. Every setting that the YAML leaves out goes back to its default, except secrets: they stay as they are</Callout>
+          {confirmed.length > 0 && (
+            <BoxedGroup title="Confirmed">
+              {confirmed.map((d) => <PropertyRow key={d.subject} label={noPeriod(downgradeSentence(d))} />)}
+            </BoxedGroup>
+          )}
           {warnings.length === 0 ? (
             <Note><StatusText tone="ok">The YAML is valid</StatusText></Note>
           ) : (
@@ -180,9 +199,29 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
           )}
         </>
       ) : (
-        <BoxedGroup captionId={note} caption="A full document with the sections admission, access, storage and advanced. The proxy checks it first, with the rules of config lint">
-          <TextAreaRow label="Settings YAML" mono rows={12} value={yaml} onChange={setYaml} describedBy={note} placeholder={'storage:\n  filesystem: /var/dgp\nadvanced:\n  cache_size_mb: 2048'} />
-        </BoxedGroup>
+        <>
+          <BoxedGroup captionId={note} caption="A full document with the sections admission, access, storage and advanced. The proxy checks it first, with the rules of config lint">
+            <TextAreaRow
+              label="Settings YAML"
+              mono
+              rows={12}
+              value={yaml}
+              onChange={(text) => {
+                setYaml(text);
+                downgrades.reset();
+              }}
+              describedBy={note}
+              placeholder={'storage:\n  filesystem: /var/dgp\nadvanced:\n  cache_size_mb: 2048'}
+            />
+          </BoxedGroup>
+          {confirming && (
+            <BoxedGroup title="Encryption Turns Off" caption="Tick each change that you confirm. Objects that are stored now keep their encryption">
+              {downgrades.rows.map((d) => (
+                <CheckRow key={d.subject} title={noPeriod(downgradeSentence(d))} isSelected={downgrades.isTicked(d.subject)} onChange={(on) => downgrades.toggle(d.subject, on)} />
+              ))}
+            </BoxedGroup>
+          )}
+        </>
       )}
     </ActionDialog>
   );

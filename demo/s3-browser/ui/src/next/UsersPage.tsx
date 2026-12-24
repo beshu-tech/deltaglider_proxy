@@ -18,7 +18,7 @@ import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { saveGroup, saveUser } from '../queries/rowWrites';
-import { useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '../queries/users';
+import { useCloneUser, useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { userPresets } from '../userPresets';
@@ -42,6 +42,7 @@ import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
 import { selectedTitle } from './objectsView';
 import { leafCaption, settingsHref } from './settingsNav';
 import { EffectiveAccess } from './EffectiveAccess';
+import { DuplicateDialog } from './DuplicateDialog';
 import { AddToGroupDialog, NewUserDialog, PermissionRuleDialog, SecretDialog, type CreatedKeys } from './UserDialogs';
 import { useCopy } from './useObjectActions';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
@@ -150,10 +151,14 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   useSessionExpiredOn(users.error, onSessionExpired);
   const createUser = useCreateUser();
   const deleteUser = useDeleteUser();
+  const cloneUser = useCloneUser();
   const invalidate = useInvalidateIamLists();
   const phone = useIsNarrow(BREAKPOINT.phone);
   const qc = useQueryClient();
   const [deleting, setDeleting] = useState<IamUser | null>(null);
+  const [duplicating, setDuplicating] = useState<IamUser | null>(null);
+  // The keys of a copy: shown one time, in the dialog that follows the name.
+  const [duplicated, setDuplicated] = useState<CreatedKeys | null>(null);
   const signedInKey = useSignedInKey();
   // A created user's row takes focus once it is in the table (the New User button stays the fallback).
   const [focusUser, setFocusUser] = useState<string | null>(null);
@@ -199,6 +204,19 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       return null;
     } catch (e) {
       return failedText(e, 'The proxy did not delete the user', () => setDeleting(null));
+    }
+  };
+
+  const duplicate = async (u: IamUser, name: string): Promise<string | null> => {
+    try {
+      const copy = await cloneUser.mutateAsync({ id: u.id, name, copyGroupMemberships: true });
+      // The result holds the secret: it leaves the mutation cache once the dialog has it.
+      cloneUser.reset();
+      setDuplicating(null);
+      setDuplicated(keysOf(copy, { notes: [] }));
+      return null;
+    } catch (e) {
+      return failedText(e, 'The proxy did not duplicate the user', () => setDuplicating(null));
     }
   };
 
@@ -286,6 +304,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         ];
         if (!readOnly)
           sections.push([
+            { id: 'duplicate', label: 'Duplicate User With Fresh Credentials…', onAction: () => setDuplicating(u) },
             { id: 'enable', label: u.enabled ? 'Disable' : 'Enable', onAction: () => void setEnabled(u, !u.enabled), disabledReason: u.enabled && isSignedInUser(signedInKey, u) ? OWN_USER_REASON.disable : undefined },
             { id: 'delete', label: 'Delete User…', onAction: () => setDeleting(u), disabledReason: isSignedInUser(signedInKey, u) ? OWN_USER_REASON.delete : undefined },
           ]);
@@ -371,6 +390,19 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
             if (created) setFocusUser(created);
           }}
           onSessionExpired={onSessionExpired}
+        />
+      )}
+      {duplicating && !readOnly && (
+        <DuplicateDialog noun="user" source={duplicating.name} existing={all.map((u) => u.name)} onConfirm={(name) => duplicate(duplicating, name)} onCancel={() => setDuplicating(null)} />
+      )}
+      {duplicated && (
+        <SecretDialog
+          title="User Duplicated"
+          keys={duplicated}
+          onClose={() => {
+            setDuplicated(null);
+            setFocusUser(duplicated.user);
+          }}
         />
       )}
       <Dialog

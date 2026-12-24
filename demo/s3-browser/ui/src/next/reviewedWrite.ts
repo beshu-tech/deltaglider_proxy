@@ -12,6 +12,7 @@ import {
   validateFullIamYaml,
   validateSection,
   type ConfigApplyResponse,
+  type EncryptionDowngrade,
   type ConfirmHeaders,
   type IamImportSummary,
   type SectionApplyResponse,
@@ -61,7 +62,7 @@ async function reviewSection<S, T, X>(
   const { body: current, version } = await getSectionVersioned<T>(section);
   const planned = build({ section: current, extra: (await extra?.()) as X });
   const plan = await validateSection(section, planned.body, planned.confirm);
-  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm: planned.confirm, shown: planned.shown } } : { ok: false, error: plan.error };
+  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm: planned.confirm, shown: planned.shown } } : { ok: false, error: plan.error, downgrades: plan.encryption_downgrades };
 }
 
 /** The write of a reviewed change. `purge` adds the option of the same write; it is no part of the review. */
@@ -77,12 +78,13 @@ interface Words {
 }
 
 /** What a dry run answers: the frozen review, or the server's refusal. */
-export type ReviewOutcome<R> = { ok: true; reviewed: R } | { ok: false; error: string | undefined };
+export type ReviewOutcome<R> = { ok: true; reviewed: R } | { ok: false; error: string | undefined; downgrades?: EncryptionDowngrade[] };
 
 /** What a write answers; `error` is set when it is refused. */
 interface WriteAnswer {
   ok: boolean;
   error?: string;
+  encryption_downgrades?: EncryptionDowngrade[];
 }
 
 /**
@@ -90,7 +92,7 @@ interface WriteAnswer {
  * One request runs at a time. The review step shows `reviewed` and the
  * write sends that copy, never the inputs of the form.
  */
-function useReviewSteps<R>(onSessionExpired: () => void, words: Words, onConflict?: string) {
+function useReviewSteps<R>(onSessionExpired: () => void, words: Words, onConflict?: string, onDowngrades?: (list: EncryptionDowngrade[]) => void) {
   const [reviewed, setReviewed] = useState<R | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,12 +117,24 @@ function useReviewSteps<R>(onSessionExpired: () => void, words: Words, onConflic
     }
   };
 
+  /**
+   * A refusal that lists downgrades goes to `onDowngrades` when the dialog has a confirm control for them
+   * (it then shows no text); a dialog without one shows the plain text that the API layer made of it.
+   */
+  const refused = (error: string | undefined, downgrades: EncryptionDowngrade[] | undefined) => {
+    if (onDowngrades && downgrades && downgrades.length > 0) {
+      setReviewed(null);
+      setError(null);
+      onDowngrades(downgrades);
+    } else setError(words.refusal(error));
+  };
+
   /** Run the dry run; on success the dialog shows the review of exactly this copy. */
   const review = (dryRun: () => Promise<ReviewOutcome<R>>, onShown?: () => void) =>
     guard(async () => {
       const out = await dryRun();
       if (!out.ok) {
-        setError(words.refusal(out.error));
+        refused(out.error, out.downgrades);
         return;
       }
       setReviewed(out.reviewed);
@@ -133,7 +147,7 @@ function useReviewSteps<R>(onSessionExpired: () => void, words: Words, onConflic
       if (!reviewed) return;
       const res = await write(reviewed);
       if (!res.ok) {
-        setError(words.refusal(res.error));
+        refused(res.error, res.encryption_downgrades);
         return;
       }
       done(res);
@@ -177,6 +191,8 @@ export function useReviewedWrite<S>(section: SectionName, onSessionExpired: () =
 /** A text document after its review: the text that the dry run read, the version it was read at, and what it answered. */
 interface ReviewedDocument<P, S> {
   text: string;
+  /** The subjects that the user confirmed when the review started: the write sends the same list. */
+  confirm: string[];
   /** The version of the document at the dry run: the write sends it as If-Match. */
   version: string | null;
   plan: P;
@@ -191,33 +207,36 @@ interface ReviewedDocument<P, S> {
  */
 function useReviewedDocument<P, S, A extends WriteAnswer>(onSessionExpired: () => void, words: Words & { conflict: string }, ops: {
   /** Reads the version BEFORE the dry run, so the write is refused when the document moved after it. */
-  dryRun: (text: string) => Promise<{ ok: true; plan: P; version: string | null } | { ok: false; error: string | undefined }>;
-  write: (text: string, version: string | null) => Promise<A>;
-}) {
-  const steps = useReviewSteps<ReviewedDocument<P, S>>(onSessionExpired, words, words.conflict);
-  const review = (text: string, shown: S) =>
+  dryRun: (text: string, confirm: string[]) => Promise<{ ok: true; plan: P; version: string | null } | { ok: false; error: string | undefined; downgrades?: EncryptionDowngrade[] }>;
+  write: (text: string, version: string | null, confirm: string[]) => Promise<A>;
+}, onDowngrades?: (list: EncryptionDowngrade[]) => void) {
+  const steps = useReviewSteps<ReviewedDocument<P, S>>(onSessionExpired, words, words.conflict, onDowngrades);
+  const review = (text: string, shown: S, confirm: string[] = []) =>
     steps.review(async () => {
-      const out = await ops.dryRun(text);
-      return out.ok ? { ok: true, reviewed: { text, version: out.version, plan: out.plan, shown } } : out;
+      const out = await ops.dryRun(text, confirm);
+      return out.ok ? { ok: true, reviewed: { text, confirm, version: out.version, plan: out.plan, shown } } : out;
     });
-  const apply = (done: (answer: A) => void) => steps.apply((r) => ops.write(r.text, r.version), done);
+  const apply = (done: (answer: A) => void) => steps.apply((r) => ops.write(r.text, r.version, r.confirm), done);
   return { ...steps, review, apply };
 }
 
-/** The settings YAML: the dry run of the validator, then the apply of the same text. `warnings` is what the review lists. */
-export function useReviewedSettingsYaml(onSessionExpired: () => void, words: Words & { conflict: string }, afterApply: () => Promise<void>) {
+/**
+ * The settings YAML: the dry run of the validator, then the apply of the same text. `warnings` is what the review lists.
+ * A refusal that lists downgrades goes to `onDowngrades`; `review(text, null, subjects)` sends the same text with those confirmed.
+ */
+export function useReviewedSettingsYaml(onSessionExpired: () => void, words: Words & { conflict: string }, afterApply: () => Promise<void>, onDowngrades: (list: EncryptionDowngrade[]) => void) {
   return useReviewedDocument<string[], null, ConfigApplyResponse & WriteAnswer>(onSessionExpired, words, {
-    dryRun: async (text) => {
+    dryRun: async (text, confirm) => {
       const version = await getConfigDocumentVersion();
-      const res = await validateConfigYaml(text);
-      return res.ok ? { ok: true, plan: res.warnings ?? [], version } : { ok: false, error: res.error };
+      const res = await validateConfigYaml(text, { downgrades: confirm });
+      return res.ok ? { ok: true, plan: res.warnings ?? [], version } : { ok: false, error: res.error, downgrades: res.encryption_downgrades };
     },
-    write: async (text, version) => {
-      const res = await applyConfigYaml(text, version);
+    write: async (text, version, confirm) => {
+      const res = await applyConfigYaml(text, version, { downgrades: confirm });
       if (res.applied) await afterApply();
       return { ...res, ok: res.applied };
     },
-  });
+  }, onDowngrades);
 }
 
 /** The full IAM YAML: the dry run with the counts and the version of the IAM set it read, then the apply of the same text. */

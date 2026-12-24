@@ -71,6 +71,10 @@ pub struct ConfigValidateResponse {
     /// probe result in plain words and the doc link.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub atomic_writes: Option<serde_json::Value>,
+    /// The downgrades that a refused change makes and no confirmation
+    /// covers: one per bucket, backend or default route.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
 }
 
 #[derive(Serialize)]
@@ -108,6 +112,10 @@ pub struct ConfigApplyResponse {
     /// probe result in plain words and the doc link.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub atomic_writes: Option<serde_json::Value>,
+    /// The downgrades that a refused change makes and no confirmation
+    /// covers: one per bucket, backend or default route.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
 }
 
 /// Query params shared by `/config/export` and `/config/defaults`.
@@ -458,9 +466,10 @@ fn rejection_warnings(stage: Stage, w: Warnings) -> Vec<String> {
 /// The `/config/validate` body of a write outcome.
 fn shape_validate(result: WriteResult) -> Response {
     let WriteResult { outcome, refs } = result;
-    let refused = |status, error, warnings, atomic_writes| {
+    let refused = |status, error, warnings, atomic_writes, encryption_downgrades| {
         let body = ConfigValidateResponse {
             atomic_writes,
+            encryption_downgrades,
             ok: false,
             warnings,
             existing_warnings: Vec::new(),
@@ -475,6 +484,7 @@ fn shape_validate(result: WriteResult) -> Response {
             r.error,
             rejection_warnings(r.stage, *r.warnings),
             r.details,
+            r.downgrades.into_vec(),
         ),
         Outcome::Validated {
             warnings: w,
@@ -483,6 +493,7 @@ fn shape_validate(result: WriteResult) -> Response {
         } => {
             let body = ConfigValidateResponse {
                 atomic_writes: None,
+                encryption_downgrades: Vec::new(),
                 ok: true,
                 warnings: [w.check_new, w.preserve, w.env].concat(),
                 existing_warnings: w.existing,
@@ -497,6 +508,7 @@ fn shape_validate(result: WriteResult) -> Response {
             "internal: a dry run applied".to_string(),
             Vec::new(),
             None,
+            Vec::new(),
         ),
     }
 }
@@ -579,6 +591,7 @@ pub(crate) async fn apply_config_inner_with_env(
 pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse) {
     let refused = |error: String, warnings: Vec<String>| ConfigApplyResponse {
         atomic_writes: None,
+        encryption_downgrades: Vec::new(),
         applied: false,
         persisted: false,
         requires_restart: false,
@@ -610,6 +623,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
             let warnings = rejection_warnings(r.stage, *r.warnings);
             let mut resp = refused(error, warnings);
             resp.atomic_writes = r.details;
+            resp.encryption_downgrades = r.downgrades.into_vec();
             (r.status, resp)
         }
         Outcome::Applied {
@@ -635,6 +649,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
             };
             let resp = ConfigApplyResponse {
                 atomic_writes: None,
+                encryption_downgrades: Vec::new(),
                 applied: true,
                 persisted,
                 requires_restart: !restart.is_empty(),

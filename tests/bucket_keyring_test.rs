@@ -2085,6 +2085,100 @@ async fn a_downgrade_needs_confirmation_and_every_change_is_audited() {
     }
 }
 
+/// A refused downgrade names its subjects as data (`encryption_downgrades`):
+/// the section PUT, the document validate and the document apply carry the
+/// same list, so a client never parses the message. A confirmed subject
+/// leaves the list.
+#[tokio::test]
+async fn a_refused_downgrade_lists_its_subjects_as_data() {
+    let env = spawn(
+        Shape::NamedFs,
+        None,
+        &format!(
+            "    releases: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b }} }}\n    downloads: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KC}\", key_id: downloads-c }} }}\n"
+        ),
+        "",
+        "releases",
+    )
+    .await;
+    let endpoint = env.server.endpoint();
+    let want = |names: &[&str]| -> serde_json::Value {
+        json!(names
+            .iter()
+            .map(|n| json!({
+                "subject": n, "kind": "bucket", "name": n,
+                "before": format!("aes256-gcm-proxy (key id '{}')", if *n == "releases" { "releases-b" } else { "downloads-c" }),
+            }))
+            .collect::<Vec<_>>())
+    };
+
+    // Section PUT.
+    let none = |b: &str| json!({ "buckets": { b: { "encryption": { "mode": "none" } } } });
+    let (code, v) = env.storage_patch(none("releases")).await;
+    assert_eq!(code, 422, "{v}");
+    assert_eq!(v["encryption_downgrades"], want(&["releases"]), "{v}");
+
+    // Document: both buckets lose their block (the keys stay as legacy keys).
+    let file = std::fs::read_to_string(env.server.config_path()).unwrap();
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(&file).unwrap();
+    for b in ["releases", "downloads"] {
+        doc["storage"]["buckets"][b]
+            .as_mapping_mut()
+            .unwrap()
+            .remove("encryption");
+    }
+    doc["storage"]["backends"][0]["encryption"] = serde_yaml::from_str(&format!(
+        "{{ mode: none, legacy_key: \"{KB}\", legacy_key_id: releases-b }}"
+    ))
+    .unwrap();
+    let yaml = serde_yaml::to_string(&doc).unwrap();
+    let post = |path: &str, confirm: Option<&str>| {
+        let mut req = env
+            .admin
+            .post(format!("{endpoint}/_/api/admin/config/{path}"))
+            .json(&json!({ "yaml": yaml }));
+        if let Some(c) = confirm {
+            req = req.header("X-DGP-Confirm-Encryption-Downgrade", c);
+        }
+        req.send()
+    };
+    for path in ["validate", "apply"] {
+        let resp = post(path, None).await.unwrap();
+        let code = resp.status().as_u16();
+        let v: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(code, 422, "{path}: {v}");
+        let listed = v["encryption_downgrades"].as_array().unwrap();
+        let subjects: Vec<_> = listed
+            .iter()
+            .map(|d| d["subject"].as_str().unwrap())
+            .collect();
+        assert!(
+            subjects.contains(&"releases") && subjects.contains(&"downloads"),
+            "{path}: {v}"
+        );
+        assert!(listed.iter().all(|d| d["kind"] == "bucket"), "{path}: {v}");
+        // A confirmed subject leaves the list; the other stays.
+        let resp = post(path, Some("releases")).await.unwrap();
+        let v: serde_json::Value = resp.json().await.unwrap();
+        let left: Vec<_> = v["encryption_downgrades"]
+            .as_array()
+            .map(|a| a.iter().map(|d| d["subject"].as_str().unwrap()).collect())
+            .unwrap_or_default();
+        assert!(!left.contains(&"releases"), "{path}: {v}");
+    }
+    // A confirmed change answers with no list.
+    let (code, v) = env
+        .storage_patch_with(
+            none("releases"),
+            &[("X-DGP-Confirm-Encryption-Downgrade", "releases")],
+        )
+        .await;
+    assert!(
+        code == 200 && v.get("encryption_downgrades").is_none(),
+        "{code} {v}"
+    );
+}
+
 /// The migrate start judges the flip: a bucket that inherits an encrypting
 /// backend and moves to a plaintext one needs the confirmation (400
 /// without it); the flip then runs in the background, ungated.

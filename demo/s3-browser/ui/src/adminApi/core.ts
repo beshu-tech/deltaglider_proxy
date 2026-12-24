@@ -3,6 +3,9 @@ import type { DerivedLimits } from '../derivedLimits';
 import { ApiError, isSessionExpired, parseErrorBody, throwApiError } from '../errorHandling';
 import { loginFailureMessage, passwordChangeLockoutMessage, retryAfterSeconds } from '../loginError';
 import type { EnvOverride } from '../envOverrides';
+import { withPlainDowngrades, type EncryptionDowngrade } from '../encryptionDowngrade';
+
+export type { EncryptionDowngrade };
 import { BASE as APP_BASE } from '../urlState';
 import { isAccountLost } from '../adminFailure';
 import { noteAccountLost, requestRelogin } from '../sessionRelogin';
@@ -525,6 +528,8 @@ interface ConfigValidateResponse {
   ok: boolean;
   warnings: string[];
   error?: string;
+  /** Set on a refusal that only a confirmation lifts (see `EncryptionDowngrade`). */
+  encryption_downgrades?: EncryptionDowngrade[];
 }
 
 /**
@@ -532,9 +537,10 @@ interface ConfigValidateResponse {
  * runtime state is mutated. The "Import YAML" flow uses this before
  * showing a confirm-apply dialog.
  */
-export async function validateConfigYaml(yaml: string): Promise<ConfigValidateResponse> {
+export async function validateConfigYaml(yaml: string, confirm?: ConfirmHeaders): Promise<ConfigValidateResponse> {
   const path = '/api/admin/config/validate';
-  const res = await adminFetch(path, 'POST', { yaml });
+  const headers = confirmHeaderMap(confirm);
+  const res = await adminFetch(path, 'POST', { yaml }, undefined, Object.keys(headers).length > 0 ? headers : undefined);
   const refused = await refusalBody<ConfigValidateResponse>(res, (b) => b.ok === false);
   if (refused) return refused;
   if (!res.ok) await throwApiError(res, defaultContext(path));
@@ -553,7 +559,7 @@ export async function refusalBody<T>(res: Response, isRefusal: (body: T) => bool
   if (res.ok) return null;
   if (!(res.headers.get('content-type') || '').includes('application/json')) return null;
   const data = (await res.clone().json().catch(() => null)) as T | null;
-  return data !== null && typeof data === 'object' && isRefusal(data) ? data : null;
+  return data !== null && typeof data === 'object' && isRefusal(data) ? withPlainDowngrades(data) : null;
 }
 
 /** A change refused because the backend has no atomic writes (HTTP 409,
@@ -593,6 +599,8 @@ export interface ConfigApplyResponse {
   error?: string;
   /** Set when the apply worked in memory but the file write failed. */
   persist_error?: string;
+  /** Set on a refusal that only a confirmation lifts (see `EncryptionDowngrade`). */
+  encryption_downgrades?: EncryptionDowngrade[];
 }
 
 /**
@@ -601,9 +609,10 @@ export interface ConfigApplyResponse {
  * config, and persists to disk. Admin GUI's "Import from YAML" and
  * "Paste YAML" flows both terminate here.
  */
-export async function applyConfigYaml(yaml: string, version?: string | null): Promise<ConfigApplyResponse> {
+export async function applyConfigYaml(yaml: string, version?: string | null, confirm?: ConfirmHeaders): Promise<ConfigApplyResponse> {
   const path = '/api/admin/config/apply';
-  const res = await adminFetch(path, 'POST', { yaml }, undefined, version ? { 'If-Match': version } : undefined);
+  const headers = { ...confirmHeaderMap(confirm), ...(version ? { 'If-Match': version } : {}) };
+  const res = await adminFetch(path, 'POST', { yaml }, undefined, Object.keys(headers).length > 0 ? headers : undefined);
   // The document changed after the version was read: the caller checks again (no write happened).
   if (res.status === 409 && version) {
     const body = (await res.clone().json().catch(() => null)) as { error?: string; current_version?: string } | null;
@@ -757,6 +766,8 @@ export interface SectionApplyResponse {
   ok: boolean;
   /** Set on a refusal for lack of atomic writes (409). */
   atomic_writes?: AtomicWritesRefusal;
+  /** Set on a refusal that only a confirmation lifts (see `EncryptionDowngrade`). */
+  encryption_downgrades?: EncryptionDowngrade[];
   /** Warnings this change introduces. */
   warnings?: string[];
   /** Warnings the current config already produces, unchanged by this apply. */
