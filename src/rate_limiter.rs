@@ -169,7 +169,7 @@ const MAX_TABLE_ENTRIES_PER_PEER: usize = 1024;
 /// Least time between two sweeps of a full [`CountTable`].
 const TABLE_SWEEP_EVERY: Duration = Duration::from_secs(1);
 
-/// What a [`CountTable`] holds for one name ([`RateLimiter::key_state`]).
+/// What a `CountTable` holds for one name ([`RateLimiter::key_state`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CountState {
     /// Time left in the lockout of the name's entry.
@@ -565,7 +565,7 @@ impl RateLimiter {
     }
 
     /// The entry of `subject` for a caller at `ip` (its share, see
-    /// [`CountTable`]); `None` when there is no subject.
+    /// `CountTable`); `None` when there is no subject.
     pub fn account_state(&self, subject: &str, ip: &IpAddr) -> Option<CountState> {
         if subject.is_empty() {
             return None;
@@ -625,7 +625,7 @@ impl RateLimiter {
         Arc::get_mut(&mut self.keys).expect("a fresh limiter")
     }
 
-    /// The entry of `access_key` at `ip` in the key table ([`CountTable`]).
+    /// The entry of `access_key` at `ip` in the key table (`CountTable`).
     pub fn key_state(&self, ip: &IpAddr, access_key: &str) -> CountState {
         let (peer, id) = key_count_id(ip, access_key);
         self.keys.state(id, peer, self.key_policy())
