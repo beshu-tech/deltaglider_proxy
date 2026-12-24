@@ -248,6 +248,21 @@ describe('Event log', () => {
     }
   });
 
+  test('Requeue of an event that was deleted elsewhere says so and the row goes (R20 gone class)', async () => {
+    let rows = [event(1, 'failed'), event(2, 'pending')];
+    http.on('GET', '/_/api/admin/event-outbox', () => json(answer(rows, rows.length)));
+    http.on('POST', '/_/api/admin/event-outbox/1/requeue', () => {
+      rows = [rows[1]];
+      return gone('event');
+    });
+    const user = userEvent.setup();
+    screenOf(page());
+    const table = await screen.findByRole('table', { name: 'Events' });
+    await user.click(within(table).getByRole('button', { name: 'Requeue' }));
+    expect(await screen.findByText('This event no longer exists.')).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole('table', { name: 'Events' })).queryByRole('button', { name: 'Requeue' })).toBeNull());
+  });
+
   test('Requeue on a failed row; a failed request is a toast with Retry; Delete Failed Events asks first', async () => {
     http.on('GET', '/_/api/admin/event-outbox', json(answer([event(1, 'failed'), event(2, 'pending')], 2)));
     http.on('POST', '/_/api/admin/event-outbox/1/requeue', json({ error: 'nope' }, 503));

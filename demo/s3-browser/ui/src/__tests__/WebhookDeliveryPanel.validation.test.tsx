@@ -7,7 +7,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import WebhookDeliveryPanel from '../components/WebhookDeliveryPanel';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/advanced';
@@ -114,6 +114,15 @@ test('a destination turned off is saved as off; the test button waits for the sa
   await waitFor(() => expect(http.callsTo('POST', `${SECTION}/validate`)).toHaveLength(1));
   const sent = http.callsTo('POST', `${SECTION}/validate`)[0].body as { event_delivery: { destinations: unknown[] } };
   expect(sent.event_delivery.destinations[0]).toMatchObject({ name: 'audit', enabled: false });
+});
+
+test('Send test event of a destination that another admin removed says so (R20 gone class)', async () => {
+  const user = userEvent.setup();
+  http.on('POST', '/_/api/admin/event-delivery/test', gone('destination'));
+  renderWithQuery(<WebhookDeliveryPanel />);
+  const card = await screen.findByRole('region', { name: 'Destination audit' });
+  await user.click(within(card).getByRole('button', { name: /Send test event/ }));
+  expect(await screen.findByText('This event destination no longer exists.')).toBeInTheDocument();
 });
 
 test('R17-L: an empty duration says so under the field, and the help of Allow local names no config key', async () => {

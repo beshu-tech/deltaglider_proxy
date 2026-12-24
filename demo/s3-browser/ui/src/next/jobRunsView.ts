@@ -2,7 +2,7 @@
 // Server: api/admin/job_runs.rs (list), api/admin/jobs.rs (actions), config_db/job_store (status, retention). Facts: jobRunsView.test.ts.
 import type { RunEntry, RunFilters } from '../adminApi';
 import { failureReason } from '../failureReason';
-import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText } from '../jobsView';
+import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText, waitingForText } from '../jobsView';
 import { NO_VALUE } from '../kit/logic';
 import { isRuleRun, runFiltersFromQuery, runFiltersToQuery, runOriginLabel, runSubject, runTitle, RUN_KIND_OPTIONS } from '../runsView';
 import { formatBytes, formatDuration, relativeTime } from '../utils';
@@ -176,13 +176,20 @@ export function runCountsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress'
 
 /** The Objects line of a run: the progress of an active run, then the counts that mean something at this status. */
 export function runObjectsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail' | 'total'>): string {
+  if (run.status === 'queued') return 'Not started';
   const progress = runProgressText(run);
   return progress ? `${progress}: ${runCountsText(run)}` : runCountsText(run);
 }
 
-/** How far an active run is: done of total when the server knows the total. */
+/** What the list says of a run's objects: why a job has not started, else how far it is or what it did. */
+export function runListCount(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail' | 'total' | 'waiting_for'>): string {
+  if (run.status === 'queued') return waitingForText(run) ?? 'Not started';
+  return runProgressText(run) ?? runCountsText(run);
+}
+
+/** How far an active run is: done of total when the server knows the total; a job that has not started has no count. */
 export function runProgressText(run: Pick<RunEntry, 'status' | 'progress' | 'total'>): string | null {
-  if (!isActiveJobStatus(run.status)) return null;
+  if (!isActiveJobStatus(run.status) || run.status === 'queued') return null;
   const p = run.progress;
   const done = p.processed + p.skipped + p.failed;
   const total = run.total ?? p.total;

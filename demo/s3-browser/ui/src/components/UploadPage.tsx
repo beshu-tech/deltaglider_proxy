@@ -408,7 +408,7 @@ export default function UploadPage({
               </Text>
             )}
           </div>
-          <div style={{ display: 'flex', gap: SPACE.xs }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: SPACE.xs }}>
             <SimpleAutoComplete
               id="upload-destination"
               value={destination}
@@ -417,7 +417,7 @@ export default function UploadPage({
               placeholder="folder/ (optional)"
               aria-label="Destination path prefix. Type to complete an existing folder."
               invalid={destShowsError}
-              style={{ flex: 1 }}
+              style={{ flex: '1 1 200px', minWidth: 0 }}
             />
             <Button icon={<FolderAddOutlined />} onClick={handleNewFolder}>
               New folder

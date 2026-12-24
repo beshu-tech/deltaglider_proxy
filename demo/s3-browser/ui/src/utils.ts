@@ -12,9 +12,11 @@ function formatWithUnits(bytes: number, units: readonly string[]): string {
   if (!Number.isFinite(bytes)) return '—';
   const sign = bytes < 0 ? '-' : '';
   const abs = Math.abs(bytes);
-  const i = abs < 1 ? 0 : Math.min(units.length - 1, Math.floor(Math.log(abs) / Math.log(1024)));
-  if (i === 0) return `${sign}${Math.round(abs)} B`;
-  return `${sign}${(abs / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
+  // The shown number is rounded first: a value that rounds to 1024 moves up to the next unit.
+  const shown = (i: number) => (i === 0 ? Math.round(abs) : Number((abs / Math.pow(1024, i)).toFixed(1)));
+  let i = 0;
+  while (i < units.length - 1 && (abs >= Math.pow(1024, i + 1) || shown(i) >= 1024)) i += 1;
+  return i === 0 ? `${sign}${shown(0)} B` : `${sign}${(abs / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
 }
 
 /** Dashboard "Cache entries" subtitle: the USED bytes over the entry count. */

@@ -139,3 +139,22 @@ test('cacheEntrySubtitle averages the used bytes over the entries', () => {
   assert.equal(cacheEntrySubtitle(0, 100 * 1024 * 1024, 0), 'Empty');
   assert.equal(cacheEntrySubtitle(0, 0, 0), 'Cache disabled');
 });
+
+test('R20-8 formatBytes: a value that rounds to 1024 of a unit moves up, at the edge of every unit', () => {
+  const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  for (let i = 0; i < UNITS.length - 1; i += 1) {
+    const next = 1024 ** (i + 1);
+    const up = `1.0 ${UNITS[i + 1]}`;
+    // The last value that still shows in this unit, and the first that rounds to the next one.
+    const below = i === 0 ? 1023.4 : next - 1024 ** i * 0.06;
+    const atEdge = i === 0 ? 1023.5 : next - 1024 ** i * 0.05;
+    assert.notEqual(formatBytes(below), up, `${below} stays in ${UNITS[i]}`);
+    assert.ok(formatBytes(below).endsWith(UNITS[i]), formatBytes(below));
+    assert.equal(formatBytes(atEdge), up, `${atEdge} moves up`);
+    if (i > 0) assert.equal(formatBytes(next - 1), up, `${next - 1} moves up`);
+    assert.equal(formatBytes(next), up);
+    if (i > 0) assert.equal(formatBytes(-(next - 1)), `-${up}`);
+  }
+  assert.equal(formatBytes(1048575), '1.0 MiB');
+  assert.equal(formatBytes(1024 ** 6 - 1), '1024.0 PiB');
+});

@@ -9,8 +9,9 @@ import { generateSecret } from '../credentialGeneration';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
-import { isGone } from '../adminFailure';
+import { isGone, isGoneEntity } from '../adminFailure';
 import { failureSentence } from './errorText';
+import { useDialogFailure } from './dialogFailure';
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
 import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
@@ -104,15 +105,6 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
 }
 
 /** A write that failed: a toast with the reason, and Retry. */
-/** For a dialog's work: what went wrong as a sentence, or null after a session expiry (the app signs in again). */
-function failedTextOf(onSessionExpired: () => void) {
-  return (e: unknown, fallback: string): string | null => {
-    if (!isSessionExpired(e)) return failureSentence(e, fallback);
-    onSessionExpired();
-    return null;
-  };
-}
-
 function useFailed(onSessionExpired: () => void, onGone?: () => void) {
   const toast = useToast();
   const invalidate = useInvalidateIamLists();
@@ -120,7 +112,7 @@ function useFailed(onSessionExpired: () => void, onGone?: () => void) {
     // A user that is gone leaves the list, and the page of that user.
     if (isGone(e)) {
       invalidate();
-      onGone?.();
+      if (isGoneEntity(e, 'user')) onGone?.();
     }
     if (isSessionExpired(e)) onSessionExpired();
     else toast({
@@ -150,7 +142,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const toast = useToast();
   const copy = useCopy();
   const failed = useFailed(onSessionExpired);
-  const failedText = failedTextOf(onSessionExpired);
+  const failedText = useDialogFailure(onSessionExpired);
   const users = useUsers();
   const groups = useGroups();
   const canned = useCannedPolicies();
@@ -206,7 +198,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       toast({ title: `User ${u.name} deleted` });
       return null;
     } catch (e) {
-      return failedText(e, 'The proxy did not delete the user');
+      return failedText(e, 'The proxy did not delete the user', () => setDeleting(null));
     }
   };
 
@@ -453,7 +445,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const groups = useGroups();
   const invalidate = useInvalidateIamLists();
   const qc = useQueryClient();
-  const failedText = failedTextOf(onSessionExpired);
+  const failedText = useDialogFailure(onSessionExpired);
   const failed = useFailed(onSessionExpired);
   const [adding, setAdding] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -486,7 +478,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
       toast({ title: bulkGroupToast(plan.joining.length, g) });
       return null;
     } catch (e) {
-      return failedText(e, 'The proxy did not add the users to the group');
+      return failedText(e, 'The proxy did not add the users to the group', () => setAdding(false));
     }
   };
 
@@ -524,7 +516,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   // A deleted user: its page goes back to the list.
   const leave = () => navigate(LIST_HREF, { replace: true });
   const failed = useFailed(onSessionExpired, leave);
-  const failedText = failedTextOf(onSessionExpired);
+  const failedText = useDialogFailure(onSessionExpired);
   const users = useUsers();
   const groups = useGroups();
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
@@ -627,7 +619,10 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       toast({ title: `${user.name} added to ${g.name}` });
       return null;
     } catch (e) {
-      if (inDialog) return failedText(e, 'The proxy did not add the user to the group');
+      if (inDialog) return failedText(e, 'The proxy did not add the user to the group', (gone) => {
+        setAdding(false);
+        if (isGoneEntity(gone, 'user')) leave();
+      });
       failed(e, 'The proxy did not add the user to the group', () => void addToGroup(g));
       return null;
     }
@@ -663,7 +658,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       return null;
     } catch (e) {
       if (isStaleVersion(e)) void refresh();
-      return failedText(e, 'The proxy did not rotate the secret key');
+      return failedText(e, 'The proxy did not rotate the secret key', () => (setRotating(null), leave()));
     }
   };
 
@@ -676,7 +671,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       toast({ title: `User ${user.name} deleted` });
       return null;
     } catch (e) {
-      return failedText(e, 'The proxy did not delete the user');
+      return failedText(e, 'The proxy did not delete the user', () => (setDeleting(false), leave()));
     }
   };
 

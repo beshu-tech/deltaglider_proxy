@@ -53,3 +53,10 @@ test('a short crumb has no width floor, a long one keeps it', async () => {
   expect(items[0]).toHaveClass('kit-path__item--short');
   expect(items[1]).not.toHaveClass('kit-path__item--short');
 });
+
+test('R20-11: with no bucket the header shows the home icon alone, with no separator', () => {
+  const { container } = renderWithQuery(<Breadcrumb bucket="" prefix="" onNavigate={() => {}} />);
+  expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
+  expect(container.textContent).not.toContain('\u203A');
+  expect(container.querySelectorAll('li')).toHaveLength(1);
+});

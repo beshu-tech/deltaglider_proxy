@@ -11,6 +11,7 @@ import {
   editedRuleIds,
   approxTimeUntil,
   parseJobId,
+  waitingForText,
   isActiveJobStatus,
   jobStatusTone,
   jobStatusLabel,
@@ -676,4 +677,14 @@ test('failure texts: a missing bucket reads "The bucket X does not exist"', () =
   assert.deepEqual(groupFailureErrors([{ error: raw }, { error: 'destination store failed: Storage error: Bucket not found: nope-src' }]), [
     { error: 'The bucket nope-src does not exist', count: 2 },
   ]);
+});
+
+test('R20-3 waitingForText: a queued job names the job it waits behind; no other status or row says it', () => {
+  const waiting_for = { id: 'maintenance:3', kind: 'reencrypt' };
+  assert.equal(waitingForText({ status: 'queued', waiting_for }), 'Waiting for job #3 (re-encrypt) to finish.');
+  assert.equal(waitingForText({ status: 'queued', waiting_for: { id: 'maintenance:12', kind: 'backfill-metadata' } }), 'Waiting for job #12 (heal metadata) to finish.');
+  assert.equal(waitingForText({ status: 'queued', waiting_for: { id: 'maintenance:4', kind: 'migrate' } }), 'Waiting for job #4 (migrate) to finish.');
+  assert.equal(waitingForText({ status: 'queued' }), null);
+  assert.equal(waitingForText({ status: 'queued', waiting_for: null }), null);
+  assert.equal(waitingForText({ status: 'running', waiting_for }), null);
 });

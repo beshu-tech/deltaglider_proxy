@@ -4,7 +4,7 @@ import { RouterProvider } from 'react-aria-components';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { DeliveryView } from '../next/DeliveryPage';
-import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
+import { gone, json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const ADVANCED = '/_/api/admin/config/section/advanced';
@@ -306,6 +306,18 @@ test('Send Test Event posts the saved name alone, and shows the answer', async (
   http.on('POST', TEST, json({ ok: false, error: 'webhook ci-hook: webhook returned HTTP 502 Bad Gateway' }));
   await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Send Test Event' }));
   expect(await screen.findByText(/ci-hook did not take the test event: webhook ci-hook: webhook returned HTTP 502/)).toBeInTheDocument();
+});
+
+test('Send Test Event of a destination that another admin removed says so and the row goes (R20 gone class)', async () => {
+  const user = userEvent.setup();
+  http.on('POST', TEST, () => {
+    stored = { body: { event_delivery: { enabled: true, destinations: [BOT] } }, version: 2 };
+    return gone('destination');
+  });
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Send Test Event' }));
+  expect(await screen.findByText('This event destination no longer exists.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'ci-hook Menu' })).toBeNull());
 });
 
 test('Turn Off sends the list with the destination off, its secrets masked; an edit keeps it off; Turn On drops the field', async () => {

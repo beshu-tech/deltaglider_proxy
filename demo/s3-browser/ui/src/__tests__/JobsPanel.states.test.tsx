@@ -69,3 +69,23 @@ test('a long scope shows whole in the table, never cut in the middle', async () 
   expect(cell.closest('[data-truncate]')).toBeNull();
   expect(cell).toHaveAttribute('title', scope);
 });
+
+test('R20-3 classic: a job queued behind another job names it and shows no running time', async () => {
+  const queued = {
+    ...done,
+    id: 'maintenance:8',
+    job_id: 'maintenance:8',
+    kind: 'migrate',
+    status: 'queued',
+    created_at: Math.floor(Date.now() / 1000) - 50,
+    progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
+    waiting_for: { id: 'maintenance:3', kind: 'reencrypt' },
+  } as RunEntry;
+  http.on('GET', RUNS, json({ runs: [queued] }));
+  renderWithQuery(<JobsPanel />);
+  await screen.findAllByText('releases');
+  const row = screen.getAllByRole('row')[1];
+  expect(within(row).getByText('Waiting for job #3 (re-encrypt) to finish.')).toBeInTheDocument();
+  expect(row).toHaveTextContent(/waiting 5\ds/);
+  expect(row).not.toHaveTextContent(/running/i);
+});

@@ -15,8 +15,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import Dropdown from '../KeyboardDropdown';
 import type { RunEntry, RunFilters } from '../../adminApi';
 import { killRun, runJobAction } from '../../adminApi';
+import { isGone } from '../../adminFailure';
 import {
   isActiveJobStatus,
+  waitingForText,
   jobStatusLabel,
   jobStatusTone,
   kindLabel,
@@ -102,6 +104,8 @@ const ACTION_UI: Record<RunAction, { label: string; icon: React.ReactNode; wire:
 function WhenCell({ run }: { run: RunEntry }) {
   const live = isActiveJobStatus(run.status);
   const nowSec = useNow(live ? 1000 : 60_000) / 1000;
+  // A job that has not started has run for no time: its clock counts the wait.
+  const queued = run.status === 'queued';
   const took = runDuration(run.started_at ?? run.created_at, run.finished_at, nowSec);
   return (
     <div style={{ fontSize: 12, whiteSpace: 'nowrap', lineHeight: 1.4 }}>
@@ -110,7 +114,7 @@ function WhenCell({ run }: { run: RunEntry }) {
       </Text>
       {took && (
         <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
-          {live ? `running ${took}` : `took ${took}`}
+          {queued ? `waiting ${took}` : live ? `running ${took}` : `took ${took}`}
         </Text>
       )}
     </div>
@@ -187,6 +191,11 @@ export default function JobsPanel({ search }: Props) {
       refresh(run);
     } catch (e) {
       messageApi.error(plainError(e, `${ACTION_UI[action].label} did not work. Try again.`).text);
+      // Removed elsewhere: the drawer closes and the row goes.
+      if (isGone(e)) {
+        if (openJob === run.id) closeDrawer();
+        refresh(run);
+      }
     } finally {
       setBusy(null);
     }
@@ -283,6 +292,11 @@ export default function JobsPanel({ search }: Props) {
                 full green track for one object (UX harvest D66). */}
             <OutcomeMeter {...rowMeterInput(r)} bar={isActiveJobStatus(r.status)} statusShown />
           </div>
+          {waitingForText(r) && (
+            <Text type="secondary" style={{ display: 'block', fontSize: 11, marginTop: 2 }}>
+              {waitingForText(r)}
+            </Text>
+          )}
           {r.progress.failed > 0 && (
             <Button
               type="link"
@@ -373,7 +387,14 @@ export default function JobsPanel({ search }: Props) {
             if (!run) return;
             return runJobAction(run.job_id, 'cancel')
               .then(() => refresh(run))
-              .catch((e) => messageApi.error(plainError(e, 'The proxy could not cancel the job. Try again.').text));
+              .catch((e) => {
+                messageApi.error(plainError(e, 'The proxy could not cancel the job. Try again.').text);
+                // Removed elsewhere: the drawer closes and the row goes.
+                if (isGone(e)) {
+                  closeDrawer();
+                  refresh(run);
+                }
+              });
           }}
           inputRadius={inputRadius}
           onClose={closeDrawer}

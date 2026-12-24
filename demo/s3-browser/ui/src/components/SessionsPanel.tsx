@@ -22,7 +22,7 @@ import { useRevokeSession, useRevokeUserSessions, useSessions } from '../queries
 import { useAdminConfig } from '../queries/config';
 import { contentColumn, CONTENT_WIDE, SPACE, CARD_GAP, useCardStyles } from './shared-styles';
 import { plainError } from '../plainError';
-import { isGone } from '../adminFailure';
+import { goneText, isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { formatDuration, listCount } from '../utils';
 import { useColors } from '../ThemeContext';
@@ -60,6 +60,8 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
 
   const revokeIds = async (ids: string[], busyKey: string) => {
     let ended = 0;
+    // Sessions that ended elsewhere: they leave the list, and they were not signed out by this click.
+    let already = 0;
     try {
       setBusy(busyKey);
       for (const id of ids) {
@@ -68,10 +70,12 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
         } catch (e) {
           // A session that ended elsewhere is signed out all the same: the list reads again and drops it.
           if (!isGone(e)) throw e;
+          already += 1;
         }
         ended += 1;
       }
-      message.success(ended === 1 ? 'The session is signed out.' : `${ended.toLocaleString('en-US')} sessions are signed out.`);
+      if (already === ended) message.info(already === 1 ? goneText('session') : `${already.toLocaleString('en-US')} sessions no longer exist.`);
+      else message.success(ended === 1 ? 'The session is signed out.' : `${ended.toLocaleString('en-US')} sessions are signed out.`);
     } catch (e) {
       const prefix = ended > 0 ? `${ended.toLocaleString('en-US')} of ${ids.length.toLocaleString('en-US')} sessions are signed out. ` : '';
       message.error(prefix + plainError(e, 'The proxy could not sign out the session.').text);

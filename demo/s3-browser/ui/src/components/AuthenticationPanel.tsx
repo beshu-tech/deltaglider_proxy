@@ -707,7 +707,11 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       onDeleted?.();
     } catch (e) {
       if (isStaleVersion(e)) setStale(true);
-      else message.error(plainError(e, 'The proxy could not delete the provider.').text);
+      else {
+        message.error(plainError(e, 'The proxy could not delete the provider.').text);
+        // Deleted elsewhere: the form goes with the sentence, as after a delete.
+        if (isGone(e)) onDeleted?.();
+      }
     }
   };
 

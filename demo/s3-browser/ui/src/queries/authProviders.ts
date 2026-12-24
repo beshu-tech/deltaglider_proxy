@@ -60,9 +60,15 @@ export function useUpdateAuthProvider() {
 }
 
 export function useDeleteAuthProvider() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateAuthProviders();
   return useMutation<void, Error, RowRef>({
     mutationFn: deleteAuthProvider,
-    onSettled: invalidate,
+    // Also after a refusal (the provider may be gone): its mapping rules and linked identities go with it.
+    onSettled: () => {
+      invalidate();
+      qc.invalidateQueries({ queryKey: qk.groupMappingRules.list() });
+      qc.invalidateQueries({ queryKey: qk.externalIdentities.list() });
+    },
   });
 }

@@ -35,6 +35,8 @@ export interface PageWrites {
   report: (answer: WriteAnswer | void | null) => void;
   /** One write. `null` from `write`: nothing was sent, and nothing is said. True when it was stored. */
   run: (write: () => Promise<WriteAnswer | void | null>, opts: { failText: string; retry?: () => void }) => Promise<boolean>;
+  /** A dialog's write failed: true when the item is gone and the page left it (a toast says so); false: the dialog shows the failure itself. */
+  settleGone: (e: unknown, failText: string) => boolean;
   /** One edit of a list, from the list the user saw; a change elsewhere keeps the edit and offers Reload and Apply. */
   list: <V>(target: ListTarget<V>, base: Versioned<V>, edit: (current: V) => V | null, opts: ListWriteOptions) => Promise<boolean>;
 }
@@ -66,6 +68,12 @@ export function usePageWrites(onSessionExpired: () => void, onGone?: () => void)
       action: retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined,
     });
   }, []);
+
+  const settleGone = useCallback((e: unknown, failText: string) => {
+    if (!isGone(e) || !latest.current.onGone) return false;
+    fail(e, failText);
+    return true;
+  }, [fail]);
 
   const run = useCallback<PageWrites['run']>(
     async (write, { failText, retry }) => {
@@ -111,7 +119,7 @@ export function usePageWrites(onSessionExpired: () => void, onGone?: () => void)
             await opts.done?.();
           } else {
             setConflict(null);
-            if (opts.inDialog && !isSessionExpired(e)) throw e;
+            if (opts.inDialog && !isSessionExpired(e) && !(isGone(e) && latest.current.onGone)) throw e;
             fail(e, opts.failText, () => void attempt(base));
           }
           return false;
@@ -122,7 +130,7 @@ export function usePageWrites(onSessionExpired: () => void, onGone?: () => void)
     [fail, report],
   );
 
-  return useMemo(() => ({ notes, conflict, dismissNotes: () => setNotes([]), report, run, list }), [notes, conflict, report, run, list]);
+  return useMemo(() => ({ notes, conflict, dismissNotes: () => setNotes([]), report, run, list, settleGone }), [notes, conflict, report, run, list, settleGone]);
 }
 
 type SaveState = 'idle' | 'saving' | 'saved';

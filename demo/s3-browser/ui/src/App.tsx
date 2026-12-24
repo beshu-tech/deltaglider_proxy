@@ -594,8 +594,8 @@ export default function App() {
   if (sessionLoading) {
     if (nextFlag) return <NextGateLoading label="Restoring the session" />;
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-        <Spin size="large" description="Restoring session..." />
+      <div role="status" aria-busy="true" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
+        <Spin size="large" description="Restoring session…" />
       </div>
     );
   }
@@ -772,6 +772,7 @@ export default function App() {
           <Sidebar
             onUploadClick={openUpload}
             onBucketChange={handleBucketChange}
+            activeBucket={activeBucket}
             onBucketsChanged={setBucketCount}
             hideWhenEmpty={sideEmpty}
             onBucketNamesChanged={handleBucketNames}

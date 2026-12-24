@@ -14,6 +14,7 @@ import {
   RETENTION_NOTE,
   runActions,
   runCountsText,
+  runListCount,
   runObjectsText,
   runNote,
   runProgressText,
@@ -55,6 +56,7 @@ const FACTS = {
   origin: fact('`quota`, `boot` and `config` are runs that the proxy started, with no started_by; `api` and `file-browser` name the route of a delete, copy or move', ['api/admin/job_runs.rs', 'super::bucket_scan::QUOTA_ORIGIN => ("quota", None),'], ['api/admin/job_runs.rs', 'crate::maintenance::conversion::BOOT_ORIGIN => ("boot", None),'], ['api/admin/job_runs.rs', 'crate::maintenance::conversion::CONFIG_ORIGIN => ("config", None),'], ['config_db/job_store/mod.rs', 'Self::FileBrowser => "file-browser",']),
   kinds: fact('verify and scan are one-off kinds the kind filter accepts', ['jobs/mod.rs', 'Self::Verify,\n        Self::Scan,']),
   removeRoute: fact('`delete` on a rule id deletes the RULE; on `maintenance:<n>` it removes the job record', ['api/admin/jobs.rs', '(S::Replication | S::Lifecycle, A::Delete) => Route::RuleDelete,'], ['api/admin/jobs.rs', '(S::Maintenance, A::Delete) => Route::OneoffDelete,']),
+  waitingFor: fact('a queued job of a kind that holds its bucket waits for the running job of those kinds, else for the oldest one queued before it', ['api/admin/jobs.rs', 'waiting_for: blocker.map(|b| JobWaitsFor {'], ['config_db/job_store/oneoffs.rs', 'pub fn oneoff_blocker(&self, job: &JobRun)']),
   failureRows: fact('only a delete job records its skipped (kept) objects as failures; replication, lifecycle, copy and backfill skips have no failure row', ['maintenance/delete.rs', 'record_failure(self.db, self.job.id, key, CHANGED_ERROR).await?;'], ['maintenance/bulk_copy.rs', 'ItemOutcome::Exists => self.c.skipped += 1,']),
 } as const;
 
@@ -148,6 +150,18 @@ describe('counts use the words of the kind', () => {
     const t = runCountsText(run({ kind: 'lifecycle', progress: { processed: 1, bytes: 0, failed: 0, skipped: 6, not_due: 2, excluded: 1 } }));
     expect(t).toBe('1 acted on, 2 not old enough yet, 1 kept out by a filter, 3 skipped for another reason');
     expect(runCountsText(run({ kind: 'lifecycle', progress: { processed: 0, bytes: 0, failed: 0, skipped: 4 } }))).toBe('4 skipped');
+  });
+});
+
+describe('a job that has not started', () => {
+  const queued = (over: Partial<RunEntry> = {}) => run({ status: 'queued', started_at: null, ...over });
+
+  test(`it counts no object; a queued job names the job it waits behind (${FACTS.waitingFor.says})`, () => {
+    expect(runProgressText(queued())).toBeNull();
+    expect(runObjectsText(queued())).toBe('Not started');
+    expect(runListCount(queued())).toBe('Not started');
+    expect(runListCount(queued({ waiting_for: { id: 'maintenance:3', kind: 'reencrypt' } }))).toBe('Waiting for job #3 (re-encrypt) to finish.');
+    expect(runListCount(run({ status: 'running', progress: { processed: 3, total: 10, bytes: 0, failed: 0, skipped: 0 } }))).toBe('3 of 10 objects so far');
   });
 });
 

@@ -433,8 +433,15 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       await saveGroup(qc, unchecked(group.id), { add_member_ids: ids });
       await refetchIam(qc);
     };
-    if (inDialog) await write();
-    else if (!(await page.run(write, { failText: 'The proxy did not add the member', retry: () => void addMembers(ids, false) }))) return;
+    if (inDialog) {
+      try {
+        await write();
+      } catch (e) {
+        // The group is gone: the page leaves it with the sentence; any other refusal stays in the dialog.
+        if (page.settleGone(e, 'The proxy did not add the member')) return setAdding(false);
+        throw e;
+      }
+    } else if (!(await page.run(write, { failText: 'The proxy did not add the member', retry: () => void addMembers(ids, false) }))) return;
     setAdding(false);
     const added = userList.filter((u) => ids.includes(u.id)).map((u) => u.name);
     toast({
@@ -555,6 +562,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
             try {
               await saveGroup(qc, renaming, { name: next });
             } catch (e) {
+              if (page.settleGone(e, 'The proxy did not rename the group')) return setRenaming(null);
               if (!isStaleVersion(e)) throw e;
               void refetchIam(qc);
               throw new Error(REOPEN, { cause: e });

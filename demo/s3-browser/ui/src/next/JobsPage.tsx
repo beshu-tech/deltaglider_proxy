@@ -18,6 +18,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { failureLine } from '../failureReason';
+import { isGone } from '../adminFailure';
 import { failureSentence } from './errorText';
 import { ListHead, LoadFailed } from './ListParts';
 import { HealMetadataDialog, ReencryptBucketsDialog } from './JobStartDialogs';
@@ -39,11 +40,10 @@ import {
   RETENTION_NOTE,
   ruleFilterText,
   runActions,
-  runCountsText,
   runObjectsText,
   runHeading,
   runNote,
-  runProgressText,
+  runListCount,
   runStatusWord,
   runSubjectText,
   runTimeText,
@@ -62,6 +62,7 @@ import {
 } from './jobRunsView';
 import { removeFailure, STOP_ANSWER_MS, stepStop, stopLine, stopRefusal, stopRetryable, type StopEvent, type StopState } from './jobStop';
 import { formatClock } from '../dateTime';
+import { waitingForText } from '../jobsView';
 import { setPageSubject } from '../pageTitle';
 import PathText from '../components/PathText';
 
@@ -85,7 +86,7 @@ function RunSummary({ run, now }: { run: RunEntry; now: number }) {
       <span>
         <StatusText tone={status.tone}>{status.text}</StatusText>
         {' · '}
-        {runProgressText(run) ?? runCountsText(run)}
+        {runListCount(run)}
       </span>
       <span className="next-quiet">{`${startedByText(run)} · ${runTimeText(run, now)}`}</span>
     </span>
@@ -304,6 +305,14 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
       void qc.invalidateQueries({ queryKey: qk.jobs.all() });
       return null;
     } catch (e) {
+      // Removed elsewhere: the dialog closes with the sentence, the page goes back to the list and the row goes.
+      if (isGone(e)) {
+        setAsking(null);
+        navigate(backHref, { replace: true });
+        toast({ title: failureSentence(e, 'The proxy did not remove the job') });
+        void qc.invalidateQueries({ queryKey: qk.jobs.all() });
+        return null;
+      }
       if (!isSessionExpired(e)) return removeFailure(e);
       onSessionExpired();
       return null;
@@ -374,7 +383,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
       {head}
       <div className="next-stack">
         <BoxedGroup level={2} title="Run">
-          <PropertyRow label="Status" value={<StatusText tone={status.tone}>{status.text}</StatusText>} below={wait ?? stopped ?? undefined} />
+          <PropertyRow label="Status" value={<StatusText tone={status.tone}>{status.text}</StatusText>} below={wait ?? waitingForText(record) ?? stopped ?? undefined} />
           {note && <PropertyRow label="Note" below={<StatusText tone={note.tone}>{note.text}</StatusText>} />}
           <PropertyRow label="Objects" below={runObjectsText(record)} />
           <PropertyRow label="Data" value={dataText(record)} />

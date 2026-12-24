@@ -146,10 +146,10 @@ export default function Breadcrumb({ bucket, prefix, onNavigate, canAdmin = fals
           </a>
         </li>}
 
-        {!compact && <li aria-hidden="true" style={separatorStyle}>&rsaquo;</li>}
+        {!compact && bucket && <li aria-hidden="true" style={separatorStyle}>&rsaquo;</li>}
 
-        {/* Bucket name */}
-        <li
+        {/* Bucket name: none for an account with no bucket */}
+        {bucket && <li
           data-crumb-priority={prefix ? BUCKET_MAX_PX : ''}
           style={{
             display: 'flex',
@@ -172,7 +172,7 @@ export default function Breadcrumb({ bucket, prefix, onNavigate, canAdmin = fals
               <TruncatedName text={bucket} />
             </span>
           )}
-        </li>
+        </li>}
 
         {!compact && canAdmin && bucket && activeOrigin && (
           <li style={{ display: 'inline-flex', alignItems: 'center', gap: SPACE.xs, marginLeft: SPACE.xs }}>

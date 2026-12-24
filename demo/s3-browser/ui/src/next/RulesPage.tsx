@@ -284,8 +284,12 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       step(name, { type: 'accepted', runId: acceptedRunId(await runJobAction(id, 'run-now')) });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      if (isGone(e)) void done();
-      step(name, failedRunEvent(e, failureSentence(e, 'The proxy did not start the run')));
+      const sentence = failureSentence(e, 'The proxy did not start the run');
+      // The row goes with the rule, so its run line cannot carry the sentence: a toast does.
+      if (isGone(e)) {
+        void done();
+        toast({ title: sentence });
+      } else step(name, failedRunEvent(e, sentence));
     }
     void qc.invalidateQueries({ queryKey: qk.jobs.all() });
   };

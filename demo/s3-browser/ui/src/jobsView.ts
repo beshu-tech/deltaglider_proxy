@@ -70,6 +70,8 @@ export interface JobRow {
   failed_total?: number | null;
   /** A queued one-off does not start before this time (unix seconds). */
   not_before?: number | null;
+  /** The job that this queued one-off waits behind on the one-at-a-time lane. */
+  waiting_for?: { id: string; kind: JobKind } | null;
   /** The run that the status is of (a rule's newest run). */
   run_id?: number;
   /** This active run goes on although its rule is paused (Run Now on a paused rule). */
@@ -390,6 +392,14 @@ export function kindLabel(kind: JobKind): string {
     default:
       return kind;
   }
+}
+
+/** Why a queued job has not started: "Waiting for job #3 (re-encrypt) to finish."; null when the proxy names no blocker. */
+export function waitingForText(row: Pick<JobRow, 'status' | 'waiting_for'>): string | null {
+  const blocker = row.status === 'queued' ? row.waiting_for : null;
+  if (!blocker) return null;
+  const number = blocker.id.slice(blocker.id.indexOf(':') + 1);
+  return `Waiting for job #${number} (${kindLabel(blocker.kind).toLowerCase()}) to finish.`;
 }
 
 /** AntD tag color for a job kind chip: rules blue/purple, one-offs gold. */
@@ -1453,6 +1463,8 @@ export function oneOffDefinition(row: JobRow, nowSec: number): Array<[string, st
     ]);
   const phase = phaseWord(row.kind, row.phase);
   if (phase && isActiveJobStatus(row.status)) out.push(['Phase', phase]);
+  const waiting = waitingForText(row);
+  if (waiting) out.push(['Waiting', waiting]);
   const pr = row.progress;
   const total = row.total ?? pr.total;
   out.push([

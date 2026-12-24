@@ -398,3 +398,41 @@ describe('Start a Job', () => {
     expect(await screen.findByRole('dialog', { name: 'Re-Encrypt Buckets' })).toBeInTheDocument();
   });
 });
+
+test('R20-3: a job queued behind another job names it, in the list and in the detail, and counts no objects', async () => {
+  listed = [
+    oneOff({
+      id: 'maintenance:8',
+      job_id: 'maintenance:8',
+      kind: 'migrate',
+      name: 'releases',
+      status: 'queued',
+      started_at: null,
+      created_at: 1_700_000_000,
+      progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
+      waiting_for: { id: 'maintenance:3', kind: 'reencrypt' },
+      detail: { target_backend: 'hetzner' },
+    }),
+  ];
+  view();
+  const row = await screen.findByRole('button', { name: /Migrate/ });
+  expect(row).toHaveTextContent('Waiting to start · Waiting for job #3 (re-encrypt) to finish.');
+  expect(row).not.toHaveTextContent(/so far|No object counted/);
+});
+
+test('R20-3: the detail of a queued job says why it waits, and its Objects line says it has not started', async () => {
+  listed = [
+    oneOff({
+      status: 'queued',
+      kind: 'backfill-metadata',
+      started_at: null,
+      created_at: 1_700_000_000,
+      progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
+      waiting_for: { id: 'maintenance:3', kind: 'reencrypt' },
+    }),
+  ];
+  view('?job=maintenance%3A7');
+  expect(await screen.findByText('Waiting for job #3 (re-encrypt) to finish.')).toBeInTheDocument();
+  expect(screen.getByText('Not started')).toBeInTheDocument();
+  expect(screen.queryByText(/so far|No object counted/)).toBeNull();
+});

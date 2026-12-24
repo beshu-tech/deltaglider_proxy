@@ -19,8 +19,8 @@ const GateLoadingPage = lazy(() => import('../next/GateScreens').then((m) => ({ 
 // Shared Suspense fallback for the lazy page chunks. Module-scope so it is
 // not reallocated on every render.
 const LAZY_FALLBACK = (
-  <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48 }}>
-    <Spin size="large" />
+  <div role="status" aria-busy="true" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48 }}>
+    <Spin size="large" description="Loading…" />
   </div>
 );
 

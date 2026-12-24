@@ -7,7 +7,7 @@ import type { JobRunEntry, LifecycleRuleConfig, ReplicationRuleConfig } from '..
 import type { JobRow } from '../jobsView';
 import { ToastProvider } from '../kit/Toast';
 import { LifecycleView, ReplicationView } from '../next/RulesPage';
-import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
+import { gone, json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/storage';
@@ -156,6 +156,18 @@ test('replication Run Now confirms like lifecycle: nothing is sent before the an
   expect(http.callsTo('POST', '/_/api/admin/jobs/replication%3Ar1/run-now')).toHaveLength(0);
   await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
   expect(http.callsTo('POST', '/_/api/admin/jobs/replication%3Ar1/run-now')).toHaveLength(0);
+});
+
+test('Run Now of a rule that another admin deleted says so and the row goes (R20 gone class)', async () => {
+  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', () => {
+    stored = { body: { replication: { enabled: true, tick_interval: '30s', rules: [] }, lifecycle: { enabled: false, tick_interval: '1h', rules: [L1] } }, version: 2 };
+    return gone('rule');
+  });
+  const user = userEvent.setup();
+  view('replication');
+  await runNowConfirmed(user);
+  expect(await screen.findByText(/This rule no longer exists/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'r1 Menu' })).toBeNull());
 });
 
 test('Run Now: started, then the counts of the run the server shows; never before', async () => {

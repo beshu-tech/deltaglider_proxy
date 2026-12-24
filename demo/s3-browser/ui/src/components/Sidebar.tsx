@@ -86,6 +86,8 @@ const LIST_STYLE: React.CSSProperties = { listStyle: 'none', margin: 0, padding:
 interface Props {
   onUploadClick: () => void;
   onBucketChange: (bucket: string) => void;
+  /** The bucket the page shows (the URL wins over module state). */
+  activeBucket?: string;
   onBucketsChanged?: (count: number) => void;
   /** The account has no bucket and nothing to add: no column then (a failed list still shows its retry). */
   hideWhenEmpty?: boolean;
@@ -116,6 +118,7 @@ interface Props {
 export default function Sidebar({
   onUploadClick,
   onBucketChange,
+  activeBucket: shownBucket,
   onBucketsChanged,
   hideWhenEmpty = false,
   onBucketNamesChanged,
@@ -400,7 +403,7 @@ export default function Sidebar({
     storeCollapsed(next);
   };
 
-  const activeBucket = getBucket();
+  const activeBucket = shownBucket ?? getBucket();
   // The upload page is a place in this sidebar: its entry is the current one
   // there. App re-renders the sidebar on every navigation, so the URL is
   // current here.

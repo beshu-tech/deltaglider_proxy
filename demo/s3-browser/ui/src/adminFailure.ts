@@ -89,3 +89,8 @@ export function adminFailureKind(f: { status?: number; code?: string; entity?: A
 export function isGone(err: unknown): boolean {
   return typeof err === 'object' && err !== null && adminFailureKind(err as { status?: number }) === 'gone';
 }
+
+/** True when the failure says that this kind of item is gone (a group that is gone is not a gone user). */
+export function isGoneEntity(err: unknown, entity: AdminEntity): boolean {
+  return isGone(err) && goneEntityOf(err as { status?: number; code?: string; entity?: AdminEntity }) === entity;
+}
