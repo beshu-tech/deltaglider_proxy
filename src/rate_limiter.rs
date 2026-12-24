@@ -797,6 +797,12 @@ impl RateLimiter {
     pub fn begin(&self, ip: IpAddr, scopes: &[Scope<'_>]) -> Attempt {
         let peer = crate::security::peer_bucket(ip);
         let now = Instant::now();
+        // The account wait follows the table before any place is taken, never
+        // the name: a full table must not tell a known account from an unknown one.
+        let accounts_full = scopes
+            .iter()
+            .any(|s| matches!(s, Scope::Account { subject, .. } if !subject.is_empty()))
+            && self.unknown_accounts.is_full(self.account_count_policy());
         let mut places = Vec::with_capacity(scopes.len());
         for scope in scopes {
             let (kind, place, held) = match *scope {
@@ -859,10 +865,6 @@ impl RateLimiter {
             let held = held.filter(|_| matches!(place, Place::Held { .. }));
             places.push((kind, place, held));
         }
-        // The account wait follows the table, never the name: a full table
-        // must not tell a known account from an unknown name.
-        let accounts_full = places.iter().any(|(k, _, _)| *k == ScopeKind::Account)
-            && self.unknown_accounts.is_full(self.account_count_policy());
         Attempt {
             rl: self.clone(),
             places,
@@ -2845,6 +2847,96 @@ mod tests {
             rl.known_accounts.get("bootstrap").map_or(0, |e| e.pending),
             0
         );
+    }
+
+    /// A limiter whose unknown-account table (cap `cap`) has one free place.
+    fn limiter_with_one_free_place(cap: usize) -> RateLimiter {
+        let mut rl = RateLimiter::new(100, Duration::from_secs(300), Duration::from_secs(600));
+        rl.accounts_mut().max = cap;
+        for i in 0..cap - 1 {
+            let ip = addr(&format!("198.51.100.{}", i + 1));
+            let name = format!("junk-{i}");
+            rl.begin(ip, &[Scope::Address, account_scope(&name, false)])
+                .fail();
+        }
+        rl
+    }
+
+    /// An unknown name that takes the last free place waits as a known one.
+    #[test]
+    fn the_last_free_place_gives_known_and_unknown_names_one_wait() {
+        let (a, b) = (
+            limiter_with_one_free_place(3),
+            limiter_with_one_free_place(3),
+        );
+        let probe = addr("203.0.113.9");
+        let known = a.begin(
+            probe,
+            &[Scope::Address, account_scope("AKIAREALUSER0000", true)],
+        );
+        let unknown = b.begin(
+            probe,
+            &[Scope::Address, account_scope("AKIANOSUCHUSER00", false)],
+        );
+        assert_eq!(known.delay(), unknown.delay());
+    }
+
+    /// A full table with one expired entry: the sweep frees it before either name is judged.
+    fn limiter_full_with_one_expired_entry() -> RateLimiter {
+        let mut rl = RateLimiter::new(100, Duration::from_secs(300), Duration::from_secs(600))
+            .with_account_policy(10, Duration::from_secs(2), Duration::from_secs(2));
+        rl.accounts_mut().max = 2;
+        rl.begin(
+            addr("198.51.100.1"),
+            &[Scope::Address, account_scope("junk-a", false)],
+        )
+        .fail();
+        std::thread::sleep(Duration::from_millis(1200));
+        rl.begin(
+            addr("198.51.100.2"),
+            &[Scope::Address, account_scope("junk-b", false)],
+        )
+        .fail();
+        rl
+    }
+
+    #[test]
+    fn a_sweep_that_frees_a_place_gives_known_and_unknown_names_one_wait() {
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(limiter_full_with_one_expired_entry);
+            let b = s.spawn(limiter_full_with_one_expired_entry);
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        std::thread::sleep(Duration::from_millis(1000));
+        let probe = addr("203.0.113.9");
+        let known = a.begin(
+            probe,
+            &[Scope::Address, account_scope("AKIAREALUSER0000", true)],
+        );
+        let unknown = b.begin(
+            probe,
+            &[Scope::Address, account_scope("AKIANOSUCHUSER00", false)],
+        );
+        assert_eq!(known.delay(), unknown.delay());
+    }
+
+    /// The last free place through the sign-in guard of `login-as`.
+    #[tokio::test(start_paused = true)]
+    async fn the_login_as_guard_waits_the_same_at_the_last_free_place() {
+        let headers = axum::http::HeaderMap::new();
+        let peer = Some(addr("203.0.113.9"));
+        let mut waits = Vec::new();
+        for (name, known) in [("AKIAREALUSER0000", true), ("AKIANOSUCHUSER00", false)] {
+            let rl = limiter_with_one_free_place(3);
+            let t0 = tokio::time::Instant::now();
+            let g =
+                RateLimitGuard::enter_with_account(&rl, &headers, peer, name, known, "login_as")
+                    .await
+                    .expect("not refused");
+            waits.push(t0.elapsed());
+            g.record_failure();
+        }
+        assert_eq!(waits[0], waits[1]);
     }
 
     /// One IPv6 client owns a whole /64 and has a new address per
