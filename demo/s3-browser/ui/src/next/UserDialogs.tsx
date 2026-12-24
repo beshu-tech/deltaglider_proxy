@@ -78,13 +78,13 @@ function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void 
         <PropertyRow
           label="Access Key ID"
           mono
-          below={<Breakable text={keys.accessKeyId} />}
+          below={<Breakable raw text={keys.accessKeyId} />}
           action={<IconButton label="Copy Access Key ID" icon="copy" onPress={() => void copy(keys.accessKeyId, 'Access key ID copied')} />}
         />
         <PropertyRow
           label="Secret Access Key"
           mono
-          below={shown ? <Breakable text={keys.secret} /> : <><span aria-hidden="true">{MASK}</span><span className="kit-sr-only">Hidden</span></>}
+          below={shown ? <Breakable raw text={keys.secret} /> : <><span aria-hidden="true">{MASK}</span><span className="kit-sr-only">Hidden</span></>}
           action={
             <>
               <IconButton
@@ -112,7 +112,7 @@ function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void 
         <PropertyRow
           label="Endpoint"
           mono
-          below={<Breakable text={endpoint} />}
+          below={<Breakable raw text={endpoint} />}
           action={<IconButton label="Copy Endpoint" icon="copy" onPress={() => void copy(endpoint, 'Endpoint copied')} />}
         />
         {keys.access !== undefined && <PropertyRow label="Access" value={keys.access} />}

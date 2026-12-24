@@ -38,7 +38,7 @@ export default function CredentialsModal({ accessKey, secretKey, title, note, on
       {note && <Alert type="info" showIcon title={note} style={{ marginBottom: 16 }} />}
       <Text type="secondary" style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 4 }}>Access key</Text>
       <Space.Compact block style={{ marginBottom: 12, alignItems: 'center' }}>
-        <Text code style={{ fontFamily: 'var(--font-mono)', flex: 1, wordBreak: 'break-all' }}>{accessKey}</Text>
+        <Text code data-raw="" style={{ fontFamily: 'var(--font-mono)', flex: 1, wordBreak: 'break-all' }}>{accessKey}</Text>
         <IconButton
           icon={<CopyOutlined />}
           label="Copy access key"
@@ -47,7 +47,7 @@ export default function CredentialsModal({ accessKey, secretKey, title, note, on
       </Space.Compact>
       <Text type="secondary" style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 4 }}>Secret key</Text>
       <Space.Compact block style={{ alignItems: 'center' }}>
-        <Text code style={{ fontFamily: 'var(--font-mono)', flex: 1, wordBreak: 'break-all' }}>{secretKey}</Text>
+        <Text code data-raw="" style={{ fontFamily: 'var(--font-mono)', flex: 1, wordBreak: 'break-all' }}>{secretKey}</Text>
         <IconButton
           icon={<CopyOutlined />}
           label="Copy secret key"

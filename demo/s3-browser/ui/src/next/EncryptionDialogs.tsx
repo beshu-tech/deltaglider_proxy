@@ -112,7 +112,7 @@ function KeyRow({ label, text, onGenerate }: { label: string; text: string; onGe
   const copy = useCopy();
   return (
     <>
-      <PropertyRow label={label} mono below={<Breakable text={text} />} action={<IconButton label="Copy Key" icon="copy" onPress={() => void copy(text, COPIED)} />} />
+      <PropertyRow label={label} mono below={<Breakable raw text={text} />} action={<IconButton label="Copy Key" icon="copy" onPress={() => void copy(text, COPIED)} />} />
       <ActionRow label="Generate Another Key" onPress={onGenerate} />
     </>
   );
@@ -371,7 +371,7 @@ function BucketKeyRows({ bucket, backend, input, onChange, usedKeyIds, downloade
         </BoxedGroup>
       )}
       <BoxedGroup title="Keep the Key Out of the Config File" caption="When you apply, the proxy writes the key into the config file. To keep it out, set it in an environment variable and reference it from the YAML">
-        <PropertyRow label="Environment and YAML" below={<span className="next-snippet kit-mono">{yaml}</span>} action={<IconButton label="Copy Snippet" icon="copy" onPress={() => void copy(yaml, 'Snippet copied')} />} />
+        <PropertyRow label="Environment and YAML" below={<span className="next-snippet kit-mono" data-raw="">{yaml}</span>} action={<IconButton label="Copy Snippet" icon="copy" onPress={() => void copy(yaml, 'Snippet copied')} />} />
       </BoxedGroup>
       {typed && problems.tail && input.source === 'generate' && <Note role="alert" error>{problems.tail}</Note>}
     </>

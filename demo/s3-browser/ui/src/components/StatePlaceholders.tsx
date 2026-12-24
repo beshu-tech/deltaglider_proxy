@@ -38,6 +38,7 @@ import { useState, type ReactNode } from 'react';
 import { Button, Skeleton, Spin } from 'antd';
 import { ExclamationCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
+import { isNoS3Keys } from '../errorHandling';
 import { plainError } from '../plainError';
 import { queriesView, queryView, type QueryLike } from '../queryView';
 import { CARD_PADDING, CARD_RADIUS, DISPLAY_SIZES, SPACE, TYPE } from './shared-styles';
@@ -224,6 +225,8 @@ export function ErrorState({
   const { TEXT_PRIMARY, TEXT_MUTED, ACCENT_RED } = useColors();
   const [open, setOpen] = useState(false);
   const plain = plainError(error, `The proxy could not load ${what}. Try again.`);
+  // A session with no S3 keys needs a sign-in: Retry and the raw details do not help.
+  const noKeys = isNoS3Keys(error);
   return (
     <div
       role="alert"
@@ -244,18 +247,18 @@ export function ErrorState({
         {plain.text}
       </div>
       <div style={{ marginTop: compact ? SPACE.sm : SPACE.md, display: 'flex', gap: SPACE.xs, flexWrap: 'wrap', justifyContent: 'center' }}>
-        {onRetry && (
+        {onRetry && !noKeys && (
           <Button icon={<ReloadOutlined />} onClick={() => void onRetry()}>
             Retry
           </Button>
         )}
-        {plain.details && (
+        {plain.details && !noKeys && (
           <Button type="text" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
             {open ? 'Hide details' : 'Details'}
           </Button>
         )}
       </div>
-      {open && plain.details && (
+      {open && plain.details && !noKeys && (
         <code
           style={{
             display: 'block',

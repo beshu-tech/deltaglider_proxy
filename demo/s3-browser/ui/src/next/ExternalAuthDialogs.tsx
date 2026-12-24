@@ -122,7 +122,7 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
         <PropertyRow
           label="Callback URL"
           mono
-          below={<Breakable text={callbackUrl} />}
+          below={<Breakable raw text={callbackUrl} />}
           action={<IconButton label="Copy Callback URL" icon="copy" onPress={() => void copy(callbackUrl, 'Callback URL copied')} />}
         />
       </BoxedGroup>

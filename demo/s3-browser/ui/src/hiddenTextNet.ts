@@ -2,8 +2,8 @@ import { showText } from './displayText';
 
 /** The attributes that carry text for a person (a tooltip, a name for a screen reader), not a value for the server or the router. */
 const DISPLAY_ATTRS = ['title', 'aria-label', 'aria-description', 'aria-valuetext', 'alt'] as const;
-/** Elements whose text is a value to edit or a code view, not a name: left as they are. */
-const SKIP = 'textarea, input, select, script, style, [contenteditable=""], [contenteditable="true"], .monaco-editor';
+/** A value to edit, a code or YAML view (`pre`, Monaco) or a value marked `data-raw` (a key, a secret, a snippet): left as it is. */
+const SKIP = 'textarea, input, select, script, style, pre, [data-raw], [contenteditable=""], [contenteditable="true"], .monaco-editor';
 
 function fixText(node: Text) {
   const text = node.nodeValue ?? '';

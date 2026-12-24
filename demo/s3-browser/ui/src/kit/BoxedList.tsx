@@ -460,9 +460,10 @@ export function ExpanderRow({ title, value, children }: { title: string; value?:
   );
 }
 
-/** Long keys and paths break after a separator, never inside a word. */
-export function Breakable({ text }: { text: string }) {
-  const shown = showText(text);
+/** Long keys and paths break after a separator, never inside a word. `raw`: a value to copy (a key, a URL), shown as it is. */
+export function Breakable({ text, raw = false }: { text: string; raw?: boolean }) {
+  const shown = raw ? text : showText(text);
   const parts = shown.match(/[^/._-]*[/._-]|[^/._-]+$/g) ?? [shown];
-  return <>{parts.flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]))}</>;
+  const broken = parts.flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
+  return raw ? <span data-raw="">{broken}</span> : <>{broken}</>;
 }

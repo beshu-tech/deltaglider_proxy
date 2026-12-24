@@ -80,6 +80,18 @@ test('classic listing: the same text, no "No objects yet"', () => {
   );
   expect(screen.getByText(NO_S3_KEYS_TEXT)).toBeInTheDocument();
   expect(screen.queryByText(/No objects yet|permission/i)).toBeNull();
+  // R23-1b: a Retry cannot give the session keys.
+  expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
+});
+
+test('classic listing: a failure of another cause keeps its Retry', () => {
+  renderWithQuery(
+    <ListingPlaceholder
+      bucket="releases" prefix="" searchQuery="" loading={false} error={new Error('boom')} onlyHiddenEntries={false} bucketCount={1}
+      canUpload canList canCreateBucket={false} canAdmin onReload={vi.fn()} onNavigate={vi.fn()} onUpload={vi.fn()} onCreateBucket={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
 });
 
 // R23-1: the sidebar of a session with no keys says the one sentence: no code, no backend guess, no Retry.

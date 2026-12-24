@@ -1,7 +1,7 @@
 /**
  * QA pass, hidden controls in names and the classic fixes of UX hunt r23, against a real proxy (scripts/qa-e2e.sh, bootstrap mode).
  * The classic Delete confirm, Details header, Preview title and Share dialog show a hidden control of a name as a mark and have a name;
- * a session with no S3 keys says so in both sidebars with no Retry; a filter clear icon is 24 px; a name that exists shows one field error.
+ * a session with no S3 keys says so in both UIs with no Retry; Copy puts the raw value on the clipboard; a filter clear icon is 24 px; a name that exists shows one field error.
  * Nightly; it skips itself without QA_REGRESSION=1. SHOTS=<dir> saves a screenshot of each check.
  */
 import { test, expect, type Page, proxy } from './fixtures';
@@ -16,7 +16,7 @@ const NO_KEYS = 'This session holds no S3 keys. Sign in with an access key to li
 
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ timeout: 120_000 });
-test.use({ actionTimeout: 15_000, viewport: { width: 1400, height: 900 } });
+test.use({ actionTimeout: 15_000, viewport: { width: 1400, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
 
 type Ui = 'next' | 'classic';
 
@@ -76,6 +76,25 @@ test('classic: Details, Delete confirm and Preview show the mark of a name, and 
   await expect(dialog).toBeVisible();
   await shot(page, 'r23-4-classic-share');
   expect(await violations(page, 'classic Share dialog')).toEqual([]);
+  // Copy puts the raw link on the clipboard, never the marked text.
+  await page.getByRole('radio', { name: '7 days' }).click();
+  await page.getByRole('button', { name: 'Create link' }).click();
+  await expect(page.getByText('Signed link ready')).toBeVisible();
+  await page.getByRole('button', { name: /Copy link/ }).click();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(link).toContain('X-Amz-Signature');
+  expect(link).not.toContain('⟨U+');
+});
+
+test('next: Copy Path copies the raw path of a name with a hidden control', async ({ page }) => {
+  const bucket = `copy-r23-${RUN}`;
+  await s3().send(new CreateBucketCommand({ Bucket: bucket }));
+  await s3().send(new PutObjectCommand({ Bucket: bucket, Key: 'rtl/report \u202eexe.txt\u202c.txt', Body: 'hello' }));
+  await signIn(page, 'next', `/_/browse/${bucket}/rtl/`);
+  await page.getByText(`report ${MARK}exe.txt⟨U+202C⟩.txt`).first().click();
+  await expect(page.getByText(`rtl/report ${MARK}exe.txt⟨U+202C⟩.txt`).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Copy Path' }).first().click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('rtl/report \u202eexe.txt\u202c.txt');
 });
 
 test('classic: a selected row has no contrast violation, and a filter clear icon is 24 px', async ({ page }) => {
@@ -113,7 +132,7 @@ for (const ui of ['next', 'classic'] as const) {
     await shot(page, `r23-1-${ui}`);
     const body = page.locator('body');
     await expect(body).not.toContainText(/NoS3Keys|storage backend may be unavailable/);
-    await expect(page.getByRole('navigation', { name: 'Bucket list' }).getByRole('button', { name: 'Retry' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
   });
 }
 
