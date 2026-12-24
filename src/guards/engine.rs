@@ -647,6 +647,11 @@ fn spawned_request_tasks_carry_the_request_clock() {
             UPKEEP,
         ),
         ("src/storage/mpu_guard.rs", "drop", UPKEEP),
+        (
+            "src/storage/mpu_guard.rs",
+            "answered",
+            "a CreateMultipartUpload that ends whole so its answer is aborted: no phase of a request",
+        ),
         ("src/storage/routing.rs", "refresh_in_background", UPKEEP),
         ("src/storage/s3/heal.rs", "queue", UPKEEP),
     ];

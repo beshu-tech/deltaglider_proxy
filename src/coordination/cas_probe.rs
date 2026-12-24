@@ -198,13 +198,15 @@ where
         aws_sdk_s3::operation::complete_multipart_upload::builders::CompleteMultipartUploadFluentBuilder,
     ) -> aws_sdk_s3::operation::complete_multipart_upload::builders::CompleteMultipartUploadFluentBuilder,
 {
+    use crate::storage::mpu_guard::answered_create;
     use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
-    let created = match client
-        .create_multipart_upload()
-        .bucket(bucket)
-        .key(key)
-        .send()
-        .await
+    let created = match answered_create(
+        client.clone(),
+        bucket,
+        key,
+        client.create_multipart_upload().bucket(bucket).key(key),
+    )
+    .await
     {
         Ok(c) => c,
         Err(e) => return StepOutcome::Other(format!("CreateMultipartUpload: {e:?}")),
@@ -214,31 +216,13 @@ where
     };
     // Armed until the Complete wrote the object: every other way out, a
     // cut included, aborts the upload (no open upload stays on the backend).
-    let guard = {
-        let (client, bucket, key, upload_id) = (
+    let guard =
+        crate::storage::mpu_guard::MpuAbortGuard::new(crate::storage::mpu_guard::abort_request(
             client.clone(),
             bucket.to_string(),
             key.to_string(),
             upload_id.clone(),
-        );
-        crate::storage::mpu_guard::MpuAbortGuard::new(move || {
-            let (client, bucket, key, upload_id) = (
-                client.clone(),
-                bucket.clone(),
-                key.clone(),
-                upload_id.clone(),
-            );
-            async move {
-                let _ = client
-                    .abort_multipart_upload()
-                    .bucket(&bucket)
-                    .key(&key)
-                    .upload_id(&upload_id)
-                    .send()
-                    .await;
-            }
-        })
-    };
+        ));
     let part = match client
         .upload_part()
         .bucket(bucket)

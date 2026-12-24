@@ -1357,6 +1357,7 @@ impl StorageBackend for S3Backend {
         filename: &str,
         metadata: &FileMetadata,
     ) -> Result<MultipartUpload, StorageError> {
+        use crate::storage::mpu_guard::answered_create;
         let key = self.passthrough_key(prefix, filename);
         let mut headers = self.metadata_to_headers(metadata);
         let native = self.native_encryption.for_bucket(bucket);
@@ -1376,8 +1377,7 @@ impl StorageBackend for S3Backend {
         }
         request = apply_native_encryption(request, &native);
 
-        let resp = request
-            .send()
+        let resp = answered_create(self.client.clone(), bucket, &key, request)
             .await
             .map_err(|e| self.classify(bucket, &e, S3Op::CreateMpu))?;
         let upload_id = resp.upload_id().ok_or_else(|| {

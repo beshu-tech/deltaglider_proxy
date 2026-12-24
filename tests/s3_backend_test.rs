@@ -1702,10 +1702,27 @@ async fn a_copy_above_the_copy_object_limit_is_a_multipart_server_copy() {
 /// The bucket is removed also when the test fails.
 #[tokio::test]
 async fn a_dropped_multipart_copy_leaves_no_upload_behind() {
+    skip_unless_minio!();
+    dropped_copy_leaves_no_upload(common::minio_endpoint_url()).await;
+}
+
+/// The same cut, with the answer of CreateMultipartUpload held back 300 ms:
+/// MinIO lists the upload while the proxy has not read its id yet.
+#[tokio::test]
+async fn a_multipart_copy_cut_before_it_reads_its_upload_id_leaves_no_upload_behind() {
+    skip_unless_minio!();
+    let endpoint = common::delay_create_upload_answer(
+        &common::minio_endpoint_url(),
+        std::time::Duration::from_millis(300),
+    )
+    .await;
+    dropped_copy_leaves_no_upload(endpoint).await;
+}
+
+async fn dropped_copy_leaves_no_upload(backend_endpoint: String) {
     use deltaglider_proxy::storage::{
         ObjectAt, ObjectVariant, S3Backend, StorageBackend, StorageBackendExt,
     };
-    skip_unless_minio!();
     const MIB: usize = 1024 * 1024;
     let raw = minio_client().await;
     let bucket = common::unique_bucket("copy-drop");
@@ -1715,7 +1732,7 @@ async fn a_dropped_multipart_copy_leaves_no_upload_behind() {
         let cfg: deltaglider_proxy::config::BackendConfig = serde_yaml::from_str(&format!(
             "type: s3\nendpoint: \"{}\"\nregion: us-east-1\nforce_path_style: true\n\
              access_key_id: {}\nsecret_access_key: {}\nallow_local: true\n",
-            common::minio_endpoint_url(),
+            backend_endpoint,
             common::MINIO_ACCESS_KEY,
             common::MINIO_SECRET_KEY
         ))

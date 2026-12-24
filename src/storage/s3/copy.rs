@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::coordination::if_match::IfMatchRequest;
-use crate::storage::mpu_guard::MpuAbortGuard;
+use crate::storage::mpu_guard::{answered_create, MpuAbortGuard};
 
 /// S3's limit on the source of one CopyObject request.
 pub(super) const COPY_OBJECT_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
@@ -265,12 +265,14 @@ impl S3Backend {
             create = create.metadata(k.clone(), v.clone());
         }
         create = apply_native_encryption(create, &self.native_encryption.for_bucket(bucket));
-        let created = create.send().await.map_err(|e| {
-            (
-                failure_of(&e),
-                self.classify(bucket, &e, S3Op::Other("create_multipart_upload (copy)")),
-            )
-        })?;
+        let created = answered_create(self.bulk_client.clone(), bucket, key, create)
+            .await
+            .map_err(|e| {
+                (
+                    failure_of(&e),
+                    self.classify(bucket, &e, S3Op::Other("create_multipart_upload (copy)")),
+                )
+            })?;
         let Some(upload_id) = created.upload_id().map(str::to_string) else {
             return Err((
                 CopyFailure::Other,

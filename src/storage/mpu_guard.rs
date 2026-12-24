@@ -11,10 +11,100 @@
 //! disarmed only after Complete returned `Ok`; every other exit, a drop
 //! included, aborts the upload.
 
+use aws_sdk_s3::error::SdkError;
+use aws_sdk_s3::operation::create_multipart_upload::builders::CreateMultipartUploadFluentBuilder;
+use aws_sdk_s3::operation::create_multipart_upload::{
+    CreateMultipartUploadError, CreateMultipartUploadOutput,
+};
+use aws_sdk_s3::Client;
 use std::future::Future;
 use std::pin::Pin;
 
 type AbortFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Runs a CreateMultipartUpload request to its answer on its own task, so a
+/// caller that is cut while the request is in flight cannot lose the upload
+/// id: the task arms a guard from the answer, and the guard aborts the
+/// upload unless the caller took the answer. The caller arms its own guard
+/// at once, with no `.await` in between (the source guard checks it).
+pub async fn answered<T, E>(
+    request: impl Future<Output = Result<T, E>> + Send + 'static,
+    guard_of: impl FnOnce(&T) -> Option<MpuAbortGuard> + Send + 'static,
+) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+{
+    let task = tokio::spawn(async move {
+        let answer = request.await?;
+        let guard = guard_of(&answer);
+        Ok((answer, guard))
+    });
+    match task.await {
+        Ok(Ok((answer, guard))) => {
+            if let Some(guard) = guard {
+                guard.disarm();
+            }
+            Ok(answer)
+        }
+        Ok(Err(e)) => Err(e),
+        Err(join) => match join.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_) => panic!("the CreateMultipartUpload task was cancelled"),
+        },
+    }
+}
+
+/// [`answered`] for a CreateMultipartUpload request of the SDK `client`:
+/// THE way to send one. The guard of the answer aborts through `client`.
+/// The request is boxed at once: a debug build keeps an SDK future of
+/// hundreds of KiB on the stack otherwise.
+#[allow(clippy::result_large_err)]
+pub async fn answered_create(
+    client: Client,
+    bucket: &str,
+    key: &str,
+    request: CreateMultipartUploadFluentBuilder,
+) -> Result<CreateMultipartUploadOutput, SdkError<CreateMultipartUploadError>> {
+    let (bucket, key) = (bucket.to_string(), key.to_string());
+    answered(Box::pin(request.send()), move |out| {
+        out.upload_id()
+            .map(|id| MpuAbortGuard::new(abort_request(client, bucket, key, id.to_string())))
+    })
+    .await
+}
+
+/// The abort request of one upload: best effort, safe to repeat.
+pub fn abort_request(
+    client: Client,
+    bucket: String,
+    key: String,
+    upload_id: String,
+) -> impl Fn() -> AbortFuture + Send + Sync + 'static {
+    move || {
+        let (client, bucket, key, upload_id) = (
+            client.clone(),
+            bucket.clone(),
+            key.clone(),
+            upload_id.clone(),
+        );
+        Box::pin(async move {
+            if let Err(e) = client
+                .abort_multipart_upload()
+                .bucket(&bucket)
+                .key(&key)
+                .upload_id(&upload_id)
+                .send()
+                .await
+            {
+                tracing::warn!(
+                    "Failed to abort multipart upload {bucket}/{key} ({upload_id}): {}",
+                    aws_sdk_s3::error::DisplayErrorContext(&e)
+                );
+            }
+        })
+    }
+}
 
 /// Aborts a multipart upload when dropped, unless [`Self::disarm`]ed.
 #[must_use = "a guard that is dropped at once aborts the upload at once"]
@@ -101,6 +191,41 @@ mod tests {
         drop(guard);
         settle().await;
         assert_eq!(n.load(Ordering::SeqCst), 1);
+    }
+
+    /// A caller that is cut while the request is in flight: the answer
+    /// arrives later and its upload is aborted. A caller that is not cut
+    /// takes the answer and nothing is aborted.
+    #[tokio::test]
+    async fn an_answer_that_nobody_takes_is_aborted() {
+        let n = Arc::new(AtomicUsize::new(0));
+        let abort = |n: Arc<AtomicUsize>| {
+            move |_: &u8| {
+                Some(MpuAbortGuard::new(move || {
+                    let n = n.clone();
+                    async move {
+                        n.fetch_add(1, Ordering::SeqCst);
+                    }
+                }))
+            }
+        };
+        let slow = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            Ok::<u8, ()>(7)
+        };
+        let cut = tokio::time::timeout(
+            std::time::Duration::from_millis(20),
+            answered(slow, abort(n.clone())),
+        )
+        .await;
+        assert!(cut.is_err(), "the caller was cut");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(n.load(Ordering::SeqCst), 1, "the answer was aborted");
+
+        let taken = answered(async { Ok::<u8, ()>(7) }, abort(n.clone())).await;
+        assert_eq!(taken, Ok(7));
+        settle().await;
+        assert_eq!(n.load(Ordering::SeqCst), 1, "a taken answer is not aborted");
     }
 
     #[tokio::test]
@@ -243,6 +368,23 @@ mod tests {
         for (src, text) in files {
             for call in src.prod.calls_named("create_multipart_upload") {
                 let name = src.fn_name(call.func);
+                let answered = src
+                    .prod
+                    .calls
+                    .iter()
+                    .any(|c| c.func == call.func && c.name == "answered_create");
+                let not_sdk = TRAIT_METHODS
+                    .iter()
+                    .chain(RETURNS_GUARD.iter())
+                    .any(|(rel, f)| {
+                        *rel == src.rel && *f == name && *rel != "src/storage/s3/mod.rs"
+                    });
+                if !answered && !not_sdk {
+                    out.push(format!(
+                        "{}:{} in {name}: the create request is not sent through answered_create",
+                        src.rel, call.line
+                    ));
+                }
                 if TRAIT_METHODS
                     .iter()
                     .any(|(rel, f)| *rel == src.rel && *f == name)
@@ -334,6 +476,11 @@ mod tests {
         // Fixtures: one good opener, and one bypass each.
         let text = r#"
 async fn good(c: C) {
+    let up = c.answered_create(c.create_multipart_upload().send()).await;
+    let g = MpuAbortGuard::new(|| async {});
+    g.disarm();
+}
+async fn bare(c: C) {
     let up = c.create_multipart_upload().send().await;
     let g = MpuAbortGuard::new(|| async {});
     g.disarm();
@@ -383,6 +530,7 @@ async fn caller(e: E) {
         let found = unguarded(&files);
         let report = found.join("\n");
         for expected in [
+            "in bare: the create request is not sent through answered_create",
             "in bad:",
             "in unbound:",
             "in never_ended:",

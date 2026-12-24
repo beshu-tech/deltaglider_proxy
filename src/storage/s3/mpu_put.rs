@@ -38,7 +38,7 @@
 use super::client::upload_timeouts;
 use super::file_body::FileBody;
 use super::*;
-use crate::storage::mpu_guard::MpuAbortGuard;
+use crate::storage::mpu_guard::{answered_create, MpuAbortGuard};
 use futures::{StreamExt, TryStreamExt};
 
 pub(super) use crate::config::limits::S3_SINGLE_PUT_MAX_BYTES as SINGLE_PUT_MAX_BYTES;
@@ -244,31 +244,12 @@ impl S3Backend {
            + Send
            + Sync
            + 'static {
-        let client = self.bulk_client.clone();
-        let (bucket, key, upload_id) = (bucket.to_string(), key.to_string(), upload_id.to_string());
-        move || {
-            let (client, bucket, key, upload_id) = (
-                client.clone(),
-                bucket.clone(),
-                key.clone(),
-                upload_id.clone(),
-            );
-            Box::pin(async move {
-                if let Err(e) = client
-                    .abort_multipart_upload()
-                    .bucket(&bucket)
-                    .key(&key)
-                    .upload_id(&upload_id)
-                    .send()
-                    .await
-                {
-                    tracing::warn!(
-                        "Failed to abort multipart upload {bucket}/{key} ({upload_id}): {}",
-                        aws_sdk_s3::error::DisplayErrorContext(&e)
-                    );
-                }
-            })
-        }
+        crate::storage::mpu_guard::abort_request(
+            self.bulk_client.clone(),
+            bucket.to_string(),
+            key.to_string(),
+            upload_id.to_string(),
+        )
     }
 
     /// Store a file body as a backend multipart upload. The result reads
@@ -322,7 +303,12 @@ impl S3Backend {
                 for (k, v) in headers {
                     create = create.metadata(k.clone(), v.clone());
                 }
-                apply_native_encryption(create, &native).send()
+                answered_create(
+                    self.bulk_client.clone(),
+                    bucket,
+                    key,
+                    apply_native_encryption(create, &native),
+                )
             },
             |e| self.classify(bucket, &e, S3Op::CreateMpu),
         )
