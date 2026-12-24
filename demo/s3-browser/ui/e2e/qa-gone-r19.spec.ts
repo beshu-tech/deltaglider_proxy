@@ -56,8 +56,8 @@ test('classic: Sign Out of a session that ended in the meantime', async ({ page 
   expect((await b.post('/_/api/admin/logout')).ok()).toBe(true);
   await others.click();
   await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click();
-  // A bulk sign-out counts a session that ended elsewhere as signed out.
-  await expect(page.getByText('The session is signed out.')).toBeVisible();
+  // The only session of the sign-out had ended: the page says so (R20-7).
+  await expect(page.getByText('This session no longer exists.')).toBeVisible();
   await noRawText(page);
   await page.screenshot({ path: test.info().outputPath('gone-session-classic.png') });
 });
