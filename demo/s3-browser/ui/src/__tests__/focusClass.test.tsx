@@ -5,7 +5,8 @@
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ConfigProvider, Modal, Input } from 'antd';
+import { ConfigProvider, Input } from 'antd';
+import { Modal } from '../components/Modal';
 import { useRef, useState } from 'react';
 import { expect, test } from 'vitest';
 import RowListEditor from '../components/RowListEditor';

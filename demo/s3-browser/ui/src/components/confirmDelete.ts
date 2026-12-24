@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { Modal } from 'antd';
+import { Modal } from './Modal';
 
 /**
  * THE delete confirmation: one dialog shape for every permanent delete of

@@ -18,7 +18,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRestoreFocus } from '../hooks/useRestoreFocus';
-import { Input, Modal, Typography } from 'antd';
+import { Input, Typography } from 'antd';
+import { Modal } from './Modal';
 import {
   SearchOutlined,
   FileTextOutlined,

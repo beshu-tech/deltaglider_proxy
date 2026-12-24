@@ -1,4 +1,5 @@
-import { Input, Modal, Radio, Switch, Typography } from 'antd';
+import { Input, Radio, Switch, Typography } from 'antd';
+import { Modal } from './Modal';
 import type { ReplicationRuleConfig } from '../adminApi';
 import BucketPrefixInput from './BucketPrefixInput';
 import FormField from './FormField';

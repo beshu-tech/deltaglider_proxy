@@ -477,3 +477,13 @@ test('the Run Now dialog keeps a hyphenated bucket name whole', async () => {
   const dialog = await screen.findByRole('alertdialog');
   expect([...dialog.querySelectorAll('.kit-nobreak')].map((e) => e.textContent)).toContain('releases-mirror');
 });
+
+// R23-9: with many rules, Add Rule is the first row of the list, not the last.
+test.each(['replication', 'lifecycle'] as const)('%s: Add Rule… comes before the first rule of a long list', async (kind) => {
+  const many = Array.from({ length: 50 }, (_, i) => ({ ...(kind === 'replication' ? R1 : L1), name: `rule-${String(i).padStart(2, '0')}` }));
+  stored = { body: { ...stored.body, [kind]: { enabled: true, tick_interval: '30s', rules: many } }, version: 1 };
+  view(kind);
+  const add = await screen.findByRole('button', { name: 'Add Rule…' });
+  const first = await screen.findByRole('button', { name: 'rule-00 Menu' });
+  expect(add.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

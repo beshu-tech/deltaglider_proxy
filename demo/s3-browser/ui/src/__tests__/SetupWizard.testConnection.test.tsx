@@ -64,3 +64,17 @@ test('Next on an empty admin step marks each missing field', async () => {
   expect(screen.getByRole('textbox', { name: 'Access key ID' })).toHaveAttribute('aria-invalid', 'true');
   expect(screen.getByText('Step 3 of 5')).toBeInTheDocument();
 });
+
+// R23-13: an endpoint with no scheme is told so before any request; the operator sentence of the server is not for this.
+test('an endpoint with no scheme says so and sends no request', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<SetupWizard onComplete={() => {}} onCancel={() => {}} />);
+  await user.click(await screen.findByText(/S3-compatible/, { selector: 'div' }));
+  await user.click(screen.getByRole('button', { name: /Next/ }));
+  await user.type(await screen.findByRole('textbox', { name: 'Access key ID' }), 'AKIAEXAMPLE');
+  await user.type(screen.getByLabelText('Secret access key'), 'secret');
+  await user.type(screen.getByRole('textbox', { name: 'Endpoint URL' }), '127.0.0.1:50940');
+  await user.click(screen.getByRole('button', { name: /Test connection/ }));
+  expect(await screen.findByText(/has no scheme\. Start it with https:\/\//)).toBeInTheDocument();
+  expect(http.callsTo('POST', '/_/api/admin/test-s3')).toHaveLength(0);
+});

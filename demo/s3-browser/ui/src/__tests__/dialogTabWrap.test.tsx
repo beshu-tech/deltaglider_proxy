@@ -5,7 +5,8 @@
  * the document. The wrap moves focus to the first control instead.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
-import { Button, Input, Modal } from 'antd';
+import { Button, Input } from 'antd';
+import { Modal } from '../components/Modal';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { installDialogTabWrap, topmostModalDialog } from '../dialogTabWrap';
 

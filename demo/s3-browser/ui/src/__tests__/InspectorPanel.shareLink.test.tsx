@@ -75,3 +75,26 @@ test('the Share choices are the lifetimes of the new interface, and the end time
   expect(s3.getPresignedUrl).toHaveBeenLastCalledWith('builds/app.zip', 'releases', 5400);
   expect(await screen.findByText(/Expires in 1h 30m/)).toBeInTheDocument();
 });
+
+// R23-4: the Share modal is a dialog with a name, in every phase (AntD gives every title the id "test-id" under test, so the link is checked, not the computed name).
+function shareDialog() {
+  const title = Array.from(document.querySelectorAll('.ant-modal-title')).find((t) => t.textContent === 'Share link');
+  expect(title, 'the modal title').toBeDefined();
+  const dialog = title!.closest('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  expect(dialog!.getAttribute('aria-labelledby')).toBe(title!.id);
+}
+
+test('the Share dialog has an accessible name', async () => {
+  await share();
+  expect(await screen.findByText('Signed link ready')).toBeInTheDocument();
+  shareDialog();
+});
+
+test('the Share dialog has the name before a lifetime is chosen', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<InspectorPanel canList={false} bucket="releases" object={OBJ} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
+  await user.click(await screen.findByRole('button', { name: 'Share link' }));
+  await screen.findByRole('radio', { name: '7 days' });
+  shareDialog();
+});

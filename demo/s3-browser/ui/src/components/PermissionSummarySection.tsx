@@ -1,4 +1,5 @@
 import { Typography, Divider, Tag } from 'antd';
+import { showText } from '../displayText';
 import type { IamUser, IamGroup } from '../adminApi';
 import { rowsToPermissions, type PermissionRow } from './permissionRows';
 import { useColors } from '../ThemeContext';
@@ -37,15 +38,15 @@ export default function PermissionSummarySection({ user, permissions, userGroups
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {memberGroups.map(g => (
               onNavigateToGroup ? (
-                <PillButton key={g.id} onClick={() => onNavigateToGroup(g.id)} title={`Open group ${g.name}`}>
-                  {g.name}
+                <PillButton key={g.id} onClick={() => onNavigateToGroup(g.id)} title={`Open group ${showText(g.name)}`}>
+                  {showText(g.name)}
                   <span style={{ marginLeft: 4, fontSize: 11 }}>
                     {g.permissions.length} rule{g.permissions.length !== 1 ? 's' : ''} · {g.member_ids.length} member{g.member_ids.length !== 1 ? 's' : ''}
                   </span>
                 </PillButton>
               ) : (
                 <Tag key={g.id} color="blue" style={{ borderRadius: 8, fontSize: 12, padding: '4px 12px', margin: 0 }}>
-                  {g.name}
+                  {showText(g.name)}
                   <span style={{ marginLeft: 4, fontSize: 11 }}>
                     {g.permissions.length} rule{g.permissions.length !== 1 ? 's' : ''} · {g.member_ids.length} member{g.member_ids.length !== 1 ? 's' : ''}
                   </span>
@@ -76,7 +77,7 @@ export default function PermissionSummarySection({ user, permissions, userGroups
               }}
             >
               <Text style={{ fontSize: 12, fontWeight: 600, color: colors.ACCENT_BLUE }}>
-                From {g.name}
+                From {showText(g.name)}
               </Text>
               <span aria-hidden="true" style={{ fontSize: 11, color: colors.TEXT_MUTED }}>↗</span>
             </button>

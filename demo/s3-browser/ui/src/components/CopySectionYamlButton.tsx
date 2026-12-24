@@ -10,7 +10,8 @@
  * The System page's "Configuration as YAML" card opens `SectionYamlModal`.
  */
 import { useEffect, useState } from 'react';
-import { Button, Input, Modal, Space } from 'antd';
+import { Button, Input, Space } from 'antd';
+import { Modal } from './Modal';
 import { Alert } from './Alert';
 import { CopyOutlined } from '@ant-design/icons';
 import type { SectionName } from '../adminApi';

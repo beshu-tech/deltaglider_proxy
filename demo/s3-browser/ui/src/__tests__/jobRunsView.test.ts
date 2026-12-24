@@ -169,6 +169,9 @@ describe('progress and time', () => {
   test('an active run counts done of total, ended runs show none', () => {
     expect(runProgressText(run({ progress: { processed: 3, total: 10, bytes: 0, failed: 1, skipped: 1 } }))).toBe('5 of 10 objects so far');
     expect(runProgressText(run({ progress: { processed: 3, bytes: 0, failed: 0, skipped: 0 } }))).toBe('3 objects so far');
+    // R23-14: the bytes the server counts show with the objects, before the total is known and after.
+    expect(runProgressText(run({ progress: { processed: 0, bytes: 3_200_000_000, failed: 0, skipped: 0 } }))).toBe('0 objects so far, 3.0 GiB');
+    expect(runProgressText(run({ progress: { processed: 3, total: 10, bytes: 1536, failed: 0, skipped: 0 } }))).toBe('3 of 10 objects so far, 1.5 KiB');
     expect(runProgressText(run({ status: 'completed' }))).toBeNull();
   });
 

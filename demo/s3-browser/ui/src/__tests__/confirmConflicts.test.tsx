@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Modal } from 'antd';
+import { Modal } from '../components/Modal';
 import { afterEach, expect, test } from 'vitest';
 import { renderWithQuery } from '../test/render';
 import { confirmConflicts } from '../components/confirmConflicts';

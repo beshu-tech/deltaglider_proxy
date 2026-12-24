@@ -19,7 +19,6 @@ export default function ShareChoice({ name: rawName, onCreate, onCancel }: { nam
 
   return (
     <div style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: SPACE.md }}>
-      <div style={{ fontSize: 16, fontWeight: 600, color: c.TEXT_PRIMARY }}>Share link</div>
       <Radio.Group
         aria-label="Link works for"
         value={lifetime}

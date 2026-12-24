@@ -5,7 +5,7 @@
  * panel refetches.
  */
 import { createElement, useCallback, useState } from 'react';
-import { Modal } from 'antd';
+import { Modal } from '../components/Modal';
 import { message } from '../toast';
 import {
   exportBackup,

@@ -31,11 +31,11 @@ describe('warningSentence: the encryption change of a bucket in plain words', ()
   const server = (a: string, b: string) => `bucket 'db-archive': new writes use ${a} instead of ${b}. ${tail}`;
   const plain = (middle: string) => `New writes to bucket db-archive use ${middle}. ${tail}`;
   test.each([
-    ['none', "aes256-gcm-proxy (key id 'fp-3aa5')", 'no encryption instead of the bucket key'],
-    ["aes256-gcm-proxy (key id 'fp-3aa5')", 'none', 'the bucket key instead of no encryption'],
-    ["aes256-gcm-proxy (key id 'k2')", "aes256-gcm-proxy (key id 'k1')", 'another bucket key instead of the earlier one'],
+    ['none', "aes256-gcm-proxy (key id 'fp-3aa5')", 'no encryption instead of proxy encryption'],
+    ["aes256-gcm-proxy (key id 'fp-3aa5')", 'none', 'proxy encryption instead of no encryption'],
+    ["aes256-gcm-proxy (key id 'k2')", "aes256-gcm-proxy (key id 'k1')", 'a new proxy encryption key instead of the earlier one'],
     ['sse-kms', 'sse-s3', 'AWS KMS instead of S3-managed encryption'],
-    ['sse-s3', "aes256-gcm-proxy (key id 'k1')", 'S3-managed encryption instead of the bucket key'],
+    ['sse-s3', "aes256-gcm-proxy (key id 'k1')", 'S3-managed encryption instead of proxy encryption'],
   ])('%s instead of %s', (after, before, middle) => {
     const sentence = warningSentence(server(after, before));
     expect(sentence).toBe(plain(middle));

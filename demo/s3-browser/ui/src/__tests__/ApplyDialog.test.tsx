@@ -252,6 +252,6 @@ test('a warning of an encryption change is in plain words, with no mode name and
     warnings: ["bucket 'db-archive': new writes use none instead of aes256-gcm-proxy (key id 'fp-3aa5'). Objects stored before keep their old form and stay readable. To rewrite them, start a re-encrypt job on the bucket"],
   });
   const text = document.body.textContent ?? '';
-  expect(text).toContain('New writes to bucket db-archive use no encryption instead of the bucket key.');
+  expect(text).toContain('New writes to bucket db-archive use no encryption instead of proxy encryption.');
   expect(text).not.toMatch(/aes256|key id|use none/);
 });

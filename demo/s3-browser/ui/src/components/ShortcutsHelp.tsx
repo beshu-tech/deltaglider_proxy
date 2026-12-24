@@ -13,7 +13,8 @@
  * keyboard can still press Ctrl+K and everything works.
  */
 import { useRef, useState } from 'react';
-import { Modal, Typography } from 'antd';
+import { Typography } from 'antd';
+import { Modal } from './Modal';
 import { useColors } from '../ThemeContext';
 import { metaKeyLabel } from '../platform';
 

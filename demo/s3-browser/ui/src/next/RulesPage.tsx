@@ -457,6 +457,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
 
       {rules.length > 0 && <FilterField label="Filter rules" value={q} onChange={(v) => navigate(withParams(settingsHref({ page: kind }), { q: v || null }), { replace: true })} />}
       <BoxedGroup level={2} title="Rules" caption={rules.length > 0 && shown.length > 0 ? listCount(shown.length, rules.length, 'rule') : undefined}>
+        {/* First, so a list of 50 rules keeps it in reach. */}
+        <ActionRow icon="add" label="Add Rule…" onPress={() => setEdit({ held: null })} />
         {rules.length === 0 && <EmptyRow>No rules</EmptyRow>}
         {rules.length > 0 && shown.length === 0 && <EmptyRow>{`No rule name, bucket or prefix contains “${q}”`}</EmptyRow>}
         {rules.length > 0 && shown.length === 0 && <ActionRow label="Clear Filter" onPress={() => navigate(settingsHref({ page: kind }), { replace: true })} />}
@@ -465,7 +467,6 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
           const s = ruleState(row, on);
           return <PropertyRow key={rule.name} label={rule.name} value={<StatusText tone={s.tone}>{s.text}</StatusText>} below={ruleBelow(rule, row)} action={<MenuButton label={`${rule.name} Menu`} icon="more" sections={menu(rule, row)} />} />;
         })}
-        <ActionRow icon="add" label="Add Rule…" onPress={() => setEdit({ held: null })} />
       </BoxedGroup>
       <BoxedGroup>
         <LinkRow href={settingsHref({ page: 'jobs' })} title="All Jobs and Runs" />

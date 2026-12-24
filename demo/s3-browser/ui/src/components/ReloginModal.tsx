@@ -1,4 +1,5 @@
-import { Input, Modal, Typography } from 'antd';
+import { Input, Typography } from 'antd';
+import { Modal } from './Modal';
 import { RELOGIN_TEXT, useRelogin } from '../hooks/useRelogin';
 import PlainErrorAlert from './PlainErrorAlert';
 import MaskedSecretInput from './MaskedSecretInput';

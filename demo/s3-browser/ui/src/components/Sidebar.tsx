@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useId, useMemo, useRef } from 'react';
 import { showText } from '../displayText';
-import { Layout, Button, Typography, Drawer, Input, theme, Modal } from 'antd';
+import { Layout, Button, Typography, Drawer, Input, theme } from 'antd';
+import { Modal } from './Modal';
 import { message } from '../toast';
 import Dropdown from './KeyboardDropdown';
 import type { MenuProps } from 'antd';
@@ -55,7 +56,7 @@ import {
   deleteMenuEntry,
   type BucketObjectCount,
 } from '../bucketDelete';
-import { ApiError } from '../errorHandling';
+import { ApiError, isNoS3Keys, NO_S3_KEYS_TEXT } from '../errorHandling';
 import CreateBucketModal from './CreateBucketModal';
 import { useNavigation } from '../NavigationContext';
 import { bucketSettingsUrl, parseViewLocation } from '../urlState';
@@ -152,6 +153,7 @@ export default function Sidebar({
   const [loadError, setLoadError] = useState<string | null>(null);
   // The failure is a key that does not sign in: only a new sign-in cures it.
   const [loadSignIn, setLoadSignIn] = useState(false);
+  const [loadNoKeys, setLoadNoKeys] = useState(false);
   const accountDisabled = useAccountDisabled();
   const [reloadSignal, setReloadSignal] = useState(0);
   // A backend that answers again: the flags of its buckets are read again.
@@ -191,6 +193,7 @@ export default function Sidebar({
         if (cancelled) return;
         setLoadError(null);
         setLoadSignIn(false);
+        setLoadNoKeys(false);
         onSignInNeeded?.(false);
         setBuckets(list);
         onBucketsChanged?.(list.length);
@@ -224,7 +227,8 @@ export default function Sidebar({
         if (cancelled) return;
         // Do NOT clear the list to [] — that would render the empty state and
         // mask the failure. Surface an error the operator can retry.
-        setLoadError(formatError(e));
+        setLoadError(isNoS3Keys(e) ? NO_S3_KEYS_TEXT : formatError(e));
+        setLoadNoKeys(isNoS3Keys(e));
         setLoadSignIn(needsSignIn(e));
         onSignInNeeded?.(needsSignIn(e));
       });
@@ -654,27 +658,33 @@ export default function Sidebar({
               background: token.colorErrorBg, fontSize: 12, lineHeight: 1.4,
             }}
           >
-            <div style={{ color: token.colorError, fontWeight: 600, marginBottom: 4 }}>
-              {loadSignIn ? 'Sign in to see buckets' : 'Could not load buckets'}
-            </div>
-            <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word' }}>
-              {loadSignIn
-                ? (accountDisabled ? ADMIN_FAILURE.disabled.text : 'The access key or the secret key does not sign in. Sign in again with valid credentials.')
-                : 'A storage backend may be unavailable or rate-limiting requests. This is not the same as having no buckets. The proxy created and deleted nothing.'}
-            </div>
-            {!loadSignIn && (
-              <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word', opacity: 0.8 }}>
-                {loadError}
-              </div>
-            )}
-            {loadSignIn && onSignIn ? (
-              <Button size="small" type="primary" onClick={onSignIn}>
-                Sign in
-              </Button>
+            {loadNoKeys ? (
+              <div style={{ color: TEXT_SECONDARY, wordBreak: 'break-word' }}>{NO_S3_KEYS_TEXT}</div>
             ) : (
-              <Button size="small" onClick={() => { setLoadError(null); setReloadSignal((n) => n + 1); }}>
-                Retry
-              </Button>
+              <>
+                <div style={{ color: token.colorError, fontWeight: 600, marginBottom: 4 }}>
+                  {loadSignIn ? 'Sign in to see buckets' : 'Could not load buckets'}
+                </div>
+                <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word' }}>
+                  {loadSignIn
+                    ? (accountDisabled ? ADMIN_FAILURE.disabled.text : 'The access key or the secret key does not sign in. Sign in again with valid credentials.')
+                    : 'A storage backend may be unavailable or rate-limiting requests. This is not the same as having no buckets. The proxy created and deleted nothing.'}
+                </div>
+                {!loadSignIn && (
+                  <div style={{ color: TEXT_SECONDARY, marginBottom: 8, wordBreak: 'break-word', opacity: 0.8 }}>
+                    {loadError}
+                  </div>
+                )}
+                {loadSignIn && onSignIn ? (
+                  <Button size="small" type="primary" onClick={onSignIn}>
+                    Sign in
+                  </Button>
+                ) : (
+                  <Button size="small" onClick={() => { setLoadError(null); setReloadSignal((n) => n + 1); }}>
+                    Retry
+                  </Button>
+                )}
+              </>
             )}
           </div>
         )}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Input, Modal, Segmented, Spin } from 'antd';
+import { Button, Input, Segmented, Spin } from 'antd';
+import { Modal } from './Modal';
 import { CheckCircleFilled, CloseCircleFilled, EyeOutlined, MinusCircleFilled } from '@ant-design/icons';
 import type { FilterPreview, FilterVerdict } from '../adminApi/jobs';
 import { useColors } from '../ThemeContext';

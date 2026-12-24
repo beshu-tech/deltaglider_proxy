@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { showNode } from './displayText';
-import { Modal } from 'antd';
+import { Modal } from './components/Modal';
 
 /**
  * THE yes/no confirmation (in place of window.confirm, which blocks the page,

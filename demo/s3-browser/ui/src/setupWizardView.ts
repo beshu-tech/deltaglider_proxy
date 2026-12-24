@@ -198,6 +198,12 @@ export function fsPathError(path: string, show: boolean): string | undefined {
 }
 
 /** The S3 step's error after a Next that could not go on, or undefined. */
+/** An endpoint with no scheme (`host:9000`): the proxy cannot read it as a URL, so the sentence names the missing part. */
+export function endpointSchemeProblem(endpoint: string): string | null {
+  const e = endpoint.trim();
+  return e !== '' && !/^[a-z][a-z0-9+.-]*:\/\//i.test(e) ? `The endpoint “${e}” has no scheme. Start it with https://` : null;
+}
+
 export function s3StepError(s: Pick<WizardState, 's3AccessKey' | 's3SecretKey'>, env: SetupEnvControl, tested: boolean, show: boolean): string | undefined {
   if (!show || env.backendKind !== null || tested) return undefined;
   return !s.s3AccessKey || !s.s3SecretKey

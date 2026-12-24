@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from 'react';
-import { Modal } from 'antd';
+import { Modal } from './Modal';
 import Dropdown from './KeyboardDropdown';
 import { EllipsisOutlined } from '@ant-design/icons';
 import IconButton from './IconButton';

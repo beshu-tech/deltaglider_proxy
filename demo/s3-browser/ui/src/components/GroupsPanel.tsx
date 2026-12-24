@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useId } from 'react';
+import { showText } from '../displayText';
 import { Button, Typography, Input, Divider, Checkbox } from 'antd';
 import { message } from '../toast';
 import { TeamOutlined, CopyOutlined } from '@ant-design/icons';
@@ -473,7 +474,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
     <div style={{ padding: 24, maxWidth: 600, overflow: 'auto', height: '100%' }}>
       {/* h3: the page title above is an h2 (TabHeader). */}
       <Title level={3} style={{ margin: '0 0 24px', fontFamily: 'var(--font-ui)', fontSize: 16 }}>
-        {isEdit ? `${readOnly ? 'View' : 'Edit'}: ${group?.name}` : 'New group'}
+        {isEdit ? `${readOnly ? 'View' : 'Edit'}: ${showText(group?.name ?? '')}` : 'New group'}
       </Title>
 
       {stale && <StaleRowAlert what="group" onReload={onReload} />}
@@ -527,7 +528,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
             >
               <Checkbox checked={memberIds.has(user.id)} disabled={readOnly} aria-labelledby={`${uid}-member-${user.id}`} />
               <div style={{ flex: 1 }}>
-                <Text id={`${uid}-member-${user.id}`} style={{ fontSize: 13 }}>{user.name}</Text>
+                <Text id={`${uid}-member-${user.id}`} style={{ fontSize: 13 }}>{showText(user.name)}</Text>
                 <Text type="secondary" style={{ fontSize: 11, marginLeft: 8, fontFamily: 'var(--font-mono)' }}>
                   {user.access_key_id}
                 </Text>

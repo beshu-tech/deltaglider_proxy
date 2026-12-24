@@ -118,6 +118,11 @@ const UI_RULES = {
         },
         {
           name: 'antd',
+          importNames: ['Modal'],
+          message: 'Use components/Modal: its titles and static dialogs show hidden controls in a name.',
+        },
+        {
+          name: 'antd',
           importNames: ['AutoComplete'],
           message: 'Use components/SimpleAutoComplete: AntD points aria-activedescendant at a missing option (`_list_-1`).',
         },
@@ -318,9 +323,9 @@ export default tseslint.config(
       ],
     },
   },
-  // The notice and toast wrappers are the only files that import the raw AntD Alert and message.
+  // The notice, toast and dialog wrappers are the only files that import the raw AntD Alert, message and Modal.
   {
-    files: ['src/components/Alert.tsx', 'src/toast.ts', 'src/test/setup.ts'],
+    files: ['src/components/Alert.tsx', 'src/components/Modal.tsx', 'src/modalFocus.ts', 'src/toast.ts', 'src/test/setup.ts'],
     rules: { 'no-restricted-imports': 'off' },
   },
   // The two sanctioned wrappers are the only places allowed to touch the raw APIs.

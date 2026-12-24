@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { Button, Modal, type ModalProps } from 'antd';
+import { Button, type ModalProps } from 'antd';
+import { Modal } from './Modal';
 import { confirmDialog } from '../confirmDialog';
 import { useFormChanged } from '../formChanged';
 import { focusOpener } from '../kit/focus';

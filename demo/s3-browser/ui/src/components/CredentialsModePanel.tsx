@@ -30,7 +30,8 @@
  * sidebar-dot coordination all free from `useDirtySection`.
  */
 import { useState } from 'react';
-import { Button, Input, Modal, Radio, Typography } from 'antd';
+import { Button, Input, Radio, Typography } from 'antd';
+import { Modal } from './Modal';
 import { Alert } from './Alert';
 import { useQueryClient } from '@tanstack/react-query';
 import {

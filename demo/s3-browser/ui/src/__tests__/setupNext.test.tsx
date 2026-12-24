@@ -104,6 +104,20 @@ test('R20-6: a docs path in a refused connection test is a link to the real rout
   expect(link).toHaveAttribute('href', '/_/docs/reference-configuration#s3-backend');
 });
 
+test('R23-13: an endpoint with no scheme says so and sends no request', async () => {
+  config();
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('radio', { name: /^S3-compatible/ }));
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Access Key ID' }), 'AKIAEXAMPLE');
+  await user.type(screen.getByLabelText('Secret Access Key'), 'secret');
+  await user.type(screen.getByRole('textbox', { name: 'Endpoint URL' }), '127.0.0.1:50940');
+  await user.click(screen.getByRole('button', { name: 'Test Connection' }));
+  expect(await screen.findByText(/has no scheme\. Start it with https:\/\//)).toBeInTheDocument();
+  expect(http.callsTo('POST', '/_/api/admin/test-s3')).toHaveLength(0);
+});
+
 test('a passed test lists the buckets, and an edit of a connection field voids it', async () => {
   config();
   http.on('POST', '/_/api/admin/test-s3', json({ success: true, buckets: ['a', 'b'] }));

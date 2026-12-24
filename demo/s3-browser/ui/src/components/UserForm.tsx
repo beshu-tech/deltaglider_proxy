@@ -1,4 +1,5 @@
 import { useState, useId } from 'react';
+import { showText } from '../displayText';
 import { Input, Switch, Button, Space, Divider, Typography } from 'antd';
 import { message } from '../toast';
 import { ThunderboltOutlined, CheckCircleFilled, MinusCircleFilled, CrownFilled } from '@ant-design/icons';
@@ -219,6 +220,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
     }
   };
 
+  const busyText = isEdit ? 'Saving the user…' : 'Creating the user…';
   const presets = userPresets(cannedPolicies);
   // A preset asks before it replaces rules only when the rules hold work the
   // click would lose: not the default rule a new form starts with, and not
@@ -258,7 +260,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
         <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs, flexWrap: 'wrap' }}>
           {/* h3: the page title above is an h2 (TabHeader). */}
           <Title level={3} style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 16 }}>
-            {isEdit ? `${readOnly ? 'View' : 'Edit'}: ${user?.name}` : 'New user'}
+            {isEdit ? `${readOnly ? 'View' : 'Edit'}: ${showText(user?.name ?? '')}` : 'New user'}
           </Title>
           {isEdit && (
             <>
@@ -433,7 +435,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
             {own && <div style={{ marginTop: SPACE.xs, fontSize: 12, color: colors.TEXT_MUTED }}>{OWN_USER_REASON.delete}</div>}
             {!isEdit && onCancel && <Button onClick={onCancel}>Cancel</Button>}
           </div>
-          <Button data-testid="user-save" aria-label={isEdit ? 'Save user' : 'Create user'} type="primary" onClick={submit} loading={saving}>{isEdit ? 'Save' : 'Create user'}</Button>
+          <Button data-testid="user-save" aria-label={saving ? busyText : isEdit ? 'Save user' : 'Create user'} type="primary" onClick={submit} loading={saving} disabled={saving}>{saving ? busyText : isEdit ? 'Save' : 'Create user'}</Button>
         </div>
       )}
     </div>

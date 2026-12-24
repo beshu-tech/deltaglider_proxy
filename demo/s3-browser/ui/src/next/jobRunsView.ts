@@ -194,8 +194,9 @@ export function runProgressText(run: Pick<RunEntry, 'status' | 'progress' | 'tot
   const p = run.progress;
   const done = p.processed + p.skipped + p.failed;
   const total = run.total ?? p.total;
-  if (total != null) return `${n(done)} of ${objects(total)} so far`;
-  return `${objects(done)} so far`;
+  const bytes = p.bytes > 0 ? `, ${formatBytes(p.bytes)}` : '';
+  if (total != null) return `${n(done)} of ${objects(total)} so far${bytes}`;
+  return `${objects(done)} so far${bytes}`;
 }
 
 /** When the run started and how long it took or takes. */

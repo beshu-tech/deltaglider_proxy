@@ -183,7 +183,7 @@ export default function ObjectsPage({
   );
 
   // ── Buckets ──
-  const { buckets, error: bucketsError, signIn: bucketsSignIn, reload: reloadBuckets } = useBucketList(includeBucketOrigins);
+  const { buckets, error: bucketsError, signIn: bucketsSignIn, noKeys: bucketsNoKeys, reload: reloadBuckets } = useBucketList(includeBucketOrigins);
   // Only a new sign-in cures this: every state that shows it offers Sign In.
   const signInNeeded = bucketsSignIn || needsSignIn(s3.error);
   const signInButton = <Button variant="pill" onPress={onSignIn}>Sign In…</Button>;
@@ -690,7 +690,7 @@ export default function ObjectsPage({
     );
   else if (buckets === null && bucketsError && !bucket)
     content = (
-      <Placeholder icon="warning" title="Buckets Cannot Be Listed" description={bucketsError} action={<Button variant="pill" onPress={reloadBuckets}>Retry</Button>} />
+      <Placeholder icon="warning" title="Buckets Cannot Be Listed" description={bucketsError} action={bucketsNoKeys ? undefined : <Button variant="pill" onPress={reloadBuckets}>Retry</Button>} />
     );
   else if (buckets === null && !bucketsError) content = <LoadingState label="Listing buckets" />;
   else if (buckets !== null && buckets.length === 0)
@@ -869,7 +869,7 @@ export default function ObjectsPage({
           {bucketsError && !signInNeeded && (
             <div className="next-side-error" role="alert">
               <span>{bucketsError}</span>
-              <Button variant="flat" onPress={reloadBuckets}>Retry</Button>
+              {!bucketsNoKeys && <Button variant="flat" onPress={reloadBuckets}>Retry</Button>}
             </div>
           )}
           {caps.canCreateBucket && (

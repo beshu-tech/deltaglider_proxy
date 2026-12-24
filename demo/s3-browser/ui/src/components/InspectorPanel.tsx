@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Drawer, Button, Modal, Skeleton, Spin } from 'antd';
+import { Drawer, Button, Skeleton, Spin } from 'antd';
+import { Modal } from './Modal';
 import { message } from '../toast';
 import { DownloadOutlined, DeleteOutlined, LinkOutlined, FileOutlined, CloseOutlined, CheckCircleFilled, CopyOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons';
 import { deleteObject, getDownloadUrl, getPresignedUrl } from '../s3client';
@@ -28,10 +29,12 @@ import { tint } from '../themeVars';
 import { agoWithDate, formatDateTime } from '../dateTime';
 import IconButton from './IconButton';
 import ShareChoice from './ShareChoice';
+import { showText } from '../displayText';
 import { SHARE_LIFETIMES } from '../next/shareLinks';
 
 /** Long keys wrap after a `/`, `.`, `_` or `-`, not inside a word. */
-function withBreakHints(text: string): React.ReactNode[] {
+function withBreakHints(raw: string): React.ReactNode[] {
+  const text = showText(raw);
   // Each piece ends with its separator (no lookbehind: Safari < 16.4).
   const parts = text.match(/[^/._-]*[/._-]|[^/._-]+$/g) ?? [text];
   return parts.flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
@@ -39,7 +42,8 @@ function withBreakHints(text: string): React.ReactNode[] {
 
 /** A file name wraps after a `-` or `_` only: never inside its extension
  *  (`…linux-amd64.tar.` / `gz`, D45). */
-function fileNameBreakHints(text: string): React.ReactNode[] {
+function fileNameBreakHints(raw: string): React.ReactNode[] {
+  const text = showText(raw);
   const parts = text.match(/[^_-]*[_-]|[^_-]+$/g) ?? [text];
   return parts.flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
 }
@@ -111,8 +115,8 @@ function InfoRow({ label, value, title }: { label: string; value: string; title?
   const { BG_SIDEBAR, TEXT_MUTED, TEXT_PRIMARY } = useColors();
   return (
     <div style={{ padding: `${SPACE.xs}px ${SPACE.sm}px`, background: BG_SIDEBAR, borderRadius: SPACE.xs, marginBottom: SPACE.xxs }}>
-      <div style={{ fontSize: 11, color: TEXT_MUTED, marginBottom: 2, fontFamily: "var(--font-ui)", fontWeight: 500 }}>{label}</div>
-      <div title={title} style={{ fontSize: 13, color: TEXT_PRIMARY, overflowWrap: 'anywhere', fontFamily: "var(--font-mono)" }}>{withBreakHints(value)}</div>
+      <div style={{ fontSize: 11, color: TEXT_MUTED, marginBottom: 2, fontFamily: "var(--font-ui)", fontWeight: 500 }}>{showText(label)}</div>
+      <div title={title === undefined ? undefined : showText(title)} style={{ fontSize: 13, color: TEXT_PRIMARY, overflowWrap: 'anywhere', fontFamily: "var(--font-mono)" }}>{withBreakHints(value)}</div>
     </div>
   );
 }
@@ -406,7 +410,7 @@ export default function InspectorPanel({
         open={!!object}
         onClose={handleDrawerClose}
         closable={false}
-        title={<span className="sr-only">Object inspector: {fileName}</span>}
+        title={<span className="sr-only">Object inspector: {showText(fileName)}</span>}
         styles={{
           body: { padding: 0, display: 'flex', flexDirection: 'column' },
           header: { display: 'none' },
@@ -718,6 +722,7 @@ export default function InspectorPanel({
       {/* Download / Share modal */}
       <Modal
         open={!!modalState}
+        title="Share link"
         onCancel={closeModal}
         footer={null}
         centered

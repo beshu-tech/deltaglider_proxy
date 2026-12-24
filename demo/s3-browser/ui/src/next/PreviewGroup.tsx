@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { showText } from '../displayText';
 import { ActionRow, BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { LoadingState } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
@@ -22,7 +23,7 @@ type Shown =
  */
 export function PreviewGroup({ bucket, object }: { bucket: string; object: S3Object }) {
   const plan = previewPlan(object.key, object.size);
-  const name = getFileName(object.key);
+  const name = showText(getFileName(object.key));
   const [shown, setShown] = useState<Shown>({ phase: 'idle' });
   // Bumped by Show Preview and Retry: each bump loads once.
   const [attempt, setAttempt] = useState(0);

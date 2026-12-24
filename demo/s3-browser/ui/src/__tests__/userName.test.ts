@@ -32,6 +32,9 @@ test.each([
 test('serverNameErrorText: a 409 "exists" sentence of the same kind belongs on the field', () => {
   expect(serverNameErrorText('user', 409, 'A user with this name exists')).toBe('A user with this name exists');
   expect(serverNameErrorText('group', 409, 'A group with this name exists')).toBe('A group with this name exists');
+  // R23-7: the server's sentence ends with a full stop; the field text has none.
+  expect(serverNameErrorText('user', 409, 'A user with this name exists.')).toBe('A user with this name exists');
+  expect(serverNameErrorText('group', 409, 'A group with this name exists.')).toBe('A group with this name exists');
   expect(serverNameErrorText('user', 409, 'A group with this name exists')).toBeNull();
   expect(serverNameErrorText('user', 409, 'the user changed after you loaded it')).toBeNull();
   expect(serverNameErrorText('user', 400, 'user name cannot start with $')).toBe('User name cannot start with $.');

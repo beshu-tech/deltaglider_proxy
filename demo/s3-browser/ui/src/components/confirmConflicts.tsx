@@ -1,4 +1,5 @@
-import { Button, Modal } from 'antd';
+import { Button } from 'antd';
+import { Modal } from './Modal';
 import { type ConflictChoice, type TransferConflicts, conflictConfirm } from '../bulkConflicts';
 import { OVERWRITE_ANSWERS } from '../overwriteWords';
 import { AnswerFooter } from './AnswerFooter';

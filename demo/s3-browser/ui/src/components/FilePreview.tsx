@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Modal, Button, Typography } from 'antd';
+import { Button, Typography } from 'antd';
+import { Modal } from './Modal';
+import { showText } from '../displayText';
 import { Alert } from './Alert';
 import { message } from '../toast';
 import { DownloadOutlined, FileExclamationOutlined } from '@ant-design/icons';
@@ -164,11 +166,11 @@ export default function FilePreview({ open, object, bucket, onClose }: FilePrevi
       )}
 
       {!loading && error == null && htmlContent != null && (
-        <HtmlPreview html={htmlContent} filename={filename} />
+        <HtmlPreview html={htmlContent} filename={showText(filename)} />
       )}
 
       {!loading && error == null && textContent && (
-        <ScrollBox as="pre" label={`Contents of ${filename}`} style={{
+        <ScrollBox as="pre" label={`Contents of ${showText(filename)}`} style={{
           background: colors.BG_BASE,
           border: `1px solid ${colors.BORDER}`,
           borderRadius: 8,
@@ -200,7 +202,7 @@ export default function FilePreview({ open, object, bucket, onClose }: FilePrevi
         <div style={{ textAlign: 'center' }}>
           <img
             src={mediaUrl}
-            alt={filename}
+            alt={showText(filename)}
             style={{
               maxWidth: '100%',
               maxHeight: 600,

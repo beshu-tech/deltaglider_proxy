@@ -220,3 +220,17 @@ for (const { name, colors: c, antd: t } of ALL_THEMES) {
     assert.deepEqual(fails, []);
   });
 }
+
+// R23-5: the savings text (the Delta chip, the inspector figure) sits on its own 8% tint over the selected row (accent at 17%, the strongest).
+for (const { name, colors: c } of ALL_THEMES) {
+  test(`${name}: the savings green reaches 4.5:1 on its tint over a selected row`, () => {
+    const fails: string[] = [];
+    for (const [sn, surface] of Object.entries({ BG_BASE: c.BG_BASE, BG_SIDEBAR: c.BG_SIDEBAR, BG_CARD: c.BG_CARD })) {
+      const row = flatten(c.ACCENT_BLUE + Math.round(0.17 * 255).toString(16).padStart(2, '0'), surface);
+      const chip = flatten(c.ACCENT_GREEN + Math.round(0.08 * 255).toString(16).padStart(2, '0'), row);
+      const r = ratio(c.ACCENT_GREEN, chip);
+      if (!meetsAA(r)) fails.push(`${c.ACCENT_GREEN} on ${chip} (row ${row} over ${sn}): ${r.toFixed(2)}`);
+    }
+    assert.deepEqual(fails, []);
+  });
+}

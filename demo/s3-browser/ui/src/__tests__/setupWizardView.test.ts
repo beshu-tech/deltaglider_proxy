@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { SETUP_TEXT, adminStepErrors, appliedWarningsTitle, envBackendText, fsPathError, joinList, configuredText, keysAfterSetup, nextItems, s3StepError, setupChangeLines, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
+import { SETUP_TEXT, adminStepErrors, endpointSchemeProblem, appliedWarningsTitle, envBackendText, fsPathError, joinList, configuredText, keysAfterSetup, nextItems, s3StepError, setupChangeLines, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
 import type { SetupChange } from '../adminApi';
 
 const NO_ENV = { adminAccessKeyId: false, adminSecretKey: false, backendKind: null } as const;
@@ -126,4 +126,13 @@ test('each change of a setup write reads as one plain line; a backend is one lin
 
 test('a bucket name with dots reads whole in its change line', () => {
   expect(setupChangeLines([{ setting: 'public_bucket', bucket: 'my.site.example' }])).toEqual(['Anyone can read the bucket “my.site.example”.']);
+});
+
+test('R23-13: an endpoint with no scheme is named as such; an empty one and a URL are not a problem', () => {
+  expect(endpointSchemeProblem('127.0.0.1:50940')).toBe('The endpoint “127.0.0.1:50940” has no scheme. Start it with https://');
+  expect(endpointSchemeProblem(' minio.example.com ')).toContain('“minio.example.com”');
+  expect(endpointSchemeProblem('')).toBeNull();
+  expect(endpointSchemeProblem('   ')).toBeNull();
+  expect(endpointSchemeProblem('https://s3.example.com:9000')).toBeNull();
+  expect(endpointSchemeProblem('http://127.0.0.1:9000')).toBeNull();
 });

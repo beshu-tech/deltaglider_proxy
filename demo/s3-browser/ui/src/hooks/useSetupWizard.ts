@@ -17,6 +17,7 @@ import {
   keysAfterSetup,
   MAX_STEP,
   publicBucketError,
+  endpointSchemeProblem,
   s3StepError,
   SETUP_TEXT,
   stepFromSearch,
@@ -186,6 +187,12 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
   const prev = () => move(Math.max(step - 1, 0));
 
   const runTest = async () => {
+    const noScheme = endpointSchemeProblem(state.s3Endpoint);
+    if (noScheme) {
+      setTestResult({ success: false, error: noScheme });
+      focusWizard('test-result');
+      return;
+    }
     setTesting(true);
     setTestResult(null);
     try {

@@ -53,7 +53,7 @@ export const lightColors: ColorTokens = {
   ACCENT_BLUE: '#0f766e',     // darker teal: 4.5:1 on every light surface
   ACCENT_BLUE_LIGHT: '#115e59',
   // Text-grade (4.5:1 on every light surface): accents are also text.
-  ACCENT_GREEN: '#047857',
+  ACCENT_GREEN: '#065f46',
   ACCENT_RED: '#be123c',
   ACCENT_PURPLE: '#7c3aed',
   ACCENT_AMBER: '#9a4a07',
@@ -159,7 +159,7 @@ const xpLightColors: ColorTokens = {
   TEXT_FAINT: '#595959',
   ACCENT_BLUE: '#0054e3', // Luna blue
   ACCENT_BLUE_LIGHT: '#0a3fb0',
-  ACCENT_GREEN: '#1b6f1b',
+  ACCENT_GREEN: '#145214',
   ACCENT_RED: '#b3201a',
   ACCENT_PURPLE: '#6a3a9c',
   ACCENT_AMBER: '#8a4b00',

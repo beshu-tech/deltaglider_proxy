@@ -48,7 +48,10 @@ export function cloneNameProblem(name: string, noun: 'user' | 'group', existing:
  * "group name …") or a 409 that says a name of this kind exists.
  */
 export function serverNameErrorText(kind: 'user' | 'group', status: number | undefined, detail: string): string | null {
-  if (status === 409) return detail === `A ${kind} with this name exists` ? detail : null;
+  if (status === 409) {
+    const sentence = detail.replace(/\.$/, '');
+    return sentence === `A ${kind} with this name exists` ? sentence : null;
+  }
   if (status !== 400 || !detail.toLowerCase().startsWith(`${kind} name `)) return null;
   return `${detail.charAt(0).toUpperCase()}${detail.slice(1)}.`;
 }

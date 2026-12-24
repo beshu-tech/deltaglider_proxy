@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Button, Modal, Typography } from 'antd';
+import { Button, Typography } from 'antd';
+import { Modal } from '../Modal';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { JobRow } from '../../jobsView';
 import { lifecycleRunLabel } from '../../jobsView';

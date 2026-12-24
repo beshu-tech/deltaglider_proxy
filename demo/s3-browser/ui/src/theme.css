@@ -1716,6 +1716,16 @@ code, kbd, pre, samp, .ant-typography code,
   }
 }
 
+/* The clear icon of a field: the hit area is 24 px (WCAG 2.5.8, R23-12) with any pointer, the drawn box stays. */
+.ant-input-clear-icon,
+.ant-select-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
 /* The box of a control is at least 24 px (WCAG 2.5.8, R1-52) on a touch screen: a name button of a table row, the field inside a select, a page link of a pager. */
 @media (pointer: coarse) {
   .btn-reset {
@@ -1726,15 +1736,6 @@ code, kbd, pre, samp, .ant-typography code,
     min-height: 24px;
   }
   .ant-pagination-item a {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 24px;
-    min-height: 24px;
-  }
-  /* The clear icon of a field and the box of a row: the hit area grows, the drawn box stays. */
-  .ant-input-clear-icon,
-  .ant-select-clear {
     display: inline-flex;
     align-items: center;
     justify-content: center;

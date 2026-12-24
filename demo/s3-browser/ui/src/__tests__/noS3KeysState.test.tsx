@@ -10,9 +10,10 @@ import ListingPlaceholder from '../screens/ListingPlaceholder';
 import { disconnect, listBuckets } from '../s3client';
 import { failureText } from '../next/errorText';
 import { useBucketList } from '../next/useBucketList';
-import { mockBucketList } from '../test/buckets';
+import { giveSessionKeys, mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { showObjects } from '../test/objectsPage';
+import Sidebar from '../components/Sidebar';
 import { renderHookWithQuery, renderWithQuery } from '../test/render';
 
 const BOOTSTRAP: WhoamiResponse = { mode: 'bootstrap', user: { name: 'admin', access_key_id: 'AK', is_admin: true } };
@@ -79,4 +80,33 @@ test('classic listing: the same text, no "No objects yet"', () => {
   );
   expect(screen.getByText(NO_S3_KEYS_TEXT)).toBeInTheDocument();
   expect(screen.queryByText(/No objects yet|permission/i)).toBeNull();
+});
+
+// R23-1: the sidebar of a session with no keys says the one sentence: no code, no backend guess, no Retry.
+test('classic sidebar: the sentence, no code, no storage-backend guess, no Retry', async () => {
+  disconnect();
+  renderWithQuery(
+    <Sidebar onUploadClick={() => {}} onBucketChange={() => {}} canCreateBucket={false} canDeleteBucket={() => false} canUpload={false} canAdmin open onClose={() => {}} isMobile={false} />,
+  );
+  expect(await screen.findByText(NO_S3_KEYS_TEXT)).toBeInTheDocument();
+  expect(screen.queryByText(/NoS3Keys/)).toBeNull();
+  expect(screen.queryByText(/storage backend may be unavailable/i)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+});
+
+test('classic sidebar: a failed listing of another cause keeps its Retry', async () => {
+  giveSessionKeys();
+  http.on('GET', /^\/(\?|$)/, () => new Response('<Error><Code>InternalError</Code></Error>', { status: 500 }));
+  renderWithQuery(
+    <Sidebar onUploadClick={() => {}} onBucketChange={() => {}} canCreateBucket={false} canDeleteBucket={() => false} canUpload={false} canAdmin open onClose={() => {}} isMobile={false} />,
+  );
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+});
+
+test('next sidebar: the sentence and no Retry for no keys', async () => {
+  disconnect();
+  showObjects(BOOTSTRAP, { s3: { objects: [], folders: [], allFolders: [] } as never });
+  const note = (await screen.findAllByText(NO_S3_KEYS_TEXT)).map((el) => el.closest('.next-side-error')).find(Boolean) as HTMLElement;
+  expect(note).toBeTruthy();
+  expect(within(note).queryByRole('button', { name: 'Retry' })).toBeNull();
 });

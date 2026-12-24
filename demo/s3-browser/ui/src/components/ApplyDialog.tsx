@@ -17,7 +17,8 @@
  * - Dialog is stateless — reopens with fresh data each time.
  */
 import { plainWarning } from '../next/settingWrite';
-import { Modal, Typography, Button, Space } from 'antd';
+import { Typography, Button, Space } from 'antd';
+import { Modal } from './Modal';
 import { Alert } from './Alert';
 import { LinkifiedText } from './LinkifiedText';
 import { CheckCircleOutlined, WarningOutlined, SyncOutlined } from '@ant-design/icons';

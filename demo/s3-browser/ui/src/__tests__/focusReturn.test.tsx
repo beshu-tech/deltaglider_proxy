@@ -4,7 +4,7 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Modal } from 'antd';
+import { Modal } from '../components/Modal';
 import { useState } from 'react';
 import { expect, test } from 'vitest';
 import KeyboardDropdown from '../components/KeyboardDropdown';

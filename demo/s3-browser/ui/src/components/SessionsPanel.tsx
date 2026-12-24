@@ -14,7 +14,8 @@
  * no session here gets "Close", not a remote sign-out.
  */
 import { useMemo, useState, type CSSProperties } from 'react';
-import { Modal, Typography, Button, Tag, Input } from 'antd';
+import { Typography, Button, Tag, Input } from 'antd';
+import { Modal } from './Modal';
 import { message } from '../toast';
 import { ReloadOutlined, LogoutOutlined, TeamOutlined } from '@ant-design/icons';
 import { confirmDialog } from '../confirmDialog';

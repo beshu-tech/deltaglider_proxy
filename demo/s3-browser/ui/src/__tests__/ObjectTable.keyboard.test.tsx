@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Modal } from 'antd';
+import { Modal } from '../components/Modal';
 import { describe, expect, test, vi, type Mock } from 'vitest';
 import ObjectTable from '../components/ObjectTable';
 import type { S3Object } from '../types';

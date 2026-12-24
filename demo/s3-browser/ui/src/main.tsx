@@ -15,11 +15,13 @@ import { installThemeVars } from './themeVars'
 import { installModalFocusReturn } from './modalFocus'
 import { installControlTitles } from './kit/controlTitles'
 import { installCutTitles } from './kit/cutTitles'
+import { installHiddenTextNet } from './hiddenTextNet'
 
 installThemeVars()
 installModalFocusReturn()
 installControlTitles()
 installCutTitles()
+installHiddenTextNet()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

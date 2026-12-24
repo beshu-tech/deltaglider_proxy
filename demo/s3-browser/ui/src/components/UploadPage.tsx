@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, type CSSProperties } from 'react';
-import { Button, Typography, Input, Space, Modal } from 'antd';
+import { Button, Typography, Input, Space } from 'antd';
+import { Modal } from './Modal';
 import { message } from '../toast';
 import SimpleAutoComplete from './SimpleAutoComplete';
 import {
