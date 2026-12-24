@@ -773,7 +773,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     }
 
     /// A spool of its own (tests that check the budget is whole again).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_spool_dir(mut self, spool: crate::deltaglider::spool::SpoolDir) -> Self {
         self.spool = Arc::new(spool);
         self

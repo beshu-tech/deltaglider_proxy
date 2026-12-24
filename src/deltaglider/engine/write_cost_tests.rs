@@ -258,7 +258,8 @@ async fn a_raw_delta_write_drops_the_other_form_through_the_helper() {
     let (engine, fake) = counted_s3_engine().await;
     let keys = crate::deltaglider::store_deltas(&engine, "run", 1).await;
     let (_, filename) = keys[0].rsplit_once('/').unwrap();
-    let bytes = engine.get_delta_raw("b", "run", filename).await.unwrap();
+    let object = crate::storage::StoredObject::Delta(filename);
+    let (bytes, _) = engine.open_raw("b", "run", object).await.unwrap();
     let meta = engine.delta_meta("b", "run", filename).await.unwrap();
     for (prior, deletes) in [(CounterPrior::Absent, 0), (CounterPrior::Unknown, 1)] {
         fake.clear();
@@ -277,7 +278,9 @@ async fn a_raw_delta_write_drops_the_other_form_through_the_helper() {
                     .put_delta_raw(
                         &crate::transfer::CommitTicket::for_test(),
                         &gate,
-                        crate::storage::PutBody::Bytes(bytes::Bytes::copy_from_slice(&bytes)),
+                        crate::storage::PutBody::Bytes(
+                            bytes::Bytes::copy_from_slice(&bytes).into(),
+                        ),
                         &meta,
                         &prior,
                     )

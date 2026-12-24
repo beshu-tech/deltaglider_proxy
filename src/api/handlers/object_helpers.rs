@@ -175,25 +175,14 @@ pub(crate) async fn store_client_delta_copy(
     let (content_type, user_metadata) = (copy.content_type, copy.user_metadata);
     let inner = copy.commit.clone();
     let permit = copy.permit.clone();
-    // Lock, copy and event are one unit (see `store_client_write`).
+    // Read, lock, copy and event are one unit (see `store_client_write`);
+    // the copy reads its source before it takes the lock.
     crate::transfer::detached_commit(copy.commit, None, move |_ticket| {
         async move {
             let (sb, sk, db, dk, head, precondition) = owned;
-            let guard = std::sync::Arc::new(
-                engine
-                    .lock_and_check(
-                        &permit,
-                        &db,
-                        &dk,
-                        &precondition,
-                        crate::types::WriteOrigin::Client,
-                    )
-                    .await
-                    .map_err(S3Error::from)?,
-            );
             let result = crate::transfer::client_delta_copy(
                 &engine,
-                (&permit, &guard),
+                (&permit, &precondition),
                 (&sb, &sk),
                 (&db, &dk),
                 &head,
@@ -202,7 +191,7 @@ pub(crate) async fn store_client_delta_copy(
                 &inner,
             )
             .await
-            .map_err(crate::transfer::CopyError::into_s3_error)?;
+            .map_err(crate::transfer::ClientCopyError::into_s3_error)?;
             if let Some(result) = &result {
                 object_created(&unit_state, &db, &dk, size, result).await;
             }

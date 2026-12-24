@@ -576,6 +576,8 @@ jobs:
             delta_test:: \
             optimization_test:: \
             memory_test::
+      - name: Peak heap of server-side copies
+        run: cargo test --locked --features test-support --test memory_bound
       - name: Clean up MinIO test data
         if: always()
         run: |

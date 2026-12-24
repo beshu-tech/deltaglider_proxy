@@ -16,6 +16,17 @@ ignored = ["md-5"]
 name = "all"
 path = "tests/all.rs"
 
+# Peak heap of server-side copies; one process with a counting allocator.
+[[test]]
+name = "memory_bound"
+path = "tests/memory_bound/main.rs"
+harness = false
+required-features = ["test-support"]
+
+[features]
+# Exposes `test_support` to the memory-bound test binary only.
+test-support = []
+
 # Third-party crates carry no debug info: they dominated link memory and CI OOMs.
 # Workspace crates keep line tables only: backtraces still name file and line.
 [profile.dev]

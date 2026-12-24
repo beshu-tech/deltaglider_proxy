@@ -2292,7 +2292,7 @@ mod facts_off_the_put_path_tests {
             "b",
             "v1",
             "a.zip",
-            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"0123456789")),
+            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"0123456789").into()),
             &delta_meta(),
             crate::deltaglider::RefWriteProof::for_tests(),
         )
@@ -2329,7 +2329,7 @@ mod facts_off_the_put_path_tests {
             "b",
             "v1",
             "a.zip",
-            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"0123456789")),
+            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"0123456789").into()),
             &delta_meta(),
             crate::deltaglider::RefWriteProof::for_tests(),
         )
@@ -2561,7 +2561,7 @@ mod lost_response_tests {
                 "b",
                 "v1",
                 RefWrite::Put {
-                    data: &bytes::Bytes::copy_from_slice(&data),
+                    data: &bytes::Bytes::copy_from_slice(&data).into(),
                     metadata: &meta(&data),
                 },
                 &RefFence::Absent,
@@ -2592,7 +2592,7 @@ mod lost_response_tests {
                 "b",
                 "v1",
                 RefWrite::Put {
-                    data: &bytes::Bytes::copy_from_slice(&data),
+                    data: &bytes::Bytes::copy_from_slice(&data).into(),
                     metadata: &meta(&data),
                 },
                 &RefFence::Absent,
@@ -3661,7 +3661,9 @@ mod sealed_shape_tests {
                     "b",
                     "v1",
                     &name,
-                    crate::storage::PutBody::Bytes(bytes::Bytes::from(format!("body-{i}-xxxx"))),
+                    crate::storage::PutBody::Bytes(
+                        bytes::Bytes::from(format!("body-{i}-xxxx")).into(),
+                    ),
                     &put_meta(&name),
                     crate::deltaglider::RefWriteProof::for_tests(),
                 )
@@ -3739,7 +3741,9 @@ mod sealed_shape_tests {
                     "b",
                     "v1",
                     &name,
-                    crate::storage::PutBody::Bytes(bytes::Bytes::from(format!("body-{i}-xxxx"))),
+                    crate::storage::PutBody::Bytes(
+                        bytes::Bytes::from(format!("body-{i}-xxxx")).into(),
+                    ),
                     &put_meta(&name),
                     crate::deltaglider::RefWriteProof::for_tests(),
                 )
@@ -4119,7 +4123,7 @@ mod put_if_unchanged_tests {
             "b",
             "",
             RewriteTarget::Passthrough { name: "k.txt" },
-            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(body)),
+            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(body).into()),
             &meta(body),
             version,
         )

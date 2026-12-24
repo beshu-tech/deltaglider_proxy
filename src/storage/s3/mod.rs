@@ -973,7 +973,7 @@ impl StorageBackend for S3Backend {
         let key = self.reference_key(prefix);
         match op {
             RefWrite::Put { data, metadata } => {
-                self.put_object_with_metadata(bucket, &key, data.clone(), metadata)
+                self.put_object_with_metadata(bucket, &key, data.bytes().clone(), metadata)
                     .await?;
                 debug!(
                     "Stored reference for {}/{} ({} bytes)",
@@ -1013,8 +1013,14 @@ impl StorageBackend for S3Backend {
         let key = self.reference_key(prefix);
         let etag = match op {
             RefWrite::Put { data, metadata } => {
-                self.put_object_with_metadata_fenced(bucket, &key, data.clone(), metadata, fence)
-                    .await?
+                self.put_object_with_metadata_fenced(
+                    bucket,
+                    &key,
+                    data.bytes().clone(),
+                    metadata,
+                    fence,
+                )
+                .await?
             }
             RefWrite::PutFile { path, metadata, .. } => {
                 self.put_object_file_with_metadata_fenced(bucket, &key, &[path], metadata, fence)

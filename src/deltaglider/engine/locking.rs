@@ -359,7 +359,7 @@ mod reference_writes {
             storage: &B,
             bucket: &str,
             deltaspace: &str,
-            data: &Bytes,
+            data: &crate::storage::SmallBody,
             meta: &FileMetadata,
         ) -> Result<(), EngineError> {
             let meta = sized_reference(meta, data.len() as u64);

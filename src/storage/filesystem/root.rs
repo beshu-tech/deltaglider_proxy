@@ -249,7 +249,7 @@ pub(crate) fn data_dir() -> tempfile::TempDir {
 }
 
 /// Test roots: writes the marker and returns the path.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn marked_root(dir: &Path) -> std::path::PathBuf {
     std::fs::write(dir.join(ROOT_MARKER), b"").unwrap();
     dir.to_path_buf()

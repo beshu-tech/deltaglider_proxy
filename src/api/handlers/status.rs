@@ -1339,7 +1339,7 @@ mod readiness_tests {
         (
             "src/deltaglider/engine/resources.rs",
             "EngineError::Overloaded(",
-            5,
+            6,
             Reach::PerRequest,
             "a codec slot or the spool budget is full for this request",
         ),

@@ -238,7 +238,13 @@ pub(crate) fn out_of_line_test_modules(files: &[PathBuf]) -> Vec<PathBuf> {
             }
             let decl = w[1].trim();
             let decl = decl.strip_prefix("pub(crate) ").unwrap_or(decl);
-            if w[0].trim() != "#[cfg(test)]" || !decl.starts_with("mod ") || !decl.ends_with(';') {
+            let decl = decl.strip_prefix("pub ").unwrap_or(decl);
+            // The memory-bound test binary's module is test code too.
+            let test_attr = ["#[cfg(test)]", "#[cfg(feature = \"test-support\")]"];
+            if !test_attr.contains(&w[0].trim())
+                || !decl.starts_with("mod ")
+                || !decl.ends_with(';')
+            {
                 continue;
             }
             let name = &decl["mod ".len()..decl.len() - 1];

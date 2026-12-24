@@ -715,7 +715,7 @@ impl NoGateReason {
 pub static BY_ADMISSION: Counted = Counted::NoGate(NoGateReason(NoGate::JobRun));
 
 /// [`Counted::for_test`] as a place a request can borrow.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) static NO_GATE_FOR_TEST: Counted = Counted::NoGate(NoGateReason(NoGate::JobRun));
 
 impl Counted {
@@ -933,6 +933,13 @@ impl Admitted {
     pub(crate) fn for_test() -> &'static Self {
         static ANY: std::sync::OnceLock<Admitted> = std::sync::OnceLock::new();
         ANY.get_or_init(|| Self::new(&[(ANY_BUCKET_FOR_TEST, WriteKind::Store)], vec![None]))
+    }
+
+    /// The admission of the memory-bound test binary: stores into `buckets`.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn for_test_buckets(buckets: &[&str]) -> Self {
+        let targets: Vec<_> = buckets.iter().map(|b| (*b, WriteKind::Store)).collect();
+        Self::new(&targets, buckets.iter().map(|_| None).collect())
     }
 }
 

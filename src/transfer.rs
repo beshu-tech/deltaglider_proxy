@@ -17,6 +17,8 @@ use futures::FutureExt;
 use std::sync::Arc;
 use tracing::{info, warn};
 
+pub(crate) mod fast_path;
+
 /// RAII guard for one in-flight streaming-copy part. Increments
 /// `parts_inflight` (+peak) on construction; records resident part bytes via
 /// [`PartGuard::resident`]; subtracts resident bytes and decrements
@@ -286,10 +288,19 @@ where
     F: FnOnce(CommitTicket) -> futures::future::BoxFuture<'static, T>,
 {
     let commit = commit(CommitTicket(()));
+    // A transfer's locked phase stays in its scope inside the spawned task.
+    let in_scope = crate::deltaglider::spool::in_commit_scope();
     let pinned = async move {
-        match pin {
-            Some(at) => crate::types::with_created_at(at, commit).await,
-            None => commit.await,
+        let commit = async move {
+            match pin {
+                Some(at) => crate::types::with_created_at(at, commit).await,
+                None => commit.await,
+            }
+        };
+        if in_scope {
+            crate::deltaglider::spool::commit_scope(commit).await
+        } else {
+            commit.await
         }
     };
     let crate::maintenance::gate::Counted::By(count) = count else {
@@ -635,6 +646,36 @@ async fn copy_attempt(
     if let Some(why) = engine.reserved_name(request.destination_bucket).await {
         return Err(CopyError::new(CopyClass::DestinationFatal, why));
     }
+    // A delta source that the destination stores as a delta: the fast path
+    // reads before any lock and ships the stored delta under the lock.
+    let fields = DestinationFields::of_transfer(&request, &source_head);
+    if matches!(
+        source_head.storage_info,
+        crate::types::StorageInfo::Delta { .. }
+    ) && engine.write_tries_delta(
+        request.destination_bucket,
+        request.destination_key,
+        &fields.user_metadata,
+        source_head.file_size,
+    ) {
+        // Boxed: the copy future is deep enough to overflow a test thread's stack.
+        let fast = Box::pin(fast_path_copy(
+            engine,
+            request,
+            &source_head,
+            prior,
+            fields,
+            overwrite,
+        ));
+        let shipped = if request.keep_created_at {
+            crate::types::with_created_at(source_head.created_at, fast).await
+        } else {
+            fast.await
+        }?;
+        if let Some(outcome) = shipped {
+            return Ok(outcome);
+        }
+    }
     // The destination's write lock, as every write of an object takes it:
     // no other write of this key on this process interleaves its stored
     // forms with the copy's. Per attempt, so a retry's back-off holds none.
@@ -661,22 +702,7 @@ async fn copy_attempt(
                 request.origin,
             )
             .await
-            .map_err(|e| match e {
-                crate::deltaglider::ConditionalError::Engine(e) => {
-                    CopyError::engine("destination check failed", e)
-                }
-                crate::deltaglider::ConditionalError::PreconditionFailed => CopyError::new(
-                    CopyClass::DestinationExists,
-                    format!(
-                        "{}/{} already exists",
-                        request.destination_bucket, request.destination_key
-                    ),
-                ),
-                other => CopyError::new(
-                    CopyClass::Permanent,
-                    format!("destination check failed: {other:?}"),
-                ),
-            })?,
+            .map_err(|e| destination_lock_error(&request, e))?,
     });
     if request.keep_created_at {
         crate::types::with_created_at(
@@ -689,6 +715,59 @@ async fn copy_attempt(
     }
 }
 
+/// The delta fast path of a background copy: acquire with no lock, then
+/// ship under the object lock. `Ok(None)`: copy the normal way.
+async fn fast_path_copy(
+    engine: &Arc<DynEngine>,
+    request: ObjectTransferRequest<'_>,
+    source_head: &crate::types::FileMetadata,
+    prior: Option<&crate::deltaglider::CounterPrior>,
+    fields: DestinationFields,
+    overwrite: Overwrite,
+) -> Result<Option<ObjectTransferOutcome>, CopyError> {
+    let slot = fast_path::TransferSlot::new();
+    let acquired = match fast_path::acquire(engine, slot, &request, source_head, fields).await? {
+        fast_path::Acquire::Ready(acquired) => *acquired,
+        fast_path::Acquire::Fallback(_slot) => return Ok(None),
+    };
+    let kind = match overwrite {
+        Overwrite::Allowed => fast_path::LockKind::Overwrite,
+        Overwrite::Refused => fast_path::LockKind::IfAbsent,
+    };
+    let (shipped, _slot) = fast_path::with_transfer_lock(engine, &request, acquired, kind, |c| {
+        fast_path::ship(engine, c, request, source_head, prior)
+    })
+    .await
+    .map_err(|e| destination_lock_error(&request, e))?;
+    Ok(match shipped? {
+        fast_path::Shipped::Done(shipped) => Some(shipped.outcome),
+        fast_path::Shipped::Replan => None,
+    })
+}
+
+/// A copy's refused or failed destination lock, as a copy error.
+fn destination_lock_error(
+    request: &ObjectTransferRequest<'_>,
+    e: crate::deltaglider::ConditionalError,
+) -> CopyError {
+    match e {
+        crate::deltaglider::ConditionalError::Engine(e) => {
+            CopyError::engine("destination check failed", e)
+        }
+        crate::deltaglider::ConditionalError::PreconditionFailed => CopyError::new(
+            CopyClass::DestinationExists,
+            format!(
+                "{}/{} already exists",
+                request.destination_bucket, request.destination_key
+            ),
+        ),
+        other => CopyError::new(
+            CopyClass::Permanent,
+            format!("destination check failed: {other:?}"),
+        ),
+    }
+}
+
 /// The created-at a keeping copy pins on its destination
 /// ([`ObjectTransferRequest::keep_created_at`]).
 fn pin_of(
@@ -698,8 +777,8 @@ fn pin_of(
     request.keep_created_at.then_some(source_head.created_at)
 }
 
-/// `prior`: see [`copy_object_known`]; the buffered path and the delta
-/// fast path use it, the streamed paths read their own.
+/// `prior`: see [`copy_object_known`]; the buffered path uses it, the
+/// streamed paths read their own. The delta fast path ran before the lock.
 async fn copy_object_once(
     engine: &Arc<DynEngine>,
     lock: &CopyLock,
@@ -729,29 +808,6 @@ async fn copy_object_once(
         && engine.destination_supports_native_multipart(request.destination_bucket)
     {
         return stream_copy_passthrough(engine, lock, request, source_head).await;
-    }
-
-    // Delta fast path: when the source is delta-stored, try shipping the
-    // `.delta` blob verbatim (seeding the dest reference if needed). Any
-    // `Ok(None)` = the gate said fall back → the buffered reconstruct path
-    // below runs unchanged (no duplication). Only when the destination
-    // would store this object as a delta itself: a bucket with compression
-    // off (or a key that is not delta-eligible) gets the plain object.
-    let fields = DestinationFields::of_transfer(&request, source_head);
-    if matches!(
-        source_head.storage_info,
-        crate::types::StorageInfo::Delta { .. }
-    ) && engine.write_tries_delta(
-        request.destination_bucket,
-        request.destination_key,
-        &fields.user_metadata,
-        source_head.file_size,
-    ) {
-        if let Some(shipped) =
-            delta_passthrough_copy(engine, lock, request, source_head, prior, fields, true).await?
-        {
-            return Ok(shipped.outcome);
-        }
     }
 
     // Large objects: stream the source reconstruction to a spool file and store
@@ -1928,20 +1984,24 @@ pub(crate) struct ShippedDelta {
 /// destination folder holds the same reference). `fields` are the
 /// destination's content type and user metadata as the metadata directive
 /// chose them; the copy gets a new created-at and no multipart ETag (S3
-/// CopyObject answers a single-part ETag). `Ok(None)`: the gate fell back,
-/// the caller copies through the store. The caller holds the object's
-/// write lock (`lock`) and ran the quota gate.
+/// CopyObject answers a single-part ETag). It reads the source before it
+/// takes the object lock with the client's `precondition`. `Ok(None)`: the
+/// fast path does not apply; the caller copies through the store. The
+/// caller ran the quota gate.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn client_delta_copy(
     engine: &Arc<DynEngine>,
-    (permit, lock): (&crate::maintenance::gate::Admitted, &CopyLock),
+    (permit, precondition): (
+        &crate::maintenance::gate::Admitted,
+        &crate::deltaglider::Precondition,
+    ),
     source: (&str, &str),
     destination: (&str, &str),
     source_head: &crate::types::FileMetadata,
     content_type: Option<String>,
     mut user_metadata: std::collections::HashMap<String, String>,
     commit_count: &crate::maintenance::gate::Counted,
-) -> Result<Option<crate::types::StoreResult>, CopyError> {
+) -> Result<Option<crate::types::StoreResult>, ClientCopyError> {
     strip_rule_provenance(&mut user_metadata);
     let request = ObjectTransferRequest {
         source_bucket: source.0,
@@ -1963,10 +2023,20 @@ pub(crate) async fn client_delta_copy(
         multipart_etag: None,
         passthrough_reason: None,
     };
-    let Some(shipped) =
-        delta_passthrough_copy(engine, lock, request, source_head, None, fields, false).await?
-    else {
-        return Ok(None);
+    let slot = fast_path::TransferSlot::new();
+    let acquired = match fast_path::acquire(engine, slot, &request, source_head, fields).await? {
+        fast_path::Acquire::Ready(acquired) => *acquired,
+        fast_path::Acquire::Fallback(_slot) => return Ok(None),
+    };
+    let kind = fast_path::LockKind::Client(precondition);
+    let (shipped, _slot) = fast_path::with_transfer_lock(engine, &request, acquired, kind, |c| {
+        fast_path::ship(engine, c, request, source_head, None)
+    })
+    .await
+    .map_err(ClientCopyError::Lock)?;
+    let shipped = match shipped? {
+        fast_path::Shipped::Done(shipped) => *shipped,
+        fast_path::Shipped::Replan => return Ok(None),
     };
     Ok(Some(
         crate::types::StoreResult::new(shipped.metadata, shipped.outcome.bytes_copied as u64)
@@ -1977,432 +2047,27 @@ pub(crate) async fn client_delta_copy(
     ))
 }
 
-/// Reads the source delta (generation-pinned) and, when `seed`, the source
-/// reference. `Ok(None)` = the reference is not the delta's: fall back.
-async fn read_fast_path_source(
-    engine: &DynEngine,
-    bucket: &str,
-    prefix: &str,
-    filename: &str,
-    head: &crate::types::FileMetadata,
-    ref_sha256: &str,
-    seed: bool,
-) -> Result<Option<(Vec<u8>, Option<(Vec<u8>, crate::types::FileMetadata)>)>, CopyError> {
-    // Generation pin: `head` comes from the HEAD taken before this read. The
-    // GET returns the metadata stored with the bytes it returns; if that
-    // still names the HEAD's generation, the bytes are that generation.
-    let (delta_bytes, fresh) = engine
-        .get_delta_raw_with_metadata(bucket, prefix, filename)
-        .await?;
-    if !same_delta_generation(head, Some(&fresh), delta_bytes.len()) {
-        return Err(CopyError::source_changed(format_args!(
-            "{bucket}/{prefix}/{filename} was overwritten after HEAD"
-        )));
-    }
-    if !seed {
-        return Ok(Some((delta_bytes, None)));
-    }
-    let (ref_data, mut ref_meta) = engine
-        .get_reference_raw_with_metadata(bucket, prefix)
-        .await?;
-    if ref_meta.file_sha256 != ref_sha256 {
-        return Ok(None);
-    }
-    // The dest write re-stamps (encrypt) or leaves plaintext; a surviving
-    // source marker would corrupt the reference read.
-    strip_encryption_markers(&mut ref_meta.user_metadata);
-    Ok(Some((delta_bytes, Some((ref_data, ref_meta)))))
+/// Why [`client_delta_copy`] failed: its lock refused (a precondition), or
+/// the copy.
+#[derive(Debug)]
+pub(crate) enum ClientCopyError {
+    Lock(crate::deltaglider::ConditionalError),
+    Copy(CopyError),
 }
 
-/// Try the delta fast path. `Ok(None)` = fell back; the caller runs the
-/// existing reconstruct path. Enforces three corruption-defense layers
-/// (gate sha-check, seed sha-assert, post-lock re-gate).
-async fn delta_passthrough_copy(
-    engine: &Arc<DynEngine>,
-    lock: &CopyLock,
-    request: ObjectTransferRequest<'_>,
-    source_head: &crate::types::FileMetadata,
-    known_prior: Option<&crate::deltaglider::CounterPrior>,
-    fields: DestinationFields,
-    // Read the source before the commit task (background copies: a cut
-    // cancels the reads). A client copy reads inside it: no extra request.
-    read_ahead: bool,
-) -> Result<Option<ShippedDelta>, CopyError> {
-    use crate::types::{ObjectKey, StorageInfo};
-
-    // A destination key that its origin's write gate refuses fails the copy
-    // before any read; the raw writers below ask for the proof again.
-    engine.gate_write(lock)?;
-
-    // Source delta facts. `ref_sha256` comes from the HEAD; recover it via
-    // delta_meta if a lite-list stub left it empty.
-    let (src_prefix, src_filename, src_delta_size, mut src_ref_sha256) =
-        match &source_head.storage_info {
-            StorageInfo::Delta {
-                ref_sha256,
-                delta_size,
-                ..
-            } => {
-                let key = ObjectKey::parse(request.source_bucket, request.source_key);
-                (
-                    key.prefix.clone(),
-                    key.filename.clone(),
-                    *delta_size,
-                    ref_sha256.clone(),
-                )
-            }
-            _ => return Ok(None),
-        };
-    // Safety net: HEAD normally populates ref_sha256, but if a future lite-list
-    // path leaves it empty, recover via delta_meta. Empty after that → fall back
-    // to reconstruct (never ship without a known reference hash).
-    if src_ref_sha256.is_empty() {
-        match engine
-            .delta_meta(request.source_bucket, &src_prefix, &src_filename)
-            .await
-        {
-            Ok(m) => {
-                if let StorageInfo::Delta { ref_sha256, .. } = &m.storage_info {
-                    src_ref_sha256 = ref_sha256.clone();
-                }
-            }
-            Err(_) => return Ok(None),
-        }
+impl From<CopyError> for ClientCopyError {
+    fn from(e: CopyError) -> Self {
+        Self::Copy(e)
     }
-    if src_ref_sha256.is_empty() {
-        return Ok(None);
-    }
-
-    // ENCRYPTED sources are eligible: get_delta_raw / get_reference_raw DECRYPT
-    // to plaintext, and put_delta_raw / put_reference_raw RE-ENCRYPT under the
-    // DEST key (+re-stamp the dest key-id) — so a same-key-id ship is byte-
-    // preserving (skips the whole-object xdelta3 reconstruct). The gate below
-    // Fallbacks on enc-incompatible / Encrypted{None}. We MUST strip the source
-    // encryption markers before the ship (see the `meta` strip below): a dest
-    // wrapper in decrypt-only PassThrough mode (or no key) does NOT re-stamp, so
-    // a surviving source marker on a now-plaintext body would make the read pick
-    // the wrong key and hard-fail.
-    let src_enc = enc_fingerprint(source_head);
-
-    let src = SrcDeltaFacts {
-        ref_sha256: src_ref_sha256.clone(),
-        enc: src_enc,
-    };
-
-    let dest_key = ObjectKey::parse(request.destination_bucket, request.destination_key);
-    let dest_prefix = dest_key.prefix.clone();
-    let dest_filename = dest_key.filename.clone();
-
-    // The shipped delta's metadata: the LOGICAL fields of the source, the
-    // destination's own name (review D4), the caller's fields. The source
-    // encryption markers go: the dest write re-stamps them iff it actually
-    // encrypts, and leaves the body plaintext-with-no-marker iff it doesn't
-    // (PassThrough shim / no key). A surviving source marker on a
-    // re-encrypted or passed-through body is silent corruption on read.
-    let mut source_facts = source_head.clone();
-    if let StorageInfo::Delta { ref_sha256, .. } = &mut source_facts.storage_info {
-        ref_sha256.clone_from(&src_ref_sha256);
-    }
-    let Some(meta) = destination_metadata(&source_facts, &dest_filename, fields) else {
-        return Ok(None);
-    };
-
-    // Decide AND ship under the dest prefix lock, so the gate's reference read
-    // and the delta write are one critical section — mirrors the normal PUT
-    // path (store.rs) and closes the gate→write TOCTOU. A concurrent reference
-    // teardown/re-seed can't slip a wrong-sha reference under our delta.
-    let dest_bucket = request.destination_bucket.to_string();
-    let src_bucket = request.source_bucket.to_string();
-    let dest_prefix2 = dest_prefix.clone();
-    let engine2 = engine.clone();
-    // The shipped delta's metadata, for the heal after the lock (the
-    // original moves into the closure); `derive` shares the stored ETag receipt.
-    let counter_meta = meta.derive();
-    let meta_generation = source_head.clone();
-    let counter_dest_bucket = dest_bucket.clone();
-    // Snapshot the dest's PRIOR metadata BEFORE the write — reading it after
-    // returns the just-written delta and nets the overwrite to zero.
-    let counter_prior = match known_prior {
-        Some(prior) => prior.clone(),
-        None => {
-            engine
-                .fast_path_prior(&counter_dest_bucket, request.destination_key)
-                .await
-        }
-    };
-    let counter_replaced = counter_prior.replaced();
-    // A detached commit (admitted background copy) reads its source BEFORE
-    // the commit, so a caller cut still cancels the reads; a pre-lock gate on
-    // the destination reference says whether the seed bytes are needed. An
-    // inline commit (no count) reads inside it, after the locked gate.
-    let pre_read = if read_ahead && request.commit_count.reads_ahead() {
-        let pre_ref = match engine
-            .reference_meta(request.destination_bucket, &dest_prefix)
-            .await
-        {
-            Ok(meta) => meta.map(|m| DestRefFacts {
-                file_sha256: m.file_sha256.clone(),
-                enc: enc_fingerprint(&m),
-            }),
-            Err(_) => return Ok(None),
-        };
-        let pre_decision = can_delta_passthrough(&src, pre_ref.as_ref());
-        if matches!(pre_decision, DeltaPassthroughDecision::Fallback { .. }) {
-            return Ok(None);
-        }
-        let seed = pre_decision == DeltaPassthroughDecision::SeedThenShip;
-        match read_fast_path_source(
-            engine,
-            &src_bucket,
-            &src_prefix,
-            &src_filename,
-            &meta_generation,
-            &src.ref_sha256,
-            seed,
-        )
-        .await?
-        {
-            Some(read) => Some(read),
-            None => return Ok(None),
-        }
-    } else {
-        None
-    };
-    let src_prefix2 = src_prefix.clone();
-    let src_filename2 = src_filename.clone();
-    let src_bucket2 = src_bucket.clone();
-    let meta_generation2 = meta_generation.clone();
-    // `Some(seeded reference bytes)` = shipped; `None` = fell back.
-    let ship_lock = lock.clone();
-    let ship_engine = engine.clone();
-    let ship_bucket = counter_dest_bucket.clone();
-    let ship_prefix = dest_prefix.clone();
-    let pin = pin_of(&request, source_head);
-    let shipped: Result<Option<u64>, CopyError> =
-        detached_commit(request.commit_count.clone(), pin, move |ticket| {
-            async move {
-                let ticket = &ticket;
-                let lock = &ship_lock;
-                ship_engine
-                    .with_dest_prefix_lock(&ship_bucket, &ship_prefix, || async move {
-                        // Re-read the dest reference UNDER the lock and re-run the SAME pure
-                        // gate — identical sha + enc precedence to the first read. A read
-                        // that fails is not "no reference": seeding on it would overwrite
-                        // a live reference.bin. Fall back to reconstruct + store, which
-                        // surfaces the backend error itself.
-                        let dest_ref =
-                            match engine2.reference_meta(&dest_bucket, &dest_prefix2).await {
-                                Ok(meta) => meta.map(|m| DestRefFacts {
-                                    file_sha256: m.file_sha256.clone(),
-                                    enc: enc_fingerprint(&m),
-                                }),
-                                Err(_) => return Ok(None),
-                            };
-                        let decision = can_delta_passthrough(&src, dest_ref.as_ref());
-                        if matches!(decision, DeltaPassthroughDecision::Fallback { .. }) {
-                            return Ok(None);
-                        }
-                        let seed = decision == DeltaPassthroughDecision::SeedThenShip;
-                        let (delta_bytes, seed_source) = match pre_read {
-                            Some(read) => read,
-                            None => match read_fast_path_source(
-                                &engine2,
-                                &src_bucket2,
-                                &src_prefix2,
-                                &src_filename2,
-                                &meta_generation2,
-                                &src.ref_sha256,
-                                seed,
-                            )
-                            .await?
-                            {
-                                Some(read) => read,
-                                None => return Ok(None),
-                            },
-                        };
-                        let gate = engine2.gate_write(lock)?;
-                        let mut seeded = 0;
-                        if seed {
-                            // The seed moves the reference through the proxy and writes
-                            // it with the fenced PUT. A server-side copy is NOT used:
-                            // the seed must be create-only, and MinIO/silo ignores
-                            // `If-None-Match: *` on CopyObject (verified 2026-10-13: the
-                            // copy overwrote an existing key and answered 200), so a
-                            // conditional copy cannot stand in for the fenced write.
-                            // The reference was asserted to match src.ref_sha256
-                            // (defense layer 2). One that vanished from the destination
-                            // since a pre-lock read was not read: fall back.
-                            let Some((ref_data, ref_meta)) = seed_source else {
-                                return Ok(None);
-                            };
-                            // The bytes, not the recorded size: a reference that records
-                            // none (`0`) still counts its real size (#187).
-                            let ref_len = ref_data.len() as u64;
-                            engine2
-                                .put_reference_raw(
-                                    ticket,
-                                    &gate,
-                                    crate::storage::PutBody::Bytes(Bytes::from(ref_data)),
-                                    &ref_meta,
-                                )
-                                .await?;
-                            // Counted at its write: a ship that fails below leaves it.
-                            engine2.record_seeded_reference(&dest_bucket, ref_len);
-                            seeded = ref_len;
-                        }
-                        engine2
-                            .put_delta_raw(
-                                ticket,
-                                &gate,
-                                crate::storage::PutBody::Bytes(Bytes::from(delta_bytes)),
-                                &meta,
-                                &counter_prior,
-                            )
-                            .await?;
-                        // The fast path bypasses the engine's store, so it records its
-                        // commit itself, at the commit (before the next await): the
-                        // delta, overwrite-aware.
-                        engine2.record_fast_path_copy(lock, &dest_bucket, &counter_prior, &meta, 0);
-                        Ok(Some(seeded))
-                    })
-                    .await
-            }
-            .boxed()
-        })
-        .await;
-    let Some(seeded_reference_bytes) = shipped? else {
-        return Ok(None);
-    };
-
-    // HEAD reports the LOGICAL size when the dest delta's DG metadata is intact.
-    // If the backend stripped that metadata, HEAD falls back to the raw delta
-    // size — accept that (== the blob we just shipped) instead of false-failing,
-    // then heal the metadata so the object stays restorable + verifies cleanly.
-    // Verify already HEADed the dest; its verdict tells us whether a heal is
-    // needed, so heal only fires (and re-HEADs under the lock) on the stripped path.
-    // The fast path wrote the `.delta` form and deleted the other one (or
-    // knew it absent): HEAD that form alone, not both (`engine.head`).
-    let dest = engine
-        .delta_meta(request.destination_bucket, &dest_prefix, &dest_filename)
-        .await
-        .map_err(|e| CopyError::storage("destination verify head failed", e))?;
-    let accepted = verify_verdict(
-        &dest,
-        source_head.file_size as usize,
-        Some(src_delta_size),
-        counter_meta.multipart_etag.as_deref(),
-    )?;
-    if accepted == VerifyAccepted::StrippedDelta {
-        heal_stripped_dest_delta(engine, lock, request, &counter_meta, src_delta_size, pin).await;
-    }
-
-    let bytes_egress_saved = source_head.file_size.saturating_sub(src_delta_size);
-    // Metric counts replication only — lifecycle transitions share this path
-    // but shouldn't be attributed to replication egress savings.
-    if request.operation == "replication" {
-        if let Some(m) = engine.metrics() {
-            m.replication_delta_passthrough_bytes_saved_total
-                .inc_by(bytes_egress_saved);
-        }
-    }
-
-    Ok(Some(ShippedDelta {
-        outcome: ObjectTransferOutcome {
-            bytes_copied: src_delta_size as usize,
-            strategy: CopyStrategy::DeltaPassthrough,
-            source_storage_label: "delta",
-            source_file_size: source_head.file_size,
-            bytes_egress_saved,
-        },
-        metadata: counter_meta,
-        replaced: counter_replaced,
-        seeded_reference_bytes,
-    }))
 }
 
-/// Heal a destination delta object whose DG metadata the backend stripped.
-///
-/// Called ONLY when the fast path's verify already accepted the dest via the
-/// stripped-delta path (HEAD returned the raw delta size, not the logical size),
-/// so no redundant pre-check HEAD here — verify's verdict is the gate. A stripped
-/// object would make a client GET mis-detect it as passthrough and serve the raw
-/// delta bytes (corruption), and every re-verify false-fail. Re-PUT the same delta
-/// bytes with the correct metadata (`meta`, the logical StorageInfo::Delta fields)
-/// UNDER the deltaspace lock. Best-effort: a failure here doesn't fail the copy —
-/// the object is present and byte-correct; the next run retries.
-async fn heal_stripped_dest_delta(
-    engine: &Arc<DynEngine>,
-    lock: &CopyLock,
-    request: ObjectTransferRequest<'_>,
-    meta: &crate::types::FileMetadata,
-    expected_delta_size: u64,
-    pin: Option<chrono::DateTime<chrono::Utc>>,
-) {
-    use crate::types::ObjectKey;
-    let dest_key = ObjectKey::parse(request.destination_bucket, request.destination_key);
-    let bucket = request.destination_bucket.to_string();
-    let key = request.destination_key.to_string();
-    let (engine, lock, meta) = (engine.clone(), lock.clone(), meta.derive());
-    // Re-fetch + re-PUT UNDER the deltaspace prefix lock so a concurrent same-key
-    // writer can't slip a newer blob between our read and re-stamp (which would
-    // re-stamp the newer bytes with the older source's metadata → unreconstructable).
-    // Re-assert the stripped signature INSIDE the lock: if the object changed since
-    // the pre-check, another writer already re-stamped it — nothing to heal.
-    // A commit point: it runs counted and detached, like the copy's other writes.
-    detached_commit(request.commit_count.clone(), pin, move |ticket| {
-        async move {
-            let ticket = &ticket;
-            let (bucket, key) = (&bucket, &key);
-            let (lock, meta) = (&lock, &meta);
-            engine
-                .with_dest_prefix_lock(bucket, &dest_key.prefix, || async {
-                    match engine.head(bucket, key).await {
-                        Ok(m) if m.file_size != expected_delta_size => return, // healed/changed under us
-                        Ok(_) => {}
-                        Err(_) => return,
-                    }
-                    let delta_bytes = match engine
-                        .get_delta_raw(bucket, &dest_key.prefix, &dest_key.filename)
-                        .await
-                    {
-                        Ok(b) => b,
-                        Err(e) => {
-                            warn!("heal: could not read stripped dest delta {bucket}/{key}: {e}");
-                            return;
-                        }
-                    };
-                    let gate = match engine.gate_write(lock) {
-                        Ok(gate) => gate,
-                        Err(e) => {
-                            warn!("heal: dest key {bucket}/{key} is refused: {e}");
-                            return;
-                        }
-                    };
-                    match engine
-                        .put_delta_raw(
-                            ticket,
-                            &gate,
-                            crate::storage::PutBody::Bytes(Bytes::from(delta_bytes)),
-                            meta,
-                            // A re-stamp of a stored delta: no read says the
-                            // passthrough form is absent.
-                            &crate::deltaglider::CounterPrior::Unknown,
-                        )
-                        .await
-                    {
-                        Ok(_) => info!("heal: re-stamped stripped DG metadata on {bucket}/{key}"),
-                        Err(e) => {
-                            warn!(
-                                "heal: could not re-stamp stripped dest delta {bucket}/{key}: {e}"
-                            )
-                        }
-                    }
-                })
-                .await;
+impl ClientCopyError {
+    pub(crate) fn into_s3_error(self) -> crate::api::S3Error {
+        match self {
+            Self::Lock(e) => e.into(),
+            Self::Copy(e) => e.into_s3_error(),
         }
-        .boxed()
-    })
-    .await;
+    }
 }
 
 /// Bounded-memory copy for large objects (Phase 4.1): stream the source
@@ -2666,6 +2331,16 @@ mod tests {
     use crate::config::Config;
     use crate::deltaglider::DeltaGliderEngine;
     use crate::storage::DynStorageBackend;
+
+    /// The delta fast path of a background copy that may overwrite.
+    async fn fast_copy(
+        engine: &Arc<DynEngine>,
+        request: ObjectTransferRequest<'_>,
+        head: &crate::types::FileMetadata,
+    ) -> Result<Option<ObjectTransferOutcome>, CopyError> {
+        let fields = DestinationFields::of_transfer(&request, head);
+        fast_path_copy(engine, request, head, None, fields, Overwrite::Allowed).await
+    }
 
     async fn fs_engine_with(dir: &std::path::Path, buckets: &[&str]) -> Arc<DynEngine> {
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
@@ -2941,26 +2616,7 @@ mod tests {
             commit_count: &crate::maintenance::gate::NO_GATE_FOR_TEST,
             origin: crate::types::WriteOrigin::Job,
         };
-        let lock = Arc::new(
-            engine
-                .lock_object_write(
-                    request.permit,
-                    request.destination_bucket,
-                    request.destination_key,
-                    request.origin,
-                )
-                .await,
-        );
-        let result = delta_passthrough_copy(
-            &engine,
-            &lock,
-            request,
-            &stale_head,
-            None,
-            DestinationFields::of_transfer(&request, &stale_head),
-            true,
-        )
-        .await;
+        let result = fast_copy(&engine, request, &stale_head).await;
         match result {
             Err(e) => assert_eq!(
                 e.class,
@@ -2982,17 +2638,9 @@ mod tests {
         }
         // With a current HEAD the fast path ships, and the dest reads back.
         let fresh_head = engine.head("src", "p/b.zip").await.unwrap();
-        let shipped = delta_passthrough_copy(
-            &engine,
-            &lock,
-            request,
-            &fresh_head,
-            None,
-            DestinationFields::of_transfer(&request, &fresh_head),
-            true,
-        )
-        .await
-        .expect("fresh HEAD must not error");
+        let shipped = fast_copy(&engine, request, &fresh_head)
+            .await
+            .expect("fresh HEAD must not error");
         assert!(
             shipped.is_some(),
             "unchanged source must take the fast path"
@@ -3075,25 +2723,7 @@ mod tests {
             commit_count: &crate::maintenance::gate::NO_GATE_FOR_TEST,
             origin: crate::types::WriteOrigin::Job,
         };
-        let _ = delta_passthrough_copy(
-            &engine,
-            &Arc::new(
-                engine
-                    .lock_object_write(
-                        request.permit,
-                        request.destination_bucket,
-                        request.destination_key,
-                        request.origin,
-                    )
-                    .await,
-            ),
-            request,
-            &head,
-            None,
-            DestinationFields::of_transfer(&request, &head),
-            true,
-        )
-        .await;
+        let _ = fast_copy(&engine, request, &head).await;
         faults.disarm_all();
         assert!(faults.fired(crate::storage::FaultPoint::GetReferenceMetadata, "dst/p/") > 0);
         let after = engine
@@ -3165,7 +2795,6 @@ mod tests {
             }),
         );
         let eng = engine.clone();
-        let size = head.file_size;
         let task = tokio::spawn(async move {
             let count = crate::maintenance::gate::Counted::By(Arc::new(admitted.commit_count()));
             let request = ObjectTransferRequest {
@@ -3182,16 +2811,9 @@ mod tests {
                 commit_count: &count,
                 origin: crate::types::WriteOrigin::Job,
             };
-            let lock = Arc::new(
-                eng.lock_object_write(
-                    request.permit,
-                    request.destination_bucket,
-                    request.destination_key,
-                    request.origin,
-                )
-                .await,
-            );
-            heal_stripped_dest_delta(&eng, &lock, request, &head, size, None).await;
+            fast_path::heal_in_place(&eng, request, &head)
+                .await
+                .unwrap();
         });
         crate::test_wait::until("the heal reached its write", || {
             faults.fired(crate::storage::FaultPoint::PutDelta, "dst/p/a2.zip") > 0
@@ -3272,17 +2894,7 @@ mod tests {
                 commit_count: &count,
                 origin: crate::types::WriteOrigin::Job,
             };
-            let lock = Arc::new(
-                eng.lock_object_write(
-                    request.permit,
-                    request.destination_bucket,
-                    request.destination_key,
-                    request.origin,
-                )
-                .await,
-            );
-            let fields = DestinationFields::of_transfer(&request, &head);
-            delta_passthrough_copy(&eng, &lock, request, &head, None, fields, true).await
+            fast_copy(&eng, request, &head).await
         };
         faults
             .drive_until_fired(copy, crate::storage::FaultPoint::OpenDelta, "src/p/b.zip")
@@ -4259,7 +3871,7 @@ mod multipart_abort_tests {
             body: crate::storage::PutBody<'_>,
             m: &FileMetadata,
         ) -> Result<(), StorageError> {
-            let body = crate::storage::PutBody::Bytes(body.read_all_for_test().await?);
+            let body = crate::storage::PutBody::Bytes(body.read_all_for_test().await?.into());
             self.0.put_object(b, p, t, body, m).await
         }
 
@@ -4272,7 +3884,7 @@ mod multipart_abort_tests {
             m: &FileMetadata,
             v: &str,
         ) -> Result<crate::storage::WriteIf, StorageError> {
-            let body = crate::storage::PutBody::Bytes(body.read_all_for_test().await?);
+            let body = crate::storage::PutBody::Bytes(body.read_all_for_test().await?.into());
             self.0.put_if_unchanged(b, p, t, body, m, v).await
         }
 
@@ -4920,7 +4532,7 @@ mod request_count_tests {
     /// GET (the generation pin; the GET response carries that metadata)
     /// and verified the destination with both forms (2 HEADs) though it
     /// wrote one. Into a folder that holds the reference, without a usage
-    /// counter: 4 HEADs -> 2 (reference + verify).
+    /// counter: the reference before the lock and under it, and the verify.
     #[tokio::test]
     async fn the_delta_fast_path_heads_only_what_no_response_told_it() {
         let (engine, fake) = s3_engine(None).await;
@@ -4934,7 +4546,8 @@ mod request_count_tests {
         assert_eq!(count(&fake, "HEAD /src/"), 0, "the pin is the GET: {r:#?}");
         assert_eq!(count(&fake, "HEAD /dst/p/b.zip.delta"), 1, "{r:#?}");
         assert!(!r.iter().any(|x| x == "HEAD /dst/p/b.zip"), "{r:#?}");
-        assert_eq!(count(&fake, "HEAD "), 2, "{r:#?}");
+        assert_eq!(count(&fake, "HEAD /dst/p/reference.bin"), 2, "{r:#?}");
+        assert_eq!(count(&fake, "HEAD "), 3, "{r:#?}");
         assert_eq!(count(&fake, "GET "), 1, "{r:#?}");
         assert_eq!(count(&fake, "PUT "), 1, "{r:#?}");
         // The delta moves verbatim: what comes down goes up, no reference.
@@ -4968,8 +4581,8 @@ mod request_count_tests {
                 .await
                 .unwrap();
             let r = fake.requests();
-            // Reference HEAD + the verify HEAD of the written form.
-            assert_eq!(count(&fake, "HEAD "), 2, "round {round}: {r:#?}");
+            // Reference HEADs (before the lock, under it) + the verify HEAD.
+            assert_eq!(count(&fake, "HEAD "), 3, "round {round}: {r:#?}");
             assert!(!r.iter().any(|x| x == "HEAD /dst/p/b.zip"), "{r:#?}");
             assert_eq!(count(&fake, "DELETE "), 1, "{r:#?}");
             assert_eq!(count(&fake, "DELETE /dst/p/b.zip?"), 1, "{r:#?}");

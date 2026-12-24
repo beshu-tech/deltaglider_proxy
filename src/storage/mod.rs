@@ -34,9 +34,11 @@ pub use encrypting::{
 };
 pub use encrypting::{LISTING_TOKEN_MISSES, PREVIOUS_LOCATION_READS};
 #[cfg(test)]
-pub(crate) use filesystem::fault::{fail_io, Fault, FaultPoint, Faults, FaultyFs, Hook};
+pub(crate) use filesystem::data_dir;
 #[cfg(test)]
-pub(crate) use filesystem::{data_dir, marked_root};
+pub(crate) use filesystem::fault::{fail_io, Fault, FaultPoint, Faults, FaultyFs, Hook};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use filesystem::marked_root;
 pub use filesystem::{probe_root, sweep_stale_temp_files, FilesystemBackend, STALE_TEMP_MAX_AGE};
 pub use routing::{ListingEpoch, RoutingBackend};
 #[cfg(test)]
@@ -63,8 +65,9 @@ pub use traits::{
     ClaimWrite, ConversionMarker, CopyOutcome, DelegatedListResult, DynStorageBackend, KeyClaim,
     ListedForms, ListedToken, MarkerRead, MarkerWrite, MultipartUpload, ObjectAt, ObjectRead,
     ObjectVariant, PutBody, RangeRead, RefFence, RefWrite, ReferenceSource, RewriteBasis,
-    RewriteTarget, StorageBackend, StorageBackendExt, StorageError, StoredObject, StoredWrite,
-    UploadedPart, VersionPurgePage, WriteIf, MAX_BUCKET_OBJECT_BYTES, UNAVAILABLE_TEXT,
+    RewriteTarget, SmallBody, SmallLimit, StorageBackend, StorageBackendExt, StorageError,
+    StoredObject, StoredWrite, UploadedPart, VersionPurgePage, WriteIf, MAX_BUCKET_OBJECT_BYTES,
+    UNAVAILABLE_TEXT,
 };
 
 tokio::task_local! {

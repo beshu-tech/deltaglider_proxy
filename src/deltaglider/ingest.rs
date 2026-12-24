@@ -688,9 +688,8 @@ fn body_policy(
     })
 }
 
-/// [`ingest`] of a body that is in memory already (tests that store a
-/// body through the ingest): one chunk, of exactly its length.
-#[cfg(test)]
+/// [`ingest`] of a body that is in memory already (the slice API
+/// `engine.store`, and tests): one chunk, of exactly its length.
 pub(crate) async fn ingest_bytes<B: StorageBackend>(
     engine: &DeltaGliderEngine<B>,
     bucket: &str,

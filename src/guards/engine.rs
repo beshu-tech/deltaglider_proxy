@@ -103,10 +103,9 @@ fn deletes_of_many_keys_go_through_delete_batch() {
 /// guard keeps the file reads out of the source.
 /// Why the raw blob accessors of `engine/raw.rs` still read a whole
 /// stored delta or reference into memory.
-const RAW_BLOBS_IN_MEMORY: &str = "`get_delta_raw` / `get_reference_raw` / `open_raw` feed the \
-     delta fast path of `transfer.rs` (engine-routed copies such as replication) and the \
-     re-encrypt job, which copy the stored delta and reference verbatim from memory; moving \
-     them to spool files is a follow-up in docs/plan/streaming-ingest.md";
+const RAW_BLOBS_IN_MEMORY: &str = "`open_raw` feeds the re-encrypt job, which rewrites the stored \
+     delta and reference from memory; moving it to spool files is a follow-up in \
+     docs/plan/streaming-ingest.md";
 
 #[test]
 fn stored_bodies_are_never_heap_loaded() {
@@ -308,7 +307,7 @@ fn whole_object_reads_are_marked_small() {
     // Known unbounded sites, with the reason they stay: (file,
     // offending lines, why). A stale entry fails too.
     const PENDING: &[(&str, usize, &str)] = &[
-        ("src/deltaglider/engine/raw.rs", 6, RAW_BLOBS_IN_MEMORY),
+        ("src/deltaglider/engine/raw.rs", 2, RAW_BLOBS_IN_MEMORY),
         (
             "src/deltaglider/engine/rewrite.rs",
             2,
@@ -843,4 +842,53 @@ fn commit_tasks_are_spawned_through_the_commit_tracker() {
             "{helper} spawns a task the shutdown cannot wait for"
         );
     }
+}
+
+/// A server-side transfer reads before it takes its lock: the slot that
+/// starts one is made only at its entry points, the fast path names each
+/// lock call once (inside `with_transfer_lock`), and the re-encrypt rewrite
+/// is the one whole-blob body in memory.
+#[test]
+fn fast_path_transfers_take_their_lock_after_their_reads() {
+    let srcs = crate::source_scan::prod_sources("src");
+    let count = |needle: &str| -> Vec<(String, usize)> {
+        srcs.iter()
+            .map(|(r, t)| {
+                (
+                    r.clone(),
+                    crate::source_scan::prod_text(t).matches(needle).count(),
+                )
+            })
+            .filter(|(_, n)| *n > 0)
+            .collect()
+    };
+    let at = |file: &str, n: usize| vec![(file.to_string(), n)];
+    let slots = count("TransferSlot::new(");
+    assert_eq!(
+        slots,
+        [
+            ("src/transfer/fast_path.rs".to_string(), 1),
+            ("src/transfer.rs".to_string(), 2),
+        ],
+        "a transfer starts only at copy_attempt, client_delta_copy (and heal_in_place)"
+    );
+    let fast = "src/transfer/fast_path.rs";
+    let calls = |needle: &str| {
+        count(needle)
+            .into_iter()
+            .filter(|(f, _)| f == fast)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(calls(".lock_object_write("), at(fast, 1));
+    assert_eq!(calls(".lock_and_check("), at(fast, 1));
+    assert_eq!(
+        count("SmallBody::whole_blob_for_rewrite("),
+        at("src/deltaglider/engine/rewrite.rs", 2),
+        "a whole stored blob in memory: only the re-encrypt rewrite (a follow-up)"
+    );
+    assert_eq!(
+        count("SmallBody::for_backend_test("),
+        vec![],
+        "an unbounded body is for integration tests only"
+    );
 }

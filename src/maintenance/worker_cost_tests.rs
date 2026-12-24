@@ -802,6 +802,11 @@ async fn the_background_count_gives_the_total() {
 /// [`env`] with a spool of its own: the disk gate of the process-wide spool
 /// must not feel a test's full disk.
 async fn env_own_spool(objects: usize) -> Env {
+    env_own_spool_with(objects, 8 * 1024 * 1024).await
+}
+
+/// [`env_own_spool`] with a spool budget of `budget` bytes.
+async fn env_own_spool_with(objects: usize, budget: u64) -> Env {
     let (engine, fake) = s3_engine().await;
     for i in 0..objects {
         engine
@@ -818,8 +823,7 @@ async fn env_own_spool(objects: usize) -> Env {
     }
     let dir = tempfile::tempdir().unwrap();
     let engine = engine.with_spool_dir(
-        crate::deltaglider::spool::SpoolDir::new(dir.path().join("spool"), 8 * 1024 * 1024)
-            .unwrap(),
+        crate::deltaglider::spool::SpoolDir::new(dir.path().join("spool"), budget).unwrap(),
     );
     let config: SharedConfig = crate::config::Config::default().into_shared();
     let state = AppState::for_tests(engine);
@@ -1302,7 +1306,8 @@ async fn a_disk_wait_marks_the_gate_only_in_the_phases_where_it_is_safe() {
 #[tokio::test]
 async fn a_large_reencrypt_visit_at_a_full_spool_disk_defers_and_leaves_the_object() {
     use crate::disk_watch::Level;
-    let e = env_own_spool(0).await;
+    // The fixture stores a body above the threshold through a spool file.
+    let e = env_own_spool_with(0, 64 * 1024 * 1024).await;
     let engine = e.state.engine.load_full();
     let large = vec![9u8; (engine.spool_threshold() + 1024 * 1024) as usize];
     engine
@@ -1367,7 +1372,8 @@ async fn a_large_reencrypt_visit_at_a_full_spool_disk_defers_and_leaves_the_obje
 /// `completed` with failures.
 #[tokio::test]
 async fn a_large_reencrypt_visit_at_a_spool_refusing_by_use_defers() {
-    let e = env_own_spool(0).await;
+    // The fixture stores a body above the threshold through a spool file.
+    let e = env_own_spool_with(0, 64 * 1024 * 1024).await;
     let engine = e.state.engine.load_full();
     let large = vec![9u8; (engine.spool_threshold() + 1024 * 1024) as usize];
     engine

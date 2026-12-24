@@ -230,6 +230,10 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             }
             None => None,
         };
+        let data = match data {
+            Some(d) => Some(self.small_body(d)?),
+            None => None,
+        };
         let body = || match (&spool, &data) {
             (Some(s), _) => PutBody::File {
                 path: s.path(),
@@ -349,7 +353,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         // A delta's SHA-256 is the object's, not the delta's: no hashes.
         let meta = rewrite_metadata(&read, None)?;
         let bytes = data.len() as u64;
-        let data = Bytes::from(data);
+        let data = crate::storage::SmallBody::whole_blob_for_rewrite(Bytes::from(data));
         test_stall(RewriteStall::BeforeWrite, name).await;
         let out = held
             .rewrite_delta_if(
@@ -407,7 +411,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let hashes = BodyHashes::of(&data, None);
         let meta = rewrite_metadata(&read, Some(&hashes))?;
         let bytes = data.len() as u64;
-        let data = Bytes::from(data);
+        let data = crate::storage::SmallBody::whole_blob_for_rewrite(Bytes::from(data));
         self.forget_reference_files(bucket, prefix);
         let out = held
             .rewrite_reference_if(

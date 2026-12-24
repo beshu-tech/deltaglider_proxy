@@ -148,7 +148,7 @@ async fn a_probed_backend_rewrites_at_its_version_and_refuses_a_change() {
                 "b",
                 "",
                 RewriteTarget::Passthrough { name: "k.txt" },
-                PutBody::Bytes(bytes::Bytes::from_static(b"job")),
+                PutBody::Bytes(bytes::Bytes::from_static(b"job").into()),
                 &meta,
                 &version,
             )

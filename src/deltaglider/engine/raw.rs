@@ -31,44 +31,16 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     // bodies, not metadata). Policy lives in `transfer.rs`; the engine
     // only exposes the routed raw I/O + the per-deltaspace lock.
 
-    /// Read a delta blob verbatim from a deltaspace.
-    pub async fn get_delta_raw(
+    /// A stored blob as a stream, with the metadata stored with it, from
+    /// ONE read (the GET response on S3, the file and its xattr on the
+    /// filesystem): the metadata names the generation of these bytes.
+    pub(crate) async fn open_raw_stream(
         &self,
         bucket: &str,
         prefix: &str,
-        filename: &str,
-    ) -> Result<Vec<u8>, StorageError> {
-        self.storage.get_delta(bucket, prefix, filename).await
-    }
-
-    /// [`Self::get_delta_raw`] and the metadata stored with the blob, both
-    /// from ONE read (the GET response on S3, the file and its xattr on
-    /// the filesystem). The metadata names the generation of these exact
-    /// bytes, so a caller that pins a generation needs no HEAD after the
-    /// GET.
-    pub async fn get_delta_raw_with_metadata(
-        &self,
-        bucket: &str,
-        prefix: &str,
-        filename: &str,
-    ) -> Result<(Vec<u8>, FileMetadata), StorageError> {
-        self.open_raw(
-            bucket,
-            prefix,
-            crate::storage::StoredObject::Delta(filename),
-        )
-        .await
-    }
-
-    /// The reference blob verbatim and its stored metadata, from ONE read
-    /// (see [`Self::get_delta_raw_with_metadata`]).
-    pub async fn get_reference_raw_with_metadata(
-        &self,
-        bucket: &str,
-        prefix: &str,
-    ) -> Result<(Vec<u8>, FileMetadata), StorageError> {
-        self.open_raw(bucket, prefix, crate::storage::StoredObject::Reference)
-            .await
+        object: crate::storage::StoredObject<'_>,
+    ) -> Result<crate::storage::ObjectRead, StorageError> {
+        self.storage.open_object(bucket, prefix, object).await
     }
 
     pub(super) async fn open_raw(
@@ -138,15 +110,6 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         Ok(())
     }
 
-    /// Read a deltaspace reference blob verbatim.
-    pub async fn get_reference_raw(
-        &self,
-        bucket: &str,
-        prefix: &str,
-    ) -> Result<Vec<u8>, StorageError> {
-        self.storage.get_reference(bucket, prefix).await
-    }
-
     /// Write a deltaspace reference blob + metadata verbatim, from memory
     /// or streamed from a file. Call it inside
     /// [`Self::with_dest_prefix_lock`]: that holds the cross-instance lock
@@ -166,7 +129,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
                     .await
             }
             body => {
-                let data = body.into_small_bytes()?;
+                let data = body.into_small_body()?;
                 held.put_reference(&*self.storage, bucket, prefix, &data, metadata)
                     .await
             }

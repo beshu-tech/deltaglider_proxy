@@ -541,7 +541,7 @@ pub enum RefWrite<'a> {
     /// The body is `Bytes`: a write (and each retry of it) shares the
     /// caller's buffer instead of copying it.
     Put {
-        data: &'a Bytes,
+        data: &'a SmallBody,
         metadata: &'a FileMetadata,
     },
     /// The body is a local file of any size, streamed (or linked), never
@@ -635,11 +635,120 @@ pub enum WriteIf {
     UnprovenMultipart,
 }
 
+/// A write body in memory, small by construction: at most the writing
+/// engine's spool threshold ([`SmallLimit::body`]), or the seal of such a
+/// body ([`SmallBody::sealed`]). A larger body is a file ([`PutBody::File`]).
+///
+/// ```compile_fail
+/// let _ = deltaglider_proxy::storage::SmallBody { data: bytes::Bytes::new(), limit: 0 };
+/// ```
+#[derive(Clone, Debug)]
+pub struct SmallBody {
+    data: Bytes,
+    limit: u64,
+}
+
+impl SmallBody {
+    /// The bytes (shared, not copied).
+    pub fn bytes(&self) -> &Bytes {
+        &self.data
+    }
+
+    pub fn into_bytes(self) -> Bytes {
+        self.data
+    }
+
+    /// The seal of `plain`: its bound grows by the seal's own bytes, so an
+    /// exactly-threshold body still seals.
+    pub fn sealed(plain: &SmallBody, ciphertext: Bytes) -> Result<SmallBody, StorageError> {
+        let limit = crate::storage::encrypting::v2::stored_len(plain.limit).unwrap_or(u64::MAX);
+        SmallLimit(limit).body(ciphertext)
+    }
+
+    /// The re-encrypt rewrite's whole stored blob, until it streams through
+    /// spool files (a follow-up). Named only in `engine/rewrite.rs` (guard).
+    pub(crate) fn whole_blob_for_rewrite(data: Bytes) -> SmallBody {
+        SmallBody {
+            data,
+            limit: u64::MAX,
+        }
+    }
+}
+
+impl std::ops::Deref for SmallBody {
+    type Target = Bytes;
+    fn deref(&self) -> &Bytes {
+        &self.data
+    }
+}
+
+impl SmallBody {
+    /// For an integration test that drives a backend's writes itself.
+    /// Production code never calls it: guard `fast_path_transfers_take_their_lock_after_their_reads`.
+    #[doc(hidden)]
+    pub fn for_backend_test(data: Bytes) -> Self {
+        SmallBody {
+            data,
+            limit: u64::MAX,
+        }
+    }
+}
+
+/// Test bodies of any size.
+#[cfg(test)]
+impl From<Bytes> for SmallBody {
+    fn from(data: Bytes) -> Self {
+        SmallBody {
+            data,
+            limit: u64::MAX,
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<Vec<u8>> for SmallBody {
+    fn from(data: Vec<u8>) -> Self {
+        Bytes::from(data).into()
+    }
+}
+
+#[cfg(test)]
+impl From<&'static [u8]> for SmallBody {
+    fn from(data: &'static [u8]) -> Self {
+        Bytes::from_static(data).into()
+    }
+}
+
+/// The largest body an engine writes from memory: its spool threshold.
+#[derive(Debug, Clone, Copy)]
+pub struct SmallLimit(u64);
+
+impl SmallLimit {
+    pub(crate) fn new(max_bytes: u64) -> Self {
+        Self(max_bytes)
+    }
+
+    /// `data` as a write body, or an error when it is above the limit.
+    pub fn body(&self, data: Bytes) -> Result<SmallBody, StorageError> {
+        if data.len() as u64 > self.0 {
+            return Err(StorageError::Other(format!(
+                "a body of {} bytes in memory is above the in-memory limit of {} bytes",
+                data.len(),
+                self.0
+            )));
+        }
+        Ok(SmallBody {
+            data,
+            limit: self.0,
+        })
+    }
+}
+
 /// The body of a [`StorageBackend::put_object`].
 pub enum PutBody<'a> {
-    /// In memory. A write (and each retry of it) shares the caller's
-    /// buffer instead of copying it.
-    Bytes(Bytes),
+    /// In memory, at most the engine's threshold. A write (and each retry
+    /// of it) shares the caller's buffer instead of copying it.
+    Bytes(SmallBody),
     /// A local file. `spool` is where the write puts any temp file of its
     /// own (the encrypting wrapper's ciphertext); it never waits for
     /// budget: the caller reserves up front with
@@ -676,6 +785,12 @@ impl PutBody<'_> {
     /// `stored_bodies_are_never_heap_loaded` keeps file reads out of the
     /// storage and engine code.
     pub fn into_small_bytes(self) -> Result<Bytes, StorageError> {
+        self.into_small_body().map(SmallBody::into_bytes)
+    }
+
+    /// [`Self::into_small_bytes`] as a [`SmallBody`]. Joined `Chunks` keep
+    /// no bound (the chunked body is a follow-up).
+    pub fn into_small_body(self) -> Result<SmallBody, StorageError> {
         match self {
             PutBody::Bytes(data) => Ok(data),
             PutBody::Chunks(chunks) => {
@@ -684,7 +799,10 @@ impl PutBody<'_> {
                 for chunk in chunks {
                     buf.extend_from_slice(chunk);
                 }
-                Ok(Bytes::from(buf))
+                Ok(SmallBody {
+                    data: Bytes::from(buf),
+                    limit: u64::MAX,
+                })
             }
             PutBody::File { .. } | PutBody::Parts { .. } => Err(StorageError::Other(
                 "a file body is streamed from its files, never loaded into memory".into(),
@@ -2141,11 +2259,17 @@ pub trait StorageBackendExt: StorageBackend {
         bucket: &str,
         prefix: &str,
         filename: &str,
-        data: Bytes,
+        data: impl Into<SmallBody>,
         metadata: &FileMetadata,
     ) -> impl Future<Output = Result<(), StorageError>> + Send {
         let target = StoredWrite::Passthrough { name: filename };
-        self.put_object(bucket, prefix, target, PutBody::Bytes(data), metadata)
+        self.put_object(
+            bucket,
+            prefix,
+            target,
+            PutBody::Bytes(data.into()),
+            metadata,
+        )
     }
 
     /// Store a passthrough file from an on-disk source path.
@@ -2238,10 +2362,11 @@ pub trait StorageBackendExt: StorageBackend {
         &self,
         bucket: &str,
         prefix: &str,
-        data: Bytes,
+        data: impl Into<SmallBody>,
         metadata: &FileMetadata,
         proof: &crate::deltaglider::RefWriteProof,
     ) -> impl Future<Output = Result<(), StorageError>> + Send {
+        let data = data.into();
         async move {
             let op = RefWrite::Put {
                 data: &data,

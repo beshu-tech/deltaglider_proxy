@@ -83,8 +83,8 @@ use super::io_to_storage_error;
 use super::list_size_cache::{ListedSize, ResolveListed};
 use super::traits::{
     BulkListing, ByteStream, DelegatedListResult, LiteScanResult, MultipartUpload, ObjectRead,
-    PutBody, RangeRead, ReferenceSource, StorageBackend, StorageBackendExt, StorageError,
-    StoredObject, StoredWrite, UploadedPart,
+    PutBody, RangeRead, ReferenceSource, SmallBody, StorageBackend, StorageBackendExt,
+    StorageError, StoredObject, StoredWrite, UploadedPart,
 };
 use crate::deltaglider::spool::{Spool, SpoolBudget};
 use crate::types::FileMetadata;
@@ -1865,14 +1865,15 @@ impl<B: StorageBackend> EncryptingBackend<B> {
         bucket: &str,
         prefix: &str,
         object: StoredObject<'_>,
-        data: &Bytes,
+        data: &SmallBody,
         meta: &FileMetadata,
-    ) -> Result<(Bytes, FileMetadata), StorageError> {
+    ) -> Result<(SmallBody, FileMetadata), StorageError> {
         match self.write_key(bucket)? {
             Some(site) => {
                 let (sealer, stored) =
                     self.seal_new(&site, bucket, prefix, object, meta, data.len() as u64)?;
-                Ok((Bytes::from(sealer.seal_all(data)?), stored))
+                let sealed = Bytes::from(sealer.seal_all(data)?);
+                Ok((SmallBody::sealed(data, sealed)?, stored))
             }
             None => Ok((data.clone(), without_markers(meta))),
         }
@@ -2251,7 +2252,7 @@ impl<'a> FileWrite<'a> {
 
 /// A reference write as the inner backend stores it.
 enum SealedRefWrite<'a> {
-    Put(bytes::Bytes, FileMetadata),
+    Put(SmallBody, FileMetadata),
     /// A file body: the caller's own file where the bucket writes
     /// plaintext, else the ciphertext spool file.
     PutFile {
@@ -2549,7 +2550,7 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
                     .await
             }
             (body, _) => {
-                let data = body.into_small_bytes()?;
+                let data = body.into_small_body()?;
                 let (body, stored) =
                     self.seal_bytes(bucket, prefix, target.object(), &data, metadata)?;
                 self.inner
@@ -2579,7 +2580,7 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
                 .put_file_body(bucket, prefix, write, body, metadata)
                 .await;
         }
-        let data = body.into_small_bytes()?;
+        let data = body.into_small_body()?;
         let (sealed, stored) = self.seal_bytes(bucket, prefix, target.object(), &data, metadata)?;
         self.inner
             .put_if_unchanged(

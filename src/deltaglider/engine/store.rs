@@ -478,11 +478,14 @@ impl EncodedDelta {
     /// ciphertext), as for every file write.
     fn body<'a>(
         &'a self,
+        limit: crate::storage::SmallLimit,
         dir: &'a crate::deltaglider::spool::SpoolDir,
         reserved: Option<&'a crate::deltaglider::spool::SpoolReservation>,
     ) -> Result<crate::storage::PutBody<'a>, EngineError> {
         match self {
-            EncodedDelta::InRam(delta) => Ok(crate::storage::PutBody::Bytes(delta.clone())),
+            EncodedDelta::InRam(delta) => {
+                Ok(crate::storage::PutBody::Bytes(limit.body(delta.clone())?))
+            }
             EncodedDelta::Spooled { delta_spool, .. } => Ok(crate::storage::PutBody::File {
                 path: delta_spool.path(),
                 spool: SpoolBudget::new(dir, Some(delta_spool), reserved),
@@ -514,6 +517,30 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         // The counter is recorded where the object commits (`record_commit`).
         // One copy: the slice API. The client write passes its `Bytes`.
         let body = Bytes::copy_from_slice(data);
+        if body.len() as u64 > self.spool_threshold() {
+            // Above the threshold: ingested into a spool file first, as a client PUT is.
+            let ingested =
+                crate::deltaglider::ingest::ingest_bytes(self, bucket, body, u64::MAX, None)
+                    .await
+                    .map_err(|e| match e {
+                        crate::deltaglider::ingest::IngestError::Engine(e) => e,
+                        other => EngineError::InvalidArgument(other.to_string()),
+                    })?;
+            let lock = self
+                .lock_object_write(admitted, bucket, key, crate::types::WriteOrigin::Client)
+                .await;
+            return self
+                .store_ingested_body(
+                    &lock,
+                    bucket,
+                    key,
+                    ingested,
+                    content_type,
+                    user_metadata,
+                    None,
+                )
+                .await;
+        }
         // The one store that takes the object write lock itself: a caller
         // that holds it calls a method that asks for the guard.
         let lock = self
@@ -1123,7 +1150,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
                     }
                     EncodedDelta::InRam(_) | EncodedDelta::None => StorageSpool::Own(None),
                 };
-                let body = delta.body(&self.spool, reserved.get())?;
+                let limit = crate::storage::SmallLimit::new(self.spool_threshold());
+                let body = delta.body(limit, &self.spool, reserved.get())?;
                 let result = self
                     .commit_delta(&put, ref_meta, body, delta_len, fresh_baseline, xnode)
                     .await?;
@@ -1500,12 +1528,13 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         put.lock.begin_commit();
         match put.body {
             PutBody::Buffered(data) => {
+                let body = self.small_body(data.clone())?;
                 xnode
                     .put_reference(
                         &*self.storage,
                         put.bucket,
                         put.deltaspace_id,
-                        data,
+                        &body,
                         &metadata,
                     )
                     .await?;
@@ -1659,8 +1688,9 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         lock.begin_commit();
         match source {
             PassthroughSource::Bytes(data) => {
+                let body = self.small_body(data.clone())?;
                 self.storage
-                    .put_passthrough(bucket, deltaspace_id, &filename, data.clone(), &metadata)
+                    .put_passthrough(bucket, deltaspace_id, &filename, body, &metadata)
                     .await?
             }
             PassthroughSource::File { path, held } => {

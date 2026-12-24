@@ -995,7 +995,14 @@ fn admitted_has_one_constructor() {
         .expect("gate.rs");
     assert_eq!(
         permit_makers(gate),
-        ["admit", "admit_buckets", "admit_page", "job_hold"],
+        // `for_test_buckets`: the memory-bound test binary only (feature `test-support`).
+        [
+            "admit",
+            "admit_buckets",
+            "admit_page",
+            "for_test_buckets",
+            "job_hold"
+        ],
         "Admitted::new has a new caller"
     );
     let mut sites = Vec::new();

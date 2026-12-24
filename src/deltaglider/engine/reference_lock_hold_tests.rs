@@ -231,7 +231,9 @@ async fn a_reference_write_records_its_body_length() {
                         .put_reference_raw(
                             &crate::transfer::CommitTicket::for_test(),
                             &gate,
-                            crate::storage::PutBody::Bytes(bytes::Bytes::copy_from_slice(body)),
+                            crate::storage::PutBody::Bytes(
+                                bytes::Bytes::copy_from_slice(body).into(),
+                            ),
                             &meta,
                         )
                         .await?,
@@ -277,7 +279,7 @@ async fn fast_path_seed_holds_the_lock() {
                 .put_reference_raw(
                     &crate::transfer::CommitTicket::for_test(),
                     &gate,
-                    crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"abc")),
+                    crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"abc").into()),
                     &meta,
                 )
                 .await?)
@@ -291,7 +293,7 @@ async fn fast_path_seed_holds_the_lock() {
         .put_reference_raw(
             &crate::transfer::CommitTicket::for_test(),
             &gate,
-            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"abc")),
+            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"abc").into()),
             &meta
         )
         .await
@@ -312,7 +314,7 @@ async fn fast_path_seed_holds_the_lock() {
         .put_delta_raw(
             &crate::transfer::CommitTicket::for_test(),
             &gate,
-            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"abc")),
+            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"abc").into()),
             &delta_meta,
             &super::usage::CounterPrior::Unknown,
         )
@@ -701,7 +703,7 @@ impl crate::storage::StorageBackend for FencingFs {
         body: crate::storage::PutBody<'_>,
         m: &Meta,
     ) -> Result<(), StorageError> {
-        let body = crate::storage::PutBody::Bytes(body.read_all_for_test().await?);
+        let body = crate::storage::PutBody::Bytes(body.read_all_for_test().await?.into());
         if matches!(t, crate::storage::StoredWrite::Delta { .. })
             && self.peer_race_on_delta.swap(false, Ordering::SeqCst)
         {
@@ -720,7 +722,7 @@ impl crate::storage::StorageBackend for FencingFs {
         m: &Meta,
         v: &str,
     ) -> Result<crate::storage::WriteIf, StorageError> {
-        let body = crate::storage::PutBody::Bytes(body.read_all_for_test().await?);
+        let body = crate::storage::PutBody::Bytes(body.read_all_for_test().await?.into());
         self.inner.put_if_unchanged(b, p, t, body, m, v).await
     }
 

@@ -366,7 +366,10 @@ async fn a_small_put_against_a_large_reference_encodes_from_files() {
         "the spooled encode commits its delta from its file"
     );
     engine.metadata_cache.invalidate("b", "rel/s.zip");
-    let (got, _) = engine.retrieve("b", "rel/s.zip").await.unwrap();
+    // The large reference reads through a spool file, as a client GET does.
+    let (got, _) = crate::deltaglider::spool::as_principal("t", engine.retrieve("b", "rel/s.zip"))
+        .await
+        .unwrap();
     assert_eq!(got, small);
     assert_eq!(faults.whole_reads().1, 0, "no whole reference read");
     budget_is_free(&engine);

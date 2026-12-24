@@ -125,9 +125,14 @@ fn key_ids_have_one_resolver() {
         ),
     ];
     let mut offenders = Vec::new();
-    for path in rust_files("src") {
+    let files = rust_files("src");
+    let test_modules = crate::source_scan::out_of_line_test_modules(&files);
+    for path in files {
         let r = rel(&path);
         if r.ends_with("tests.rs") || r.contains("/tests/") || r.ends_with("_tests.rs") {
+            continue;
+        }
+        if test_modules.contains(&path) {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();

@@ -347,7 +347,7 @@ async fn minio_enforces_conditional_delete() {
 #[tokio::test]
 async fn s3_reference_writes_are_fenced() {
     use deltaglider_proxy::storage::{
-        RefFence, RefWrite, S3Backend, StorageBackend, StorageBackendExt, StorageError,
+        RefFence, RefWrite, S3Backend, SmallBody, StorageBackend, StorageBackendExt, StorageError,
     };
     use deltaglider_proxy::types::FileMetadata;
     if !minio_available().await {
@@ -391,7 +391,7 @@ async fn s3_reference_writes_are_fenced() {
             MINIO_BUCKET,
             &ds,
             RefWrite::Put {
-                data: &body_p,
+                data: &SmallBody::for_backend_test(body_p.clone()),
                 metadata: &meta,
             },
             &RefFence::Absent,
@@ -406,7 +406,7 @@ async fn s3_reference_writes_are_fenced() {
             MINIO_BUCKET,
             &ds,
             RefWrite::Put {
-                data: &body_a,
+                data: &SmallBody::for_backend_test(body_a.clone()),
                 metadata: &meta,
             },
             &seen,

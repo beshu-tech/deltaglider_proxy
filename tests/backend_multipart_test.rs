@@ -375,7 +375,7 @@ async fn the_probe_proves_the_conditional_complete_on_minio() {
 async fn a_conditional_multipart_complete_never_overwrites() {
     use deltaglider_proxy::deltaglider::spool::{SpoolBudget, SpoolDir};
     use deltaglider_proxy::storage::{
-        RefFence, RefWrite, StorageBackend, StorageBackendExt, StorageError,
+        RefFence, RefWrite, SmallBody, StorageBackend, StorageBackendExt, StorageError,
     };
     skip_unless_minio!();
     let s3 = minio_backend().await.with_conditional_profile(
@@ -402,7 +402,7 @@ async fn a_conditional_multipart_complete_never_overwrites() {
             common::MINIO_BUCKET,
             &ds,
             RefWrite::Put {
-                data: &old,
+                data: &SmallBody::for_backend_test(old.clone()),
                 metadata: &meta(3),
             },
             &RefFence::Absent,

@@ -145,6 +145,21 @@ pub async fn as_payer<F: std::future::Future>(payer: Option<Payer>, fut: F) -> F
     }
 }
 
+tokio::task_local! {
+    /// Set while a server-side transfer holds its object lock: no budget waits.
+    static COMMIT_SCOPE: ();
+}
+
+/// Run `fut` as the locked phase of a transfer ([`in_commit_scope`]).
+pub(crate) async fn commit_scope<F: std::future::Future>(fut: F) -> F::Output {
+    COMMIT_SCOPE.scope((), fut).await
+}
+
+/// True while a transfer holds its locks: the spool and codec waits refuse at once.
+pub(crate) fn in_commit_scope() -> bool {
+    COMMIT_SCOPE.try_with(|_| ()).is_ok()
+}
+
 /// What a spawned task needs to read like its parent: the payer, the
 /// backend scope ([`scoped`]) and the clock of its request.
 #[derive(Debug, Clone, Default)]
@@ -1051,6 +1066,10 @@ impl SpoolDir {
     /// holders that wait can each wait for the budget the other holds
     /// (hold-and-wait), until the acquire timeout.
     async fn reserve_within(&self, bytes: u64, held_mib: usize) -> std::io::Result<BudgetPermit> {
+        if held_mib == 0 && in_commit_scope() {
+            debug_assert!(false, "a spool wait under a transfer's lock");
+            return self.try_permit(bytes, held_mib);
+        }
         if held_mib == 0 {
             let want = self.want_mib(bytes, 0);
             // The backend's share: a request over its backend's share

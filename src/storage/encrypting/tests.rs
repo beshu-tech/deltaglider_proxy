@@ -299,7 +299,7 @@ mod wrapper_tests {
                 "b",
                 p,
                 "app.zip",
-                crate::storage::PutBody::Bytes(Bytes::from(data.clone())),
+                crate::storage::PutBody::Bytes(Bytes::from(data.clone()).into()),
                 &dmeta("app.zip", &data),
                 RefWriteProof::for_tests(),
             )
@@ -477,7 +477,7 @@ mod wrapper_tests {
             "b",
             "p",
             "app.zip",
-            crate::storage::PutBody::Bytes(Bytes::from(data.clone())),
+            crate::storage::PutBody::Bytes(Bytes::from(data.clone()).into()),
             &dmeta("app.zip", &data),
             proof,
         )
@@ -1492,7 +1492,7 @@ mod wrapper_tests {
                 "b",
                 "p",
                 "x",
-                crate::storage::PutBody::Bytes(x.clone()),
+                crate::storage::PutBody::Bytes(x.clone().into()),
                 &dmeta("x", b"x"),
                 RefWriteProof::for_tests(),
             )
@@ -1566,7 +1566,7 @@ mod wrapper_tests {
                 "b",
                 "p",
                 "f",
-                crate::storage::PutBody::Bytes(b()),
+                crate::storage::PutBody::Bytes(b().into()),
                 &forge(dmeta("f", &body)),
                 RefWriteProof::for_tests(),
             )
@@ -1658,7 +1658,7 @@ mod wrapper_tests {
                 "b",
                 "p",
                 "d",
-                crate::storage::PutBody::Bytes(Bytes::from(data.clone())),
+                crate::storage::PutBody::Bytes(Bytes::from(data.clone()).into()),
                 &dmeta("d", &data),
                 RefWriteProof::for_tests(),
             )
@@ -1807,7 +1807,7 @@ mod wrapper_tests {
             "b",
             "p",
             "x",
-            crate::storage::PutBody::Bytes(Bytes::from(delta.clone())),
+            crate::storage::PutBody::Bytes(Bytes::from(delta.clone()).into()),
             &dmeta("x", &delta),
             RefWriteProof::for_tests(),
         )
@@ -1820,7 +1820,7 @@ mod wrapper_tests {
                 "b",
                 "p",
                 "y",
-                crate::storage::PutBody::Bytes(Bytes::from(body)),
+                crate::storage::PutBody::Bytes(Bytes::from(body).into()),
                 &raw,
                 RefWriteProof::for_tests(),
             )
@@ -2721,7 +2721,7 @@ mod read_request_tests {
                 "b",
                 "p",
                 "a.bin",
-                crate::storage::PutBody::Bytes(Bytes::from(body.clone())),
+                crate::storage::PutBody::Bytes(Bytes::from(body.clone()).into()),
                 &dmeta("a.bin", &body),
                 crate::deltaglider::RefWriteProof::for_tests(),
             )
@@ -3276,7 +3276,7 @@ mod opaque_etag_transition_tests {
             "b",
             "p",
             "b.zip",
-            crate::storage::PutBody::Bytes(Bytes::from(delta_bytes)),
+            crate::storage::PutBody::Bytes(Bytes::from(delta_bytes).into()),
             &delta_meta,
             RefWriteProof::for_tests(),
         )

@@ -516,6 +516,23 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         user_metadata: HashMap<String, String>,
         multipart_etag: Option<String>,
     ) -> Result<StoreResult, EngineError> {
+        let (ct, meta) = (content_type, user_metadata);
+        self.store_ingested_body(lock, bucket, key, body, ct, meta, multipart_etag)
+            .await
+    }
+
+    /// [`Self::store_ingested`] without the ticket (the slice API's large body).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn store_ingested_body(
+        &self,
+        lock: &ObjectWriteGuard,
+        bucket: &str,
+        key: &str,
+        body: crate::deltaglider::ingest::IngestedBody,
+        content_type: Option<String>,
+        user_metadata: HashMap<String, String>,
+        multipart_etag: Option<String>,
+    ) -> Result<StoreResult, EngineError> {
         use crate::deltaglider::ingest::IngestedBody;
         let known_prior = lock.known_prior();
         match body {

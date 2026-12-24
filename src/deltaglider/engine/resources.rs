@@ -88,6 +88,14 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             .unwrap_or_else(|| default_spool_threshold(self.max_object_size))
     }
 
+    /// `data` as an in-memory write body: at most the spool threshold.
+    pub(crate) fn small_body(
+        &self,
+        data: Bytes,
+    ) -> Result<crate::storage::SmallBody, StorageError> {
+        crate::storage::SmallLimit::new(self.spool_threshold()).body(data)
+    }
+
     /// The RAM budget of request bodies.
     pub fn memory_budget(&self) -> &crate::deltaglider::memory_budget::MemoryBudget {
         &self.memory
@@ -511,6 +519,12 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         &self,
         timeout: std::time::Duration,
     ) -> Result<tokio::sync::SemaphorePermit<'_>, EngineError> {
+        if crate::deltaglider::spool::in_commit_scope() {
+            debug_assert!(false, "a codec wait under a transfer's lock");
+            return self.codec_semaphore.try_acquire().map_err(|_| {
+                EngineError::Overloaded("no codec slot free — server too busy".into())
+            });
+        }
         match tokio::time::timeout(timeout, self.codec_semaphore.acquire()).await {
             Ok(Ok(permit)) => Ok(permit),
             Ok(Err(_closed)) => Err(EngineError::Overloaded("codec semaphore closed".into())),

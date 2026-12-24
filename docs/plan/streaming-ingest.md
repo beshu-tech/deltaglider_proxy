@@ -40,8 +40,8 @@ Large (size of the object, or more):
 11. A large delta GET read the whole delta into memory before the decode.
 12. Encrypted reads of references and deltas collected and decrypted whole.
 
-Left as follow-ups: the transfer delta fast path and the re-encrypt rewrite
-(see the end).
+Left as follow-ups: the re-encrypt rewrite (see the end). The transfer delta
+fast path was moved to spool files later (`transfer/fast_path.rs`).
 
 ## Final design
 
@@ -135,15 +135,15 @@ body, so nothing is stored and both budgets are whole again.
 
 ## Follow-ups
 
-- **Transfer delta fast path** (`transfer.rs` via `engine/raw.rs`
-  `get_delta_raw` / `get_reference_raw`, plus the heal): the stored delta and
-  reference are copied verbatim through memory. Move them to spool files. The
-  `PENDING` entry of `whole_object_reads_are_marked_small` tracks it.
+- **Transfer delta fast path**: done. `transfer/fast_path.rs` reads a body
+  above the spool threshold into a spool file before the lock, and every
+  in-memory write body is a `SmallBody` (at most the threshold).
 - **Re-encrypt rewrite** (`engine/rewrite.rs`, `open_raw`): deltas and
   references are read whole and sealed again. Same spool conversion.
 - **S3 objects above 5 GiB**: native multipart upload from a file, and an early
   refusal of a single PUT above the backend's maximum.
-- **Allocator memory-bound test binary**: a counting global allocator that pins
-  peak heap per scenario (large PUT, multipart, delta GET).
+- **Allocator memory-bound test binary**: `tests/memory_bound` pins the peak
+  heap of the server-side copies. Large PUT, multipart and delta GET cases
+  are still to add.
 - **copy.rs small copy**: a small source range is still copied out of the
   retrieved buffer (bounded by the threshold).

@@ -35,9 +35,11 @@ mod write;
 use scan::{join_key, FlatWalk, SortedDir, WalkEntry, WalkStep};
 use write::*;
 
-pub use root::probe_root;
 #[cfg(test)]
-pub(crate) use root::{data_dir, marked_root};
+pub(crate) use root::data_dir;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use root::marked_root;
+pub use root::probe_root;
 use served::{Gate, Served};
 pub use sweep::{sweep_stale_temp_files, STALE_TEMP_MAX_AGE};
 
@@ -1903,7 +1905,7 @@ impl StorageBackend for Served {
                 self.put_object_file(
                     bucket,
                     &self.reference_path(bucket, prefix)?,
-                    data.clone(),
+                    data.bytes().clone(),
                     metadata,
                     "reference",
                     prefix,
@@ -2023,7 +2025,7 @@ impl StorageBackend for Served {
                 self.put_object_file(
                     bucket,
                     &path,
-                    data,
+                    data.into_bytes(),
                     metadata,
                     label,
                     prefix,
@@ -2092,7 +2094,7 @@ impl StorageBackend for Served {
                     self.write_reference(bucket, prefix, op, proof).await?
                 }
                 body => {
-                    let data = body.into_small_bytes()?;
+                    let data = body.into_small_body()?;
                     let op = RefWrite::Put {
                         data: &data,
                         metadata,

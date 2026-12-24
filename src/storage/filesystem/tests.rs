@@ -75,7 +75,7 @@ mod backend_tests {
                 "ghost",
                 "ns",
                 "f.delta",
-                crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"x")),
+                crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"x").into()),
                 &dummy_metadata("f.delta"),
                 crate::deltaglider::RefWriteProof::for_tests(),
             )
@@ -312,7 +312,7 @@ mod backend_tests {
                 "bucket",
                 "a/b",
                 "file.bin",
-                crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"delta")),
+                crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"delta").into()),
                 &dummy_metadata("file.bin"),
                 crate::deltaglider::RefWriteProof::for_tests(),
             )
@@ -551,7 +551,7 @@ mod backend_tests {
                             "bucket",
                             prefix,
                             "x.zip",
-                            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"d")),
+                            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"d").into()),
                             &dummy_metadata("x.zip"),
                             crate::deltaglider::RefWriteProof::for_tests()
                         )
@@ -625,7 +625,7 @@ mod backend_tests {
                 "bucket",
                 "a",
                 ".dg-tmp.x.zip",
-                crate::storage::traits::PutBody::Bytes(bytes::Bytes::from_static(b"d")),
+                crate::storage::traits::PutBody::Bytes(bytes::Bytes::from_static(b"d").into()),
                 &dummy_metadata(".dg-tmp.x.zip"),
                 crate::deltaglider::RefWriteProof::for_tests(),
             )
@@ -1696,7 +1696,7 @@ async fn listing_fixture() -> (tempfile::TempDir, FilesystemBackend) {
             "b",
             "x",
             file,
-            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"ddd")),
+            crate::storage::PutBody::Bytes(bytes::Bytes::from_static(b"ddd").into()),
             &delta(named),
             proof,
         )
@@ -2125,7 +2125,7 @@ mod put_if_unchanged_tests {
             "releases",
             "p",
             RewriteTarget::Passthrough { name: "a.txt" },
-            PutBody::Bytes(Bytes::from_static(b"job")),
+            PutBody::Bytes(Bytes::from_static(b"job").into()),
             &meta(b"job"),
             version,
         )
