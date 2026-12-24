@@ -18,7 +18,7 @@
  * Captured at INFO+ by default (DGP_LOG_RING_LEVEL). Read-only, per-instance,
  * bounded — a triage convenience, not a log store.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useDebounced } from '../hooks/useDebounced';
 import { Typography, Input, Button, Tag, Select, Space, Switch } from 'antd';
 import { DownOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
@@ -32,6 +32,7 @@ import { useLogTail } from '../next/useLogTail';
 import { isSessionExpired } from '../errorHandling';
 import { CARD_RADIUS, contentColumn, CONTENT_WIDE, SPACE } from './shared-styles';
 import { activateOnKey } from '../keyboard';
+import { rovingTarget } from '../rovingList';
 import { formatDateTime } from '../dateTime';
 
 const { Text } = Typography;
@@ -110,6 +111,9 @@ export default function LogsPanel({ onSessionExpired }: Props) {
   }, []);
 
   const parentRef = useRef<HTMLDivElement>(null);
+  // One tab stop for the lines: the arrow keys, Home, End, Page Up and Page Down move between them.
+  const [current, setCurrent] = useState<string | null>(null);
+  const [focusAt, setFocusAt] = useState<number | null>(null);
   const rowVirtualizer = useVirtualizer({
     count: entries.length,
     getScrollElement: () => parentRef.current,
@@ -117,6 +121,30 @@ export default function LogsPanel({ onSessionExpired }: Props) {
     overscan: 12,
     getItemKey: (i) => lineKey(tail.state.bootId, entries[i]),
   });
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  // The row that holds the tab stop: the last one focused while it is listed and drawn, else the first drawn.
+  const currentAt = current === null ? -1 : entries.findIndex((e) => lineKey(tail.state.bootId, e) === current);
+  const stopAt = virtualItems.some((v) => v.index === currentAt) ? currentAt : (virtualItems[0]?.index ?? 0);
+  const onRowKeys = (ev: KeyboardEvent<HTMLElement>) => {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const at = Number((ev.target as HTMLElement).closest<HTMLElement>('[data-index]')?.dataset.index);
+    if (!Number.isFinite(at) || (ev.target as HTMLElement).closest('[data-index]') !== ev.target) return;
+    const to = rovingTarget(ev.key, at, entries.length);
+    if (to === null) return;
+    ev.preventDefault();
+    rowVirtualizer.scrollToIndex(to);
+    setCurrent(lineKey(tail.state.bootId, entries[to]));
+    setFocusAt(to);
+  };
+  // A row that is not drawn yet (a jump by Page or End) is focused once it is.
+  useEffect(() => {
+    if (focusAt === null) return;
+    const row = parentRef.current?.querySelector<HTMLElement>(`[data-index="${focusAt}"]`);
+    if (row) {
+      row.focus();
+      setFocusAt(null);
+    }
+  }, [focusAt, virtualItems]);
 
   return (
     <div
@@ -197,8 +225,15 @@ export default function LogsPanel({ onSessionExpired }: Props) {
             {...emptyLogCopy(debouncedQ, debouncedTarget, level)}
           />
         )}
-        <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
-          {rowVirtualizer.getVirtualItems().map((vi) => {
+        <div
+          style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: '100%' }}
+          onKeyDown={onRowKeys}
+          onFocus={(ev) => {
+            const at = Number((ev.target as HTMLElement).closest<HTMLElement>('[data-index]')?.dataset.index);
+            if (Number.isFinite(at) && entries[at]) setCurrent(lineKey(tail.state.bootId, entries[at]));
+          }}
+        >
+          {virtualItems.map((vi) => {
             const e = entries[vi.index];
             const hasFields = e.fields && Object.keys(e.fields).length > 0;
             const key = lineKey(tail.state.bootId, e);
@@ -212,7 +247,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
                 ref={rowVirtualizer.measureElement}
                 data-index={vi.index}
                 role="button"
-                tabIndex={0}
+                tabIndex={vi.index === stopAt ? 0 : -1}
                 aria-expanded={open}
                 title={wrapAll ? undefined : open ? 'Click to collapse' : 'Click to show the full line'}
                 onClick={() => !wrapAll && toggleLine(key)}

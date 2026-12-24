@@ -9,6 +9,7 @@ import { StatusText } from '../kit/Status';
 import { ListHead, LoadFailed } from './ListParts';
 import { countText, emptyText, fieldText, LEVELS, levelTone, LOGS_CAPTION, moduleOf, shownLines, streamText, type LevelChoice } from './logsView';
 import { useLogTail } from './useLogTail';
+import { rovingTarget } from '../rovingList';
 
 const FILTER_DEBOUNCE_MS = 300;
 
@@ -74,8 +75,6 @@ export function LogsView({ onSessionExpired }: { onSessionExpired: () => void })
   );
 }
 
-const PAGE_STEP = 10;
-
 /** The lines as text, newest first; a line opens to show its full message and fields. One tab stop for the list: the arrow keys, Home, End, Page Up and Page Down move between the lines. */
 function LogList({ lines, wrap }: { lines: LogEntry[]; wrap: boolean }) {
   const list = useRef<HTMLOListElement>(null);
@@ -86,10 +85,10 @@ function LogList({ lines, wrap }: { lines: LogEntry[]; wrap: boolean }) {
     if (wrap || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const at = lines.findIndex((e) => e.seq === Number((ev.target as HTMLElement).closest<HTMLElement>('[data-seq]')?.dataset.seq));
     if (at < 0) return;
-    const to = ({ ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + PAGE_STEP, PageUp: at - PAGE_STEP, Home: 0, End: lines.length - 1 } as Record<string, number | undefined>)[ev.key];
-    if (to === undefined) return;
+    const to = rovingTarget(ev.key, at, lines.length);
+    if (to === null) return;
     ev.preventDefault();
-    const seq = lines[Math.min(Math.max(to, 0), lines.length - 1)].seq;
+    const seq = lines[to].seq;
     setCurrent(seq);
     list.current?.querySelector<HTMLElement>(`[data-seq="${seq}"] summary`)?.focus();
   };
