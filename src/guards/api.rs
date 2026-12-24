@@ -1192,7 +1192,12 @@ fn lifecycle_compares_etags_by_identity() {
 #[test]
 fn an_admin_file_that_admits_a_bucket_also_checks_that_it_exists() {
     // job_runs: a history filter (a deleted bucket keeps its runs). maintenance: a batch that answers per bucket.
-    let own_answer = ["src/api/admin/job_runs.rs", "src/api/admin/maintenance.rs"];
+    // config/setup: the wizard's public bucket may be made after the policy.
+    let own_answer = [
+        "src/api/admin/job_runs.rs",
+        "src/api/admin/maintenance.rs",
+        "src/api/admin/config/setup.rs",
+    ];
     let mut missing = Vec::new();
     for (rel, text) in crate::source_scan::prod_sources("src/api/admin") {
         let prod = crate::source_scan::prod_text(&text);

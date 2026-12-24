@@ -180,6 +180,8 @@ mod s3_edge_semantics_test;
 mod s3_integration_test;
 #[path = "savings_test.rs"]
 mod savings_test;
+#[path = "setup_apply_test.rs"]
+mod setup_apply_test;
 #[path = "slow_body_test.rs"]
 mod slow_body_test;
 #[path = "status_endpoints_test.rs"]

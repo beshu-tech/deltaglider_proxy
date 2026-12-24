@@ -207,6 +207,11 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             post(admin::validate_config_doc),
         )
         .route("/_/api/admin/config/apply", post(admin::apply_config_doc))
+        .route("/_/api/admin/config/setup", post(admin::apply_setup))
+        .route(
+            "/_/api/admin/config/setup/validate",
+            post(admin::validate_setup),
+        )
         // Trace accepts both POST (full body) and GET (query params — for
         // bookmarkable debug URLs per §3.2 of the admin UI revamp plan).
         .route(

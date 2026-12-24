@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { focusWhenPresent } from '../kit/focus';
-import { useSetupWizard } from '../hooks/useSetupWizard';
+import { useSetupWizard, type ReviewChanges } from '../hooks/useSetupWizard';
 import { BoxedGroup, ActionRow, EntryRow, ExpanderRow, PropertyRow, RadioRows } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { LoadingState } from '../kit/StatePage';
@@ -11,7 +11,8 @@ import {
   appliedWarningsTitle,
   envBackendText,
   MAX_STEP,
-  overwriteText,
+  configuredText,
+  setupChangeLines,
   SETUP_TEXT,
   STEP_TITLES,
   testBody,
@@ -20,7 +21,7 @@ import {
 } from '../setupWizardView';
 import { writeClipboard } from '../useCopyToClipboard';
 import { settingsHref } from './settingsNav';
-import { Note } from './DialogParts';
+import { LinkedText, Note } from './DialogParts';
 
 const SETUP = settingsHref({ page: 'setup' });
 const DASHBOARD = settingsHref({ page: 'dashboard' });
@@ -62,7 +63,7 @@ export function SetupView({ search, navigate }: { search: string; navigate: (url
         <BoxedGroup
           level={2}
           title={w.checkFailed ? SETUP_TEXT.checkFailedTitle : SETUP_TEXT.configuredTitle}
-          caption={overwriteText(w.existing ? w.existing.atRisk : null, w.checkError)}
+          caption={configuredText(w.checkFailed ? w.checkError : null)}
         >
           <ActionRow label="Back to Dashboard" icon="dashboard" onPress={() => navigate(DASHBOARD)} />
           <ActionRow label="Start Over Anyway" icon="warning" destructive onPress={w.confirmOverwrite} />
@@ -74,7 +75,7 @@ export function SetupView({ search, navigate }: { search: string; navigate: (url
           {step === 1 && <ConfigureBackend w={w} />}
           {step === 2 && <AdminStep w={w} />}
           {step === 3 && <PublicStep state={w.state} update={w.update} error={w.errors.publicBucket} />}
-          {step === 4 && <ReviewStep yaml={w.generatedYaml} preview={w.previewYaml} />}
+          {step === 4 && <ReviewStep yaml={w.generatedYaml} preview={w.previewYaml} review={w.review} />}
           {w.appliedWarnings && (
             <div data-wizard-focus="warnings" tabIndex={-1}>
               <BoxedGroup
@@ -207,7 +208,7 @@ function ConfigureBackend({ w }: { w: Wizard }) {
         <BoxedGroup level={3} title={testTitle(w.testResult)}>
           <PropertyRow
             label="Result"
-            below={<StatusText tone={w.testResult.success ? 'ok' : 'bad'}><span role={w.testResult.success ? 'status' : 'alert'}>{testBody(w.testResult)}</span></StatusText>}
+            below={<StatusText tone={w.testResult.success ? 'ok' : 'bad'}><span role={w.testResult.success ? 'status' : 'alert'}><LinkedText text={testBody(w.testResult)} /></span></StatusText>}
           />
           {w.testResult.details && (
             <ExpanderRow title="Details">
@@ -303,14 +304,15 @@ function PublicStep({ state, update, error }: { state: WizardState; update: (p: 
   );
 }
 
-function ReviewStep({ yaml, preview }: { yaml: string; preview: string }) {
+function ReviewStep({ yaml, preview, review }: { yaml: string; preview: string; review: ReviewChanges }) {
   const id = useId();
-  // The preview hides the secret access keys; Copy and the apply always use the full text.
+  // Copy takes the text that shows: the secret keys only while they are revealed.
   const [revealed, setRevealed] = useState(false);
+  const shown = revealed ? yaml : preview;
   const toast = useToast();
   const copy = async () => {
     try {
-      await writeClipboard(yaml);
+      await writeClipboard(shown);
       toast({ title: 'Setup YAML copied' });
     } catch {
       toast({ title: 'The YAML was not copied. Select it and copy it by hand' });
@@ -319,10 +321,11 @@ function ReviewStep({ yaml, preview }: { yaml: string; preview: string }) {
   return (
     <section className="next-stack">
       <StepTitle title={SETUP_TEXT.reviewTitle} caption={SETUP_TEXT.reviewCaption} captionId={id} />
+      <ReviewChangesGroup review={review} />
       <pre className="next-preview-text kit-mono" tabIndex={0} role="region" aria-label="The configuration that the wizard applies">
-        {revealed ? yaml : preview}
+        {shown}
       </pre>
-      <BoxedGroup>
+      <BoxedGroup caption={revealed ? undefined : SETUP_TEXT.copyNote} captionId={`${id}-copy`}>
         <ActionRow label={revealed ? 'Hide Secrets' : 'Show Secrets'} icon={revealed ? 'eyeOff' : 'eye'} onPress={() => setRevealed((v) => !v)} />
         <ActionRow label="Copy YAML" icon="copy" onPress={() => void copy()} />
       </BoxedGroup>
@@ -330,5 +333,17 @@ function ReviewStep({ yaml, preview }: { yaml: string; preview: string }) {
         {SETUP_TEXT.nextItems.map((t) => <PropertyRow key={t} label={t} />)}
       </BoxedGroup>
     </section>
+  );
+}
+
+/** The Review step's list of what the apply changes, from the server's dry run. */
+function ReviewChangesGroup({ review }: { review: ReviewChanges }) {
+  if (review.kind === 'checking') return <Note role="status">{SETUP_TEXT.changesChecking}</Note>;
+  if (review.kind === 'failed') return <Note role="alert" error><LinkedText text={review.text} /></Note>;
+  const lines = setupChangeLines(review.changes);
+  return (
+    <BoxedGroup level={3} title={SETUP_TEXT.changesTitle}>
+      {lines.length === 0 ? <PropertyRow label={SETUP_TEXT.changesNone} /> : lines.map((t) => <PropertyRow key={t} label={t} />)}
+    </BoxedGroup>
   );
 }

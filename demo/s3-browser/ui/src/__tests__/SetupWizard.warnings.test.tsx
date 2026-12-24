@@ -23,7 +23,8 @@ beforeEach(() => {
     ],
   }));
   for (const s of ['admission', 'access', 'storage', 'advanced']) http.on('GET', `/_/api/admin/config/section/${s}`, json({}));
-  http.on('POST', '/_/api/admin/config/apply', json({
+  http.on('POST', '/_/api/admin/config/setup/validate', json({ applied: false, persisted: false, requires_restart: false, warnings: [], changes: [] }));
+  http.on('POST', '/_/api/admin/config/setup', json({
     applied: true, persisted: true, requires_restart: false,
     warnings: ['bucket "releases" has no backend', 'listen_addr needs a restart'],
   }));

@@ -621,6 +621,43 @@ export async function applyConfigYaml(yaml: string, version?: string | null): Pr
   return safeJson<ConfigApplyResponse>(res);
 }
 
+/** The setup wizard's answers: the only settings a setup write can change. */
+export interface SetupAnswers {
+  access_key_id?: string;
+  secret_access_key?: string;
+  backend?:
+    | { type: 'filesystem'; path: string }
+    | { type: 's3'; endpoint?: string; region: string; force_path_style: boolean; access_key_id?: string; secret_access_key?: string };
+  public_bucket?: string;
+}
+
+/** A setup write's answer: the apply outcome and the config paths it changes. */
+export interface SetupResponse extends ConfigApplyResponse {
+  changes: string[];
+}
+
+async function setupRequest(path: string, answers: SetupAnswers): Promise<SetupResponse> {
+  const res = await adminFetch(path, 'POST', answers);
+  if (res.status === 500) {
+    const data = (await res.clone().json().catch(() => null)) as SetupResponse | null;
+    if (data?.applied && data.persist_error) return data;
+  }
+  const refused = await refusalBody<SetupResponse>(res, (b) => b.applied === false && typeof b.error === 'string');
+  if (refused) return refused;
+  if (!res.ok) await throwApiError(res, defaultContext(path));
+  return safeJson<SetupResponse>(res);
+}
+
+/** Apply the wizard's answers over the running configuration; every other setting stays. */
+export function applySetup(answers: SetupAnswers): Promise<SetupResponse> {
+  return setupRequest('/api/admin/config/setup', answers);
+}
+
+/** What `applySetup` would change, with no change. */
+export function validateSetup(answers: SetupAnswers): Promise<SetupResponse> {
+  return setupRequest('/api/admin/config/setup/validate', answers);
+}
+
 // ═══════════════════════════════════════════════════════════════════
 // Full-IAM YAML export / import.
 //

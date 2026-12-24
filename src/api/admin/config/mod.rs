@@ -29,6 +29,7 @@ pub(crate) mod conversion_start;
 pub mod document_level;
 pub mod password;
 pub mod section_level;
+pub mod setup;
 pub mod trace;
 #[cfg(test)]
 mod trace_parity_tests;
@@ -105,6 +106,7 @@ pub use password::{change_password, recover_db, PasswordChangeRequest, PasswordC
 // this module (alongside `test_s3_connection`); re-export them here
 // for parent modules that pull the whole `config` surface up.
 pub use section_level::{get_section, put_section, validate_section, SectionApplyResponse};
+pub use setup::{apply_setup, validate_setup};
 pub use trace::{trace_config, trace_config_get, TraceRequest, TraceResolved, TraceResponse};
 
 use crate::api::admin::extract::AdminJson;
@@ -753,16 +755,31 @@ pub async fn test_s3_connection(
         }
     }
 
-    // Build a temporary client
+    // A host name that resolves only to refused addresses would fail at connect time: say why first.
+    if let crate::config::BackendConfig::S3 {
+        endpoint: Some(ep), ..
+    } = &test_config
+    {
+        let probe = crate::config::Config {
+            backends: vec![crate::config::NamedBackendConfig {
+                name: "test".into(),
+                backend: test_config.clone(),
+                encryption: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let refused = probe.backend_resolution_errors(None).await;
+        if !refused.is_empty() {
+            tracing::info!("connection test refused: {}", refused.join("; "));
+            return Json(test_failure(TestFailure::Resolves(ep)));
+        }
+    }
+
     let client = match crate::storage::S3Backend::build_client(&test_config).await {
         Ok(c) => c,
         Err(e) => {
-            return Json(TestS3Response {
-                success: false,
-                buckets: None,
-                error: Some(e.to_string()),
-                error_kind: Some("credentials".to_string()),
-            });
+            tracing::info!("connection test client build failed: {e}");
+            return Json(test_failure(TestFailure::Client));
         }
     };
 
@@ -787,21 +804,94 @@ pub async fn test_s3_connection(
             })
         }
         Ok(Err(e)) => {
-            let err_str = crate::config_db_sync::describe_sdk_error(&e);
-            let kind = probe_error_kind(&e);
-            Json(TestS3Response {
-                success: false,
-                buckets: None,
-                error: Some(err_str),
-                error_kind: Some(kind.to_string()),
-            })
+            tracing::info!(
+                "connection test failed: {}",
+                crate::config_db_sync::describe_sdk_error(&e)
+            );
+            use aws_sdk_s3::error::ProvideErrorMetadata;
+            let failure = match probe_error_kind(&e) {
+                "credentials" => TestFailure::Credentials,
+                "connection" => TestFailure::Connection,
+                "timeout" => TestFailure::Timeout,
+                _ => TestFailure::Refused {
+                    code: e.code().map(str::to_string),
+                    status: e.raw_response().map(|r| r.status().as_u16()),
+                },
+            };
+            Json(test_failure(failure))
         }
-        Err(_) => Json(TestS3Response {
-            success: false,
-            buckets: None,
-            error: Some("Connection timed out after 10 seconds".to_string()),
-            error_kind: Some("timeout".to_string()),
-        }),
+        Err(_) => Json(test_failure(TestFailure::Timeout)),
+    }
+}
+
+/// Why a connection test failed. The raw text goes to the log only.
+enum TestFailure<'a> {
+    /// The endpoint's host name resolves only to refused addresses.
+    Resolves(&'a str),
+    /// No client could be made for the answers.
+    Client,
+    Credentials,
+    Connection,
+    Timeout,
+    /// The store answered with an error that is no credentials problem.
+    Refused {
+        code: Option<String>,
+        status: Option<u16>,
+    },
+}
+
+/// THE answer of a failed connection test: a plain sentence that names no setting or variable.
+fn test_failure(failure: TestFailure<'_>) -> TestS3Response {
+    let (text, kind) = match failure {
+        TestFailure::Resolves(ep) => (
+            format!(
+                "The proxy does not connect to the endpoint {ep:?}, because its host name \
+                 points to this server or to a cloud-metadata address. An operator can allow \
+                 a local endpoint for a backend in the server configuration. See \
+                 /_/docs/reference/configuration#s3-backend."
+            ),
+            "endpoint",
+        ),
+        TestFailure::Client => (
+            "The proxy could not prepare a connection with these answers. Check the endpoint \
+             and the keys."
+                .to_string(),
+            "credentials",
+        ),
+        TestFailure::Credentials => (
+            "The storage server refused the access key or the secret key. Check both, then \
+             test again."
+                .to_string(),
+            "credentials",
+        ),
+        TestFailure::Connection => (
+            "The proxy could not reach the endpoint. Check the address, the port and that the \
+             storage server runs."
+                .to_string(),
+            "connection",
+        ),
+        TestFailure::Timeout => (
+            "The storage server did not answer in 10 seconds.".to_string(),
+            "timeout",
+        ),
+        TestFailure::Refused { code, status } => {
+            let what = match (code, status) {
+                (Some(c), Some(s)) => format!(" ({c}, HTTP {s})"),
+                (Some(c), None) => format!(" ({c})"),
+                (None, Some(s)) => format!(" (HTTP {s})"),
+                (None, None) => String::new(),
+            };
+            (
+                format!("The storage server refused the request{what}."),
+                "unknown",
+            )
+        }
+    };
+    TestS3Response {
+        success: false,
+        buckets: None,
+        error: Some(text),
+        error_kind: Some(kind.to_string()),
     }
 }
 
@@ -1493,6 +1583,45 @@ mod probe_error_tests {
                     .into(),
             ));
         assert_eq!(probe_error_kind(&err), "connection");
+    }
+
+    /// Every failed connection test answers a plain sentence that names no setting or variable.
+    #[test]
+    fn every_connection_test_failure_is_a_plain_sentence() {
+        let names =
+            regex_lite::Regex::new(r"\bDGP_[A-Z0-9_]+\b|\b[a-z]+(?:_[a-z0-9]+)+\b").unwrap();
+        let mut texts: Vec<String> = [
+            TestFailure::Resolves("https://minio.nip.io:9000"),
+            TestFailure::Client,
+            TestFailure::Credentials,
+            TestFailure::Connection,
+            TestFailure::Timeout,
+            TestFailure::Refused {
+                code: Some("NoSuchBucket".into()),
+                status: Some(404),
+            },
+            TestFailure::Refused {
+                code: None,
+                status: None,
+            },
+        ]
+        .into_iter()
+        .map(|f| test_failure(f).error.unwrap())
+        .collect();
+        for ep in [
+            "http://s3.example.com",
+            "https://127.0.0.1:9000",
+            "https://localhost:9000",
+            "not a url",
+        ] {
+            texts.push(crate::storage::check_s3_endpoint(ep, false).unwrap_err());
+        }
+        for t in &texts {
+            assert!(!names.is_match(t), "{t}");
+            for word in ["SSRF", "dispatch", "allow_local", "io error"] {
+                assert!(!t.contains(word), "{word} in {t}");
+            }
+        }
     }
 }
 

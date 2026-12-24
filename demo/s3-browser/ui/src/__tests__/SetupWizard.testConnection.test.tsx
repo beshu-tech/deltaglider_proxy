@@ -33,6 +33,21 @@ test('a failed connection test shows its error', async () => {
   expect(screen.getByText('Step 2 of 5')).toBeInTheDocument();
 });
 
+// R20-6: a docs path in the test result is a link to the docs page's real route.
+test('a docs path in a refused connection test is a link', async () => {
+  http.on('POST', '/_/api/admin/test-s3', json({ success: false, error_kind: 'endpoint', error: 'The proxy does not connect to the endpoint "https://x.nip.io", because its host name points to this server or to a cloud-metadata address. An operator can allow a local endpoint for a backend in the server configuration. See /_/docs/reference/configuration#s3-backend.' }));
+  const user = userEvent.setup();
+  renderWithQuery(<SetupWizard onComplete={() => {}} onCancel={() => {}} />);
+  await user.click(await screen.findByText(/S3-compatible/, { selector: 'div' }));
+  await user.click(screen.getByRole('button', { name: /Next/ }));
+  await user.type(await screen.findByRole('textbox', { name: 'Access key ID' }), 'AKIAEXAMPLE');
+  await user.type(screen.getByLabelText('Secret access key'), 'secret');
+  await user.click(screen.getByRole('button', { name: /Test connection/ }));
+  const link = await screen.findByRole('link', { name: 'the S3 backend docs' });
+  expect(link).toHaveAttribute('href', '/_/docs/reference-configuration#s3-backend');
+  expect(screen.queryByText(/\/_\/docs\/reference\/configuration/)).toBeNull();
+});
+
 // C46: the admin step's Next marks the missing fields instead of being grey.
 test('Next on an empty admin step marks each missing field', async () => {
   const user = userEvent.setup();

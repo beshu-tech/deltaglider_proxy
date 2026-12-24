@@ -7,7 +7,7 @@
  *   2. Configure the backend   (path picker OR endpoint/region/creds)
  *   3. Create admin credentials (bootstrap SigV4 key pair)
  *   4. Optional public bucket  (can be skipped)
- *   5. Review + apply          (shows generated YAML; POSTs /config/apply)
+ *   5. Review + apply          (lists the changes; POSTs /config/setup)
  *
  * ## Integration
  *
@@ -17,9 +17,8 @@
  * are nudged toward it naturally instead of diving straight into
  * the admin nav.
  *
- * Mutations use the existing document-level `/config/apply`
- * endpoint — it already handles full-document application with
- * runtime-secret preservation + persist. The operator must be
+ * Mutations use `/config/setup`: the server sets the answers over the
+ * running configuration and keeps every other setting. The operator must be
  * logged in (session-cookie auth); the wizard does NOT bypass
  * authentication.
  *
@@ -62,14 +61,16 @@ import { useNavigation } from '../NavigationContext';
 import { focusWhenPresent } from '../kit/focus';
 import { buildViewUrl } from '../urlState';
 import { type SetupEnvControl } from '../setupYaml';
-import { useSetupWizard } from '../hooks/useSetupWizard';
+import { useSetupWizard, type ReviewChanges } from '../hooks/useSetupWizard';
+import { LinkifiedText } from './LinkifiedText';
 import {
   adminStepErrors,
   appliedWarningsTitle,
   envBackendText,
   fsPathError,
   MAX_STEP,
-  overwriteText,
+  configuredText,
+  setupChangeLines,
   s3StepError,
   SETUP_TEXT,
   STEP_TITLES,
@@ -97,7 +98,7 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
   const { cardStyle, inputRadius } = useCardStyles();
   const { navigate } = useNavigation();
   const w = useSetupWizard({ search, goToStep: (n) => navigate(buildViewUrl('admin', 'setup', { step: String(n) })) });
-  const { state, update, step, envControl, existing } = w;
+  const { state, update, step, envControl } = w;
 
   const [failed, setFailed] = useState<string | null>(null);
   const apply = async () => {
@@ -136,7 +137,7 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
       case 3:
         return <OptionalPublicBucketStep state={state} update={update} error={w.errors.publicBucket} cardStyle={cardStyle} inputRadius={inputRadius} />;
       case 4:
-        return <ReviewStep yaml={w.generatedYaml} preview={w.previewYaml} cardStyle={cardStyle} />;
+        return <ReviewStep yaml={w.generatedYaml} preview={w.previewYaml} review={w.review} cardStyle={cardStyle} />;
       default:
         return null;
     }
@@ -194,7 +195,7 @@ export default function SetupWizard({ onComplete, onCancel, search }: Props) {
           title={w.checkFailed ? SETUP_TEXT.checkFailedTitle : SETUP_TEXT.configuredTitle}
           description={
             <div>
-              <Paragraph style={{ marginBottom: 12 }}>{overwriteText(existing ? existing.atRisk : null, w.checkError)}</Paragraph>
+              <Paragraph style={{ marginBottom: 12 }}>{configuredText(w.checkFailed ? w.checkError : null)}</Paragraph>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button type="primary" onClick={onCancel}>
                   Back to the dashboard
@@ -500,7 +501,7 @@ function ConfigureBackendStep({
               ? testBody(testResult)
               : (
                   <>
-                    {testResult.error}
+                    <LinkifiedText text={testResult.error ?? ''} />
                     {testResult.details && (
                       <details>
                         <summary style={{ cursor: 'pointer', fontSize: 12 }}>Details</summary>
@@ -658,11 +659,12 @@ function OptionalPublicBucketStep({
   );
 }
 
-function ReviewStep({ yaml, preview, cardStyle }: { yaml: string; preview: string; cardStyle: React.CSSProperties }) {
+function ReviewStep({ yaml, preview, review, cardStyle }: { yaml: string; preview: string; review: ReviewChanges; cardStyle: React.CSSProperties }) {
   const colors = useColors();
   const { copy, copied } = useCopyToClipboard();
-  // The preview hides the secret access keys; Copy and the apply always use the full text.
+  // Copy takes the text that shows: the secret keys only while they are revealed.
   const [revealed, setRevealed] = useState(false);
+  const shown = revealed ? yaml : preview;
   return (
     <div style={cardStyle}>
       <h3 data-wizard-focus="title" tabIndex={-1} style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 20 }}>
@@ -671,6 +673,7 @@ function ReviewStep({ yaml, preview, cardStyle }: { yaml: string; preview: strin
       <Text type="secondary" style={{ fontSize: 13, display: 'block', marginTop: 4, marginBottom: 16 }}>
         {SETUP_TEXT.reviewCaption}
       </Text>
+      <ReviewChangesList review={review} />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginBottom: 8 }}>
         <Button size="small" aria-pressed={revealed} onClick={() => setRevealed((v) => !v)}>
           {revealed ? 'Hide secrets' : 'Show secrets'}
@@ -678,7 +681,7 @@ function ReviewStep({ yaml, preview, cardStyle }: { yaml: string; preview: strin
         <Button
           size="small"
           onClick={() => {
-            void copy(yaml, { successMessage: 'Copied setup YAML to clipboard', resetMs: 1500 });
+            void copy(shown, { successMessage: 'Copied setup YAML to clipboard', resetMs: 1500 });
           }}
         >
           {copied ? 'Copied!' : 'Copy'}
@@ -701,8 +704,13 @@ function ReviewStep({ yaml, preview, cardStyle }: { yaml: string; preview: strin
           overflow: 'auto',
         }}
       >
-        {revealed ? yaml : preview}
+        {shown}
       </pre>
+      {!revealed && (
+        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
+          {SETUP_TEXT.copyNote}
+        </Text>
+      )}
       <Alert
         type="info"
         showIcon
@@ -715,5 +723,31 @@ function ReviewStep({ yaml, preview, cardStyle }: { yaml: string; preview: strin
         }
       />
     </div>
+  );
+}
+
+/** The Review step's list of what the apply changes, from the server's dry run. */
+function ReviewChangesList({ review }: { review: ReviewChanges }) {
+  if (review.kind === 'checking') {
+    return <Text type="secondary" role="status" style={{ display: 'block', marginBottom: 12 }}>{SETUP_TEXT.changesChecking}</Text>;
+  }
+  if (review.kind === 'failed') {
+    return <Alert type="error" showIcon role="alert" style={{ marginBottom: 12 }} title={<LinkifiedText text={review.text} />} />;
+  }
+  const lines = setupChangeLines(review.changes);
+  return (
+    <Alert
+      type="info"
+      showIcon
+      style={{ marginBottom: 12 }}
+      title={SETUP_TEXT.changesTitle}
+      description={
+        lines.length === 0 ? SETUP_TEXT.changesNone : (
+          <ul aria-label={SETUP_TEXT.changesTitle} style={{ margin: 0, paddingLeft: 16, fontSize: 13, lineHeight: 1.6 }}>
+            {lines.map((t) => <li key={t}>{t}</li>)}
+          </ul>
+        )
+      }
+    />
   );
 }

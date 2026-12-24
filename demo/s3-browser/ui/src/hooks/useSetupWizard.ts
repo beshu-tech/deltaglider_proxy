@@ -6,10 +6,10 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useDirtyFlag } from '../useDirtyFlag';
 import { focusFirstInvalid, focusWhenPresent } from '../kit/focus';
-import { applyConfigYaml, testS3Connection } from '../adminApi';
+import { applySetup, testS3Connection, validateSetup } from '../adminApi';
 import { plainError } from '../plainError';
 import { useAdminConfig, useConfigSections } from '../queries/config';
-import { describeExistingSetup, settingsAtRisk } from '../setupDetect';
+import { describeExistingSetup, hasOwnSettings } from '../setupDetect';
 import {
   adminStepErrors,
   fsPathError,
@@ -24,7 +24,7 @@ import {
   type TestOutcome,
   type WizardState,
 } from '../setupWizardView';
-import { generateSetupYaml, setupEnvControl, setupStepComplete } from '../setupYaml';
+import { generateSetupYaml, setupAnswers, setupEnvControl, setupStepComplete } from '../setupYaml';
 import { getCredentials, setCredentials } from '../s3client';
 import { isAbsolutePath } from '../utils';
 
@@ -44,6 +44,9 @@ function focusWizard(target: WizardFocus | 'test-button') {
   );
 }
 
+/** The Review step's list of changes. */
+export type ReviewChanges = { kind: 'checking' } | { kind: 'ready'; changes: string[] } | { kind: 'failed'; text: string };
+
 /** What an apply came to. */
 export type ApplyOutcome = { kind: 'done' } | { kind: 'warnings'; warnings: string[] } | { kind: 'failed'; text: string };
 
@@ -58,16 +61,16 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
   };
   const [applied, setApplied] = useState(false);
 
-  // The wizard applies a WHOLE configuration document. On a proxy that is already configured, say so
-  // first, and start from the running backend's type. Fail safe: until the check settles the steps
-  // stay hidden; if it fails, the warning shows (every setting is at risk).
+  // The wizard sets its answers over the running configuration. On a proxy that is already configured,
+  // say what it changes first, and start from the running backend's type. Fail safe: until the check
+  // settles the steps stay hidden; if it fails, the notice shows.
   const configQuery = useAdminConfig();
   const sectionsQuery = useConfigSections();
   const existing =
     configQuery.data && sectionsQuery.data
       ? describeExistingSetup(
           configQuery.data.backends,
-          settingsAtRisk(
+          hasOwnSettings(
             sectionsQuery.data,
             (configQuery.data.env_overrides ?? []).flatMap((o) => (o.yaml_path ? [o.yaml_path] : [])),
           ),
@@ -133,6 +136,26 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
 
   const generatedYaml = generateSetupYaml(state, envControl);
   const previewYaml = generateSetupYaml(state, envControl, { maskSecrets: true });
+  const answers = setupAnswers(state, envControl);
+  const answersKey = JSON.stringify(answers);
+
+  // The Review step asks the server what the apply would change (a dry run): the exact list it shows.
+  const [review, setReview] = useState<ReviewChanges>({ kind: 'checking' });
+  useEffect(() => {
+    if (step !== MAX_STEP) return;
+    let live = true;
+    setReview({ kind: 'checking' });
+    const show = (next: ReviewChanges) => {
+      if (live) setReview(next);
+    };
+    validateSetup(JSON.parse(answersKey) as typeof answers).then(
+      (r) => show(r.error ? { kind: 'failed', text: r.error } : { kind: 'ready', changes: r.changes ?? [] }),
+      (e) => show({ kind: 'failed', text: plainError(e, 'The proxy could not check what changes.').text }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [step, answersKey]);
   const tested = testResult?.success === true;
   const canAdvance = setupStepComplete(step, state, envControl, tested, isAbsolutePath);
 
@@ -188,7 +211,7 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
   const apply = async (): Promise<ApplyOutcome> => {
     setApplying(true);
     try {
-      const resp = await applyConfigYaml(generatedYaml);
+      const resp = await applySetup(answers);
       if (!resp.applied) {
         focusWizard('failure');
         return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };
@@ -239,6 +262,8 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     generatedYaml,
     /** The same document with the secret access keys masked: what the Review step shows. */
     previewYaml,
+    /** What the apply changes, from the server's dry run. */
+    review,
     showStepErrors,
     errors: {
       fsPath: fsPathError(state.fsPath, showStepErrors),

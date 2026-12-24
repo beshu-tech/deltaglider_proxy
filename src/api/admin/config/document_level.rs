@@ -576,7 +576,7 @@ pub(crate) async fn apply_config_inner_with_env(
 }
 
 /// The `/config/apply` body of a write outcome (not yet scrubbed).
-fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse) {
+pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse) {
     let refused = |error: String, warnings: Vec<String>| ConfigApplyResponse {
         atomic_writes: None,
         applied: false,

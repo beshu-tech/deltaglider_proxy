@@ -108,10 +108,14 @@ export const SETUP_TEXT = {
   publicYesText: 'Anyone can download objects from this bucket without credentials. The wizard does not create the bucket: it must exist, or you create it under Buckets with this name.',
   bucketNameHelp: 'Lowercase letters, digits, dots, and hyphens, 3 to 63 characters. The wizard makes this bucket publicly readable.',
   reviewTitle: 'Review + apply',
-  reviewCaption: 'This is the YAML that the wizard will apply. Save it somewhere safe for GitOps. The admin GUI can make it again at any time with Export YAML.',
+  reviewCaption: 'The wizard writes only the settings below. Every other setting of this proxy stays as it is. The YAML shows the same settings, for your records or for GitOps.',
+  changesTitle: 'What changes',
+  changesChecking: 'Checking what changes…',
+  changesNone: 'Nothing changes: the proxy already has these settings.',
+  copyNote: 'The copy holds the secret keys only while they show. Use Show secrets before you copy, or type the keys into the file.',
   nextHeading: 'What happens next',
   nextItems: [
-    'The YAML is applied in-memory and persisted to disk.',
+    'The proxy applies these settings at once and saves them in its configuration file.',
     'S3 clients can immediately sign with the bootstrap key you set.',
     'You land on the admin Dashboard.',
   ],
@@ -125,12 +129,55 @@ export function envBackendText(kind: BackendKind): string {
   return `Environment variables set this proxy's backend (${kind === 's3' ? 'S3-compatible' : 'filesystem'}). To choose another one, change them and restart the proxy.`;
 }
 
-/** The warning of an already configured proxy: what the wizard would replace (or why that is not known). */
-export function overwriteText(atRisk: string[] | null, checkError: string): string {
-  const lost = atRisk
-    ? `These settings would be lost or replaced: ${joinList(atRisk)}. `
-    : `${checkError} The wizard cannot tell what would be lost. `;
-  return `This wizard writes a complete new configuration, which replaces the current one. ${lost}Settings from environment variables and the objects in your buckets are not touched. To change one thing, use its settings page instead.`;
+/** The notice of an already configured proxy: what the wizard can change (or why the check failed). */
+export function configuredText(checkError: string | null): string {
+  const scope =
+    'The wizard changes only the admin access key, the storage backend and the one public bucket that you choose. Every other setting stays as it is. The Review step lists each change before you apply it.';
+  return checkError ? `${checkError} ${scope}` : `This proxy is already set up. ${scope}`;
+}
+
+/** The words of a backend field in a change line. */
+const BACKEND_FIELDS: Record<string, string> = {
+  type: 'type',
+  path: 'data directory',
+  endpoint: 'endpoint',
+  region: 'region',
+  force_path_style: 'address style',
+  access_key_id: 'access key ID',
+  secret_access_key: 'secret access key',
+  allow_local: 'local endpoint permission',
+};
+
+/** Plain lines for the config paths a setup changes, one per setting or backend, in the server's order. */
+export function setupChangeLines(paths: readonly string[]): string[] {
+  const lines: string[] = [];
+  const backends = new Map<string, string[]>();
+  const add = (line: string) => {
+    if (!lines.includes(line)) lines.push(line);
+  };
+  for (const p of paths) {
+    const backend = p.match(/^storage\.backends\[([^\]]+)\](?:\.(.+))?$/);
+    if (backend) {
+      const [, name, field] = backend;
+      const line = `backend:${name}`;
+      if (!backends.has(line)) {
+        backends.set(line, []);
+        add(line);
+      }
+      backends.get(line)!.push(field ? BACKEND_FIELDS[field] ?? 'another setting' : 'all settings');
+      continue;
+    }
+    const bucket = p.match(/^storage\.buckets\.([^.]+)\./);
+    if (bucket) add(`Anyone can read the bucket “${bucket[1]}”.`);
+    else if (p === 'access.access_key_id') add('The admin access key ID.');
+    else if (p === 'access.secret_access_key') add('The admin secret access key.');
+    else if (p === 'access.authentication') add('Open access ends: S3 clients must sign their requests.');
+    else add('Another setting.');
+  }
+  return lines.map((l) => {
+    const fields = backends.get(l);
+    return fields ? `The storage backend “${l.slice('backend:'.length)}”: ${joinList([...new Set(fields)])}.` : l;
+  });
 }
 
 /** The title of the notice after an apply that came with warnings. */

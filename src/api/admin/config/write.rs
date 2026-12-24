@@ -56,6 +56,9 @@ pub(super) enum Surface<'a> {
     },
     /// `POST /config/apply|validate`: the YAML document.
     Document { yaml: &'a str },
+    /// `POST /config/setup[/validate]`: the running config with the setup
+    /// wizard's answers set (`super::setup::SetupAnswers::apply_to`).
+    Setup,
     /// An internal writer ([`run_internal`]): the running config with an
     /// edit applied, audited as `action` on `target`.
     Internal {
@@ -94,6 +97,12 @@ impl Surface<'_> {
                 bootstrap_guard: true,
                 validate: true,
                 normalize: false,
+            },
+            // Starts from the full running config, like an internal write, but a request makes it.
+            Surface::Setup => Steps {
+                bootstrap_guard: true,
+                validate: true,
+                normalize: true,
             },
             // Starts from the full running config (nothing redacted, env
             // refs carried), so only the gates of `validate` run.
@@ -428,6 +437,9 @@ fn audit_write(write: &ConfigWrite<'_>) {
         Surface::Document { .. } => {
             super::super::audit_log("apply_config", "admin", CONFIG_FILE_TARGET, headers)
         }
+        Surface::Setup => {
+            super::super::audit_log("apply_setup", "admin", CONFIG_FILE_TARGET, headers)
+        }
         Surface::Internal { action, target } => {
             super::super::audit_log(action, "admin", target, headers)
         }
@@ -568,7 +580,7 @@ fn build_over_masked_frozen(
     build: impl FnOnce(&Config) -> Result<Built, Rejection>,
 ) -> Result<Built, Rejection> {
     use crate::config::env_mask::MaskedView;
-    let by_field = matches!(surface, Surface::Internal { .. });
+    let by_field = matches!(surface, Surface::Internal { .. } | Surface::Setup);
     if !by_field {
         return build(old);
     }
@@ -703,7 +715,7 @@ pub(super) fn prepare_with_refs(
             }
             Surface::Document { yaml } => Some(super::document_level::document_probe(yaml)),
             // Nothing redacted: the running config carries its secrets.
-            Surface::Internal { .. } => None,
+            Surface::Internal { .. } | Surface::Setup => None,
         };
         if let Some(probe) = probe {
             match super::preserve_runtime_secrets(&mut incoming, old, &probe) {
@@ -1284,6 +1296,7 @@ mod tests {
                 body: &body,
             },
             Surface::Document { yaml: "" },
+            Surface::Setup,
             Surface::Internal {
                 action: "t",
                 target: "t",
@@ -1291,7 +1304,10 @@ mod tests {
         ];
         for surface in surfaces {
             match surface {
-                Surface::Section { .. } | Surface::Document { .. } | Surface::Internal { .. } => {}
+                Surface::Section { .. }
+                | Surface::Document { .. }
+                | Surface::Setup
+                | Surface::Internal { .. } => {}
             }
             let mut old = running();
             // The section surface starts from the running provenance.

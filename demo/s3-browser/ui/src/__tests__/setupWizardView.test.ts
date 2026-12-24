@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { SETUP_TEXT, adminStepErrors, appliedWarningsTitle, envBackendText, fsPathError, joinList, keysAfterSetup, overwriteText, s3StepError, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
+import { SETUP_TEXT, adminStepErrors, appliedWarningsTitle, envBackendText, fsPathError, joinList, configuredText, keysAfterSetup, s3StepError, setupChangeLines, stepFromSearch, voidsConnectionTest } from '../setupWizardView';
 
 const NO_ENV = { adminAccessKeyId: false, adminSecretKey: false, backendKind: null } as const;
 const admin = (o: Partial<Parameters<typeof adminStepErrors>[0]> = {}) => ({ adminAccessKeyId: '', adminSecretKey: '', adminSecretKeyConfirm: '', ...o });
@@ -53,9 +53,10 @@ test('the admin step: each field has its sentence, the mismatch shows early, env
   expect(adminStepErrors(admin(), { adminAccessKeyId: true, adminSecretKey: true, backendKind: null }, true)).toEqual({});
 });
 
-test('the overwrite warning names what is lost, or says that it cannot tell', () => {
-  expect(overwriteText(['bucket settings', 'request rules'], '')).toContain('bucket settings and request rules');
-  expect(overwriteText(null, 'The current configuration did not load.')).toContain('cannot tell what would be lost');
+test('the notice of a configured proxy names what the wizard changes and that the rest stays', () => {
+  expect(configuredText(null)).toMatch(/^This proxy is already set up\. The wizard changes only the admin access key, the storage backend and the one public bucket/);
+  expect(configuredText(null)).toContain('Every other setting stays as it is.');
+  expect(configuredText('The current configuration did not load.')).toMatch(/^The current configuration did not load\. The wizard changes only/);
   expect(appliedWarningsTitle(1)).toBe('The configuration is applied, with 1 warning');
   expect(appliedWarningsTitle(2)).toBe('The configuration is applied, with 2 warnings');
 });
@@ -78,9 +79,32 @@ test('no wizard sentence names a config key or an environment variable', () => {
     ...Object.values(SETUP_TEXT).flatMap((v) => (typeof v === 'string' ? [v] : [])),
     envBackendText('s3'),
     envBackendText('filesystem'),
-    overwriteText(['the bucket policies'], ''),
-    overwriteText(null, 'The check failed.'),
+    configuredText(null),
+    configuredText('The check failed.'),
+    ...setupChangeLines(SETUP_CHANGE_PATHS),
     appliedWarningsTitle(2),
   ];
   expect(sentences.filter((t) => CONFIG_KEY_OR_ENV.test(t))).toEqual([]);
+});
+
+// Every path a setup write can change (src/api/admin/config/setup.rs `apply_to`).
+const SETUP_CHANGE_PATHS = [
+  'access.access_key_id',
+  'access.secret_access_key',
+  'access.authentication',
+  ...['type', 'path', 'endpoint', 'region', 'force_path_style', 'access_key_id', 'secret_access_key', 'allow_local'].map((f) => `storage.backends[default].${f}`),
+  'storage.backends[default]',
+  'storage.buckets.downloads.public',
+];
+
+test('each change of a setup write reads as one plain line; a backend is one line', () => {
+  expect(setupChangeLines(SETUP_CHANGE_PATHS)).toEqual([
+    'The admin access key ID.',
+    'The admin secret access key.',
+    'Open access ends: S3 clients must sign their requests.',
+    'The storage backend “default”: type, data directory, endpoint, region, address style, access key ID, secret access key, local endpoint permission and all settings.',
+    'Anyone can read the bucket “downloads”.',
+  ]);
+  expect(setupChangeLines([])).toEqual([]);
+  expect(setupChangeLines(['advanced.listen_addr'])).toEqual(['Another setting.']);
 });

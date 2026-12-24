@@ -37,6 +37,7 @@ function Page() {
 function config(over: Record<string, unknown> = {}, sections: Record<string, unknown> = {}) {
   http.on('GET', '/_/api/admin/config', json({ backends: [], default_backend: null, env_overrides: [], ...over }));
   for (const s of ['admission', 'access', 'storage', 'advanced']) http.on('GET', `/_/api/admin/config/section/${s}`, json(sections[s] ?? {}));
+  http.on('POST', '/_/api/admin/config/setup/validate', json({ applied: false, persisted: false, requires_restart: false, warnings: [], changes: ['access.access_key_id', 'access.secret_access_key', 'storage.backends[default].path'] }));
 }
 
 beforeEach(() => {
@@ -57,7 +58,7 @@ test('a configured proxy asks before it replaces the configuration', async () =>
   const user = userEvent.setup();
   renderWithQuery(<Page />);
   expect(await screen.findByRole('heading', { name: 'This proxy is already configured' })).toBeInTheDocument();
-  expect(screen.getByText(/the storage backend settings/)).toBeInTheDocument();
+  expect(screen.getByText(/Every other setting stays as it is/)).toBeInTheDocument();
   expect(screen.queryByText(/Step 1 of 5/)).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Start Over Anyway' }));
   expect(await screen.findByText('Step 1 of 5: Backend')).toBeInTheDocument();
@@ -68,7 +69,7 @@ test('a configuration that does not load says so and asks as well', async () => 
   for (const s of ['admission', 'access', 'storage', 'advanced']) http.on('GET', `/_/api/admin/config/section/${s}`, json({}));
   renderWithQuery(<Page />);
   expect(await screen.findByRole('heading', { name: 'Could not check the current configuration' })).toBeInTheDocument();
-  expect(screen.getByText(/cannot tell what would be lost/)).toBeInTheDocument();
+  expect(screen.getByText(/The wizard changes only the admin access key/)).toBeInTheDocument();
 });
 
 test('a failed connection test shows its plain sentence, and Next says what is missing', async () => {
@@ -87,6 +88,20 @@ test('a failed connection test shows its plain sentence, and Next says what is m
   await user.click(screen.getByRole('button', { name: 'Next' }));
   expect(await screen.findByText('Test the connection. Next needs a test that passes.')).toBeInTheDocument();
   expect(screen.getByText('Step 2 of 5: Configure')).toBeInTheDocument();
+});
+
+test('R20-6: a docs path in a refused connection test is a link to the real route', async () => {
+  config();
+  http.on('POST', '/_/api/admin/test-s3', json({ success: false, error_kind: 'endpoint', error: 'The proxy does not connect to the endpoint "https://x.nip.io". See /_/docs/reference/configuration#s3-backend.' }));
+  const user = userEvent.setup();
+  renderWithQuery(<Page />);
+  await user.click(await screen.findByRole('radio', { name: /^S3-compatible/ }));
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Access Key ID' }), 'AKIAEXAMPLE');
+  await user.type(screen.getByLabelText('Secret Access Key'), 'secret');
+  await user.click(screen.getByRole('button', { name: 'Test Connection' }));
+  const link = await screen.findByRole('link', { name: 'the S3 backend docs' });
+  expect(link).toHaveAttribute('href', '/_/docs/reference-configuration#s3-backend');
 });
 
 test('a passed test lists the buckets, and an edit of a connection field voids it', async () => {
@@ -123,7 +138,7 @@ test('Next on an empty admin step marks each missing field', async () => {
 
 test('the review shows the YAML of the answers; Save and Start applies it and opens the dashboard', async () => {
   config({ env_overrides: ENV.slice(1) });
-  http.on('POST', '/_/api/admin/config/apply', json({ applied: true, persisted: true, requires_restart: false, warnings: [] }));
+  http.on('POST', '/_/api/admin/config/setup', json({ applied: true, persisted: true, requires_restart: false, warnings: [] }));
   const user = userEvent.setup();
   renderWithQuery(<Page />);
   await user.click(await screen.findByRole('button', { name: 'Next' }));
@@ -140,12 +155,15 @@ test('the review shows the YAML of the answers; Save and Start applies it and op
   });
   await user.click(screen.getByRole('button', { name: 'Save and Start' }));
   await waitFor(() => expect(go).toHaveBeenLastCalledWith('/_/admin/dashboard?ui=next'));
-  expect(http.calls.filter((c) => c.method === 'POST' && c.path === '/_/api/admin/config/apply')).toHaveLength(1);
+  const sent = http.calls.filter((c) => c.method === 'POST' && c.path === '/_/api/admin/config/setup');
+  expect(sent).toHaveLength(1);
+  // The answers only, never a document: the server keeps every other setting.
+  expect(sent[0].body).toEqual({ backend: { type: 'filesystem', path: '/srv/dg' } });
 });
 
 test('apply warnings stay on screen until the admin continues', async () => {
   config({ env_overrides: ENV });
-  http.on('POST', '/_/api/admin/config/apply', json({ applied: true, persisted: true, requires_restart: false, warnings: ['bucket "releases" has no backend', 'listen_addr needs a restart'] }));
+  http.on('POST', '/_/api/admin/config/setup', json({ applied: true, persisted: true, requires_restart: false, warnings: ['bucket "releases" has no backend', 'listen_addr needs a restart'] }));
   const user = userEvent.setup();
   renderWithQuery(<Page />);
   for (let i = 0; i < 4; i++) {
@@ -162,7 +180,7 @@ test('apply warnings stay on screen until the admin continues', async () => {
 
 test('the tab signs with the new bootstrap keys after the apply, and the warnings stay', async () => {
   config();
-  http.on('POST', '/_/api/admin/config/apply', json({ applied: true, persisted: true, requires_restart: false, warnings: ['listen_addr needs a restart'] }));
+  http.on('POST', '/_/api/admin/config/setup', json({ applied: true, persisted: true, requires_restart: false, warnings: ['listen_addr needs a restart'] }));
   http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
   const user = userEvent.setup();
   renderWithQuery(<Page />);
@@ -182,7 +200,7 @@ test('the tab signs with the new bootstrap keys after the apply, and the warning
 
 test('a refused apply says why and stays on the review', async () => {
   config({ env_overrides: ENV });
-  http.on('POST', '/_/api/admin/config/apply', json({ applied: false, error: 'storage.filesystem is not a directory' }));
+  http.on('POST', '/_/api/admin/config/setup', json({ applied: false, error: 'storage.filesystem is not a directory' }));
   const user = userEvent.setup();
   renderWithQuery(<Page />);
   for (let i = 0; i < 4; i++) await user.click(await screen.findByRole('button', { name: 'Next' }));
@@ -259,7 +277,7 @@ test('R3-15: a public bucket needs a name the server accepts, and Next says so',
   expect(await screen.findByText('Step 5 of 5: Review')).toBeInTheDocument();
 });
 
-test('the review masks the admin secret key; Show reveals it; Copy copies the full text', async () => {
+test('the review masks the admin secret key; Copy copies what shows; Show reveals it', async () => {
   config();
   Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
   const user = userEvent.setup();
@@ -276,10 +294,16 @@ test('the review masks the admin secret key; Show reveals it; Copy copies the fu
   expect(region).toHaveTextContent('NEWADMIN');
   expect(region).not.toHaveTextContent('new-secret-1234');
   await user.click(screen.getByRole('button', { name: 'Copy YAML' }));
-  await waitFor(async () => expect(await navigator.clipboard.readText()).toContain('new-secret-1234'));
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toContain('********'));
+  expect(await navigator.clipboard.readText()).not.toContain('new-secret-1234');
+  expect(screen.getByText(/The copy holds the secret keys only while they show/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Show Secrets' }));
   expect(region).toHaveTextContent('new-secret-1234');
   expect(screen.getByRole('button', { name: 'Hide Secrets' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Copy YAML' }));
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toContain('new-secret-1234'));
+  expect(screen.getByRole('heading', { name: 'What changes' })).toBeInTheDocument();
+  expect(screen.getByText('The storage backend “default”: data directory.')).toBeInTheDocument();
 });
 
 test('R3-17: focus follows the wizard: step title, first error, test result, Start Over', async () => {
