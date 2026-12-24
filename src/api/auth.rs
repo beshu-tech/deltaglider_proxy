@@ -19,7 +19,7 @@ use super::request_target::RequestTarget;
 use super::S3Error;
 use crate::iam::{AuthenticatedUser, IamState, SharedIamState};
 use crate::metrics::Metrics;
-use crate::rate_limiter::{self, RateLimiter};
+use crate::rate_limiter::{self, S3Limiter};
 use axum::body::Body;
 use axum::http::Request;
 use axum::middleware::Next;
@@ -949,7 +949,7 @@ pub async fn sigv4_auth_middleware(
         .map(|swap| swap.load_full());
 
     let metrics = request.extensions().get::<Arc<Metrics>>().cloned();
-    let rate_limiter = request.extensions().get::<RateLimiter>().cloned();
+    let rate_limiter = request.extensions().get::<S3Limiter>().cloned();
     let replay_cache = request.extensions().get::<ReplayCache>().cloned();
     let replay_window = request.extensions().get::<ReplayWindow>().map_or_else(
         || crate::config::RuntimeTuning::default().replay_window(),
@@ -1085,9 +1085,12 @@ pub async fn sigv4_auth_middleware(
     // place answers a request only once its signature failed.
     let begin_attempt = {
         let rate_limiter = rate_limiter.clone();
-        move |scope: rate_limiter::Scope<'_>| -> Option<Arc<rate_limiter::Attempt>> {
-            let (rl, ip) = (rate_limiter.as_ref()?, client_ip.as_ref()?);
-            Some(Arc::new(rl.begin(*ip, &[scope])))
+        move |key: Option<&str>| -> Option<Arc<rate_limiter::Attempt>> {
+            let (rl, ip) = (rate_limiter.as_ref()?, *client_ip.as_ref()?);
+            Some(Arc::new(match key {
+                Some(key) => rl.begin_key(ip, key),
+                None => rl.begin_form_post(ip),
+            }))
         }
     };
     // The answer of a refused (address, key id) to a request whose
@@ -1200,9 +1203,7 @@ pub async fn sigv4_auth_middleware(
         AuthRoute::FormPost => {
             // The form handler checks the signature and settles the attempt;
             // a refused place answers only a form whose signature fails.
-            if let Some(attempt) =
-                begin_attempt(rate_limiter::Scope::Fixed(rate_limiter::FixedKey::FormPost))
-            {
+            if let Some(attempt) = begin_attempt(None) {
                 request.extensions_mut().insert(FormAttempt(attempt));
             }
             debug!("SigV4: deferring POST form policy auth to object handler");
@@ -1224,7 +1225,7 @@ pub async fn sigv4_auth_middleware(
     )?;
     // The place depends on the key id as SENT, before any lookup: it is
     // the same for a key id that exists and one that does not.
-    let attempt = begin_attempt(rate_limiter::Scope::Key(&params.access_key));
+    let attempt = begin_attempt(Some(&params.access_key));
     // Why the key id has no principal (unknown or disabled), if so. Such a
     // request still goes to s3s, which fails its signature like a wrong
     // secret; the answer never tells which key ids exist.
@@ -2244,6 +2245,7 @@ mod review3_tests {
 mod per_key_lockout_tests {
     use super::*;
     use crate::iam::{IamIndex, IamUser};
+    use crate::rate_limiter::RateLimiter;
     use axum::http::StatusCode;
     use tower::ServiceExt;
 
@@ -2313,7 +2315,7 @@ mod per_key_lockout_tests {
                 .fallback(s3s_stand_in)
                 .layer(axum::middleware::from_fn(sigv4_auth_middleware))
                 .layer(axum::Extension(iam))
-                .layer(axum::Extension(limiter));
+                .layer(axum::Extension(limiter.s3_handle()));
             if let Some(s) = status {
                 app = app.layer(axum::Extension(s));
             }
@@ -2350,7 +2352,7 @@ mod per_key_lockout_tests {
             .layer(axum::Extension(
                 crate::coordination::CoordinationStatus::default(),
             ))
-            .layer(axum::Extension(limiter));
+            .layer(axum::Extension(limiter.s3_handle()));
         let proxy: std::net::SocketAddr = "10.0.1.5:40000".parse().unwrap();
         let status = |req: Request<Body>| {
             let app = app.clone();
@@ -2388,7 +2390,7 @@ mod per_key_lockout_tests {
             .layer(axum::Extension(
                 crate::coordination::CoordinationStatus::default(),
             ))
-            .layer(axum::Extension(limiter.clone()));
+            .layer(axum::Extension(limiter.s3_handle()));
         let peer: std::net::SocketAddr = "10.0.1.7:40000".parse().unwrap();
         let status = |req: Request<Body>| {
             let app = app.clone();
@@ -2455,7 +2457,7 @@ mod per_key_lockout_tests {
             .layer(axum::Extension(
                 crate::coordination::CoordinationStatus::default(),
             ))
-            .layer(axum::Extension(limiter));
+            .layer(axum::Extension(limiter.s3_handle()));
         let peer: std::net::SocketAddr = "10.0.1.5:40000".parse().unwrap();
         let timed = |req: Request<Body>| {
             let app = app.clone();
@@ -2532,7 +2534,7 @@ mod per_key_lockout_tests {
             .layer(axum::Extension(
                 crate::coordination::CoordinationStatus::default(),
             ))
-            .layer(axum::Extension(limiter.clone()));
+            .layer(axum::Extension(limiter.s3_handle()));
         let peer: std::net::SocketAddr = "10.0.1.5:40000".parse().unwrap();
         let ip = peer.ip();
         let timed = |req: Request<Body>| {
@@ -2692,45 +2694,6 @@ mod per_key_lockout_tests {
             "the guard found its anchors"
         );
         assert!(offenders.is_empty(), "{}", offenders.join("\n"));
-    }
-
-    /// Source guard: the S3 surfaces (the SigV4 middleware, the form-POST
-    /// interceptor) count and check failures per (IP, access key), never
-    /// per address alone: behind a reverse proxy one address is every
-    /// client.
-    #[test]
-    fn the_s3_surfaces_never_lock_out_an_address() {
-        let mut offenders = Vec::new();
-        for src in crate::source_scan::ast::src() {
-            if !["src/api/auth.rs", "src/api/s3_router.rs"].contains(&src.rel.as_str()) {
-                continue;
-            }
-            // A method call, or its UFCS form; a comment names none.
-            for name in [
-                "record_failure",
-                "lockout_remaining",
-                "is_limited",
-                "progressive_delay",
-                "failure_count",
-            ] {
-                for c in src.prod.calls_named(name) {
-                    offenders.push(format!("{}:{}: {name}(..)", src.rel, c.line));
-                }
-            }
-            // The address scope of `RateLimiter::begin` counts the address alone.
-            for p in &src.prod.paths {
-                if p.segs
-                    .ends_with(&["Scope".to_string(), "Address".to_string()])
-                {
-                    offenders.push(format!("{}:{}: Scope::Address", src.rel, p.line));
-                }
-            }
-        }
-        assert!(
-            offenders.is_empty(),
-            "count per key id (Scope::Key) or per fixed key (Scope::Fixed):\n{}",
-            offenders.join("\n")
-        );
     }
 }
 

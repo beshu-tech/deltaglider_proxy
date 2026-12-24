@@ -266,6 +266,20 @@ impl Rig {
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     {
+        self.post_with(body, len, &axum::http::Extensions::new())
+            .await
+    }
+
+    /// [`Self::post`] with these request extensions.
+    async fn post_with<S>(
+        &self,
+        body: S,
+        len: usize,
+        extensions: &axum::http::Extensions,
+    ) -> Result<Response, S3Error>
+    where
+        S: Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
+    {
         let mut headers = HeaderMap::new();
         headers.insert(
             axum::http::header::CONTENT_TYPE,
@@ -279,7 +293,7 @@ impl Rig {
             "bkt",
             Some(&self.iam),
             &headers,
-            &axum::http::Extensions::new(),
+            extensions,
             body,
             None,
         )
@@ -513,6 +527,40 @@ async fn a_bad_signature_or_policy_never_reads_the_file() {
         assert_eq!(err.code(), code, "{what}: {err:?}");
         rig.assert_restored(what);
         assert!(rig.stored("f/x.jpg").await.is_none(), "{what}: stored");
+    }
+}
+
+/// A form gives its limiter place back once its signature verifies, before
+/// its file is read: uploads in flight never fill the budget of a failed
+/// signature from the same address.
+#[tokio::test]
+async fn a_verified_form_gives_its_limiter_place_back_before_the_file() {
+    use crate::rate_limiter::{FixedKey, RateLimiter};
+    let rig = Rig::new().await;
+    let form = Form::valid("f/held.bin", body(3 * THRESHOLD), &[]);
+    let limiter = RateLimiter::new(
+        100,
+        std::time::Duration::from_secs(300),
+        std::time::Duration::from_secs(600),
+    );
+    let ip: std::net::IpAddr = "10.0.3.1".parse().unwrap();
+    let mut extensions = axum::http::Extensions::new();
+    extensions.insert(crate::api::auth::FormAttempt(Arc::new(
+        limiter.s3_handle().begin_form_post(ip),
+    )));
+    assert_eq!(limiter.fixed_pending(&ip, FixedKey::FormPost), 1);
+    // The head, then nothing more: the handler waits for the file.
+    let mut head = Some(Bytes::from(form.head()));
+    let stream = futures::stream::poll_fn(move |_| match head.take() {
+        Some(head) => std::task::Poll::Ready(Some(Ok::<_, std::io::Error>(head))),
+        None => std::task::Poll::Pending,
+    });
+    let post = rig.post_with(stream, form.wire().len(), &extensions);
+    tokio::select! {
+        r = post => panic!("the handler answered with no file: {r:?}"),
+        () = crate::test_wait::until("the place is given back", || {
+            limiter.fixed_pending(&ip, FixedKey::FormPost) == 0
+        }) => {}
     }
 }
 

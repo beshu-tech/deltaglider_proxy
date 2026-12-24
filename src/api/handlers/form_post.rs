@@ -1244,6 +1244,10 @@ where
                 return Err(e.error);
             }
         };
+    // The signature verdict is known: the limiter place goes back before the file is read.
+    if let Some(attempt) = extensions.get::<crate::api::auth::FormAttempt>() {
+        attempt.0.release();
+    }
     // The signature of the form is verified: a later refusal reads the rest
     // of the body first (`drain_after_refusal`), so the client gets its answer.
     // Open access has no signer: such a form is never drained.

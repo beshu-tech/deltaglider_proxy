@@ -409,7 +409,8 @@ pub(crate) async fn production_router(
         max_attempts,
         Duration::from_secs(300),
         Duration::from_secs(600),
-    );
+    )
+    .s3_handle();
     let replay_cache: crate::api::auth::ReplayCache = Default::default();
     let shared_config: crate::config::SharedConfig =
         Arc::new(tokio::sync::RwLock::new(config.clone()));

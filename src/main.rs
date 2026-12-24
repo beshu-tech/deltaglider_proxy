@@ -1071,7 +1071,7 @@ async fn async_main(
             state: &state,
             iam_state: &iam_state,
             metrics: &metrics,
-            rate_limiter: &rate_limiter,
+            rate_limiter: &rate_limiter.s3_handle(),
             replay_cache: &replay_cache,
             config: &config,
             public_prefix_snapshot: &public_prefix_snapshot,

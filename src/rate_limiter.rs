@@ -204,7 +204,7 @@ pub const MIN_WINDOW_SECS: u64 = 30;
 /// fails, it is answered at once with no wait.
 pub const MAX_UNPROVEN_PER_PEER: usize = 32;
 
-/// One wait place of a peer bucket; the count falls when it drops ([`RateLimiter::try_open_unproven`]).
+/// One wait place of a peer bucket; the count falls when it drops ([`S3Limiter::try_open_unproven`]).
 pub struct UnprovenTicket {
     open: Arc<DashMap<IpAddr, usize>>,
     peer: IpAddr,
@@ -417,6 +417,11 @@ impl CountTable {
         }
     }
 
+    /// No room for a new name, after a sweep when one is due.
+    fn is_full(&self, policy: Policy) -> bool {
+        self.len.load(std::sync::atomic::Ordering::SeqCst) >= self.max && !self.sweep(policy)
+    }
+
     /// Take one place of `max`; `false` when none is left.
     fn take_place(&self) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
@@ -548,6 +553,8 @@ pub struct Attempt {
     settled: std::sync::atomic::AtomicBool,
     /// The highest count after [`Self::fail`].
     failed_count: std::sync::atomic::AtomicU32,
+    /// An account scope ran while the unknown-account table was full.
+    accounts_full: bool,
 }
 
 /// What [`Attempt::fail`] counted.
@@ -588,10 +595,16 @@ impl Attempt {
             .any(|(_, place, _)| *place == Place::Uncounted)
     }
 
+    /// A scope is uncounted, or an account scope met a full unknown-account
+    /// table: the longest wait, for a known and an unknown name alike.
+    fn waits_longest(&self) -> bool {
+        self.uncounted() || self.accounts_full
+    }
+
     /// The wait before the check: the progressive delay of the highest count,
-    /// or the longest delay when a scope is uncounted.
+    /// or the longest delay when `waits_longest`.
     pub fn delay(&self) -> Duration {
-        if self.uncounted() {
+        if self.waits_longest() {
             return MAX_PROGRESSIVE_DELAY;
         }
         self.places
@@ -607,7 +620,7 @@ impl Attempt {
     /// The wait of a refusal after [`Self::fail`]: the progressive delay of
     /// the highest new count, or the longest delay when a scope is uncounted.
     pub fn failure_delay(&self) -> Duration {
-        if self.uncounted() {
+        if self.waits_longest() {
             return MAX_PROGRESSIVE_DELAY;
         }
         progressive_delay_for(self.failed_count.load(std::sync::atomic::Ordering::Acquire))
@@ -846,11 +859,16 @@ impl RateLimiter {
             let held = held.filter(|_| matches!(place, Place::Held { .. }));
             places.push((kind, place, held));
         }
+        // The account wait follows the table, never the name: a full table
+        // must not tell a known account from an unknown name.
+        let accounts_full = places.iter().any(|(k, _, _)| *k == ScopeKind::Account)
+            && self.unknown_accounts.is_full(self.account_count_policy());
         Attempt {
             rl: self.clone(),
             places,
             settled: std::sync::atomic::AtomicBool::new(false),
             failed_count: std::sync::atomic::AtomicU32::new(0),
+            accounts_full,
         }
     }
 
@@ -1016,6 +1034,13 @@ impl RateLimiter {
         )
     }
 
+    /// Places in flight of a fixed key at `ip` (tests).
+    #[cfg(test)]
+    pub fn fixed_pending(&self, ip: &IpAddr, key: FixedKey) -> u32 {
+        let peer = crate::security::peer_bucket(*ip);
+        self.fixed.get(&(peer, key)).map_or(0, |e| e.pending)
+    }
+
     /// The entry of `subject` (tests): the known table when `known`.
     #[cfg(test)]
     pub fn account_state(&self, subject: &str, known: bool, ip: &IpAddr) -> Option<CountState> {
@@ -1081,21 +1106,9 @@ impl RateLimiter {
         self.clear_account(subject);
     }
 
-    /// Take one wait place of `ip`'s peer bucket; `None` when it holds
-    /// [`MAX_UNPROVEN_PER_PEER`] already. The caller refuses nothing then: the
-    /// request runs with no place, and only its failure answers at once.
-    pub fn try_open_unproven(&self, ip: &IpAddr) -> Option<UnprovenTicket> {
-        let peer = crate::security::peer_bucket(*ip);
-        let mut n = self.unproven.entry(peer).or_insert(0);
-        if *n >= MAX_UNPROVEN_PER_PEER {
-            return None;
-        }
-        *n += 1;
-        drop(n);
-        Some(UnprovenTicket {
-            open: self.unproven.clone(),
-            peer,
-        })
+    /// The handle of the S3 surfaces ([`S3Limiter`]).
+    pub fn s3_handle(&self) -> S3Limiter {
+        S3Limiter(self.clone())
     }
 
     /// How many wait places of `ip`'s peer bucket are taken.
@@ -1157,6 +1170,43 @@ impl RateLimiter {
         self.unknown_accounts.retain_live(now, account);
         self.account_known_good
             .retain(|_, seen| now.duration_since(*seen) < KNOWN_GOOD_TTL);
+    }
+}
+
+/// The limiter as the S3 surfaces see it: it counts per (address, access key
+/// id) and per fixed key, and has no way to count or refuse an address alone
+/// (behind a reverse proxy one address is every client). The S3 router gets
+/// only this handle.
+#[derive(Clone)]
+pub struct S3Limiter(RateLimiter);
+
+impl S3Limiter {
+    /// Reserve the place of one signature check of `access_key` (as sent) from `ip`.
+    pub fn begin_key(&self, ip: IpAddr, access_key: &str) -> Attempt {
+        self.0.begin(ip, &[Scope::Key(access_key)])
+    }
+
+    /// Reserve the place of one form-POST signature check from `ip`.
+    pub fn begin_form_post(&self, ip: IpAddr) -> Attempt {
+        self.0.begin(ip, &[Scope::Fixed(FixedKey::FormPost)])
+    }
+
+    /// Take one wait place of `ip`'s peer bucket; `None` when it holds
+    /// [`MAX_UNPROVEN_PER_PEER`] already. The caller refuses nothing then: the
+    /// request runs with no place, and only its failure answers at once.
+    pub fn try_open_unproven(&self, ip: &IpAddr) -> Option<UnprovenTicket> {
+        let peer = crate::security::peer_bucket(*ip);
+        let unproven = &self.0.unproven;
+        let mut n = unproven.entry(peer).or_insert(0);
+        if *n >= MAX_UNPROVEN_PER_PEER {
+            return None;
+        }
+        *n += 1;
+        drop(n);
+        Some(UnprovenTicket {
+            open: unproven.clone(),
+            peer,
+        })
     }
 }
 
@@ -1766,17 +1816,24 @@ mod tests {
         let rl = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(60));
         let ip: IpAddr = "192.0.2.7".parse().unwrap();
         let held: Vec<_> = (0..MAX_UNPROVEN_PER_PEER)
-            .map(|_| rl.try_open_unproven(&ip).expect("below the cap"))
+            .map(|_| {
+                rl.s3_handle()
+                    .try_open_unproven(&ip)
+                    .expect("below the cap")
+            })
             .collect();
-        assert!(rl.try_open_unproven(&ip).is_none(), "the cap");
+        assert!(rl.s3_handle().try_open_unproven(&ip).is_none(), "the cap");
         // Another address, and an IPv6 neighbour of a full /64, are judged apart or together.
         let other: IpAddr = "192.0.2.8".parse().unwrap();
-        assert!(rl.try_open_unproven(&other).is_some());
+        assert!(rl.s3_handle().try_open_unproven(&other).is_some());
         // A ticket that drops frees one place; the map forgets an empty peer.
         let mut held = held;
         drop(held.pop());
-        let again = rl.try_open_unproven(&ip).expect("one place is free");
-        assert!(rl.try_open_unproven(&ip).is_none());
+        let again = rl
+            .s3_handle()
+            .try_open_unproven(&ip)
+            .expect("one place is free");
+        assert!(rl.s3_handle().try_open_unproven(&ip).is_none());
         drop(held);
         drop(again);
         assert!(rl.unproven.get(&ip).is_none(), "no entry for an idle peer");
@@ -1788,13 +1845,13 @@ mod tests {
         let held: Vec<_> = (0..MAX_UNPROVEN_PER_PEER)
             .map(|i| {
                 let ip: IpAddr = format!("2001:db8:1:2::{i:x}").parse().unwrap();
-                rl.try_open_unproven(&ip).unwrap()
+                rl.s3_handle().try_open_unproven(&ip).unwrap()
             })
             .collect();
         let same_net: IpAddr = "2001:db8:1:2:ffff::1".parse().unwrap();
-        assert!(rl.try_open_unproven(&same_net).is_none());
+        assert!(rl.s3_handle().try_open_unproven(&same_net).is_none());
         let other_net: IpAddr = "2001:db8:1:3::1".parse().unwrap();
-        assert!(rl.try_open_unproven(&other_net).is_some());
+        assert!(rl.s3_handle().try_open_unproven(&other_net).is_some());
         drop(held);
     }
 
@@ -2685,6 +2742,109 @@ mod tests {
         drop(attempt);
         limiter.cleanup_expired();
         assert!(limiter.entries.is_empty() && limiter.fixed.is_empty());
+    }
+
+    fn addr(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    fn account_scope(subject: &str, known: bool) -> Scope<'_> {
+        Scope::Account {
+            subject,
+            known,
+            exempt: false,
+        }
+    }
+
+    /// A limiter whose unknown-account table (cap 2) is full.
+    fn limiter_with_full_unknown_table() -> RateLimiter {
+        let mut rl = RateLimiter::new(100, Duration::from_secs(300), Duration::from_secs(600));
+        rl.accounts_mut().max = 2;
+        for (i, name) in ["junk-a", "junk-b"].iter().enumerate() {
+            let ip = addr(&format!("198.51.100.{}", i + 1));
+            rl.begin(ip, &[Scope::Address, account_scope(name, false)])
+                .fail();
+        }
+        rl
+    }
+
+    /// While the unknown-account table is full, a known account and an
+    /// unknown name wait the same before the check.
+    #[test]
+    fn a_full_unknown_table_gives_known_and_unknown_names_one_wait() {
+        let rl = limiter_with_full_unknown_table();
+        let probe = addr("203.0.113.9");
+        let known = rl.begin(
+            probe,
+            &[Scope::Address, account_scope("AKIAREALUSER0000", true)],
+        );
+        let unknown = rl.begin(
+            probe,
+            &[Scope::Address, account_scope("AKIANOSUCHUSER00", false)],
+        );
+        assert_eq!(unknown.delay(), MAX_PROGRESSIVE_DELAY);
+        assert_eq!(known.delay(), unknown.delay());
+    }
+
+    /// The same through the sign-in guard of `login-as`, on the paused clock.
+    #[tokio::test(start_paused = true)]
+    async fn the_login_as_guard_waits_the_same_for_known_and_unknown_names() {
+        let rl = limiter_with_full_unknown_table();
+        let headers = axum::http::HeaderMap::new();
+        let peer = Some(addr("203.0.113.9"));
+        let mut waits = Vec::new();
+        for (name, known) in [("AKIAREALUSER0000", true), ("AKIANOSUCHUSER00", false)] {
+            let t0 = tokio::time::Instant::now();
+            let g =
+                RateLimitGuard::enter_with_account(&rl, &headers, peer, name, known, "login_as")
+                    .await
+                    .expect("not refused");
+            waits.push(t0.elapsed());
+            g.record_failure();
+        }
+        assert_eq!(waits[0], waits[1]);
+    }
+
+    /// A sign-in dropped during its progressive delay gives its places back.
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_sign_in_gives_its_places_back() {
+        let rl = RateLimiter::new(100, Duration::from_secs(300), Duration::from_secs(600));
+        let ip = addr("203.0.113.7");
+        for i in 0..16 {
+            let name = format!("unknown-name-{i}");
+            rl.begin(ip, &[Scope::Address, account_scope(&name, false)])
+                .fail();
+        }
+        let headers = axum::http::HeaderMap::new();
+        let fut =
+            RateLimitGuard::enter_with_account(&rl, &headers, Some(ip), "bootstrap", true, "admin");
+        let r = tokio::time::timeout(Duration::from_secs(1), fut).await;
+        assert!(r.is_err(), "still in its delay");
+        assert_eq!(
+            rl.known_accounts.get("bootstrap").map_or(0, |e| e.pending),
+            0
+        );
+        let peer = crate::security::peer_bucket(ip);
+        assert_eq!(rl.entries.get(&peer).unwrap().pending, 0);
+    }
+
+    /// A panic during the check gives the places back.
+    #[test]
+    fn a_panic_gives_the_places_back() {
+        let rl = RateLimiter::new(100, Duration::from_secs(300), Duration::from_secs(600));
+        let rl2 = rl.clone();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _a = rl2.begin(
+                addr("203.0.113.8"),
+                &[Scope::Address, account_scope("bootstrap", true)],
+            );
+            panic!("a handler panics during the check");
+        }));
+        assert!(r.is_err());
+        assert_eq!(
+            rl.known_accounts.get("bootstrap").map_or(0, |e| e.pending),
+            0
+        );
     }
 
     /// One IPv6 client owns a whole /64 and has a new address per

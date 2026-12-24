@@ -18,7 +18,7 @@ use crate::api::ConfigDbMismatchGuard;
 use crate::config::Config;
 use crate::iam::{authorization_middleware, SharedIamState};
 use crate::metrics::Metrics;
-use crate::rate_limiter::RateLimiter;
+use crate::rate_limiter::S3Limiter;
 
 /// Whether the request is an `?acl` subresource request, with the query
 /// decoded as s3s decodes it (`%61cl` is `acl`).
@@ -389,7 +389,7 @@ pub struct RouterDeps<'a> {
     pub state: &'a Arc<AppState>,
     pub iam_state: &'a SharedIamState,
     pub metrics: &'a Arc<Metrics>,
-    pub rate_limiter: &'a RateLimiter,
+    pub rate_limiter: &'a S3Limiter,
     pub replay_cache: &'a crate::api::auth::ReplayCache,
     /// The config at build time (layer limits, CORS, timeouts).
     pub config: &'a Config,
@@ -933,11 +933,12 @@ mod backend_share_tests {
             ));
         let chain = crate::admission::build_shared_chain_from_parts(&config.buckets, &[]);
         let metrics = Arc::new(Metrics::new());
-        let rate_limiter = RateLimiter::new(
+        let rate_limiter = crate::rate_limiter::RateLimiter::new(
             100,
             std::time::Duration::from_secs(300),
             std::time::Duration::from_secs(600),
-        );
+        )
+        .s3_handle();
         let replay_cache: crate::api::auth::ReplayCache = Default::default();
         let shared_config = config.clone().into_shared();
         let app = build_s3_router(RouterDeps {
