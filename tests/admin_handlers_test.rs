@@ -2415,8 +2415,8 @@ async fn event_outbox_list_filters_requeue_and_purge() {
     .await;
     assert_eq!(
         code,
-        StatusCode::CONFLICT,
-        "a missing row is not requeueable"
+        StatusCode::NOT_FOUND,
+        "a missing row is gone, not conflicting"
     );
 
     // Requeue many.

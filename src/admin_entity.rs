@@ -3,7 +3,7 @@
 //! The things that an admin request names and that another admin can delete.
 //!
 //! The admin API answers a request for a missing one with the code `not_found`, the `entity`
-//! slug and the sentence "This <noun> no longer exists." (`AdminError::gone`). The admin UI keeps
+//! slug and the sentence `This <noun> no longer exists.` (`AdminError::gone`). The admin UI keeps
 //! the same table in `adminFailure.ts`; a unit test there compares both.
 
 /// An item that an admin acts on and that can be gone.
@@ -57,7 +57,7 @@ impl AdminEntity {
         }
     }
 
-    /// The word in the sentence "This <noun> no longer exists."
+    /// The word in the sentence `This <noun> no longer exists.`
     pub const fn noun(self) -> &'static str {
         match self {
             Self::User => "user",

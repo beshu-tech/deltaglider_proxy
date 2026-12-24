@@ -156,7 +156,7 @@ impl AdminError {
     }
 
     /// 404 for a path or a state that no item names (public: the binary
-    /// answers an unmatched admin path with it). A missing item is [`AdminError::gone`].
+    /// answers an unmatched admin path with it). A missing item is `AdminError::gone`.
     pub fn no_match(message: impl Into<String>) -> Self {
         Self::status(StatusCode::NOT_FOUND, message)
     }
@@ -729,7 +729,11 @@ mod tests {
     #[test]
     fn named_constructors_pick_their_status() {
         type E = AdminError;
-        assert_eq!(E::not_found("").status_code(), StatusCode::NOT_FOUND);
+        assert_eq!(E::no_match("").status_code(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            E::gone(crate::admin_entity::AdminEntity::User).status_code(),
+            StatusCode::NOT_FOUND
+        );
         assert_eq!(E::conflict("").status_code(), StatusCode::CONFLICT);
         assert_eq!(E::invalid("").status_code(), StatusCode::BAD_REQUEST);
         assert_eq!(E::forbidden("").status_code(), StatusCode::FORBIDDEN);
@@ -891,7 +895,7 @@ mod tests {
             assert_eq!(st, StatusCode::NOT_FOUND);
             assert_eq!(
                 body,
-                serde_json::json!({ "error": "not_found", "message": "Bucket abc does not exist." })
+                serde_json::json!({ "error": "not_found", "entity": "bucket", "message": "This bucket no longer exists." })
             );
         }
         let status = |e: StorageError| AdminError::from(e).status_code();

@@ -1502,7 +1502,7 @@ async fn delete_rule_locked(
                 JobSubsystem::Maintenance => unreachable!(),
             };
             if names.len() == before {
-                return Err(not_found());
+                return Err(AdminError::gone(crate::admin_entity::AdminEntity::Rule));
             }
             *remaining = names;
             Ok(())

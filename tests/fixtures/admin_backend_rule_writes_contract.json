@@ -32,9 +32,9 @@
   },
   "backend_delete_missing": {
     "body": {
-      "error": "Backend 'ghost' not found.",
-      "requires_restart": false,
-      "success": false
+      "entity": "backend",
+      "error": "not_found",
+      "message": "This backend no longer exists."
     },
     "status": 404
   },
@@ -81,8 +81,9 @@
   },
   "rule_delete_replication_missing": {
     "body": {
+      "entity": "rule",
       "error": "not_found",
-      "message": "Job not found."
+      "message": "This rule no longer exists."
     },
     "status": 404
   },
