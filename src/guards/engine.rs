@@ -101,18 +101,12 @@ fn deletes_of_many_keys_go_through_delete_batch() {
 /// says why on its line or the line above (`// small: <why>`).
 /// `PutBody::into_small_bytes` refuses a file body at run time; this
 /// guard keeps the file reads out of the source.
-/// Why the raw blob accessors of `engine/raw.rs` still read a whole
-/// stored delta or reference into memory.
-const RAW_BLOBS_IN_MEMORY: &str = "`open_raw` feeds the re-encrypt job, which rewrites the stored \
-     delta and reference from memory; moving it to spool files is a follow-up in \
-     docs/plan/streaming-ingest.md";
 
 #[test]
 fn stored_bodies_are_never_heap_loaded() {
     // Known unbounded sites, with the reason they stay: (file,
     // offending lines, why). A stale entry fails too.
-    const PENDING: &[(&str, usize, &str)] =
-        &[("src/deltaglider/engine/raw.rs", 1, RAW_BLOBS_IN_MEMORY)];
+    const PENDING: &[(&str, usize, &str)] = &[];
     const SCOPE: &[&str] = &[
         "src/storage",
         "src/deltaglider",
@@ -306,16 +300,7 @@ fn whole_object_reads_are_marked_small() {
     );
     // Known unbounded sites, with the reason they stay: (file,
     // offending lines, why). A stale entry fails too.
-    const PENDING: &[(&str, usize, &str)] = &[
-        ("src/deltaglider/engine/raw.rs", 2, RAW_BLOBS_IN_MEMORY),
-        (
-            "src/deltaglider/engine/rewrite.rs",
-            2,
-            "the re-encrypt job reads a stored delta and reference whole \
-             (`open_raw`) to rewrite them under the new key; streaming them \
-             through spool files is a follow-up in docs/plan/streaming-ingest.md",
-        ),
-    ];
+    const PENDING: &[(&str, usize, &str)] = &[];
     // A stream collected into memory. Split so the guard does not
     // match itself.
     let collect = ["try_", "collect"].concat();
@@ -881,11 +866,6 @@ fn fast_path_transfers_take_their_lock_after_their_reads() {
     };
     assert_eq!(calls(".lock_object_write("), at(fast, 1));
     assert_eq!(calls(".lock_and_check("), at(fast, 1));
-    assert_eq!(
-        count("SmallBody::whole_blob_for_rewrite("),
-        at("src/deltaglider/engine/rewrite.rs", 2),
-        "a whole stored blob in memory: only the re-encrypt rewrite (a follow-up)"
-    );
     assert_eq!(
         count("SmallBody::for_backend_test("),
         vec![],

@@ -1281,6 +1281,27 @@ mod readiness_tests {
             "a heal step meets the spool gate: the JOB defers the reference, no client request is refused",
         ),
         (
+            "src/maintenance/worker.rs",
+            "(crate::deltaglider::EngineError::Overloaded(m), None) => Visit::Busy(m.to_string()),",
+            1,
+            Reach::PerRequest,
+            "a re-encrypt visit meets a busy spool or memory budget: the JOB retries the item, no client request is refused",
+        ),
+        (
+            "src/deltaglider/engine/held.rs",
+            "return Err(EngineError::Overloaded(BUDGET_BUSY.into()));",
+            1,
+            Reach::PerRequest,
+            "a job rewrite found the budget busy after its backoff: the JOB retries the item",
+        ),
+        (
+            "src/deltaglider/engine/store.rs",
+            "return Err(EngineError::Overloaded(",
+            1,
+            Reach::PerRequest,
+            "the heal job found the budget busy after its backoff: the JOB retries the reference",
+        ),
+        (
             "src/maintenance/gate.rs",
             "Self::Disk(_) => return S3Error::UploadsPaused,",
             1,

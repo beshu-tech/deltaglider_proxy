@@ -146,18 +146,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             .map_err(|_| EngineError::Overloaded("spool budget exhausted; retry shortly".into()))
     }
 
-    /// Acquire a spool file (timed). For the adapter to stage a large PUT/POST
-    /// body before `store_spooled_delta`. Both ingest paths share it (B1.1).
-    pub(crate) async fn spool_acquire(
-        &self,
-        bytes: u64,
-        admission: SpoolWriteAdmission,
-    ) -> Result<crate::deltaglider::spool::Spool, EngineError> {
-        let SpoolWriteAdmission { held: _ } = admission;
-        self.spool_acquire_ungated(bytes).await
-    }
-
-    /// `spool_acquire` without the disk gate: for reads
+    /// A spool file without the disk gate: for reads
     /// and small codec sources.
     pub async fn spool_acquire_ungated(
         &self,

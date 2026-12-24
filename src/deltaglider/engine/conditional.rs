@@ -939,6 +939,7 @@ mod tests {
             "async fn put_reference<",
             "async fn put_reference_from_file<",
             "async fn rewrite_reference_if_unchanged(",
+            "async fn write_reference(",
             "async fn heal_reference_if_corrupt(",
             "async fn heal_reference_metadata(",
         ];

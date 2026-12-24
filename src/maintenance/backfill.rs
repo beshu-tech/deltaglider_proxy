@@ -204,7 +204,7 @@ async fn heal_references(
     job: &crate::config_db::job_store::JobRun,
     walked: super::worker::Walked,
 ) -> Result<(), crate::jobs::Stop> {
-    use super::worker::{persist, record_failure};
+    use super::worker::{persist, record_changed, record_failure};
     use crate::deltaglider::ReferenceHeal;
     use crate::jobs::stop_if_shutting_down;
 
@@ -216,7 +216,7 @@ async fn heal_references(
     let engine = state.engine.load().clone();
     // The objects walk saw them (one listing of the bucket); a resumed job
     // lists them.
-    let deltaspaces: Vec<String> = match walked.references {
+    let mut deltaspaces: Vec<String> = match walked.references {
         Some(seen) => seen.into_iter().collect(),
         None => engine
             .storage()
@@ -227,44 +227,62 @@ async fn heal_references(
     if let Some(total) = c.total.as_mut() {
         *total += deltaspaces.len() as i64;
     }
-    for prefix in deltaspaces {
-        stop_if_shutting_down()?;
-        holder.check().await?;
-        let key = if prefix.is_empty() {
-            ".dg/reference.bin".to_string()
+    // A busy heal is tried once more after the others; still busy, it is
+    // counted deferred (the phase has no cursor: the count lands at the end).
+    let mut busy = Vec::new();
+    for round in 0..2 {
+        let prefixes = if round == 0 {
+            std::mem::take(&mut deltaspaces)
         } else {
-            format!("{prefix}/.dg/reference.bin")
+            std::mem::take(&mut busy)
         };
-        let hold = super::gate::Admitted::job_hold(&[(bucket, super::gate::WriteKind::FreesSpace)]);
-        match engine.heal_reference_metadata(&hold, bucket, &prefix).await {
-            Ok(ReferenceHeal::Healed(meta)) => {
-                tracing::info!("heal: re-stamped the metadata of {bucket}/{key}");
-                c.done += 1;
-                c.bytes += meta.file_size as i64;
+        for prefix in prefixes {
+            stop_if_shutting_down()?;
+            holder.check().await?;
+            let key = if prefix.is_empty() {
+                ".dg/reference.bin".to_string()
+            } else {
+                format!("{prefix}/.dg/reference.bin")
+            };
+            let hold =
+                super::gate::Admitted::job_hold(&[(bucket, super::gate::WriteKind::FreesSpace)]);
+            match engine.heal_reference_metadata(&hold, bucket, &prefix).await {
+                Ok(ReferenceHeal::Healed(meta)) => {
+                    tracing::info!("heal: re-stamped the metadata of {bucket}/{key}");
+                    c.done += 1;
+                    c.bytes += meta.file_size as i64;
+                }
+                Ok(ReferenceHeal::Healthy | ReferenceHeal::Absent) => c.skipped += 1,
+                // Written by a client after the job read it: it stays as it is.
+                Ok(ReferenceHeal::Changed) => {
+                    c.skipped += 1;
+                    record_changed(db, job, &key).await?;
+                }
+                Ok(ReferenceHeal::Mismatch { recorded, actual }) => {
+                    let reason = reference_mismatch_reason(&recorded, &actual);
+                    record_failure(db, job.id, &key, &reason).await?;
+                    c.failed += 1;
+                }
+                Err(e) if heal_error_is_deferred(&e) => {
+                    tracing::warn!("heal: deferred {bucket}/{key} ({e})");
+                    busy.push(prefix);
+                }
+                Err(e) => {
+                    record_failure(db, job.id, &key, &format!("reference heal failed: {e}"))
+                        .await?;
+                    c.failed += 1;
+                }
             }
-            Ok(ReferenceHeal::Healthy | ReferenceHeal::Absent) => c.skipped += 1,
-            Ok(ReferenceHeal::Mismatch { recorded, actual }) => {
-                let reason = reference_mismatch_reason(&recorded, &actual);
-                record_failure(db, job.id, &key, &reason).await?;
-                c.failed += 1;
-            }
-            Err(e) if heal_error_is_deferred(&e) => {
-                tracing::warn!("heal: deferred {bucket}/{key} ({e}); the next run retries it");
-                c.skipped += 1;
-            }
-            Err(e) => {
-                record_failure(db, job.id, &key, &format!("reference heal failed: {e}")).await?;
-                c.failed += 1;
-            }
+            holder.check().await?;
         }
-        holder.check().await?;
     }
+    c.deferred += busy.len() as i64;
     persist(db, job, "references", &c, None).await;
     Ok(())
 }
 
-/// Pure: a heal refused by the disk gate (`Overloaded`) is not a failure;
-/// the next run retries the reference.
+/// Pure: a heal refused by the disk gate or a busy budget (`Overloaded`) is
+/// not a failure: the phase tries it again, then counts it deferred.
 pub(crate) fn heal_error_is_deferred(e: &crate::deltaglider::EngineError) -> bool {
     matches!(e, crate::deltaglider::EngineError::Overloaded(_))
 }

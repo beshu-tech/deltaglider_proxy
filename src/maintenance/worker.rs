@@ -884,10 +884,8 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
         Ok(()) => {
             // Per-object failures do not stop a job; they decide its status.
             let row = db.lock().await.jobs().run(job.id).ok().flatten();
-            row.map(|j| {
-                super::settle_status(j.counters.processed, j.counters.skipped, j.counters.failed)
-            })
-            .unwrap_or((RunStatus::Completed, None))
+            row.map(|j| super::settle_status(&j.counters))
+                .unwrap_or((RunStatus::Completed, None))
         }
         Err(Stop::Cancelled) => (RunStatus::Cancelled, None),
         Err(e) => (RunStatus::Failed, Some(e.to_string())),
@@ -1175,38 +1173,58 @@ async fn execute_phases(
                 .await
                 .map_err(|e| format!("list references failed: {e}"))?,
         };
-        for prefix in deltaspaces {
-            // A graceful stop waits for the end of the current object only.
-            stop_if_shutting_down()?;
-            holder.check().await?;
-            let key = format!("{prefix}/.dg/reference.bin");
-            let adopted = |meta: &crate::types::FileMetadata| {
-                super::conversion::adopted(&marker, writes_plaintext, &key, meta)
+        // A busy reference is tried once more after the others; the phase
+        // has no cursor (a resume redoes it), so its count lands at the end.
+        let mut busy = Vec::new();
+        for (round, prefixes) in [deltaspaces, Vec::new()].into_iter().enumerate() {
+            let prefixes = if round == 0 {
+                prefixes
+            } else {
+                std::mem::take(&mut busy)
             };
-            let rewrite = rewrite_reference_if_needed(
-                &engine,
-                (bucket, &prefix),
-                &desired,
-                adopted,
-                unconditional,
-            );
-            match rewrite.await {
-                Ok(ReferenceRewrite::Kept | ReferenceRewrite::Done { adopted: false }) => {}
-                Ok(ReferenceRewrite::Done { adopted: true }) => {
-                    adoptions.add();
-                    record_adoption(db, job, &key, "converted").await?;
+            for prefix in prefixes {
+                // A graceful stop waits for the end of the current object only.
+                stop_if_shutting_down()?;
+                holder.check().await?;
+                let key = format!("{prefix}/.dg/reference.bin");
+                let adopted = |meta: &crate::types::FileMetadata| {
+                    super::conversion::adopted(&marker, writes_plaintext, &key, meta)
+                };
+                let rewrite = rewrite_reference_if_needed(
+                    &engine,
+                    (bucket, &prefix),
+                    &desired,
+                    adopted,
+                    unconditional,
+                );
+                match rewrite.await {
+                    Ok(ReferenceRewrite::Kept | ReferenceRewrite::Done { adopted: false }) => {}
+                    Ok(ReferenceRewrite::Done { adopted: true }) => {
+                        adoptions.add();
+                        record_adoption(db, job, &key, "converted").await?;
+                    }
+                    // A client re-wrote (or a delete reclaimed) the reference
+                    // after the job read it: it stays as it is now.
+                    Ok(ReferenceRewrite::Changed) => record_changed(db, job, &key).await?,
+                    Err(e) => {
+                        let refusal = engine.spool_dir().write_refusal();
+                        let failed =
+                            || Visit::Failed(format!("{}: {e}", super::conversion::REWRITE_FAILED));
+                        match rewrite_error_visit(&e, refusal, failed) {
+                            Visit::Deferred(why) => return Err(Stop::Deferred(why)),
+                            Visit::Busy(_) => busy.push(prefix),
+                            Visit::Failed(reason) => {
+                                record_failure(db, job.id, &key, &reason).await?;
+                                c.failed += 1;
+                            }
+                            _ => unreachable!("an error visit is deferred, busy or failed"),
+                        }
+                    }
                 }
-                // A client re-wrote (or a delete reclaimed) the reference
-                // after the job read it: it stays as it is now.
-                Ok(ReferenceRewrite::Changed) => record_changed(db, job, &key).await?,
-                Err(e) => {
-                    let reason = format!("{}: {e}", super::conversion::REWRITE_FAILED);
-                    record_failure(db, job.id, &key, &reason).await?;
-                    c.failed += 1;
-                }
+                holder.check().await?;
             }
-            holder.check().await?;
         }
+        c.deferred += busy.len() as i64;
         // Final counters (the per-reference failure increments above).
         persist(db, job, "references", &c, None).await;
     }
@@ -1219,11 +1237,11 @@ async fn execute_phases(
             persist(db, job, &phase, &c, None).await;
         }
         let row = current_row(db, job).await;
-        if row.counters.failed > 0 {
+        let unconverted = row.counters.failed + row.counters.deferred;
+        if unconverted > 0 {
             notes.push(format!(
-                "the noncurrent plaintext versions were not deleted, because {} object(s) were \
-                 not converted: a run that converts every object deletes them",
-                row.counters.failed
+                "the noncurrent plaintext versions were not deleted, because {unconverted} \
+                 object(s) were not converted: a run that converts every object deletes them"
             ));
         } else {
             let deleted =
@@ -1237,11 +1255,12 @@ async fn execute_phases(
     // Every adoption of the job, a resumed run's included (the row counts
     // them; the in-memory count is this process's run only).
     let adopted = row.counters.adopted.max(adoptions.count());
+    // A deferred object is not converted yet: the conversion stays open.
     let closed = super::conversion::finish(
         &state.engine.load(),
         bucket,
         &marker,
-        row.counters.failed,
+        row.counters.failed + row.counters.deferred,
         adopted,
     )
     .await;
@@ -1273,11 +1292,7 @@ async fn execute_phases(
         // The run summary names the adoptions and the purge (the generic
         // settle that follows leaves a settled row alone).
         let row = current_row(db, job).await;
-        let (status, summary) = super::settle_status(
-            row.counters.processed,
-            row.counters.skipped,
-            row.counters.failed,
-        );
+        let (status, summary) = super::settle_status(&row.counters);
         notes.extend(summary);
         let note = notes.join("; ");
         let db = db.lock().await;
@@ -1570,6 +1585,10 @@ pub(crate) enum Visit {
     /// level high or critical. No failure: the job waits and does the object
     /// again (a rewrite is idempotent).
     Deferred(String),
+    /// Not rewritten: the spool or memory budget stayed busy. The object
+    /// is counted as deferred and tried once more at the end of the walk;
+    /// the job goes on.
+    Busy(String),
 }
 
 /// Pure: what a failed rewrite means for the visit. A retryable refusal of
@@ -1582,6 +1601,7 @@ pub(crate) fn rewrite_error_visit(
 ) -> Visit {
     match (error, disk_refusal) {
         (crate::deltaglider::EngineError::Overloaded(_), Some(why)) => Visit::Deferred(why),
+        (crate::deltaglider::EngineError::Overloaded(m), None) => Visit::Busy(m.to_string()),
         _ => failed(),
     }
 }
@@ -1638,6 +1658,8 @@ pub(crate) struct Counters {
     pub skipped: i64,
     pub failed: i64,
     pub bytes: i64,
+    /// Items left for a later run: their budget stayed busy.
+    pub deferred: i64,
 }
 
 impl Counters {
@@ -1649,6 +1671,7 @@ impl Counters {
             skipped: self.skipped,
             failed: self.failed,
             bytes: self.bytes,
+            deferred: self.deferred,
             ..Default::default()
         }
     }
@@ -1661,6 +1684,7 @@ impl Counters {
             skipped: job.counters.skipped,
             failed: job.counters.failed,
             bytes: job.counters.bytes,
+            deferred: job.counters.deferred,
         }
     }
 }
@@ -1738,8 +1762,13 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
         forms: Default::default(),
         // A resumed walk misses the pages before its cursor.
         references: resume.is_none().then(Default::default),
-        c,
+        // A resume re-walks from the first page that held a deferred
+        // object, so it finds every deferred object again.
+        c: Counters { deferred: 0, ..c },
         count,
+        page_token: None,
+        busy: Vec::new(),
+        pinned: None,
     };
     let name = format!("maintenance: job #{} objects", job.id);
     crate::jobs::ObjectWalk {
@@ -1748,9 +1777,10 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
     }
     .run(&mut step)
     .await?;
+    step.retry_busy().await?;
     let mut c = step.c;
-    // Every listed object ended done, skipped or failed: the exact total.
-    c.total = Some(c.done + c.skipped + c.failed);
+    // Every listed object ended done, skipped, failed or deferred: the exact total.
+    c.total = Some(c.done + c.skipped + c.failed + c.deferred);
     persist(db, job, "objects", &c, None).await;
     Ok(Walked {
         c,
@@ -1793,15 +1823,50 @@ struct ObjectsStep<'a, V> {
     /// The bucket's object count, made next to the walk (`None`: the total
     /// was known at the start).
     count: Option<BackgroundCount>,
+    /// The token of the page in progress (`None`: the first page).
+    page_token: Option<String>,
+    /// The objects that met a busy budget, tried again after the walk.
+    busy: Vec<String>,
+    /// The token of the first page that holds a busy object: the saved
+    /// cursor stays there, so a resume finds them again.
+    pinned: Option<Option<String>>,
 }
 
 impl<V: ObjectVisitor> ObjectsStep<'_, V> {
     /// Save the counters with `token`, the total from the count once known.
+    /// With a busy object pending, the cursor stays at its page.
     async fn save_at(&mut self, token: Option<&str>) {
         if self.c.total.is_none() {
             self.c.total = self.count.as_ref().and_then(BackgroundCount::get);
         }
+        let token = match &self.pinned {
+            Some(pinned) => pinned.as_deref(),
+            None => token,
+        };
         persist(self.db, self.job, "objects", &self.c, token).await;
+    }
+
+    /// After the walk: each busy object once more. One that is still busy
+    /// stays deferred for a later run.
+    async fn retry_busy(&mut self) -> Result<(), Stop> {
+        let keys = std::mem::take(&mut self.busy);
+        if keys.is_empty() {
+            return Ok(());
+        }
+        self.c.deferred -= keys.len() as i64;
+        self.engine = Some(self.state.engine.load().clone());
+        self.visitor.begin_page().await?;
+        for key in keys {
+            stop_if_shutting_down()?;
+            let visit = self.object(&key).await;
+            if let Visit::Busy(_) = visit {
+                self.c.deferred += 1;
+                continue;
+            }
+            self.settle(&key, visit).await?;
+        }
+        self.pinned = None;
+        Ok(())
     }
 }
 
@@ -1837,6 +1902,7 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
             list_job_keys(engine, &self.job.bucket, token, "object list failed").await?
         };
         self.forms = forms;
+        self.page_token = token.map(str::to_string);
         match (self.references.as_mut(), references) {
             (Some(seen), Some(page_refs)) => seen.extend(page_refs),
             // A page that does not report them: list them at the end.
@@ -1849,6 +1915,10 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
     /// The walk starts again at page 0: it reads every reference again.
     async fn restart(&mut self) -> Result<(), Stop> {
         self.references = Some(Default::default());
+        // Page 0 again: every busy object is met again.
+        self.c.deferred -= self.busy.len() as i64;
+        self.busy.clear();
+        self.pinned = None;
         self.save(None).await
     }
 
@@ -1913,6 +1983,12 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
             // The job waits for the spool disk: the objects before this one
             // are settled, the page is not saved, the job does this one again.
             Visit::Deferred(why) => return Err(Stop::Deferred(why)),
+            Visit::Busy(why) => {
+                tracing::debug!("maintenance: job #{} defers {key}: {why}", self.job.id);
+                self.c.deferred += 1;
+                self.busy.push(key.clone());
+                self.pinned.get_or_insert_with(|| self.page_token.clone());
+            }
         }
         Ok(())
     }
@@ -1923,7 +1999,7 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
 /// PLAINTEXT bytes are unchanged, so the engine's in-memory
 /// ReferenceCache (keyed by content) stays valid. The check and the
 /// rewrite run under the deltaspace's prefix lock AND the cross-instance
-/// reference lock (`with_dest_prefix_lock`), like every reference write,
+/// reference lock (taken by the engine after its read), like every reference write,
 /// and the write is conditional on the version that the job read
 /// ([`crate::deltaglider::DynEngine::rewrite_reference_if_unchanged`]).
 async fn rewrite_reference_if_needed(
@@ -1932,28 +2008,23 @@ async fn rewrite_reference_if_needed(
     desired: &DesiredEncryption,
     adopted: impl Fn(&crate::types::FileMetadata) -> bool,
     unconditional: crate::deltaglider::Unconditional,
-) -> Result<ReferenceRewrite, String> {
+) -> Result<ReferenceRewrite, crate::deltaglider::EngineError> {
     let hold = super::gate::Admitted::job_hold(&[(bucket, super::gate::WriteKind::Store)]);
     let res = engine
-        .with_dest_prefix_lock(bucket, prefix, || {
-            engine.rewrite_reference_if_unchanged(
-                &hold,
-                bucket,
-                prefix,
-                |meta| needs_rewrite(&meta.user_metadata, desired),
-                unconditional,
-            )
-        })
+        .rewrite_reference_if_unchanged(
+            &hold,
+            bucket,
+            prefix,
+            |meta| needs_rewrite(&meta.user_metadata, desired),
+            unconditional,
+        )
         .await;
-    match res {
-        Ok(None) => Ok(ReferenceRewrite::Kept),
-        Ok(Some((Rewritten::Changed, _))) => Ok(ReferenceRewrite::Changed),
-        Ok(Some((Rewritten::Done { .. }, read))) => Ok(ReferenceRewrite::Done {
+    match res? {
+        None => Ok(ReferenceRewrite::Kept),
+        Some((Rewritten::Changed, _)) => Ok(ReferenceRewrite::Changed),
+        Some((Rewritten::Done { .. }, read)) => Ok(ReferenceRewrite::Done {
             adopted: adopted(&read),
         }),
-        Err(e) => Err(format!(
-            "reference rewrite failed for {bucket}/{prefix}: {e}"
-        )),
     }
 }
 
@@ -1970,7 +2041,11 @@ enum ReferenceRewrite {
 
 /// Count one object (or reference) `key` that the job did not rewrite
 /// because a client wrote it after the job read it.
-async fn record_changed(db: &Arc<Mutex<JobsDb>>, job: &JobRun, key: &str) -> Result<(), Stop> {
+pub(crate) async fn record_changed(
+    db: &Arc<Mutex<JobsDb>>,
+    job: &JobRun,
+    key: &str,
+) -> Result<(), Stop> {
     stop_if_shutting_down()?;
     if let Err(e) = db.lock().await.jobs().oneoff_count_changed(job.id) {
         warn!("maintenance: changed count failed for job #{}: {e}", job.id);

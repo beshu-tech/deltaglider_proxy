@@ -259,7 +259,18 @@ async fn a_raw_delta_write_drops_the_other_form_through_the_helper() {
     let keys = crate::deltaglider::store_deltas(&engine, "run", 1).await;
     let (_, filename) = keys[0].rsplit_once('/').unwrap();
     let object = crate::storage::StoredObject::Delta(filename);
-    let (bytes, _) = engine.open_raw("b", "run", object).await.unwrap();
+    let bytes: Vec<u8> = {
+        use futures::TryStreamExt;
+        let read = engine.open_raw_stream("b", "run", object).await.unwrap();
+        // small: a test delta of a few bytes.
+        read.stream
+            .try_fold(Vec::new(), |mut acc, c| async move {
+                acc.extend_from_slice(&c);
+                Ok(acc)
+            })
+            .await
+            .unwrap()
+    };
     let meta = engine.delta_meta("b", "run", filename).await.unwrap();
     for (prior, deletes) in [(CounterPrior::Absent, 0), (CounterPrior::Unknown, 1)] {
         fake.clear();

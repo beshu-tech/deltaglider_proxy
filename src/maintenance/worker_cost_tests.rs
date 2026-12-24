@@ -1210,6 +1210,71 @@ async fn an_object_that_needs_spool_at_a_full_spool_disk_defers_the_job() {
     assert_eq!(row.counters.failed, 0, "no failure is recorded: {row:?}");
 }
 
+/// A busy budget defers the ITEM, not the job: the walk goes on, tries the
+/// busy keys once more at its end, and counts the ones still busy.
+#[tokio::test]
+async fn a_busy_item_is_retried_once_and_counted_as_deferred() {
+    struct BusyAt {
+        always: &'static str,
+        once: &'static str,
+        seen: std::sync::Mutex<Vec<String>>,
+    }
+    impl ObjectVisitor for BusyAt {
+        async fn visit(
+            &self,
+            _engine: &Arc<crate::deltaglider::DynEngine>,
+            key: &str,
+            _listed: Option<crate::storage::ObjectVariant>,
+        ) -> Visit {
+            let mut seen = self.seen.lock().unwrap();
+            let first = !seen.iter().any(|k| k == key);
+            seen.push(key.to_string());
+            if key == self.always || (key == self.once && first) {
+                Visit::Busy("the budget is busy".into())
+            } else {
+                Visit::Done { bytes: 1 }
+            }
+        }
+    }
+    let e = env_own_spool(4).await;
+    let job = e.claim().await.unwrap();
+    let mut visitor = BusyAt {
+        always: "k-001.txt",
+        once: "k-002.txt",
+        seen: Default::default(),
+    };
+    let walked = run_count_then_walk(
+        &e.db,
+        &e.state,
+        Holder::test("inst"),
+        &job,
+        "test job",
+        &mut visitor,
+    )
+    .await
+    .unwrap_or_else(|stop| panic!("a busy item stopped the job: {stop:?}"));
+    let seen = visitor.seen.into_inner().unwrap();
+    let visits = |k: &str| seen.iter().filter(|s| *s == k).count();
+    assert_eq!(
+        (visits("k-001.txt"), visits("k-002.txt")),
+        (2, 2),
+        "{seen:?}"
+    );
+    assert_eq!(
+        (visits("k-000.txt"), visits("k-003.txt")),
+        (1, 1),
+        "{seen:?}"
+    );
+    let c = walked.c;
+    assert_eq!((c.done, c.failed, c.deferred), (3, 0, 1), "{c:?}");
+    assert_eq!(c.total, Some(4));
+    let row = e.db.lock().await.jobs().run(job.id).unwrap().unwrap();
+    assert_eq!(row.counters.deferred, 1, "{row:?}");
+    let (status, note) = crate::maintenance::settle_status(&row.counters);
+    assert_eq!(status, crate::config_db::job_store::RunStatus::Completed);
+    assert!(note.unwrap().starts_with("done with 1 deferred"));
+}
+
 /// A failed rewrite is the object's failure, except a retryable refusal of
 /// the spool disk gate that is in force now: that defers the job.
 #[test]
@@ -1223,10 +1288,10 @@ fn a_rewrite_error_defers_only_for_the_spool_gate() {
         rewrite_error_visit(&overloaded, why(), failed),
         Visit::Deferred(m) if m == "the spool disk is full"
     ));
-    // Overloaded with the gate open: a full budget, an object's failure.
+    // Overloaded with the gate open: a busy budget, the item waits for the retry.
     assert!(matches!(
         rewrite_error_visit(&overloaded, None, failed),
-        Visit::Failed(_)
+        Visit::Busy(m) if m == "busy"
     ));
     // Another error, even with the gate shut: the object's failure.
     assert!(matches!(

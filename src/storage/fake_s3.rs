@@ -93,6 +93,9 @@ pub(crate) struct FakeS3 {
     /// Object DELETEs ignore `If-Match`, as on a backend that honours the
     /// condition on PUT only ([`FakeS3::set_delete_if_match_ignored`]).
     delete_if_match_ignored: std::sync::atomic::AtomicBool,
+    /// A PUT with `If-Match` answers 501, as on a backend with no
+    /// conditional writes ([`FakeS3::set_put_if_match_unsupported`]).
+    put_if_match_unsupported: std::sync::atomic::AtomicBool,
     /// Conditions as Ceph RGW (Hetzner Object Storage) answers them
     /// ([`FakeS3::set_rgw_conditions`]).
     rgw_conditions: std::sync::atomic::AtomicBool,
@@ -280,6 +283,12 @@ impl FakeS3 {
     pub(crate) fn set_delete_if_match_ignored(&self, ignored: bool) {
         self.delete_if_match_ignored
             .store(ignored, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Answer a PUT with `If-Match` with 501 NotImplemented.
+    pub(crate) fn set_put_if_match_unsupported(&self, unsupported: bool) {
+        self.put_if_match_unsupported
+            .store(unsupported, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Answer conditions as Ceph RGW does (Hetzner Object Storage, hel1,
@@ -1015,6 +1024,13 @@ pub(crate) async fn start() -> (String, Arc<FakeS3>) {
                         let if_match = headers.get("if-match").and_then(|v| v.to_str().ok());
                         let if_none = headers.get("if-none-match").is_some();
                         let etag_now = current.as_ref().map(|o| o.etag.as_str());
+                        if method == Method::PUT
+                            && if_match.is_some()
+                            && f.put_if_match_unsupported
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            return (StatusCode::NOT_IMPLEMENTED, HeaderMap::new(), Vec::new());
+                        }
                         let failed = match method {
                             // RGW: the stored ETag without its quotes.
                             Method::PUT if f.rgw() => {

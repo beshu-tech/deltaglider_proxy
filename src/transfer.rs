@@ -922,6 +922,28 @@ async fn copy_object_once(
     })
 }
 
+/// The memory permit of a stream copy's parts: the most parts up to `want`
+/// that the budget grants while at most half of it is held (client bodies
+/// keep the other half). None granted: one part outside the budget, which is
+/// what the copy held at concurrency 1.
+fn part_permit(
+    budget: &crate::deltaglider::memory_budget::MemoryBudget,
+    want: usize,
+    part_size: u64,
+) -> (
+    Option<crate::deltaglider::memory_budget::MemoryPermit>,
+    usize,
+) {
+    let ceiling = budget.max_bytes() / 2;
+    for k in (1..=want.max(1)).rev() {
+        let bytes = (k as u64).saturating_mul(part_size);
+        if let Some(permit) = budget.try_reserve_within(bytes, ceiling) {
+            return (Some(permit), k);
+        }
+    }
+    (None, 1)
+}
+
 /// One pipelined part result: the upload receipt + (for buffering backends
 /// only) the part bytes retained for `complete`'s assembly.
 type PartUploadResult = (UploadedPart, Option<(i32, Bytes)>);
@@ -949,6 +971,13 @@ async fn stream_copy_passthrough(
         .unwrap_or(tuning.upload_concurrency)
         .clamp(1, 16);
     let spans = transfer_plan::plan_parts(total, part_size);
+    // The parts in memory at once: as many as the budget grants (held until
+    // the parts end), else one outside it.
+    let (part_permit, concurrency) = part_permit(
+        engine.memory_budget(),
+        concurrency.min(spans.len().max(1)),
+        part_size,
+    );
 
     let mut user_metadata = source_head.user_metadata.clone();
     if let Some(provenance) = request.provenance {
@@ -1060,6 +1089,8 @@ async fn stream_copy_passthrough(
             // small: part receipts. The part bytes are retained only for a non-native backend, and this path runs only for a native-multipart destination (`copy_object_once`).
             .try_collect()
             .await;
+    // No part is in memory any more: Complete and verify hold none.
+    drop(part_permit);
 
     let collected = match results {
         Ok(v) => v,
@@ -1204,10 +1235,20 @@ async fn fetch_part_once(
     })?;
 
     let expected = span.len();
-    let mut buf = BytesMut::with_capacity(expected.min(64 * 1024 * 1024) as usize);
+    // small: one part, its exact size, counted by the copy's memory permit.
+    let mut buf = BytesMut::with_capacity(expected as usize);
     let mut stream = stream;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| CopyError::body("part body stream error", e))?;
+        if (buf.len() + chunk.len()) as u64 > expected {
+            return Err(CopyError::new(
+                CopyClass::Permanent,
+                format!(
+                    "part {} overrun: expected {} bytes, got more (content_length={})",
+                    span.number, expected, content_length
+                ),
+            ));
+        }
         buf.extend_from_slice(&chunk);
     }
     let got = buf.len() as u64;
@@ -4124,6 +4165,79 @@ mod multipart_abort_tests {
             spy.aborts.lock().unwrap().len() == 1
         })
         .await;
+    }
+
+    /// A stream copy holds its parts on the memory budget, at most half of
+    /// it in all; with no grant it runs one part outside the budget.
+    #[test]
+    fn a_stream_copy_holds_its_parts_within_half_the_memory_budget() {
+        use crate::deltaglider::memory_budget::MemoryBudget;
+        let part = 1024 * 1024;
+        let budget = MemoryBudget::new(4 * part);
+        let (first, k) = part_permit(&budget, 4, part);
+        assert_eq!(k, 2, "half of a 4-part budget");
+        assert_eq!(budget.held_bytes(), 2 * part);
+        let (second, k) = part_permit(&budget, 4, part);
+        assert!(
+            second.is_none() && k == 1,
+            "the half is held: one part outside"
+        );
+        drop(first);
+        assert_eq!(budget.held_bytes(), 0);
+        let client = budget.try_reserve(3 * part).unwrap();
+        let (held, k) = part_permit(&budget, 4, part);
+        assert!(
+            held.is_none() && k == 1,
+            "client bodies hold more than the half"
+        );
+        drop(client);
+        let (none, k) = part_permit(&MemoryBudget::new(0), 4, part);
+        assert!(
+            none.is_none() && k == 1,
+            "a zero budget: one part at a time"
+        );
+        let roomy = MemoryBudget::new(64 * part);
+        let (_all, k) = part_permit(&roomy, 4, part);
+        assert_eq!(k, 4);
+    }
+
+    /// The parts' memory is held while they run and freed by a cut copy.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cut_stream_copy_frees_its_part_memory() {
+        let spy = AbortSpy::new(vec![7u8; 64]);
+        spy.slow_parts.store(true, Ordering::Relaxed);
+        let (engine, spy) = spy_engine(spy);
+        let meta = spy.src_meta.clone();
+        assert_eq!(engine.memory_budget().held_bytes(), 0);
+        let eng = engine.clone();
+        let task = tokio::spawn(async move {
+            let req = copy_request();
+            let lock = Arc::new(
+                eng.lock_object_write(
+                    req.permit,
+                    req.destination_bucket,
+                    req.destination_key,
+                    req.origin,
+                )
+                .await,
+            );
+            let _ = stream_copy_passthrough(&eng, &lock, req, &meta).await;
+        });
+        crate::test_wait::until("the copy reached its part upload", || {
+            spy.parts_started.load(Ordering::SeqCst) > 0
+        })
+        .await;
+        assert!(
+            engine.memory_budget().held_bytes() > 0,
+            "a running part is held on the memory budget"
+        );
+        task.abort();
+        let _ = task.await;
+        assert_eq!(
+            engine.memory_budget().held_bytes(),
+            0,
+            "the cut freed the parts"
+        );
     }
 
     /// A cut DURING the Complete request leaves no parts: the guard stays

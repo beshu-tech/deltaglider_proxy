@@ -308,10 +308,21 @@ struct Restamp {
     reserved: Option<crate::deltaglider::spool::SpoolReservation>,
 }
 
-/// What [`DeltaGliderEngine::restamp_prepare`] found.
-enum RestampPlan {
-    Ready(Box<Restamp>),
-    Mismatch { recorded: String, actual: String },
+/// A reference re-stamp that the heal job read and holds before its locks.
+struct HeldRestamp {
+    reservation: crate::deltaglider::spool::SpoolReservation,
+    file: crate::deltaglider::spool::Spool,
+    healed: FileMetadata,
+    /// The metadata of the version that was read.
+    head: FileMetadata,
+}
+
+/// Pure: is `again` (a read under the locks) still the version `held`?
+/// The backend version AND the stored facts: on S3 the version is the
+/// ETag, which a write of the same bytes keeps.
+fn same_reference_version(held: &FileMetadata, again: &FileMetadata) -> bool {
+    held.backend_version == again.backend_version
+        && crate::storage::same_stored_version(held, again)
 }
 
 /// What [`DeltaGliderEngine::heal_reference_metadata`] did.
@@ -325,6 +336,8 @@ pub enum ReferenceHeal {
     Healed(Box<FileMetadata>),
     /// The bytes do not match the recorded SHA-256: left as they are.
     Mismatch { recorded: String, actual: String },
+    /// Written by another writer after the heal read it: left as it is.
+    Changed,
 }
 
 #[cfg(test)]
@@ -1764,17 +1777,9 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
              so replication stops re-copying this deltaspace",
             bucket, deltaspace_id
         );
-        let plan = match self
-            .restamp_prepare(bucket, deltaspace_id, &ref_meta, put.body.held(), false)
-            .await?
-        {
-            RestampPlan::Ready(plan) => plan,
-            RestampPlan::Mismatch { .. } => {
-                return Err(EngineError::Storage(StorageError::Other(format!(
-                    "reference {bucket}/{deltaspace_id}: a heal with no verify found a mismatch"
-                ))))
-            }
-        };
+        let plan = self
+            .restamp_prepare(bucket, deltaspace_id, &ref_meta, put.body.held())
+            .await?;
         put.lock.begin_commit();
         // counter: unchanged (the same bytes under repaired metadata).
         xnode
@@ -1794,17 +1799,14 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     }
 
     /// Read a reference and hash it: the bytes to re-stamp and the metadata
-    /// to stamp them with. It writes nothing. With `verify`, bytes that do
-    /// not match the recorded SHA-256 are left as they are
-    /// ([`RestampPlan::Mismatch`]).
+    /// to stamp them with. It writes nothing.
     async fn restamp_prepare(
         &self,
         bucket: &str,
         deltaspace_id: &str,
         ref_meta: &FileMetadata,
         held: Option<&crate::deltaglider::spool::Spool>,
-        verify: bool,
-    ) -> Result<RestampPlan, EngineError> {
+    ) -> Result<Box<Restamp>, EngineError> {
         // A backend body ends at its rate rule (`body_stream`, `StallPolicy::for_transfer`): the
         // request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
@@ -1827,12 +1829,6 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             .await?;
         source.write_to(spool.path()).await?;
         let (sha256, md5, size) = Self::hash_spool_file(spool.path()).await?;
-        if verify && !ref_meta.file_sha256.is_empty() && ref_meta.file_sha256 != sha256 {
-            return Ok(RestampPlan::Mismatch {
-                recorded: ref_meta.file_sha256.clone(),
-                actual: sha256,
-            });
-        }
         let healed = FileMetadata::new_reference(
             Self::INTERNAL_REFERENCE_NAME.to_string(),
             // source_name is cosmetic (display/label only; not used by decode,
@@ -1848,17 +1844,19 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let reserved = self
             .reserve_storage_spool(bucket, size, false, held_all)
             .await?;
-        Ok(RestampPlan::Ready(Box::new(Restamp {
+        Ok(Box::new(Restamp {
             spool,
             healed,
             reserved,
-        })))
+        }))
     }
 
-    /// The metadata heal job's step for one deltaspace: under the deltaspace
-    /// locks, re-stamp a reference whose type, SHA-256 or size is missing,
-    /// from its own bytes. A reference whose bytes do not match its recorded
-    /// SHA-256 stays as it is (its deltas may not decode against it).
+    /// The metadata heal job's step for one deltaspace: re-stamp a reference
+    /// whose type, SHA-256 or size is missing, from its own bytes. The bytes
+    /// are read, held in a spool file and hashed BEFORE the deltaspace
+    /// locks; under them, the write lands only while the reference is still
+    /// the version that was read. A reference whose bytes do not match its
+    /// recorded SHA-256 stays as it is (its deltas may not decode against it).
     pub async fn heal_reference_metadata(
         &self,
         admitted: &crate::maintenance::gate::Admitted,
@@ -1866,47 +1864,136 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         deltaspace_id: &str,
     ) -> Result<ReferenceHeal, EngineError> {
         admitted.check(bucket, crate::maintenance::gate::WriteKind::FreesSpace);
-        let _lock = self.acquire_prefix_lock(bucket, deltaspace_id).await;
-        let xnode = self.acquire_reference_lock(bucket, deltaspace_id).await?;
-        let read = match xnode.observed_reference() {
-            Some(observed) => observed,
-            None => {
-                self.reference_metadata_if_present(bucket, deltaspace_id)
-                    .await?
+        let held = match self.restamp_hold(bucket, deltaspace_id).await? {
+            Ok(held) => held,
+            Err(outcome) => return Ok(outcome),
+        };
+        // From the first lock on, nothing waits for a budget.
+        crate::deltaglider::spool::commit_scope(async {
+            let _lock = self.acquire_prefix_lock(bucket, deltaspace_id).await;
+            let xnode = self.acquire_reference_lock(bucket, deltaspace_id).await?;
+            let read = match xnode.observed_reference() {
+                Some(observed) => observed,
+                None => {
+                    self.reference_metadata_if_present(bucket, deltaspace_id)
+                        .await?
+                }
+            };
+            let Some(read) = read else {
+                return Ok(ReferenceHeal::Absent);
+            };
+            if !Self::reference_metadata_is_corrupt(&read) {
+                return Ok(ReferenceHeal::Healthy);
             }
-        };
-        let Some(read) = read else {
-            return Ok(ReferenceHeal::Absent);
-        };
-        if !Self::reference_metadata_is_corrupt(&read) {
-            return Ok(ReferenceHeal::Healthy);
-        }
-        // The job awaits this write to its end under its own locks and no client
-        // waits on it: it has no store to cut (see `restamp_prepare`).
-        let plan = match self
-            .restamp_prepare(bucket, deltaspace_id, &read, None, true)
-            .await?
-        {
-            RestampPlan::Ready(plan) => plan,
-            RestampPlan::Mismatch { recorded, actual } => {
-                return Ok(ReferenceHeal::Mismatch { recorded, actual })
+            if !same_reference_version(&held.head, &read) {
+                return Ok(ReferenceHeal::Changed);
             }
-        };
-        // counter: unchanged (the same bytes under repaired metadata).
-        xnode
-            .put_reference_from_file(
-                &*self.storage,
-                bucket,
-                deltaspace_id,
-                plan.spool.path(),
-                &plan.healed,
-                SpoolBudget::new(&self.spool, Some(&plan.spool), plan.reserved.as_ref()),
+            // The job awaits this write to its end under its own locks and no
+            // client waits on it: it has no store to cut.
+            // counter: unchanged (the same bytes under repaired metadata).
+            xnode
+                .put_reference_from_file(
+                    &*self.storage,
+                    bucket,
+                    deltaspace_id,
+                    held.file.path(),
+                    &held.healed,
+                    SpoolBudget::new(&self.spool, None, Some(&held.reservation)),
+                )
+                .await?;
+            self.cache
+                .invalidate(&self.cache_key(bucket, deltaspace_id));
+            self.forget_reference_files(bucket, deltaspace_id);
+            Ok(ReferenceHeal::Healed(Box::new(held.healed)))
+        })
+        .await
+    }
+
+    /// With no lock held: read a corrupt reference into a spool file of one
+    /// reservation (its write's temp file included) and hash it. A busy
+    /// spool is tried again after a short sleep, the source closed in
+    /// between; then `Overloaded`. `Err(outcome)`: nothing to write.
+    async fn restamp_hold(
+        &self,
+        bucket: &str,
+        deltaspace_id: &str,
+    ) -> Result<Result<HeldRestamp, ReferenceHeal>, EngineError> {
+        let mut backoff = crate::deltaglider::held::Backoff::new();
+        loop {
+            let Some(head) = self
+                .reference_metadata_if_present(bucket, deltaspace_id)
+                .await?
+            else {
+                return Ok(Err(ReferenceHeal::Absent));
+            };
+            if !Self::reference_metadata_is_corrupt(&head) {
+                return Ok(Err(ReferenceHeal::Healthy));
+            }
+            // The size from the read itself: a broken reference may record none.
+            let source = self
+                .storage
+                .open_reference_source(bucket, deltaspace_id)
+                .await?;
+            if let (Some(a), Some(b)) = (&head.backend_version, &source.metadata.backend_version) {
+                if a != b {
+                    return Ok(Err(ReferenceHeal::Changed));
+                }
+            }
+            let object = crate::deltaglider::ingest::Destination::Object;
+            let extra = self.storage_spool_extra(bucket, object, source.size).await;
+            let plan = source.size.max(1) + extra;
+            crate::deltaglider::held::plan_fits(
+                plan,
+                self.spool.max_bytes(),
+                self.spool.backend_share_bytes(),
             )
-            .await?;
-        self.cache
-            .invalidate(&self.cache_key(bucket, deltaspace_id));
-        self.forget_reference_files(bucket, deltaspace_id);
-        Ok(ReferenceHeal::Healed(Box::new(plan.healed)))
+            .map_err(|why| {
+                EngineError::SpoolTooSmall(format!(
+                    "reference {bucket}/{deltaspace_id} cannot be healed: {why}"
+                ))
+            })?;
+            let admission = self.admit_new_spool_write(HeldSpool::NOTHING)?;
+            let reserved = self
+                .reserve_ingest_spool(plan, admission, super::resources::SpoolWait::Now)
+                .await;
+            let reservation = match reserved {
+                Ok(r) => r,
+                Err(_) => {
+                    drop(source);
+                    if backoff.wait().await {
+                        continue;
+                    }
+                    return Err(EngineError::Overloaded(
+                        crate::deltaglider::held::BUDGET_BUSY.into(),
+                    ));
+                }
+            };
+            let file = reservation.file().map_err(StorageError::Io)?;
+            // A backend body ends at its rate rule: the request's total clock waits.
+            let _total_clock = crate::request_deadline::pause();
+            source.write_to(file.path()).await?;
+            let (sha256, md5, size) = Self::hash_spool_file(file.path()).await?;
+            if !head.file_sha256.is_empty() && head.file_sha256 != sha256 {
+                return Ok(Err(ReferenceHeal::Mismatch {
+                    recorded: head.file_sha256.clone(),
+                    actual: sha256,
+                }));
+            }
+            let healed = FileMetadata::new_reference(
+                Self::INTERNAL_REFERENCE_NAME.to_string(),
+                Self::INTERNAL_REFERENCE_NAME.to_string(),
+                sha256,
+                md5,
+                size,
+                head.content_type.clone(),
+            );
+            return Ok(Ok(HeldRestamp {
+                reservation,
+                file,
+                healed,
+                head,
+            }));
+        }
     }
 
     /// Stream-hash a spool file → (sha256_hex, md5_hex, byte_len). Bounded
@@ -3957,7 +4044,7 @@ mod review2_tests {
             );
             let plan = tokio::time::timeout(
                 std::time::Duration::from_secs(3),
-                engine.restamp_prepare("b", "x", &ref_meta, client_body.as_ref(), false),
+                engine.restamp_prepare("b", "x", &ref_meta, client_body.as_ref()),
             )
             .await
             .expect("the heal waited for a budget that never comes");

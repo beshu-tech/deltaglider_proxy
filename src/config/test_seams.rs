@@ -160,6 +160,9 @@ pub enum RewriteStall {
     /// takes the object's write lock (a write through the same instance
     /// lands in the window).
     BeforeLock,
+    /// `after-hold`: after the rewrite read and held the body, before it
+    /// takes its first lock.
+    AfterHold,
     /// `before-write`: after the rewrite's read, before its conditional
     /// write, inside the object's locks (a write from another instance
     /// lands in the window).
@@ -182,6 +185,7 @@ impl RewriteStallSeam {
         let mut parts = v.trim().splitn(3, ':');
         let point = match parts.next()?.trim() {
             "before-lock" => RewriteStall::BeforeLock,
+            "after-hold" => RewriteStall::AfterHold,
             "before-write" => RewriteStall::BeforeWrite,
             _ => return None,
         };

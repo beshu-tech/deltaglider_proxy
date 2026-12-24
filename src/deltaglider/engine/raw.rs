@@ -43,25 +43,6 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         self.storage.open_object(bucket, prefix, object).await
     }
 
-    pub(super) async fn open_raw(
-        &self,
-        bucket: &str,
-        prefix: &str,
-        object: crate::storage::StoredObject<'_>,
-    ) -> Result<(Vec<u8>, FileMetadata), StorageError> {
-        use futures::TryStreamExt;
-        let crate::storage::ObjectRead {
-            stream, metadata, ..
-        } = self.storage.open_object(bucket, prefix, object).await?;
-        let data = stream
-            .try_fold(Vec::new(), |mut acc, chunk| async move {
-                acc.extend_from_slice(&chunk);
-                Ok(acc)
-            })
-            .await?;
-        Ok((data, metadata))
-    }
-
     /// Write a delta blob + metadata verbatim into a deltaspace. Call it
     /// inside [`Self::with_dest_prefix_lock`]; outside it, multi-instance
     /// refuses. `gate`: the key's write lock, taken BEFORE the deltaspace

@@ -664,15 +664,6 @@ impl SmallBody {
         let limit = crate::storage::encrypting::v2::stored_len(plain.limit).unwrap_or(u64::MAX);
         SmallLimit(limit).body(ciphertext)
     }
-
-    /// The re-encrypt rewrite's whole stored blob, until it streams through
-    /// spool files (a follow-up). Named only in `engine/rewrite.rs` (guard).
-    pub(crate) fn whole_blob_for_rewrite(data: Bytes) -> SmallBody {
-        SmallBody {
-            data,
-            limit: u64::MAX,
-        }
-    }
 }
 
 impl std::ops::Deref for SmallBody {

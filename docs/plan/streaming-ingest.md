@@ -138,12 +138,14 @@ body, so nothing is stored and both budgets are whole again.
 - **Transfer delta fast path**: done. `transfer/fast_path.rs` reads a body
   above the spool threshold into a spool file before the lock, and every
   in-memory write body is a `SmallBody` (at most the threshold).
-- **Re-encrypt rewrite** (`engine/rewrite.rs`, `open_raw`): deltas and
-  references are read whole and sealed again. Same spool conversion.
+- **Re-encrypt rewrite and reference heal**: done. `engine/held.rs` holds a
+  body above the spool threshold in a spool file, before the first lock; a
+  busy budget defers the item (`deferred` counter), never waits under a lock.
 - **S3 objects above 5 GiB**: native multipart upload from a file, and an early
   refusal of a single PUT above the backend's maximum.
 - **Allocator memory-bound test binary**: `tests/memory_bound` pins the peak
-  heap of the server-side copies. Large PUT, multipart and delta GET cases
+  heap of the server-side copies and the re-encrypt rewrites. Large PUT,
+  multipart and delta GET cases
   are still to add.
 - **copy.rs small copy**: a small source range is still copied out of the
   retrieved buffer (bounded by the threshold).

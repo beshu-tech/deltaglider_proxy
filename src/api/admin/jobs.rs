@@ -465,6 +465,10 @@ pub(super) fn maintenance_job_view(j: &JobRun, blocker: Option<&JobRun>) -> JobV
         // The objects that the job sealed for the current bucket name.
         detail["relocated"] = j.counters.relocated.into();
     }
+    if j.counters.deferred > 0 {
+        // Items whose budget stayed busy: a later run does them.
+        detail["deferred"] = j.counters.deferred.into();
+    }
     // A verify is named after its rule; every other one-off after its bucket.
     let name = detail
         .get("rule")

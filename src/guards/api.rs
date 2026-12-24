@@ -932,9 +932,10 @@ fn a_size_limit_refuses_through_one_function() {
         "src/storage/traits.rs",
         "src/transfer.rs",
     ];
-    let overloaded: [&str; 9] = [
+    let overloaded: [&str; 10] = [
         "src/api/admin/error.rs",
         "src/api/admin/objects.rs",
+        "src/deltaglider/engine/held.rs",
         "src/deltaglider/engine/mod.rs",
         "src/deltaglider/engine/resources.rs",
         "src/deltaglider/engine/store.rs",
@@ -984,8 +985,10 @@ fn a_size_limit_refuses_through_one_function() {
                 ("src/api/admin/error.rs", 1),
                 ("src/api/admin/objects.rs", 1),
                 ("src/api/body_ingest.rs", 1),
+                ("src/deltaglider/engine/held.rs", 1),
                 ("src/deltaglider/engine/mod.rs", 4),
                 ("src/deltaglider/engine/resources.rs", 2),
+                ("src/deltaglider/engine/store.rs", 1),
                 ("src/deltaglider/ingest.rs", 4),
                 ("src/transfer.rs", 2),
             ],

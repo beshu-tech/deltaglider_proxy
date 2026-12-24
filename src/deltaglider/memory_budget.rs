@@ -95,15 +95,27 @@ impl MemoryBudget {
     /// `bytes` of the budget now, or `None`. Never waits. An empty body
     /// costs nothing and is always granted: it has no bytes to put on disk.
     pub fn try_reserve(&self, bytes: u64) -> Option<MemoryPermit> {
+        self.try_reserve_within(bytes, u64::MAX)
+    }
+
+    /// `bytes` of the budget now, or `None`, while everything held stays at
+    /// most `ceiling` bytes (and the budget). Never waits.
+    pub fn try_reserve_within(&self, bytes: u64, ceiling: u64) -> Option<MemoryPermit> {
         let inner = &self.0;
         let kib = bytes.div_ceil(KIB);
         if inner.max_kib == 0 && kib > 0 {
             return None;
         }
+        // u64::MAX = no ceiling: whole KiB would round it below a u64::MAX body.
+        let limit = if ceiling == u64::MAX {
+            inner.max_kib
+        } else {
+            inner.max_kib.min(ceiling / KIB)
+        };
         let held = inner
             .held_kib
             .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
-                held.checked_add(kib).filter(|&n| n <= inner.max_kib)
+                held.checked_add(kib).filter(|&n| n <= limit)
             })
             .ok()?
             + kib;
@@ -114,8 +126,7 @@ impl MemoryBudget {
         })
     }
 
-    /// The budget, in bytes (a multiple of KiB). Tests only.
-    #[cfg(test)]
+    /// The budget, in bytes (a multiple of KiB).
     pub fn max_bytes(&self) -> u64 {
         self.0.max_kib.saturating_mul(KIB)
     }
@@ -169,6 +180,23 @@ mod tests {
             "0 sends every other body to the spool"
         );
         assert!(MemoryBudget::unbounded().try_reserve(u64::MAX).is_some());
+    }
+
+    #[test]
+    fn a_ceiling_bounds_what_is_held_in_all() {
+        let budget = MemoryBudget::new(10 * KIB);
+        let _a = budget.try_reserve(4 * KIB).unwrap();
+        assert!(
+            budget.try_reserve_within(2 * KIB, 5 * KIB).is_none(),
+            "4 + 2 > 5"
+        );
+        let b = budget.try_reserve_within(KIB, 5 * KIB).unwrap();
+        assert_eq!(budget.held_bytes(), 5 * KIB);
+        drop(b);
+        assert!(budget.try_reserve_within(KIB, u64::MAX).is_some());
+        assert!(MemoryBudget::new(0)
+            .try_reserve_within(1, u64::MAX)
+            .is_none());
     }
 
     #[test]

@@ -146,6 +146,43 @@ impl Rig {
             .is_some()
     }
 
+    /// The re-encrypt rewrite of the stored delta at `key`; its plaintext size.
+    pub async fn rewrite_delta(&self, bucket: &str, key: &str) -> u64 {
+        let k = crate::types::ObjectKey::parse(bucket, key);
+        let read = self
+            .engine
+            .delta_meta(bucket, &k.prefix, &k.filename)
+            .await
+            .expect("delta head");
+        let rewrite = self.engine.rewrite_object_if_unchanged(
+            &self.admitted,
+            bucket,
+            key,
+            crate::storage::ObjectVariant::Delta,
+            &read,
+            crate::deltaglider::Unconditional::Refused,
+        );
+        match crate::deltaglider::spool::as_background(rewrite).await {
+            Ok(crate::deltaglider::Rewritten::Done { bytes }) => bytes,
+            other => panic!("delta rewrite: {other:?}"),
+        }
+    }
+
+    /// The re-encrypt rewrite of the reference of folder `prefix`; its plaintext size.
+    pub async fn rewrite_reference(&self, bucket: &str, prefix: &str) -> u64 {
+        let rewrite = self.engine.rewrite_reference_if_unchanged(
+            &self.admitted,
+            bucket,
+            prefix,
+            |_| true,
+            crate::deltaglider::Unconditional::Refused,
+        );
+        match crate::deltaglider::spool::as_background(rewrite).await {
+            Ok(Some((crate::deltaglider::Rewritten::Done { bytes }, _))) => bytes,
+            other => panic!("reference rewrite: {:?}", other.map(|o| o.map(|(r, _)| r))),
+        }
+    }
+
     /// The re-stamp of a destination delta whose metadata a backend
     /// stripped, run on the stored delta at `key`.
     pub async fn heal(&self, bucket: &str, key: &str) {

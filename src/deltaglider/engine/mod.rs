@@ -29,6 +29,7 @@ mod buckets;
 pub(crate) mod conditional;
 mod construction;
 mod delete;
+pub(crate) mod held;
 mod list;
 mod locking;
 mod metadata;
@@ -399,6 +400,9 @@ mod slow_backend_tests;
 /// The disk-level gate of new spool reservations.
 #[cfg(test)]
 mod disk_gate_tests;
+/// Held bodies: no lock while a budget is busy, no write over a newer version.
+#[cfg(test)]
+mod held_tests;
 
 /// `delete_batch`: request costs and the per-key contract.
 #[cfg(test)]

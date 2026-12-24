@@ -20,8 +20,8 @@
 use super::conditional::ObjectWriteGuard;
 use super::*;
 use crate::config::test_seams::RewriteStall;
+use crate::deltaglider::held::{HeldBlob, Holds, ReadError};
 use crate::deltaglider::ingest::BodyHashes;
-use crate::deltaglider::spool::HeldSpool;
 use crate::storage::{ObjectVariant, PutBody, RewriteTarget, StoredObject, StoredWrite, WriteIf};
 
 /// What a rewrite does on a backend without conditional writes (S3 501).
@@ -66,12 +66,6 @@ fn conditional_outcome(
     }
 }
 
-/// A passthrough body that a rewrite read: in memory, or in a spool file.
-struct ReadBody {
-    hashes: BodyHashes,
-    data: Option<Bytes>,
-}
-
 /// Pure: is `s` a bare MD5 in hex (32 hex digits)? A foreign object's
 /// fallback metadata carries its backend ETag there, which for a multipart
 /// upload is `<hex>-<parts>`.
@@ -104,6 +98,30 @@ fn rewrite_metadata(
     Ok(meta)
 }
 
+/// A stored body that a rewrite read and holds before its first lock, with
+/// the metadata of that read.
+struct HeldBody {
+    holds: Holds,
+    blob: HeldBlob,
+    hashes: Option<BodyHashes>,
+    meta: FileMetadata,
+}
+
+impl HeldBody {
+    fn put_body<'a>(&'a self, spool: &'a crate::deltaglider::spool::SpoolDir) -> PutBody<'a> {
+        self.blob.put_body(self.holds.spool(spool))
+    }
+}
+
+/// Pure: is `again` (a read under the lock) still the version that the
+/// held body was read at? The backend version AND the stored facts: on S3
+/// the version is the ETag, which a write of the same bytes keeps.
+fn same_version(held: &FileMetadata, again: &FileMetadata) -> bool {
+    held.backend_version.is_some()
+        && held.backend_version == again.backend_version
+        && crate::storage::same_stored_version(held, again)
+}
+
 impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// The metadata of ONE stored form of `key` (a HEAD on S3), `None` when
     /// it is absent.
@@ -120,11 +138,13 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     }
 
     /// Rewrite the stored form `form` of `key` in place, conditional on the
-    /// version that `read` (the caller's HEAD of that form) saw. Takes the
-    /// key's object write lock, and for a delta the deltaspace lock (and
-    /// the cross-instance reference lock), as every write of the object
-    /// does. The body is read in ONE request, which also names its version:
-    /// a version other than `read`'s is `Changed` without a write.
+    /// version that `read` (the caller's HEAD of that form) saw. The body is
+    /// read and held BEFORE any lock (memory up to the spool threshold, else
+    /// a spool file; a busy budget is retried with no lock held). Then it
+    /// takes the key's object write lock, and for a delta the deltaspace
+    /// lock (and the cross-instance reference lock), as every write of the
+    /// object does. A read of a version other than `read`'s is `Changed`
+    /// without a write.
     pub async fn rewrite_object_if_unchanged(
         &self,
         admitted: &crate::maintenance::gate::Admitted,
@@ -142,226 +162,214 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         };
         let (obj_key, deltaspace_id) = self.validated_key(bucket, key)?;
         let name = obj_key.filename.clone();
+        let at = (bucket, deltaspace_id.as_str(), name.as_str());
         test_stall(RewriteStall::BeforeLock, key).await;
-        let lock = self
-            .lock_object_write(admitted, bucket, key, crate::types::WriteOrigin::Job)
-            .await;
-        let out = match form {
-            ObjectVariant::Passthrough => {
-                let at = (bucket, deltaspace_id.as_str(), name.as_str());
-                self.rewrite_passthrough(&lock, at, read, &version, unconditional)
-                    .await?
-            }
-            ObjectVariant::Delta => {
-                let at = (bucket, deltaspace_id.as_str(), name.as_str());
-                let run = || self.rewrite_delta(&lock, at, &version, unconditional);
-                self.with_dest_prefix_lock(bucket, &deltaspace_id, run)
-                    .await?
-            }
+        let (object, bound, hashes) = match form {
+            ObjectVariant::Passthrough => (StoredObject::Passthrough(&name), read.file_size, true),
+            ObjectVariant::Delta => (StoredObject::Delta(&name), delta_bound(read), false),
         };
-        if matches!(out, Rewritten::Done { .. }) {
-            self.metadata_cache.invalidate(bucket, key);
-        }
-        drop(lock);
-        Ok(out)
-    }
-
-    async fn rewrite_passthrough(
-        &self,
-        lock: &ObjectWriteGuard,
-        (bucket, deltaspace_id, name): (&str, &str, &str),
-        read: &FileMetadata,
-        version: &str,
-        unconditional: Unconditional,
-    ) -> Result<Rewritten, EngineError> {
-        self.gate_rewrite(lock)?;
-        lock.covers(bucket, deltaspace_id, name)?;
-        let size = read.file_size;
-        // Large: the body goes through a spool file (bounded memory).
-        // Taken before the GET, so no response waits for budget.
-        let spool = if size > self.spool_threshold() {
-            // A rewrite stores bytes: a new write for the disk gate.
-            let admission = self.admit_new_spool_write(HeldSpool::NOTHING)?;
-            let spool = self.spool_acquire(size, admission).await?;
-            // The ciphertext file beside the body: decided from the size, BEFORE the GET.
-            self.storage_spool_fits(bucket, size, false, HeldSpool::of(&spool))
-                .await?;
-            Some(spool)
-        } else {
-            None
-        };
-        let opened = match self
-            .storage
-            .open_object(bucket, deltaspace_id, StoredObject::Passthrough(name))
-            .await
-        {
-            Ok(o) => o,
-            Err(StorageError::NotFound(_)) => return Ok(Rewritten::Changed),
-            Err(e) => return Err(e.into()),
-        };
-        if opened.metadata.backend_version.as_deref() != Some(version) {
+        let Some(held) = self
+            .hold_stored(at, object, bound, &version, hashes)
+            .await?
+        else {
             return Ok(Rewritten::Changed);
-        }
-        let body_meta = opened.metadata.clone();
-        let read_body = match &spool {
-            Some(spool) => {
-                Self::read_into_spool(opened.stream, spool, size, (bucket, name)).await?
-            }
-            None => Self::read_into_memory(opened.stream, size).await?,
         };
         // A body of another size than the HEAD said: another version.
-        let Some(ReadBody { hashes, data }) = read_body else {
+        if form == ObjectVariant::Passthrough && held.blob.len() != read.file_size {
             return Ok(Rewritten::Changed);
-        };
+        }
+        if form == ObjectVariant::Delta {
+            if let StorageInfo::Delta { delta_size, .. } = &held.meta.storage_info {
+                if *delta_size > 0 && *delta_size != held.blob.len() {
+                    return Err(EngineError::Storage(StorageError::Other(format!(
+                        "{bucket}/{deltaspace_id}/{name}.delta holds {} bytes, its metadata \
+                         names {delta_size}; not rewritten",
+                        held.blob.len()
+                    ))));
+                }
+            }
+        }
         // Counted only now: the body was opened, matched the version and
         // was read in full, so a Changed or NotFound rewrite counts none.
         if let Some(m) = self.metrics() {
-            m.rewrite_bodies_total
-                .with_label_values(&[if spool.is_some() { "spool" } else { "memory" }])
-                .inc();
+            let label = if held.blob.in_memory() {
+                "memory"
+            } else {
+                "spool"
+            };
+            m.rewrite_bodies_total.with_label_values(&[label]).inc();
         }
-        let meta = rewrite_metadata(&body_meta, Some(&hashes))?;
-        // The encrypting wrapper's ciphertext file, reserved now (a storage
-        // write never waits for budget).
-        let reserved = match &spool {
-            Some(s) => {
-                self.reserve_storage_spool(bucket, size, false, HeldSpool::of(s))
+        after_hold(key).await;
+        // From the first lock on, nothing waits for a budget.
+        crate::deltaglider::spool::commit_scope(async {
+            let lock = self
+                .lock_object_write(admitted, bucket, key, crate::types::WriteOrigin::Job)
+                .await;
+            let out = match form {
+                ObjectVariant::Passthrough => {
+                    self.write_passthrough(&lock, at, &held, &version, unconditional)
+                        .await?
+                }
+                ObjectVariant::Delta => {
+                    let run = || self.write_delta(&lock, at, &held, &version, unconditional);
+                    self.with_dest_prefix_lock(bucket, &deltaspace_id, run)
+                        .await?
+                }
+            };
+            if matches!(out, Rewritten::Done { .. }) {
+                self.metadata_cache.invalidate(bucket, key);
+            }
+            drop(lock);
+            Ok(out)
+        })
+        .await
+    }
+
+    /// Before any lock: reserve the budget of a body of at most `bound`
+    /// bytes (busy → retried with no lock held), then open `object` and read
+    /// it into the hold. `None`: it is gone, or it is another version than
+    /// `version`. A body larger than `bound` at that version is an error.
+    async fn hold_stored(
+        &self,
+        (bucket, deltaspace_id, name): (&str, &str, &str),
+        object: StoredObject<'_>,
+        bound: u64,
+        version: &str,
+        hashes: bool,
+    ) -> Result<Option<HeldBody>, EngineError> {
+        let mut holds = self.reserve_holds_with_backoff(bucket, &[bound]).await?;
+        let opened = match self
+            .storage
+            .open_object(bucket, deltaspace_id, object)
+            .await
+        {
+            Ok(o) => o,
+            Err(StorageError::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if opened.metadata.backend_version.as_deref() != Some(version) {
+            return Ok(None);
+        }
+        let meta = opened.metadata.clone();
+        let read = match holds.read(0, opened.stream, hashes).await {
+            Ok(r) => r,
+            Err(ReadError::Overrun) => {
+                return Err(EngineError::Storage(StorageError::Other(format!(
+                    "{bucket}/{deltaspace_id}/{name} holds more than its metadata names \
+                     ({bound} bytes); not rewritten"
+                ))))
+            }
+            Err(ReadError::Source(e)) => return Err(e.into()),
+            Err(ReadError::Spool(e)) => return Err(StorageError::Io(e).into()),
+        };
+        Ok(Some(HeldBody {
+            holds,
+            blob: read.blob,
+            hashes: read.hashes,
+            meta,
+        }))
+    }
+
+    /// Under the lock, before a write without its condition: is the stored
+    /// form still the version that the held body was read at?
+    async fn still_held_version(
+        &self,
+        (bucket, deltaspace_id, name): (&str, &str, &str),
+        form: Option<ObjectVariant>,
+        held: &HeldBody,
+    ) -> Result<bool, EngineError> {
+        let again = match form {
+            Some(form) => {
+                self.stored_form_metadata(bucket, deltaspace_id, name, form)
                     .await?
             }
-            None => None,
-        };
-        let data = match data {
-            Some(d) => Some(self.small_body(d)?),
-            None => None,
-        };
-        let body = || match (&spool, &data) {
-            (Some(s), _) => PutBody::File {
-                path: s.path(),
-                spool: crate::deltaglider::spool::SpoolBudget::new(
-                    &self.spool,
-                    Some(s),
-                    reserved.as_ref(),
-                ),
+            None => match self
+                .storage
+                .get_reference_metadata(bucket, deltaspace_id)
+                .await
+            {
+                Ok(m) => Some(m),
+                Err(StorageError::NotFound(_)) => None,
+                Err(e) => return Err(e.into()),
             },
-            (None, Some(d)) => PutBody::Bytes(d.clone()),
-            (None, None) => unreachable!("a body in memory or in a spool file"),
         };
+        Ok(again.is_some_and(|again| same_version(&held.meta, &again)))
+    }
+
+    async fn write_passthrough(
+        &self,
+        lock: &ObjectWriteGuard,
+        at: (&str, &str, &str),
+        held: &HeldBody,
+        version: &str,
+        unconditional: Unconditional,
+    ) -> Result<Rewritten, EngineError> {
+        let (bucket, deltaspace_id, name) = at;
+        self.gate_rewrite(lock)?;
+        lock.covers(bucket, deltaspace_id, name)?;
+        let size = held.blob.len();
+        let meta = rewrite_metadata(&held.meta, held.hashes.as_ref())?;
         test_stall(RewriteStall::BeforeWrite, name).await;
         let target = RewriteTarget::Passthrough { name };
         let out = self
             .storage
-            .put_if_unchanged(bucket, deltaspace_id, target, body(), &meta, version)
+            .put_if_unchanged(
+                bucket,
+                deltaspace_id,
+                target,
+                held.put_body(&self.spool),
+                &meta,
+                version,
+            )
             .await?;
         if let Some(done) = conditional_outcome(out, size, unconditional, bucket)? {
             return Ok(done);
         }
+        if !self
+            .still_held_version(at, Some(ObjectVariant::Passthrough), held)
+            .await?
+        {
+            return Ok(Rewritten::Changed);
+        }
         let target = StoredWrite::Passthrough { name };
         self.storage
-            .put_object(bucket, deltaspace_id, target, body(), &meta)
+            .put_object(
+                bucket,
+                deltaspace_id,
+                target,
+                held.put_body(&self.spool),
+                &meta,
+            )
             .await?;
         Ok(Rewritten::Done { bytes: size })
     }
 
-    /// A large passthrough body into `spool`, hashed on the way.
-    /// `Ok(None)`: it was not `size` bytes long.
-    async fn read_into_spool(
-        mut stream: crate::storage::ByteStream,
-        spool: &crate::deltaglider::spool::Spool,
-        size: u64,
-        (bucket, name): (&str, &str),
-    ) -> Result<Option<ReadBody>, EngineError> {
-        use crate::deltaglider::spool::SpoolFillError;
-        let fill = spool
-            .fill_from_stream(
-                &mut stream,
-                size,
-                crate::deltaglider::ingest::Sha256Need::Compute,
-            )
-            .await
-            .map_err(|e| match e {
-                SpoolFillError::Source(e) => EngineError::Storage(e),
-                SpoolFillError::Write(e) => EngineError::Storage(e.into()),
-                SpoolFillError::Overrun { .. } => EngineError::Storage(StorageError::Other(
-                    format!("{bucket}/{name} grew while it was read"),
-                )),
-            })?;
-        if fill.written != size {
-            return Ok(None);
-        }
-        Ok(Some(ReadBody {
-            hashes: fill.hashes,
-            data: None,
-        }))
-    }
-
-    /// A small passthrough body into memory. `Ok(None)`: it was not `size`
-    /// bytes long.
-    async fn read_into_memory(
-        stream: crate::storage::ByteStream,
-        size: u64,
-    ) -> Result<Option<ReadBody>, EngineError> {
-        use futures::TryStreamExt;
-        let data: Vec<u8> = stream
-            // small: the caller spools a body above the spool threshold
-            .try_fold(Vec::new(), |mut acc, chunk| async move {
-                acc.extend_from_slice(&chunk);
-                Ok(acc)
-            })
-            .await?;
-        if data.len() as u64 != size {
-            return Ok(None);
-        }
-        Ok(Some(ReadBody {
-            hashes: BodyHashes::of(&data, None),
-            data: Some(Bytes::from(data)),
-        }))
-    }
-
-    /// Under the deltaspace lock: the delta bytes, read and stored again.
-    async fn rewrite_delta(
+    /// Under the deltaspace lock: the held delta bytes, stored again.
+    async fn write_delta(
         &self,
         lock: &ObjectWriteGuard,
-        (bucket, deltaspace_id, name): (&str, &str, &str),
+        at: (&str, &str, &str),
+        held: &HeldBody,
         version: &str,
         unconditional: Unconditional,
     ) -> Result<Rewritten, EngineError> {
+        let (bucket, deltaspace_id, name) = at;
         self.gate_rewrite(lock)?;
         lock.covers(bucket, deltaspace_id, name)?;
-        let held = self
+        let xnode = self
             .held_reference_lock(bucket, deltaspace_id, "delta")
             .map_err(EngineError::Storage)?;
-        let (data, read) = match self
-            .open_raw(bucket, deltaspace_id, StoredObject::Delta(name))
-            .await
-        {
-            Ok(r) => r,
-            Err(StorageError::NotFound(_)) => return Ok(Rewritten::Changed),
-            Err(e) => return Err(e.into()),
-        };
-        if read.backend_version.as_deref() != Some(version) {
-            return Ok(Rewritten::Changed);
-        }
-        if let crate::types::StorageInfo::Delta { delta_size, .. } = &read.storage_info {
-            if *delta_size > 0 && *delta_size != data.len() as u64 {
-                return Err(EngineError::Storage(StorageError::Other(format!(
-                    "{bucket}/{deltaspace_id}/{name}.delta holds {} bytes, its metadata \
-                     names {delta_size}; not rewritten",
-                    data.len()
-                ))));
-            }
-        }
         // A delta's SHA-256 is the object's, not the delta's: no hashes.
-        let meta = rewrite_metadata(&read, None)?;
-        let bytes = data.len() as u64;
-        let data = crate::storage::SmallBody::whole_blob_for_rewrite(Bytes::from(data));
+        let meta = rewrite_metadata(&held.meta, None)?;
+        let bytes = held.blob.len();
         test_stall(RewriteStall::BeforeWrite, name).await;
-        let out = held
+        let out = xnode
             .rewrite_delta_if(
                 &*self.storage,
                 bucket,
                 deltaspace_id,
                 name,
-                crate::storage::PutBody::Bytes(data.clone()),
+                held.put_body(&self.spool),
                 &meta,
                 version,
             )
@@ -369,19 +377,27 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         if let Some(done) = conditional_outcome(out, bytes, unconditional, bucket)? {
             return Ok(done);
         }
-        let body = crate::storage::PutBody::Bytes(data);
-        held.put_delta(&*self.storage, bucket, deltaspace_id, name, body, &meta)
+        if !self
+            .still_held_version(at, Some(ObjectVariant::Delta), held)
+            .await?
+        {
+            return Ok(Rewritten::Changed);
+        }
+        let body = held.put_body(&self.spool);
+        xnode
+            .put_delta(&*self.storage, bucket, deltaspace_id, name, body, &meta)
             .await?;
         Ok(Rewritten::Done { bytes })
     }
 
     /// Rewrite reference.bin of `prefix` in place, when `needs(meta)` says
-    /// its at-rest state is not the desired one. Call it inside
-    /// [`Self::with_dest_prefix_lock`] (the lock every reference write
-    /// takes). The body and its version come from ONE read; the write is
-    /// conditional on that version. `Ok(None)`: no reference, or it needs
-    /// no rewrite; `Ok(Some((outcome, read)))`: the metadata it was read
-    /// with, for the caller's report.
+    /// its at-rest state is not the desired one. The body is read and held
+    /// BEFORE any lock; then it takes [`Self::with_dest_prefix_lock`] (the
+    /// lock every reference write takes) itself, so a caller holds no lock.
+    /// The write is conditional on the version that the read named.
+    /// `Ok(None)`: no reference, or it needs no rewrite;
+    /// `Ok(Some((outcome, read)))`: the metadata it was read with, for the
+    /// caller's report.
     pub async fn rewrite_reference_if_unchanged(
         &self,
         admitted: &crate::maintenance::gate::Admitted,
@@ -391,48 +407,132 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         unconditional: Unconditional,
     ) -> Result<Option<(Rewritten, FileMetadata)>, EngineError> {
         admitted.check(bucket, crate::maintenance::gate::WriteKind::Store);
-        let held = self
-            .held_reference_lock(bucket, prefix, "reference")
-            .map_err(EngineError::Storage)?;
-        let (data, read) = match self.open_raw(bucket, prefix, StoredObject::Reference).await {
-            Ok(r) => r,
+        let head = match self.storage.get_reference_metadata(bucket, prefix).await {
+            Ok(m) => m,
             Err(StorageError::NotFound(_)) => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        if !needs(&read) {
+        if !needs(&head) {
             return Ok(None);
         }
-        let Some(version) = read.backend_version.clone() else {
+        let Some(version) = head.backend_version.clone() else {
             return Err(EngineError::Storage(StorageError::Other(format!(
                 "reference.bin of {bucket}/{prefix}: the read named no stored version, \
                  and a rewrite is conditional on one"
             ))));
         };
-        let hashes = BodyHashes::of(&data, None);
-        let meta = rewrite_metadata(&read, Some(&hashes))?;
-        let bytes = data.len() as u64;
-        let data = crate::storage::SmallBody::whole_blob_for_rewrite(Bytes::from(data));
+        let bound = match head.file_size {
+            0 => self.reference_stored_size(bucket, prefix).await?,
+            n => n,
+        };
+        let at = (bucket, prefix, "reference.bin");
+        let Some(held) = self
+            .hold_stored(at, StoredObject::Reference, bound, &version, true)
+            .await?
+        else {
+            return Ok(Some((Rewritten::Changed, head)));
+        };
+        let meta = rewrite_metadata(&held.meta, held.hashes.as_ref())?;
+        after_hold(prefix).await;
+        let outcome = crate::deltaglider::spool::commit_scope(self.with_dest_prefix_lock(
+            bucket,
+            prefix,
+            || self.write_reference(at, &held, &meta, &version, unconditional),
+        ))
+        .await?;
+        Ok(Some((outcome, held.meta)))
+    }
+
+    /// The stored size of reference.bin: the bound of a reference whose
+    /// metadata records no size (one GET, closed before the hold).
+    async fn reference_stored_size(&self, bucket: &str, prefix: &str) -> Result<u64, EngineError> {
+        let opened = self
+            .storage
+            .open_object(bucket, prefix, StoredObject::Reference)
+            .await?;
+        Ok(opened.stored_total)
+    }
+
+    /// Under the deltaspace locks: the held reference, stored again.
+    async fn write_reference(
+        &self,
+        at: (&str, &str, &str),
+        held: &HeldBody,
+        meta: &FileMetadata,
+        version: &str,
+        unconditional: Unconditional,
+    ) -> Result<Rewritten, EngineError> {
+        let (bucket, prefix, _) = at;
+        let xnode = self
+            .held_reference_lock(bucket, prefix, "reference")
+            .map_err(EngineError::Storage)?;
+        let bytes = held.blob.len();
         self.forget_reference_files(bucket, prefix);
-        let out = held
+        let out = xnode
             .rewrite_reference_if(
                 &*self.storage,
                 bucket,
                 prefix,
-                crate::storage::PutBody::Bytes(data.clone()),
-                &meta,
-                &version,
+                held.put_body(&self.spool),
+                meta,
+                version,
             )
             .await?;
         let outcome = match conditional_outcome(out, bytes, unconditional, bucket)? {
             Some(done) => done,
+            None if !self.still_held_version(at, None, held).await? => Rewritten::Changed,
             None => {
-                held.put_reference(&*self.storage, bucket, prefix, &data, &meta)
-                    .await?;
+                match &held.blob {
+                    HeldBlob::Memory { data, .. } => {
+                        xnode
+                            .put_reference(&*self.storage, bucket, prefix, data, meta)
+                            .await?
+                    }
+                    HeldBlob::Spooled { file, .. } => {
+                        let spool = held.holds.spool(&self.spool);
+                        xnode
+                            .put_reference_from_file(
+                                &*self.storage,
+                                bucket,
+                                prefix,
+                                file.path(),
+                                meta,
+                                spool,
+                            )
+                            .await?
+                    }
+                }
                 Rewritten::Done { bytes }
             }
         };
         self.forget_reference_files(bucket, prefix);
-        Ok(Some((outcome, read)))
+        Ok(outcome)
+    }
+}
+
+/// The bound of a delta's held body: its recorded delta size, else the
+/// object's size (a stored delta is smaller than its object).
+fn delta_bound(read: &FileMetadata) -> u64 {
+    match &read.storage_info {
+        StorageInfo::Delta { delta_size, .. } if *delta_size > 0 => *delta_size,
+        _ => read.file_size,
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// A test's hook between the hold and the first lock: the rewrite
+    /// notifies the first, then waits for the second.
+    pub(crate) static AFTER_HOLD: (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+}
+
+/// The window between the hold and the first lock (test seams).
+async fn after_hold(object: &str) {
+    test_stall(RewriteStall::AfterHold, object).await;
+    #[cfg(test)]
+    if let Ok((held, go)) = AFTER_HOLD.try_with(|p| p.clone()) {
+        held.notify_one();
+        go.notified().await;
     }
 }
 

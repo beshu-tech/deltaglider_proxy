@@ -833,8 +833,9 @@ fn update_progress(
                 counters = json_set(COALESCE(counters, '{}'),
                                     '$.total', ?4, '$.processed', ?5, '$.skipped', ?6,
                                     '$.failed', ?7, '$.bytes', ?8, '$.deleted', ?9,
-                                    '$.in_place', ?10, '$.stored_bytes', ?11, '$.pages', ?12)
-          WHERE id = ?13 AND rule IS NULL AND status IN ('running','cancelling')",
+                                    '$.in_place', ?10, '$.stored_bytes', ?11, '$.pages', ?12,
+                                    '$.deferred', ?13)
+          WHERE id = ?14 AND rule IS NULL AND status IN ('running','cancelling')",
         params![
             phase,
             cursor,
@@ -848,6 +849,7 @@ fn update_progress(
             c.in_place,
             c.stored_bytes,
             c.pages,
+            c.deferred,
             id
         ],
     )?;

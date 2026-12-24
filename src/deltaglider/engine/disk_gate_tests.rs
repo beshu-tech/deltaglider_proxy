@@ -166,11 +166,6 @@ const SPOOL_SITES: &[(&str, &str, Spool)] = &[
     ),
     (
         "src/deltaglider/engine/resources.rs",
-        "spool_acquire",
-        Spool::Admitted,
-    ),
-    (
-        "src/deltaglider/engine/resources.rs",
         "spool_acquire_now",
         Spool::Admitted,
     ),
@@ -213,11 +208,6 @@ const SPOOL_SITES: &[(&str, &str, Spool)] = &[
     (
         "src/deltaglider/engine/store.rs",
         "encode_memory_body_spooled",
-        Spool::Gated,
-    ),
-    (
-        "src/deltaglider/engine/rewrite.rs",
-        "rewrite_passthrough",
         Spool::Gated,
     ),
     ("src/deltaglider/range_spool.rs", "adopt", Spool::OnDisk),
@@ -392,7 +382,6 @@ fn the_gated_acquire_wrappers_take_the_admission() {
     crate::source_scan::subject::require_defined(
         "the_gated_acquire_wrappers_take_the_admission",
         &[
-            "spool_acquire",
             "spool_acquire_now",
             "spool_acquire_beside",
             "spool_acquire_beside_mib",
@@ -403,7 +392,6 @@ fn the_gated_acquire_wrappers_take_the_admission() {
     );
     let file = "src/deltaglider/engine/resources.rs";
     for name in [
-        "spool_acquire",
         "spool_acquire_now",
         "spool_acquire_beside",
         "spool_acquire_beside_mib",

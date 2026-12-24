@@ -176,6 +176,32 @@ async fn run() -> Vec<Report> {
             note: String::new(),
         });
     }
+
+    // Re-encrypt rewrites of a large reference and a large delta.
+    {
+        let rig = deltaglider_proxy::test_support::encrypted_rig(THRESHOLD).await;
+        rig.put("dst", "e/v1.bin", &base).await;
+        let label = rig.put("dst", "e/v2.bin", &second).await;
+        assert_eq!(label, "delta", "fixture: v2 must be a delta");
+        let (bytes, growth) = peak_growth(rig.rewrite_reference("dst", "e")).await;
+        assert_eq!(bytes, OBJECT as u64, "reference rewrite size");
+        reports.push(Report {
+            name: "re-encrypt reference rewrite",
+            growth,
+            note: String::new(),
+        });
+        let (bytes, growth) = peak_growth(rig.rewrite_delta("dst", "e/v2.bin")).await;
+        assert!(
+            bytes > THRESHOLD,
+            "fixture: the delta must spool ({bytes} B)"
+        );
+        assert!(rig.get("dst", "e/v2.bin").await == second, "rewrite bytes");
+        reports.push(Report {
+            name: "re-encrypt delta rewrite",
+            growth,
+            note: format!("delta {:.1} MiB", bytes as f64 / MIB as f64),
+        });
+    }
     reports
 }
 

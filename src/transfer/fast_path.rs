@@ -11,8 +11,8 @@
 //! commit in the commit scope, where no spool or codec budget waits.
 
 use super::*;
-use crate::deltaglider::memory_budget::MemoryPermit;
-use crate::deltaglider::spool::{Spool, SpoolBudget, SpoolReservation};
+use crate::deltaglider::held::{HeldBlob, HoldError, Holds, ReadError};
+use crate::deltaglider::spool::SpoolBudget;
 use crate::storage::{StorageError, StoredObject};
 use crate::types::{FileMetadata, ObjectKey, StorageInfo};
 
@@ -32,50 +32,17 @@ impl TransferSlot {
     }
 }
 
-/// One stored blob that a transfer holds: in memory under a memory
-/// permit, or a spool file of the transfer's reservation.
-pub(crate) enum RawBody {
-    Memory {
-        data: crate::storage::SmallBody,
-        _permit: MemoryPermit,
-    },
-    Spooled {
-        file: Spool,
-        len: u64,
-    },
-}
-
-impl RawBody {
-    fn len(&self) -> u64 {
-        match self {
-            RawBody::Memory { data, .. } => data.len() as u64,
-            RawBody::Spooled { len, .. } => *len,
-        }
-    }
-
-    /// The write body: the shared buffer, or the file with the reservation.
-    fn put_body<'a>(&'a self, spool: SpoolBudget<'a>) -> crate::storage::PutBody<'a> {
-        match self {
-            RawBody::Memory { data, .. } => crate::storage::PutBody::Bytes(data.clone()),
-            RawBody::Spooled { file, .. } => crate::storage::PutBody::File {
-                path: file.path(),
-                spool,
-            },
-        }
-    }
-}
-
 /// What the transfer holds once acquired: the bodies and the one spool
 /// reservation that their files and their writes' temp files share.
 struct Held {
-    delta: RawBody,
-    reference: Option<(RawBody, FileMetadata)>,
-    reservation: Option<SpoolReservation>,
+    delta: HeldBlob,
+    reference: Option<(HeldBlob, FileMetadata)>,
+    holds: Holds,
 }
 
 impl Held {
     fn spool<'a>(&'a self, engine: &'a DynEngine) -> SpoolBudget<'a> {
-        SpoolBudget::new(engine.spool_dir(), None, self.reservation.as_ref())
+        self.holds.spool(engine.spool_dir())
     }
 }
 
@@ -189,31 +156,6 @@ where
     };
     let out = crate::deltaglider::spool::commit_scope(f(committing)).await;
     Ok((out, slot))
-}
-
-/// The spool that a fast-path transfer reserves: every body that is not in
-/// memory, plus the largest temp file that one of their writes needs (the
-/// writes run one after the other). Pure.
-pub(crate) fn plan_spool(bodies: &[BodyPlan]) -> u64 {
-    let files = bodies.iter().filter(|b| !b.in_memory);
-    let sum: u64 = files.clone().map(|b| b.bound).sum();
-    sum + files.map(|b| b.write_extra).max().unwrap_or(0)
-}
-
-/// One body of [`plan_spool`].
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct BodyPlan {
-    /// The most bytes it can hold (its stored size).
-    pub bound: u64,
-    pub in_memory: bool,
-    /// The temp file its write from a file needs at the destination.
-    pub write_extra: u64,
-}
-
-/// A blob opened for the read, before its budget is known.
-struct Opened {
-    read: crate::storage::ObjectRead,
-    memory: Option<MemoryPermit>,
 }
 
 /// Phase 1 of a fast-path copy: decide, reserve and read, with no lock.
@@ -349,7 +291,8 @@ pub(crate) async fn acquire(
 }
 
 /// Reserve (try-only) and read the opened blobs. `Err(reason)`: a budget
-/// refused, or the seed reference is not the one the delta needs.
+/// refused, the plan never fits, or the seed reference is not the one the
+/// delta needs: the normal path copies.
 async fn reserve_and_read(
     engine: &DynEngine,
     dest_bucket: &str,
@@ -357,154 +300,53 @@ async fn reserve_and_read(
     reference: Option<crate::storage::ObjectRead>,
     src: &SrcDeltaFacts,
 ) -> Result<Result<Held, &'static str>, CopyError> {
-    let threshold = engine.spool_threshold();
-    let open = |read: crate::storage::ObjectRead| {
-        // The stored size bounds the plaintext: a seal only adds to it.
-        let memory = (read.stored_total <= threshold)
-            .then(|| engine.memory_budget().try_reserve(read.stored_total))
-            .flatten();
-        Opened { read, memory }
-    };
-    let delta = open(delta);
-    let reference = reference.map(open);
-    let facts: Vec<(u64, bool)> = std::iter::once(&delta)
-        .chain(reference.as_ref())
-        .map(|o| (o.read.stored_total, o.memory.is_some()))
-        .collect();
-    let mut bodies = Vec::new();
-    for (bound, in_memory) in facts {
-        let write_extra = if in_memory {
-            0
-        } else {
-            let object = crate::deltaglider::ingest::Destination::Object;
-            engine.storage_spool_extra(dest_bucket, object, bound).await
-        };
-        bodies.push(BodyPlan {
-            bound,
-            in_memory,
-            write_extra,
-        });
-    }
-    let spool = plan_spool(&bodies);
-    let reservation = if spool == 0 {
-        None
-    } else {
-        // A plan larger than the budget never fits: the normal path copies it.
-        if spool > engine.spool_max_bytes() {
-            return Ok(Err("the copy needs more spool than the whole budget"));
+    // The stored size bounds the plaintext: a seal only adds to it.
+    let mut bounds = vec![delta.stored_total];
+    bounds.extend(reference.as_ref().map(|r| r.stored_total));
+    let mut holds = match engine.reserve_holds(dest_bucket, &bounds).await {
+        Ok(h) => h,
+        Err(HoldError::Busy(why)) => return Ok(Err(why)),
+        // The normal path judges its own plan, which may fit.
+        Err(HoldError::NeverFits(_)) => {
+            return Ok(Err(
+                "the copy needs more spool than the budget or its backend share",
+            ))
         }
-        let Ok(admission) =
-            engine.admit_new_spool_write(crate::deltaglider::spool::HeldSpool::NOTHING)
-        else {
-            return Ok(Err("the spool refuses new writes"));
-        };
-        match engine
-            .reserve_ingest_spool(spool, admission, crate::deltaglider::SpoolWait::Now)
-            .await
-        {
-            Ok(r) => Some(r),
-            Err(_) => return Ok(Err("the spool has no room now")),
-        }
+        Err(HoldError::Refused(_)) => return Ok(Err("the spool refuses new writes")),
     };
-    let limit = crate::storage::SmallLimit::new(threshold);
-    let delta_body = read_body(delta, reservation.as_ref(), None, limit).await?;
+    let delta = holds
+        .read(0, delta.stream, false)
+        .await
+        .map_err(read_error)?
+        .blob;
     let reference = match reference {
-        Some(o) => {
-            let ref_meta = o.read.metadata.clone();
-            let body = read_body(o, reservation.as_ref(), Some(&src.ref_sha256), limit).await?;
-            let Some(body) = body else {
+        Some(r) => {
+            let mut ref_meta = r.metadata.clone();
+            let read = holds.read(1, r.stream, true).await.map_err(read_error)?;
+            if read.hashes.as_ref().map(|h| h.sha256()) != Some(src.ref_sha256.as_str()) {
                 return Ok(Err("the source reference content has another hash"));
-            };
-            let mut ref_meta = ref_meta;
+            }
             strip_encryption_markers(&mut ref_meta.user_metadata);
-            Some((body, ref_meta))
+            Some((read.blob, ref_meta))
         }
         None => None,
-    };
-    let Some(delta) = delta_body else {
-        return Ok(Err("the delta did not read"));
     };
     Ok(Ok(Held {
         delta,
         reference,
-        reservation,
+        holds,
     }))
 }
 
-/// Read one opened blob into memory or a spool file of `reservation`,
-/// capped at its stored size. `sha256`: the content hash it must have
-/// (`None` from a mismatch).
-async fn read_body(
-    opened: Opened,
-    reservation: Option<&SpoolReservation>,
-    sha256: Option<&str>,
-    limit: crate::storage::SmallLimit,
-) -> Result<Option<RawBody>, CopyError> {
-    let Opened { read, memory } = opened;
-    let cap = read.stored_total;
-    let mut stream = read.stream;
-    let overrun = || CopyError::source_changed(format_args!("a stored blob grew during the copy"));
-    let (body, hash) = match memory {
-        Some(permit) => {
-            // small: capped at the stored size, which is at most the spool threshold.
-            let mut buf = BytesMut::with_capacity(cap as usize);
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|e| CopyError::storage("source read failed", e))?;
-                if (buf.len() + chunk.len()) as u64 > cap {
-                    return Err(overrun());
-                }
-                buf.extend_from_slice(&chunk);
-            }
-            let data = buf.freeze();
-            let hash = sha256.map(|_| {
-                use sha2::Digest;
-                hex::encode(sha2::Sha256::digest(&data))
-            });
-            let data = limit
-                .body(data)
-                .map_err(|e| CopyError::storage("source read failed", e))?;
-            let body = RawBody::Memory {
-                data,
-                _permit: permit,
-            };
-            (body, hash)
-        }
-        None => {
-            let reservation = reservation.expect("a spooled body has a reservation");
-            let file = reservation
-                .file()
-                .map_err(|e| CopyError::storage("spool file", StorageError::Io(e)))?;
-            let need = if sha256.is_some() {
-                crate::deltaglider::ingest::Sha256Need::Compute
-            } else {
-                crate::deltaglider::ingest::Sha256Need::Skip
-            };
-            let fill = file
-                .fill_from_stream(&mut stream, cap, need)
-                .await
-                .map_err(|e| match e {
-                    crate::deltaglider::spool::SpoolFillError::Source(e) => {
-                        CopyError::storage("source read failed", e)
-                    }
-                    crate::deltaglider::spool::SpoolFillError::Write(e) => {
-                        CopyError::storage("spool write failed", StorageError::Io(e))
-                    }
-                    crate::deltaglider::spool::SpoolFillError::Overrun { .. } => overrun(),
-                })?;
-            let hash = sha256.map(|_| fill.hashes.sha256().to_string());
-            let body = RawBody::Spooled {
-                file,
-                len: fill.written,
-            };
-            (body, hash)
-        }
-    };
-    if let (Some(want), Some(got)) = (sha256, hash) {
-        if want != got {
-            return Ok(None);
+/// A failed read of a held blob, as a copy error.
+fn read_error(e: ReadError) -> CopyError {
+    match e {
+        ReadError::Source(e) => CopyError::storage("source read failed", e),
+        ReadError::Spool(e) => CopyError::storage("spool write failed", StorageError::Io(e)),
+        ReadError::Overrun => {
+            CopyError::source_changed(format_args!("a stored blob grew during the copy"))
         }
     }
-    Ok(Some(body))
 }
 
 /// Phase 2 of a fast-path copy, under the object lock: gate, prior read,
@@ -886,29 +728,6 @@ mod tests {
             .unwrap()
     }
 
-    /// Peak, not sum: the bodies in files add up, plus the largest temp
-    /// file of one write; a body in memory needs no spool.
-    #[test]
-    fn the_spool_plan_is_the_files_plus_the_largest_write_temp() {
-        let body = |bound, in_memory, write_extra| BodyPlan {
-            bound,
-            in_memory,
-            write_extra,
-        };
-        let cases: &[(&[BodyPlan], u64)] = &[
-            (&[], 0),
-            (&[body(10, true, 0)], 0),
-            (&[body(10, false, 0)], 10),
-            (&[body(10, false, 12)], 22),
-            (&[body(10, false, 12), body(100, false, 104)], 214),
-            (&[body(10, true, 0), body(100, false, 104)], 204),
-            (&[body(10, false, 12), body(100, true, 0)], 22),
-        ];
-        for (bodies, want) in cases {
-            assert_eq!(plan_spool(bodies), *want, "{bodies:?}");
-        }
-    }
-
     /// A body above the threshold is a spool file; at most the threshold,
     /// it stays in memory.
     #[tokio::test]
@@ -919,19 +738,13 @@ mod tests {
         let Acquire::Ready(a) = acquire_for(&engine, &head).await else {
             panic!("the fast path applies");
         };
-        assert!(
-            matches!(a.held.delta, RawBody::Memory { .. }),
-            "a small delta"
-        );
+        assert!(a.held.delta.in_memory(), "a small delta");
         let Some((reference, _)) = &a.held.reference else {
             panic!("the destination has no reference: the copy seeds one");
         };
-        assert!(
-            matches!(reference, RawBody::Spooled { .. }),
-            "a large reference"
-        );
+        assert!(!reference.in_memory(), "a large reference");
         assert_eq!(reference.len(), 512 * KIB as u64);
-        assert!(a.held.reservation.is_some());
+        assert!(a.held.holds.has_reservation());
     }
 
     /// A full spool is a fallback at once, never a wait in the queue that

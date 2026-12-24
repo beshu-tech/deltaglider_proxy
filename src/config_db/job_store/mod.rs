@@ -129,6 +129,9 @@ pub struct RunCounters {
     pub relocated: i64,
     /// Move: items whose destination is their own source.
     pub in_place: i64,
+    /// Re-encrypt, backfill: items whose budget stayed busy; a later run
+    /// does them.
+    pub deferred: i64,
     /// Scan: the stored bytes of the scanned objects (`bytes` = their
     /// original size) and the listing pages read.
     pub stored_bytes: i64,

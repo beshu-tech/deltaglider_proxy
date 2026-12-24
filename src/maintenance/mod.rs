@@ -198,17 +198,28 @@ pub fn stamped_with_key_id(user_metadata: &HashMap<String, String>, key_id: &str
 use crate::storage::encrypting::strip_encryption_markers;
 
 /// Pure: the terminal status of a job that ran to its end: `failed` when
-/// objects failed and none went through, else `completed` (its failed
-/// counter tells a run with errors). Returns the status and a summary note.
-pub fn settle_status(done: i64, skipped: i64, failed: i64) -> (RunStatus, Option<String>) {
-    if failed <= 0 {
-        return (RunStatus::Completed, None);
+/// objects failed and none went through, else `completed` (its failed and
+/// deferred counters tell a run with errors or with items left for a later
+/// run). Returns the status and a summary note.
+pub fn settle_status(c: &crate::config_db::job_store::RunCounters) -> (RunStatus, Option<String>) {
+    let (done, skipped, failed, deferred) = (c.processed, c.skipped, c.failed, c.deferred);
+    let mut notes = Vec::new();
+    if failed > 0 {
+        notes.push(format!(
+            "{failed} object(s) failed — the job's failures list names them"
+        ));
     }
-    let summary = format!("{failed} object(s) failed — the job's failures list names them");
-    if done <= 0 && skipped <= 0 {
-        (RunStatus::Failed, Some(summary))
+    if deferred > 0 {
+        notes.push(format!(
+            "done with {deferred} deferred: the spool or memory budget was busy for \
+             {deferred} object(s); run the job again to do them"
+        ));
+    }
+    let summary = (!notes.is_empty()).then(|| notes.join("; "));
+    if failed > 0 && done <= 0 && skipped <= 0 && deferred <= 0 {
+        (RunStatus::Failed, summary)
     } else {
-        (RunStatus::Completed, Some(summary))
+        (RunStatus::Completed, summary)
     }
 }
 
@@ -419,19 +430,35 @@ mod tests {
 
     #[test]
     fn settle_status_fails_only_a_job_where_nothing_went_through() {
-        assert_eq!(settle_status(10, 5, 0), (RunStatus::Completed, None));
-        assert_eq!(settle_status(0, 0, 0), (RunStatus::Completed, None));
-        let (s, e) = settle_status(10, 0, 2);
+        let c = |processed, skipped, failed, deferred| crate::config_db::job_store::RunCounters {
+            processed,
+            skipped,
+            failed,
+            deferred,
+            ..Default::default()
+        };
+        assert_eq!(settle_status(&c(10, 5, 0, 0)), (RunStatus::Completed, None));
+        assert_eq!(settle_status(&c(0, 0, 0, 0)), (RunStatus::Completed, None));
+        let (s, e) = settle_status(&c(10, 0, 2, 0));
         assert_eq!(s, RunStatus::Completed);
         assert!(e.unwrap().starts_with("2 object(s) failed"));
-        let (s, e) = settle_status(0, 3, 1);
+        let (s, e) = settle_status(&c(0, 3, 1, 0));
         assert_eq!(s, RunStatus::Completed);
         assert!(e.is_some(), "a run with errors carries the summary");
         assert_eq!(
-            settle_status(0, 0, 4).0,
+            settle_status(&c(0, 0, 4, 0)).0,
             RunStatus::Failed,
             "all objects failed"
         );
+        let (s, e) = settle_status(&c(7, 0, 0, 3));
+        assert_eq!(s, RunStatus::Completed);
+        assert!(
+            e.unwrap().starts_with("done with 3 deferred"),
+            "deferred is named"
+        );
+        let (s, e) = settle_status(&c(0, 0, 1, 2));
+        assert_eq!(s, RunStatus::Completed, "a deferred item is no failure");
+        assert!(e.unwrap().contains("1 object(s) failed"));
     }
 
     #[test]
