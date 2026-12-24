@@ -283,6 +283,31 @@ impl JobStore<'_> {
             .optional()?)
     }
 
+    /// The job that a queued one-off of a held kind waits behind on the one-at-a-time
+    /// lane: the running one, else the oldest one queued before it. `None` for any
+    /// other job, and for one that waits for a time (`not_before`).
+    pub fn oneoff_blocker(&self, job: &JobRun) -> Result<Option<JobRun>, ConfigDbError> {
+        if !job.waits_in_serial_lane() {
+            return Ok(None);
+        }
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM job_runs
+                      WHERE {ONEOFF} AND id != ?1 AND kind IN {HELD_KINDS_SQL}
+                        AND (status IN ('running','cancelling')
+                             OR (status = 'queued' AND id < ?1
+                                 AND (lease_owner IS NULL OR lease_owner != '{deferred}')))
+                      ORDER BY (status = 'queued') ASC, id ASC LIMIT 1",
+                    deferred = super::DEFERRED_OWNER
+                ),
+                params![job.id],
+                row_to_run,
+            )
+            .optional()?)
+    }
+
     /// The newest one-off of `kind` on `bucket` (any status).
     pub fn oneoff_latest_for_bucket(
         &self,

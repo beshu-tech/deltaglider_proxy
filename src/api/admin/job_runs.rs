@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use super::extract::AdminQuery;
 use super::jobs::{
-    lifecycle_record_progress, lifecycle_scope, maintenance_job_view, replication_row_progress,
-    replication_scope, JobView,
+    blockers_of, lifecycle_record_progress, lifecycle_scope, maintenance_job_view,
+    replication_row_progress, replication_scope, Blockers, JobView,
 };
 use super::path_guard::AdminBucket;
 use super::{AdminError, AdminState};
@@ -235,14 +235,16 @@ pub async fn list_runs(
         limit: limit + 1,
     };
 
-    let rows = {
+    let (rows, blockers) = {
         let db = state
             .jobs_db
             .as_ref()
             .ok_or_else(AdminError::no_jobs_db)?
             .lock()
             .await;
-        db.jobs().runs_page(&filter)?
+        let rows = db.jobs().runs_page(&filter)?;
+        let blockers = blockers_of(&db, &rows)?;
+        (rows, blockers)
     };
     let more = rows.len() > limit;
     let next = if more {
@@ -253,7 +255,7 @@ pub async fn list_runs(
     let runs = rows
         .into_iter()
         .take(limit)
-        .filter_map(|r| run_view(r, &repl_rules, &lc_rules))
+        .filter_map(|r| run_view(r, &repl_rules, &lc_rules, &blockers))
         .collect();
     Ok(Json(RunsPage {
         runs,
@@ -266,10 +268,11 @@ pub(super) fn run_view(
     r: JobRun,
     repl_rules: &[crate::config_sections::ReplicationRule],
     lc_rules: &[crate::config_sections::LifecycleRule],
+    blockers: &Blockers,
 ) -> Option<RunView> {
     let (origin, started_by) = run_origin(&r);
     let Some(rule_name) = r.rule.clone() else {
-        let job = maintenance_job_view(&r);
+        let job = maintenance_job_view(&r, blockers.get(&r.id));
         return Some(RunView {
             job_id: job.id.clone(),
             origin,
@@ -321,6 +324,7 @@ pub(super) fn run_view(
         last_error: None,
         failed_total: Some(failed),
         not_before: None,
+        waiting_for: None,
         run_id: Some(r.id),
         pause_waived: r.pause_waived(),
         peer_runs: Vec::new(),

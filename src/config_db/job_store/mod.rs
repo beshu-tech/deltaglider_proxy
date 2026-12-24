@@ -227,6 +227,14 @@ impl JobRun {
         .flatten()
     }
 
+    /// A queued one-off of a kind that holds its bucket, with no time to wait for: it starts when the serial lane is free.
+    pub fn waits_in_serial_lane(&self) -> bool {
+        self.rule.is_none()
+            && self.status == RunStatus::Queued
+            && self.not_before().is_none()
+            && crate::jobs::Kind::parse(&self.kind).is_some_and(crate::jobs::Kind::holds_bucket)
+    }
+
     /// Who started the run, for display: the session that made the request, else the stored origin text.
     pub fn starter_name(&self) -> &str {
         self.started_by

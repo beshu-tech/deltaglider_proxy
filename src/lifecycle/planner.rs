@@ -111,6 +111,10 @@ pub fn lifecycle_config_errors(cfg: &LifecycleConfig) -> Vec<String> {
         ));
     }
     for rule in &cfg.rules {
+        errs.extend(crate::config_sections::rule_name_error(
+            "lifecycle",
+            &rule.name,
+        ));
         errs.extend(lifecycle_rule_errors(rule));
     }
     errs
@@ -866,6 +870,33 @@ mod tests {
         // Changed-valid and unchanged-valid: clean.
         assert_eq!(lifecycle_gate(&invalid, &valid), Ok(vec![]));
         assert_eq!(lifecycle_gate(&valid, &valid), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_lifecycle_rule_name_over_the_limit_is_refused_with_a_plain_sentence() {
+        use crate::config_sections::LifecycleConfig;
+        let mut r = rule(&[], &[]);
+        r.name = "n".repeat(71);
+        let cfg = LifecycleConfig {
+            enabled: true,
+            rules: vec![r],
+            ..Default::default()
+        };
+        let errs =
+            lifecycle_gate(&LifecycleConfig::default(), &cfg).expect_err("a long name is fatal");
+        assert_eq!(
+            errs,
+            vec![format!(
+                "The lifecycle rule name '{}' is too long: the limit is 64 characters, and this name has 71.",
+                "n".repeat(71)
+            )]
+        );
+        // An unchanged section with the long name stays a standing warning.
+        assert!(lifecycle_gate(&cfg, &cfg).is_ok());
+        // 64 characters is the last accepted length.
+        let mut ok = cfg.clone();
+        ok.rules[0].name = "n".repeat(64);
+        assert_eq!(lifecycle_gate(&LifecycleConfig::default(), &ok), Ok(vec![]));
     }
 
     #[test]

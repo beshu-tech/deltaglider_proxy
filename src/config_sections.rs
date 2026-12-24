@@ -2016,11 +2016,30 @@ fn some_if_nondefault<T: PartialEq>(value: T, default: T) -> Option<T> {
 /// Rule-name regex: `[A-Za-z0-9_.-]{1,64}`. ASCII-only, no whitespace,
 /// no slashes. Matches the rule name column of `job_rules`.
 fn is_valid_replication_rule_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    !name.is_empty() && name.len() <= 64 && name.chars().all(is_rule_name_char)
+}
+
+/// Why a rule name cannot be stored, as a plain sentence; `None` for a valid name. `kind` is "lifecycle" or "replication".
+pub fn rule_name_error(kind: &str, name: &str) -> Option<String> {
+    if is_valid_replication_rule_name(name) {
+        return None;
+    }
+    Some(if name.is_empty() {
+        format!("A {kind} rule needs a name.")
+    } else if name.len() > 64 && name.chars().all(is_rule_name_char) {
+        format!(
+            "The {kind} rule name '{name}' is too long: the limit is 64 characters, and this name has {}.",
+            name.len()
+        )
+    } else {
+        format!(
+            "The {kind} rule name '{name}' is not allowed: use letters, digits, dots, dashes and underscores only (64 characters at most)."
+        )
+    })
+}
+
+fn is_rule_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')
 }
 
 /// Maximum batch size per rule. Above this and the worker's yield
@@ -2076,6 +2095,11 @@ pub fn replication_gate(
         replication_duplicate_rule_names(new)
             .into_iter()
             .map(|n| format!("replication rule name '{n}' is duplicated — rename one copy")),
+    );
+    errors.extend(
+        new.rules
+            .iter()
+            .filter_map(|r| rule_name_error("replication", &r.name)),
     );
     errors.extend(replication_nesting_errors(&new.rules));
     // A glob that does not compile fails every run of the rule: refuse it
@@ -4321,6 +4345,34 @@ mod tests {
             "{:?}",
             warnings
         );
+    }
+
+    #[test]
+    fn a_replication_rule_name_over_the_limit_is_refused_with_a_plain_sentence() {
+        let long = "n".repeat(71);
+        let cfg = ReplicationConfig {
+            rules: vec![rule(&long, ("a", ""), ("b", ""), "1h")],
+            ..Default::default()
+        };
+        let errs = gate(&ReplicationConfig::default(), &cfg).expect_err("a long name is fatal");
+        assert_eq!(
+            errs,
+            vec![format!(
+                "The replication rule name '{long}' is too long: the limit is 64 characters, and this name has 71."
+            )]
+        );
+        // A name with a space says what is allowed, and 64 characters pass.
+        assert_eq!(
+            rule_name_error("replication", "has spaces!").as_deref(),
+            Some("The replication rule name 'has spaces!' is not allowed: use letters, digits, dots, dashes and underscores only (64 characters at most).")
+        );
+        assert_eq!(
+            rule_name_error("replication", ""),
+            Some("A replication rule needs a name.".to_string())
+        );
+        assert_eq!(rule_name_error("replication", &"n".repeat(64)), None);
+        // An unchanged section stays through.
+        assert!(gate(&cfg, &cfg).is_ok());
     }
 
     #[test]

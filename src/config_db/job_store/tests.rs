@@ -1006,6 +1006,39 @@ fn delete_jobs_hold_no_bucket_and_run_in_their_own_lane() {
     assert_eq!(claim(Lane::Serial), None);
 }
 
+/// R20-3: a held-kind job on another bucket waits behind the running one, else behind the oldest one queued before it.
+#[test]
+fn a_queued_held_job_names_the_job_it_waits_behind() {
+    use crate::maintenance::delete::{KIND, PHASE};
+    let db = db();
+    let now = current_unix_seconds();
+    let blocker = |id: i64| {
+        db.jobs()
+            .oneoff_blocker(&job(&db, id))
+            .unwrap()
+            .map(|j| j.id)
+    };
+    let first = create(&db, "reencrypt", "a", "counting", None, 1).unwrap();
+    let second = create(&db, "backfill-metadata", "b", "counting", None, 2).unwrap();
+    let third = create(&db, "backfill-metadata", "c", "counting", None, 3).unwrap();
+    let delete = create(&db, KIND, "b", PHASE, Some("{}"), 4).unwrap();
+    // Nothing runs yet: the oldest waits for nothing, the next ones wait for the one before.
+    assert_eq!(blocker(first), None, "the oldest job is next in line");
+    assert_eq!(blocker(second), Some(first));
+    assert_eq!(
+        blocker(third),
+        Some(first),
+        "the oldest queued job comes first"
+    );
+    assert_eq!(blocker(delete), None, "a browser job runs in its own lane");
+    // The first runs: it blocks both others.
+    assert_eq!(claim(&db, "w", now).map(|j| j.id), Some(first));
+    assert_eq!(blocker(second), Some(first));
+    assert_eq!(blocker(third), Some(first));
+    // The running job itself waits for nothing.
+    assert_eq!(blocker(first), None);
+}
+
 #[test]
 fn gate_arm_keys_are_kind_and_phase_aware() {
     let db = db();

@@ -190,6 +190,30 @@ pub struct JobLifetime {
     pub bytes: i64,
 }
 
+/// The job that a waiting job queues behind (`waiting_for` of a job row).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobWaitsFor {
+    pub id: String,
+    pub kind: String,
+}
+
+/// The blocker of each queued one-off in a set of runs, by run id.
+pub(super) type Blockers = std::collections::HashMap<i64, JobRun>;
+
+/// Pure read: the job that each queued one-off of a held kind waits behind.
+pub(super) fn blockers_of(
+    db: &crate::config_db::JobsDb,
+    runs: &[JobRun],
+) -> Result<Blockers, crate::config_db::ConfigDbError> {
+    let mut out = Blockers::new();
+    for r in runs {
+        if let Some(b) = db.jobs().oneoff_blocker(r)? {
+            out.insert(r.id, b);
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Serialize)]
 pub struct JobView {
     pub id: String,
@@ -228,6 +252,9 @@ pub struct JobView {
     /// A queued one-off does not start before this time (unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_before: Option<i64>,
+    /// The job that this queued one-off waits behind on the one-at-a-time lane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<JobWaitsFor>,
     /// The run that the status and the progress are of: the newest run of a
     /// rule. A kill names it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -370,7 +397,7 @@ pub(super) fn replication_row_progress(run: Option<&JobRun>) -> JobProgress {
     }
 }
 
-pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
+pub(super) fn maintenance_job_view(j: &JobRun, blocker: Option<&JobRun>) -> JobView {
     let percent = crate::maintenance::display_percent(j);
     let (target, mut detail) = match (j.kind.as_str(), j.params.as_deref()) {
         ("migrate", Some(p)) => match migrate::parse_params(p) {
@@ -479,6 +506,10 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
         // A one-off job is its one run: every failed object of it.
         failed_total: Some(j.counters.failed),
         not_before: j.not_before(),
+        waiting_for: blocker.map(|b| JobWaitsFor {
+            id: format!("maintenance:{}", b.id),
+            kind: b.kind.clone(),
+        }),
         run_id: None,
         pause_waived: false,
         peer_runs: Vec::new(),
@@ -549,6 +580,7 @@ fn lifecycle_job_view(
         last_error,
         failed_total,
         not_before: None,
+        waiting_for: None,
         run_id: latest.as_ref().map(|r| r.id),
         pause_waived: latest.as_ref().is_some_and(JobRun::pause_waived),
         peer_runs: Vec::new(),
@@ -789,6 +821,7 @@ pub async fn list_jobs(
                 last_error,
                 failed_total: Some(failed_total),
                 not_before: None,
+                waiting_for: None,
                 run_id: latest.as_ref().map(|r| r.id),
                 pause_waived: latest.as_ref().is_some_and(JobRun::pause_waived),
                 peer_runs: Vec::new(),
@@ -829,8 +862,9 @@ pub async fn list_jobs(
 
         let oneoffs = db.jobs().oneoff_list(ONEOFF_LIST_LIMIT)?;
         older_oneoffs = (db.jobs().oneoff_count()? - oneoffs.len() as i64).max(0);
+        let blockers = blockers_of(&db, &oneoffs)?;
         for j in &oneoffs {
-            jobs.push(maintenance_job_view(j));
+            jobs.push(maintenance_job_view(j, blockers.get(&j.id)));
         }
 
         last_event_applied_at = db
@@ -881,7 +915,9 @@ pub async fn get_job(
             .ok_or_else(AdminError::no_jobs_db)?
             .lock()
             .await;
-        let view = run_view(oneoff(&db, key)?, &[], &[]).ok_or(not_found())?;
+        let run = oneoff(&db, key)?;
+        let blockers = blockers_of(&db, std::slice::from_ref(&run))?;
+        let view = run_view(run, &[], &[], &blockers).ok_or(not_found())?;
         return Ok(Json(view).into_response());
     };
     // A rule name holds no `#`.
@@ -901,7 +937,7 @@ pub async fn get_job(
             .run(run_id)?
             .filter(|r| r.kind == kind.as_str() && r.rule.as_deref() == Some(rule))
             .ok_or(not_found())?;
-        let view = run_view(run, &repl, &lc).ok_or(not_found())?;
+        let view = run_view(run, &repl, &lc, &Blockers::new()).ok_or(not_found())?;
         return Ok(Json(view).into_response());
     }
     // A rule row is built from config + state exactly as the list builds it.
@@ -1792,6 +1828,22 @@ mod tests {
         assert_eq!(e.objects_skipped, 2);
         assert_eq!(e.errors, 1);
         assert_eq!(e.status, RunStatus::Completed);
+    }
+
+    /// R20-3: a queued job says which job it waits behind; a job that waits for nothing has no field.
+    #[test]
+    fn a_waiting_job_row_names_its_blocker() {
+        let waiting = oneoff(RunStatus::Queued, "counting");
+        let mut running = oneoff(RunStatus::Running, "objects");
+        running.id = 3;
+        running.kind = "reencrypt".to_string();
+        let v = serde_json::to_value(maintenance_job_view(&waiting, Some(&running))).unwrap();
+        assert_eq!(
+            v["waiting_for"],
+            serde_json::json!({ "id": "maintenance:3", "kind": "reencrypt" })
+        );
+        let v = serde_json::to_value(maintenance_job_view(&waiting, None)).unwrap();
+        assert!(v.get("waiting_for").is_none(), "{v}");
     }
 
     /// Maint M1: a finished migrate read "Phase: cleanup".
