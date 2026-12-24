@@ -2118,19 +2118,18 @@ async fn a_refused_downgrade_lists_its_subjects_as_data() {
     assert_eq!(code, 422, "{v}");
     assert_eq!(v["encryption_downgrades"], want(&["releases"]), "{v}");
 
-    // Document: both buckets lose their block (the keys stay as legacy keys).
+    // Document: both buckets turn encryption off and keep their keys as legacy keys.
     let file = std::fs::read_to_string(env.server.config_path()).unwrap();
     let mut doc: serde_yaml::Value = serde_yaml::from_str(&file).unwrap();
-    for b in ["releases", "downloads"] {
-        doc["storage"]["buckets"][b]
-            .as_mapping_mut()
-            .unwrap()
-            .remove("encryption");
+    for (b, key, id) in [
+        ("releases", KB, "releases-b"),
+        ("downloads", KC, "downloads-c"),
+    ] {
+        doc["storage"]["buckets"][b]["encryption"] = serde_yaml::from_str(&format!(
+            "{{ mode: none, legacy_key: \"{key}\", legacy_key_id: {id} }}"
+        ))
+        .unwrap();
     }
-    doc["storage"]["backends"][0]["encryption"] = serde_yaml::from_str(&format!(
-        "{{ mode: none, legacy_key: \"{KB}\", legacy_key_id: releases-b }}"
-    ))
-    .unwrap();
     let yaml = serde_yaml::to_string(&doc).unwrap();
     let post = |path: &str, confirm: Option<&str>| {
         let mut req = env
@@ -2166,6 +2165,26 @@ async fn a_refused_downgrade_lists_its_subjects_as_data() {
             .unwrap_or_default();
         assert!(!left.contains(&"releases"), "{path}: {v}");
     }
+    // A refusal for another reason too (a dropped key) lists no downgrades: the client must not hide it.
+    let mut dropped = doc.clone();
+    dropped["storage"]["buckets"]["downloads"]
+        .as_mapping_mut()
+        .unwrap()
+        .remove("encryption");
+    dropped["storage"]["backends"][0]["encryption"] = serde_yaml::from_str(&format!(
+        "{{ mode: none, legacy_key: \"{KB}\", legacy_key_id: releases-b }}"
+    ))
+    .unwrap();
+    let resp = env
+        .admin
+        .post(format!("{endpoint}/_/api/admin/config/validate"))
+        .json(&json!({ "yaml": serde_yaml::to_string(&dropped).unwrap() }))
+        .send()
+        .await
+        .unwrap();
+    let v: serde_json::Value = resp.json().await.unwrap();
+    assert!(v.get("encryption_downgrades").is_none(), "{v}");
+    assert!(v["error"].as_str().unwrap().contains("downloads-c"), "{v}");
     // A confirmed change answers with no list.
     let (code, v) = env
         .storage_patch_with(
