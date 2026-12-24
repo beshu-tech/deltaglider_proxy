@@ -444,18 +444,42 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     ) -> Result<ObjectWriteGuard, ConditionalError> {
         let mut guard = self.lock_object_write(admitted, bucket, key, origin).await;
         if !precondition.is_empty() {
-            // Fail closed (review C4): only NotFound means "absent". Any
-            // other HEAD error used to read as absent, so `If-None-Match: *`
-            // overwrote.
-            let existing = match self.head_with_forms(bucket, key).await {
-                Ok(found) => Some(found),
-                Err(EngineError::NotFound(_)) => None,
-                Err(e) => return Err(e.into()),
-            };
-            precondition.check(existing.as_ref().map(|(meta, _)| meta))?;
-            guard.checked = Some(existing);
+            guard.checked = Some(self.judge_precondition(bucket, key, precondition).await?);
         }
         Ok(guard)
+    }
+
+    /// Judge `precondition` with no lock: an early answer for a write that
+    /// reads its source before it locks. Only [`Self::lock_and_check`] decides.
+    pub(crate) async fn check_precondition(
+        &self,
+        bucket: &str,
+        key: &str,
+        precondition: &Precondition,
+    ) -> Result<(), ConditionalError> {
+        if !precondition.is_empty() {
+            self.judge_precondition(bucket, key, precondition).await?;
+        }
+        Ok(())
+    }
+
+    /// HEAD the key and judge `precondition` against what it finds.
+    async fn judge_precondition(
+        &self,
+        bucket: &str,
+        key: &str,
+        precondition: &Precondition,
+    ) -> Result<Option<(FileMetadata, super::metadata::StoredForms)>, ConditionalError> {
+        // Fail closed (review C4): only NotFound means "absent". Any
+        // other HEAD error used to read as absent, so `If-None-Match: *`
+        // overwrote.
+        let existing = match self.head_with_forms(bucket, key).await {
+            Ok(found) => Some(found),
+            Err(EngineError::NotFound(_)) => None,
+            Err(e) => return Err(e.into()),
+        };
+        precondition.check(existing.as_ref().map(|(meta, _)| meta))?;
+        Ok(existing)
     }
 
     /// A client write of a whole body: lock, judge the precondition, store.

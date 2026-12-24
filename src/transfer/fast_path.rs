@@ -105,6 +105,8 @@ pub(crate) enum Acquire {
     Ready(Box<Acquired>),
     /// The fast path does not apply, or a budget refused: copy the normal way.
     Fallback(TransferSlot),
+    /// The destination fails the precondition of the lock kind; nothing read.
+    Refused(crate::deltaglider::ConditionalError),
 }
 
 /// A transfer under its object lock: owns the lock and what it acquired.
@@ -125,6 +127,7 @@ pub(crate) enum Shipped {
 }
 
 /// The lock of [`with_transfer_lock`].
+#[derive(Clone, Copy)]
 pub(crate) enum LockKind<'a> {
     /// Any destination (`lock_object_write`).
     Overwrite,
@@ -132,6 +135,20 @@ pub(crate) enum LockKind<'a> {
     IfAbsent,
     /// A client CopyObject's preconditions.
     Client(&'a crate::deltaglider::Precondition),
+}
+
+impl LockKind<'_> {
+    /// The precondition that the lock judges; `None` for an overwrite.
+    fn precondition(&self) -> Option<crate::deltaglider::Precondition> {
+        match self {
+            LockKind::Overwrite => None,
+            LockKind::IfAbsent => Some(crate::deltaglider::Precondition {
+                if_match: None,
+                if_none_match: Some(s3s::dto::ETagCondition::Any),
+            }),
+            LockKind::Client(p) => Some((*p).clone()),
+        }
+    }
 }
 
 /// Take the destination's object lock and run `f` with it in the commit
@@ -152,19 +169,7 @@ where
         request.destination_key,
         request.origin,
     );
-    let if_absent;
-    let precondition = match kind {
-        LockKind::Overwrite => None,
-        LockKind::IfAbsent => {
-            if_absent = crate::deltaglider::Precondition {
-                if_match: None,
-                if_none_match: Some(s3s::dto::ETagCondition::Any),
-            };
-            Some(&if_absent)
-        }
-        LockKind::Client(p) => Some(p),
-    };
-    let guard = match precondition {
+    let guard = match kind.precondition().as_ref() {
         None => {
             engine
                 .lock_object_write(request.permit, bucket, key, origin)
@@ -218,15 +223,30 @@ pub(crate) async fn acquire(
     request: &ObjectTransferRequest<'_>,
     source_head: &FileMetadata,
     fields: DestinationFields,
+    kind: LockKind<'_>,
 ) -> Result<Acquire, CopyError> {
-    let fallback = |slot| Ok(Acquire::Fallback(slot));
+    let fallback = |slot, reason: &str| {
+        tracing::debug!(
+            source = %format_args!("{}/{}", request.source_bucket, request.source_key),
+            destination = %format_args!("{}/{}", request.destination_bucket, request.destination_key),
+            "delta fast path falls back to the full copy: {reason}"
+        );
+        Ok(Acquire::Fallback(slot))
+    };
+    // A destination that fails the precondition costs no source read; the locked check decides.
+    if let Some(p) = kind.precondition().as_ref() {
+        let (bucket, key) = (request.destination_bucket, request.destination_key);
+        if let Err(e) = engine.check_precondition(bucket, key, p).await {
+            return Ok(Acquire::Refused(e));
+        }
+    }
     let StorageInfo::Delta {
         ref_sha256,
         delta_size,
         ..
     } = &source_head.storage_info
     else {
-        return fallback(slot);
+        return fallback(slot, "the source is not a delta");
     };
     let src_key = ObjectKey::parse(request.source_bucket, request.source_key);
     let mut src_ref_sha256 = ref_sha256.clone();
@@ -242,7 +262,7 @@ pub(crate) async fn acquire(
         }
     }
     if src_ref_sha256.is_empty() {
-        return fallback(slot);
+        return fallback(slot, "the source names no reference hash");
     }
     // The source's encryption markers go: the destination write re-stamps
     // its own iff it encrypts (a surviving marker corrupts the read).
@@ -256,7 +276,7 @@ pub(crate) async fn acquire(
         ref_sha256.clone_from(&src_ref_sha256);
     }
     let Some(meta) = destination_metadata(&source_facts, &dest_key.filename, fields) else {
-        return fallback(slot);
+        return fallback(slot, "no destination metadata");
     };
     let dest_ref = match engine
         .reference_meta(request.destination_bucket, &dest_key.prefix)
@@ -266,10 +286,12 @@ pub(crate) async fn acquire(
             file_sha256: m.file_sha256.clone(),
             enc: enc_fingerprint(&m),
         }),
-        Err(_) => return fallback(slot),
+        Err(_) => return fallback(slot, "the destination reference did not read"),
     };
     let seed = match can_delta_passthrough(&src, dest_ref.as_ref()) {
-        DeltaPassthroughDecision::Fallback { .. } => return fallback(slot),
+        DeltaPassthroughDecision::Fallback { .. } => {
+            return fallback(slot, "the destination folder has another reference")
+        }
         DeltaPassthroughDecision::SeedThenShip => true,
         DeltaPassthroughDecision::ShipVerbatim => false,
     };
@@ -296,17 +318,17 @@ pub(crate) async fn acquire(
             )
             .await?;
         if read.metadata.file_sha256 != src.ref_sha256 {
-            return fallback(slot);
+            return fallback(slot, "the source reference has another hash");
         }
         Some(read)
     } else {
         None
     };
-    let Some(held) =
-        reserve_and_read(engine, request.destination_bucket, delta, reference, &src).await?
-    else {
-        return fallback(slot);
-    };
+    let held =
+        match reserve_and_read(engine, request.destination_bucket, delta, reference, &src).await? {
+            Ok(held) => held,
+            Err(reason) => return fallback(slot, reason),
+        };
     if held.delta.len() != *delta_size {
         return Err(CopyError::source_changed(format_args!(
             "{}/{} was overwritten after HEAD",
@@ -326,15 +348,15 @@ pub(crate) async fn acquire(
     })))
 }
 
-/// Reserve (try-only) and read the opened blobs. `None`: a budget refused,
-/// or the seed reference is not the one the delta needs.
+/// Reserve (try-only) and read the opened blobs. `Err(reason)`: a budget
+/// refused, or the seed reference is not the one the delta needs.
 async fn reserve_and_read(
     engine: &DynEngine,
     dest_bucket: &str,
     delta: crate::storage::ObjectRead,
     reference: Option<crate::storage::ObjectRead>,
     src: &SrcDeltaFacts,
-) -> Result<Option<Held>, CopyError> {
+) -> Result<Result<Held, &'static str>, CopyError> {
     let threshold = engine.spool_threshold();
     let open = |read: crate::storage::ObjectRead| {
         // The stored size bounds the plaintext: a seal only adds to it.
@@ -369,19 +391,19 @@ async fn reserve_and_read(
     } else {
         // A plan larger than the budget never fits: the normal path copies it.
         if spool > engine.spool_max_bytes() {
-            return Ok(None);
+            return Ok(Err("the copy needs more spool than the whole budget"));
         }
         let Ok(admission) =
             engine.admit_new_spool_write(crate::deltaglider::spool::HeldSpool::NOTHING)
         else {
-            return Ok(None);
+            return Ok(Err("the spool refuses new writes"));
         };
         match engine
             .reserve_ingest_spool(spool, admission, crate::deltaglider::SpoolWait::Now)
             .await
         {
             Ok(r) => Some(r),
-            Err(_) => return Ok(None),
+            Err(_) => return Ok(Err("the spool has no room now")),
         }
     };
     let limit = crate::storage::SmallLimit::new(threshold);
@@ -391,7 +413,7 @@ async fn reserve_and_read(
             let ref_meta = o.read.metadata.clone();
             let body = read_body(o, reservation.as_ref(), Some(&src.ref_sha256), limit).await?;
             let Some(body) = body else {
-                return Ok(None);
+                return Ok(Err("the source reference content has another hash"));
             };
             let mut ref_meta = ref_meta;
             strip_encryption_markers(&mut ref_meta.user_metadata);
@@ -400,9 +422,9 @@ async fn reserve_and_read(
         None => None,
     };
     let Some(delta) = delta_body else {
-        return Ok(None);
+        return Ok(Err("the delta did not read"));
     };
-    Ok(Some(Held {
+    Ok(Ok(Held {
         delta,
         reference,
         reservation,
@@ -523,6 +545,10 @@ pub(crate) async fn ship(
         })
         .await;
     let Some(seeded_reference_bytes) = shipped? else {
+        tracing::debug!(
+            destination = %format_args!("{}/{}", request.destination_bucket, request.destination_key),
+            "delta fast path falls back to the full copy: the destination reference changed before the lock"
+        );
         return Ok(Shipped::Replan);
     };
     let plan = &committing.plan;
@@ -721,8 +747,15 @@ pub(crate) async fn heal_in_place(
         multipart_etag: head.multipart_etag.clone(),
         passthrough_reason: None,
     };
-    let Acquire::Ready(acquired) =
-        acquire(engine, TransferSlot::new(), &request, head, fields).await?
+    let Acquire::Ready(acquired) = acquire(
+        engine,
+        TransferSlot::new(),
+        &request,
+        head,
+        fields,
+        LockKind::Overwrite,
+    )
+    .await?
     else {
         return Err(CopyError::new(CopyClass::Permanent, "no fast path"));
     };
@@ -839,7 +872,14 @@ mod tests {
     async fn acquire_for(engine: &DynEngine, head: &FileMetadata) -> Acquire {
         let request = request("p/b.zip", "p/b.zip");
         let fields = DestinationFields::of_transfer(&request, head);
-        let acquire = acquire(engine, TransferSlot::new(), &request, head, fields);
+        let acquire = acquire(
+            engine,
+            TransferSlot::new(),
+            &request,
+            head,
+            fields,
+            LockKind::Overwrite,
+        );
         tokio::time::timeout(std::time::Duration::from_secs(10), acquire)
             .await
             .expect("acquire never waits")
@@ -1021,10 +1061,16 @@ mod tests {
             ..at
         };
         let fields = DestinationFields::of_transfer(&in_place, &head);
-        let Acquire::Ready(a) = acquire(&engine, TransferSlot::new(), &in_place, &head, fields)
-            .await
-            .unwrap()
-        else {
+        let Acquire::Ready(a) = acquire(
+            &engine,
+            TransferSlot::new(),
+            &in_place,
+            &head,
+            fields,
+            LockKind::Overwrite,
+        )
+        .await
+        .unwrap() else {
             panic!("the fast path applies");
         };
         let before = engine.delta_meta("src", "p", "b.zip").await.unwrap();

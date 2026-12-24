@@ -46,7 +46,7 @@ static ALLOC: Counting = Counting;
 
 const MIB: usize = 1024 * 1024;
 const THRESHOLD: u64 = MIB as u64;
-const OBJECT: usize = 64 * MIB;
+const OBJECT: usize = 16 * MIB;
 /// The most a case may grow the heap: bodies up to the threshold, their
 /// seal, stream buffers. A whole-blob path grows by one to three objects.
 const BOUND: usize = 8 * MIB;

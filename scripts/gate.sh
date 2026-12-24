@@ -253,6 +253,7 @@ else
   run rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
   run rust-lib-bins cargo test --locked --lib --bins
   run rust-integration cargo test --locked --test all
+  run memory-bound cargo test --locked --features test-support --test memory_bound
 fi
 
 # 5. The binary: docs examples, config schema, e2e smoke (ci.yml `docs`, `config-schema`, `e2e-smoke`).

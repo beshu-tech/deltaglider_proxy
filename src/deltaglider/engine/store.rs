@@ -249,7 +249,9 @@ impl StorePlan {
     ) -> Self {
         let (keep, reason) = match outcome {
             EncodeOutcome::Encoded { delta_len } => (
-                DeltaCodec::compression_ratio(size as usize, delta_len as usize) < max_ratio,
+                // A delta not smaller than its body never pays, whatever `max_ratio` says.
+                delta_len < size
+                    && DeltaCodec::compression_ratio(size as usize, delta_len as usize) < max_ratio,
                 PassthroughReason::DeltaRatioOverLimit,
             ),
             EncodeOutcome::OverCap => (false, PassthroughReason::DeltaRatioOverLimit),

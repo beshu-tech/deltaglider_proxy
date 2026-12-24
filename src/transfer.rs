@@ -725,15 +725,17 @@ async fn fast_path_copy(
     fields: DestinationFields,
     overwrite: Overwrite,
 ) -> Result<Option<ObjectTransferOutcome>, CopyError> {
-    let slot = fast_path::TransferSlot::new();
-    let acquired = match fast_path::acquire(engine, slot, &request, source_head, fields).await? {
-        fast_path::Acquire::Ready(acquired) => *acquired,
-        fast_path::Acquire::Fallback(_slot) => return Ok(None),
-    };
     let kind = match overwrite {
         Overwrite::Allowed => fast_path::LockKind::Overwrite,
         Overwrite::Refused => fast_path::LockKind::IfAbsent,
     };
+    let slot = fast_path::TransferSlot::new();
+    let acquired =
+        match fast_path::acquire(engine, slot, &request, source_head, fields, kind).await? {
+            fast_path::Acquire::Ready(acquired) => *acquired,
+            fast_path::Acquire::Fallback(_slot) => return Ok(None),
+            fast_path::Acquire::Refused(e) => return Err(destination_lock_error(&request, e)),
+        };
     let (shipped, _slot) = fast_path::with_transfer_lock(engine, &request, acquired, kind, |c| {
         fast_path::ship(engine, c, request, source_head, prior)
     })
@@ -2023,12 +2025,14 @@ pub(crate) async fn client_delta_copy(
         multipart_etag: None,
         passthrough_reason: None,
     };
-    let slot = fast_path::TransferSlot::new();
-    let acquired = match fast_path::acquire(engine, slot, &request, source_head, fields).await? {
-        fast_path::Acquire::Ready(acquired) => *acquired,
-        fast_path::Acquire::Fallback(_slot) => return Ok(None),
-    };
     let kind = fast_path::LockKind::Client(precondition);
+    let slot = fast_path::TransferSlot::new();
+    let acquired =
+        match fast_path::acquire(engine, slot, &request, source_head, fields, kind).await? {
+            fast_path::Acquire::Ready(acquired) => *acquired,
+            fast_path::Acquire::Fallback(_slot) => return Ok(None),
+            fast_path::Acquire::Refused(e) => return Err(ClientCopyError::Lock(e)),
+        };
     let (shipped, _slot) = fast_path::with_transfer_lock(engine, &request, acquired, kind, |c| {
         fast_path::ship(engine, c, request, source_head, None)
     })
@@ -4425,6 +4429,83 @@ mod request_count_tests {
         assert!(
             count(&fake, "HEAD /src/") <= 3,
             "one source HEAD per copy, and the pin: {:?}",
+            fake.requests()
+        );
+    }
+
+    /// `src` holds `p/b.zip` as a delta and `dst` already holds `p/b.zip`.
+    async fn delta_source_and_existing_destination() -> (Arc<DynEngine>, Arc<FakeS3>) {
+        let (engine, fake) = s3_engine(None).await;
+        for (bucket, key, body) in [
+            ("src", "p/a.zip", versioned(1, 256 * 1024)),
+            ("src", "p/b.zip", versioned(2, 256 * 1024)),
+            ("dst", "p/b.zip", b"already here".to_vec()),
+        ] {
+            let permit = crate::maintenance::gate::Admitted::for_test();
+            let stored = engine.store(permit, bucket, key, &body, None, Default::default());
+            stored.await.unwrap();
+        }
+        let head = engine.head("src", "p/b.zip").await.unwrap();
+        assert!(
+            matches!(head.storage_info, crate::types::StorageInfo::Delta { .. }),
+            "fixture: b.zip is a delta"
+        );
+        (engine, fake)
+    }
+
+    /// A copy that must not overwrite (bulk copy "skip existing") over an
+    /// existing destination reads no source body.
+    #[tokio::test]
+    async fn a_skip_existing_copy_over_an_existing_destination_reads_no_source() {
+        let (engine, fake) = delta_source_and_existing_destination().await;
+        fake.clear();
+        let err = copy_object_if_absent(&engine, request("p/b.zip"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.class, CopyClass::DestinationExists, "{err:?}");
+        assert_eq!(
+            count(&fake, "GET /src/"),
+            0,
+            "the source was read: {:?}",
+            fake.requests()
+        );
+    }
+
+    /// A conditional CopyObject that gets a 412 reads no source body.
+    #[tokio::test]
+    async fn a_copy_object_that_fails_its_precondition_reads_no_source() {
+        let (engine, fake) = delta_source_and_existing_destination().await;
+        let head = engine.head("src", "p/b.zip").await.unwrap();
+        let if_absent = crate::deltaglider::Precondition {
+            if_match: None,
+            if_none_match: Some(s3s::dto::ETagCondition::Any),
+        };
+        fake.clear();
+        let permit = crate::maintenance::gate::Admitted::for_test();
+        let out = client_delta_copy(
+            &engine,
+            (permit, &if_absent),
+            ("src", "p/b.zip"),
+            ("dst", "p/b.zip"),
+            &head,
+            None,
+            Default::default(),
+            &crate::maintenance::gate::NO_GATE_FOR_TEST,
+        )
+        .await;
+        assert!(
+            matches!(
+                out,
+                Err(ClientCopyError::Lock(
+                    crate::deltaglider::ConditionalError::PreconditionFailed
+                ))
+            ),
+            "{out:?}"
+        );
+        assert_eq!(
+            count(&fake, "GET /src/"),
+            0,
+            "the source was read: {:?}",
             fake.requests()
         );
     }

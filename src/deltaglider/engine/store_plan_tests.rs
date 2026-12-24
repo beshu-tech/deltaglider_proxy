@@ -570,12 +570,55 @@ fn decide_truth_table() {
         );
         // An empty body never keeps a delta (ratio 1.0).
         assert_eq!(StorePlan::decide(0, encoded(0), 0.75, fresh), pass(fresh));
+        // A ratio limit above 1.0 never keeps a delta that is not smaller than its body.
+        assert_eq!(
+            StorePlan::decide(1000, encoded(999), 1.5, fresh),
+            StorePlan::Delta
+        );
+        assert_eq!(
+            StorePlan::decide(1000, encoded(1000), 1.5, fresh),
+            pass(fresh)
+        );
+        assert_eq!(
+            StorePlan::decide(1000, encoded(1200), 1.5, fresh),
+            pass(fresh)
+        );
     }
 }
 
+/// With `max_delta_ratio` above 1.0, a body at the spool threshold whose
+/// delta is larger than the body stores whole (its delta does not fit in
+/// memory).
+#[tokio::test]
+async fn a_delta_larger_than_its_body_stores_the_body_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let yaml = format!(
+        "storage:\n  filesystem: {}\n",
+        crate::storage::marked_root(tmp.path()).display()
+    );
+    let mut cfg = Config::from_yaml_str(&yaml).unwrap();
+    cfg.max_delta_ratio = 1.5;
+    let threshold = 64 * 1024;
+    cfg.tuning.spool_threshold_bytes = Some(threshold);
+    let engine = DeltaGliderEngine::new(&cfg, None).await.unwrap();
+    engine.create_bucket("b").await.unwrap();
+    let permit = crate::maintenance::gate::Admitted::for_test();
+    let base = noise(1, threshold as usize);
+    let first = engine.store(permit, "b", "r/a.zip", &base, None, user_meta());
+    first.await.unwrap();
+    let other = noise(2, threshold as usize);
+    let stored = engine
+        .store(permit, "b", "r/b.zip", &other, None, user_meta())
+        .await
+        .unwrap();
+    assert_eq!(stored.metadata.storage_info.label(), "passthrough");
+    assert_eq!(engine.retrieve("b", "r/b.zip").await.unwrap().0, other);
+}
+
 proptest::proptest! {
-    /// Delta iff the encode finished and the ratio is below the maximum; a
-    /// passthrough removes exactly a baseline that this PUT created.
+    /// Delta iff the encode finished, the delta is smaller than the body and
+    /// the ratio is below the maximum; a passthrough removes exactly a
+    /// baseline that this PUT created.
     #[test]
     fn decide_keeps_a_delta_only_below_the_ratio(
         size in 1u64..10_000_000,
@@ -585,7 +628,7 @@ proptest::proptest! {
     ) {
         let plan = StorePlan::decide(size, EncodeOutcome::Encoded { delta_len }, max_ratio, fresh);
         let ratio = DeltaCodec::compression_ratio(size as usize, delta_len as usize);
-        if ratio < max_ratio {
+        if delta_len < size && ratio < max_ratio {
             proptest::prop_assert_eq!(plan, StorePlan::Delta);
         } else {
             proptest::prop_assert_eq!(
