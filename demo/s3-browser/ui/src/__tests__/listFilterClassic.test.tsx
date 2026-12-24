@@ -1,5 +1,5 @@
 // R17-F: the classic lists that can pass 50 rows have a filter (the shared ListFilter).
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BucketsPanel from '../components/BucketsPanel';
@@ -11,7 +11,8 @@ import { renderWithQuery } from '../test/render';
 import { eff } from '../test/encryption';
 
 const pad = (i: number) => String(i).padStart(4, '0');
-const N = 120;
+// More than the 50 rows where the filter starts, and enough for 10 matches of `bk-007`.
+const N = 90;
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
@@ -46,18 +47,17 @@ test.each([
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
   renderWithQuery(<Panel />);
-  const user = userEvent.setup();
   const filter = await screen.findByRole('textbox', { name: 'Filter rules' });
   await screen.findByText(`${short}-rule-0000`);
   const count = () => document.querySelectorAll('.dg-record-row').length;
   expect(count()).toBe(N);
-  await user.type(filter, 'rule-0042');
+  // One change event per query: each render of the rule rows costs ~15 ms a row, and 20 keystrokes plus 3 clears re-rendered them all (7 s at idle, over 60 s under load).
+  const query = (text: string) => fireEvent.change(filter, { target: { value: text } });
+  query('rule-0042');
   expect(count()).toBe(1);
-  await user.clear(filter);
-  await user.type(filter, 'bk-007');
+  query('bk-007');
   expect(count()).toBe(10);
-  await user.clear(filter);
-  await user.type(filter, 'zzzz');
+  query('zzzz');
   expect(count()).toBe(0);
   expect(screen.getByText('No rule matches “zzzz”')).toBeInTheDocument();
 });
