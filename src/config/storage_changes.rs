@@ -61,6 +61,9 @@ pub struct StorageRow {
     /// The removed backend held encryption keys.
     #[serde(skip)]
     pub held_keys: bool,
+    /// A bucket row whose new or old route names another real bucket (an alias).
+    #[serde(skip)]
+    pub aliased: bool,
 }
 
 /// The identity of a backend's storage: where it points and as whom. Never
@@ -162,7 +165,10 @@ pub enum StorageConfirm {
 
 impl StorageConfirm {
     /// Pure: parse the (split, decoded) header values. A mixed header is refused.
-    pub fn parse(values: Vec<String>) -> Result<Self, String> {
+    pub fn parse(mut values: Vec<String>) -> Result<Self, String> {
+        // Repeated header lines with one value are one value.
+        let mut seen = std::collections::HashSet::new();
+        values.retain(|v| seen.insert(v.clone()));
         let all: Vec<&String> = values
             .iter()
             .filter(|v| v.starts_with(CONFIRM_ALL_PREFIX))
@@ -236,7 +242,17 @@ impl StorageRow {
             shadows: false,
             buckets: Vec::new(),
             held_keys: false,
+            aliased: false,
         }
+    }
+
+    /// Pure: whether an endpoint may confirm this row as its own pin: a bucket
+    /// row with no alias on either side that covers only its own bucket.
+    pub fn confirms_own_pin(&self) -> bool {
+        self.class == StorageRowClass::Bucket
+            && !self.aliased
+            && self.buckets.len() == 1
+            && self.covers.len() == 1
     }
 
     fn cover_buckets(&mut self, buckets: Vec<String>) {
@@ -317,6 +333,22 @@ impl Config {
             .collect()
     }
 
+    /// Pure: whether pinning `bucket` to `backend` (its holder) yields only
+    /// rows that the pinning surface may confirm itself ([`StorageRow::confirms_own_pin`]).
+    pub fn pin_confirms_itself(&self, bucket: &str, backend: &str) -> bool {
+        let mut pinned = self.clone();
+        pinned
+            .buckets
+            .entry(bucket.to_string())
+            .or_default()
+            .backend = Some(backend.to_string());
+        let own = encode_token(&format!("bucket:{bucket}"));
+        pinned
+            .storage_changes(self)
+            .iter()
+            .all(|r| r.token == own && r.confirms_own_pin())
+    }
+
     /// THE judge: every row of `old → self` that may change where the router
     /// serves a bucket's existing objects. Pure; see the module doc.
     pub fn storage_changes(&self, old: &Config) -> Vec<StorageRow> {
@@ -380,10 +412,21 @@ impl Config {
                 describe(&nb, &nreal),
             );
             row.cover_buckets(vec![name.clone()]);
+            row.aliased = nreal != name.as_str() || oreal != name.as_str();
             // n1: a new route + alias hides an unrouted bucket of the real name.
             if nreal != name.as_str() && routed(np) && !self.buckets.contains_key(&nreal) {
                 row.covers
                     .push(format!("the unrouted bucket '{nreal}' on '{nb}'"));
+            }
+            // n1, the other way: a dropped alias route shows that bucket again.
+            if oreal != name.as_str()
+                && oreal != nreal
+                && routed(op)
+                && !old.buckets.contains_key(&oreal)
+                && !self.buckets.contains_key(&oreal)
+            {
+                row.covers
+                    .push(format!("the unrouted bucket '{oreal}' on '{ob}'"));
             }
             rows.push(row);
         }

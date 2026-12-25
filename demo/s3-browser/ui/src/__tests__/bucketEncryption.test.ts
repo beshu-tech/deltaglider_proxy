@@ -40,6 +40,7 @@ function eff(over: Partial<EffectiveEncryption> = {}): EffectiveEncryption {
     encrypts: false,
     reencrypt: false,
     pinned: true,
+    pin_confirms_itself: over.pin_confirms_itself ?? over.pinned === false,
     bucket_modes: ['none', 'aes256-gcm-proxy'],
     inherited: { mode: 'none', encrypts: false },
     ...over,
@@ -98,6 +99,13 @@ describe('a body that pins the bucket confirms its own storage row', () => {
   test('an own block on an unpinned bucket sends bucket:<name>', () => {
     expect(confirmFor('db-archive', eff({ pinned: false }), { kind: 'bucket-key', key: KEY, keyId: 'x' })).toEqual({ storageTokens: ['bucket:db-archive'] });
     expect(confirmFor('db-archive', eff({ pinned: false, source: 'bucket' }), { kind: 'off' }).storageTokens).toEqual(['bucket:db-archive']);
+  });
+  test('an alias that the pin makes active: the body pins, the row is left to the review', () => {
+    const aliased = eff({ pinned: false, pin_confirms_itself: false });
+    const change = { kind: 'bucket-key', key: KEY, keyId: 'x' } as const;
+    expect(confirmFor('db-archive', aliased, change).storageTokens).toBeUndefined();
+    expect(confirmFor('db-archive', aliased, { kind: 'off' }).storageTokens).toBeUndefined();
+    expect(bucketEncryptionBody('db-archive', aliased, change).buckets['db-archive'].backend).toBe('hetzner-fsn1');
   });
   test('inherit and a pinned bucket send no storage token', () => {
     expect(confirmFor('db-archive', eff({ pinned: false, source: 'bucket' }), { kind: 'inherit' }).storageTokens).toBeUndefined();

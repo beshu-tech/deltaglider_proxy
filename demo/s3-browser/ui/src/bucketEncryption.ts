@@ -326,8 +326,8 @@ export function confirmFor(
   const out: ConfirmHeaders = {};
   if (isDowngrade(eff, change)) out.downgrades = [bucket];
   if (change.kind === 'clear-legacy' && eff.legacy_key_id) out.keyRemovals = [eff.legacy_key_id];
-  // The pin keeps the bucket where the server says it is: the surface confirms that row itself.
-  if (pinsHolder(eff, change)) out.storageTokens = [`bucket:${bucket}`];
+  // Only a pin that the server calls in place (no alias becomes active) confirms its own row.
+  if (pinsHolder(eff, change) && eff.pin_confirms_itself) out.storageTokens = [`bucket:${bucket}`];
   return out;
 }
 

@@ -162,7 +162,7 @@ describe('the hosts', () => {
   });
 });
 
-test('setup: the review lists the rows; Save asks the host and sends the setup again with all@', async () => {
+function setupConfig() {
   http.on('GET', '/_/api/admin/config', json({
     backends: [], default_backend: null,
     env_overrides: [
@@ -172,9 +172,9 @@ test('setup: the review lists the rows; Save asks the host and sends the setup a
     ],
   }));
   for (const s of ['admission', 'access', 'storage', 'advanced']) http.on('GET', `/_/api/admin/config/section/${s}`, json({}));
-  http.on('POST', '/_/api/admin/config/setup/validate', refusal({ persisted: false, requires_restart: false, changes: [], bootstrap_keys_sign: true }));
-  http.on('POST', '/_/api/admin/config/setup', judge(() => json({ applied: true, persisted: true, requires_restart: false, warnings: [], changes: [] })));
-  const onComplete = vi.fn();
+}
+
+async function toReview(onComplete: () => void) {
   const user = userEvent.setup();
   renderWithQuery(<><SetupWizard onComplete={onComplete} onCancel={() => {}} /><StorageConfirmHost /></>);
   for (let i = 0; i < 4; i++) {
@@ -182,6 +182,18 @@ test('setup: the review lists the rows; Save asks the host and sends the setup a
     await waitFor(() => expect(next).toBeEnabled());
     await user.click(next);
   }
+  return user;
+}
+
+const SETUP_OK = { persisted: false, requires_restart: false, changes: [], bootstrap_keys_sign: true };
+
+test('setup: the review lists the rows; Save asks the host and sends the setup again with all@', async () => {
+  setupConfig();
+  // The dry run refused only for rows runs again with all@ (nothing applies), so the other checks run before "ready".
+  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ ok: true, ...SETUP_OK })));
+  http.on('POST', '/_/api/admin/config/setup', judge(() => json({ applied: true, persisted: true, requires_restart: false, warnings: [], changes: [] })));
+  const onComplete = vi.fn();
+  const user = await toReview(onComplete);
   const list = await screen.findByRole('list', { name: 'Stored Objects Not Served' });
   expect(list).toHaveTextContent(MOVE_TEXT);
   await user.click(screen.getByRole('button', { name: /Save and start/ }));
@@ -192,4 +204,13 @@ test('setup: the review lists the rows; Save asks the host and sends the setup a
   await waitFor(() => expect(onComplete).toHaveBeenCalled());
   const sent = http.callsTo('POST', '/_/api/admin/config/setup');
   expect(sent.map((c) => c.headers[HEADER])).toEqual([undefined, ALL]);
+  expect(http.callsTo('POST', '/_/api/admin/config/setup/validate').map((c) => c.headers[HEADER])).toEqual([undefined, ALL]);
+});
+
+test('setup: a check that fails after the rows are confirmed shows on the review, not "ready"', async () => {
+  setupConfig();
+  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ applied: false, error: 'backend default has no atomic writes', ...SETUP_OK }, 422)));
+  await toReview(() => {});
+  expect(await screen.findByText(/backend default has no atomic writes/)).toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Stored Objects Not Served' })).not.toBeInTheDocument();
 });

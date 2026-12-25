@@ -60,6 +60,9 @@ export interface EffectiveEncryption {
   /** The config fixes the bucket's backend; an edit that adds the bucket's
    *  own block must also set `backend:` when false. */
   pinned: boolean;
+  /** The pin of an unpinned bucket keeps it where it is (no alias becomes
+   *  active): the edit may confirm its own `bucket:<name>` row. */
+  pin_confirms_itself: boolean;
   /** The modes that the bucket's own block accepts. Without proven atomic
    *  writes on the backend, the server leaves out `aes256-gcm-proxy`. */
   bucket_modes: BackendEncryptionMode[];

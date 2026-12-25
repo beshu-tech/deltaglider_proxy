@@ -370,6 +370,20 @@ describe('Bucket', () => {
     expect(applied.mock.calls[0][0].converting).toBe(true);
   });
 
+  test('a pin that makes an alias active sends no self-confirmation', async () => {
+    http.on('POST', `${SECTION}/validate`, () => plan());
+    const user = userEvent.setup();
+    bucketDialog(eff({ pinned: false, pin_confirms_itself: false, bucket_modes: ['none', 'aes256-gcm-proxy'] }));
+    await user.click(screen.getByRole('radio', { name: /Encrypt With a Bucket Key/ }));
+    const key = document.body.textContent!.match(/[0-9a-f]{64}/)![0];
+    await user.type(screen.getByRole('textbox', { name: /Last 6 Characters of the Key/ }), key.slice(-6));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(validates()).toHaveLength(1));
+    expect((validates()[0].body as { buckets: { releases: { backend?: string } } }).buckets.releases.backend).toBe('hetzner-fsn1');
+    // The row goes to the review: the user ticks it.
+    expect(validates()[0].headers['x-dgp-confirm-storage-change']).toBeUndefined();
+  });
+
   test('without a conversion the review says only new writes change', async () => {
     http.on('POST', `${SECTION}/validate`, () => plan());
     const user = userEvent.setup();

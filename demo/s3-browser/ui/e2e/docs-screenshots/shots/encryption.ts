@@ -278,6 +278,7 @@ function effective(own: boolean): Json {
     encrypts: own,
     reencrypt: own,
     pinned: true,
+    pin_confirms_itself: false,
     bucket_modes: ['none', 'aes256-gcm-proxy'],
     inherited: { mode: 'none', encrypts: false },
   };

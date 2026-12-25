@@ -553,22 +553,10 @@ pub async fn create_bucket_on_backend(
         return Err(r.into());
     }
     drop(probe);
-    // The endpoint confirms its own bucket row: it refused an existing name above.
-    // Not with an alias: the route then hides an unrouted bucket of the real name.
-    let own_row = state
-        .config
-        .read()
-        .await
-        .buckets
-        .get(&bucket_key)
-        .is_none_or(|p| p.alias.is_none());
-    let judge = if own_row {
-        super::config::StorageJudge::judged_confirming(crate::config::encode_token(&format!(
-            "bucket:{bucket_key}"
-        )))
-    } else {
-        super::config::StorageJudge::judged()
-    };
+    // The endpoint confirms its own bucket row; the judge accepts it only for a plain pin (no alias).
+    let judge = super::config::StorageJudge::judged_confirming(crate::config::encode_token(
+        &format!("bucket:{bucket_key}"),
+    ));
 
     use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError, RunningRules};
     let applied = super::config::run_internal_held(

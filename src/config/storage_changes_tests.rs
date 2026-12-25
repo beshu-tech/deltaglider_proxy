@@ -47,6 +47,32 @@ fn an_alias_counts_only_with_a_route() {
     );
 }
 
+#[test]
+fn a_pin_confirms_itself_only_when_no_alias_becomes_active() {
+    let bare = abc("");
+    assert!(bare.pin_confirms_itself("x", "b"));
+    let alias_only = abc("  buckets:\n    x: { alias: logs }\n");
+    assert!(!alias_only.pin_confirms_itself("x", "a"));
+    let mut pinned = alias_only.clone();
+    pinned.buckets.get_mut("x").unwrap().backend = Some("a".into());
+    let rows = pinned.storage_changes(&alias_only);
+    assert_eq!(tokens(&rows), ["bucket:x"]);
+    assert!(rows[0].covers.iter().any(|c| c.contains("'logs' on 'a'")));
+    assert!(!rows[0].confirms_own_pin());
+    // A policy without an alias pins in place.
+    let encrypted = abc("  buckets:\n    x: { encryption: { mode: none } }\n");
+    assert!(encrypted.pin_confirms_itself("x", "a"));
+}
+
+#[test]
+fn dropping_an_alias_route_covers_the_bucket_it_hid() {
+    let aliased = abc("  buckets:\n    y: { backend: b, alias: logs }\n");
+    let rows = abc("").storage_changes(&aliased);
+    assert_eq!(tokens(&rows), ["bucket:y"]);
+    assert!(rows[0].covers.iter().any(|c| c.contains("'logs' on 'b'")));
+    assert!(!rows[0].confirms_own_pin());
+}
+
 /// B1: an unrouted bucket may live on any backend of the old config.
 #[test]
 fn a_pin_on_a_multi_backend_proxy_gives_a_row_even_to_the_default() {
@@ -275,6 +301,11 @@ fn the_header_holds_tokens_or_one_all_digest() {
     );
     assert!(StorageConfirm::parse(vec!["all@abc".into(), "bucket:x".into()]).is_err());
     assert!(StorageConfirm::parse(vec!["all@a".into(), "all@b".into()]).is_err());
+    // Two header lines with one digest are one confirmation.
+    assert_eq!(
+        StorageConfirm::parse(vec!["all@abc".into(), "all@abc".into()]),
+        Ok(StorageConfirm::All("abc".into()))
+    );
     let all = StorageConfirm::All("abc".into());
     assert!(all.confirms("bucket:x", "abc"));
     assert!(!all.confirms("bucket:x", "abd"));

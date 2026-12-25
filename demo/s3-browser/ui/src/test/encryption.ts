@@ -6,7 +6,10 @@ import type { EffectiveEncryption } from '../adminApi';
 
 /** A plaintext bucket that inherits from `hetzner-fsn1`, with overrides. */
 export function eff(over: Partial<EffectiveEncryption> = {}): EffectiveEncryption {
+  // As the server: an unpinned bucket with no alias confirms its own pin.
+  const pinConfirms = over.pin_confirms_itself ?? over.pinned === false;
   return {
+    pin_confirms_itself: pinConfirms,
     mode: 'none',
     source: 'backend',
     backend: 'hetzner-fsn1',

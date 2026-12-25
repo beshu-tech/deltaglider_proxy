@@ -9,7 +9,7 @@ import { focusFirstInvalid, focusWhenPresent } from '../kit/focus';
 import { applySetup, testS3Connection, validateSetup, type SetupChange } from '../adminApi';
 import { plainError } from '../plainError';
 import { withStorageConfirm } from '../confirmBroker';
-import { storageRows, type StorageChange } from '../storageChange';
+import { storageRows, type StorageChange, type StorageRefusal } from '../storageChange';
 import { useAdminConfig, useConfigSections } from '../queries/config';
 import { describeExistingSetup, hasOwnSettings } from '../setupDetect';
 import {
@@ -152,13 +152,19 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     const show = (next: ReviewChanges) => {
       if (live) setReview(next);
     };
-    validateSetup(JSON.parse(answersKey) as typeof answers).then(
-      (r) => {
+    const asked = JSON.parse(answersKey) as typeof answers;
+    validateSetup(asked)
+      .then((r) => {
         const storage = storageRows(r);
-        show(r.error && storage.length === 0 ? { kind: 'failed', text: r.error } : { kind: 'ready', changes: r.changes ?? [], bootstrapKeysSign: r.bootstrap_keys_sign !== false, storage });
-      },
-      (e) => show({ kind: 'failed', text: plainError(e, 'The proxy could not check what changes.').text }),
-    );
+        const all = (r as StorageRefusal).storage_confirm_all;
+        // Refused only for rows: a dry run with every row confirmed runs the other checks (nothing applies).
+        const again = r.error && storage.length > 0 && all ? validateSetup(asked, { storageAll: all }) : Promise.resolve(r);
+        return again.then((rest) => ({ rest, storage }));
+      })
+      .then(
+        ({ rest, storage }) => show(rest.error ? { kind: 'failed', text: rest.error } : { kind: 'ready', changes: rest.changes ?? [], bootstrapKeysSign: rest.bootstrap_keys_sign !== false, storage }),
+        (e) => show({ kind: 'failed', text: plainError(e, 'The proxy could not check what changes.').text }),
+      );
     return () => {
       live = false;
     };

@@ -29,11 +29,8 @@ fn tokens(body: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Backends `a` (default) and `b` on two directories of `data`; `releases` routed as `route`.
-fn two_backends(data: &std::path::Path, route: Option<&str>) -> String {
-    let bucket = route.map_or(String::new(), |b| {
-        format!("  buckets:\n    releases:\n      backend: {b}\n")
-    });
+/// Backends `a` (default) and `b` on two directories of `data`; `bucket` = the `buckets:` lines.
+fn two_backends(data: &std::path::Path, bucket: &str) -> String {
     format!(
         "access:\n  access_key_id: {KEY_ID}\n  secret_access_key: {SECRET}\n\
          storage:\n  default_backend: a\n  backends:\n\
@@ -48,13 +45,20 @@ fn two_backends(data: &std::path::Path, route: Option<&str>) -> String {
 }
 
 async fn two_backend_server(route: Option<&str>) -> (TestServer, std::path::PathBuf) {
+    let bucket = route.map_or(String::new(), |b| {
+        format!("  buckets:\n    releases:\n      backend: {b}\n")
+    });
+    server_with_buckets(&bucket).await
+}
+
+async fn server_with_buckets(bucket: &str) -> (TestServer, std::path::PathBuf) {
     let data = common::data_dir();
     let root = data.path().to_path_buf();
     for d in ["a", "b"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
         common::mark_root(&root.join(d));
     }
-    let doc = two_backends(&root, route);
+    let doc = two_backends(&root, bucket);
     let server =
         TestServer::from_config_document(&doc, data, (KEY_ID, SECRET), "releases", vec![]).await;
     (server, root)
@@ -91,13 +95,9 @@ async fn a_setup_that_moves_the_default_backend_names_it() {
         .unwrap()
         .starts_with("all@"));
 
-    let (status, applied) = send(
-        admin
-            .post(url("setup"))
-            .header(HEADER, "backend:default")
-            .json(&body),
-    )
-    .await;
+    // The digest of the dry run is the one the apply accepts.
+    let all = dry["storage_confirm_all"].as_str().unwrap().to_string();
+    let (status, applied) = send(admin.post(url("setup")).header(HEADER, &all).json(&body)).await;
     assert_eq!(status, StatusCode::OK, "{applied}");
     let text = applied["warnings"].to_string();
     assert!(text.contains("backend 'default'"), "{applied}");
@@ -137,11 +137,37 @@ async fn a_re_route_needs_its_confirmation_both_ways() {
     assert_eq!(tokens(&refused), ["bucket:releases"], "{refused}");
     let all = refused["storage_confirm_all"].as_str().unwrap().to_string();
 
-    // The section PUT names the same row.
+    // The section PUT names the same row; its dry run gives the digest that the PUT checks.
     let section = json!({ "buckets": { "releases": { "backend": "b" } } });
     let (status, body) = send(admin.put(url("section/storage")).json(&section)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(tokens(&body), ["bucket:releases"], "{body}");
+    let (status, dry) = send(admin.post(url("section/storage/validate")).json(&section)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{dry}");
+    assert_eq!(
+        dry["storage_confirm_all"], body["storage_confirm_all"],
+        "{dry}"
+    );
+    let (status, dry) = send(
+        admin
+            .post(url("section/storage/validate"))
+            .header(HEADER, dry["storage_confirm_all"].as_str().unwrap())
+            .json(&section),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dry}");
+    // The document dry run gives the digest of the document apply.
+    let (status, dry) = send(
+        admin
+            .post(url("validate"))
+            .json(&json!({ "yaml": moved_doc })),
+    )
+    .await;
+    assert_eq!(
+        dry["storage_confirm_all"].as_str(),
+        Some(all.as_str()),
+        "{status} {dry}"
+    );
 
     let (status, applied) = send(
         admin
@@ -203,6 +229,62 @@ async fn deleting_a_backend_with_an_unrouted_bucket_names_it() {
     assert_eq!(tokens(&refused), ["backend:b"], "{refused}");
     assert!(!refused.to_string().contains("route to it"), "{refused}");
 
-    let (status, body) = send(admin.delete(&url).header(HEADER, "backend:b")).await;
+    // The resend carries the digest of the refusal.
+    let all = refused["storage_confirm_all"].as_str().unwrap();
+    let (status, body) = send(admin.delete(&url).header(HEADER, all)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// A pin that makes an inert alias active is not a plain pin: the bucket view
+/// says so, and the section names the bucket that the alias hides.
+#[tokio::test]
+async fn a_pin_that_activates_an_alias_is_not_confirmed_by_its_surface() {
+    let (server, _root) = server_with_buckets("  buckets:\n    pics:\n      alias: logs\n").await;
+    let ep = server.endpoint();
+    put_object(
+        &server.http(),
+        &ep,
+        "pics",
+        "obj.txt",
+        b"pic".to_vec(),
+        "text/plain",
+    )
+    .await;
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin/{p}");
+
+    let (_, list) = send(admin.get(api("buckets"))).await;
+    let pics = list["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "pics")
+        .unwrap_or_else(|| panic!("{list}"));
+    let eff = &pics["effective_encryption"];
+    assert_eq!(
+        (
+            eff["pinned"].as_bool(),
+            eff["pin_confirms_itself"].as_bool()
+        ),
+        (Some(false), Some(false)),
+        "{pics}"
+    );
+
+    // The body that the bucket encryption screens send for an own block.
+    let body =
+        json!({ "buckets": { "pics": { "backend": "a", "encryption": { "mode": "none" } } } });
+    let (status, dry) = send(
+        admin
+            .post(api("config/section/storage/validate"))
+            .json(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{dry}");
+    assert_eq!(tokens(&dry), ["bucket:pics"], "{dry}");
+    assert!(
+        dry["storage_changes"][0]["covers"]
+            .to_string()
+            .contains("'logs' on 'a'"),
+        "{dry}"
+    );
 }

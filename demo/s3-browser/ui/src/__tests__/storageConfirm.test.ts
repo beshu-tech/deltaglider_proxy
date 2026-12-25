@@ -127,9 +127,27 @@ const WRITERS: Array<[string, string, RegExp]> = [
   ['adminApi/backends.ts', 'createBackend', /withStorageConfirm\(/],
   ['adminApi/backends.ts', 'deleteBackend', /withStorageConfirm\(/],
   ['hooks/useSetupWizard.ts', 'useSetupWizard', /withStorageConfirm\(\(c\) => applySetup\(/],
+  ['useSectionEditor.ts', 'useSectionEditor', /confirmLoop\(\(c\) => validateSection</],
+  ['next/settingWrite.ts', 'sectionListTarget', /put: \(value, version\) => applySection\(/],
 ];
 test.each(WRITERS)('%s %s answers storage refusals through the confirm loop', (file, fn, pattern) => {
   expect(body(file, fn)).toMatch(pattern);
+});
+
+// Each request that a storage refusal can answer carries the confirmation headers.
+const CLIENTS: Array<[string, string]> = [
+  ['adminApi/core.ts', 'putSection'],
+  ['adminApi/core.ts', 'validateSection'],
+  ['adminApi/core.ts', 'applyConfigYaml'],
+  ['adminApi/core.ts', 'validateConfigYaml'],
+  ['adminApi/core.ts', 'applySetup'],
+  ['adminApi/core.ts', 'validateSetup'],
+  ['adminApi/backends.ts', 'createBucketOnBackend'],
+  ['adminApi/backends.ts', 'createBackend'],
+  ['adminApi/backends.ts', 'deleteBackend'],
+];
+test.each(CLIENTS)('%s %s takes the confirmation headers', (file, fn) => {
+  expect(body(file, fn)).toMatch(/confirm\??: ConfirmHeaders/);
 });
 
 test('the section review runs its dry run through the confirm loop', () => {

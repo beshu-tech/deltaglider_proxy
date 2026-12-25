@@ -1778,7 +1778,9 @@ test.describe('Settings', () => {
 
   test.afterAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
-    await ctx.delete(`/_/api/admin/backends/${S3}`, { headers: { 'x-dgp-confirm-storage-change': `backend:${S3}` } });
+    // A refused cleanup leaves rc-s3 for the next spec of the worker: fail here instead.
+    const res = await ctx.delete(`/_/api/admin/backends/${S3}`, { headers: { 'x-dgp-confirm-storage-change': `backend:${S3}` } });
+    expect(res.ok(), await res.text()).toBe(true);
     await ctx.dispose();
   });
 

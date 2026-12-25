@@ -88,6 +88,22 @@ test('enabling a bucket key: the last 6 characters gate the apply; the body pins
   await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
 });
 
+test('a pin that makes an alias active sends no self-confirmation', async () => {
+  const user = userEvent.setup();
+  renderGroup(eff({ pinned: false, pin_confirms_itself: false }));
+  await user.click(screen.getByText('Encrypt with a bucket key'));
+  const key = (screen.getByLabelText('Generated key') as HTMLTextAreaElement).value;
+  await user.type(screen.getByLabelText('Last 6 characters of the key'), key.slice(-6));
+  const review = screen.getByRole('button', { name: 'Review & apply' });
+  await waitFor(() => expect(review).toBeEnabled());
+  await user.click(review);
+  await waitFor(() => expect(http.callsTo('POST', VALIDATE)).toHaveLength(1));
+  const [validate] = http.callsTo('POST', VALIDATE);
+  expect((validate.body as { buckets: Record<string, { backend?: string }> }).buckets['db-archive'].backend).toBe('hetzner-fsn1');
+  // The row goes to the review: the user ticks it.
+  expect(validate.headers['x-dgp-confirm-storage-change']).toBeUndefined();
+});
+
 test('off on an encrypted bucket is confirmed and carries the downgrade header', async () => {
   const user = userEvent.setup();
   renderGroup(bucketKeyEff({ previous_locations: ['old-aaa'], opaque_etag: true }));

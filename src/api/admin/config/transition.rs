@@ -645,7 +645,9 @@ pub(super) fn judge_storage(
     match &gate.confirm {
         Ok(confirm) => {
             for r in &mut rows {
-                r.confirmed = confirm.confirms(&r.token, &digest) || gate.own.contains(&r.token);
+                // An endpoint's own token covers only a plain pin of its bucket.
+                r.confirmed = confirm.confirms(&r.token, &digest)
+                    || (gate.own.contains(&r.token) && r.confirms_own_pin());
             }
         }
         Err(e) => fatal.push(e.clone()),
@@ -1784,6 +1786,22 @@ mod storage_gate_tests {
         let own = gate(Ok(StorageConfirm::Tokens(Vec::new())), &["bucket:releases"]);
         judge_storage(&old, &new, &own, &mut fatal).unwrap();
         assert!(fatal.is_empty());
+    }
+
+    #[test]
+    fn the_own_token_does_not_confirm_a_pin_that_activates_an_alias() {
+        let yaml = |route: &str| {
+            Config::from_yaml_str(&format!(
+                "storage:\n  default_backend: a\n  backends:\n    - {{ name: a, type: filesystem, path: /srv/a }}\n    - {{ name: b, type: filesystem, path: /srv/b }}\n  buckets:\n    pics: {{ alias: logs{route} }}\n"
+            ))
+            .unwrap()
+        };
+        let (old, new) = (yaml(""), yaml(", backend: a"));
+        let mut fatal = Vec::new();
+        let own = gate(Ok(StorageConfirm::Tokens(Vec::new())), &["bucket:pics"]);
+        let refusal = judge_storage(&old, &new, &own, &mut fatal).unwrap();
+        assert_eq!(fatal.len(), 1);
+        assert!(!refusal.storage_changes[0].confirmed);
     }
 
     #[test]

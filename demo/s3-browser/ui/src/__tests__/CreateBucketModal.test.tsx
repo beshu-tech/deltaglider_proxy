@@ -87,7 +87,7 @@ describe('encryption of a new bucket', () => {
   });
   const preview = (over: object = {}) => ({
     mode: 'none', source: 'backend', backend: 'hetzner-fsn1', has_key: false, encrypts: false, reencrypt: false,
-    pinned: true, bucket_modes: ['none', 'aes256-gcm-proxy'], inherited: { mode: 'none', encrypts: false }, ...over,
+    pinned: true, pin_confirms_itself: false, bucket_modes: ['none', 'aes256-gcm-proxy'], inherited: { mode: 'none', encrypts: false }, ...over,
   });
   let http: ReturnType<typeof mockFetch>;
   beforeEach(() => {

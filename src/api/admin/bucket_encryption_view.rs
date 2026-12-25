@@ -57,6 +57,9 @@ pub struct EffectiveEncryption {
     /// backend). A bucket's own `encryption` block needs that, so an edit
     /// that adds one also sets `backend:` when this is false.
     pub pinned: bool,
+    /// The pin of an unpinned bucket keeps it where it is (no alias becomes
+    /// active), so the edit may confirm its own `bucket:<name>` row.
+    pub pin_confirms_itself: bool,
     /// The modes that the bucket's own block accepts. Without proven
     /// atomic writes on the backend, `aes256-gcm-proxy` is not among them
     /// (see [`apply_capability`]).
@@ -213,6 +216,7 @@ pub fn effective_encryption(
         BackendEncryptionConfig::SseKms { .. } | BackendEncryptionConfig::SseS3 { .. } => false,
     };
     let inherited = backend_own(cfg, &e.backend)?;
+    let pinned = cfg.bucket_storage(&name).is_some();
     Some(EffectiveEncryption {
         inherited,
         mode: write.mode.clone(),
@@ -228,7 +232,8 @@ pub fn effective_encryption(
         encrypts,
         conversion: None,
         reencrypt,
-        pinned: cfg.bucket_storage(&name).is_some(),
+        pinned,
+        pin_confirms_itself: !pinned && cfg.pin_confirms_itself(&name, &e.backend),
         bucket_modes: cfg.bucket_encryption_modes(&e.backend),
         capability: None,
         proxy_unavailable: None,
@@ -458,8 +463,15 @@ storage:
         let e = effective_encryption(&c, "stray", Some("local-disk")).unwrap();
         assert_eq!((e.source, e.backend.as_str()), ("backend", "local-disk"));
         assert_eq!(e.key_id.as_deref(), Some("local-2026"));
-        assert!(e.encrypts && !e.pinned);
+        assert!(e.encrypts && !e.pinned && e.pin_confirms_itself);
         assert_eq!(e.inherited.key_id.as_deref(), Some("local-2026"));
+    }
+
+    #[test]
+    fn an_alias_only_bucket_does_not_confirm_its_own_pin() {
+        let c = cfg("{ alias: logs }");
+        let e = effective_encryption(&c, "db-archive", Some("local-disk")).unwrap();
+        assert!(!e.pinned && !e.pin_confirms_itself);
     }
 
     #[test]
