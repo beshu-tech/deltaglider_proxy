@@ -4,8 +4,36 @@ import { showTree } from '../displayText';
 
 type Func = (config: ModalFuncProps) => ReturnType<typeof AntModal.confirm>;
 
-/** A static dialog (`confirm`, `info`, …): its title and content show the hidden controls of a name. */
-const shown = (open: Func): Func => (config) => open({ ...config, title: showTree(config.title), content: showTree(config.content) });
+/** The static dialogs whose `onOk` has not settled: each one waits on its action. */
+const running = new Set<{ destroy: () => void }>();
+
+/** A static dialog (`confirm`, `info`, …): its title and content show the hidden controls of a name; one whose `onOk` runs is tracked. */
+const shown = (open: Func): Func => (config) => {
+  // `instance` is read by onOk only after open() returns.
+  const instance: ReturnType<Func> = open({
+    ...config,
+    title: showTree(config.title),
+    content: showTree(config.content),
+    onOk: config.onOk
+      ? (...args) => {
+          const result = config.onOk!(...args);
+          if (result instanceof Promise) {
+            running.add(instance);
+            const done = () => void running.delete(instance);
+            result.then(done, done);
+          }
+          return result;
+        }
+      : undefined,
+  });
+  return instance;
+};
+
+/** Close the static dialogs that wait on their action, and only those: the storage tick dialog replaces the one that asked for it. */
+function destroyRunning(): void {
+  for (const instance of [...running]) instance.destroy();
+  running.clear();
+}
 
 /** THE classic dialog: the title, and the title and content of a static one, show the hidden controls of a name. The raw AntD Modal is for modalFocus.ts and the tests. */
 function ModalView(props: ModalProps) {
@@ -20,4 +48,5 @@ export const Modal = Object.assign(ModalView, {
   warning: shown((c) => AntModal.warning(c)),
   error: shown((c) => AntModal.error(c)),
   destroyAll: () => AntModal.destroyAll(),
+  destroyRunning,
 });

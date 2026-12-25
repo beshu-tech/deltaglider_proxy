@@ -20,6 +20,7 @@ import { backendNameError } from '../next/backendsView';
 import { confirmDiscardEdits, NEW_BACKEND_DIRTY_KEY, useDirtyFlag } from '../useDirtyFlag';
 import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, getSectionVersioned } from '../adminApi';
 import type { PlainError } from '../adminApi';
+import { StorageAskCancelled } from '../confirmBroker';
 import PlainErrorAlert from './PlainErrorAlert';
 import { applySection, dryRunSection, persistFailureText, sectionApplyErrorText } from '../applySection';
 import { storageRows } from '../storageChange';
@@ -329,6 +330,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
         setFormError(plainError(result.error || '', 'The proxy did not create the backend.'));
       }
     } catch (e) {
+      if (e instanceof StorageAskCancelled) return;
       setFormError(plainError(e, 'The proxy did not create the backend.'));
     } finally {
       setSaving(false);
@@ -367,6 +369,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
         setSaveResult({ ok: false, message: plainError(result.error || '', 'The proxy did not remove the backend.').text });
       }
     } catch (e) {
+      // The tick dialog was closed: the removal is cancelled, with no error.
+      if (e instanceof StorageAskCancelled) return;
       setSaveResult({ ok: false, message: plainError(e, 'The proxy did not remove the backend.').text });
       // Removed elsewhere: the card goes with the sentence.
       if (isGone(e)) await refresh();

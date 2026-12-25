@@ -42,6 +42,7 @@ import { getBucketEncryptionPreview } from '../adminApi';
 import { useBackends } from '../queries/backends';
 import { qk } from '../queries/keys';
 import { ApiError } from '../errorHandling';
+import { StorageAskCancelled } from '../confirmBroker';
 import { plainError, type PlainError } from '../adminApi';
 import PlainErrorAlert from './PlainErrorAlert';
 import { v } from '../validation';
@@ -222,6 +223,7 @@ export default function CreateBucketModal({
       onCreated(trimmed);
       if (openSettings) navigate(bucketSettingsUrl(trimmed));
     } catch (e: unknown) {
+      if (e instanceof StorageAskCancelled) return;
       // An existing name: S3 says BucketAlreadyOwnedByYou / -Exists, the
       // admin route answers 409.
       if (

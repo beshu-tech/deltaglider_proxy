@@ -6,6 +6,7 @@ import { BUCKET_PROBE_CAP, BUCKET_PROBE_TIMEOUT_MS, bucketDeleteRefusalText, cla
 import { describeBucketEncryption } from '../bucketEncryption';
 import { bucketNameError, exampleBucketName } from '../bucketName';
 import { ApiError, isSessionExpired } from '../errorHandling';
+import { StorageAskCancelled } from '../confirmBroker';
 import { qk } from '../queries/keys';
 import { countBucketObjects } from '../s3client';
 import { ActionDialog } from '../kit/ActionDialog';
@@ -70,6 +71,10 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
     try {
       await create(trimmed, choose ? backend : undefined);
     } catch (e) {
+      if (e instanceof StorageAskCancelled) {
+        setBusy(false);
+        return;
+      }
       if (isTakenName(e)) {
         setTaken(trimmed);
         touch('name');

@@ -14,7 +14,7 @@ export function StorageConfirmHost() {
   const { ask } = host;
   // A confirm that waits on the write is done: its answer is given, and the ticks are the only open question.
   useEffect(() => {
-    if (ask) Modal.destroyAll();
+    if (ask) Modal.destroyRunning();
   }, [ask]);
   return (
     <Modal

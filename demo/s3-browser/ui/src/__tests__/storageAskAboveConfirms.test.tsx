@@ -81,3 +81,18 @@ test('the tick dialog sits over a dialog of the page that is still open and busy
   expect(z(TITLE)).toBe(Z.storageAsk);
   expect(z(TITLE)).toBeGreaterThan(z('Review changes'));
 });
+
+test('the tick dialog closes only the confirm that waits on the write: an unrelated open question stays', async () => {
+  renderWithQuery(<StorageConfirmHost />);
+  const user = userEvent.setup();
+  Modal.confirm({ title: 'Discard your input?', okText: 'Discard' });
+  const done = new Promise((resolve) => Modal.confirm({ title: 'Move the bucket?', okText: 'Move', onOk: () => write().then(resolve) }));
+  await user.click(await screen.findByRole('button', { name: 'Move' }));
+  await screen.findByText(TITLE);
+  await vi.waitFor(() => expect(dialogTitles().sort()).toEqual(['Discard your input?', TITLE].sort()));
+  const tick = screen.getByText(TITLE).closest<HTMLElement>('[role="dialog"]')!;
+  await user.click(within(tick).getByRole('checkbox'));
+  await user.click(within(tick).getByRole('button', { name: 'Apply' }));
+  await done;
+  expect(dialogTitles()).toEqual(['Discard your input?']);
+});

@@ -75,6 +75,7 @@ const NOT_IDENTITY: Record<string, string> = {
   's3client.ts cachedProbeClient': 'dropClient() resets it',
   's3client.ts signedAs': 'dropClient() sets it',
   's3client.ts listBucketsShared': 'dropClient() resets it',
+  'components/Modal.tsx running': 'the open static dialogs that wait on their action, no user data',
   'proxyReach.ts down': 'a flag: the proxy answers or not, no data of a user',
   'proxyReach.ts failures': 'a counter of failed requests',
   'proxyReach.ts timer': 'the probe timer',

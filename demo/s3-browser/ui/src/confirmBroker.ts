@@ -34,6 +34,14 @@ function askOf(value: unknown): StorageAsk | null {
   return { rows, all: body.storage_confirm_all, downgrades: body.encryption_downgrades ?? [] };
 }
 
+/** The user closed the tick dialog: the refusal stands, and it is no failure to show. A caller that shows errors checks for it first. */
+export class StorageAskCancelled extends ConfirmableRefusal {
+  constructor(refusal: ConfirmableRefusal) {
+    super(refusal.message, refusal.status, refusal.refusal);
+    this.name = 'StorageAskCancelled';
+  }
+}
+
 /** At most this many refusal rounds: a change that another admin keeps moving stops asking. */
 const ROUNDS = 3;
 
@@ -54,7 +62,7 @@ export async function confirmLoop<R>(send: (confirm: ConfirmHeaders | undefined)
       ask = askOf(e);
       if (!ask || round >= ROUNDS || !asker) throw e;
       const said = await asker(ask);
-      if (!said) throw e;
+      if (!said) throw e instanceof ConfirmableRefusal ? new StorageAskCancelled(e) : e;
       confirm = { ...base, storageAll: said.storageAll, downgrades: [...(base?.downgrades ?? []), ...said.downgrades] };
       continue;
     }

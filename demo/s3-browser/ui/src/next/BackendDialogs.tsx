@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createBackend, getSectionVersioned, type BackendInfo, type CreateBackendRequest } from '../adminApi';
 import { applySection } from '../applySection';
 import { isSessionExpired } from '../errorHandling';
+import { StorageAskCancelled } from '../confirmBroker';
 import { failureText } from './errorText';
 import { qk } from '../queries/keys';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
@@ -193,6 +194,7 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
       await Promise.all([qc.invalidateQueries({ queryKey: qk.backends.list() }), qc.invalidateQueries({ queryKey: qk.config() })]);
       onAdded(req.name);
     } catch (e) {
+      if (e instanceof StorageAskCancelled) return;
       if (isSessionExpired(e)) onSessionExpired();
       else setError(failureText(e, 'The proxy did not add the backend'));
     } finally {

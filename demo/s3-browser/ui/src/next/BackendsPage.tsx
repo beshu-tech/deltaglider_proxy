@@ -18,6 +18,7 @@ import { buildClearLegacySectionBody } from '../backendEncryptionPayload';
 import { needsAtomicWrites, atomicWrites } from '../atomicWrites';
 import { backendEncryptionEnvPath, envOverrideHelp, findEnvOverride } from '../envOverrides';
 import { isSessionExpired } from '../errorHandling';
+import { StorageAskCancelled } from '../confirmBroker';
 import { isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { failureText } from './errorText';
@@ -315,6 +316,11 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
       await refresh();
       return null;
     } catch (e) {
+      // The tick dialog was closed: the removal is cancelled, with no error.
+      if (e instanceof StorageAskCancelled) {
+        setRemoving(false);
+        return null;
+      }
       // Removed elsewhere: the sentence, the page closes, the row goes.
       if (isGone(e)) {
         setRemoving(false);
