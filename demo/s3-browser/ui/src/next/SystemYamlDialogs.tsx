@@ -224,15 +224,15 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
           </BoxedGroup>
           {confirming && downgrades.storage.length > 0 && (
             <BoxedGroup title={NOT_SERVED_TITLE} caption={NOT_SERVED_CAPTION}>
-              {downgrades.storage.map((c) => (
-                <CheckRow key={c.token} title={noPeriod(storageChangeSentence(c))} isSelected={downgrades.isStorageTicked(c.token)} onChange={(on) => downgrades.toggleStorage(c.token, on)} />
+              {downgrades.storage.map((c, i) => (
+                <CheckRow key={c.token} autoFocus={i === 0} title={noPeriod(storageChangeSentence(c))} isSelected={downgrades.isStorageTicked(c.token)} onChange={(on) => downgrades.toggleStorage(c.token, on)} />
               ))}
             </BoxedGroup>
           )}
           {confirming && downgrades.rows.length > 0 && (
             <BoxedGroup title="Encryption Turns Off" caption={noPeriod(`Tick each change that you confirm. ${keepText(downgrades.rows)}`.trim())}>
-              {downgrades.rows.map((d) => (
-                <CheckRow key={d.subject} title={noPeriod(downgradeSentence(d))} isSelected={downgrades.isTicked(d.subject)} onChange={(on) => downgrades.toggle(d.subject, on)} />
+              {downgrades.rows.map((d, i) => (
+                <CheckRow key={d.subject} autoFocus={i === 0 && downgrades.storage.length === 0} title={noPeriod(downgradeSentence(d))} isSelected={downgrades.isTicked(d.subject)} onChange={(on) => downgrades.toggle(d.subject, on)} />
               ))}
             </BoxedGroup>
           )}

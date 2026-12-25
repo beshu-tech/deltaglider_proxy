@@ -26,7 +26,7 @@
  * a partial/failed import never leaves IAM half-written.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Space, Typography, Tag, Input } from 'antd';
 import { Alert } from './Alert';
 import { message } from '../toast';
@@ -58,7 +58,7 @@ interface Props {
   open: boolean;
   mode: 'export' | 'import';
   onClose: () => void;
-  /** Called after a successful apply — parent should refresh IAM views. */
+  /** Called when the dialog closes after a successful apply — parent should refresh IAM views. */
   onApplied?: () => void;
 }
 
@@ -105,6 +105,14 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
   const { copy, copied } = useCopyToClipboard();
   const [preview, setPreview] = useState<IamImportSummary | null>(null);
   const [applied, setApplied] = useState<IamImportSummary | null>(null);
+  const appliedRef = useRef(false);
+
+  // The result stays on screen until the dialog closes; then the parent refreshes.
+  useEffect(() => {
+    if (open || !appliedRef.current) return;
+    appliedRef.current = false;
+    onApplied?.();
+  }, [open, onApplied]);
 
   // Reset whenever the modal opens or the mode flips.
   useEffect(() => {
@@ -168,7 +176,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
     try {
       const res = await applyFullIamYaml(yaml, preview?.version);
       setApplied(res);
-      onApplied?.();
+      appliedRef.current = true;
     } catch (e) {
       if (isStaleVersion(e)) {
         setPreview(null);
@@ -179,7 +187,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [yaml, onApplied, preview]);
+  }, [yaml, preview]);
 
   const title =
     mode === 'export' ? (
@@ -195,7 +203,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
     );
 
   return (
-    <GuardedModal title={title} open={open} onCancel={onClose} width={820} mask={{ closable: false }} footer={null} destroyOnHidden>
+    <GuardedModal title={title} open={open} onCancel={onClose} busy={loading || applied !== null} width={820} mask={{ closable: false }} footer={null} destroyOnHidden>
       {mode === 'export' && (
         <Space orientation="vertical" size="small" style={{ width: '100%' }}>
           <Alert
@@ -268,7 +276,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
             rows={16}
             placeholder={'access:\n  iam_mode: declarative\n  iam_users:\n    - name: alice\n      access_key_id: AKIA…\n      secret_access_key: …\n  iam_groups: []\n  auth_providers: []\n  group_mapping_rules: []\n'}
             style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12, background: colors.BG_ELEVATED }}
-            disabled={loading}
+            disabled={loading || applied !== null}
           />
 
           {error && <PlainErrorAlert error={error} />}
@@ -291,7 +299,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
               type="success"
               showIcon
               title={applied.no_changes ? 'Applied — nothing changed' : 'IAM import applied'}
-              description={applied.no_changes ? undefined : <SummaryTags s={applied} />}
+              description={applied.no_changes ? 'The page reloads when you close this dialog.' : <><SummaryTags s={applied} /><div>The page reloads when you close this dialog.</div></>}
             />
           )}
 

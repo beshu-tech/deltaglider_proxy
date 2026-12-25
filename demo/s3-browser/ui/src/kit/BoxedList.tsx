@@ -394,15 +394,17 @@ export function RadioRows<V extends string>({ label, value, onChange, options, a
 }
 
 /** One on/off option of a form as a row: a checkbox, because a switch would apply at once. */
-export function CheckRow({ title, subtitle, isSelected, onChange, isDisabled }: {
+export function CheckRow({ title, subtitle, isSelected, onChange, isDisabled, autoFocus }: {
   title: string;
   subtitle?: ReactNode;
   isSelected: boolean;
   onChange: (on: boolean) => void;
   isDisabled?: boolean;
+  /** Focus goes here when the row appears: a list that replaces the control that was pressed. */
+  autoFocus?: boolean;
 }) {
   return (
-    <RacCheckbox isSelected={isSelected} onChange={onChange} isDisabled={isDisabled} className="kit-row kit-row--choice">
+    <RacCheckbox isSelected={isSelected} onChange={onChange} isDisabled={isDisabled} autoFocus={autoFocus} className="kit-row kit-row--choice">
       {({ isSelected: on }) => (
         <>
           <span className="kit-checkbox__box" aria-hidden="true">

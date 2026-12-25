@@ -54,8 +54,9 @@ interface YamlModalProps {
   mode: 'export' | 'import';
   onClose: () => void;
   /**
-   * Called after a successful `applyConfigYaml`. Parent should refresh
-   * whatever data it displays — the full config has been swapped.
+   * Called when the dialog closes after a successful `applyConfigYaml`, so the
+   * result shows first. Parent should refresh whatever data it displays — the
+   * full config has been swapped.
    */
   onApplied?: () => void;
 }
@@ -76,6 +77,15 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
   const [applyResult, setApplyResult] = useState<ConfigApplyResponse | null>(null);
   const textAreaRef = useRef<TextAreaRef>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
+  const appliedRef = useRef(false);
+  const applied = Boolean(applyResult?.applied);
+
+  // The result stays on screen until the dialog closes (Close, Esc, Back); then the parent refreshes.
+  useEffect(() => {
+    if (open || !appliedRef.current) return;
+    appliedRef.current = false;
+    onApplied?.();
+  }, [open, onApplied]);
 
   // Reset state whenever the modal opens or the mode changes.
   useEffect(() => {
@@ -156,8 +166,9 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
       setApplyResult(resp);
       if (!resp.applied) {
         setError({ text: resp.error || 'The proxy did not apply the YAML and gave no reason.' });
-      } else if (onApplied) {
-        onApplied();
+      } else {
+        appliedRef.current = true;
+        setWarnings(resp.warnings || []);
       }
     } catch (e) {
       if (e instanceof ConfigConflictError) {
@@ -169,7 +180,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     } finally {
       setLoading(false);
     }
-  }, [yaml, onApplied, version, checkedWith, listDowngrades, storageListed]);
+  }, [yaml, version, checkedWith, listDowngrades, storageListed]);
 
   const confirming = !validated && (downgrades.rows.length > 0 || downgrades.storage.length > 0);
   const canConfirm = downgrades.allStorageTicked && (downgrades.storage.length > 0 || downgrades.ticked.length > 0);
@@ -199,6 +210,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
       title={title}
       open={open}
       onCancel={onClose}
+      busy={loading || applied}
       width={820}
       mask={{ closable: false }}
       footer={null}
@@ -284,7 +296,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
               fontSize: 12,
               background: colors.BG_ELEVATED,
             }}
-            disabled={loading}
+            disabled={loading || applied}
           />
 
           {error && (
@@ -310,13 +322,12 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             {downgrades.storage.length > 0 && (
               <Alert
                 type="warning"
-                showIcon
                 title={NOT_SERVED_TITLE}
                 description={
                   <Space orientation="vertical" size={4}>
                     <Text>{NOT_SERVED_CAPTION}.</Text>
-                    {downgrades.storage.map((c) => (
-                      <Checkbox key={c.token} checked={downgrades.isStorageTicked(c.token)} disabled={loading} onChange={(e) => downgrades.toggleStorage(c.token, e.target.checked)}>
+                    {downgrades.storage.map((c, i) => (
+                      <Checkbox key={c.token} autoFocus={i === 0} checked={downgrades.isStorageTicked(c.token)} disabled={loading} onChange={(e) => downgrades.toggleStorage(c.token, e.target.checked)}>
                         {storageChangeSentence(c)}
                       </Checkbox>
                     ))}
@@ -327,13 +338,12 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             {downgrades.rows.length > 0 && (
             <Alert
               type="warning"
-              showIcon
               title="Encryption turns off"
               description={
                 <Space orientation="vertical" size={4}>
                   <Text>{`Tick each change that you confirm. ${keepText(downgrades.rows)}`.trim()}</Text>
-                  {downgrades.rows.map((d) => (
-                    <Checkbox key={d.subject} checked={downgrades.isTicked(d.subject)} disabled={loading} onChange={(e) => downgrades.toggle(d.subject, e.target.checked)}>
+                  {downgrades.rows.map((d, i) => (
+                    <Checkbox key={d.subject} autoFocus={i === 0 && downgrades.storage.length === 0} checked={downgrades.isTicked(d.subject)} disabled={loading} onChange={(e) => downgrades.toggle(d.subject, e.target.checked)}>
                       {downgradeSentence(d)}
                     </Checkbox>
                   ))}
@@ -394,6 +404,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
                       <Tag color="orange">restart required for some fields</Tag>
                     )}
                   </div>
+                  <Text>The page reloads when you close this dialog.</Text>
                 </Space>
               }
               showIcon
