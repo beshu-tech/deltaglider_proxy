@@ -338,6 +338,7 @@ jobs:
               admin_handlers_test::
               admin_section_test::
               setup_apply_test::
+              storage_change_confirm_test::
               backend_multipart_test::
               bootstrap_password_hash_invariant_test::
               bucket_keyring_test::

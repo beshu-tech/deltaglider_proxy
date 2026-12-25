@@ -1,0 +1,137 @@
+// A config change that moves where stored objects are served: the texts, the header and the one confirm loop.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { confirmHeaderMap } from '../adminApi';
+import { confirmLoop, registerStorageAsker, withStorageConfirm, type StorageAsk } from '../confirmBroker';
+import { downgradeText, keepText } from '../encryptionDowngrade';
+import { ConfirmableRefusal } from '../errorHandling';
+import { coversText, encodeToken, storageChangeSentence, storageText, type StorageChange } from '../storageChange';
+
+const row = (over: Partial<StorageChange>): StorageChange => ({
+  class: 'bucket',
+  subject: "bucket 'releases'",
+  token: 'bucket:releases',
+  covers: [],
+  before: "backend 'hetzner-fsn1'",
+  after: "backend 'local-disk'",
+  confirmed: false,
+  ...over,
+});
+const BUCKET = row({});
+const REFUSAL = { applied: false, error: 'refused', storage_changes: [BUCKET], storage_confirm_all: 'all@d1' };
+
+describe('the sentences', () => {
+  test('each class says what moves and nothing names a header or a flag', () => {
+    expect(storageChangeSentence(BUCKET)).toBe("Bucket 'releases' now maps to backend 'local-disk' (before: backend 'hetzner-fsn1'). Objects it holds elsewhere are not served until it maps there again.");
+    const removed = row({ class: 'backend', subject: "backend 'aws-dr'", token: 'backend:aws-dr', before: 'filesystem /d', after: 'is removed' });
+    expect(storageChangeSentence(removed)).toMatch(/^Backend 'aws-dr' is removed \(before: filesystem \/d\)\. Buckets that live there/);
+    const added = row({ class: 'backend', subject: "backend 'aws-dr'", token: 'backend:aws-dr', before: 'not configured', after: 'is added (filesystem /d)', shadows: true });
+    expect(storageChangeSentence(added)).toMatch(/The router asks it before the kept backends that sort after it/);
+    const route = row({ class: 'default_route', subject: 'the default backend', token: 'route:default', before: "'a'", after: "'b'" });
+    expect(storageChangeSentence(route)).toMatch(/^The default backend changes from 'a' to 'b'\./);
+    expect(storageText([BUCKET, removed, added, route])).toMatch(/Nothing is deleted\.$/);
+    expect(storageText([BUCKET, removed, added, route])).not.toMatch(/X-DGP|--confirm|header/i);
+  });
+
+  test('covers shows 20 items, then the count of the rest', () => {
+    const many = row({ covers: Array.from({ length: 23 }, (_, i) => `b${i}`) });
+    expect(coversText(many)).toBe(`${many.covers.slice(0, 20).join(', ')} and 3 more`);
+  });
+});
+
+test('a downgrade that also moves is not called kept', () => {
+  const d = { subject: 'releases', kind: 'bucket' as const, name: 'releases', before: 'aes256-gcm-proxy' };
+  expect(downgradeText([d])).toMatch(/keep their encryption\.$/);
+  expect(keepText([d, { ...d, served_elsewhere: true }])).toBe('');
+  expect(downgradeText([{ ...d, served_elsewhere: true }])).not.toMatch(/keep/);
+});
+
+describe('the header', () => {
+  test('a token is percent-encoded outside the safe set, as the server encodes it', () => {
+    expect(encodeToken('bucket:db-archive.v2_x')).toBe('bucket:db-archive.v2_x');
+    expect(encodeToken('backend:a,b é')).toBe('backend:a%2Cb%20%C3%A9');
+  });
+
+  test('all@ wins over the surface tokens; tokens and downgrade subjects go encoded', () => {
+    expect(confirmHeaderMap({ storageAll: 'all@d1', storageTokens: ['bucket:x'] })['X-DGP-Confirm-Storage-Change']).toBe('all@d1');
+    expect(confirmHeaderMap({ storageTokens: ['bucket:x', 'backend:a,b'] })['X-DGP-Confirm-Storage-Change']).toBe('bucket:x,backend:a%2Cb');
+    expect(confirmHeaderMap({ downgrades: ['a,b'], keyRemovals: ['k 1'] })).toEqual({
+      'X-DGP-Confirm-Encryption-Downgrade': 'a%2Cb',
+      'X-DGP-Confirm-Key-Removal': 'k%201',
+    });
+    expect(confirmHeaderMap({})).toEqual({});
+  });
+});
+
+describe('the confirm loop', () => {
+  let undo: (() => void) | null = null;
+  afterEach(() => {
+    undo?.();
+    undo = null;
+  });
+
+  test('a returned refusal asks the host, then sends again with all@ and the base kept', async () => {
+    const asks: StorageAsk[] = [];
+    undo = registerStorageAsker(async (a) => {
+      asks.push(a);
+      return { storageAll: a.all, downgrades: [] };
+    });
+    const send = vi.fn(async (c: unknown) => (c && (c as { storageAll?: string }).storageAll ? { applied: true } : REFUSAL));
+    const out = await confirmLoop(send, { downgrades: ['db-archive'] });
+    expect(out.answer).toEqual({ applied: true });
+    expect(asks).toHaveLength(1);
+    expect(asks[0].rows).toEqual([BUCKET]);
+    expect(send.mock.calls[1][0]).toEqual({ downgrades: ['db-archive'], storageAll: 'all@d1' });
+    expect(out.confirm).toEqual({ downgrades: ['db-archive'], storageAll: 'all@d1' });
+  });
+
+  test('a thrown refusal is asked the same way', async () => {
+    undo = registerStorageAsker(async (a) => ({ storageAll: a.all, downgrades: [] }));
+    let n = 0;
+    const answer = await withStorageConfirm(async () => {
+      if (n++ === 0) throw new ConfirmableRefusal('refused', 409, REFUSAL);
+      return 'done';
+    });
+    expect(answer).toBe('done');
+  });
+
+  test('no host or a cancel: the refusal is the answer, sent once', async () => {
+    const send = vi.fn(async () => REFUSAL);
+    expect(await withStorageConfirm(send)).toBe(REFUSAL);
+    undo = registerStorageAsker(async () => null);
+    expect(await withStorageConfirm(send)).toBe(REFUSAL);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  test('a change that keeps moving stops asking after 3 rounds', async () => {
+    const ask = vi.fn(async (a: StorageAsk) => ({ storageAll: a.all, downgrades: [] }));
+    undo = registerStorageAsker(ask);
+    expect(await withStorageConfirm(async () => REFUSAL)).toBe(REFUSAL);
+    expect(ask).toHaveBeenCalledTimes(3);
+  });
+});
+
+// Every write that can move where objects are served answers a refusal through the loop.
+const SRC = join(__dirname, '..');
+/** The text of `fn` in `file`: from its declaration to the first closing brace at the line start. */
+function body(file: string, fn: string): string {
+  const text = readFileSync(join(SRC, file), 'utf8');
+  const start = text.search(new RegExp(`export (async )?function ${fn}\\b`));
+  expect(start, `${fn} in ${file}`).toBeGreaterThanOrEqual(0);
+  return text.slice(start, text.indexOf('\n}', start));
+}
+const WRITERS: Array<[string, string, RegExp]> = [
+  ['applySection.ts', 'applySection', /withStorageConfirm\(\(c\) => putSection/],
+  ['adminApi/backends.ts', 'createBucketOnBackend', /withStorageConfirm\(/],
+  ['adminApi/backends.ts', 'createBackend', /withStorageConfirm\(/],
+  ['adminApi/backends.ts', 'deleteBackend', /withStorageConfirm\(/],
+  ['hooks/useSetupWizard.ts', 'useSetupWizard', /withStorageConfirm\(\(c\) => applySetup\(/],
+];
+test.each(WRITERS)('%s %s answers storage refusals through the confirm loop', (file, fn, pattern) => {
+  expect(body(file, fn)).toMatch(pattern);
+});
+
+test('the section review runs its dry run through the confirm loop', () => {
+  expect(readFileSync(join(SRC, 'next/reviewedWrite.ts'), 'utf8')).toMatch(/confirmLoop\(\(c\) => validateSection\(/);
+});

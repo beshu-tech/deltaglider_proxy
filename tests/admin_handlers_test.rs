@@ -332,20 +332,18 @@ async fn second_backend_case(set_default: bool) {
     assert!(before.contains(&"releases".to_string()), "{before:?}");
 
     let admin = admin_http_client(&ep).await;
-    let (code, v) = json_of(
-        admin
-            .post(format!("{ep}/_/api/admin/backends"))
-            .json(&json!({
-                "name": "local-disk",
-                "type": "filesystem",
-                "path": extra.path().display().to_string(),
-                "set_default": set_default,
-            }))
-            .send()
-            .await
-            .unwrap(),
-    )
-    .await;
+    let mut create = admin
+        .post(format!("{ep}/_/api/admin/backends"))
+        .json(&json!({
+            "name": "local-disk",
+            "type": "filesystem",
+            "path": extra.path().display().to_string(),
+            "set_default": set_default,
+        }));
+    if set_default {
+        create = create.header("x-dgp-confirm-storage-change", "route:default");
+    }
+    let (code, v) = json_of(create.send().await.unwrap()).await;
     assert_eq!(code, StatusCode::CREATED, "{v}");
     let default = if set_default { "local-disk" } else { "default" };
 
@@ -583,7 +581,10 @@ async fn backends_create_probe_route_and_delete() {
     assert!(v["error"].as_str().unwrap().contains("routed-b"), "{v}");
     let (code, _) = json_of(del("ghost").await.unwrap()).await;
     assert_eq!(code, StatusCode::NOT_FOUND);
-    let (code, v) = json_of(del("extra").await.unwrap()).await;
+    let confirmed = admin
+        .delete(format!("{ep}/_/api/admin/backends/extra"))
+        .header("x-dgp-confirm-storage-change", "backend:extra");
+    let (code, v) = json_of(confirmed.send().await.unwrap()).await;
     assert_eq!(code, StatusCode::OK, "{v}");
     assert!(
         !std::fs::read_to_string(server.config_path())
@@ -627,8 +628,10 @@ async fn backend_and_rule_writes_answer_as_the_golden_file() {
     let buckets = format!("{ep}/_/api/admin/buckets");
     let aws_dr = c.path().display().to_string();
 
+    // 'aws-dr' sorts before the kept 'local-disk': the create confirms its row.
     let r = admin
         .post(&backends)
+        .header("x-dgp-confirm-storage-change", "backend:aws-dr")
         .json(&json!({ "name": "aws-dr", "type": "filesystem", "path": aws_dr }));
     record(&mut out, "backend_create_ok", r.send().await.unwrap()).await;
     let r = admin
@@ -692,7 +695,10 @@ async fn backend_and_rule_writes_answer_as_the_golden_file() {
         del("ghost").await.unwrap(),
     )
     .await;
-    record(&mut out, "backend_delete_ok", del("aws-dr").await.unwrap()).await;
+    let r = admin
+        .delete(format!("{backends}/aws-dr"))
+        .header("x-dgp-confirm-storage-change", "backend:aws-dr");
+    record(&mut out, "backend_delete_ok", r.send().await.unwrap()).await;
 
     let rule = |id: &str| {
         admin
@@ -727,7 +733,10 @@ async fn backend_and_rule_writes_answer_as_the_golden_file() {
     assert_audited(&admin, &ep, "lifecycle_delete", "expire-downloads").await;
     assert_audited(&admin, &ep, "backend_delete", "aws-dr").await;
 
-    let got = serde_json::to_string_pretty(&Value::Object(out)).unwrap();
+    // The warnings of the confirmed rows name the temp directory.
+    let got = serde_json::to_string_pretty(&Value::Object(out))
+        .unwrap()
+        .replace(&aws_dr, "<aws-dr path>");
     let golden_path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/admin_backend_rule_writes_contract.json"

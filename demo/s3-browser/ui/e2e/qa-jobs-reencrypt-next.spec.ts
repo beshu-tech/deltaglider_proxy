@@ -43,8 +43,9 @@ async function readAll(): Promise<Record<string, string>> {
 }
 
 async function setKey(page: Page, keyId: string) {
+  // The first write routes an unrouted bucket: the storage review asks for its token.
   const res = await page.request.put('/_/api/admin/config/section/storage', {
-    headers: { Origin: proxy.url },
+    headers: { Origin: proxy.url, 'X-DGP-Confirm-Storage-Change': `bucket:${BUCKET}` },
     data: { buckets: { [BUCKET]: { backend: BACKEND, encryption: { mode: 'aes256-gcm-proxy', key: randomBytes(32).toString('hex'), key_id: keyId } } } },
   });
   expect(res.ok(), await res.text()).toBe(true);

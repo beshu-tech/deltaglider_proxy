@@ -78,10 +78,13 @@ test('enabling a bucket key: the last 6 characters gate the apply; the body pins
   expect(body.buckets['db-archive'].backend).toBe('hetzner-fsn1');
   expect(body.buckets['db-archive'].encryption).toMatchObject({ mode: 'aes256-gcm-proxy', key, key_id: expect.stringMatching(/^db-archive-/) });
   expect(validate.headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
+  // The pin keeps the bucket on its holder: the surface confirms that row itself.
+  expect(validate.headers['x-dgp-confirm-storage-change']).toBe('bucket:db-archive');
 
   await user.click(within(dialog).getByRole('button', { name: /Apply/ }));
   await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
   expect(http.callsTo('PUT', SECTION)[0].body).toEqual(validate.body);
+  expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-storage-change']).toBe('bucket:db-archive');
   await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
 });
 
@@ -98,6 +101,8 @@ test('off on an encrypted bucket is confirmed and carries the downgrade header',
   await waitFor(() => expect(http.callsTo('POST', VALIDATE)).toHaveLength(1));
   const [validate] = http.callsTo('POST', VALIDATE);
   expect(validate.headers['x-dgp-confirm-encryption-downgrade']).toBe('db-archive');
+  // A pinned bucket sends no pin, so no storage confirmation.
+  expect(validate.headers['x-dgp-confirm-storage-change']).toBeUndefined();
   expect(validate.body).toEqual({
     buckets: { 'db-archive': { encryption: { mode: 'none', previous_locations: null, opaque_etag: null } } },
   });

@@ -166,6 +166,16 @@ interface WriteSite {
   name: string;
   path: RegExp;
   open: (page: Page, run: string) => Promise<{ dialog: Locator; press: Locator; field?: Locator }>;
+  /** The write names storage rows: the server refuses it once, and the confirmed resend is a second write. */
+  storageRows?: boolean;
+}
+
+/** A write that names storage rows: tick every row of the host dialog, then apply. */
+async function confirmStorage(page: Page) {
+  const ask = page.getByRole('alertdialog', { name: 'Apply the Change?' });
+  await expect(ask).toBeVisible({ timeout: 30_000 });
+  for (const box of await ask.getByRole('checkbox').all()) await box.check({ force: true });
+  await ask.getByRole('button', { name: 'Apply Change' }).click();
 }
 
 /**
@@ -214,8 +224,9 @@ async function writeChecks(page: Page, site: WriteSite) {
   await expect.poll(delay, { timeout: 15_000, message: `${site.name}: progress shows while the write is pending` }).not.toBeNull();
   await expect.poll(() => slow.count(), { message: `${site.name}: the write is sent` }).toBe(1);
   slow.release();
+  if (site.storageRows) await confirmStorage(page);
   await expect.poll(() => page.evaluate(() => document.querySelector('[aria-busy="true"]') === null), { timeout: 15_000 }).toBe(true);
-  expect(slow.count(), `${site.name}: writes after two presses and Enter`).toBe(1);
+  expect(slow.count(), `${site.name}: writes after two presses and Enter`).toBe(site.storageRows ? 2 : 1);
   await slow.stop();
 }
 
@@ -1767,7 +1778,7 @@ test.describe('Settings', () => {
 
   test.afterAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
-    await ctx.delete(`/_/api/admin/backends/${S3}`);
+    await ctx.delete(`/_/api/admin/backends/${S3}`, { headers: { 'x-dgp-confirm-storage-change': `backend:${S3}` } });
     await ctx.dispose();
   });
 
@@ -1935,6 +1946,7 @@ test.describe('Settings', () => {
     await writeChecks(page, {
       name: 'Remove Backend',
       path: /\/api\/admin\/backends\/[^/]+$/,
+      storageRows: true,
       open: async (p, run) => {
         const made = await addFs(p, `x${run}`);
         const name = await made.field.inputValue();
@@ -1968,10 +1980,13 @@ test.describe('Settings', () => {
     await add.getByRole('textbox', { name: 'Name' }).fill(name);
     await add.getByRole('textbox', { name: 'Data Directory' }).fill(dataDir('rc-fs-'));
     await add.getByRole('button', { name: 'Add Backend' }).click();
+    // 'rc-fs-…' sorts before the kept 'rc-s3', so the add names a storage row.
+    await confirmStorage(page);
     await expect(page.getByText(`Backend ${name} added`)).toBeVisible({ timeout: 30_000 });
     await page.goto(`/_/admin/storage/backends/${name}?ui=next`);
     await page.getByRole('button', { name: 'Remove Backend…' }).click({ timeout: 30_000 });
     await page.getByRole('alertdialog').getByRole('button', { name: 'Remove Backend' }).click();
+    await confirmStorage(page);
     await expect(page.getByText(`Backend ${name} removed`)).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
   });
@@ -3132,7 +3147,8 @@ test.describe('Migrate', () => {
 
   test.beforeAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
-    const res = await ctx.post('/_/api/admin/backends', { data: { name: FS, type: 'filesystem', path: dataDir('rc-mg-'), set_default: false } });
+    // The name may sort before a kept backend: the request confirms that row.
+    const res = await ctx.post('/_/api/admin/backends', { data: { name: FS, type: 'filesystem', path: dataDir('rc-mg-'), set_default: false }, headers: { 'x-dgp-confirm-storage-change': `backend:${FS}` } });
     expect(res.ok(), await res.text()).toBe(true);
     await ctx.dispose();
     const api = await request.newContext({ baseURL });
@@ -3152,8 +3168,10 @@ test.describe('Migrate', () => {
     await api.delete(`/${OWN}/a.txt`);
     await api.delete(`/${OWN}`);
     await api.dispose();
-    await ctx.put('/_/api/admin/config/section/storage', { data: { buckets: { [OWN]: null } } });
-    const res = await ctx.delete(`/_/api/admin/backends/${FS}`);
+    // The route and the backend leave: each request confirms its storage row.
+    const unrouted = await ctx.put('/_/api/admin/config/section/storage', { data: { buckets: { [OWN]: null } }, headers: { 'x-dgp-confirm-storage-change': `bucket:${OWN}` } });
+    expect.soft(unrouted.ok(), await unrouted.text()).toBe(true);
+    const res = await ctx.delete(`/_/api/admin/backends/${FS}`, { headers: { 'x-dgp-confirm-storage-change': `backend:${FS}` } });
     expect.soft(res.ok(), await res.text()).toBe(true);
     await ctx.dispose();
   });

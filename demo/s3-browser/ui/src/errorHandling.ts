@@ -1,3 +1,4 @@
+import { storageRows, storageText, type StorageRefusal } from './storageChange';
 import { type AdminEntity, adminEntityFrom, adminFailureKind } from './adminFailure';
 
 /**
@@ -104,6 +105,18 @@ async function readResponseBodyMessage(res: Response): Promise<{ code?: string; 
  * The message keeps its operator-facing shape; `status`, `code` and `detail` carry the facts that code decides on, so no caller
  * has to parse the message text.
  */
+/** A write that the server refused until the request confirms its storage rows (the core layer throws it). */
+export class ConfirmableRefusal extends Error {
+  readonly status: number;
+  readonly refusal: StorageRefusal;
+  constructor(message: string, status: number, refusal: StorageRefusal) {
+    super(message);
+    this.name = 'ConfirmableRefusal';
+    this.status = status;
+    this.refusal = refusal;
+  }
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -138,6 +151,10 @@ export async function throwApiError(res: Response, context: string): Promise<nev
   const main = message || hint || `HTTP ${res.status}`;
   const codePart = code ? ` [${code}]` : '';
   const reqPart = requestIdSuffix(requestId);
+  const refusal = (await res.clone().json().catch(() => null)) as StorageRefusal | null;
+  if (storageRows(refusal).length > 0 && refusal?.storage_confirm_all) {
+    throw new ConfirmableRefusal(`${context} failed (${res.status}): ${storageText(storageRows(refusal))}`, res.status, refusal);
+  }
   throw new ApiError(
     `${context} failed (${res.status})${codePart}: ${main}${reqPart}`,
     res.status,

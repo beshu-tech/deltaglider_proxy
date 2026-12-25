@@ -8,6 +8,8 @@ import { useDirtyFlag } from '../useDirtyFlag';
 import { focusFirstInvalid, focusWhenPresent } from '../kit/focus';
 import { applySetup, testS3Connection, validateSetup, type SetupChange } from '../adminApi';
 import { plainError } from '../plainError';
+import { withStorageConfirm } from '../confirmBroker';
+import { storageRows, type StorageChange } from '../storageChange';
 import { useAdminConfig, useConfigSections } from '../queries/config';
 import { describeExistingSetup, hasOwnSettings } from '../setupDetect';
 import {
@@ -46,7 +48,8 @@ function focusWizard(target: WizardFocus | 'test-button') {
 }
 
 /** The Review step's list of changes. */
-export type ReviewChanges = { kind: 'checking' } | { kind: 'ready'; changes: SetupChange[]; bootstrapKeysSign: boolean } | { kind: 'failed'; text: string };
+/** `storage`: rows that the apply asks the user to tick (the dry run refused only for them). */
+export type ReviewChanges = { kind: 'checking' } | { kind: 'ready'; changes: SetupChange[]; bootstrapKeysSign: boolean; storage: StorageChange[] } | { kind: 'failed'; text: string };
 
 /** What an apply came to. */
 export type ApplyOutcome = { kind: 'done' } | { kind: 'warnings'; warnings: string[] } | { kind: 'failed'; text: string };
@@ -150,7 +153,10 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
       if (live) setReview(next);
     };
     validateSetup(JSON.parse(answersKey) as typeof answers).then(
-      (r) => show(r.error ? { kind: 'failed', text: r.error } : { kind: 'ready', changes: r.changes ?? [], bootstrapKeysSign: r.bootstrap_keys_sign !== false }),
+      (r) => {
+        const storage = storageRows(r);
+        show(r.error && storage.length === 0 ? { kind: 'failed', text: r.error } : { kind: 'ready', changes: r.changes ?? [], bootstrapKeysSign: r.bootstrap_keys_sign !== false, storage });
+      },
       (e) => show({ kind: 'failed', text: plainError(e, 'The proxy could not check what changes.').text }),
     );
     return () => {
@@ -218,7 +224,7 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
   const apply = async (): Promise<ApplyOutcome> => {
     setApplying(true);
     try {
-      const resp = await applySetup(answers);
+      const resp = await withStorageConfirm((c) => applySetup(answers, c));
       if (!resp.applied) {
         focusWizard('failure');
         return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };

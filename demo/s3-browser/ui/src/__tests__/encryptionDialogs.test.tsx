@@ -364,6 +364,9 @@ describe('Bucket', () => {
     expect(sent.buckets.releases.backend).toBe('hetzner-fsn1');
     expect(sent.buckets.releases.encryption).toMatchObject({ mode: 'aes256-gcm-proxy', key, key_id: expect.stringMatching(/^releases-/) });
     expect(puts()[0].headers['if-match']).toBe('"v7"');
+    // The pin keeps the bucket on its holder: the dialog confirms that row itself.
+    expect(validates()[0].headers['x-dgp-confirm-storage-change']).toBe('bucket:releases');
+    expect(puts()[0].headers['x-dgp-confirm-storage-change']).toBe('bucket:releases');
     expect(applied.mock.calls[0][0].converting).toBe(true);
   });
 

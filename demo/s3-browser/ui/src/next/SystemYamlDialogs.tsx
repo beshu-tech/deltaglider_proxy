@@ -16,7 +16,7 @@ import { isZipFile } from '../components/admin/backupFile';
 import { RESTORE_IAM_MODES, RESTORE_MODES, restoreSummaryLines } from '../components/admin/backupRestore';
 import { YAML_SECTIONS } from '../configSections';
 import { iamChangeCount, iamChangeLines } from '../iamImportSummary';
-import { downgradeSentence } from '../encryptionDowngrade';
+import { downgradeSentence, keepText } from '../encryptionDowngrade';
 import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
 import { ActionRow, BoxedGroup, CheckRow, PropertyRow, RadioRows, SelectRow, TextAreaRow } from '../kit/BoxedList';
@@ -26,6 +26,7 @@ import { useToast } from '../kit/toastContext';
 import { useIamMode } from '../queries/config';
 import { writeClipboard } from '../useCopyToClipboard';
 import { useDowngradeConfirm } from '../useDowngradeConfirm';
+import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence, storageRows } from '../storageChange';
 import { useSaveText } from './useObjectActions';
 import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
 import { Callout, DialogStatus, Note } from './DialogParts';
@@ -158,13 +159,19 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
   const note = useId();
   const [yaml, setYaml] = useState('');
   const downgrades = useDowngradeConfirm();
-  const flow = useReviewedSettingsYaml(onSessionExpired, { ...YAML_WORDS, conflict: SETTINGS_CONFLICT }, () => qc.invalidateQueries(), downgrades.listed);
+  const { listed, storageListed } = downgrades;
+  const flow = useReviewedSettingsYaml(onSessionExpired, { ...YAML_WORDS, conflict: SETTINGS_CONFLICT }, () => qc.invalidateQueries(), (c) => {
+    if (c.downgrades.length > 0) listed(c.downgrades);
+    if (storageRows(c.storage).length > 0) storageListed(c.storage);
+  });
   const staged = flow.reviewed;
   const warnings = staged?.plan ?? null;
-  const confirming = !staged && downgrades.rows.length > 0;
-  const confirmed = staged ? downgrades.rows.filter((d) => staged.confirm.includes(d.subject)) : [];
+  const confirming = !staged && (downgrades.rows.length > 0 || downgrades.storage.length > 0);
+  const canConfirm = downgrades.allStorageTicked && (downgrades.storage.length > 0 || downgrades.ticked.length > 0);
+  const confirmed = staged ? downgrades.rows.filter((d) => staged.confirm.downgrades?.includes(d.subject)) : [];
+  const confirmedStorage = staged?.confirm.storageAll ? downgrades.storage : [];
   const check = confirming
-    ? { label: 'Confirm and Check Again', onPress: () => void flow.review(yaml, null, downgrades.ticked), isDisabled: downgrades.ticked.length === 0, isPending: flow.busy, variant: 'destructive' as const }
+    ? { label: 'Confirm and Check Again', onPress: () => void flow.review(yaml, null, { downgrades: downgrades.ticked, storageAll: downgrades.storageAll }), isDisabled: !canConfirm, isPending: flow.busy, variant: 'destructive' as const }
     : { label: 'Check YAML', onPress: () => void flow.review(yaml, null), isDisabled: !yaml.trim(), isPending: flow.busy };
   return (
     <ActionDialog
@@ -185,8 +192,9 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
       {warnings ? (
         <>
           <Callout id={note}>The running configuration is replaced at once, and the file is written. Every setting that the YAML leaves out goes back to its default, except secrets: they stay as they are</Callout>
-          {confirmed.length > 0 && (
+          {confirmed.length + confirmedStorage.length > 0 && (
             <BoxedGroup title="Confirmed">
+              {confirmedStorage.map((c) => <PropertyRow key={c.token} label={noPeriod(storageChangeSentence(c))} />)}
               {confirmed.map((d) => <PropertyRow key={d.subject} label={noPeriod(downgradeSentence(d))} />)}
             </BoxedGroup>
           )}
@@ -214,8 +222,15 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
               placeholder={'storage:\n  filesystem: /var/dgp\nadvanced:\n  cache_size_mb: 2048'}
             />
           </BoxedGroup>
-          {confirming && (
-            <BoxedGroup title="Encryption Turns Off" caption="Tick each change that you confirm. Objects that are stored now keep their encryption">
+          {confirming && downgrades.storage.length > 0 && (
+            <BoxedGroup title={NOT_SERVED_TITLE} caption={NOT_SERVED_CAPTION}>
+              {downgrades.storage.map((c) => (
+                <CheckRow key={c.token} title={noPeriod(storageChangeSentence(c))} isSelected={downgrades.isStorageTicked(c.token)} onChange={(on) => downgrades.toggleStorage(c.token, on)} />
+              ))}
+            </BoxedGroup>
+          )}
+          {confirming && downgrades.rows.length > 0 && (
+            <BoxedGroup title="Encryption Turns Off" caption={noPeriod(`Tick each change that you confirm. ${keepText(downgrades.rows)}`.trim())}>
               {downgrades.rows.map((d) => (
                 <CheckRow key={d.subject} title={noPeriod(downgradeSentence(d))} isSelected={downgrades.isTicked(d.subject)} onChange={(on) => downgrades.toggle(d.subject, on)} />
               ))}

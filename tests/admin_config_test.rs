@@ -329,6 +329,7 @@ async fn test_backend_create_and_delete_filesystem() {
             "path": path2,
             "set_default": true
         }))
+        .header("x-dgp-confirm-storage-change", "route:default")
         .send()
         .await
         .unwrap();
@@ -340,6 +341,7 @@ async fn test_backend_create_and_delete_filesystem() {
             "{}/_/api/admin/backends/test-fs-backend",
             server.endpoint()
         ))
+        .header("x-dgp-confirm-storage-change", "backend:test-fs-backend")
         .send()
         .await
         .unwrap();
@@ -447,8 +449,10 @@ advanced:
   max_delta_ratio: 0.5
 "#;
 
+    // The document moves the default backend: the request confirms that row.
     let resp = admin
         .post(format!("{}/_/api/admin/config/validate", server.endpoint()))
+        .header("x-dgp-confirm-storage-change", "backend:default")
         .json(&json!({ "yaml": yaml }))
         .send()
         .await
@@ -498,6 +502,7 @@ advanced:
 "#;
     let resp = admin
         .post(format!("{}/_/api/admin/config/validate", server.endpoint()))
+        .header("x-dgp-confirm-storage-change", "backend:default")
         .json(&json!({ "yaml": yaml }))
         .send()
         .await

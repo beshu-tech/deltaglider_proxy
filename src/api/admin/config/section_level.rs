@@ -133,6 +133,10 @@ pub struct SectionApplyResponse {
     /// covers: one per bucket, backend or default route.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
+    /// The storage rows that a refused change makes (`storage_changes`,
+    /// `storage_confirm_all`): every row must be confirmed.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<crate::config::StorageRefusal>,
 }
 
 /// Build an early-return rejection response for the section endpoints.
@@ -150,6 +154,7 @@ fn reject(status: StatusCode, error: impl Into<String>) -> Response {
         Json(SectionApplyResponse {
             atomic_writes: None,
             encryption_downgrades: Vec::new(),
+            storage: None,
             ok: false,
             existing_warnings: Vec::new(),
             warnings: vec![],
@@ -293,13 +298,14 @@ async fn section_write(
         return reject(StatusCode::NOT_FOUND, unknown_section_error(name));
     };
     let no_env = ScrubMap::new();
-    let write = ConfigWrite {
-        surface: Surface::Section { section, body },
+    let write = ConfigWrite::new(
+        Surface::Section { section, body },
         mode,
         headers,
-        extra_env: &no_env,
-        job_rules: JobRules::Now,
-    };
+        &no_env,
+        JobRules::Now,
+        super::StorageJudge::judged(),
+    );
     let result = write::run(state, write, |old| {
         let invalid = |e: String| Rejection::new(Stage::Build, StatusCode::BAD_REQUEST, e);
         // Project → replace one slice → collapse back. The body is "the new
@@ -361,8 +367,9 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
                 _ => (r.error, Vec::new(), Vec::new(), None),
             };
             let body = SectionApplyResponse {
-                atomic_writes: r.details,
+                atomic_writes: r.details.map(|d| *d),
                 encryption_downgrades: r.downgrades.into_vec(),
+                storage: r.storage.map(|s| *s),
                 ok: false,
                 warnings,
                 existing_warnings: existing,
@@ -386,6 +393,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             let body = SectionApplyResponse {
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                storage: None,
                 ok: true,
                 warnings: [w.preserve, w.env, w.check_new, w.preview].concat(),
                 existing_warnings: w.existing,
@@ -425,6 +433,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             let body = SectionApplyResponse {
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                storage: None,
                 ok: true,
                 warnings: [w.preserve, w.env, w.check_new, w.transition]
                     .concat()
@@ -453,7 +462,8 @@ impl ScrubEnv for SectionApplyResponse {
             self.warnings
                 .iter_mut()
                 .chain(&mut self.existing_warnings)
-                .chain(&mut self.error),
+                .chain(&mut self.error)
+                .chain(self.storage.iter_mut().flat_map(|s| s.texts_mut())),
             refs,
         );
         // The diff is not scrubbed: it shows templates by path (`compute_section_diff`).

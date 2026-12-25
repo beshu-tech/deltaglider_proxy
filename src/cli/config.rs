@@ -470,6 +470,8 @@ pub struct ApplyConfirmations {
     /// Subjects (bucket names, `backend:<name>`) that the apply may make
     /// store plaintext (`--confirm-encryption-downgrade`).
     pub encryption_downgrade: Vec<String>,
+    /// Storage rows that the apply may change (`--confirm-storage-change`).
+    pub storage_change: Vec<String>,
 }
 
 pub fn apply(input: &str, opts: AdminClientOpts, confirm: &ApplyConfirmations) -> i32 {
@@ -533,6 +535,12 @@ async fn apply_async(
         req = req.header(
             crate::config::CONFIRM_ENCRYPTION_DOWNGRADE_HEADER,
             confirm.encryption_downgrade.join(","),
+        );
+    }
+    if !confirm.storage_change.is_empty() {
+        req = req.header(
+            crate::config::CONFIRM_STORAGE_CHANGE_HEADER,
+            confirm.storage_change.join(","),
         );
     }
     let resp = req

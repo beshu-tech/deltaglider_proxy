@@ -1249,3 +1249,46 @@ fn no_user_facing_text_names_an_api_path() {
         hits.join("\n")
     );
 }
+
+/// The storage-change gate is off only at its listed switches: the backup restore
+/// (`for_backup_restore`, `put_back_config`), the rollbacks (`restoring: true`) and
+/// the migrate flip (`TransitionCtx::Background`).
+#[test]
+fn the_storage_judge_is_off_only_for_the_backup_restore() {
+    let switches: [(&str, &[&str]); 4] = [
+        ("for_backup_restore", &["src/api/admin/backup.rs"]),
+        (
+            "put_back_config",
+            &["src/api/admin/backup.rs", "src/api/admin/config/mod.rs"],
+        ),
+        (
+            "restoring: true",
+            &["src/api/admin/config/write.rs", "src/config_apply.rs"],
+        ),
+        (
+            "TransitionCtx::Background {",
+            &["src/config_apply.rs", "src/api/admin/config/transition.rs"],
+        ),
+    ];
+    let mut hits = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src") {
+        for (switch, allowed) in switches {
+            if allowed.contains(&rel.as_str()) {
+                continue;
+            }
+            let code = crate::source_scan::prod_text(&text);
+            let calls = code.lines().filter(|l| {
+                !l.trim_start().starts_with("//")
+                    && l.contains(switch)
+                    && !l.contains("fn for_backup_restore")
+                    && !l.contains("fn put_back_config")
+            });
+            hits.extend(calls.map(|l| format!("{rel}: {}", l.trim())));
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "a storage-judge off-switch outside its place:\n{}",
+        hits.join("\n")
+    );
+}

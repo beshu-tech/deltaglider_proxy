@@ -368,13 +368,14 @@ async fn run_setup(
     mode: Mode,
 ) -> (StatusCode, SetupResponse) {
     let no_env = ScrubMap::new();
-    let write = ConfigWrite {
-        surface: Surface::Setup,
+    let write = ConfigWrite::new(
+        Surface::Setup,
         mode,
-        headers: Some(headers),
-        extra_env: &no_env,
-        job_rules: JobRules::Now,
-    };
+        Some(headers),
+        &no_env,
+        JobRules::Now,
+        super::StorageJudge::judged(),
+    );
     let bootstrap_keys_sign = !matches!(
         &**state.iam_state.load(),
         crate::iam::IamState::Iam(index) if !index.is_empty()
@@ -410,6 +411,7 @@ async fn run_setup(
                 conversions: Vec::new(),
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                storage: None,
             },
         ),
         outcome => super::document_level::shape_apply(outcome),

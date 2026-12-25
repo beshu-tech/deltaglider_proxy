@@ -2,7 +2,7 @@
 
 This guide shows you how to relocate the data of a bucket from one backend to another with the built-in migrate job. The job copies every object to the target backend, verifies the copies, and only then switches the route of the bucket. The example moves `db-archive` from `local-disk` to `hetzner-fsn1`. For how the job survives crashes and gates writes, see [jobs and durability](../explanation/jobs-and-durability.md).
 
-Only the admin UI and the admin API can move data. A change of `storage.buckets.<bucket>.backend` in YAML only changes the route, and it copies nothing: the proxy then looks for the objects on the new backend, and the objects on the old backend become invisible ([what routing does not do](route-a-bucket-to-a-backend.md#what-routing-does-not-do)). So this page has no YAML recap.
+Only the admin UI and the admin API can move data. A change of `storage.buckets.<bucket>.backend` in YAML only changes the route, and it copies nothing: the proxy then looks for the objects on the new backend, and the objects on the old backend become invisible ([what routing does not do](route-a-bucket-to-a-backend.md#what-routing-does-not-do)). For this reason the proxy refuses such a change unless the request confirms it, and the admin UI lists each change under **Stored Objects Not Served** with a tick for each one. So this page has no YAML recap.
 
 ## Before you start
 

@@ -723,6 +723,7 @@ async fn a_backend_with_an_env_field_is_not_deleted_and_recreated() {
     assert!(resp.status().is_success(), "{}", resp.status());
     let resp = admin
         .delete(url(&server, "backends/bk-c"))
+        .header("x-dgp-confirm-storage-change", "backend:bk-c")
         .send()
         .await
         .unwrap();
@@ -781,7 +782,16 @@ async fn an_allowlisted_name_is_accepted_only_in_a_secret_that_nothing_reads_bac
     };
     // The secret slot takes the name.
     let ok = s3_doc("literal-id", "${env:AUDIT_ALLOWED_SECRET}", "");
-    let (status, body) = post_doc(&admin, &server, "config/validate", &ok).await;
+    // The document moves the default backend: the request confirms that row.
+    let resp = admin
+        .post(url(&server, "config/validate"))
+        .header("x-dgp-confirm-storage-change", "backend:default")
+        .json(&json!({ "yaml": ok }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     // The key id (shown by GET /backends) and a header value (sent to a URL
     // that the admin sets) do not.

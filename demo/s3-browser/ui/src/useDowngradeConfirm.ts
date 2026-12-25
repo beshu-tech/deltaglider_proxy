@@ -1,6 +1,7 @@
-// The explicit confirm of a refused downgrade: each subject needs its own tick, and only ticked subjects go in the request.
+// The explicit confirm of a refused downgrade or storage change: each subject needs its own tick, and only ticked subjects go in the request.
 import { useCallback, useState } from 'react';
 import type { EncryptionDowngrade } from './encryptionDowngrade';
+import { storageRows, type StorageChange, type StorageRefusal } from './storageChange';
 
 export interface DowngradeConfirm {
   /** Every subject that the server listed for this text, in the order of the first listing. */
@@ -11,6 +12,16 @@ export interface DowngradeConfirm {
   toggle: (subject: string, on: boolean) => void;
   /** The server listed these: they join the rows, ticked or not (a tick is never set here). */
   listed: (list: EncryptionDowngrade[]) => void;
+  /** The storage rows of the newest refusal of this text. */
+  storage: StorageChange[];
+  isStorageTicked: (token: string) => boolean;
+  toggleStorage: (token: string, on: boolean) => void;
+  /** The server refused with storage rows: they replace the old ones, nothing ticked. */
+  storageListed: (refusal: StorageRefusal) => void;
+  /** `all@<digest>` once every storage row is ticked, else undefined. */
+  storageAll: string | undefined;
+  /** True when there is no storage row or every one is ticked. */
+  allStorageTicked: boolean;
   /** The text changed or the dialog stepped back: nothing stays ticked. */
   reset: () => void;
 }
@@ -19,12 +30,39 @@ export interface DowngradeConfirm {
 export function useDowngradeConfirm(): DowngradeConfirm {
   const [rows, setRows] = useState<EncryptionDowngrade[]>([]);
   const [ticked, setTicked] = useState<string[]>([]);
+  const [storage, setStorage] = useState<{ rows: StorageChange[]; all: string | undefined }>({ rows: [], all: undefined });
+  const [storageTicked, setStorageTicked] = useState<string[]>([]);
   // Stable: a caller may list them in an effect's dependencies.
-  const toggle = useCallback((s: string, on: boolean) => setTicked((t) => (on ? (t.includes(s) ? t : [...t, s]) : t.filter((x) => x !== s))), []);
+  const toggle = useCallback((s: string, on: boolean) => setTicked((t) => flip(t, s, on)), []);
   const listed = useCallback((list: EncryptionDowngrade[]) => setRows((r) => [...r, ...list.filter((d) => !r.some((x) => x.subject === d.subject))]), []);
+  const toggleStorage = useCallback((s: string, on: boolean) => setStorageTicked((t) => flip(t, s, on)), []);
+  const storageListed = useCallback((refusal: StorageRefusal) => {
+    setStorage({ rows: storageRows(refusal), all: refusal.storage_confirm_all });
+    setStorageTicked([]);
+  }, []);
   const reset = useCallback(() => {
     setRows([]);
     setTicked([]);
+    setStorage({ rows: [], all: undefined });
+    setStorageTicked([]);
   }, []);
-  return { rows, ticked, isTicked: (s) => ticked.includes(s), toggle, listed, reset };
+  const allStorageTicked = storage.rows.every((r) => storageTicked.includes(r.token));
+  return {
+    rows,
+    ticked,
+    isTicked: (s) => ticked.includes(s),
+    toggle,
+    listed,
+    storage: storage.rows,
+    isStorageTicked: (s) => storageTicked.includes(s),
+    toggleStorage,
+    storageListed,
+    storageAll: storage.rows.length > 0 && allStorageTicked ? storage.all : undefined,
+    allStorageTicked,
+    reset,
+  };
+}
+
+function flip(list: string[], key: string, on: boolean): string[] {
+  return on ? (list.includes(key) ? list : [...list, key]) : list.filter((x) => x !== key);
 }

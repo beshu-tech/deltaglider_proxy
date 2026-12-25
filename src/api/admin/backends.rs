@@ -101,6 +101,32 @@ pub struct BackendMutationResponse {
     /// encrypt and hold objects), with their re-encrypt jobs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub conversions: Vec<super::config::ConversionStarted>,
+    /// The downgrades a confirmation lifts (a 409 refusal).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
+    /// The storage rows a confirmation lifts (`storage_changes`, `storage_confirm_all`).
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<crate::config::StorageRefusal>,
+}
+
+/// A refused transition of a backend write: 409 with the rows a confirmation
+/// lifts, the refusal's own 4xx, else 500.
+fn transition_refusal(
+    e: super::config::TransitionError,
+) -> (StatusCode, Json<BackendMutationResponse>) {
+    if e.storage.is_some() || !e.downgrades.is_empty() {
+        let (status, Json(mut body)) = mutation(StatusCode::CONFLICT, Some(e.message));
+        body.encryption_downgrades = e.downgrades;
+        body.storage = e.storage.map(|s| *s);
+        return (status, Json(body));
+    }
+    if e.status.is_client_error() {
+        return mutation(e.status, Some(e.message));
+    }
+    mutation(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Some(format!("Failed to rebuild engine: {}", e.message)),
+    )
 }
 
 fn build_backend_config(req: &CreateBackendRequest) -> Result<BackendConfig, String> {
@@ -527,6 +553,22 @@ pub async fn create_bucket_on_backend(
         return Err(r.into());
     }
     drop(probe);
+    // The endpoint confirms its own bucket row: it refused an existing name above.
+    // Not with an alias: the route then hides an unrouted bucket of the real name.
+    let own_row = state
+        .config
+        .read()
+        .await
+        .buckets
+        .get(&bucket_key)
+        .is_none_or(|p| p.alias.is_none());
+    let judge = if own_row {
+        super::config::StorageJudge::judged_confirming(crate::config::encode_token(&format!(
+            "bucket:{bucket_key}"
+        )))
+    } else {
+        super::config::StorageJudge::judged()
+    };
 
     use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError, RunningRules};
     let applied = super::config::run_internal_held(
@@ -537,6 +579,7 @@ pub async fn create_bucket_on_backend(
             target: &format!("{bucket_key}@{backend_name}"),
             on_persist_error: OnPersistError::Report,
             running_rules: RunningRules::Check,
+            judge,
         },
         std::future::ready(()),
         |cfg, _| route_bucket(cfg, &bucket_key, &backend_name, encryption.as_ref()),
@@ -573,9 +616,20 @@ pub async fn create_bucket_on_backend(
         }
         Err(HeldRefusal::Edit(e)) => return Err(e),
         Err(HeldRefusal::Pipeline(InternalRefusal::Transition(e))) => {
+            if e.storage.is_some() || !e.downgrades.is_empty() {
+                return Err(AdminError::confirmable(
+                    e.message,
+                    &e.downgrades,
+                    e.storage.as_deref(),
+                ));
+            }
+            if e.status.is_client_error() {
+                return Err(AdminError::status(e.status, e.message));
+            }
             return Err(AdminError::internal(format!(
-                "Failed to rebuild engine: {e}"
-            )))
+                "Failed to rebuild engine: {}",
+                e.message
+            )));
         }
         Err(HeldRefusal::Pipeline(InternalRefusal::EnvReapply(e))) => {
             return Err(AdminError::internal(e))
@@ -695,6 +749,7 @@ async fn apply_backend_edit(
             target: name,
             on_persist_error: OnPersistError::Report,
             running_rules: RunningRules::Check,
+            judge: super::config::StorageJudge::judged(),
         },
         std::future::ready(()),
         |cfg, _| edit(cfg),
@@ -716,11 +771,9 @@ async fn apply_backend_edit(
             AdminError::gone(crate::admin_entity::AdminEntity::Backend).into_response()
         }
         Err(HeldRefusal::Edit((status, error))) => mutation(status, Some(error)).into_response(),
-        Err(HeldRefusal::Pipeline(InternalRefusal::Transition(e))) => mutation(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Some(format!("Failed to rebuild engine: {}", e)),
-        )
-        .into_response(),
+        Err(HeldRefusal::Pipeline(InternalRefusal::Transition(e))) => {
+            transition_refusal(*e).into_response()
+        }
         Err(HeldRefusal::Pipeline(InternalRefusal::EnvReapply(e))) => {
             mutation(StatusCode::INTERNAL_SERVER_ERROR, Some(e)).into_response()
         }

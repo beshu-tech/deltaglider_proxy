@@ -134,6 +134,11 @@ enum ConfigCommand {
         /// does not name. Repeat for several subjects.
         #[arg(long = "confirm-encryption-downgrade", value_name = "SUBJECT")]
         confirm_encryption_downgrade: Vec<String>,
+        /// Confirm a storage row of the refusal: its token (`bucket:<name>`,
+        /// `backend:<name>`, `route:default`) or the one `all@<digest>` it names.
+        /// Repeat for several tokens.
+        #[arg(long = "confirm-storage-change", value_name = "TOKEN")]
+        confirm_storage_change: Vec<String>,
     },
     /// Validate a config file without applying or hitting a server.
     ///
@@ -243,6 +248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     timeout,
                     confirm_key_removal,
                     confirm_encryption_downgrade,
+                    confirm_storage_change,
                 } => {
                     let mut opts = AdminClientOpts::default();
                     if let Some(s) = server.as_deref() {
@@ -254,6 +260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let confirm = deltaglider_proxy::cli::config::ApplyConfirmations {
                         key_removal: confirm_key_removal.clone(),
                         encryption_downgrade: confirm_encryption_downgrade.clone(),
+                        storage_change: confirm_storage_change.clone(),
                     };
                     apply(file, opts, &confirm)
                 }

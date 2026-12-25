@@ -75,6 +75,10 @@ pub struct ConfigValidateResponse {
     /// covers: one per bucket, backend or default route.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
+    /// The storage rows that a refused change makes (`storage_changes`,
+    /// `storage_confirm_all`): every row must be confirmed.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<crate::config::StorageRefusal>,
 }
 
 #[derive(Serialize)]
@@ -116,6 +120,10 @@ pub struct ConfigApplyResponse {
     /// covers: one per bucket, backend or default route.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
+    /// The storage rows that a refused change makes (`storage_changes`,
+    /// `storage_confirm_all`): every row must be confirmed.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<crate::config::StorageRefusal>,
 }
 
 /// Query params shared by `/config/export` and `/config/defaults`.
@@ -423,13 +431,14 @@ pub async fn validate_config_doc(
 ) -> impl IntoResponse {
     let known = state.config.read().await.env_refs.clone();
     let no_env = ScrubMap::new();
-    let write = ConfigWrite {
-        surface: Surface::Document { yaml: &body.yaml },
-        mode: Mode::DryRun,
-        headers: Some(&headers),
-        extra_env: &no_env,
-        job_rules: JobRules::Now,
-    };
+    let write = ConfigWrite::new(
+        Surface::Document { yaml: &body.yaml },
+        Mode::DryRun,
+        Some(&headers),
+        &no_env,
+        JobRules::Now,
+        super::StorageJudge::judged(),
+    );
     shape_validate(run_document(&state, &body.yaml, known, write).await)
 }
 
@@ -466,10 +475,11 @@ fn rejection_warnings(stage: Stage, w: Warnings) -> Vec<String> {
 /// The `/config/validate` body of a write outcome.
 fn shape_validate(result: WriteResult) -> Response {
     let WriteResult { outcome, refs } = result;
-    let refused = |status, error, warnings, atomic_writes, encryption_downgrades| {
+    let refused = |status, error, warnings, atomic_writes, encryption_downgrades, storage| {
         let body = ConfigValidateResponse {
             atomic_writes,
             encryption_downgrades,
+            storage,
             ok: false,
             warnings,
             existing_warnings: Vec::new(),
@@ -483,8 +493,9 @@ fn shape_validate(result: WriteResult) -> Response {
             r.status,
             r.error,
             rejection_warnings(r.stage, *r.warnings),
-            r.details,
+            r.details.map(|d| *d),
             r.downgrades.into_vec(),
+            r.storage.map(|s| *s),
         ),
         Outcome::Validated {
             warnings: w,
@@ -494,6 +505,7 @@ fn shape_validate(result: WriteResult) -> Response {
             let body = ConfigValidateResponse {
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                storage: None,
                 ok: true,
                 warnings: [w.check_new, w.preserve, w.env].concat(),
                 existing_warnings: w.existing,
@@ -509,6 +521,7 @@ fn shape_validate(result: WriteResult) -> Response {
             Vec::new(),
             None,
             Vec::new(),
+            None,
         ),
     }
 }
@@ -556,7 +569,15 @@ pub(crate) async fn apply_config_inner(
     headers: &HeaderMap,
     body: ConfigDocumentRequest,
 ) -> (StatusCode, ConfigApplyResponse) {
-    apply_config_inner_with_env(state, headers, body, &Default::default(), JobRules::Now).await
+    apply_config_inner_with_env(
+        state,
+        headers,
+        body,
+        &Default::default(),
+        JobRules::Now,
+        super::StorageJudge::judged(),
+    )
+    .await
 }
 
 /// [`apply_config_inner`] that may also resolve the `${env:NAME}` refs in
@@ -568,19 +589,21 @@ pub(crate) async fn apply_config_inner_with_env(
     body: ConfigDocumentRequest,
     extra: &crate::config::EnvRefs,
     job_rules: JobRules,
+    judge: super::StorageJudge,
 ) -> (StatusCode, ConfigApplyResponse) {
     let mut known = state.config.read().await.env_refs.clone();
     known.merge(extra.clone());
     let extra_env: &ScrubMap = extra;
     // Parse before the lock (pure work): a bad document answers 400 even
     // with a stale `If-Match`.
-    let write = ConfigWrite {
-        surface: Surface::Document { yaml: &body.yaml },
-        mode: Mode::Apply,
-        headers: Some(headers),
+    let write = ConfigWrite::new(
+        Surface::Document { yaml: &body.yaml },
+        Mode::Apply,
+        Some(headers),
         extra_env,
         job_rules,
-    };
+        judge,
+    );
     let WriteResult { outcome, refs } = run_document(state, &body.yaml, known, write).await;
     let (status, mut resp) = shape_apply(outcome);
     resp.scrub_env(&refs);
@@ -592,6 +615,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
     let refused = |error: String, warnings: Vec<String>| ConfigApplyResponse {
         atomic_writes: None,
         encryption_downgrades: Vec::new(),
+        storage: None,
         applied: false,
         persisted: false,
         requires_restart: false,
@@ -622,8 +646,9 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
             };
             let warnings = rejection_warnings(r.stage, *r.warnings);
             let mut resp = refused(error, warnings);
-            resp.atomic_writes = r.details;
+            resp.atomic_writes = r.details.map(|d| *d);
             resp.encryption_downgrades = r.downgrades.into_vec();
+            resp.storage = r.storage.map(|s| *s);
             (r.status, resp)
         }
         Outcome::Applied {
@@ -650,6 +675,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
             let resp = ConfigApplyResponse {
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                storage: None,
                 applied: true,
                 persisted,
                 requires_restart: !restart.is_empty(),
@@ -682,7 +708,8 @@ impl ScrubEnv for ConfigApplyResponse {
             self.warnings
                 .iter_mut()
                 .chain(&mut self.existing_warnings)
-                .chain(&mut self.error),
+                .chain(&mut self.error)
+                .chain(self.storage.iter_mut().flat_map(|s| s.texts_mut())),
             refs,
         );
     }
@@ -694,7 +721,8 @@ impl ScrubEnv for ConfigValidateResponse {
             self.warnings
                 .iter_mut()
                 .chain(&mut self.existing_warnings)
-                .chain(&mut self.error),
+                .chain(&mut self.error)
+                .chain(self.storage.iter_mut().flat_map(|s| s.texts_mut())),
             refs,
         );
     }
@@ -1394,13 +1422,14 @@ mod tests {
             std::fs::write(&path, yaml).unwrap();
             let lint_ok =
                 crate::cli::config::lint(path.to_str().unwrap()) == crate::cli::config::EXIT_OK;
-            let write = ConfigWrite {
-                surface: Surface::Document { yaml },
-                mode: Mode::DryRun,
-                headers: None,
-                extra_env: &no_env,
-                job_rules: JobRules::Now,
-            };
+            let write = ConfigWrite::new(
+                Surface::Document { yaml },
+                Mode::DryRun,
+                None,
+                &no_env,
+                JobRules::Now,
+                crate::api::admin::config::StorageJudge::judged(),
+            );
             let validate_ok = parse_and_validate_yaml(yaml, &no_refs)
                 .map_err(|e| Rejection::new(Stage::Build, StatusCode::BAD_REQUEST, e))
                 .and_then(|(incoming, warnings)| {

@@ -46,6 +46,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { SectionApplyResponse, SectionName } from './adminApi';
 import { ConfigConflictError, getSectionVersioned, validateSection } from './adminApi';
 import { SECTION_CONFLICT_TITLE, applySection, persistFailureText } from './applySection';
+import { confirmLoop } from './confirmBroker';
+import type { ConfirmHeaders } from './adminApi/core';
 import { onSectionVersionAdvanced } from './sectionVersionBus';
 import { useApplyHandler, useDirtySection } from './useDirtySection';
 import { plainError } from './plainError';
@@ -198,6 +200,8 @@ export function useSectionEditor<Wire, Local = Wire>(
   const [applyOpen, setApplyOpen] = useState(false);
   const [applyResponse, setApplyResponse] = useState<SectionApplyResponse | null>(null);
   const [pendingBody, setPendingBody] = useState<Wire | null>(null);
+  // The storage rows confirmed at the review: the PUT sends the same confirmations.
+  const pendingConfirm = useRef<ConfirmHeaders | undefined>(undefined);
   // The local value `pendingBody` was built from: after the PUT it becomes
   // the snapshot, so an edit made under the dialog stays dirty.
   const pendingLocalRef = useRef<Local | null>(null);
@@ -288,7 +292,8 @@ export function useSectionEditor<Wire, Local = Wire>(
     // An expired session is handled below us: adminFetch asks to sign in
     // again and re-sends the same snapshot (sessionRelogin.ts).
     try {
-      const resp = await validateSection<Wire>(section, snapshot);
+      const { answer: resp, confirm } = await confirmLoop((c) => validateSection<Wire>(section, snapshot, c));
+      pendingConfirm.current = confirm;
       setApplyResponse(resp);
       pendingLocalRef.current = value;
       setPendingBody(snapshot);
@@ -358,7 +363,7 @@ export function useSectionEditor<Wire, Local = Wire>(
       // A 409 (stale version) goes to the conflict dialog below; a 401 is
       // handled (sign in again + retry) inside the admin fetch layer.
       const sent = versionRef.current;
-      const resp = await applySection<Wire>(queryClient, section, pendingBody, sent);
+      const resp = await applySection<Wire>(queryClient, section, pendingBody, sent, pendingConfirm.current);
       if (!resp.ok) {
         message.error(resp.error || 'Apply failed');
         return false;

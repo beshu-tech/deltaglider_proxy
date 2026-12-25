@@ -1,5 +1,6 @@
 // === Multi-Backend Management ===
 import { adminJson, confirmHeaderMap } from './core';
+import { withStorageConfirm } from '../confirmBroker';
 import type { ConfirmHeaders } from './core';
 import type { BackendCapabilityVerdict, BackendEncryptionMode, BackendInfo } from './core';
 
@@ -133,13 +134,15 @@ export async function createBucketOnBackend(
   backendName: string,
   opts: { encryption?: Record<string, unknown>; confirm?: ConfirmHeaders } = {},
 ): Promise<{ success: boolean; bucket: string; backend_name: string }> {
-  const headers = confirmHeaderMap(opts.confirm);
-  return adminJson('/api/admin/buckets', {
-    method: 'POST',
-    body: { name, backend_name: backendName, ...(opts.encryption ? { encryption: opts.encryption } : {}) },
-    context: `Create bucket ${name}`,
-    ...(Object.keys(headers).length > 0 ? { headers } : {}),
-  });
+  return withStorageConfirm((confirm) => {
+    const headers = confirmHeaderMap(confirm);
+    return adminJson('/api/admin/buckets', {
+      method: 'POST',
+      body: { name, backend_name: backendName, ...(opts.encryption ? { encryption: opts.encryption } : {}) },
+      context: `Create bucket ${name}`,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    });
+  }, opts.confirm);
 }
 
 /** What a new bucket of this name would get on `backend` (the server's
@@ -158,16 +161,21 @@ export async function createBackend(
   /** `routeDefault` when the new default backend makes unrouted buckets plaintext. */
   confirm?: ConfirmHeaders,
 ): Promise<{ success: boolean; error?: string }> {
-  const headers = confirmHeaderMap(confirm);
-  return adminJson('/api/admin/backends', {
-    method: 'POST',
-    body: req,
-    ...(Object.keys(headers).length > 0 ? { headers } : {}),
-  });
+  return withStorageConfirm((c) => {
+    const headers = confirmHeaderMap(c);
+    return adminJson('/api/admin/backends', {
+      method: 'POST',
+      body: req,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    });
+  }, confirm);
 }
 
-export async function deleteBackend(name: string): Promise<{ success: boolean; error?: string }> {
-  return adminJson(`/api/admin/backends/${encodeURIComponent(name)}`, { method: 'DELETE' });
+export async function deleteBackend(name: string, confirm?: ConfirmHeaders): Promise<{ success: boolean; error?: string }> {
+  return withStorageConfirm((c) => {
+    const headers = confirmHeaderMap(c);
+    return adminJson(`/api/admin/backends/${encodeURIComponent(name)}`, { method: 'DELETE', ...(Object.keys(headers).length > 0 ? { headers } : {}) });
+  }, confirm);
 }
 
 /** "Test connection": live connectivity/credentials probe of one backend;

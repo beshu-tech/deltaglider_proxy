@@ -1771,6 +1771,7 @@ async fn apply_backup_config(
                     req,
                     &restore_refs,
                     crate::api::admin::config::JobRules::AfterRestore,
+                    crate::api::admin::config::StorageJudge::for_backup_restore(),
                 )
                 .await;
                 if !status.is_success() {
@@ -1937,6 +1938,7 @@ async fn apply_secrets(
         headers,
         "restore_backup_secrets",
         "secrets.json",
+        crate::api::admin::config::StorageJudge::for_backup_restore(),
         |cfg| {
             if let Some(authority) = bootstrap {
                 hash_plan = plan_bootstrap_restore(
@@ -1971,7 +1973,10 @@ async fn apply_secrets(
             ));
         }
         Err(InternalRefusal::Transition(e)) => {
-            tracing::error!("Full-backup import: apply_config_transition failed: {e}");
+            tracing::error!(
+                "Full-backup import: apply_config_transition failed: {}",
+                e.message
+            );
             return Err(BackupSecretApplyError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "failed to rebuild engine after applying backup secrets",

@@ -13,7 +13,13 @@ pub use encryption_state::{
     CONFIRM_ENCRYPTION_DOWNGRADE_HEADER, DEFAULT_ROUTE_SUBJECT,
 };
 mod keys;
+mod storage_changes;
 pub(crate) use keys::*;
+pub use storage_changes::{
+    buckets_in_rows, decode_token, encode_token, mark_served_elsewhere, storage_digest,
+    StorageConfirm, StorageLocation, StorageRefusal, StorageRow, StorageRowClass,
+    CONFIRM_ALL_PREFIX, CONFIRM_STORAGE_CHANGE_HEADER,
+};
 mod check;
 pub use check::{DocumentRefusal, RuleGateRefusal};
 mod env;

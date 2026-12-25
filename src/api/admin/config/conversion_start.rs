@@ -332,6 +332,7 @@ async fn lock_jobs_db<'a>(
             ),
             details: None,
             downgrades: Vec::new(),
+            storage: None,
         })
 }
 
@@ -354,6 +355,7 @@ pub(crate) async fn refuse_running_rules(
         message,
         details: None,
         downgrades: Vec::new(),
+        storage: None,
     };
     let checked = crate::config_apply::removed_rule_runs(&db, old, new).and_then(|why| {
         let seeded = match why {
@@ -420,6 +422,7 @@ pub(crate) async fn refuse_active_jobs(
                     message: format!("could not read the active jobs of bucket '{bucket}': {e}"),
                     details: None,
                     downgrades: Vec::new(),
+                    storage: None,
                 })
             }
         }

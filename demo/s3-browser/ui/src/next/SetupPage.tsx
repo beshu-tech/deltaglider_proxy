@@ -23,6 +23,7 @@ import {
 import { writeClipboard } from '../useCopyToClipboard';
 import { settingsHref } from './settingsNav';
 import { LinkedText, Note } from './DialogParts';
+import { NOT_SERVED_TITLE, storageChangeSentence } from '../storageChange';
 
 const SETUP = settingsHref({ page: 'setup' });
 const DASHBOARD = settingsHref({ page: 'dashboard' });
@@ -343,8 +344,15 @@ function ReviewChangesGroup({ review }: { review: ReviewChanges }) {
   if (review.kind === 'failed') return <Note role="alert" error><LinkedText text={review.text} /></Note>;
   const lines = setupChangeLines(review.changes);
   return (
-    <BoxedGroup level={3} title={SETUP_TEXT.changesTitle}>
-      {lines.length === 0 ? <PropertyRow label={SETUP_TEXT.changesNone} /> : lines.map((t) => <PropertyRow key={t} label={t} />)}
-    </BoxedGroup>
+    <>
+      <BoxedGroup level={3} title={SETUP_TEXT.changesTitle}>
+        {lines.length === 0 ? <PropertyRow label={SETUP_TEXT.changesNone} /> : lines.map((t) => <PropertyRow key={t} label={t} />)}
+      </BoxedGroup>
+      {review.storage.length > 0 && (
+        <BoxedGroup level={3} title={NOT_SERVED_TITLE} caption={SETUP_TEXT.storageNote}>
+          {review.storage.map((c) => <PropertyRow key={c.token} label={storageChangeSentence(c).replace(/\.$/, '')} />)}
+        </BoxedGroup>
+      )}
+    </>
   );
 }

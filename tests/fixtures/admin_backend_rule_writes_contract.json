@@ -18,7 +18,10 @@
   "backend_create_ok": {
     "body": {
       "requires_restart": false,
-      "success": true
+      "success": true,
+      "warnings": [
+        "backend 'aws-dr' is added (filesystem <aws-dr path>) (before: not configured). The router asks it before the kept backends that sort after it, so an unrouted bucket that also lives on one of them is served from it, and the objects there are not served. Nothing is deleted. It covers: every unrouted bucket of the same name on a backend that sorts after it, named or not."
+      ]
     },
     "status": 201
   },
@@ -41,7 +44,10 @@
   "backend_delete_ok": {
     "body": {
       "requires_restart": false,
-      "success": true
+      "success": true,
+      "warnings": [
+        "backend 'aws-dr' is removed (before: filesystem <aws-dr path>). Buckets that live there may hold objects, and these are not served until it points back. Nothing is deleted. It covers: every unrouted bucket that lives there, named or not."
+      ]
     },
     "status": 200
   },

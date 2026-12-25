@@ -30,6 +30,7 @@ pub mod document_level;
 pub mod password;
 pub mod section_level;
 pub mod setup;
+mod storage_judge;
 pub mod trace;
 #[cfg(test)]
 mod trace_parity_tests;
@@ -37,10 +38,11 @@ mod transition;
 pub(super) mod version;
 mod write;
 pub use conversion_start::{ConversionPreview, ConversionStarted};
+pub(crate) use storage_judge::StorageJudge;
 #[cfg(test)]
 use transition::engine_affecting_fields_changed;
 use transition::requires_restart_warnings;
-pub(crate) use transition::{apply_config_transition, TransitionCtx};
+pub(crate) use transition::{apply_config_transition, TransitionCtx, TransitionError};
 pub use version::install_version_key as install_config_version_key;
 pub(crate) use write::{
     frozen_check, put_back_config, reconcile_job_rules, run_internal, run_internal_held,
@@ -406,6 +408,7 @@ pub async fn remove_bootstrap_credentials(
         &headers,
         "remove_bootstrap_credentials",
         "access_key_id",
+        StorageJudge::judged(),
         |cfg| {
             removed_key = cfg.access_key_id.take();
             cfg.secret_access_key = None;
@@ -421,7 +424,7 @@ pub async fn remove_bootstrap_credentials(
             w
         }
         Err(InternalRefusal::EnvReapply(e)) => return AdminError::internal(e).into_response(),
-        Err(InternalRefusal::Transition(e)) => return conflict(&e),
+        Err(InternalRefusal::Transition(e)) => return conflict(&e.message),
         Err(InternalRefusal::Invalid { status, error }) => {
             return AdminError::status(status, error).into_response()
         }

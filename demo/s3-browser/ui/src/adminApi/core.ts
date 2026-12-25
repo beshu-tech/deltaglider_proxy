@@ -4,6 +4,7 @@ import { ApiError, isSessionExpired, parseErrorBody, throwApiError } from '../er
 import { loginFailureMessage, passwordChangeLockoutMessage, retryAfterSeconds } from '../loginError';
 import type { EnvOverride } from '../envOverrides';
 import { withPlainDowngrades, type EncryptionDowngrade } from '../encryptionDowngrade';
+import { encodeToken, type StorageRefusal } from '../storageChange';
 
 export type { EncryptionDowngrade };
 import { BASE as APP_BASE } from '../urlState';
@@ -524,7 +525,7 @@ export async function exportConfigYaml(): Promise<string> {
   return res.text();
 }
 
-interface ConfigValidateResponse {
+interface ConfigValidateResponse extends StorageRefusal {
   ok: boolean;
   warnings: string[];
   error?: string;
@@ -589,7 +590,7 @@ export async function adminPostOrRefusal<T>(
   return safeJson<T>(res);
 }
 
-export interface ConfigApplyResponse {
+export interface ConfigApplyResponse extends StorageRefusal {
   /** Set on a refusal for lack of atomic writes. */
   atomic_writes?: AtomicWritesRefusal;
   applied: boolean;
@@ -656,8 +657,9 @@ export interface SetupResponse extends ConfigApplyResponse {
   bootstrap_keys_sign: boolean;
 }
 
-async function setupRequest(path: string, answers: SetupAnswers): Promise<SetupResponse> {
-  const res = await adminFetch(path, 'POST', answers);
+async function setupRequest(path: string, answers: SetupAnswers, confirm?: ConfirmHeaders): Promise<SetupResponse> {
+  const headers = confirmHeaderMap(confirm);
+  const res = await adminFetch(path, 'POST', answers, undefined, Object.keys(headers).length > 0 ? headers : undefined);
   if (res.status === 500) {
     const data = (await res.clone().json().catch(() => null)) as SetupResponse | null;
     if (data?.applied && data.persist_error) return data;
@@ -669,13 +671,13 @@ async function setupRequest(path: string, answers: SetupAnswers): Promise<SetupR
 }
 
 /** Apply the wizard's answers over the running configuration; every other setting stays. */
-export function applySetup(answers: SetupAnswers): Promise<SetupResponse> {
-  return setupRequest('/api/admin/config/setup', answers);
+export function applySetup(answers: SetupAnswers, confirm?: ConfirmHeaders): Promise<SetupResponse> {
+  return setupRequest('/api/admin/config/setup', answers, confirm);
 }
 
 /** What `applySetup` would change, with no change. */
-export function validateSetup(answers: SetupAnswers): Promise<SetupResponse> {
-  return setupRequest('/api/admin/config/setup/validate', answers);
+export function validateSetup(answers: SetupAnswers, confirm?: ConfirmHeaders): Promise<SetupResponse> {
+  return setupRequest('/api/admin/config/setup/validate', answers, confirm);
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -762,7 +764,7 @@ export type SectionName = 'admission' | 'access' | 'storage' | 'advanced';
  * on the backend. The `diff` field drives the plan-diff-apply dialog
  * (§5.3 of the admin UI revamp plan).
  */
-export interface SectionApplyResponse {
+export interface SectionApplyResponse extends StorageRefusal {
   ok: boolean;
   /** Set on a refusal for lack of atomic writes (409). */
   atomic_writes?: AtomicWritesRefusal;
@@ -930,6 +932,10 @@ export interface ConfirmHeaders {
   /** A change of `default_backend` that makes the buckets without a route
    *  store plaintext (token `route:default`). */
   routeDefault?: boolean;
+  /** `all@<digest>` of a refusal's storage rows: confirms every row of it (`X-DGP-Confirm-Storage-Change`). */
+  storageAll?: string;
+  /** Storage row tokens that the surface confirms itself (a pin to the bucket's own holder). */
+  storageTokens?: string[];
   /** Not a confirmation but an option of the same write: the re-encrypt
    *  jobs that the write queues for versioned buckets delete the
    *  noncurrent plaintext versions (`X-DGP-Purge-Plaintext-Versions`). */
@@ -939,19 +945,24 @@ export interface ConfirmHeaders {
 const CONFIRM_KEY_REMOVAL_HEADER = 'X-DGP-Confirm-Key-Removal';
 const CONFIRM_DOWNGRADE_HEADER = 'X-DGP-Confirm-Encryption-Downgrade';
 const PURGE_PLAINTEXT_VERSIONS_HEADER = 'X-DGP-Purge-Plaintext-Versions';
+const CONFIRM_STORAGE_HEADER = 'X-DGP-Confirm-Storage-Change';
 
 /** Pure: the request headers of `confirm` (empty lists send nothing). */
 export function confirmHeaderMap(confirm?: ConfirmHeaders): Record<string, string> {
   const out: Record<string, string> = {};
+  // The server splits on ',' first, then decodes: every value goes encoded.
   if (confirm?.keyRemovals && confirm.keyRemovals.length > 0) {
-    out[CONFIRM_KEY_REMOVAL_HEADER] = confirm.keyRemovals.join(',');
+    out[CONFIRM_KEY_REMOVAL_HEADER] = confirm.keyRemovals.map(encodeToken).join(',');
   }
   const downgrades = [
     ...(confirm?.downgrades ?? []),
     ...(confirm?.backendDowngrades ?? []).map((b) => `backend:${b}`),
     ...(confirm?.routeDefault ? ['route:default'] : []),
   ];
-  if (downgrades.length > 0) out[CONFIRM_DOWNGRADE_HEADER] = downgrades.join(',');
+  if (downgrades.length > 0) out[CONFIRM_DOWNGRADE_HEADER] = downgrades.map(encodeToken).join(',');
+  // `all@` covers every row, the surface's own token too: the header holds one or the other.
+  if (confirm?.storageAll) out[CONFIRM_STORAGE_HEADER] = confirm.storageAll;
+  else if (confirm?.storageTokens && confirm.storageTokens.length > 0) out[CONFIRM_STORAGE_HEADER] = confirm.storageTokens.map(encodeToken).join(',');
   if (confirm?.purgePlaintextVersions) out[PURGE_PLAINTEXT_VERSIONS_HEADER] = 'true';
   return out;
 }

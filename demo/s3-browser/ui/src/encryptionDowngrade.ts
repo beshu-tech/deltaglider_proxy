@@ -1,11 +1,16 @@
 // A refused change that turns encryption off: the server lists each subject, the UI says it in plain words. No React.
+import { storageRows, storageText, type StorageChange } from './storageChange';
 
 /** One downgrade that the server refused for lack of a confirmation. `subject` is the token that the confirm header carries. */
 export interface EncryptionDowngrade {
   subject: string;
+  /** The subject as the header carries it (percent-encoded). */
+  token?: string;
   kind: 'bucket' | 'backend' | 'default_route';
   name?: string;
   before: string;
+  /** The same change also moves where the subject is served: its old objects are not called kept. */
+  served_elsewhere?: boolean;
 }
 
 /** What turns off, as one sentence with a final period. */
@@ -17,13 +22,21 @@ export function downgradeSentence(d: EncryptionDowngrade): string {
 
 const KEEP = 'Objects that are stored now keep their encryption.';
 
-/** The refusal as plain text, for a surface with no confirm control. */
-export function downgradeText(list: EncryptionDowngrade[]): string {
-  return `${list.map(downgradeSentence).join(' ')} ${KEEP}`;
+/** The sentence about stored objects: only when no listed subject also moves. */
+export function keepText(list: EncryptionDowngrade[]): string {
+  return list.some((d) => d.served_elsewhere) ? '' : KEEP;
 }
 
-/** A refusal body whose text is the plain sentences when the server listed downgrades: the raw text names a header and a CLI flag. */
-export function withPlainDowngrades<T extends { error?: string; encryption_downgrades?: EncryptionDowngrade[] }>(body: T): T {
-  const list = body.encryption_downgrades;
-  return Array.isArray(list) && list.length > 0 ? { ...body, error: downgradeText(list) } : body;
+/** The refusal as plain text, for a surface with no confirm control. */
+export function downgradeText(list: EncryptionDowngrade[]): string {
+  return [...list.map(downgradeSentence), keepText(list)].filter(Boolean).join(' ');
+}
+
+/** A refusal body whose text is the plain sentences when the server listed rows: the raw text names a header and a CLI flag. */
+export function withPlainDowngrades<T extends { error?: string; encryption_downgrades?: EncryptionDowngrade[]; storage_changes?: StorageChange[] }>(body: T): T {
+  const list = Array.isArray(body.encryption_downgrades) ? body.encryption_downgrades : [];
+  const rows = storageRows(body);
+  if (list.length === 0 && rows.length === 0) return body;
+  const text = [list.length > 0 ? downgradeText(list) : '', rows.length > 0 ? storageText(rows) : ''].filter(Boolean).join(' ');
+  return { ...body, error: text };
 }

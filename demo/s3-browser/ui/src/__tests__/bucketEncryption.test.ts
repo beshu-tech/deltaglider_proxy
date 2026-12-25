@@ -94,6 +94,17 @@ test('the radio shows the modes that the server accepts on a bucket', () => {
   );
 });
 
+describe('a body that pins the bucket confirms its own storage row', () => {
+  test('an own block on an unpinned bucket sends bucket:<name>', () => {
+    expect(confirmFor('db-archive', eff({ pinned: false }), { kind: 'bucket-key', key: KEY, keyId: 'x' })).toEqual({ storageTokens: ['bucket:db-archive'] });
+    expect(confirmFor('db-archive', eff({ pinned: false, source: 'bucket' }), { kind: 'off' }).storageTokens).toEqual(['bucket:db-archive']);
+  });
+  test('inherit and a pinned bucket send no storage token', () => {
+    expect(confirmFor('db-archive', eff({ pinned: false, source: 'bucket' }), { kind: 'inherit' }).storageTokens).toBeUndefined();
+    expect(confirmFor('db-archive', bucketKey, { kind: 'off' }).storageTokens).toBeUndefined();
+  });
+});
+
 describe('the wire body is one bucket merge-patch', () => {
   test('a bucket key on an unpinned bucket pins the backend that holds it', () => {
     expect(

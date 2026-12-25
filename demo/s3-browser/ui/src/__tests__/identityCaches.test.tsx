@@ -58,6 +58,7 @@ const NOT_IDENTITY: Record<string, string> = {
   'kit/overlayStack.ts open': 'the close functions of the open dialogs and drawers, no user data',
   'useUrlRouter.ts askingDrop': 'the question in progress, no data of a user',
   'leaveGuard.ts dropGuards': 'the session-end guards of the mounted dialogs',
+  'confirmBroker.ts asker': 'the answer callback of the mounted storage-confirm host, no user data',
   'leaveGuard.ts guards': 'the leave guards of the mounted pages',
   'sessionRelogin.ts handler': 'the mounted sign-in dialog',
   'sessionRelogin.ts pending': 'the prompt in progress',

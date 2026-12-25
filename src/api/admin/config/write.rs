@@ -140,6 +140,29 @@ pub(super) struct ConfigWrite<'a> {
     pub extra_env: &'a ScrubMap,
     /// When the jobs learn the rules of the applied config.
     pub job_rules: JobRules,
+    /// The storage-change gate. Private: [`ConfigWrite::new`] is the one constructor.
+    judge: super::StorageJudge,
+}
+
+impl<'a> ConfigWrite<'a> {
+    /// THE constructor: every write names its storage-change gate.
+    pub(super) fn new(
+        surface: Surface<'a>,
+        mode: Mode,
+        headers: Option<&'a HeaderMap>,
+        extra_env: &'a ScrubMap,
+        job_rules: JobRules,
+        judge: super::StorageJudge,
+    ) -> Self {
+        Self {
+            surface,
+            mode,
+            headers,
+            extra_env,
+            job_rules,
+            judge,
+        }
+    }
 }
 
 /// When the jobs DB learns the replication and lifecycle rules of an applied
@@ -202,12 +225,15 @@ pub(super) struct Rejection {
     pub diff: Option<serde_json::Value>,
     /// The structured part of a refusal (the `atomic_writes` object of a
     /// change refused for lack of atomic writes, N2); every surface puts
-    /// it in its body as `atomic_writes`.
-    pub details: Option<serde_json::Value>,
+    /// it in its body as `atomic_writes`. Boxed: clippy `result_large_err`.
+    pub details: Option<Box<serde_json::Value>>,
     /// The downgrades that no confirmation covers; every surface puts
     /// them in its body as `encryption_downgrades`.
     /// Boxed: a `Rejection` rides in `Result`s (clippy `result_large_err`).
     pub downgrades: Box<[crate::config::EncryptionDowngrade]>,
+    /// The storage rows; every surface puts them in its body as
+    /// `storage_changes` and `storage_confirm_all`.
+    pub storage: Option<Box<crate::config::StorageRefusal>>,
 }
 
 impl Rejection {
@@ -220,6 +246,7 @@ impl Rejection {
             diff: None,
             details: None,
             downgrades: Box::default(),
+            storage: None,
         }
     }
 }
@@ -291,6 +318,7 @@ pub(super) async fn run(
                     write.headers,
                     true,
                     crate::config::env_template::FrozenWriter::Request,
+                    Some(&write.judge),
                 )
                 .await,
             ) {
@@ -301,8 +329,9 @@ pub(super) async fn run(
                     error: e.message,
                     warnings: Box::new(p.warnings),
                     diff: p.diff,
-                    details: e.details,
+                    details: e.details.map(Box::new),
                     downgrades: e.downgrades.into_boxed_slice(),
+                    storage: e.storage,
                 }),
                 Ok(()) => match dry_run_gates(state, &old, &p.new_cfg).await {
                     Err(e) => Outcome::Rejected(Rejection {
@@ -311,8 +340,9 @@ pub(super) async fn run(
                         error: e.message,
                         warnings: Box::new(p.warnings),
                         diff: p.diff,
-                        details: e.details,
+                        details: e.details.map(Box::new),
                         downgrades: e.downgrades.into_boxed_slice(),
+                        storage: e.storage,
                     }),
                     Ok(conversions) => {
                         if write.surface.section().is_some() {
@@ -508,6 +538,7 @@ async fn apply_locked(
         state,
         headers,
         restoring: false,
+        judge: &write.judge,
     };
     // Before the transition: nothing is changed yet.
     let rules_free = match running_rules {
@@ -536,8 +567,9 @@ async fn apply_locked(
                 error: e.message,
                 warnings: Box::new(warnings),
                 diff,
-                details: e.details,
+                details: e.details.map(Box::new),
                 downgrades: e.downgrades.into_boxed_slice(),
+                storage: e.storage,
             });
         }
     };
@@ -668,6 +700,7 @@ pub(super) fn prepare_with_refs(
                 diff: None,
                 details: None,
                 downgrades: Box::default(),
+                storage: None,
             })
         };
     }
@@ -846,8 +879,9 @@ pub(crate) enum InternalRefusal {
     EnvReapply(String),
     /// `check_all` or a rule gate refused the edit.
     Invalid { status: StatusCode, error: String },
-    /// `apply_config_transition` refused or failed (nothing live changed).
-    Transition(String),
+    /// `apply_config_transition` refused or failed (nothing live changed);
+    /// the message is env-scrubbed, the confirmable lists ride along.
+    Transition(Box<super::transition::TransitionError>),
 }
 
 impl std::fmt::Display for InternalRefusal {
@@ -855,7 +889,7 @@ impl std::fmt::Display for InternalRefusal {
         match self {
             Self::EnvReapply(e) => write!(f, "env overrides not re-applied: {e}"),
             Self::Invalid { error, .. } => write!(f, "config refused: {error}"),
-            Self::Transition(e) => write!(f, "config transition failed: {e}"),
+            Self::Transition(e) => write!(f, "config transition failed: {}", e.message),
         }
     }
 }
@@ -870,6 +904,7 @@ pub(crate) async fn run_internal(
     headers: &HeaderMap,
     action: &'static str,
     target: &str,
+    judge: super::StorageJudge,
     edit: impl FnOnce(&mut Config),
 ) -> Result<InternalApplied, InternalRefusal> {
     let write = Internal {
@@ -878,6 +913,7 @@ pub(crate) async fn run_internal(
         target,
         on_persist_error: OnPersistError::Report,
         running_rules: RunningRules::Check,
+        judge,
     };
     let held = run_internal_held(
         state,
@@ -904,6 +940,8 @@ pub(crate) struct Internal<'a> {
     pub target: &'a str,
     pub on_persist_error: OnPersistError,
     pub running_rules: RunningRules,
+    /// The storage-change gate of the write.
+    pub judge: super::StorageJudge,
 }
 
 /// Who refuses a write that removes or renames a rule with an active run.
@@ -959,16 +997,18 @@ pub(crate) async fn run_internal_held<H, E, C>(
 where
     C: std::future::Future<Output = Result<(), E>>,
 {
-    let config_write = ConfigWrite {
-        surface: Surface::Internal {
+    let no_env = ScrubMap::new();
+    let config_write = ConfigWrite::new(
+        Surface::Internal {
             action: write.action,
             target: write.target,
         },
-        mode: Mode::Apply,
-        headers: Some(write.headers),
-        extra_env: &ScrubMap::new(),
-        job_rules: JobRules::Now,
-    };
+        Mode::Apply,
+        Some(write.headers),
+        &no_env,
+        JobRules::Now,
+        write.judge.clone(),
+    );
     let mut refs = ScrubMap::new();
     let mut discoveries = Vec::new();
     let mut cfg = state.config.write().await;
@@ -1019,7 +1059,13 @@ where
                             error: scrub(r.error),
                         }
                     }
-                    Stage::Transition => InternalRefusal::Transition(scrub(r.error)),
+                    Stage::Transition => {
+                        let mut e = super::transition::TransitionError::from(scrub(r.error));
+                        e.status = r.status;
+                        e.downgrades = r.downgrades.into_vec();
+                        e.storage = r.storage;
+                        InternalRefusal::Transition(Box::new(e))
+                    }
                     _ => InternalRefusal::Invalid {
                         status: r.status,
                         error: scrub(r.error),
@@ -1090,10 +1136,12 @@ pub(crate) async fn put_back_config(
 ) -> Result<(), String> {
     let mut discoveries = Vec::new();
     let mut cfg = state.config.write().await;
+    let judge = super::StorageJudge::judged();
     let ctx = TransitionCtx::Admin {
         state,
         headers,
         restoring: true,
+        judge: &judge,
     };
     let result = match super::apply_config_transition(ctx, &mut cfg, snapshot).await {
         Ok(report) => {
@@ -1127,10 +1175,12 @@ async fn roll_back(
     re_persist: bool,
     discoveries: &mut Vec<super::super::external_auth::ProviderDiscovery>,
 ) {
+    let judge = super::StorageJudge::judged();
     let ctx = TransitionCtx::Admin {
         state,
         headers,
         restoring: true,
+        judge: &judge,
     };
     match super::apply_config_transition(ctx, cfg, old).await {
         Ok(report) => discoveries.extend(report.discovery),
@@ -1283,13 +1333,14 @@ mod tests {
 
     fn write(surface: Surface<'_>, mode: Mode) -> ConfigWrite<'_> {
         static EMPTY: std::sync::OnceLock<ScrubMap> = std::sync::OnceLock::new();
-        ConfigWrite {
+        ConfigWrite::new(
             surface,
             mode,
-            headers: None,
-            extra_env: EMPTY.get_or_init(Default::default),
-            job_rules: JobRules::Now,
-        }
+            None,
+            EMPTY.get_or_init(Default::default),
+            JobRules::Now,
+            crate::api::admin::config::StorageJudge::judged(),
+        )
     }
 
     /// Review B6 guard: whatever the surface, the env values the incoming

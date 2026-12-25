@@ -167,8 +167,13 @@ pub enum DowngradeKind {
 /// never parses the message text.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct EncryptionDowngrade {
-    /// The confirmation token: the value that the confirm header carries.
+    /// The subject (display).
     pub subject: String,
+    /// The confirmation token: the subject, percent-encoded outside `[A-Za-z0-9._:-]`.
+    pub token: String,
+    /// The same change also moves where the subject is served (a storage row covers it).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub served_elsewhere: bool,
     pub kind: DowngradeKind,
     /// The bucket or backend name; absent for the default route.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -186,6 +191,8 @@ impl EncryptionDowngrade {
         };
         Self {
             subject: c.subject.to_string(),
+            token: super::encode_token(&c.subject.to_string()),
+            served_elsewhere: false,
             kind,
             name,
             before: c.before.describe(),
@@ -207,9 +214,15 @@ impl EncryptionDowngrade {
             "this change makes {what} store new objects in plaintext (it encrypted with \
              {} before). A downgrade needs an explicit confirmation: send the change again \
              with the header `X-DGP-Confirm-Encryption-Downgrade: {}` (`config apply \
-             --confirm-encryption-downgrade {}`). Objects stored before keep their \
-             encryption",
-            self.before, self.subject, self.subject
+             --confirm-encryption-downgrade {}`).{}",
+            self.before,
+            self.token,
+            self.token,
+            if self.served_elsewhere {
+                " The change also moves where it is served: see the storage rows"
+            } else {
+                " Objects stored before keep their encryption"
+            }
         )
     }
 }
@@ -277,8 +290,9 @@ pub(crate) fn confirmed_subjects(
         .flat_map(|h| h.get_all(header))
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
-        .map(|s| s.trim().to_string())
+        .map(|s| s.trim())
         .filter(|s| !s.is_empty())
+        .map(super::decode_token)
         .collect()
 }
 

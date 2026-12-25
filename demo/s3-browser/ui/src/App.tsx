@@ -23,6 +23,8 @@ import { forgetsRememberedBucket, forgetUnseenRememberedBucket } from './bucketA
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
+import { NextStorageConfirmHost } from './next/StorageConfirmHost';
+import { StorageConfirmHost } from './components/StorageConfirmHost';
 import { AdminScreen, DocsScreen, PaletteScreen, NextDocsScreen, NextFrameScreen, NextGateLoading, NextRelogin, NextSignIn, ObjectsScreen, SettingsScreen, ShortcutsDialog } from './screens/LazyScreens';
 import UploadScreen from './screens/UploadScreen';
 import BrowserScreen from './screens/BrowserScreen';
@@ -662,6 +664,7 @@ export default function App() {
           )}
         </NextFrameScreen>
         {hasAdminSession && <NextRelogin />}
+        {hasAdminSession && <NextStorageConfirmHost />}
         {shortcutsOpen && <ShortcutsDialog screen={nextScreen} canAdmin={canAdmin} onClose={() => setShortcutsOpen(false)} />}
       </NavigationContext.Provider>
     );
@@ -869,6 +872,7 @@ export default function App() {
       )}
       {view === 'browser' && caps.canWriteFolder && <DropZone onDrop={handleBrowserDrop} prefix={s3.prefix} />}
     </Layout>
+    <StorageConfirmHost />
     </NavigationContext.Provider>
   );
 }

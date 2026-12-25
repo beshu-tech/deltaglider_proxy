@@ -1,0 +1,39 @@
+// The classic interface's answer to a write that names storage rows: tick every row, then the write is sent again.
+import { Checkbox, Modal, Typography } from 'antd';
+import { downgradeSentence } from '../encryptionDowngrade';
+import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence } from '../storageChange';
+import { useStorageAskHost } from '../useStorageAskHost';
+
+const { Text } = Typography;
+
+export function StorageConfirmHost() {
+  const host = useStorageAskHost();
+  const { ask } = host;
+  return (
+    <Modal
+      open={ask !== null}
+      title={NOT_SERVED_TITLE}
+      okText="Apply"
+      okButtonProps={{ danger: true, disabled: !host.allTicked }}
+      onOk={host.apply}
+      onCancel={host.cancel}
+      destroyOnHidden
+    >
+      {ask && (
+        <div role="group" aria-label={NOT_SERVED_TITLE} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <Text>{NOT_SERVED_CAPTION}.</Text>
+          {ask.rows.map((r) => (
+            <Checkbox key={r.token} checked={host.isTicked(r.token)} onChange={(e) => host.toggle(r.token, e.target.checked)}>
+              {storageChangeSentence(r)}
+            </Checkbox>
+          ))}
+          {ask.downgrades.map((d) => (
+            <Checkbox key={d.subject} checked={host.isDowngradeTicked(d.subject)} onChange={(e) => host.toggleDowngrade(d.subject, e.target.checked)}>
+              {downgradeSentence(d)}
+            </Checkbox>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}

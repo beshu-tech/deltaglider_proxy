@@ -35,6 +35,7 @@ import {
   getConfigDocumentVersion,
   ConfigConflictError,
   type ConfigApplyResponse,
+  type ConfirmHeaders,
 } from '../adminApi';
 import { useColors } from '../ThemeContext';
 import { useCopyToClipboard } from '../useCopyToClipboard';
@@ -42,8 +43,9 @@ import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
 import { persistFailureText } from '../applySection';
 import { warningSentence } from '../next/settingWrite';
-import { downgradeSentence } from '../encryptionDowngrade';
+import { downgradeSentence, keepText } from '../encryptionDowngrade';
 import { useDowngradeConfirm } from '../useDowngradeConfirm';
+import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence, storageRows } from '../storageChange';
 
 const { Text, Paragraph } = Typography;
 
@@ -67,10 +69,10 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
   const { copy, copied } = useCopyToClipboard();
   const [validated, setValidated] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
-  // The subjects that the validated text was checked with: the apply sends the same list.
-  const [checkedWith, setCheckedWith] = useState<string[]>([]);
+  // The confirmations that the validated text was checked with: the apply sends the same ones.
+  const [checkedWith, setCheckedWith] = useState<ConfirmHeaders>({});
   const downgrades = useDowngradeConfirm();
-  const { reset: resetDowngrades, listed: listDowngrades } = downgrades;
+  const { reset: resetDowngrades, listed: listDowngrades, storageListed } = downgrades;
   const [applyResult, setApplyResult] = useState<ConfigApplyResponse | null>(null);
   const textAreaRef = useRef<TextAreaRef>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
@@ -110,7 +112,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     [copy, yaml]
   );
 
-  const handleValidate = useCallback(async (confirm: string[] = []) => {
+  const handleValidate = useCallback(async (confirm: ConfirmHeaders = {}) => {
     setError(null);
     setWarnings([]);
     setValidated(false);
@@ -121,14 +123,15 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     setLoading(true);
     try {
       const read = await getConfigDocumentVersion();
-      const resp = await validateConfigYaml(yaml, { downgrades: confirm });
+      const resp = await validateConfigYaml(yaml, confirm);
       setVersion(read);
       setWarnings(resp.warnings || []);
       if (resp.ok) {
         setCheckedWith(confirm);
         setValidated(true);
-      } else if (resp.encryption_downgrades?.length) {
-        listDowngrades(resp.encryption_downgrades);
+      } else if (resp.encryption_downgrades?.length || storageRows(resp).length > 0) {
+        if (resp.encryption_downgrades?.length) listDowngrades(resp.encryption_downgrades);
+        if (storageRows(resp).length > 0) storageListed(resp);
       } else if (resp.error) {
         setError({ text: resp.error });
       }
@@ -137,16 +140,17 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     } finally {
       setLoading(false);
     }
-  }, [yaml, listDowngrades]);
+  }, [yaml, listDowngrades, storageListed]);
 
   const handleApply = useCallback(async () => {
     setError(null);
     setLoading(true);
     try {
-      const resp = await applyConfigYaml(yaml, version, { downgrades: checkedWith });
-      if (!resp.applied && resp.encryption_downgrades?.length) {
+      const resp = await applyConfigYaml(yaml, version, checkedWith);
+      if (!resp.applied && (resp.encryption_downgrades?.length || storageRows(resp).length > 0)) {
         setValidated(false);
-        listDowngrades(resp.encryption_downgrades);
+        if (resp.encryption_downgrades?.length) listDowngrades(resp.encryption_downgrades);
+        if (storageRows(resp).length > 0) storageListed(resp);
         return;
       }
       setApplyResult(resp);
@@ -165,13 +169,14 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     } finally {
       setLoading(false);
     }
-  }, [yaml, onApplied, version, checkedWith, listDowngrades]);
+  }, [yaml, onApplied, version, checkedWith, listDowngrades, storageListed]);
 
-  const confirming = !validated && downgrades.rows.length > 0;
+  const confirming = !validated && (downgrades.rows.length > 0 || downgrades.storage.length > 0);
+  const canConfirm = downgrades.allStorageTicked && (downgrades.storage.length > 0 || downgrades.ticked.length > 0);
   // The list sits below the long text: bring it into view when the refusal arrives.
   useEffect(() => {
     if (confirming) confirmRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [confirming, downgrades.rows.length]);
+  }, [confirming, downgrades.rows.length, downgrades.storage.length]);
 
   // The refusal is said once: a warning that the error already holds is not listed again.
   const shownWarnings = warnings.filter((w) => !error || !error.text.includes(w.replace(/\.$/, '')));
@@ -302,13 +307,31 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
           )}
           {confirming && (
             <div ref={confirmRef}>
+            {downgrades.storage.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                title={NOT_SERVED_TITLE}
+                description={
+                  <Space orientation="vertical" size={4}>
+                    <Text>{NOT_SERVED_CAPTION}.</Text>
+                    {downgrades.storage.map((c) => (
+                      <Checkbox key={c.token} checked={downgrades.isStorageTicked(c.token)} disabled={loading} onChange={(e) => downgrades.toggleStorage(c.token, e.target.checked)}>
+                        {storageChangeSentence(c)}
+                      </Checkbox>
+                    ))}
+                  </Space>
+                }
+              />
+            )}
+            {downgrades.rows.length > 0 && (
             <Alert
               type="warning"
               showIcon
               title="Encryption turns off"
               description={
                 <Space orientation="vertical" size={4}>
-                  <Text>Tick each change that you confirm. Objects that are stored now keep their encryption.</Text>
+                  <Text>{`Tick each change that you confirm. ${keepText(downgrades.rows)}`.trim()}</Text>
                   {downgrades.rows.map((d) => (
                     <Checkbox key={d.subject} checked={downgrades.isTicked(d.subject)} disabled={loading} onChange={(e) => downgrades.toggle(d.subject, e.target.checked)}>
                       {downgradeSentence(d)}
@@ -317,6 +340,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
                 </Space>
               }
             />
+            )}
             </div>
           )}
           {shownWarnings.length > 0 && (
@@ -342,8 +366,11 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
               description={
                 <Space orientation="vertical" size={2}>
                   <Text>Click Apply to swap the running config.</Text>
-                  {downgrades.rows.filter((d) => checkedWith.includes(d.subject)).map((d) => (
+                  {downgrades.rows.filter((d) => checkedWith.downgrades?.includes(d.subject)).map((d) => (
                     <Text key={d.subject} strong>Confirmed: {downgradeSentence(d)}</Text>
+                  ))}
+                  {checkedWith.storageAll && downgrades.storage.map((c) => (
+                    <Text key={c.token} strong>Confirmed: {storageChangeSentence(c)}</Text>
                   ))}
                 </Space>
               }
@@ -376,7 +403,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
           <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
             <Button onClick={onClose}>Close</Button>
             {confirming ? (
-              <Button danger onClick={() => void handleValidate(downgrades.ticked)} loading={loading} disabled={downgrades.ticked.length === 0}>
+              <Button danger onClick={() => void handleValidate({ downgrades: downgrades.ticked, storageAll: downgrades.storageAll })} loading={loading} disabled={!canConfirm}>
                 Confirm and Validate Again
               </Button>
             ) : (

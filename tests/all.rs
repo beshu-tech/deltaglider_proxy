@@ -186,6 +186,8 @@ mod setup_apply_test;
 mod slow_body_test;
 #[path = "status_endpoints_test.rs"]
 mod status_endpoints_test;
+#[path = "storage_change_confirm_test.rs"]
+mod storage_change_confirm_test;
 #[path = "storage_resilience_test.rs"]
 mod storage_resilience_test;
 #[path = "storage_status_test.rs"]

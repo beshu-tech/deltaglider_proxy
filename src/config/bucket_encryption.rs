@@ -744,7 +744,13 @@ impl Config {
     /// re-encrypt job rewrites them. Migrate's transient routes are skipped,
     /// and so are the buckets in `converting` (the apply started their
     /// conversion and queued the job itself).
-    pub fn bucket_encryption_notes(&self, old: &Config, converting: &[&str]) -> Vec<String> {
+    /// `moved`: the buckets that a storage row covers; their old objects are not called readable.
+    pub fn bucket_encryption_notes(
+        &self,
+        old: &Config,
+        converting: &[&str],
+        moved: &[String],
+    ) -> Vec<String> {
         let names: std::collections::BTreeSet<&String> =
             self.buckets.keys().chain(old.buckets.keys()).collect();
         let mut notes = Vec::new();
@@ -772,6 +778,16 @@ impl Config {
                 Some(kid) => format!("{mode} (key id '{kid}')"),
                 None => mode.to_string(),
             };
+            if moved.iter().any(|m| m.eq_ignore_ascii_case(name)) {
+                notes.push(format!(
+                    "bucket '{name}': new writes use {} instead of {}. The change also moves \
+                     where the bucket is served: objects stored at the old place are not \
+                     served from the new one",
+                    describe(&a),
+                    describe(&b)
+                ));
+                continue;
+            }
             notes.push(format!(
                 "bucket '{name}': new writes use {} instead of {}. Objects stored before keep \
                  their old form and stay readable. To rewrite them, start a re-encrypt \

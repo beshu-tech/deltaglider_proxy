@@ -76,6 +76,9 @@ pub struct AdminError {
     reason: Option<&'static str>,
     /// The missing item of a 404 ([`AdminError::gone`]), sent as `entity`.
     entity: Option<AdminEntity>,
+    /// The rows a confirmation lifts (`encryption_downgrades`, `storage_changes`,
+    /// `storage_confirm_all`), sent next to `error` and `message`.
+    confirmables: Option<Box<serde_json::Map<String, serde_json::Value>>>,
 }
 
 /// Texts that the admin UI matches as they are (`plainError.ts`, `bucketJobsView.ts`): they keep their first letter.
@@ -129,6 +132,36 @@ impl AdminError {
             atomic_writes: None,
             reason: None,
             entity: None,
+            confirmables: None,
+        }
+    }
+
+    /// A refused config change that a confirmation lifts: 409 with its rows.
+    pub(crate) fn confirmable(
+        message: impl Into<String>,
+        downgrades: &[crate::config::EncryptionDowngrade],
+        storage: Option<&crate::config::StorageRefusal>,
+    ) -> Self {
+        let mut rows = serde_json::Map::new();
+        if !downgrades.is_empty() {
+            rows.insert(
+                "encryption_downgrades".into(),
+                serde_json::json!(downgrades),
+            );
+        }
+        if let Some(s) = storage {
+            rows.insert(
+                "storage_changes".into(),
+                serde_json::json!(s.storage_changes),
+            );
+            rows.insert(
+                "storage_confirm_all".into(),
+                serde_json::json!(s.storage_confirm_all),
+            );
+        }
+        Self {
+            confirmables: Some(Box::new(rows)),
+            ..Self::conflict(message)
         }
     }
 
@@ -313,6 +346,9 @@ impl IntoResponse for AdminError {
         }
         if let Some(entity) = self.entity {
             body["entity"] = entity.slug().into();
+        }
+        for (k, v) in self.confirmables.iter().flat_map(|m| m.iter()) {
+            body[k] = v.clone();
         }
         let mut response = (self.status, axum::Json(body)).into_response();
         // The same header as the S3 wire, so a client reads one place.

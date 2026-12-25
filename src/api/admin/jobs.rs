@@ -1475,6 +1475,7 @@ async fn delete_rule_locked(
             // restart).
             on_persist_error: OnPersistError::RollBack,
             running_rules: RunningRules::CheckedByCaller,
+            judge: super::config::StorageJudge::judged(),
         },
         hold,
         |cfg, (db, remaining)| {

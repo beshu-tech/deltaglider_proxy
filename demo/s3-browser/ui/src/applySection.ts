@@ -14,6 +14,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ConfirmHeaders, SectionApplyResponse, SectionName } from './adminApi';
 import { ConfigConflictError, putSection } from './adminApi';
+import { withStorageConfirm } from './confirmBroker';
 import { plainError } from './plainError';
 import { qk } from './queries/keys';
 import { sectionVersionAdvanced } from './sectionVersionBus';
@@ -28,7 +29,8 @@ export async function applySection<Wire>(
   version: string | null,
   confirm?: ConfirmHeaders,
 ): Promise<SectionApplyResponse & { version?: string | null }> {
-  const resp = await putSection<Wire>(section, body, version, confirm);
+  // A refusal that names storage rows asks the mounted host, then sends the same body with them confirmed.
+  const resp = await withStorageConfirm((c) => putSection<Wire>(section, body, version, c), confirm);
   if (!resp.ok) return resp;
   if (version && resp.version) sectionVersionAdvanced(section, version, resp.version);
   // Other panels read the full config through the cached `qk.config()`

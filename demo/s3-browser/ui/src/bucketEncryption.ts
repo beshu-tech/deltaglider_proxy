@@ -285,8 +285,13 @@ export function bucketEncryptionBody(
   const policy: Record<string, unknown> = { encryption };
   // A bucket's own block needs a fixed backend: pin the one that holds the
   // bucket now (the server's answer), so the data stays where it is.
-  if (encryption !== null && !eff.pinned) policy.backend = eff.backend;
+  if (pinsHolder(eff, change)) policy.backend = eff.backend;
   return { buckets: { [bucket]: policy } };
+}
+
+/** Whether the body pins the bucket to the backend that holds it now (an own block on an unpinned bucket). */
+function pinsHolder(eff: EffectiveEncryption, change: BucketEncryptionChange): boolean {
+  return change.kind !== 'inherit' && !eff.pinned;
 }
 
 /** Whether new writes are encrypted after the change. */
@@ -321,6 +326,8 @@ export function confirmFor(
   const out: ConfirmHeaders = {};
   if (isDowngrade(eff, change)) out.downgrades = [bucket];
   if (change.kind === 'clear-legacy' && eff.legacy_key_id) out.keyRemovals = [eff.legacy_key_id];
+  // The pin keeps the bucket where the server says it is: the surface confirms that row itself.
+  if (pinsHolder(eff, change)) out.storageTokens = [`bucket:${bucket}`];
   return out;
 }
 

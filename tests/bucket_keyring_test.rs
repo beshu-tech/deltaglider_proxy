@@ -213,7 +213,16 @@ impl Env {
     }
 
     async fn storage_patch_ok(&self, body: serde_json::Value) -> serde_json::Value {
-        let (code, v) = self.storage_patch(body.clone()).await;
+        self.storage_patch_ok_with(body, &[]).await
+    }
+
+    /// [`Self::storage_patch_ok`] with extra request headers (confirmations).
+    async fn storage_patch_ok_with(
+        &self,
+        body: serde_json::Value,
+        headers: &[(&str, &str)],
+    ) -> serde_json::Value {
+        let (code, v) = self.storage_patch_with(body.clone(), headers).await;
         assert!(code == 200 && v["ok"] == true, "PUT {body}: {code} {v}");
         v
     }
@@ -565,7 +574,13 @@ async fn restore_under_another_name(env: Env, old: &str, new: &str) {
     });
     // The old bucket leaves the config: its removal is a confirmed downgrade.
     let (code, v) = env
-        .storage_patch_with(patch, &[("X-DGP-Confirm-Encryption-Downgrade", old)])
+        .storage_patch_with(
+            patch,
+            &[
+                ("X-DGP-Confirm-Encryption-Downgrade", old),
+                ("X-DGP-Confirm-Storage-Change", &format!("bucket:{new}")),
+            ],
+        )
         .await;
     assert!(code == 200 && v["ok"] == true, "restore apply: {code} {v}");
     // The apply starts the conversion job (job 1) on its own; it ends before the entry exists.
@@ -981,11 +996,15 @@ async fn an_apply_warns_about_an_old_name_on_a_backend_it_adds() {
         { "name": "added-disk", "type": "filesystem", "path": added,
           "encryption": { "mode": "aes256-gcm-proxy", "key": KA, "key_id": "added-a" } },
     ]);
+    // 'added-disk' sorts before the kept 'aws-dr': the request confirms its row.
     let applied = env
-        .storage_patch_ok(json!({
-            "backends": backends,
-            "buckets": { "releases": { "encryption": { "previous_locations": ["old-aaa"] } } },
-        }))
+        .storage_patch_ok_with(
+            json!({
+                "backends": backends,
+                "buckets": { "releases": { "encryption": { "previous_locations": ["old-aaa"] } } },
+            }),
+            &[("X-DGP-Confirm-Storage-Change", "backend:added-disk")],
+        )
         .await
         .to_string();
     assert!(
@@ -2106,7 +2125,7 @@ async fn a_refused_downgrade_lists_its_subjects_as_data() {
         json!(names
             .iter()
             .map(|n| json!({
-                "subject": n, "kind": "bucket", "name": n,
+                "subject": n, "token": n, "kind": "bucket", "name": n,
                 "before": format!("aes256-gcm-proxy (key id '{}')", if *n == "releases" { "releases-b" } else { "downloads-c" }),
             }))
             .collect::<Vec<_>>())
@@ -2811,10 +2830,13 @@ async fn the_bucket_list_reports_each_buckets_encryption() {
     env.put("downloads", "old.txt", b"under local-a").await;
 
     // The Encryption group's "Encrypt with a bucket key" body.
-    env.storage_patch_ok(json!({ "buckets": { "downloads": {
-        "backend": "local-disk",
-        "encryption": { "mode": "aes256-gcm-proxy", "key": KB, "key_id": "downloads-2026-10" }
-    } } }))
+    env.storage_patch_ok_with(
+        json!({ "buckets": { "downloads": {
+            "backend": "local-disk",
+            "encryption": { "mode": "aes256-gcm-proxy", "key": KB, "key_id": "downloads-2026-10" }
+        } } }),
+        &[("X-DGP-Confirm-Storage-Change", "bucket:downloads")],
+    )
     .await;
     let dl = effective(&env, "downloads").await;
     assert_eq!(
@@ -2983,10 +3005,14 @@ async fn a_failed_create_takes_the_key_back() {
 #[tokio::test]
 async fn settings_of_a_bucket_that_does_not_exist_can_be_removed() {
     let env = spawn(Shape::NamedFs, None, "", "", "releases").await;
-    env.storage_patch_ok(json!({ "buckets": { "ghost": {
-        "backend": "local-disk",
-        "encryption": override_json(KB, "ghost-2026-10"),
-    } } }))
+    // The pin to the holder is a route change: the request confirms its row, as the UI does.
+    env.storage_patch_ok_with(
+        json!({ "buckets": { "ghost": {
+            "backend": "local-disk",
+            "encryption": override_json(KB, "ghost-2026-10"),
+        } } }),
+        &[("X-DGP-Confirm-Storage-Change", "bucket:ghost")],
+    )
     .await;
     // No key-removal confirmation; the removal of the block is a confirmed
     // downgrade (P3's gate), as the UI's "Remove these settings" sends it.
@@ -2997,6 +3023,7 @@ async fn settings_of_a_bucket_that_does_not_exist_can_be_removed() {
             env.server.endpoint()
         ))
         .header("X-DGP-Confirm-Encryption-Downgrade", "ghost")
+        .header("X-DGP-Confirm-Storage-Change", "bucket:ghost")
         .json(&json!({ "buckets": { "ghost": null } }))
         .send()
         .await
@@ -3006,10 +3033,13 @@ async fn settings_of_a_bucket_that_does_not_exist_can_be_removed() {
     // An existing bucket keeps the gate. It is empty: the apply starts no
     // conversion.
     let (code, v) = env
-        .storage_patch(json!({ "buckets": { "releases": {
-            "backend": "local-disk",
-            "encryption": override_json(KA, "releases-2026-10"),
-        } } }))
+        .storage_patch_with(
+            json!({ "buckets": { "releases": {
+                "backend": "local-disk",
+                "encryption": override_json(KA, "releases-2026-10"),
+            } } }),
+            &[("X-DGP-Confirm-Storage-Change", "bucket:releases")],
+        )
         .await;
     assert_eq!(code, 200, "{v}");
     assert!(v.get("conversions").is_none(), "{v}");

@@ -121,7 +121,7 @@ The proxy creates each bucket declared under `storage.buckets` at startup, on th
 
 ## What routing does not do
 
-Routing never moves data. When you point an existing bucket at a new backend, the proxy looks for its objects **on the new backend**. Objects that are already stored on the old backend become invisible until you move them. To relocate data, use the built-in migrate job instead: [How to move a bucket to another backend](move-a-bucket-between-backends.md). On the Buckets page, the **Migrate data…** link next to **Backend** starts it.
+Routing never moves data. When you point an existing bucket at a new backend, the proxy looks for its objects **on the new backend**. Objects that are already stored on the old backend become invisible until you move them. For this reason the proxy refuses a route change of an existing bucket unless the request confirms it: the admin UI lists the change under **Stored Objects Not Served** and applies it only after you tick it, and the admin API needs the header `X-DGP-Confirm-Storage-Change` ([admin API](../reference/admin-api.md#backends)). To relocate data, use the built-in migrate job instead: [How to move a bucket to another backend](move-a-bucket-between-backends.md). On the Buckets page, the **Migrate data…** link next to **Backend** starts it.
 
 ## Verify
 
