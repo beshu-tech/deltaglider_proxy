@@ -6,7 +6,7 @@ test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
 
 const PASSWORD = 'testpass';
 const BUCKET = 'r25-notice';
-const NOT_A_BACKUP = 'This file is not a backup zip.';
+const CHOOSE_A_ZIP = 'Choose the .zip file from Download backup.';
 const NOTICE = 'The proxy does not answer';
 const UIS = ['classic', 'next'] as const;
 
@@ -28,7 +28,7 @@ for (const ui of UIS) {
       await chooser.setFiles(file);
       await page.getByRole('dialog', { name: 'Restore Backup' }).getByRole('button', { name: 'Restore Backup' }).click();
     }
-    await expect(page.getByText(NOT_A_BACKUP)).toHaveCount(1);
+    await expect(page.getByText(CHOOSE_A_ZIP)).toHaveCount(1);
     await expect(page.getByText(/Unexpected token|not valid JSON/)).toHaveCount(0);
     await page.screenshot({ path: join(process.env.E2E_SHOT_DIR ?? info.outputDir, `r25-2-${ui}.png`) });
   });
