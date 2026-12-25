@@ -701,3 +701,21 @@ fn the_apply_note_of_a_bucket_in_a_row_never_says_readable() {
     );
     assert!(notes[0].contains("may not be readable"), "{notes:?}");
 }
+
+#[test]
+fn the_own_block_of_a_bucket_is_left_to_the_key_gate() {
+    // The key gate judges a bucket's own keys (it knows which buckets are absent).
+    let old = one_place(
+        &[("plain", "")],
+        &format!(
+            "  buckets:\n    x: {{ backend: plain, encryption: {} }}\n",
+            aes(K2, "kx")
+        ),
+    );
+    let new = one_place(&[("plain", "")], "");
+    assert!(new.storage_changes(&old).is_empty());
+    assert!(!new.dropped_bucket_keys(&old, &[], &[]).is_empty());
+    assert!(new
+        .dropped_bucket_keys(&old, &[], &["x".to_string()])
+        .is_empty());
+}

@@ -411,11 +411,13 @@ impl Config {
     }
 
     /// THE prints that can read objects of `real_bucket` on `backend`, as the
-    /// engine wrapper resolves them: the backend's keys plus the overrides on that storage.
-    fn storage_prints(&self, backend: &str, real_bucket: &str) -> Prints {
+    /// engine wrapper resolves them: the backend's keys plus the overrides on that storage
+    /// (without the block of `skip_owner`).
+    fn storage_prints(&self, backend: &str, real_bucket: &str, skip_owner: Option<&str>) -> Prints {
         let mut out = self.site_prints(backend);
         for o in self.bucket_encryption_overrides() {
-            if o.backend == backend && o.real_bucket == real_bucket {
+            if o.backend == backend && o.real_bucket == real_bucket && Some(o.bucket) != skip_owner
+            {
                 out.extend(held_prints(resolve_site_keys(
                     KeyScope::Bucket(o.bucket),
                     o.config,
@@ -428,10 +430,10 @@ impl Config {
     /// The prints that read the configured bucket `name` by config (its static home).
     fn bucket_prints(&self, name: &str) -> Prints {
         match self.bucket_storage(name) {
-            Some((backend, real)) => self.storage_prints(&backend, &real),
+            Some((backend, real)) => self.storage_prints(&backend, &real, None),
             None => {
                 let key = self.storage_key_of(name);
-                let mut out = self.storage_prints(&key.backend, &key.real_bucket);
+                let mut out = self.storage_prints(&key.backend, &key.real_bucket, None);
                 // An override with no fixed storage is fatal; it still names its keys.
                 if let Some(enc) = self.buckets.get(name).and_then(|p| p.encryption.as_ref()) {
                     out.extend(held_prints(resolve_site_keys(KeyScope::Bucket(name), enc)));
@@ -507,9 +509,12 @@ impl Config {
             let same_home = oloc.is_some() && oloc == nloc && oreal == nreal;
             // B1: an unrouted bucket may live on any backend of the old config.
             let gains_route = !routed(op) && routed(np) && old_has_other;
-            // The keys that read the old storage must reach the new one (only a fixed old storage is known).
+            // The keys that read the old storage must reach the new one; the key gates judge its own block.
             let lost = match old.bucket_storage(name) {
-                Some(_) => lost_ids(&old.bucket_prints(name), &self.bucket_prints(name)),
+                Some((b, r)) => lost_ids(
+                    &old.storage_prints(&b, &r, Some(name.as_str())),
+                    &self.bucket_prints(name),
+                ),
                 None => Vec::new(),
             };
             if same_home && !gains_route && lost.is_empty() {
