@@ -23,7 +23,7 @@ import {
 import { writeClipboard } from '../useCopyToClipboard';
 import { settingsHref } from './settingsNav';
 import { LinkedText, Note } from './DialogParts';
-import { NOT_SERVED_TITLE, storageChangeSentence } from '../storageChange';
+import { storageChangeSentence, storageGroupNote, storageGroupTitle } from '../storageChange';
 
 const SETUP = settingsHref({ page: 'setup' });
 const DASHBOARD = settingsHref({ page: 'dashboard' });
@@ -349,7 +349,7 @@ function ReviewChangesGroup({ review }: { review: ReviewChanges }) {
         {lines.length === 0 ? <PropertyRow label={SETUP_TEXT.changesNone} /> : lines.map((t) => <PropertyRow key={t} label={t} />)}
       </BoxedGroup>
       {review.storage.length > 0 && (
-        <BoxedGroup level={3} title={NOT_SERVED_TITLE} caption={SETUP_TEXT.storageNote}>
+        <BoxedGroup level={3} title={storageGroupTitle(review.storage)} caption={`Apply asks you to tick each change. ${storageGroupNote(review.storage)}`}>
           {review.storage.map((c) => <PropertyRow key={c.token} label={storageChangeSentence(c).replace(/\.$/, '')} />)}
         </BoxedGroup>
       )}

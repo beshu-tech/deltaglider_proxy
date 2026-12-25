@@ -222,3 +222,33 @@ test('setup: a check that fails after the rows are confirmed shows on the review
   expect(await screen.findByText(/backend default has no atomic writes/)).toBeInTheDocument();
   expect(screen.queryByRole('list', { name: 'Stored Objects Not Served' })).not.toBeInTheDocument();
 });
+
+describe('a row that keeps the objects in place but loses their key', () => {
+  const S1: StorageChange = { ...MOVE, before: "backend 'enc'", after: "backend 'plain'", unreadable_key_ids: ['k1'], same_storage: true };
+  const DOWN = { subject: 'releases', token: 'releases', kind: 'bucket', name: 'releases', before: "aes256-gcm-proxy (key id 'k1')", served_elsewhere: true };
+  const s1Refusal = () => json({ ok: false, applied: false, warnings: [], error: 'refused', storage_changes: [S1], storage_confirm_all: ALL, encryption_downgrades: [DOWN] }, 422);
+
+  test('next: the group says Not Readable, and the downgrade points to it instead of "keep"', async () => {
+    http.on('POST', '/_/api/admin/config/validate', () => s1Refusal());
+    renderWithQuery(<ImportSettingsDialog onClose={vi.fn()} onSessionExpired={vi.fn()} onDone={vi.fn()} />);
+    const user = userEvent.setup();
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Settings YAML' }), { target: { value: YAML } });
+    await user.click(screen.getByRole('button', { name: 'Check YAML' }));
+    expect(await screen.findByText('Stored Objects Not Readable')).toBeInTheDocument();
+    expect(screen.getByText(/the new settings have no key to read them/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /no key for key id 'k1'/ })).toBeInTheDocument();
+    expect(document.body.textContent).toMatch(/may not be readable after this change: see Stored Objects Not Readable/);
+    expect(document.body.textContent).not.toMatch(/keep their encryption|not served from the new place/);
+  });
+
+  test('classic: the same title and caption', async () => {
+    http.on('POST', '/_/api/admin/config/validate', () => s1Refusal());
+    renderWithQuery(<YamlImportExportModal open mode="import" onClose={() => {}} />);
+    const user = userEvent.setup();
+    fireEvent.change(await screen.findByRole('textbox', { name: 'YAML to import' }), { target: { value: YAML } });
+    await user.click(screen.getByRole('button', { name: 'Validate' }));
+    expect(await screen.findByText('Stored Objects Not Readable')).toBeInTheDocument();
+    expect(screen.getByText(/the new settings have no key to read them/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/keep their encryption|not served from the new place/);
+  });
+});

@@ -6,7 +6,7 @@ import { confirmHeaderMap } from '../adminApi';
 import { confirmLoop, registerStorageAsker, withStorageConfirm, type StorageAsk } from '../confirmBroker';
 import { downgradeText, keepText } from '../encryptionDowngrade';
 import { ConfirmableRefusal } from '../errorHandling';
-import { coversText, encodeToken, storageChangeSentence, storageText, type StorageChange } from '../storageChange';
+import { coversText, encodeToken, storageChangeSentence, storageGroupCaption, storageGroupTitle, storageText, type StorageChange } from '../storageChange';
 
 const row = (over: Partial<StorageChange>): StorageChange => ({
   class: 'bucket',
@@ -50,12 +50,24 @@ test('a downgrade that also moves is not called kept', () => {
 describe('a row that loses the keys of stored objects', () => {
   test('a bucket at the same storage names the key and the legacy_key fix, not a migrate job', () => {
     const same = row({ unreadable_key_ids: ['k1'], same_storage: true });
-    expect(storageChangeSentence(same)).toBe("Bucket 'releases' now maps to backend 'local-disk'. Before: backend 'hetzner-fsn1'. Its objects stay where they are, but the new mapping has no key for key id 'k1', so objects written under it are not readable until the bucket maps back. To keep them readable, keep the old key as the bucket's legacy_key.");
+    expect(storageChangeSentence(same)).toBe("Bucket 'releases' now maps to backend 'local-disk'. Before: backend 'hetzner-fsn1'. Its objects stay where they are, but the new mapping has no key for key id 'k1', so objects written under it are not readable until the bucket maps back. Nothing is deleted. To keep them readable, keep the old key as the bucket's legacy_key.");
     expect(storageChangeSentence(same)).not.toMatch(/elsewhere|migrate/);
   });
 
   test('a moved bucket adds the key ids', () => {
     expect(storageChangeSentence(row({ unreadable_key_ids: ['a', 'b'] }))).toMatch(/until it maps there again\. The new mapping has no key for key ids 'a', 'b'\.$/);
+  });
+
+  test('the group title and caption follow the rows: moved, key lost in place, or both', () => {
+    const same = row({ unreadable_key_ids: ['k1'], same_storage: true });
+    expect(storageGroupTitle([BUCKET])).toBe('Stored Objects Not Served');
+    expect(storageGroupTitle([same])).toBe('Stored Objects Not Readable');
+    expect(storageGroupTitle([BUCKET, same])).toBe('Stored Objects Not Served or Not Readable');
+    expect(storageGroupCaption([same])).toBe('Tick every change to apply. Nothing is deleted: the objects stay where they are, but the new settings have no key to read them');
+    expect(storageGroupCaption([BUCKET])).toMatch(/does not serve them from the new place$/);
+    expect(storageText([same])).toMatch(/until the bucket maps back\. Nothing is deleted\. To keep them readable/);
+    expect(storageText([same]).match(/Nothing is deleted/g)).toHaveLength(1);
+    expect(keepText([{ subject: 'x', kind: 'bucket', name: 'x', before: 'aes', served_elsewhere: true }], [same])).toMatch(/see Stored Objects Not Readable\.$/);
   });
 
   test('a backend row says that the key leaves it', () => {

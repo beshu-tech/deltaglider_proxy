@@ -358,9 +358,21 @@ async fn a_pin_to_a_same_place_backend_without_the_key_names_it() {
     };
     assert!(!head(server.http()).await.status().is_success());
 
-    // Back to `enc`: no key is lost, no row; the object reads again.
-    let (status, back) = send(admin.put(&url).json(&pin("enc"))).await;
-    assert_eq!(status, StatusCode::OK, "{back}");
+    // The fix the row names: keep the old key as the bucket's legacy_key; the object reads again.
+    let legacy = json!({ "buckets": { "releases": { "encryption": {
+        "mode": "none",
+        "legacy_key": "1111111111111111111111111111111111111111111111111111111111111111",
+        "legacy_key_id": "k1",
+    } } } });
+    let (status, fixed) = send(admin.put(&url).json(&legacy)).await;
+    assert_eq!(status, StatusCode::OK, "{fixed}");
+    let resp = head(server.http()).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-length"], "8");
+    // Back to `enc` without the block: `enc` holds the key, so nothing is lost and no row shows.
+    let back = json!({ "buckets": { "releases": { "backend": "enc", "encryption": null } } });
+    let (status, body) = send(admin.put(&url).json(&back)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let resp = head(server.http()).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers()["content-length"], "8");

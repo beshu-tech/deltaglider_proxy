@@ -24,11 +24,41 @@ export interface StorageRefusal {
   storage_confirm_all?: string;
 }
 
-/** The title of the tick group. */
-export const NOT_SERVED_TITLE = 'Stored Objects Not Served';
+/** What the rows of a tick group do to stored objects: moved away, left without their key, or both. */
+type GroupKind = 'not_served' | 'not_readable' | 'both';
 
-/** The caption of the tick group. */
-export const NOT_SERVED_CAPTION = 'Tick every change to apply. Nothing is deleted: the objects stay where they are, and the proxy does not serve them from the new place';
+function groupKind(rows: StorageChange[]): GroupKind {
+  const same = rows.filter((r) => r.same_storage).length;
+  if (same === 0) return 'not_served';
+  return same === rows.length ? 'not_readable' : 'both';
+}
+
+const TITLES: Record<GroupKind, string> = {
+  not_served: 'Stored Objects Not Served',
+  not_readable: 'Stored Objects Not Readable',
+  both: 'Stored Objects Not Served or Not Readable',
+};
+
+const NOTES: Record<GroupKind, string> = {
+  not_served: 'Nothing is deleted: the objects stay where they are, and the proxy does not serve them from the new place',
+  not_readable: 'Nothing is deleted: the objects stay where they are, but the new settings have no key to read them',
+  both: 'Nothing is deleted: the objects stay where they are. The proxy does not serve them from the new place, or has no key to read them',
+};
+
+/** The title of the tick group of `rows`. */
+export function storageGroupTitle(rows: StorageChange[]): string {
+  return TITLES[groupKind(rows)];
+}
+
+/** What happens to stored objects, as one sentence with no final period. */
+export function storageGroupNote(rows: StorageChange[]): string {
+  return NOTES[groupKind(rows)];
+}
+
+/** The caption of the tick group of `rows`. */
+export function storageGroupCaption(rows: StorageChange[]): string {
+  return `Tick every change to apply. ${storageGroupNote(rows)}`;
+}
 
 /** How many covered items a row shows before "n more". */
 const COVERS_SHOWN = 20;
@@ -52,7 +82,7 @@ export function storageChangeSentence(c: StorageChange): string {
   const covers = c.covers.length > 0 ? ` It covers ${coversText(c)}.` : '';
   const ids = keyIdsText(c.unreadable_key_ids);
   if (c.class === 'bucket' && c.same_storage) {
-    return `${cap(c.subject)} now maps to ${c.after}. Before: ${c.before}. Its objects stay where they are, but the new mapping has no key for ${ids}, so objects written under it are not readable until the bucket maps back. To keep them readable, keep the old key as the bucket's legacy_key.${covers}`;
+    return `${cap(c.subject)} now maps to ${c.after}. Before: ${c.before}. Its objects stay where they are, but the new mapping has no key for ${ids}, so objects written under it are not readable until the bucket maps back. Nothing is deleted. To keep them readable, keep the old key as the bucket's legacy_key.${covers}`;
   }
   if (c.class === 'bucket') {
     const keys = ids ? ` The new mapping has no key for ${ids}.` : '';
@@ -66,7 +96,7 @@ export function storageChangeSentence(c: StorageChange): string {
     return `${cap(c.subject)} ${c.after}. Before: ${c.before}. Buckets that live there may hold objects, and the proxy does not serve them until it points back.${keys}${covers}`;
   }
   if (c.same_storage) {
-    return `The default backend changes from ${c.before} to ${c.after}. Both point to the same place, but ${c.after} has no key for ${ids}, so objects written under it in buckets with no route are not readable until the default goes back. To keep them readable, keep the old key as the backend's legacy_key.${covers}`;
+    return `The default backend changes from ${c.before} to ${c.after}. Both point to the same place, but ${c.after} has no key for ${ids}, so objects written under it in buckets with no route are not readable until the default goes back. Nothing is deleted. To keep them readable, keep the old key as the backend's legacy_key.${covers}`;
   }
   const keys = ids ? ` The new default has no key for ${ids}.` : '';
   return `The default backend changes from ${c.before} to ${c.after}. Buckets with no route that live on ${c.before} may be served from another backend.${keys}${covers}`;
@@ -78,7 +108,9 @@ function cap(s: string): string {
 
 /** The rows as plain text, for a surface with no confirm control. */
 export function storageText(list: StorageChange[]): string {
-  return `${list.map(storageChangeSentence).join(' ')} Nothing is deleted.`;
+  // A same-storage sentence already says it.
+  const tail = list.every((c) => c.same_storage) ? '' : ' Nothing is deleted.';
+  return `${list.map(storageChangeSentence).join(' ')}${tail}`;
 }
 
 /** The rows that a refusal body lists (none when it lists none). */

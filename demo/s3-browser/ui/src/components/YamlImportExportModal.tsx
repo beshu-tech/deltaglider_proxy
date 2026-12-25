@@ -45,7 +45,7 @@ import { persistFailureText } from '../applySection';
 import { warningSentence } from '../next/settingWrite';
 import { downgradeSentence, keepText } from '../encryptionDowngrade';
 import { useDowngradeConfirm } from '../useDowngradeConfirm';
-import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence, storageRows } from '../storageChange';
+import { storageChangeSentence, storageGroupCaption, storageGroupTitle, storageRows } from '../storageChange';
 
 const { Text, Paragraph } = Typography;
 
@@ -323,10 +323,10 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             {downgrades.storage.length > 0 && (
               <Alert
                 type="warning"
-                title={NOT_SERVED_TITLE}
+                title={storageGroupTitle(downgrades.storage)}
                 description={
                   <Space orientation="vertical" size={4}>
-                    <Text>{NOT_SERVED_CAPTION}.</Text>
+                    <Text>{storageGroupCaption(downgrades.storage)}.</Text>
                     {downgrades.storage.map((c, i) => (
                       <Checkbox key={c.token} autoFocus={i === 0} checked={downgrades.isStorageTicked(c.token)} disabled={loading} onChange={(e) => downgrades.toggleStorage(c.token, e.target.checked)}>
                         {storageChangeSentence(c)}

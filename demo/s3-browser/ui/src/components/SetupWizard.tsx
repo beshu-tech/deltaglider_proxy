@@ -57,7 +57,7 @@ import { buildViewUrl } from '../urlState';
 import { type SetupEnvControl } from '../setupYaml';
 import { useSetupWizard, type ReviewChanges } from '../hooks/useSetupWizard';
 import { LinkifiedText } from './LinkifiedText';
-import { NOT_SERVED_TITLE, storageChangeSentence } from '../storageChange';
+import { storageChangeSentence, storageGroupNote, storageGroupTitle } from '../storageChange';
 import {
   adminStepErrors,
   appliedWarningsTitle,
@@ -754,11 +754,11 @@ function ReviewChangesList({ review }: { review: ReviewChanges }) {
         type="warning"
         showIcon
         style={{ marginBottom: 12 }}
-        title={NOT_SERVED_TITLE}
+        title={storageGroupTitle(review.storage)}
         description={
           <>
-            <Text>{SETUP_TEXT.storageNote}.</Text>
-            <ul aria-label={NOT_SERVED_TITLE} style={{ margin: 0, paddingLeft: 16, fontSize: 13, lineHeight: 1.6 }}>
+            <Text>Apply asks you to tick each change. {storageGroupNote(review.storage)}.</Text>
+            <ul aria-label={storageGroupTitle(review.storage)} style={{ margin: 0, paddingLeft: 16, fontSize: 13, lineHeight: 1.6 }}>
               {review.storage.map((c) => <li key={c.token}>{storageChangeSentence(c)}</li>)}
             </ul>
           </>

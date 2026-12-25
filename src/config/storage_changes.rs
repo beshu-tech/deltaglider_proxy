@@ -410,9 +410,9 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// THE prints that can read objects of `real_bucket` on `backend`, as the
-    /// engine wrapper resolves them: the backend's keys plus the overrides on that storage
-    /// (without the block of `skip_owner`).
+    /// THE prints that can read objects of `real_bucket` on `backend`: the backend's keys plus
+    /// the overrides on that storage (without the block of `skip_owner`). The engine ring holds
+    /// every override of the backend, so a row may name an id it still holds: never a missed loss.
     fn storage_prints(&self, backend: &str, real_bucket: &str, skip_owner: Option<&str>) -> Prints {
         let mut out = self.site_prints(backend);
         for o in self.bucket_encryption_overrides() {
@@ -441,6 +441,42 @@ impl Config {
                 out
             }
         }
+    }
+
+    /// Pure: the rename partner of each removed backend, a new backend at the same location.
+    /// Keyed backends choose first; each takes the candidate that keeps its keys, then the one
+    /// with the fewest keys, then by name, so the pairs do not follow the list order.
+    fn rename_partners(&self, old: &Config) -> std::collections::BTreeMap<String, String> {
+        let added: Vec<&NamedBackendConfig> = self
+            .backends
+            .iter()
+            .filter(|b| old.backend_by_name(&b.name).is_none())
+            .collect();
+        let mut removed: Vec<(&NamedBackendConfig, Prints)> = old
+            .backends
+            .iter()
+            .filter(|o| self.backend_by_name(&o.name).is_none())
+            .map(|o| (o, old.site_prints(&o.name)))
+            .collect();
+        removed.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.name.cmp(&b.0.name)));
+        let mut out = std::collections::BTreeMap::new();
+        for (ob, prints) in removed {
+            let oloc = StorageLocation::of(&ob.backend);
+            let best = added
+                .iter()
+                .filter(|b| {
+                    !out.values().any(|n: &String| n == &b.name)
+                        && StorageLocation::of(&b.backend) == oloc
+                })
+                .min_by_key(|b| {
+                    let np = self.site_prints(&b.name);
+                    (!lost_ids(&prints, &np).is_empty(), np.len(), b.name.clone())
+                });
+            if let Some(b) = best {
+                out.insert(ob.name.clone(), b.name.clone());
+            }
+        }
+        out
     }
 
     /// The configured buckets whose static home is backend `name`.
@@ -569,7 +605,7 @@ impl Config {
             self.backends.iter().map(|b| b.name.as_str()).collect();
         let old_names: std::collections::BTreeSet<&str> =
             old.backends.iter().map(|b| b.name.as_str()).collect();
-        let mut renamed_to = Vec::new();
+        let partners = self.rename_partners(old);
         let mut renamed_from: Vec<(&str, &str)> = Vec::new();
         for ob in &old.backends {
             let oloc = StorageLocation::of(&ob.backend);
@@ -588,23 +624,11 @@ impl Config {
                 }
                 None => {
                     let old_prints = old.site_prints(&ob.name);
-                    let candidates: Vec<&NamedBackendConfig> = self
-                        .backends
-                        .iter()
-                        .filter(|b| {
-                            !old_names.contains(b.name.as_str())
-                                && !renamed_to.contains(&b.name)
-                                && StorageLocation::of(&b.backend) == oloc
-                        })
-                        .collect();
-                    // The partner that keeps the keys, else the first one (with its lost ids).
-                    let renamed = candidates
-                        .iter()
-                        .find(|b| lost_ids(&old_prints, &self.site_prints(&b.name)).is_empty())
-                        .or(candidates.first());
+                    let renamed = partners
+                        .get(&ob.name)
+                        .and_then(|n| self.backends.iter().find(|b| &b.name == n));
                     match renamed {
                         Some(nb) => {
-                            renamed_to.push(nb.name.clone());
                             renamed_from.push((nb.name.as_str(), ob.name.as_str()));
                             (
                                 format!("is renamed to '{}'", nb.name),

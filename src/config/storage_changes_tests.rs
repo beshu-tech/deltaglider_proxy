@@ -719,3 +719,65 @@ fn the_own_block_of_a_bucket_is_left_to_the_key_gate() {
         .dropped_bucket_keys(&old, &[], &["x".to_string()])
         .is_empty());
 }
+
+#[test]
+fn two_renames_at_one_place_pair_by_keys_in_any_order() {
+    let line = |name: &str, enc: &str| {
+        let enc = if enc.is_empty() {
+            String::new()
+        } else {
+            format!(", encryption: {enc}")
+        };
+        format!("    - {{ name: {name}, type: filesystem, path: /srv/p{enc} }}\n")
+    };
+    let build = |lines: [String; 2]| {
+        cfg(&format!(
+            "  default_backend: a\n  backends:\n    - {{ name: a, type: filesystem, path: /srv/a }}\n{}{}",
+            lines[0], lines[1]
+        ))
+    };
+    let (e_plain, e_key) = (line("e1", ""), line("e2", &aes(K1, "k1")));
+    let (n_plain, n_key) = (line("n-plain", ""), line("n-key", &aes(K1, "k1")));
+    for old in [
+        build([e_plain.clone(), e_key.clone()]),
+        build([e_key.clone(), e_plain.clone()]),
+    ] {
+        for new in [
+            build([n_key.clone(), n_plain.clone()]),
+            build([n_plain.clone(), n_key.clone()]),
+        ] {
+            let rows = new.storage_changes(&old);
+            let row = |t: &str| rows.iter().find(|r| r.token == t).unwrap();
+            assert_eq!(row("backend:e2").after, "is renamed to 'n-key'");
+            assert!(row("backend:e2").unreadable_key_ids.is_empty());
+            assert_eq!(row("backend:e1").after, "is renamed to 'n-plain'");
+        }
+    }
+}
+
+#[test]
+fn the_key_gate_refuses_a_same_place_pin_that_drops_the_own_key() {
+    let old = one_place(
+        &[("plain", "")],
+        &format!(
+            "  buckets:\n    x: {{ backend: enc, encryption: {} }}\n",
+            aes(K2, "kx")
+        ),
+    );
+    let new = one_place(&[("plain", "")], "  buckets:\n    x: { backend: plain }\n");
+    let refused = new.dropped_bucket_keys(&old, &[], &[]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains("'kx'") && refused[0].contains("writes with"),
+        "{refused:?}"
+    );
+    // Not confirmable: the key-removal header does not lift it.
+    assert_eq!(
+        new.dropped_bucket_keys(&old, &["kx".to_string()], &[])
+            .len(),
+        1
+    );
+    // The row still names the backend key that the pin leaves behind.
+    let rows = new.storage_changes(&old);
+    assert_eq!(rows[0].unreadable_key_ids, ["k1"]);
+}

@@ -4,7 +4,7 @@ import { Checkbox, Typography } from 'antd';
 import { Modal } from './Modal';
 import { Z } from '../theme';
 import { downgradeSentence } from '../encryptionDowngrade';
-import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence } from '../storageChange';
+import { storageChangeSentence, storageGroupCaption, storageGroupTitle } from '../storageChange';
 import { useStorageAskHost } from '../useStorageAskHost';
 
 const { Text } = Typography;
@@ -20,7 +20,7 @@ export function StorageConfirmHost() {
     <Modal
       open={ask !== null}
       zIndex={Z.storageAsk}
-      title={NOT_SERVED_TITLE}
+      title={storageGroupTitle(ask?.rows ?? [])}
       okText="Apply"
       okButtonProps={{ danger: true, disabled: !host.allTicked }}
       onOk={host.apply}
@@ -28,8 +28,8 @@ export function StorageConfirmHost() {
       destroyOnHidden
     >
       {ask && (
-        <div role="group" aria-label={NOT_SERVED_TITLE} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <Text>{NOT_SERVED_CAPTION}.</Text>
+        <div role="group" aria-label={storageGroupTitle(ask.rows)} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <Text>{storageGroupCaption(ask.rows)}.</Text>
           {ask.rows.map((r) => (
             <Checkbox key={r.token} checked={host.isTicked(r.token)} onChange={(e) => host.toggle(r.token, e.target.checked)}>
               {storageChangeSentence(r)}

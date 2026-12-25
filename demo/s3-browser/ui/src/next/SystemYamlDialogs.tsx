@@ -26,7 +26,7 @@ import { useToast } from '../kit/toastContext';
 import { useIamMode } from '../queries/config';
 import { writeClipboard } from '../useCopyToClipboard';
 import { useDowngradeConfirm } from '../useDowngradeConfirm';
-import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence, storageRows } from '../storageChange';
+import { storageChangeSentence, storageGroupCaption, storageGroupTitle, storageRows } from '../storageChange';
 import { useSaveText } from './useObjectActions';
 import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
 import { Callout, DialogStatus, Note } from './DialogParts';
@@ -223,14 +223,14 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
             />
           </BoxedGroup>
           {confirming && downgrades.storage.length > 0 && (
-            <BoxedGroup title={NOT_SERVED_TITLE} caption={NOT_SERVED_CAPTION}>
+            <BoxedGroup title={storageGroupTitle(downgrades.storage)} caption={storageGroupCaption(downgrades.storage)}>
               {downgrades.storage.map((c, i) => (
                 <CheckRow key={c.token} autoFocus={i === 0} title={noPeriod(storageChangeSentence(c))} isSelected={downgrades.isStorageTicked(c.token)} onChange={(on) => downgrades.toggleStorage(c.token, on)} />
               ))}
             </BoxedGroup>
           )}
           {confirming && downgrades.rows.length > 0 && (
-            <BoxedGroup title="Encryption Turns Off" caption={noPeriod(`Tick each change that you confirm. ${keepText(downgrades.rows)}`.trim())}>
+            <BoxedGroup title="Encryption Turns Off" caption={noPeriod(`Tick each change that you confirm. ${keepText(downgrades.rows, downgrades.storage)}`.trim())}>
               {downgrades.rows.map((d, i) => (
                 <CheckRow key={d.subject} autoFocus={i === 0 && downgrades.storage.length === 0} title={noPeriod(downgradeSentence(d))} isSelected={downgrades.isTicked(d.subject)} onChange={(on) => downgrades.toggle(d.subject, on)} />
               ))}

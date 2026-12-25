@@ -2,7 +2,7 @@
 import { downgradeSentence } from '../encryptionDowngrade';
 import { Dialog } from '../kit/Dialog';
 import { BoxedGroup, CheckRow } from '../kit/BoxedList';
-import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence } from '../storageChange';
+import { storageChangeSentence, storageGroupCaption, storageGroupTitle } from '../storageChange';
 import { useStorageAskHost } from '../useStorageAskHost';
 
 const noPeriod = (sentence: string) => sentence.replace(/\.$/, '');
@@ -14,7 +14,7 @@ export function NextStorageConfirmHost() {
     <Dialog isOpen={ask !== null} onCancel={host.cancel} title="Apply the Change?" actionLabel="Apply Change" onAction={host.apply} isActionDisabled={!host.allTicked}>
       {ask && (
         <>
-          <BoxedGroup title={NOT_SERVED_TITLE} caption={NOT_SERVED_CAPTION}>
+          <BoxedGroup title={storageGroupTitle(ask.rows)} caption={storageGroupCaption(ask.rows)}>
             {ask.rows.map((r) => (
               <CheckRow key={r.token} title={noPeriod(storageChangeSentence(r))} isSelected={host.isTicked(r.token)} onChange={(on) => host.toggle(r.token, on)} />
             ))}
