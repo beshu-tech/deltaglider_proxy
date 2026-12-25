@@ -1997,13 +1997,22 @@ const S3B_UNKNOWN_KEY: &str = "AKUNKNOWN0001";
 /// A proxy with a filesystem `default` and an S3 backend `s3b` whose key id MinIO
 /// does not know; the bucket `releases` lives on `default`.
 async fn s3b_server() -> (TestServer, tempfile::TempDir) {
+    s3b_server_with(S3B_UNKNOWN_KEY, "unknown-secret-0001", vec![]).await
+}
+
+/// [`s3b_server`] with `s3b`'s key pair and the extra env `env`.
+async fn s3b_server_with(
+    key: &str,
+    secret: &str,
+    env: Vec<(String, String)>,
+) -> (TestServer, tempfile::TempDir) {
     let data = crate::common::data_dir();
     let store = crate::common::data_dir();
     let doc = format!(
         "access:\n  access_key_id: AKSINGLE\n  secret_access_key: single-secret-0001\n\
          storage:\n  default_backend: default\n  backends:\n\
          \x20   - name: default\n      type: filesystem\n      path: {}\n\
-         \x20   - name: s3b\n      type: s3\n      endpoint: {}\n      region: us-east-1\n      force_path_style: true\n      access_key_id: {S3B_UNKNOWN_KEY}\n      secret_access_key: unknown-secret-0001\n\
+         \x20   - name: s3b\n      type: s3\n      endpoint: {}\n      region: us-east-1\n      force_path_style: true\n      access_key_id: {key}\n      secret_access_key: {secret}\n\
          \x20 buckets:\n    releases:\n      backend: default\n\
          advanced:\n  listen_addr: {}\n  bootstrap_password_hash: \"{}\"\n",
         store.path().display(),
@@ -2016,7 +2025,7 @@ async fn s3b_server() -> (TestServer, tempfile::TempDir) {
         data,
         ("AKSINGLE", "single-secret-0001"),
         "releases",
-        vec![],
+        env,
     )
     .await;
     (server, store)
@@ -2200,4 +2209,107 @@ async fn a_restore_confirmation_goes_stale_after_another_write() {
     assert_ne!(d1, d2);
     let (status, body) = post_restore(&admin, &server, "", &zip, Some(&d2)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// I6: a backup with declarative IAM and a storage row is refused before any IAM
+/// change: the users of the IAM database and the IAM mode stay.
+#[tokio::test]
+async fn a_declarative_restore_with_a_storage_row_changes_no_iam() {
+    skip_unless_minio!();
+    let (server, _store) = s3b_server().await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let resp = admin
+        .post(url(&server, "users"))
+        .json(&json!({ "name": "dana", "permissions": [{ "actions": ["read"], "resources": ["releases/*"] }] }))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success(), "{}", resp.status());
+    let users_before = text(&admin, &server, "users").await;
+    let zip = s3b_backup(&admin, &server, false).await;
+    let zip = edited_backup(&zip, |name, bytes| match name {
+        "config.yaml" => {
+            let text = String::from_utf8(bytes).unwrap();
+            common::edit_config_text(&text, |doc| {
+                doc["access"]["iam_mode"] = "declarative".into();
+                doc["access"]["iam_users"] = serde_yaml::from_str(
+                    "- { name: ci-uploader, access_key_id: AKCIUPLOADER00000001, \
+                     secret_access_key: CiUploaderSecret000000000000000, enabled: true }",
+                )
+                .unwrap();
+            })
+            .into_bytes()
+        }
+        _ => bytes,
+    });
+    let (status, body) =
+        post_restore(&admin, &server, "?mode=preserve-bootstrap", &zip, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(row_tokens(&body), ["backend:s3b"], "{body}");
+    assert_eq!(text(&admin, &server, "users").await, users_before);
+    let access = text(&admin, &server, "config/section/access").await;
+    assert!(!access.contains("declarative"), "{access}");
+}
+
+/// I7: secrets.json gives `s3b` a wrong secret with the same key id (no storage
+/// row): the health gate of the one write refuses it before anything commits.
+#[tokio::test]
+async fn a_restore_with_a_failing_backend_secret_changes_nothing() {
+    skip_unless_minio!();
+    let (server, _store) = s3b_server_with(
+        common::MINIO_ACCESS_KEY,
+        common::MINIO_SECRET_KEY,
+        vec![("DGP_BOOT_BACKEND_PROBE".into(), "enforce".into())],
+    )
+    .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let file_before = std::fs::read(server.config_path()).unwrap();
+    let zip = admin
+        .get(url(&server, "backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let zip = edited_backup(&zip, |name, bytes| match name {
+        "config.yaml" => {
+            let text = String::from_utf8(bytes).unwrap();
+            common::edit_config_text(&text, |doc| {
+                let s3b = doc["storage"]["backends"]
+                    .as_sequence_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|b| b["name"] == "s3b")
+                    .unwrap();
+                s3b["secret_access_key"] = common::MINIO_SECRET_KEY.into();
+            })
+            .into_bytes()
+        }
+        "secrets.json" => {
+            let mut v: Value = serde_json::from_slice(&bytes).unwrap();
+            v["storage_backends"]["s3b"] = json!({
+                "access_key_id": common::MINIO_ACCESS_KEY,
+                "secret_access_key": "wrong-secret-0000000000",
+            });
+            serde_json::to_vec(&v).unwrap()
+        }
+        _ => bytes,
+    });
+    let (status, body) =
+        post_restore(&admin, &server, "?mode=preserve-bootstrap", &zip, None).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    assert!(
+        body.to_string().contains("failed its connection probe"),
+        "{body}"
+    );
+    assert!(body.get("storage_changes").is_none(), "{body}");
+    assert_eq!(std::fs::read(server.config_path()).unwrap(), file_before);
+    let actions = audit_actions(&admin, &server).await;
+    assert!(
+        !actions
+            .iter()
+            .any(|a| a == "import_full_backup" || a == "restore_rollback"),
+        "{actions:?}"
+    );
 }
