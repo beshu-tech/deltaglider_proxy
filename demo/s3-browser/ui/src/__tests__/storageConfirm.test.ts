@@ -164,6 +164,8 @@ const WRITERS: Array<[string, string, RegExp]> = [
   ['hooks/useSetupWizard.ts', 'useSetupWizard', /withStorageConfirm\(\(c\) => applySetup\(/],
   ['applySection.ts', 'dryRunSection', /confirmLoop\(\(c\) => validateSection</],
   ['next/settingWrite.ts', 'sectionListTarget', /put: \(value, version\) => applySection\(/],
+  ['hooks/useBackupImportExport.ts', 'useBackupImportExport', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iam, c\)\)/],
+  ['next/SystemYamlDialogs.tsx', 'RestoreBackupDialog', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iamPick, c\)\)/],
 ];
 test.each(WRITERS)('%s %s answers storage refusals through the confirm loop', (file, fn, pattern) => {
   expect(body(file, fn)).toMatch(pattern);
@@ -180,6 +182,7 @@ const CLIENTS: Array<[string, string]> = [
   ['adminApi/backends.ts', 'createBucketOnBackend'],
   ['adminApi/backends.ts', 'createBackend'],
   ['adminApi/backends.ts', 'deleteBackend'],
+  ['adminApi/backup.ts', 'importBackup'],
 ];
 test.each(CLIENTS)('%s %s takes the confirmation headers', (file, fn) => {
   expect(body(file, fn)).toMatch(/confirm\??: ConfirmHeaders/);

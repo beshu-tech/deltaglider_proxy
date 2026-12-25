@@ -17,6 +17,7 @@ import { RESTORE_IAM_MODES, RESTORE_MODES, restoreSummaryLines } from '../compon
 import { YAML_SECTIONS } from '../configSections';
 import { iamChangeCount, iamChangeLines } from '../iamImportSummary';
 import { downgradeSentence, keepText } from '../encryptionDowngrade';
+import { withStorageConfirm } from '../confirmBroker';
 import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
 import { ActionRow, BoxedGroup, CheckRow, PropertyRow, RadioRows, SelectRow, TextAreaRow } from '../kit/BoxedList';
@@ -306,7 +307,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
     setBusy(true);
     setError(null);
     try {
-      const result = zip ? await importBackup(file, mode, iamPick) : await importBackup(JSON.parse(await file.text()) as Record<string, unknown>, 'iam-only', iamPick);
+      const result = zip ? await withStorageConfirm((c) => importBackup(file, mode, iamPick, c)) : await importBackup(JSON.parse(await file.text()) as Record<string, unknown>, 'iam-only', iamPick);
       onDone(result, zip ? mode : 'iam-only');
       return;
     } catch (e) {

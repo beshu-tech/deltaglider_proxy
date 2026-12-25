@@ -4,8 +4,9 @@
 // iam.json + secrets.json + manifest.json. The legacy IAM-only JSON
 // export stays addressable via `?format=json` for backwards compat,
 // but every admin GUI flow uses the zip exclusively.
-import { ApiError } from '../errorHandling';
-import { adminFetch, adminRequest } from './core';
+import { ApiError, ConfirmableRefusal } from '../errorHandling';
+import { storageRows, storageText, type StorageChange } from '../storageChange';
+import { adminFetch, adminRequest, confirmHeaderMap, type ConfirmHeaders } from './core';
 
 /**
  * Download the Full Backup as a zip Blob. Callers pipe this into a
@@ -68,6 +69,9 @@ interface ImportBackupErrorBody {
   context?: string;
   detail?: string;
   upstream_status?: number;
+  storage_changes?: StorageChange[];
+  storage_confirm_all?: string;
+  encryption_downgrades?: unknown[];
 }
 
 export class ImportBackupError extends ApiError {
@@ -90,8 +94,12 @@ export class ImportBackupError extends ApiError {
   }
 }
 
-/** The plain sentence of a refused restore file ("not a valid zip" from the unpack stage), or null when the text needs no rewrite. */
+/** What a restore says when the user does not confirm the storage rows it lists. */
+export const RESTORE_NOT_CONFIRMED = 'Nothing was restored. The backup changes where stored objects are served, and the change was not confirmed.';
+
+/** The plain sentence of a refused restore (storage rows not confirmed, or "not a valid zip" from the unpack stage), or null when the text needs no rewrite. */
 export function restoreFileSentence(e: unknown): string | null {
+  if (e instanceof ConfirmableRefusal) return RESTORE_NOT_CONFIRMED;
   if (!(e instanceof ImportBackupError) || e.response?.stage !== 'parse_zip') return null;
   return /not a valid zip/i.test(e.response.detail ?? '') ? 'This file is not a backup zip.' : null;
 }
@@ -117,18 +125,27 @@ async function parseImportBackupError(res: Response): Promise<ImportBackupError>
 export async function importBackup(
   data: Blob | File | Record<string, unknown>,
   mode: ImportBackupMode = 'full',
-  iam: ImportIamMode = 'replace'
+  iam: ImportIamMode = 'replace',
+  confirm?: ConfirmHeaders
 ): Promise<ImportBackupResult> {
   const isBlob = data instanceof Blob;
   const body = isBlob ? data : JSON.stringify(data);
   const contentType = isBlob ? 'application/zip' : 'application/json';
   const qs = new URLSearchParams({ mode, iam });
-  const res = await adminFetch(`/api/admin/backup?${qs.toString()}`, 'POST', undefined, {
-    raw: body,
-    contentType,
-  });
+  const res = await adminFetch(
+    `/api/admin/backup?${qs.toString()}`,
+    'POST',
+    undefined,
+    { raw: body, contentType },
+    confirmHeaderMap(confirm)
+  );
   if (!res.ok) {
     const err = await parseImportBackupError(res);
+    // A restore that moves where stored objects are served: the whole body, so the confirm loop reads every list.
+    const refusal = err.response;
+    if (refusal && storageRows(refusal).length > 0 && refusal.storage_confirm_all) {
+      throw new ConfirmableRefusal(`Restore backup failed (${res.status}): ${storageText(storageRows(refusal))}`, res.status, refusal);
+    }
     console.error('Backup import failed', {
       status: err.status,
       response: err.response,

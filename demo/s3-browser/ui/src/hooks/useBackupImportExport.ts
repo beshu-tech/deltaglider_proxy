@@ -14,7 +14,10 @@ import {
   ImportBackupError,
   type ImportBackupMode,
   type ImportIamMode,
+  RESTORE_NOT_CONFIRMED,
 } from '../adminApi';
+import { withStorageConfirm } from '../confirmBroker';
+import { ConfirmableRefusal } from '../errorHandling';
 import { isZipFile } from '../components/admin/backupFile';
 import { restoreSummaryLines } from '../components/admin/backupRestore';
 import { plainError } from '../plainError';
@@ -36,7 +39,7 @@ export function useBackupImportExport() {
     async (file: File, mode: ImportBackupMode, iam: ImportIamMode = 'replace') => {
     try {
       const result = isZipFile(file)
-        ? await importBackup(file, mode, iam)
+        ? await withStorageConfirm((c) => importBackup(file, mode, iam, c))
         : await importBackup(JSON.parse(await file.text()), 'iam-only', iam);
       // The page reloads to pick up the restored state; a toast followed by
       // an immediate reload was never seen, so the outcome waits for an OK.
@@ -51,7 +54,9 @@ export function useBackupImportExport() {
         onOk: () => window.location.reload(),
       });
     } catch (e) {
-      if (e instanceof ImportBackupError) {
+      if (e instanceof ConfirmableRefusal) {
+        message.error(RESTORE_NOT_CONFIRMED, 8);
+      } else if (e instanceof ImportBackupError) {
         console.error('Full backup restore failed', {
           file: { name: file.name, type: file.type, size: file.size },
           status: e.status,
