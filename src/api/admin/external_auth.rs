@@ -250,34 +250,33 @@ pub async fn oauth_authorize(
         Err(ExternalAuthError::ProviderNotFound(_)) => {
             AdminError::gone(crate::admin_entity::AdminEntity::Provider).into_response()
         }
+        // The admin's discovery problem names its cause on the page (#154).
         Err(ExternalAuthError::DiscoveryPending(msg)) => {
             tracing::warn!("OIDC discovery pending for '{}': {}", provider_name, msg);
-            let mut response = error_page(
+            let mut response = themed_page(
+                StatusCode::SERVICE_UNAVAILABLE,
                 "Provider Not Ready",
                 &format!("The sign-in provider '{provider_name}' is not ready yet: {msg}"),
-            )
-            .into_response();
-            *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+            );
             response.headers_mut().insert(
-                axum::http::header::RETRY_AFTER,
+                header::RETRY_AFTER,
                 axum::http::HeaderValue::from_static("5"),
             );
             response
         }
         Err(ExternalAuthError::DiscoveryFailed(msg)) => {
             tracing::error!("OIDC discovery failed for '{}': {}", provider_name, msg);
-            error_page(
+            themed_page(
+                StatusCode::BAD_GATEWAY,
                 "Provider Unavailable",
                 &format!(
-                    "Could not reach the authentication provider '{}'. Check the issuer URL and network connectivity. ({})",
-                    provider_name, msg
+                    "Could not reach the authentication provider '{provider_name}'. Check the issuer URL and network connectivity. ({msg})"
                 ),
             )
-            .into_response()
         }
         Err(e) => {
-            tracing::error!("OAuth authorize error: {}", e);
-            error_page("Authentication Error", &e.to_string()).into_response()
+            tracing::warn!("OAuth authorize for '{}' failed: {}", provider_name, e);
+            failure_page(SignInFailure::of(&e))
         }
     }
 }
@@ -332,21 +331,20 @@ pub async fn oauth_callback(
             .as_deref()
             .unwrap_or("No description");
         tracing::warn!("OAuth callback error: {} — {}", err, desc);
-        return error_page("Authentication Failed", &format!("{}: {}", err, desc)).into_response();
+        return callback_failed(SignInFailure::ProviderRefused, None, &req_headers);
     }
 
     let code = match &params.code {
         Some(c) => c,
         None => {
-            return error_page("Authentication Failed", "Missing authorization code")
-                .into_response();
+            return callback_failed(SignInFailure::IncompleteAnswer, None, &req_headers);
         }
     };
 
     let state_token = match &params.state {
         Some(s) => s,
         None => {
-            return error_page("Authentication Failed", "Missing state parameter").into_response();
+            return callback_failed(SignInFailure::IncompleteAnswer, None, &req_headers);
         }
     };
 
@@ -375,10 +373,7 @@ pub async fn oauth_callback(
                 axum::http::header::SET_COOKIE,
                 oauth_state_clear_cookie(state.sessions.secure_cookies(), &req_headers),
             )],
-            error_page(
-                "Authentication Failed",
-                "Authentication state cookie missing or mismatched. Please restart the sign-in flow.",
-            ),
+            callback_failed(SignInFailure::OtherBrowser, None, &req_headers),
         )
             .into_response();
     }
@@ -386,8 +381,7 @@ pub async fn oauth_callback(
     let ext_auth = match &state.external_auth {
         Some(ea) => ea,
         None => {
-            return error_page("Authentication Failed", "External auth not configured")
-                .into_response();
+            return callback_failed(SignInFailure::NotSetUp, None, &req_headers);
         }
     };
 
@@ -396,11 +390,7 @@ pub async fn oauth_callback(
         Ok(p) => p,
         Err(_) => {
             guard.record_failure();
-            return error_page(
-                "Authentication Failed",
-                "Invalid or expired authentication state. Please try again.",
-            )
-            .into_response();
+            return callback_failed(SignInFailure::StateExpired, None, &req_headers);
         }
     };
 
@@ -408,8 +398,11 @@ pub async fn oauth_callback(
     let provider = match ext_auth.get_provider(&pending.provider_name) {
         Some(p) => p,
         None => {
-            return error_page("Authentication Failed", "Provider no longer available")
-                .into_response();
+            return callback_failed(
+                SignInFailure::NotSetUp,
+                Some(&pending.provider_name),
+                &req_headers,
+            );
         }
     };
 
@@ -423,11 +416,11 @@ pub async fn oauth_callback(
                 pending.provider_name,
                 e
             );
-            return error_page(
-                "Authentication Failed",
-                &format!("Code exchange failed: {}", e),
-            )
-            .into_response();
+            return callback_failed(
+                SignInFailure::of(&e),
+                Some(&pending.provider_name),
+                &req_headers,
+            );
         }
     };
 
@@ -438,19 +431,22 @@ pub async fn oauth_callback(
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
     if require_verified && !identity.email_verified {
-        return error_page(
-            "Authentication Failed",
-            "Your email has not been verified by the authentication provider.",
-        )
-        .into_response();
+        return callback_failed(
+            SignInFailure::EmailNotVerified,
+            Some(&pending.provider_name),
+            &req_headers,
+        );
     }
 
     // Get the config DB
     let config_db = match &state.config_db {
         Some(db) => db,
         None => {
-            return error_page("Authentication Failed", "Config database not available")
-                .into_response();
+            return callback_failed(
+                SignInFailure::ServerError,
+                Some(&pending.provider_name),
+                &req_headers,
+            );
         }
     };
 
@@ -461,8 +457,11 @@ pub async fn oauth_callback(
     let provider_config = match db.get_auth_provider_by_name(&pending.provider_name) {
         Ok(Some(p)) if p.enabled => p,
         _ => {
-            return error_page("Authentication Failed", "Provider not found in database")
-                .into_response();
+            return callback_failed(
+                SignInFailure::NotSetUp,
+                Some(&pending.provider_name),
+                &req_headers,
+            );
         }
     };
 
@@ -500,8 +499,11 @@ pub async fn oauth_callback(
                 Ok(user) => (user, false),
                 Err(e) => {
                     tracing::error!("Failed to load user {}: {}", ext_id.user_id, e);
-                    return error_page("Authentication Failed", "User record not found")
-                        .into_response();
+                    return callback_failed(
+                        SignInFailure::ServerError,
+                        Some(&pending.provider_name),
+                        &req_headers,
+                    );
                 }
             }
         }
@@ -516,12 +518,7 @@ pub async fn oauth_callback(
                 &pending.provider_name,
                 &req_headers,
             );
-            return error_page(
-                "Access Denied",
-                "This account has no access to this proxy. Sign in with an account \
-                 that an administrator allows.",
-            )
-            .into_response();
+            return failure_page(SignInFailure::NoAccess);
         }
         Ok(None) => {
             // First login — auto-provision local IAM user
@@ -565,24 +562,31 @@ pub async fn oauth_callback(
                 }
                 Err(e) => {
                     tracing::error!("Failed to create external user: {}", e);
-                    return error_page("Authentication Failed", "Failed to create user account")
-                        .into_response();
+                    return callback_failed(
+                        SignInFailure::ServerError,
+                        Some(&pending.provider_name),
+                        &req_headers,
+                    );
                 }
             }
         }
         Err(e) => {
             tracing::error!("External identity lookup failed: {}", e);
-            return error_page("Authentication Failed", "Database error").into_response();
+            return callback_failed(
+                SignInFailure::ServerError,
+                Some(&pending.provider_name),
+                &req_headers,
+            );
         }
     };
 
     // Check if user is enabled
     if !user.enabled {
-        return error_page(
-            "Account Disabled",
-            "Your account has been disabled by an administrator.",
-        )
-        .into_response();
+        return callback_failed(
+            SignInFailure::AccountDisabled,
+            Some(&pending.provider_name),
+            &req_headers,
+        );
     }
 
     // MERGE the rule groups with existing memberships.
@@ -1494,8 +1498,123 @@ impl ProviderDiscovery {
 }
 
 /// Themed HTML error page for OAuth callback errors.
-fn error_page(title: &str, message: &str) -> impl IntoResponse {
-    axum::response::Html(crate::api::error_page::themed_error_html(title, message))
+/// Why the OAuth flow did not sign the browser in. One plain sentence per
+/// class; the provider's or the library's detail stays in the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignInFailure {
+    /// The provider refused the sign-in or the code (an `error` answer, a failed exchange).
+    ProviderRefused,
+    /// The callback has no code or no state.
+    IncompleteAnswer,
+    /// The state cookie of this browser does not match the callback.
+    OtherBrowser,
+    /// The state is unknown, used or expired.
+    StateExpired,
+    /// The ID token fails validation (audience, issuer, expiry, nonce, signature).
+    InvalidAnswer,
+    /// The provider does not answer.
+    ProviderUnreachable,
+    /// The provider's discovery has not finished yet.
+    ProviderNotReady,
+    /// External sign-in or this provider is not set up.
+    NotSetUp,
+    EmailNotVerified,
+    AccountDisabled,
+    /// No mapping rule allows this account (audited as `external_login_refused`).
+    NoAccess,
+    /// The proxy failed on its side (database).
+    ServerError,
+}
+
+impl SignInFailure {
+    /// Pure: the class of a provider error.
+    fn of(e: &ExternalAuthError) -> Self {
+        match e {
+            ExternalAuthError::InvalidState => Self::StateExpired,
+            ExternalAuthError::TokenValidationFailed(_)
+            | ExternalAuthError::UnknownSigningKey(_) => Self::InvalidAnswer,
+            ExternalAuthError::TokenExchangeFailed(_) => Self::ProviderRefused,
+            ExternalAuthError::DiscoveryFailed(_)
+            | ExternalAuthError::DiscoveryUnreachable(_)
+            | ExternalAuthError::HttpError(_) => Self::ProviderUnreachable,
+            ExternalAuthError::DiscoveryPending(_) => Self::ProviderNotReady,
+            ExternalAuthError::ProviderNotFound(_) | ExternalAuthError::ConfigError(_) => {
+                Self::NotSetUp
+            }
+            ExternalAuthError::EmailNotVerified => Self::EmailNotVerified,
+            ExternalAuthError::UserDisabled => Self::AccountDisabled,
+        }
+    }
+
+    /// Pure: the status. A failed sign-in is `400`, not `401`: a `401`
+    /// needs a `WWW-Authenticate` challenge, and a browser redirect has none.
+    fn status(self) -> StatusCode {
+        match self {
+            Self::AccountDisabled | Self::NoAccess => StatusCode::FORBIDDEN,
+            Self::ProviderUnreachable => StatusCode::BAD_GATEWAY,
+            Self::ProviderNotReady => StatusCode::SERVICE_UNAVAILABLE,
+            Self::ServerError => StatusCode::INTERNAL_SERVER_ERROR,
+            _ => StatusCode::BAD_REQUEST,
+        }
+    }
+
+    /// Pure: the heading and the one sentence of the page.
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ProviderRefused => ("Sign-In Failed", "The sign-in provider did not accept the sign-in. Sign in again. If it fails again, ask your administrator to check the provider settings."),
+            Self::IncompleteAnswer => ("Sign-In Failed", "The sign-in provider's answer was not complete. Start the sign-in again."),
+            Self::OtherBrowser => ("Sign-In Failed", "The sign-in was started in another browser or tab. Start the sign-in again in this browser."),
+            Self::StateExpired => ("Sign-In Failed", "The sign-in took too long or was already used. Start the sign-in again."),
+            Self::InvalidAnswer => ("Sign-In Failed", "The sign-in provider's answer was not valid. Sign in again. If it fails again, ask your administrator to check the provider settings."),
+            Self::ProviderUnreachable => ("Sign-In Failed", "The proxy cannot reach the sign-in provider. Try again later. If it fails again, ask your administrator to check the provider settings."),
+            Self::ProviderNotReady => ("Sign-In Not Ready", "The sign-in provider is not ready yet. Try again in a few seconds."),
+            Self::NotSetUp => ("Sign-In Not Available", "This sign-in provider is not available. Ask your administrator."),
+            Self::EmailNotVerified => ("Sign-In Failed", "The sign-in provider did not confirm your email address. Confirm it at the provider, then sign in again."),
+            Self::AccountDisabled => ("Account Disabled", "Your account is disabled. Ask your administrator."),
+            Self::NoAccess => ("Access Denied", "This account has no access to this proxy. Sign in with an account that an administrator allows."),
+            Self::ServerError => ("Sign-In Failed", "The proxy cannot sign you in now. Try again later. If it fails again, ask your administrator."),
+        }
+    }
+}
+
+/// THE page of an OAuth failure: never kept by a cache (the callback URL
+/// holds the code).
+fn themed_page(status: StatusCode, title: &str, message: &str) -> Response {
+    (
+        status,
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::response::Html(crate::api::error_page::themed_error_html(title, message)),
+    )
+        .into_response()
+}
+
+/// The page of a failure class: its status and its one sentence.
+fn failure_page(failure: SignInFailure) -> Response {
+    let (title, sentence) = failure.words();
+    let mut response = themed_page(failure.status(), title, sentence);
+    if failure == SignInFailure::ProviderNotReady {
+        response.headers_mut().insert(
+            header::RETRY_AFTER,
+            axum::http::HeaderValue::from_static("5"),
+        );
+    }
+    response
+}
+
+/// A failed callback: the page, and a `login_failed` entry with the shape
+/// of a wrong password (no user, the provider as target, no code or token).
+fn callback_failed(
+    failure: SignInFailure,
+    provider: Option<&str>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    audit_log_traffic(
+        "login_failed",
+        "",
+        provider.unwrap_or("oauth_callback"),
+        headers,
+    );
+    failure_page(failure)
 }
 
 /// An unmatched external login is traffic: any account at a public IdP can
@@ -1580,10 +1699,12 @@ fn rule_target(
 #[cfg(test)]
 mod tests {
     use super::{
-        extract_oauth_state_cookie, first_login_allowed, oauth_state_clear_cookie,
+        extract_oauth_state_cookie, failure_page, first_login_allowed, oauth_state_clear_cookie,
         oauth_state_cookie, sanitize_next_param, validate_mapping_rule, validate_match_type,
+        ExternalAuthError, SignInFailure,
     };
     use axum::http::HeaderMap;
+    use axum::http::{header, StatusCode};
 
     #[test]
     fn added_groups_are_the_merged_groups_the_user_did_not_hold() {
@@ -1627,7 +1748,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_callback_shows_the_error_page_of_a_provider_refusal() {
+    async fn the_callback_shows_a_plain_page_for_a_provider_refusal() {
         use axum::response::IntoResponse;
         let dir = tempfile::tempdir().unwrap();
         let state = crate::api::admin::AdminState::for_tests(dir.path()).await;
@@ -1650,9 +1771,13 @@ mod tests {
             .await
             .unwrap();
         let body = String::from_utf8_lossy(&body);
-        assert!(status.is_success(), "{status}");
+        assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(
-            body.contains("Authentication Failed") && body.contains("access_denied"),
+            body.contains("The sign-in provider did not accept the sign-in."),
+            "{body}"
+        );
+        assert!(
+            !body.contains("access_denied") && !body.contains("the user said no"),
             "{body}"
         );
     }
@@ -1675,6 +1800,106 @@ mod tests {
         assert!(all
             .iter()
             .any(|e| e.action == "ext_refused_record" && e.class == AuditClass::Record));
+    }
+
+    /// Every provider error maps to a class; every class has one plain
+    /// sentence and a status that is not 200.
+    #[test]
+    fn every_sign_in_failure_has_a_plain_sentence_and_a_failure_status() {
+        use ExternalAuthError as E;
+        let s = || "x".to_string();
+        let table = [
+            (E::ProviderNotFound(s()), SignInFailure::NotSetUp),
+            (E::InvalidState, SignInFailure::StateExpired),
+            (E::DiscoveryFailed(s()), SignInFailure::ProviderUnreachable),
+            (
+                E::DiscoveryUnreachable(s()),
+                SignInFailure::ProviderUnreachable,
+            ),
+            (E::DiscoveryPending(s()), SignInFailure::ProviderNotReady),
+            (E::TokenExchangeFailed(s()), SignInFailure::ProviderRefused),
+            (
+                E::TokenValidationFailed("InvalidAudience".into()),
+                SignInFailure::InvalidAnswer,
+            ),
+            (
+                E::TokenValidationFailed("ExpiredSignature".into()),
+                SignInFailure::InvalidAnswer,
+            ),
+            (
+                E::TokenValidationFailed("Nonce mismatch".into()),
+                SignInFailure::InvalidAnswer,
+            ),
+            (
+                E::TokenValidationFailed("InvalidIssuer".into()),
+                SignInFailure::InvalidAnswer,
+            ),
+            (E::UnknownSigningKey(s()), SignInFailure::InvalidAnswer),
+            (E::EmailNotVerified, SignInFailure::EmailNotVerified),
+            (E::UserDisabled, SignInFailure::AccountDisabled),
+            (E::HttpError(s()), SignInFailure::ProviderUnreachable),
+            (E::ConfigError(s()), SignInFailure::NotSetUp),
+        ];
+        for (e, class) in &table {
+            assert_eq!(SignInFailure::of(e), *class, "{e}");
+        }
+        let classes = [
+            SignInFailure::ProviderRefused,
+            SignInFailure::IncompleteAnswer,
+            SignInFailure::OtherBrowser,
+            SignInFailure::StateExpired,
+            SignInFailure::InvalidAnswer,
+            SignInFailure::ProviderUnreachable,
+            SignInFailure::ProviderNotReady,
+            SignInFailure::NotSetUp,
+            SignInFailure::EmailNotVerified,
+            SignInFailure::AccountDisabled,
+            SignInFailure::NoAccess,
+            SignInFailure::ServerError,
+        ];
+        for class in classes {
+            let (title, sentence) = class.words();
+            assert!(!title.is_empty() && sentence.ends_with('.'), "{class:?}");
+            for raw in [
+                "Invalid",
+                "Signature",
+                "token",
+                "JWKS",
+                "exchange",
+                "Nonce",
+                "OAuth",
+                "OIDC",
+                "state",
+            ] {
+                assert!(!sentence.contains(raw), "{class:?}: {raw} in {sentence}");
+            }
+            let page = failure_page(class);
+            assert_ne!(page.status(), StatusCode::OK, "{class:?}");
+            assert_eq!(
+                page.headers()[header::CACHE_CONTROL],
+                "no-store",
+                "{class:?}"
+            );
+        }
+    }
+
+    /// A failed callback is audited as a wrong password is: `login_failed`
+    /// traffic, no user, the provider as target.
+    #[test]
+    fn a_failed_callback_is_audited_like_a_wrong_password() {
+        use crate::audit::{recent_audit, ring_limit, AuditClass};
+        let page = super::callback_failed(
+            SignInFailure::InvalidAnswer,
+            Some("callback-audit-provider"),
+            &HeaderMap::new(),
+        );
+        assert_eq!(page.status(), StatusCode::BAD_REQUEST);
+        let entry = recent_audit(ring_limit())
+            .into_iter()
+            .find(|e| e.action == "login_failed" && e.target == "callback-audit-provider")
+            .expect("in the ring");
+        assert_eq!(entry.class, AuditClass::Traffic);
+        assert_eq!(entry.user, "");
     }
 
     #[test]

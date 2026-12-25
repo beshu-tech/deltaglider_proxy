@@ -36,7 +36,20 @@ enum Rotation {
     Unpublished,
 }
 
+/// What the token endpoint gets wrong in the ID token.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tamper {
+    None,
+    Audience,
+    Issuer,
+    Expired,
+    Nonce,
+    UnverifiedEmail,
+}
+
 struct Idp {
+    /// Set by a test before the sign-in.
+    tamper: Mutex<Tamper>,
     issuer: String,
     signing_pem: String,
     jwk: Value,
@@ -110,11 +123,22 @@ async fn token(
         return (axum::http::StatusCode::BAD_REQUEST, "bad code").into_response();
     };
     let now = chrono::Utc::now().timestamp();
-    let claims = json!({
+    let mut claims = json!({
         "iss": idp.issuer, "sub": "u-alice", "aud": CLIENT_ID,
         "iat": now, "exp": now + 300, "nonce": nonce,
         "email": "alice@acme.example", "email_verified": true, "name": "Alice",
     });
+    match *idp.tamper.lock().unwrap() {
+        Tamper::None => {}
+        Tamper::Audience => claims["aud"] = json!("another-client"),
+        Tamper::Issuer => claims["iss"] = json!("https://other-issuer.example"),
+        Tamper::Expired => {
+            claims["iat"] = json!(now - 7200);
+            claims["exp"] = json!(now - 3600);
+        }
+        Tamper::Nonce => claims["nonce"] = json!("another-nonce"),
+        Tamper::UnverifiedEmail => claims["email_verified"] = json!(false),
+    }
     let (kid, pem) = match idp.rotation {
         Rotation::None => ("k1", &idp.signing_pem),
         _ => ("k2", &idp.rotated_pem),
@@ -177,6 +201,7 @@ async fn start_idp_inner(
         })
     };
     let idp = Arc::new(Idp {
+        tamper: Mutex::new(Tamper::None),
         issuer: issuer.clone(),
         signing_pem: signing.serialize_pem(),
         jwk: jwk_of(&signing, "k1"),
@@ -223,6 +248,20 @@ async fn oauth_login(
     ep: &str,
     issuer: &str,
 ) -> (u16, Vec<String>, String) {
+    let r = oauth_callback(browser, ep, issuer).await;
+    let status = r.status().as_u16();
+    let cookies: Vec<String> = r
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect();
+    let body = r.text().await.unwrap_or_default();
+    (status, cookies, body)
+}
+
+/// The browser flow up to the callback's answer.
+async fn oauth_callback(browser: &reqwest::Client, ep: &str, issuer: &str) -> reqwest::Response {
     let r = browser
         .get(format!("{ep}/_/api/admin/oauth/authorize/corp"))
         .send()
@@ -241,16 +280,7 @@ async fn oauth_login(
         callback.starts_with(&format!("{ep}/_/api/admin/oauth/callback?")),
         "{callback}"
     );
-    let r = browser.get(&callback).send().await.unwrap();
-    let status = r.status().as_u16();
-    let cookies: Vec<String> = r
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .map(|v| v.to_str().unwrap().to_string())
-        .collect();
-    let body = r.text().await.unwrap_or_default();
-    (status, cookies, body)
+    browser.get(&callback).send().await.unwrap()
 }
 
 #[tokio::test]
@@ -426,7 +456,7 @@ async fn oidc_login_against_a_private_idp_with_a_private_ca() {
     // A first login that no group mapping rule matches is refused, and
     // creates no user: any account at the IdP could sign in otherwise.
     let (status, cookies, body) = oauth_login(&browser, &ep, &issuer).await;
-    assert_eq!(status, 200, "callback: {body}");
+    assert_eq!(status, 403, "callback: {body}");
     assert!(body.contains("Access Denied"), "{body}");
     assert!(
         !cookies
@@ -656,7 +686,26 @@ async fn a_slow_identity_provider_does_not_hold_the_provider_edit() {
 /// Signs in through an IdP with `rotation`. Returns the callback's status,
 /// whether it set a session, and the IdP (for its counters).
 async fn login_through_rotating_idp(rotation: Rotation) -> (u16, bool, Arc<Idp>) {
+    let login = login_through(rotation, Tamper::None).await;
+    (login.status, login.session, login.idp)
+}
+
+/// One sign-in through the test IdP, as the browser and the audit log see it.
+struct Login {
+    status: u16,
+    session: bool,
+    cache_control: String,
+    body: String,
+    /// The audit entries after the sign-in.
+    audit: Vec<Value>,
+    idp: Arc<Idp>,
+}
+
+/// Signs in through an IdP with `rotation` whose ID token has `tamper`; a
+/// mapping rule matches the user, so only the token decides.
+async fn login_through(rotation: Rotation, tamper: Tamper) -> Login {
     let (issuer, ca_pem, idp) = start_idp_inner(std::time::Duration::ZERO, rotation).await;
+    *idp.tamper.lock().unwrap() = tamper;
     let dir = tempfile::tempdir().unwrap();
     let ca_path = dir.path().join("idp-ca.pem");
     std::fs::write(&ca_path, &ca_pem).unwrap();
@@ -695,11 +744,96 @@ async fn login_through_rotating_idp(rotation: Rotation) -> (u16, bool, Arc<Idp>)
         .add_root_certificate(reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap())
         .build()
         .unwrap();
-    let (status, cookies, _) = oauth_login(&browser, &ep, &issuer).await;
-    let session = cookies
+    let r = oauth_callback(&browser, &ep, &issuer).await;
+    let status = r.status().as_u16();
+    let session = r
+        .headers()
+        .get_all("set-cookie")
         .iter()
+        .filter_map(|v| v.to_str().ok())
         .any(|c| c.starts_with("dgp_session=") && !c.starts_with("dgp_session=;"));
-    (status, session, idp)
+    let cache_control = r
+        .headers()
+        .get("cache-control")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let body = r.text().await.unwrap_or_default();
+    let audit: Value = admin
+        .get(format!("{ep}/_/api/admin/audit?limit=200"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let audit = audit["entries"].as_array().cloned().unwrap_or_default();
+    Login {
+        status,
+        session,
+        cache_control,
+        body,
+        audit,
+        idp,
+    }
+}
+
+/// Every way the provider's answer can be wrong gets one plain sentence,
+/// a non-200 status, a page that no cache keeps, and a `login_failed`
+/// audit entry with the shape of a wrong password (no code, no token).
+#[tokio::test]
+async fn a_failed_sign_in_is_plain_not_kept_and_audited() {
+    const INVALID: &str = "The sign-in provider's answer was not valid. Sign in again. If it fails again, ask your administrator to check the provider settings.";
+    const UNVERIFIED: &str = "The sign-in provider did not confirm your email address. Confirm it at the provider, then sign in again.";
+    let cases = [
+        (Rotation::None, Tamper::Audience, INVALID),
+        (Rotation::None, Tamper::Issuer, INVALID),
+        (Rotation::None, Tamper::Expired, INVALID),
+        (Rotation::None, Tamper::Nonce, INVALID),
+        (Rotation::Unpublished, Tamper::None, INVALID),
+        (Rotation::None, Tamper::UnverifiedEmail, UNVERIFIED),
+    ];
+    for (rotation, tamper, sentence) in cases {
+        let case = format!("{tamper:?}/{}", rotation == Rotation::Unpublished);
+        let login = login_through(rotation, tamper).await;
+        assert!(!login.session, "{case}: a session");
+        assert_eq!(login.status, 400, "{case}: {}", login.body);
+        assert_eq!(login.cache_control, "no-store", "{case}");
+        assert!(
+            login.body.contains(&sentence.replace('\'', "&#x27;")),
+            "{case}: {}",
+            login.body
+        );
+        for raw in [
+            "Invalid",
+            "Signature",
+            "Nonce mismatch",
+            "ID token",
+            "JWKS",
+            "exchange",
+            "code=",
+        ] {
+            assert!(
+                !login.body.contains(raw),
+                "{case}: raw term {raw:?} in {}",
+                login.body
+            );
+        }
+        let failed: Vec<&Value> = login
+            .audit
+            .iter()
+            .filter(|e| e["action"] == "login_failed")
+            .collect();
+        assert_eq!(failed.len(), 1, "{case}: {:?}", login.audit);
+        assert_eq!(failed[0]["user"], "", "{case}");
+        assert_eq!(failed[0]["target"], "corp", "{case}");
+        assert_eq!(failed[0]["class"], "traffic", "{case}");
+        let text = failed[0].to_string();
+        assert!(
+            !text.contains("code-") && !text.contains("eyJ"),
+            "{case}: {text}"
+        );
+    }
 }
 
 /// The IdP rotated its key after the proxy cached the JWKS: the first ID

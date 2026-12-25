@@ -725,17 +725,13 @@ async fn test_oauth_callback_missing_state() {
     ))
     .await
     .unwrap();
-    // Should return error page (HTML), not a server error
-    let status = resp.status();
-    assert!(
-        status.is_success() || status == StatusCode::OK,
-        "Should return an error page, got {}",
-        status
-    );
+    // A failure page: 400, never kept by a cache, one plain sentence.
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(resp.headers()["cache-control"], "no-store");
     let body = resp.text().await.unwrap();
     assert!(
-        body.contains("Missing state parameter") || body.contains("Authentication Failed"),
-        "Should show error about missing state"
+        body.contains("answer was not complete. Start the sign-in again."),
+        "{body}"
     );
 }
 
@@ -749,12 +745,13 @@ async fn test_oauth_callback_invalid_state() {
     ))
     .await
     .unwrap();
+    // No state cookie in this browser: the sign-in started elsewhere.
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(resp.headers()["cache-control"], "no-store");
     let body = resp.text().await.unwrap();
     assert!(
-        body.contains("invalid")
-            || body.contains("expired")
-            || body.contains("Authentication Failed"),
-        "Should show error about invalid state"
+        body.contains("The sign-in was started in another browser or tab."),
+        "{body}"
     );
 }
 
@@ -768,10 +765,17 @@ async fn test_oauth_callback_provider_error() {
     ))
     .await
     .unwrap();
+    // The provider's own words stay in the log; the page has one plain sentence.
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(resp.headers()["cache-control"], "no-store");
     let body = resp.text().await.unwrap();
     assert!(
-        body.contains("access_denied") || body.contains("User cancelled"),
-        "Should show the provider's error"
+        body.contains("The sign-in provider did not accept the sign-in."),
+        "{body}"
+    );
+    assert!(
+        !body.contains("access_denied") && !body.contains("User cancelled"),
+        "{body}"
     );
 }
 
