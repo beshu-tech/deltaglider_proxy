@@ -570,6 +570,8 @@ async fn build_info_backend_type_follows_a_config_apply() {
             "{}/_/api/admin/backends/wizard-s3",
             server.endpoint()
         ))
+        // A removed backend is a storage change: the request confirms it.
+        .header("x-dgp-confirm-storage-change", "backend:wizard-s3")
         .send()
         .await
         .unwrap();
