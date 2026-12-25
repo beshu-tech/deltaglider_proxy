@@ -5,6 +5,7 @@
 //! Provides TestServer (filesystem and S3 backends), data generators,
 //! and MinIO availability gating.
 
+mod backup;
 mod data;
 mod http;
 mod iam;
@@ -14,6 +15,7 @@ mod minio;
 mod server;
 mod signed_http;
 
+pub use backup::*;
 pub use data::*;
 pub use http::*;
 pub use iam::*;

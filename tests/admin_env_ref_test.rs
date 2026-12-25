@@ -7,7 +7,7 @@
 
 use crate::common;
 
-use common::{admin_http_client, TestServer};
+use common::{admin_http_client, edited_backup, restore_confirmed, TestServer};
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
@@ -1221,46 +1221,6 @@ async fn adding_a_backend_keeps_the_env_key_of_the_default_encryption() {
 
 // ── A failed restore puts the config back ────────────────────────────────
 
-/// `zip` with `edit` applied to the named parts and the manifest hashes made
-/// again: a backup that Phase A accepts.
-fn edited_backup(zip: &[u8], edit: impl Fn(&str, Vec<u8>) -> Vec<u8>) -> Vec<u8> {
-    use sha2::{Digest, Sha256};
-    use std::io::{Read, Write};
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip.to_vec())).unwrap();
-    let mut parts = Vec::new();
-    for i in 0..archive.len() {
-        let mut f = archive.by_index(i).unwrap();
-        let name = f.name().unwrap().to_string();
-        let mut bytes = Vec::new();
-        f.read_to_end(&mut bytes).unwrap();
-        let bytes = edit(&name, bytes);
-        parts.push((name, bytes));
-    }
-    let hashes: std::collections::BTreeMap<String, String> = parts
-        .iter()
-        .map(|(n, b)| (n.clone(), hex::encode(Sha256::digest(b))))
-        .collect();
-    let mut out = Vec::new();
-    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
-    let opts = zip::write::SimpleFileOptions::default();
-    for (name, bytes) in parts {
-        let bytes = if name == "manifest.json" {
-            let mut m: Value = serde_json::from_slice(&bytes).unwrap();
-            for entry in m["files"].as_array_mut().unwrap() {
-                let n = entry["name"].as_str().unwrap().to_string();
-                entry["sha256"] = json!(hashes[&n]);
-            }
-            serde_json::to_vec(&m).unwrap()
-        } else {
-            bytes
-        };
-        writer.start_file(name, opts).unwrap();
-        writer.write_all(&bytes).unwrap();
-    }
-    writer.finish().unwrap();
-    out
-}
-
 /// The config part of a restore is live when its IAM part fails (two groups
 /// of one name). The config has frozen fields, so the rollback must run
 /// outside the mask: the running config is the one from before the restore.
@@ -1667,13 +1627,12 @@ async fn a_declarative_backup_restores_its_env_sourced_users_at_once() {
         .build()
         .await;
     let admin = common::admin_http_client(&target.endpoint()).await;
-    let resp = admin
-        .post(url(&target, "backup?mode=preserve-bootstrap"))
-        .header("content-type", "application/zip")
-        .body(zip.to_vec())
-        .send()
-        .await
-        .unwrap();
+    let resp = restore_confirmed(
+        &admin,
+        &url(&target, "backup?mode=preserve-bootstrap"),
+        zip.to_vec(),
+    )
+    .await;
     let status = resp.status();
     let body: Value = resp.json().await.unwrap();
     assert!(status.is_success(), "{status}: {body}");
@@ -1835,13 +1794,8 @@ async fn config_users_do_not_fit(env_secret: bool) {
         "dana and legacy-admin: {before}"
     );
 
-    let resp = admin
-        .post(url(&target, "backup?mode=preserve-bootstrap"))
-        .header("content-type", "application/zip")
-        .body(zip)
-        .send()
-        .await
-        .unwrap();
+    let resp =
+        restore_confirmed(&admin, &url(&target, "backup?mode=preserve-bootstrap"), zip).await;
     let status = resp.status();
     let body = resp.text().await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -2034,4 +1988,216 @@ fn without_lifecycle_rules(bytes: &[u8]) -> Vec<u8> {
     }
     assert!(dropped, "no lifecycle rules in the backup config");
     serde_yaml::to_string(&doc).unwrap().into_bytes()
+}
+
+// ── A restore is judged as one storage change ────────────────────────────
+
+const S3B_UNKNOWN_KEY: &str = "AKUNKNOWN0001";
+
+/// A proxy with a filesystem `default` and an S3 backend `s3b` whose key id MinIO
+/// does not know; the bucket `releases` lives on `default`.
+async fn s3b_server() -> (TestServer, tempfile::TempDir) {
+    let data = crate::common::data_dir();
+    let store = crate::common::data_dir();
+    let doc = format!(
+        "access:\n  access_key_id: AKSINGLE\n  secret_access_key: single-secret-0001\n\
+         storage:\n  default_backend: default\n  backends:\n\
+         \x20   - name: default\n      type: filesystem\n      path: {}\n\
+         \x20   - name: s3b\n      type: s3\n      endpoint: {}\n      region: us-east-1\n      force_path_style: true\n      access_key_id: {S3B_UNKNOWN_KEY}\n      secret_access_key: unknown-secret-0001\n\
+         \x20 buckets:\n    releases:\n      backend: default\n\
+         advanced:\n  listen_addr: {}\n  bootstrap_password_hash: \"{}\"\n",
+        store.path().display(),
+        common::minio_endpoint_url(),
+        common::LISTEN_ADDR_PLACEHOLDER,
+        common::TEST_BOOTSTRAP_PASSWORD_HASH
+    );
+    let server = TestServer::from_config_document(
+        &doc,
+        data,
+        ("AKSINGLE", "single-secret-0001"),
+        "releases",
+        vec![],
+    )
+    .await;
+    (server, store)
+}
+
+/// The backup of `server` with secrets.json giving `s3b` the working MinIO pair
+/// and, with `reroute`, config.yaml moving `releases` to `s3b`.
+async fn s3b_backup(admin: &Client, server: &TestServer, reroute: bool) -> Vec<u8> {
+    let zip = admin
+        .get(url(server, "backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    edited_backup(&zip, |name, bytes| match name {
+        "secrets.json" => {
+            let mut v: Value = serde_json::from_slice(&bytes).unwrap();
+            v["storage_backends"]["s3b"] = json!({
+                "access_key_id": common::MINIO_ACCESS_KEY,
+                "secret_access_key": common::MINIO_SECRET_KEY,
+            });
+            serde_json::to_vec(&v).unwrap()
+        }
+        "config.yaml" if reroute => {
+            let text = String::from_utf8(bytes).unwrap();
+            common::edit_config_text(&text, |doc| {
+                doc["storage"]["buckets"]["releases"]["backend"] = "s3b".into();
+            })
+            .into_bytes()
+        }
+        _ => bytes,
+    })
+}
+
+async fn post_restore(
+    admin: &Client,
+    server: &TestServer,
+    query: &str,
+    zip: &[u8],
+    confirm: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut req = admin
+        .post(url(server, &format!("backup{query}")))
+        .header("content-type", "application/zip")
+        .body(zip.to_vec());
+    if let Some(c) = confirm {
+        req = req.header("x-dgp-confirm-storage-change", c);
+    }
+    let resp = req.send().await.unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
+fn row_tokens(body: &Value) -> Vec<String> {
+    let mut t: Vec<String> = body["storage_changes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no rows: {body}"))
+        .iter()
+        .map(|r| r["token"].as_str().unwrap().to_string())
+        .collect();
+    t.sort();
+    t
+}
+
+async fn audit_actions(admin: &Client, server: &TestServer) -> Vec<String> {
+    let audit: Value = admin
+        .get(url(server, "audit?limit=500"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    audit["entries"]
+        .as_array()
+        .or(audit.as_array())
+        .expect("audit rows")
+        .iter()
+        .map(|r| r["action"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// I1, I2, I4, I5: config.yaml and secrets.json are judged as ONE transition. A
+/// key id that only secrets.json changes is a row; a route change in config.yaml
+/// and that row come in one refusal; nothing changes until `all@` confirms both.
+#[tokio::test]
+async fn a_restore_is_judged_as_one_storage_change() {
+    skip_unless_minio!();
+    let (server, _store) = s3b_server().await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let file_before = std::fs::read(server.config_path()).unwrap();
+    let audit_before = audit_actions(&admin, &server).await.len();
+
+    // I1: secrets.json alone changes `s3b`'s key id.
+    let zip = s3b_backup(&admin, &server, false).await;
+    let (status, body) = post_restore(&admin, &server, "", &zip, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(row_tokens(&body), ["backend:s3b"], "{body}");
+    assert!(
+        !body.to_string().contains(common::MINIO_SECRET_KEY),
+        "{body}"
+    );
+
+    // I2 + I4: with a route change too, ONE refusal with both rows, the same twice.
+    let both = s3b_backup(&admin, &server, true).await;
+    let (status, first) = post_restore(&admin, &server, "", &both, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{first}");
+    assert_eq!(
+        row_tokens(&first),
+        ["backend:s3b", "bucket:releases"],
+        "{first}"
+    );
+    let (_, again) = post_restore(&admin, &server, "", &both, None).await;
+    let all = first["storage_confirm_all"].as_str().unwrap().to_string();
+    assert_eq!(again["storage_confirm_all"], all.as_str());
+    let (status, body) = post_restore(&admin, &server, "", &both, Some("bucket:releases")).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "one row is not both: {body}"
+    );
+
+    // I5: the other modes that write the config refuse alike; iam-only writes no config.
+    for mode in ["?mode=preserve-bootstrap", "?mode=config-only"] {
+        let (status, body) = post_restore(&admin, &server, mode, &both, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{mode}: {body}");
+        assert_eq!(
+            row_tokens(&body),
+            ["backend:s3b", "bucket:releases"],
+            "{mode}"
+        );
+    }
+    let secrets_only = common::backup_without(&zip, "config.yaml");
+    let (status, body) = post_restore(&admin, &server, "", &secrets_only, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(row_tokens(&body), ["backend:s3b"], "{body}");
+    assert_eq!(body["stage"], "apply_secrets", "{body}");
+
+    // Nothing changed so far: the file, and no restore audit.
+    assert_eq!(std::fs::read(server.config_path()).unwrap(), file_before);
+    let actions = audit_actions(&admin, &server).await;
+    assert!(
+        !actions
+            .iter()
+            .any(|a| a == "import_full_backup" || a == "restore_rollback"),
+        "{actions:?}"
+    );
+    assert!(actions.len() >= audit_before);
+    let (status, body) = post_restore(&admin, &server, "?mode=iam-only", &both, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // `all@` confirms both rows: the restore commits with secrets.json's key id.
+    let (status, body) = post_restore(&admin, &server, "", &both, Some(&all)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let file = std::fs::read_to_string(server.config_path()).unwrap();
+    assert!(file.contains(common::MINIO_ACCESS_KEY), "{file}");
+    assert!(!file.contains(S3B_UNKNOWN_KEY), "{file}");
+}
+
+/// I3: a confirmation of rows that a later write made stale is refused with new rows.
+#[tokio::test]
+async fn a_restore_confirmation_goes_stale_after_another_write() {
+    skip_unless_minio!();
+    let (server, _store) = s3b_server().await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let zip = s3b_backup(&admin, &server, true).await;
+    let (_, first) = post_restore(&admin, &server, "", &zip, None).await;
+    let d1 = first["storage_confirm_all"].as_str().unwrap().to_string();
+    let resp = admin
+        .put(url(&server, "config/section/advanced"))
+        .json(&json!({ "cache_size_mb": 77 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (status, second) = post_restore(&admin, &server, "", &zip, Some(&d1)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{second}");
+    let d2 = second["storage_confirm_all"].as_str().unwrap().to_string();
+    assert_ne!(d1, d2);
+    let (status, body) = post_restore(&admin, &server, "", &zip, Some(&d2)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

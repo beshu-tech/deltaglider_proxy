@@ -1624,6 +1624,7 @@ async fn import_zip_full_backup(
     // Phases B.2 (the admin password) and B.3 (iam.json), after the config guard is dropped.
     let mut installed = None;
     let applied: Result<Json<ImportResult>, BackupImportError> = async {
+        crate::config::test_seams::restore_iam_barrier().await;
         let note = install_restored_hash(
             &state,
             &headers,

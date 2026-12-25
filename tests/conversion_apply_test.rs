@@ -879,3 +879,261 @@ async fn a_backend_legacy_key_leaves_only_with_the_confirmation_of_its_id() {
         .unwrap();
     assert_eq!(ok.status().as_u16(), 200, "{:?}", ok.text().await);
 }
+
+// ── A backup restore that makes a bucket encrypt ─────────────────────────
+
+const RESTORE_BUCKET: &str = "restoreconv";
+
+impl Env {
+    async fn backup(&self) -> Vec<u8> {
+        let ep = self.server.endpoint();
+        let resp = self
+            .admin
+            .get(format!("{ep}/_/api/admin/backup"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        resp.bytes().await.unwrap().to_vec()
+    }
+
+    async fn restore(&self, zip: Vec<u8>) -> (u16, Value) {
+        let ep = self.server.endpoint();
+        let resp =
+            common::restore_confirmed(&self.admin, &format!("{ep}/_/api/admin/backup"), zip).await;
+        let code = resp.status().as_u16();
+        (code, resp.json().await.unwrap_or_default())
+    }
+
+    async fn reencrypt_runs(&self) -> usize {
+        let ep = self.server.endpoint();
+        let v: Value = self
+            .admin
+            .get(format!("{ep}/_/api/admin/jobs/runs?kind=reencrypt"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        v["runs"].as_array().unwrap_or_else(|| panic!("{v}")).len()
+    }
+
+    async fn default_encryption_mode(&self) -> Value {
+        let ep = self.server.endpoint();
+        let v: Value = self
+            .admin
+            .get(format!("{ep}/_/api/admin/config/section/storage"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let entry = v["backends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["name"] == "default")
+            .cloned()
+            .unwrap();
+        entry["encryption"]["mode"].clone()
+    }
+
+    async fn put_cache_size(&self, mb: u64) {
+        let ep = self.server.endpoint();
+        let resp = self
+            .admin
+            .put(format!("{ep}/_/api/admin/config/section/advanced"))
+            .json(&json!({ "cache_size_mb": mb }))
+            .send()
+            .await
+            .unwrap();
+        let code = resp.status().as_u16();
+        assert_eq!(code, 200, "{:?}", resp.text().await);
+    }
+
+    async fn cache_size(&self) -> Value {
+        let ep = self.server.endpoint();
+        let v: Value = self
+            .admin
+            .get(format!("{ep}/_/api/admin/config/section/advanced"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        v["cache_size_mb"].clone()
+    }
+}
+
+/// `zip` with the backend `default` encrypting (`encrypt`) and an iam.json that
+/// fails the IAM step (`fail_iam`: two groups of one name).
+fn restore_zip(zip: &[u8], encrypt: bool, fail_iam: bool) -> Vec<u8> {
+    common::edited_backup(zip, |name, bytes| match name {
+        "config.yaml" if encrypt => {
+            let text = String::from_utf8(bytes).unwrap();
+            let block = format!("{{ mode: aes256-gcm-proxy, key: \"{KEY}\", key_id: {KEY_ID} }}");
+            common::edit_config_text(&text, |doc| {
+                common::set_default_backend_encryption(doc, Some(&block))
+            })
+            .into_bytes()
+        }
+        "iam.json" if fail_iam => serde_json::to_vec(&json!({
+            "version": 2,
+            "users": [],
+            "groups": [
+                { "id": 1, "name": "dup", "description": "", "permissions": [], "member_ids": [] },
+                { "id": 2, "name": "dup", "description": "", "permissions": [], "member_ids": [] },
+            ],
+            "auth_providers": [], "mapping_rules": [], "external_identities": [],
+        }))
+        .unwrap(),
+        _ => bytes,
+    })
+}
+
+async fn restore_env(env: &[(&str, &str)]) -> Env {
+    let env = Env::new(RESTORE_BUCKET, env).await;
+    env.put(RESTORE_BUCKET, "r-00.txt").await;
+    env
+}
+
+/// I8: a restore that makes a bucket with objects encrypt queues its re-encrypt job.
+#[tokio::test]
+async fn a_restore_that_encrypts_a_bucket_queues_its_job() {
+    let env = restore_env(&[STALL]).await;
+    let zip = restore_zip(&env.backup().await, true, false);
+    let (code, v) = env.restore(zip).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(env.reencrypt_runs().await, 1);
+    env.wait_done(RESTORE_BUCKET).await;
+}
+
+/// I8b: the same restore with an IAM step that fails cannot drop the key that the
+/// bucket now writes with (writes after the commit are sealed with it): the config
+/// is kept, the job is queued, and the answer says the config was not put back.
+#[tokio::test]
+async fn a_failed_restore_that_adds_the_writing_key_keeps_the_config_and_its_job() {
+    common::expect_server_errors("the IAM step of the restore fails on purpose");
+    let env = restore_env(&[STALL]).await;
+    let zip = restore_zip(&env.backup().await, true, true);
+    let (code, v) = env.restore(zip).await;
+    assert!(code >= 400, "{code} {v}");
+    assert_eq!(v["stage"], "restore_iam", "{v}");
+    assert!(v.to_string().contains("config not restored"), "{v}");
+    assert_eq!(env.default_encryption_mode().await, "aes256-gcm-proxy");
+    assert_eq!(env.reencrypt_runs().await, 1, "{v}");
+    env.wait_done(RESTORE_BUCKET).await;
+}
+
+/// I8b (F4): a restore that makes a plaintext bucket of an encrypting backend
+/// encrypt, with an IAM step that fails, is put back whole: no job, no marker.
+#[tokio::test]
+async fn a_failed_restore_that_encrypts_a_bucket_leaves_no_job_and_no_marker() {
+    common::expect_server_errors("the IAM step of the restore fails on purpose");
+    let block = format!("{{ mode: aes256-gcm-proxy, key: \"{KEY}\", key_id: {KEY_ID} }}");
+    let server = TestServer::builder()
+        .bucket(RESTORE_BUCKET)
+        .env(STALL.0, STALL.1)
+        .default_backend_encryption(&block)
+        .bucket_policy(RESTORE_BUCKET, "encryption: { mode: none }")
+        .build()
+        .await;
+    let admin = common::admin_http_client(&server.endpoint()).await;
+    let env = Env { server, admin };
+    env.put(RESTORE_BUCKET, "r-00.txt").await;
+    let zip = common::edited_backup(
+        &restore_zip(&env.backup().await, false, true),
+        |name, bytes| match name {
+            "config.yaml" => {
+                let text = String::from_utf8(bytes).unwrap();
+                common::edit_config_text(&text, |doc| {
+                    let bucket = doc["storage"]["buckets"][RESTORE_BUCKET]
+                        .as_mapping_mut()
+                        .expect("the bucket entry");
+                    assert!(bucket.remove("encryption").is_some(), "{text}");
+                })
+                .into_bytes()
+            }
+            _ => bytes,
+        },
+    );
+    let (code, v) = env.restore(zip).await;
+    assert!(code >= 400, "{code} {v}");
+    assert_eq!(v["stage"], "restore_iam", "{v}");
+    assert!(!v.to_string().contains("not restored"), "{v}");
+    assert_eq!(env.reencrypt_runs().await, 0, "{v}");
+    assert!(
+        !env.marker_file(RESTORE_BUCKET).exists(),
+        "the marker is removed"
+    );
+    assert_eq!(
+        env.get(RESTORE_BUCKET, "r-00.txt").await,
+        (200, BODY.to_vec())
+    );
+}
+
+/// Start the restore of `zip` in the background; return when it waits at the IAM barrier.
+async fn restore_at_barrier(
+    env: &Env,
+    dir: &std::path::Path,
+    zip: Vec<u8>,
+) -> tokio::task::JoinHandle<(u16, Value)> {
+    let admin = env.admin.clone();
+    let url = format!("{}/_/api/admin/backup", env.server.endpoint());
+    let task = tokio::spawn(async move {
+        let resp = common::restore_confirmed(&admin, &url, zip).await;
+        let code = resp.status().as_u16();
+        (code, resp.json().await.unwrap_or_default())
+    });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !dir.join("reached").exists() {
+        assert!(
+            std::time::Instant::now() < end,
+            "the restore did not reach the barrier"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    task
+}
+
+/// I8c: a config write between the commit and the failed IAM step keeps the
+/// restored config: the re-encrypt job is queued, and the answer says the config
+/// was not put back.
+#[tokio::test]
+async fn a_failed_restore_after_another_write_keeps_the_config_and_queues_the_job() {
+    common::expect_server_errors("the IAM step of the restore fails on purpose");
+    let dir = tempfile::tempdir().unwrap();
+    let barrier = dir.path().display().to_string();
+    let env = restore_env(&[STALL, ("DGP_TEST_RESTORE_IAM_BARRIER", &barrier)]).await;
+    let zip = restore_zip(&env.backup().await, true, true);
+    let task = restore_at_barrier(&env, dir.path(), zip).await;
+    env.put_cache_size(77).await;
+    std::fs::write(dir.path().join("go"), b"").unwrap();
+    let (code, v) = task.await.unwrap();
+    assert!(code >= 400, "{code} {v}");
+    assert_eq!(v["stage"], "restore_iam", "{v}");
+    assert!(v.to_string().contains("not put back"), "{v}");
+    assert_eq!(env.default_encryption_mode().await, "aes256-gcm-proxy");
+    assert_eq!(env.reencrypt_runs().await, 1, "{v}");
+    env.wait_done(RESTORE_BUCKET).await;
+}
+
+/// I9: the same without encryption: the change of the other write is kept.
+#[tokio::test]
+async fn a_failed_restore_after_another_write_keeps_that_write() {
+    common::expect_server_errors("the IAM step of the restore fails on purpose");
+    let dir = tempfile::tempdir().unwrap();
+    let barrier = dir.path().display().to_string();
+    let env = restore_env(&[("DGP_TEST_RESTORE_IAM_BARRIER", &barrier)]).await;
+    let zip = restore_zip(&env.backup().await, false, true);
+    let task = restore_at_barrier(&env, dir.path(), zip).await;
+    env.put_cache_size(77).await;
+    std::fs::write(dir.path().join("go"), b"").unwrap();
+    let (code, v) = task.await.unwrap();
+    assert!(code >= 400, "{code} {v}");
+    assert_eq!(env.cache_size().await, 77, "{v}");
+    assert_eq!(env.reencrypt_runs().await, 0);
+}

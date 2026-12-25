@@ -121,14 +121,12 @@ async fn full_restore_adopts_a_different_bootstrap_password() {
         .auth("BKDST", "BKDSTSECRET")
         .build()
         .await;
-    let resp = admin_http_client(&target.endpoint())
-        .await
-        .post(format!("{}/_/api/admin/backup", target.endpoint()))
-        .header("content-type", "application/zip")
-        .body(zip.to_vec())
-        .send()
-        .await
-        .unwrap();
+    let resp = crate::common::restore_confirmed(
+        &admin_http_client(&target.endpoint()).await,
+        &format!("{}/_/api/admin/backup", target.endpoint()),
+        zip.to_vec(),
+    )
+    .await;
     let status = resp.status();
     let body = resp.text().await.unwrap();
     assert_eq!(
@@ -374,14 +372,12 @@ async fn failed_iam_phase_rolls_back_config_and_password() {
         .build()
         .await;
     let ep = target.endpoint();
-    let resp = admin_http_client(&ep)
-        .await
-        .post(format!("{ep}/_/api/admin/backup"))
-        .header("content-type", "application/zip")
-        .body(zip)
-        .send()
-        .await
-        .unwrap();
+    let resp = crate::common::restore_confirmed(
+        &admin_http_client(&ep).await,
+        &format!("{ep}/_/api/admin/backup"),
+        zip,
+    )
+    .await;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.unwrap();
     assert!(!status.is_success(), "{status} {body}");
@@ -514,14 +510,12 @@ async fn full_backup_of_a_declarative_instance_restores_onto_a_fresh_one() {
         .build()
         .await;
     let ep = target.endpoint();
-    let resp = admin_http_client(&ep)
-        .await
-        .post(format!("{ep}/_/api/admin/backup"))
-        .header("content-type", "application/zip")
-        .body(zip)
-        .send()
-        .await
-        .unwrap();
+    let resp = crate::common::restore_confirmed(
+        &admin_http_client(&ep).await,
+        &format!("{ep}/_/api/admin/backup"),
+        zip,
+    )
+    .await;
     let status = resp.status();
     let body = resp.text().await.unwrap();
     assert!(status.is_success(), "{status} {body}");
@@ -579,13 +573,8 @@ async fn failed_restore_of_a_declarative_config_puts_the_iam_db_back() {
         .await
         .unwrap();
     assert_eq!(resp.status().as_u16(), 201);
-    let resp = admin
-        .post(format!("{ep}/_/api/admin/backup"))
-        .header("content-type", "application/zip")
-        .body(zip)
-        .send()
-        .await
-        .unwrap();
+    let resp =
+        crate::common::restore_confirmed(&admin, &format!("{ep}/_/api/admin/backup"), zip).await;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.unwrap();
     assert!(!status.is_success(), "{status} {body}");

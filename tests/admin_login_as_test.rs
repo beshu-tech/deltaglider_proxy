@@ -465,13 +465,12 @@ async fn an_iam_admin_restore_keeps_the_bootstrap_password() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
 
-    let resp = iam_admin
-        .post(format!("{ep}/_/api/admin/backup?mode=full"))
-        .header("content-type", "application/zip")
-        .body(zip.to_vec())
-        .send()
-        .await
-        .unwrap();
+    let resp = crate::common::restore_confirmed(
+        &iam_admin,
+        &format!("{ep}/_/api/admin/backup?mode=full"),
+        zip.to_vec(),
+    )
+    .await;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -535,13 +534,12 @@ async fn a_restore_that_keeps_the_admin_password_keeps_it() {
     let ep = target.endpoint();
     let boot = admin_http_client(&ep).await;
     for mode in ["config-only", "preserve-bootstrap"] {
-        let resp = boot
-            .post(format!("{ep}/_/api/admin/backup?mode={mode}"))
-            .header("content-type", "application/zip")
-            .body(zip.to_vec())
-            .send()
-            .await
-            .unwrap();
+        let resp = crate::common::restore_confirmed(
+            &boot,
+            &format!("{ep}/_/api/admin/backup?mode={mode}"),
+            zip.to_vec(),
+        )
+        .await;
         let status = resp.status();
         let body = resp.text().await.unwrap();
         assert_eq!(status, StatusCode::OK, "{mode}: {body}");

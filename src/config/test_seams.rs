@@ -138,6 +138,9 @@ pub struct TestSeams {
     /// `DGP_TEST_MAINTENANCE_DEFER_SECS`: how long a maintenance job waits
     /// after a deferral (production: 30 s), so a test sees the resume.
     pub maintenance_defer_secs: Option<i64>,
+    /// `DGP_TEST_RESTORE_IAM_BARRIER`: a dir; before its IAM step a full
+    /// restore writes `<dir>/reached`, then waits (≤30 s) for `<dir>/go`.
+    pub restore_iam_barrier: Option<std::path::PathBuf>,
 }
 
 /// S3's smallest part: the floor of the two copy seams, so a seam never
@@ -271,6 +274,9 @@ impl TestSeams {
                 .map(std::path::PathBuf::from),
             maintenance_defer_secs: lookup_parse::<i64>(env, "DGP_TEST_MAINTENANCE_DEFER_SECS")
                 .filter(|s| *s >= 1),
+            restore_iam_barrier: env("DGP_TEST_RESTORE_IAM_BARRIER")
+                .filter(|p| !p.is_empty())
+                .map(std::path::PathBuf::from),
         }
     }
 }
@@ -313,7 +319,20 @@ pub const SEAM_ENV_VARS: &[&str] = &[
     "DGP_TEST_DISK_MONITOR_FREE_PERCENT",
     "DGP_TEST_DISK_MONITOR_FREE_FILE",
     "DGP_TEST_MAINTENANCE_DEFER_SECS",
+    "DGP_TEST_RESTORE_IAM_BARRIER",
 ];
+
+/// The `DGP_TEST_RESTORE_IAM_BARRIER` wait of a restore between its config commit and its IAM step.
+pub async fn restore_iam_barrier() {
+    let Some(dir) = test_seams().restore_iam_barrier.as_deref() else {
+        return;
+    };
+    let _ = std::fs::write(dir.join("reached"), b"");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !dir.join("go").exists() && std::time::Instant::now() < end {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
 
 /// The wait of `DGP_TEST_PUT_FAIL_PART`: the parts before the failing one
 /// are on the backend by the time it fails.
@@ -413,8 +432,10 @@ mod tests {
             ("DGP_TEST_DISK_MONITOR_FREE_PERCENT", "8"),
             ("DGP_TEST_DISK_MONITOR_FREE_FILE", "/tmp/free"),
             ("DGP_TEST_MAINTENANCE_DEFER_SECS", "2"),
+            ("DGP_TEST_RESTORE_IAM_BARRIER", "/tmp/barrier"),
         ]);
         assert_eq!(t.put_fail_part, Some(3));
+        assert_eq!(t.restore_iam_barrier, Some("/tmp/barrier".into()));
         assert!(t.put_drop_complete_answer);
         assert_eq!(t.disk_monitor_free_percent, Some(8));
         assert_eq!(t.disk_monitor_free_file, Some("/tmp/free".into()));
