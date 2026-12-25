@@ -23,9 +23,9 @@ const REFUSAL = { applied: false, error: 'refused', storage_changes: [BUCKET], s
 
 describe('the sentences', () => {
   test('each class says what moves and nothing names a header or a flag', () => {
-    expect(storageChangeSentence(BUCKET)).toBe("Bucket 'releases' now maps to backend 'local-disk' (before: backend 'hetzner-fsn1'). Objects it holds elsewhere are not served until it maps there again.");
+    expect(storageChangeSentence(BUCKET)).toBe("Bucket 'releases' now maps to backend 'local-disk'. Before: backend 'hetzner-fsn1'. Objects it holds elsewhere are not served until it maps there again.");
     const removed = row({ class: 'backend', subject: "backend 'aws-dr'", token: 'backend:aws-dr', before: 'filesystem /d', after: 'is removed' });
-    expect(storageChangeSentence(removed)).toMatch(/^Backend 'aws-dr' is removed \(before: filesystem \/d\)\. Buckets that live there/);
+    expect(storageChangeSentence(removed)).toMatch(/^Backend 'aws-dr' is removed\. Before: filesystem \/d\. Buckets that live there/);
     const added = row({ class: 'backend', subject: "backend 'aws-dr'", token: 'backend:aws-dr', before: 'not configured', after: 'is added (filesystem /d)', shadows: true });
     expect(storageChangeSentence(added)).toMatch(/The router asks it before the kept backends that sort after it/);
     const route = row({ class: 'default_route', subject: 'the default backend', token: 'route:default', before: "'a'", after: "'b'" });

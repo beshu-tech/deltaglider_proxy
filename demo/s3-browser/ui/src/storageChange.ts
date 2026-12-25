@@ -40,13 +40,13 @@ export function coversText(c: StorageChange): string {
 export function storageChangeSentence(c: StorageChange): string {
   const covers = c.covers.length > 0 ? ` It covers ${coversText(c)}.` : '';
   if (c.class === 'bucket') {
-    return `${cap(c.subject)} now maps to ${c.after} (before: ${c.before}). Objects it holds elsewhere are not served until it maps there again.${covers}`;
+    return `${cap(c.subject)} now maps to ${c.after}. Before: ${c.before}. Objects it holds elsewhere are not served until it maps there again.${covers}`;
   }
   if (c.class === 'backend' && c.shadows) {
-    return `${cap(c.subject)} ${c.after} (before: ${c.before}). The router asks it before the kept backends that sort after it, so an unrouted bucket that also lives on one of them is served from it, and the objects there are not served.${covers}`;
+    return `${cap(c.subject)} ${c.after}. Before: ${c.before}. The router asks it before the kept backends that sort after it, so an unrouted bucket that also lives on one of them is served from it, and the objects there are not served.${covers}`;
   }
   if (c.class === 'backend') {
-    return `${cap(c.subject)} ${c.after} (before: ${c.before}). Buckets that live there may hold objects, and the proxy does not serve them until it points back.${covers}`;
+    return `${cap(c.subject)} ${c.after}. Before: ${c.before}. Buckets that live there may hold objects, and the proxy does not serve them until it points back.${covers}`;
   }
   return `The default backend changes from ${c.before} to ${c.after}. Buckets with no route that live on ${c.before} may be served from another backend.${covers}`;
 }

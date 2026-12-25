@@ -61,8 +61,9 @@ function emptyRequired(form: HTMLFormElement): string[] {
   return named.filter((f) => f.empty && f.label).map((f) => (named.filter((o) => o.label === f.label).length > 1 && f.group ? `${f.group} ${f.label}` : f.label));
 }
 
-/** A title longer than this does not fit between the two buttons of a phone header: it takes a row of its own. */
+/** A title longer than this, or a header whose title and two button labels are longer together, does not fit on one phone row: the title takes a row of its own. */
 const INLINE_TITLE_MAX = 24;
+const INLINE_HEAD_MAX = 40;
 
 const joinWords = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
@@ -139,7 +140,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
               if (action && variant !== 'destructive' && !action.isDisabled && !action.isPending) action.onPress();
             }}
           >
-            <div className={title.length > INLINE_TITLE_MAX ? 'kit-adialog__head kit-adialog__head--long' : 'kit-adialog__head'}>
+            <div className={title.length > INLINE_TITLE_MAX || title.length + (cancel?.label.length ?? 0) + (action?.label.length ?? 0) > INLINE_HEAD_MAX ? 'kit-adialog__head kit-adialog__head--long' : 'kit-adialog__head'}>
               <span className="kit-adialog__start">
                 {cancel && (
                   <Button variant="normal" onPress={() => requestClose(cancel.onPress)} isDisabled={cancel.isDisabled}>

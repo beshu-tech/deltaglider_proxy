@@ -234,3 +234,24 @@ for (const { name, colors: c } of ALL_THEMES) {
     assert.deepEqual(fails, []);
   });
 }
+
+// R24-4: the table cell tokens (primary, secondary, muted) on a row under the selected and hover tint, over the two surfaces a table sits on.
+// The accent share of each tint, read from theme.css: the dark block comes first (the XP style has its own solid colours).
+const tint = (name: 'selected' | 'hover') =>
+  [...readFileSync(join(__dirname, '..', 'theme.css'), 'utf8').matchAll(new RegExp(`--table-row-${name}: color-mix\\(in srgb, var\\(--dg-accent-blue\\) (\\d+)%`, 'g'))].map((m) => Number(m[1]) / 100);
+const SELECTED_ALPHA = { dark: tint('selected')[0], light: tint('selected')[1] };
+const HOVER_ALPHA = { dark: tint('hover')[0], light: tint('hover')[1] };
+for (const { name, colors: c, mode } of ALL_THEMES.filter((t) => t.style !== 'xp')) {
+  test(`${name}: text tokens reach 4.5:1 on a selected or hovered table row`, () => {
+    const fails: string[] = [];
+    for (const [state, alpha] of [['selected', SELECTED_ALPHA[mode]], ['hover', HOVER_ALPHA[mode]]] as const) {
+      for (const [sn, surface] of Object.entries({ BG_BASE: c.BG_BASE, BG_CARD: c.BG_CARD })) {
+        const row = flatten(c.ACCENT_BLUE + Math.round(alpha * 255).toString(16).padStart(2, '0'), surface);
+        for (const [tn, tc] of Object.entries({ TEXT_PRIMARY: c.TEXT_PRIMARY, TEXT_SECONDARY: c.TEXT_SECONDARY, TEXT_MUTED: c.TEXT_MUTED })) {
+          if (!meetsAA(ratio(tc, row))) fails.push(`${tn} ${tc} on ${state} row ${row} over ${sn}: ${ratio(tc, row).toFixed(2)}`);
+        }
+      }
+    }
+    assert.deepEqual(fails, []);
+  });
+}

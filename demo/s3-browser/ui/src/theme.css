@@ -189,7 +189,7 @@ code, kbd, pre, samp, .ant-typography code,
   --scrollbar-thumb: rgba(255, 255, 255, 0.08);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.14);
   --table-row-hover: color-mix(in srgb, var(--dg-accent-blue) 10%, transparent);
-  --table-row-selected: color-mix(in srgb, var(--dg-accent-blue) 17%, transparent);
+  --table-row-selected: color-mix(in srgb, var(--dg-accent-blue) 15%, transparent);
   --glass-bg: rgba(15, 23, 42, 0.6);
   --glass-border: rgba(255, 255, 255, 0.06);
   --surface-hover: rgba(255, 255, 255, 0.04);
@@ -238,7 +238,7 @@ code, kbd, pre, samp, .ant-typography code,
   --scrollbar-thumb: rgba(0, 0, 0, 0.12);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.2);
   --table-row-hover: color-mix(in srgb, var(--dg-accent-blue) 9%, transparent);
-  --table-row-selected: color-mix(in srgb, var(--dg-accent-blue) 15%, transparent);
+  --table-row-selected: color-mix(in srgb, var(--dg-accent-blue) 12%, transparent);
   --glass-bg: rgba(255, 255, 255, 0.7);
   --glass-border: rgba(0, 0, 0, 0.06);
   --surface-hover: rgba(0, 0, 0, 0.03);

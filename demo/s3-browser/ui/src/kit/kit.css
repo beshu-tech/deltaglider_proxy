@@ -1074,7 +1074,9 @@
 .kit-row__text:has(> .kit-row__sub, > .kit-row__below) > .kit-row__label {
   font-weight: 600;
 }
-.kit-row:has(> .kit-row__text > .kit-row__sub, > .kit-row__text > .kit-row__below) {
+.kit-row:has(> .kit-row__text > .kit-row__sub, > .kit-row__text > .kit-row__below),
+/* A long sentence keeps the room above and below it: the tick rows. */
+.kit-row--choice {
   padding-block: 8px;
 }
 .kit-row__below {

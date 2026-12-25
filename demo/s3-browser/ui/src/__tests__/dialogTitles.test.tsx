@@ -68,3 +68,21 @@ test('a destructive Dialog or ActionDialog without a target does not compile', (
   ];
   expect(fine).toHaveLength(2);
 });
+
+test('R24-6: a short title with two long button labels takes a row of its own on a phone', () => {
+  render(
+    <ActionDialog title="Import Settings YAML" onEscape={vi.fn()} cancel={{ label: 'Cancel', onPress: vi.fn() }} action={{ label: 'Confirm and Check Again', onPress: vi.fn() }}>
+      body
+    </ActionDialog>,
+  );
+  expect(screen.getByRole('heading', { name: 'Import Settings YAML' }).parentElement).toHaveClass('kit-adialog__head--long');
+});
+
+test('R24-6: a short title with short labels stays between the buttons', () => {
+  render(
+    <ActionDialog title="Import Settings YAML" onEscape={vi.fn()} cancel={{ label: 'Cancel', onPress: vi.fn() }} action={{ label: 'Check YAML', onPress: vi.fn() }}>
+      body
+    </ActionDialog>,
+  );
+  expect(screen.getByRole('heading', { name: 'Import Settings YAML' }).parentElement).not.toHaveClass('kit-adialog__head--long');
+});
