@@ -92,8 +92,10 @@ mod tests {
     /// R25-6: the second import of the old address said "restart required" for the address that runs.
     #[test]
     fn a_change_back_to_the_running_value_needs_no_restart() {
-        let mut running = Config::default();
-        running.listen_addr = addr("127.0.0.1:51352");
+        let running = Config {
+            listen_addr: addr("127.0.0.1:51352"),
+            ..Config::default()
+        };
         let bound = StartupBinding::of(&running);
         let mut pending = running.clone();
         pending.listen_addr = addr("127.0.0.1:51353");
