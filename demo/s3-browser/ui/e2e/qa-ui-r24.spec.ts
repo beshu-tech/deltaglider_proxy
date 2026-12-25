@@ -87,6 +87,7 @@ test('classic: Remove backend leaves only the tick dialog; its ticks are reachab
   await shot(page, 'r24-1-classic-tick');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText(/did not remove the backend|is removed\. Before:/)).toHaveCount(0);
   expect(await backendNames(page)).toContain('zscratch-a');
   // Again: tick, Apply, and the backend is gone.
   await card.locator('button:has(svg)').filter({ hasText: /^$/ }).last().click();
@@ -113,8 +114,9 @@ test('next: Remove Backend opens the tick dialog over it; the ticks are reachabl
   await page.keyboard.press('Escape');
   await expect(tick).toBeHidden();
   await shot(page, 'r24-1-next-after-esc');
-  // What is left is the confirm of the page, never a second tick dialog.
-  await expect(page.getByRole('alertdialog', { name: 'Apply the Change?' })).toHaveCount(0);
+  // A cancel is no error: the confirm closes with it, and nothing red shows.
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(page.getByText(/is removed\. Before:/)).toHaveCount(0);
   expect(await backendNames(page)).toContain('zscratch-b');
 });
 
