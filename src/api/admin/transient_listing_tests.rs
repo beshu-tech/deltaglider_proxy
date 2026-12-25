@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! No admin listing shows a `__dgmigrate_*` staging route: one table over every listing.
 
 use super::config::{get_config, get_section};

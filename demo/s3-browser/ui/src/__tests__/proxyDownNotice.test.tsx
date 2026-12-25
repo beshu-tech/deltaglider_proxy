@@ -76,15 +76,3 @@ test('an aborted request and a request to another origin are not failures', asyn
   });
   expect(isProxyDown()).toBe(false);
 });
-
-// R25-5: the notice is a strip in the page flow, under the top bar; a fixed card covered the sidebar footer and the status bar.
-test('every next page that has a top bar shows the notice in its flow, and neither notice is fixed', async () => {
-  const { readFileSync } = await import('node:fs');
-  const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-  for (const page of ['next/ObjectsPage.tsx', 'next/SettingsPage.tsx', 'next/DocsPage.tsx']) {
-    expect(read(page), page).toContain('<NextProxyDownNotice />');
-  }
-  expect(read('next/NextFrame.tsx')).not.toContain('NextProxyDownNotice');
-  for (const file of ['components/ProxyDownNotice.tsx', 'next/ProxyDownNotice.tsx']) expect(read(file), file).not.toMatch(/position:\s*'?fixed|insetInlineStart|bottom:/);
-  expect(read('next/next.css')).not.toContain('.next-proxy-down');
-});

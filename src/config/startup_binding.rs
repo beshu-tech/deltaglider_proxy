@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What this process bound at startup. Each field is read once at boot, so a change is live only after a restart.
 
 use super::{Config, TlsConfig};
