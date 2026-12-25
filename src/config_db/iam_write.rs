@@ -12,22 +12,19 @@ use super::auth_providers::{
 use super::restore::{BootstrapPair, IamBackup, IamRestoreMode, ImportResult};
 use super::{ConfigDb, ConfigDbError};
 use crate::api::admin::row_version::CheckedRow;
+use crate::api::admin::SessionActor;
 use crate::iam::{
     CurrentIam, EmptyIamOutcome, Group, IamDiff, IamIndex, IamUser, Permission, ReconcileStats,
 };
 use crate::session::AuthMethod;
 use rusqlite::Connection;
-use std::net::IpAddr;
 use tracing::warn;
 
 /// Who writes: an admin session (judged), or a named unattended writer.
 #[derive(Debug, Clone)]
 pub enum WriteActor {
-    /// An admin session: `method` as the session will be after the write.
-    Session {
-        method: AuthMethod,
-        client_ip: Option<IpAddr>,
-    },
+    /// An admin session; only `AdminSessionCheck::write_actor` makes one.
+    Session(SessionActor),
     Unattended(Unattended),
 }
 
@@ -55,28 +52,16 @@ impl WriteActor {
     /// signs in with `old` signs in with `new` from then on.
     pub fn after_key_change(self, old: &str, new: &str) -> Self {
         match self {
-            Self::Session {
-                method: AuthMethod::IamLoginAs { access_key_id },
-                client_ip,
-            } if access_key_id == old => Self::Session {
-                method: AuthMethod::IamLoginAs {
-                    access_key_id: new.to_string(),
-                },
-                client_ip,
-            },
+            Self::Session(s) => Self::Session(s.after_key_change(old, new)),
             other => other,
         }
     }
 
     /// The session to judge; `None` for the bootstrap password (always an admin) and unattended writers.
-    fn judged(&self) -> Option<(&AuthMethod, Option<IpAddr>)> {
+    fn judged(&self) -> Option<&SessionActor> {
         match self {
-            Self::Session {
-                method: AuthMethod::Bootstrap,
-                ..
-            }
-            | Self::Unattended(_) => None,
-            Self::Session { method, client_ip } => Some((method, *client_ip)),
+            Self::Session(s) => s.judged_method().map(|_| s),
+            Self::Unattended(_) => None,
         }
     }
 }
@@ -197,13 +182,14 @@ impl ConfigDb {
     ) -> Result<R, E> {
         let sp = Savepoint::begin(&self.conn)?;
         let value = f(&IamTx { db: self })?;
-        if let Some((method, client_ip)) = actor.judged() {
+        if let Some(session) = actor.judged() {
+            let method = session.method();
             let users = self.load_users()?;
             let target = principal_id(method, &users);
             // An empty user set judges the same under every outcome: no IAM principal is an admin.
             let after =
                 IamIndex::build_iam_state(users, self.load_groups()?, EmptyIamOutcome::DenyAll);
-            if !crate::api::admin::session_principal_is_admin(method, &after, client_ip) {
+            if !session.is_admin_in(&after) {
                 drop(sp);
                 let users = self.load_users()?;
                 let name = target
@@ -255,12 +241,12 @@ mod tests {
     }
 
     fn session(ak: &str) -> WriteActor {
-        WriteActor::Session {
-            method: AuthMethod::IamLoginAs {
+        WriteActor::Session(SessionActor::for_tests(
+            AuthMethod::IamLoginAs {
                 access_key_id: ak.into(),
             },
-            client_ip: Some("127.0.0.1".parse().unwrap()),
-        }
+            Some("127.0.0.1".parse().unwrap()),
+        ))
     }
 
     const SECRET: &str = "a-usable-secret-0123456789abcdef";
@@ -400,10 +386,7 @@ mod tests {
             }
             // The bootstrap password and an unattended writer are not judged.
             for actor in [
-                WriteActor::Session {
-                    method: AuthMethod::Bootstrap,
-                    client_ip: None,
-                },
+                WriteActor::Session(SessionActor::for_tests(AuthMethod::Bootstrap, None)),
                 WriteActor::unattended(Unattended::Replace),
             ] {
                 let db = super::tests::db();
@@ -446,13 +429,13 @@ mod tests {
         db.test_iam()
             .set_user_group_memberships(me.id, &[g.id])
             .unwrap();
-        let actor = WriteActor::Session {
-            method: AuthMethod::External {
+        let actor = WriteActor::Session(SessionActor::for_tests(
+            AuthMethod::External {
                 provider_name: "idp".into(),
                 user_id: me.id,
             },
-            client_ip: None,
-        };
+            None,
+        ));
         let r = db.iam_write(&actor, |tx| tx.set_user_group_memberships(me.id, &[]));
         assert_eq!(refused_name(r).as_deref(), Some("ext"));
         assert!(db

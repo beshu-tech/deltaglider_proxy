@@ -60,10 +60,54 @@ impl AdminSessionCheck {
     /// The session as a judged IAM writer; 401 when the session lapsed.
     pub fn write_actor(&self) -> Result<WriteActor, AdminError> {
         let method = self.auth_method().ok_or_else(unauthorized)?;
-        Ok(WriteActor::Session {
+        Ok(WriteActor::Session(SessionActor {
             method,
             client_ip: self.client_ip,
-        })
+        }))
+    }
+}
+
+/// An admin session as a judged IAM writer. The fields are private to this
+/// module, so only `AdminSessionCheck::write_actor` makes one.
+#[derive(Debug, Clone)]
+pub struct SessionActor {
+    /// How the session signs in, as it will after the write.
+    method: AuthMethod,
+    client_ip: Option<IpAddr>,
+}
+
+impl SessionActor {
+    pub(crate) fn method(&self) -> &AuthMethod {
+        &self.method
+    }
+
+    /// The method to judge; `None` for the bootstrap password, which is always an admin.
+    pub(crate) fn judged_method(&self) -> Option<&AuthMethod> {
+        (!matches!(self.method, AuthMethod::Bootstrap)).then_some(&self.method)
+    }
+
+    /// Whether the session is an admin for its next request under `after`.
+    pub(crate) fn is_admin_in(&self, after: &IamState) -> bool {
+        session_principal_is_admin(&self.method, after, self.client_ip)
+    }
+
+    /// A session that signs in with `old` signs in with `new` after a key change.
+    pub(crate) fn after_key_change(self, old: &str, new: &str) -> Self {
+        match &self.method {
+            AuthMethod::IamLoginAs { access_key_id } if access_key_id == old => Self {
+                method: AuthMethod::IamLoginAs {
+                    access_key_id: new.to_string(),
+                },
+                client_ip: self.client_ip,
+            },
+            _ => self,
+        }
+    }
+
+    /// Test fixtures judge a chosen session.
+    #[cfg(test)]
+    pub(crate) fn for_tests(method: AuthMethod, client_ip: Option<IpAddr>) -> Self {
+        Self { method, client_ip }
     }
 }
 

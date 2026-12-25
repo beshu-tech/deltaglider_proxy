@@ -54,6 +54,8 @@ pub use error::AdminError;
 
 // Re-export everything so external code doesn't need import changes.
 pub use audit::{get_audit, get_encryption_witness, publish_encryption_witness};
+pub use auth::SessionActor;
+pub(crate) use auth::SessionWriter;
 pub use auth::{
     browser_session_connect, check_session, clear_s3_session_creds, get_s3_session_creds, login,
     login_as, logout, open_browser_connect, require_admin_gui_session, require_bulk_session,
@@ -61,7 +63,6 @@ pub use auth::{
     set_s3_session_creds, whoami, BrowserSessionConnectRequest, LoginAsRequest, LoginResponse,
     OpenBrowserConnectRequest, ResolveIamIdentityRequest, SessionResponse, WhoamiResponse,
 };
-pub(crate) use auth::{session_principal_is_admin, SessionWriter};
 pub use backends::{
     bucket_encryption_preview, create_backend, create_bucket_on_backend, delete_backend,
     legacy_key_usage, list_backends, list_bucket_origins, probe_backend, probe_backend_capability,
