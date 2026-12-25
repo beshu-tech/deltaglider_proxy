@@ -10,7 +10,6 @@ import {
   isStaleVersion,
   validateConfigYaml,
   validateFullIamYaml,
-  validateSection,
   type ConfigApplyResponse,
   type EncryptionDowngrade,
   type ConfirmHeaders,
@@ -18,8 +17,7 @@ import {
   type SectionApplyResponse,
   type SectionName,
 } from '../adminApi';
-import { applySection } from '../applySection';
-import { confirmLoop } from '../confirmBroker';
+import { applySection, dryRunSection } from '../applySection';
 import { isSessionExpired } from '../errorHandling';
 import { storageRows, type StorageRefusal } from '../storageChange';
 
@@ -64,7 +62,7 @@ async function reviewSection<S, T, X>(
   const { body: current, version } = await getSectionVersioned<T>(section);
   const planned = build({ section: current, extra: (await extra?.()) as X });
   // Storage rows are confirmed in the dry run; the write sends the same confirmations.
-  const { answer: plan, confirm } = await confirmLoop((c) => validateSection(section, planned.body, c), planned.confirm);
+  const { answer: plan, confirm } = await dryRunSection(section, planned.body, planned.confirm);
   return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm, shown: planned.shown } } : { ok: false, error: plan.error, downgrades: plan.encryption_downgrades };
 }
 

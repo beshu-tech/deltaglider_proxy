@@ -8,6 +8,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BucketEncryptionGroup from '../components/BucketEncryptionGroup';
+import { StorageConfirmHost } from '../components/StorageConfirmHost';
 import type { EffectiveEncryption } from '../adminApi';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
@@ -102,6 +103,33 @@ test('a pin that makes an alias active sends no self-confirmation', async () => 
   expect((validate.body as { buckets: Record<string, { backend?: string }> }).buckets['db-archive'].backend).toBe('hetzner-fsn1');
   // The row goes to the review: the user ticks it.
   expect(validate.headers['x-dgp-confirm-storage-change']).toBeUndefined();
+});
+
+test('a refused dry run of an alias pin asks the host; the ticks resend the dry run and the PUT with all@', async () => {
+  const ALL = 'all@d9';
+  const row = { class: 'bucket', subject: "bucket 'db-archive'", token: 'bucket:db-archive', covers: ["bucket 'db-archive'", "the unrouted bucket 'logs' on 'hetzner-fsn1'"], before: 'unrouted', after: "bucket 'logs' on backend 'hetzner-fsn1'", confirmed: false };
+  http.on('POST', VALIDATE, (req) => () =>
+    req.headers['x-dgp-confirm-storage-change'] === ALL
+      ? json({ ok: true, warnings: [], diff: { storage: { 'buckets.db-archive.backend': { before: null, after: 'hetzner-fsn1' } } } })
+      : json({ ok: false, warnings: [], error: 'config refused', storage_changes: [row], storage_confirm_all: ALL }, 422));
+  const user = userEvent.setup();
+  served = eff({ pinned: false, pin_confirms_itself: false });
+  renderWithQuery(<><BucketEncryptionGroup bucket="db-archive" eff={served} onApplied={vi.fn()} blockedReason={null} /><StorageConfirmHost /></>);
+  await user.click(screen.getByText('Encrypt with a bucket key'));
+  const key = (screen.getByLabelText('Generated key') as HTMLTextAreaElement).value;
+  await user.type(screen.getByLabelText('Last 6 characters of the key'), key.slice(-6));
+  const review = screen.getByRole('button', { name: 'Review & apply' });
+  await waitFor(() => expect(review).toBeEnabled());
+  await user.click(review);
+  const ask = await screen.findByRole('dialog', { name: 'Stored Objects Not Served' });
+  await user.click(within(ask).getByRole('checkbox', { name: /now maps to bucket 'logs'/ }));
+  await user.click(within(ask).getByRole('button', { name: 'Apply' }));
+  await waitFor(() => expect(http.callsTo('POST', VALIDATE)).toHaveLength(2));
+  expect(http.callsTo('POST', VALIDATE).map((c) => c.headers['x-dgp-confirm-storage-change'])).toEqual([undefined, ALL]);
+  const apply = await screen.findByText('Review changes before applying');
+  await user.click(within(apply.closest('.ant-modal') as HTMLElement).getByRole('button', { name: /Apply/ }));
+  await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
+  expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-storage-change']).toBe(ALL);
 });
 
 test('off on an encrypted bucket is confirmed and carries the downgrade header', async () => {

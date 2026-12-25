@@ -420,7 +420,7 @@ impl Config {
             }
             // n1, the other way: a dropped alias route shows that bucket again.
             if oreal != name.as_str()
-                && oreal != nreal
+                && (oreal.as_str(), ob.as_str()) != (nreal.as_str(), nb.as_str())
                 && routed(op)
                 && !old.buckets.contains_key(&oreal)
                 && !self.buckets.contains_key(&oreal)

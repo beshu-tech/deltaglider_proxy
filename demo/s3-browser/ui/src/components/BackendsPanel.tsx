@@ -18,10 +18,11 @@ import { isGone } from '../adminFailure';
 import { focusFirstInvalid } from '../kit/focus';
 import { backendNameError } from '../next/backendsView';
 import { confirmDiscardEdits, NEW_BACKEND_DIRTY_KEY, useDirtyFlag } from '../useDirtyFlag';
-import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, getSectionVersioned, validateSection } from '../adminApi';
+import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, getSectionVersioned } from '../adminApi';
 import type { PlainError } from '../adminApi';
 import PlainErrorAlert from './PlainErrorAlert';
-import { applySection, persistFailureText, sectionApplyErrorText } from '../applySection';
+import { applySection, dryRunSection, persistFailureText, sectionApplyErrorText } from '../applySection';
+import { storageRows } from '../storageChange';
 import { useAdminConfig } from '../queries/config';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import CreateBucketModal from './CreateBucketModal';
@@ -70,9 +71,11 @@ async function reviewConversions(
   title: string,
   okText: string,
   body: unknown,
-  confirm: ConfirmHeaders | undefined,
+  asked: ConfirmHeaders | undefined,
 ): Promise<ConfirmHeaders | undefined | null> {
-  const plan = await validateSection('storage', body, confirm);
+  const { answer: plan, confirm } = await dryRunSection('storage', body, asked);
+  // The storage review was cancelled: nothing is applied.
+  if (!plan.ok && storageRows(plan).length > 0) return null;
   const text = conversionCountText(plan.conversion_preview);
   if (!plan.ok || !text) return confirm;
   // The dialog's content is static: the box reports into a local.

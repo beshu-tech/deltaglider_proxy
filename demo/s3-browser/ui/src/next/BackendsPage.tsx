@@ -7,11 +7,11 @@ import {
   deleteBackend,
   getSectionVersioned,
   probeBackend,
-  validateSection,
   type BackendInfo,
   type ConfirmHeaders,
 } from '../adminApi';
-import { applySection, sectionApplyErrorText } from '../applySection';
+import { applySection, dryRunSection, sectionApplyErrorText } from '../applySection';
+import { storageRows } from '../storageChange';
 import { backendKind } from '../backendSummary';
 import { backendBucketCountText, backendBucketCounts, bucketsWhoseEncryptionChanged, dominantTransition, type ReencryptTransition } from '../bucketEncryption';
 import { buildClearLegacySectionBody } from '../backendEncryptionPayload';
@@ -150,7 +150,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const [testing, setTesting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [askDefault, setAskDefault] = useState<{ from: string; version: string | null } | null>(null);
+  const [askDefault, setAskDefault] = useState<{ from: string; version: string | null; confirm: ConfirmHeaders | undefined } | null>(null);
   const [encrypting, setEncrypting] = useState<'change' | 'rotate' | null>(null);
   const [proposal, setProposal] = useState<{ buckets: string[]; transition: ReencryptTransition } | null>(null);
   const editReasonId = useId();
@@ -189,11 +189,16 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         confirm = pending.confirm;
       } else {
         ({ version } = await getSectionVersioned('storage'));
-        const plan = await validateSection('storage', body);
-        if (!plan.ok && /route:default/.test(plan.error ?? '')) {
-          setAskDefault({ from: currentDefault ?? '', version });
+        const dry = await dryRunSection('storage', body);
+        const plan = dry.answer;
+        // The plaintext question only for a downgrade of the default route, never for its storage row.
+        if (!plan.ok && plan.encryption_downgrades?.some((d) => d.kind === 'default_route')) {
+          setAskDefault({ from: currentDefault ?? '', version, confirm: dry.confirm });
           return null;
         }
+        // The storage review was cancelled: nothing is written.
+        if (!plan.ok && storageRows(plan).length > 0) return null;
+        confirm = dry.confirm;
       }
       try {
         const res = await applySection(qc, 'storage', body, version, confirm);
@@ -490,8 +495,9 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         onCancel={() => setAskDefault(null)}
         onAction={() => {
           const version = askDefault?.version ?? null;
+          const asked = askDefault?.confirm;
           setAskDefault(null);
-          confirmNext.current = { confirm: { routeDefault: true }, version };
+          confirmNext.current = { confirm: { ...asked, routeDefault: true }, version };
           void makeDefault.set(true);
         }}
       >

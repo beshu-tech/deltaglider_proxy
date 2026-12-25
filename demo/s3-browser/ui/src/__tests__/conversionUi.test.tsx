@@ -13,6 +13,7 @@ import BackendEncryptionEditor from '../components/BackendEncryptionEditor';
 import BackendsPanel from '../components/BackendsPanel';
 import BucketEncryptionGroup from '../components/BucketEncryptionGroup';
 import PurgeVersionsBox from '../components/PurgeVersionsBox';
+import { StorageConfirmHost } from '../components/StorageConfirmHost';
 import type { ConversionView, EffectiveEncryption } from '../adminApi';
 import { NavigationContext } from '../NavigationContext';
 import { json, mockFetch } from '../test/fetchMock';
@@ -307,6 +308,40 @@ test('a backend over a versioned bucket: the ticked purge box sends the purge he
   await user.click(within(dialog).getByRole('button', { name: 'Encrypt' }));
   await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
   expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-purge-plaintext-versions']).toBe('true');
+});
+
+test('a backend encryption dry run refused for storage rows asks the host first; the PUT carries all@', async () => {
+  const ALL = 'all@bb';
+  const row = { class: 'backend', subject: "backend 'hetzner-fsn1'", token: 'backend:hetzner-fsn1', covers: [], before: 's3 https://fsn1.example', after: 'is relocated', confirmed: false };
+  const backend = {
+    name: 'hetzner-fsn1', backend_type: 's3', path: null, endpoint: 'https://fsn1.example', region: 'eu-central-1',
+    force_path_style: true, has_credentials: true,
+    encryption: { mode: 'none', has_key: false, shim_active: false },
+  };
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
+  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
+  http.on('GET', '/_/api/admin/backends', json({ backends: [backend], default_backend: 'hetzner-fsn1' }));
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', backend_name: 'hetzner-fsn1', effective_encryption: eff() }] }));
+  http.on('GET', SECTION, json({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
+  http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
+  http.on('POST', VALIDATE, (req) => () =>
+    req.headers['x-dgp-confirm-storage-change'] === ALL
+      ? json({ ok: true, conversion_preview: [{ bucket: 'releases', objects: 5, more: false, versioned: false }] })
+      : json({ ok: false, error: 'config refused', storage_changes: [row], storage_confirm_all: ALL }, 422));
+  const user = userEvent.setup();
+  renderWithQuery(<><BackendsPanel /><StorageConfirmHost /></>);
+  await user.click(within(await screen.findByTestId('encryption-mode-select')).getByRole('combobox'));
+  await user.click(await screen.findByText('AES-256-GCM (proxy-side)', { selector: '.ant-select-item-option-content' }));
+  await user.click(screen.getByTestId('encryption-key-stored'));
+  await user.click(screen.getByRole('button', { name: 'Apply encryption change' }));
+  const ask = await screen.findByRole('dialog', { name: 'Stored Objects Not Served' });
+  await user.click(within(ask).getByRole('checkbox', { name: /is relocated/ }));
+  await user.click(within(ask).getByRole('button', { name: 'Apply' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Encrypt backend hetzner-fsn1?' });
+  await user.click(within(dialog).getByRole('button', { name: 'Encrypt' }));
+  await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
+  expect(http.callsTo('POST', VALIDATE).map((c) => c.headers['x-dgp-confirm-storage-change'])).toEqual([undefined, ALL]);
+  expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-storage-change']).toBe(ALL);
 });
 
 /** The visual review's bug: a job that finished left "encrypting…" on the

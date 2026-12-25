@@ -114,6 +114,7 @@ export const SETUP_TEXT = {
   changesChecking: 'Checking what changes…',
   changesNone: 'Nothing changes: the proxy already has these settings.',
   /** The caption of the storage rows in the review (no final period). */
+  reviewMoved: 'The configuration changed while the review checked it. Go back one step, then come back to check again.',
   storageNote: 'Apply asks you to tick each change. Nothing is deleted: the objects stay where they are, and the proxy does not serve them from the new place',
   copyNote: 'The copy holds the secret keys only while they show. Use Show secrets before you copy, or type the keys into the file.',
   nextHeading: 'What happens next',

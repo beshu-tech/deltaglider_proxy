@@ -37,8 +37,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { BackendCapabilityVerdict, EffectiveEncryption, SectionApplyResponse } from '../adminApi';
 import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import AtomicWritesNotice from './AtomicWritesNotice';
-import { ConfigConflictError, getBucketOrigins, getSectionVersioned, validateSection } from '../adminApi';
-import { applySection, persistFailureText, sectionApplyErrorText } from '../applySection';
+import { ConfigConflictError, getBucketOrigins, getSectionVersioned } from '../adminApi';
+import { applySection, dryRunSection, persistFailureText, sectionApplyErrorText } from '../applySection';
 import {
   bucketEncryptionBody,
   choiceBlocked,
@@ -241,10 +241,10 @@ export default function BucketEncryptionGroup({
       const { version } = await getSectionVersioned('storage');
       const now = await readNow();
       const body = bucketEncryptionBody(bucket, now, change);
-      const confirm = confirmFor(bucket, now, change);
-      const response = await validateSection('storage', body, confirm);
+      // Storage rows are confirmed in the dry run; the write sends the same confirmations.
+      const { answer: response, confirm } = await dryRunSection('storage', body, confirmFor(bucket, now, change));
       setPurge(false);
-      setDialog({ response, change, body, version, confirm, eff: now });
+      setDialog({ response, change, body, version, confirm: confirm ?? {}, eff: now });
     } catch (e) {
       setError(plainError(e, 'The proxy refused the change.'));
     } finally {

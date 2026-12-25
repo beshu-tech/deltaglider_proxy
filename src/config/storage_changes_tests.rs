@@ -71,6 +71,17 @@ fn dropping_an_alias_route_covers_the_bucket_it_hid() {
     assert_eq!(tokens(&rows), ["bucket:y"]);
     assert!(rows[0].covers.iter().any(|c| c.contains("'logs' on 'b'")));
     assert!(!rows[0].confirms_own_pin());
+    // The alias stays, the backend moves: the old hidden bucket shows again.
+    let moved = abc("  buckets:\n    y: { backend: a, alias: logs }\n");
+    let covers = &moved.storage_changes(&aliased)[0].covers;
+    assert!(
+        covers.iter().any(|c| c.contains("'logs' on 'b'")),
+        "{covers:?}"
+    );
+    assert!(
+        covers.iter().any(|c| c.contains("'logs' on 'a'")),
+        "{covers:?}"
+    );
 }
 
 /// B1: an unrouted bucket may live on any backend of the old config.

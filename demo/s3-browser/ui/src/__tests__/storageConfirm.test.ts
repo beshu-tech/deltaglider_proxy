@@ -1,6 +1,6 @@
 // A config change that moves where stored objects are served: the texts, the header and the one confirm loop.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { confirmHeaderMap } from '../adminApi';
 import { confirmLoop, registerStorageAsker, withStorageConfirm, type StorageAsk } from '../confirmBroker';
@@ -127,7 +127,7 @@ const WRITERS: Array<[string, string, RegExp]> = [
   ['adminApi/backends.ts', 'createBackend', /withStorageConfirm\(/],
   ['adminApi/backends.ts', 'deleteBackend', /withStorageConfirm\(/],
   ['hooks/useSetupWizard.ts', 'useSetupWizard', /withStorageConfirm\(\(c\) => applySetup\(/],
-  ['useSectionEditor.ts', 'useSectionEditor', /confirmLoop\(\(c\) => validateSection</],
+  ['applySection.ts', 'dryRunSection', /confirmLoop\(\(c\) => validateSection</],
   ['next/settingWrite.ts', 'sectionListTarget', /put: \(value, version\) => applySection\(/],
 ];
 test.each(WRITERS)('%s %s answers storage refusals through the confirm loop', (file, fn, pattern) => {
@@ -150,6 +150,18 @@ test.each(CLIENTS)('%s %s takes the confirmation headers', (file, fn) => {
   expect(body(file, fn)).toMatch(/confirm\??: ConfirmHeaders/);
 });
 
-test('the section review runs its dry run through the confirm loop', () => {
-  expect(readFileSync(join(SRC, 'next/reviewedWrite.ts'), 'utf8')).toMatch(/confirmLoop\(\(c\) => validateSection\(/);
+/** Every source file under src/, test files left out. */
+function sources(dir = SRC): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) return e.name === '__tests__' || e.name === 'test' ? [] : sources(p);
+    return /\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [p] : [];
+  });
+}
+
+test('only dryRunSection sends a section dry run, so every dry run answers storage rows through the host', () => {
+  const callers = sources()
+    .filter((f) => /\bvalidateSection\s*(<[^>]*>)?\(/.test(readFileSync(f, 'utf8').replace(/export async function validateSection/, '')))
+    .map((f) => relative(SRC, f));
+  expect(callers).toEqual(['applySection.ts']);
 });

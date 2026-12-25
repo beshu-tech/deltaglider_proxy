@@ -10,7 +10,7 @@
  *
  * ## Contract
  *
- * - The parent first calls `validateSection(name, body)` and renders
+ * - The parent first calls `dryRunSection(name, body)` and renders
  *   this dialog with the returned `response` prop.
  * - On confirm, the parent calls `putSection(name, body)` (not this
  *   component's responsibility).

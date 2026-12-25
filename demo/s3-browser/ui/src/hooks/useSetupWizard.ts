@@ -158,11 +158,14 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
         const storage = storageRows(r);
         const all = (r as StorageRefusal).storage_confirm_all;
         // Refused only for rows: a dry run with every row confirmed runs the other checks (nothing applies).
-        const again = r.error && storage.length > 0 && all ? validateSetup(asked, { storageAll: all }) : Promise.resolve(r);
-        return again.then((rest) => ({ rest, storage }));
+        const recheck = !!(r.error && storage.length > 0 && all);
+        const again = recheck ? validateSetup(asked, { storageAll: all }) : Promise.resolve(r);
+        // Rows again after the confirmed dry run: the configuration moved in between.
+        return again.then((rest) => ({ rest, storage, moved: recheck && storageRows(rest).length > 0 }));
       })
       .then(
-        ({ rest, storage }) => show(rest.error ? { kind: 'failed', text: rest.error } : { kind: 'ready', changes: rest.changes ?? [], bootstrapKeysSign: rest.bootstrap_keys_sign !== false, storage }),
+        ({ rest, storage, moved }) =>
+          show(moved ? { kind: 'failed', text: SETUP_TEXT.reviewMoved } : rest.error ? { kind: 'failed', text: rest.error } : { kind: 'ready', changes: rest.changes ?? [], bootstrapKeysSign: rest.bootstrap_keys_sign !== false, storage }),
         (e) => show({ kind: 'failed', text: plainError(e, 'The proxy could not check what changes.').text }),
       );
     return () => {

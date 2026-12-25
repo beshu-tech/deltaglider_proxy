@@ -44,9 +44,8 @@ import { message } from './toast';
 import { AnswerFooter } from './components/AnswerFooter';
 import { useQueryClient } from '@tanstack/react-query';
 import type { SectionApplyResponse, SectionName } from './adminApi';
-import { ConfigConflictError, getSectionVersioned, validateSection } from './adminApi';
-import { SECTION_CONFLICT_TITLE, applySection, persistFailureText } from './applySection';
-import { confirmLoop } from './confirmBroker';
+import { ConfigConflictError, getSectionVersioned } from './adminApi';
+import { SECTION_CONFLICT_TITLE, applySection, dryRunSection, persistFailureText } from './applySection';
 import type { ConfirmHeaders } from './adminApi/core';
 import { onSectionVersionAdvanced } from './sectionVersionBus';
 import { useApplyHandler, useDirtySection } from './useDirtySection';
@@ -292,7 +291,7 @@ export function useSectionEditor<Wire, Local = Wire>(
     // An expired session is handled below us: adminFetch asks to sign in
     // again and re-sends the same snapshot (sessionRelogin.ts).
     try {
-      const { answer: resp, confirm } = await confirmLoop((c) => validateSection<Wire>(section, snapshot, c));
+      const { answer: resp, confirm } = await dryRunSection<Wire>(section, snapshot);
       pendingConfirm.current = confirm;
       setApplyResponse(resp);
       pendingLocalRef.current = value;

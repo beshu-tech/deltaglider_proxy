@@ -207,6 +207,14 @@ test('setup: the review lists the rows; Save asks the host and sends the setup a
   expect(http.callsTo('POST', '/_/api/admin/config/setup/validate').map((c) => c.headers[HEADER])).toEqual([undefined, ALL]);
 });
 
+test('setup: rows that change between the two dry runs say so, not the raw refusal', async () => {
+  setupConfig();
+  http.on('POST', '/_/api/admin/config/setup/validate', () => json({ applied: false, error: 'refused', storage_changes: ROWS, storage_confirm_all: 'all@other', ...SETUP_OK }, 422));
+  await toReview(() => {});
+  expect(await screen.findByText(/The configuration changed while the review checked it/)).toBeInTheDocument();
+  expect(screen.queryByText(/^refused$/)).toBeNull();
+});
+
 test('setup: a check that fails after the rows are confirmed shows on the review, not "ready"', async () => {
   setupConfig();
   http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ applied: false, error: 'backend default has no atomic writes', ...SETUP_OK }, 422)));
