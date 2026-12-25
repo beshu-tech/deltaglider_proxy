@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Backup zips for restore tests: edit a part, and restore with the storage rows confirmed.
 use serde_json::{json, Value};
 
