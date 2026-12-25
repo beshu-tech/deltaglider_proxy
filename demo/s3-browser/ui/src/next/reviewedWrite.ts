@@ -64,7 +64,7 @@ async function reviewSection<S, T, X>(
   // Storage rows and downgrades are confirmed in the dry run; the write sends the same confirmations.
   const { answer: plan, confirm, cancelled } = await dryRunSection(section, planned.body, planned.confirm);
   if (cancelled) return { ok: false, cancelled: true, error: undefined };
-  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm, shown: planned.shown } } : { ok: false, error: plan.error };
+  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm, shown: planned.shown } } : { ok: false, error: plan.error, downgrades: plan.encryption_downgrades };
 }
 
 /** The write of a reviewed change. `purge` adds the option of the same write; it is no part of the review. */

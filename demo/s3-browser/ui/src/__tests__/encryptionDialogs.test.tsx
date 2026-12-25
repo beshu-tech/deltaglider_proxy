@@ -227,6 +227,17 @@ describe('Backend: refusals stay in the dialog', () => {
     expect(puts()).toHaveLength(0);
   });
 
+  test('with no confirm host, a review refused for a downgrade names the downgrade in the dialog', async () => {
+    const DOWN = { subject: 'releases', token: 'releases', kind: 'bucket', name: 'releases', before: 'sse-s3' };
+    http.on('POST', `${SECTION}/validate`, json({ ok: false, error: 'refused', encryption_downgrades: [DOWN] }, 422));
+    const user = userEvent.setup();
+    backendDialog();
+    await user.click(screen.getByRole('radio', { name: /S3-Managed/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('New objects in bucket releases will be stored without encryption.');
+    expect(puts()).toHaveLength(0);
+  });
+
   test('a stale section (409) returns to the choice with the reason; Review checks the new version', async () => {
     http.on('POST', `${SECTION}/validate`, () => plan());
     http.on('PUT', SECTION, json({ error: 'stale' }, 409));

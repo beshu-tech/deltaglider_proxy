@@ -2,8 +2,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { confirmHeaderMap } from '../adminApi';
-import { confirmLoop, registerStorageAsker, withStorageConfirm, type StorageAsk } from '../confirmBroker';
+import { confirmHeaderMap, createBackend, createBucketOnBackend, deleteBackend } from '../adminApi';
+import { confirmLoop, registerStorageAsker, StorageAskCancelled, withStorageConfirm, type StorageAsk } from '../confirmBroker';
 import { downgradeText, keepText } from '../encryptionDowngrade';
 import { ConfirmableRefusal } from '../errorHandling';
 import { coversText, encodeToken, storageChangeSentence, storageGroupCaption, storageGroupTitle, storageText, type StorageChange } from '../storageChange';
@@ -264,4 +264,21 @@ test('every reader of a dry run stops on a closed confirm host', () => {
   for (const file of callersOf('dryRunSection')) {
     expect(code(join(SRC, file)), file).toMatch(/\bcancelled\b/);
   }
+});
+
+describe('a cancel of a refused backend or bucket write', () => {
+  const DOWN = { subject: 'releases', kind: 'bucket', name: 'releases', before: 'aes256-gcm-proxy' };
+  afterEach(() => vi.unstubAllGlobals());
+  test.each([
+    ['createBackend', () => createBackend({ name: 'aws-dr', type: 'filesystem', path: '/d' } as never)],
+    ['deleteBackend', () => deleteBackend('aws-dr')],
+    ['createBucketOnBackend', () => createBucketOnBackend('releases', 'aws-dr')],
+  ])('%s stops with StorageAskCancelled, the silent stop of its callers', async (_name, call) => {
+    const refused = { success: false, error: 'refused', encryption_downgrades: [DOWN] };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refused), { status: 422, headers: { 'content-type': 'application/json' } })));
+    const undo = registerStorageAsker(async () => null);
+    const err = await call().then(() => 'resolved', (e: unknown) => e);
+    undo();
+    expect(err).toBeInstanceOf(StorageAskCancelled);
+  });
 });

@@ -971,3 +971,75 @@ fn the_downgrade_gate_judges_an_unpinned_bucket_by_the_backend_that_serves_it() 
         "{downgrades:?}"
     );
 }
+
+// The router serves from the FIRST backend of its round that finds the bucket: any backend at the old place.
+
+#[test]
+fn a_same_place_default_without_the_key_serves_the_bucket() {
+    let old = enc_alone_x_keyed();
+    let k1 = aes(K1, "k1");
+    let new = fs(
+        "plain",
+        &[("enc", "/srv/p", &k1), ("plain", "/srv/p", "")],
+        "",
+    );
+    assert_eq!(
+        new.serving_backend_after(&old, "x").as_deref(),
+        Some("plain")
+    );
+    let refused = new.dropped_bucket_keys(&old, &[], &[]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains("served from backend 'plain'"),
+        "{}",
+        refused[0]
+    );
+}
+
+#[test]
+fn a_same_place_backend_earlier_in_byte_order_serves_the_bucket() {
+    let old = enc_alone_x_keyed();
+    let k1 = aes(K1, "k1");
+    let new = fs(
+        "d",
+        &[
+            ("enc", "/srv/p", &k1),
+            ("aaa", "/srv/p", ""),
+            ("d", "/srv/q", &k1),
+        ],
+        "",
+    );
+    assert_eq!(new.serving_backend_after(&old, "x").as_deref(), Some("aaa"));
+    let refused = new.dropped_bucket_keys(&old, &[], &[]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains("served from backend 'aaa'"),
+        "{}",
+        refused[0]
+    );
+}
+
+#[test]
+fn a_dropped_pin_with_a_same_place_default_is_judged_at_that_default() {
+    let k1 = aes(K1, "k1");
+    let old = fs(
+        "enc",
+        &[("enc", "/srv/p", ""), ("d", "/srv/q", "")],
+        &format!("  buckets:\n    x: {{ backend: enc, encryption: {k1} }}\n"),
+    );
+    let new = fs(
+        "plain",
+        &[
+            ("enc", "/srv/p", &k1),
+            ("plain", "/srv/p", ""),
+            ("d", "/srv/q", ""),
+        ],
+        "",
+    );
+    assert_eq!(
+        new.serving_backend_after(&old, "x").as_deref(),
+        Some("plain")
+    );
+    let refused = new.dropped_bucket_keys(&old, &[], &[]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+}

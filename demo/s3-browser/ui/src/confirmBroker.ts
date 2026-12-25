@@ -77,7 +77,7 @@ export async function confirmLoop<R>(send: (confirm: ConfirmHeaders | undefined)
   }
 }
 
-/** [`confirmLoop`] for a write that needs only the answer: a cancelled ask answers with the refusal, which the caller shows. */
+/** [`confirmLoop`] for a write that needs only the answer: a cancel of a thrown refusal throws StorageAskCancelled, of a returned one answers the refusal. */
 export async function withStorageConfirm<R>(send: (confirm: ConfirmHeaders | undefined) => Promise<R>, base?: ConfirmHeaders): Promise<R> {
   return (await confirmLoop(send, base)).answer;
 }

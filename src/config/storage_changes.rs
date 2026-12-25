@@ -428,23 +428,19 @@ impl Config {
     }
 
     /// THE backend that serves the stored objects of bucket `name` (configured in `old`)
-    /// under this config. Fixed storage → its backend. Else the anchor: the old backend
-    /// if kept with an equal location, else its rename partner, and only when the router's
-    /// round reaches it for this name (real bucket = name, no alias owns it). Else `None`.
+    /// under this config. Fixed storage → its backend. Else the router's pick: the first
+    /// backend of its round for this name (real bucket = name, no alias owns it) at the old
+    /// location (place + access key id), since any such backend finds the bucket. Else `None`.
     pub(crate) fn serving_backend_after(&self, old: &Config, name: &str) -> Option<String> {
         if let Some((backend, _)) = self.bucket_storage(name) {
             return Some(backend);
         }
         let (ob, oreal) = old.bucket_storage(name)?;
-        if oreal != name.to_ascii_lowercase() {
+        let real = name.to_ascii_lowercase();
+        if oreal != real {
             return None;
         }
-        let kept = old.location_of(&ob).is_some() && old.location_of(&ob) == self.location_of(&ob);
-        let anchor = if kept {
-            ob
-        } else {
-            self.rename_partners(old).remove(&ob)?
-        };
+        let place = old.location_of(&ob)?;
         let routes = crate::storage::routing::bucket_routes(
             crate::bucket_policy::routing_table_of(&self.buckets),
         );
@@ -452,10 +448,10 @@ impl Config {
             &routes,
             &self.default_backend_name(),
             self.backends.iter().map(|b| b.name.as_str()),
-            &name.to_ascii_lowercase(),
+            &real,
         )
-        .contains(&anchor)
-        .then_some(anchor)
+        .into_iter()
+        .find(|b| self.location_of(b).as_ref() == Some(&place))
     }
 
     /// The prints that read the configured bucket `name` (of `old`) under this config: at the
