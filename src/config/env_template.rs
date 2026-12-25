@@ -640,6 +640,13 @@ impl Visitor for Admit<'_> {
         let Value::String(s) = node else {
             return Ok(());
         };
+        // The write pipeline gives a staging route its live value: a reference there is dropped, not judged.
+        if is_server_route(label) {
+            if s.contains("${env:") {
+                *node = Value::Null;
+            }
+            return Ok(());
+        }
         let frozen = self.running.frozen.templates.get(label);
         if frozen.is_none() && !s.contains('$') {
             return Ok(());

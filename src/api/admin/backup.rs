@@ -945,7 +945,7 @@ fn harvest_config_secrets(
 ) -> Result<BackupSecrets, crate::config::ConfigError> {
     // The file TEXT view: an env-sourced slot holds its `${env:…}` ref, the
     // same text config.yaml carries.
-    let file = runtime
+    let file = crate::maintenance::migrate::without_transient_routes(runtime)
         .file_view()?
         .with_file_text(crate::config::env_template::Escape::None);
     let cfg = &file;
@@ -3472,6 +3472,41 @@ mod review2_tests {
         assert!(!iam_rollback_needed(Gui, Gui, false));
         assert!(!iam_rollback_needed(Declarative, Declarative, false));
         assert!(!iam_rollback_needed(Declarative, Gui, false));
+    }
+
+    /// A backup taken during a job whose route key is a `${env:…}` reference restores
+    /// after the job ended: the route is not applied, the bucket keeps its reference.
+    #[test]
+    fn a_backup_with_a_route_key_by_reference_restores_after_the_job() {
+        const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        let bucket = "    releases:\n      encryption:\n        mode: aes256-gcm-proxy\n        key: ${env:BUCKET_KEY}\n        key_id: x\n";
+        let head = "storage:\n  filesystem: ./data\n  buckets:\n";
+        let lookup = |n: &str| (n == "BUCKET_KEY").then(|| KEY.to_string());
+        let running = Config::from_template_with(&format!("{head}{bucket}"), &lookup).unwrap();
+        let backup = format!(
+            "{head}{bucket}{}",
+            bucket.replace("    releases:", "    __dgmigrate_releases_0:")
+        );
+        let (text, extra) = hydrate_restore_doc(&backup, None, &lookup, &running.env_refs)
+            .expect("the route reference is admitted");
+        let mut known = running.env_refs.clone();
+        known.merge(extra.clone());
+        let (incoming, warnings) =
+            crate::api::admin::config::parse_restore_document(&text, &known).unwrap();
+        let doc = crate::api::admin::config::RestoreDocument {
+            yaml: &text,
+            incoming,
+            warnings,
+            extra_env: &extra,
+        };
+        let merged = crate::api::admin::config::prepared_restore_config(
+            &running,
+            Some(doc),
+            None::<fn(&mut Config)>,
+        )
+        .unwrap();
+        assert!(!merged.buckets.contains_key("__dgmigrate_releases_0"));
+        assert_eq!(merged.buckets["releases"], running.buckets["releases"]);
     }
 
     /// U2: a refused restore carries its rows under the `/config/apply` names, and

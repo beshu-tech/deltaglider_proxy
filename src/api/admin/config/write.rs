@@ -787,6 +787,11 @@ pub(super) fn prepare_with_refs(
             .map(|(k, v)| (k.clone(), v.clone())),
     );
 
+    // A request never sets a staging route: the live ones stay, the file's copy is ignored.
+    if !matches!(write.surface, Surface::Internal { .. }) {
+        w.preserve = crate::maintenance::migrate::adopt_live_routes(old, &mut incoming);
+    }
+
     // Secret preservation: the GET/export surfaces redact every secret, so a
     // round-trip must not clear them.
     if steps.validate {
@@ -800,7 +805,7 @@ pub(super) fn prepare_with_refs(
         };
         if let Some(probe) = probe {
             match super::preserve_runtime_secrets(&mut incoming, old, &probe) {
-                Ok(pw) => w.preserve = pw,
+                Ok(pw) => w.preserve.extend(pw),
                 Err(e) => reject!(Stage::Preserve, StatusCode::BAD_REQUEST, e),
             }
         }
@@ -826,7 +831,7 @@ pub(super) fn prepare_with_refs(
     if let Err(e) = frozen_check(old, &incoming, FrozenWriter::Request) {
         reject!(Stage::EnvResolve, StatusCode::BAD_REQUEST, e);
     }
-    // A `__dgmigrate_*` route is the migrate job's: no request makes, edits or ends one.
+    // Only the migrate job changes a staging route: a server-code write that does is refused.
     if let Some(e) = crate::maintenance::migrate::reserved_route_change(old, &incoming) {
         reject!(Stage::Check, StatusCode::BAD_REQUEST, e);
     }
@@ -2249,48 +2254,121 @@ mod tests {
         }
     }
 
-    /// A `__dgmigrate_*` route belongs to the migrate job: no admin surface
-    /// creates, changes or removes one, and a write that leaves it as it is
-    /// (a save during a job) is no change.
-    #[test]
-    fn no_admin_write_creates_changes_or_removes_a_migrate_route() {
-        let route = format!("{}a_0", crate::maintenance::migrate::TRANSIENT_PREFIX);
-        let with_route = |compression: bool| {
-            let mut c = running();
+    /// The running config plus the staging routes `routes` (name, compression).
+    fn with_routes(routes: &[(&str, bool)]) -> Config {
+        let mut c = running();
+        for (name, compression) in routes {
             c.buckets.insert(
-                route.clone(),
+                format!("{}{name}", crate::maintenance::migrate::TRANSIENT_PREFIX),
                 crate::bucket_policy::BucketPolicyConfig {
-                    compression: Some(compression),
+                    compression: Some(*compression),
                     ..Default::default()
                 },
             );
-            c
-        };
+        }
+        c
+    }
+
+    fn route_names(c: &Config) -> Vec<String> {
+        c.buckets
+            .keys()
+            .filter(|n| crate::maintenance::migrate::is_transient_route(n))
+            .cloned()
+            .collect()
+    }
+
+    /// A request write keeps the live staging routes and ignores the file's: an
+    /// export taken without the route, a backup with a stale route of another job,
+    /// a route edit, a route of a job that ended.
+    #[test]
+    fn a_request_write_keeps_the_live_staging_routes_and_ignores_the_file() {
         let body = serde_json::json!({});
+        let live = format!("{}a_0", crate::maintenance::migrate::TRANSIENT_PREFIX);
+        let stale = format!("{}b_0", crate::maintenance::migrate::TRANSIENT_PREFIX);
         for surface in [
             Surface::Section {
                 section: super::SectionName::Storage,
                 body: &body,
             },
             Surface::Document { yaml: "" },
-            internal(),
+            Surface::Setup,
         ] {
-            let refused = |old: &Config, new: Config| {
-                prepare(old, built(new), &write(surface, Mode::DryRun)).err()
+            let run = |old: &Config, new: Config| {
+                prepare(old, built(new), &write(surface, Mode::DryRun))
+                    .map(|p| (p.new_cfg, p.warnings.preserve))
+                    .map_err(|r| r.error)
             };
-            let created = refused(&running(), with_route(true)).expect("create");
-            assert_eq!(created.status, StatusCode::BAD_REQUEST);
-            assert!(created.error.contains(&route), "{}", created.error);
-            assert!(
-                refused(&with_route(true), with_route(false)).is_some(),
-                "change"
-            );
-            assert!(refused(&with_route(true), running()).is_some(), "remove");
-            assert!(
-                refused(&with_route(true), with_route(true)).is_none(),
-                "a save that leaves the route as it is"
-            );
+            let job = with_routes(&[("a_0", true)]);
+            // An export without the route, applied while the job runs.
+            let (cfg, warnings) = run(&job, running()).expect("export applied");
+            assert_eq!(cfg.buckets, job.buckets);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            // The same route as it runs: no change, no text.
+            let (cfg, warnings) = run(&job, job.clone()).expect("same route");
+            assert_eq!(cfg.buckets, job.buckets);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            // A backup with a stale route of another job and an older copy of the live one.
+            let file = with_routes(&[("a_0", false), ("b_0", true)]);
+            let (cfg, warnings) = run(&job, file).expect("stale backup restored");
+            assert_eq!(route_names(&cfg), vec![live.clone()]);
+            assert_eq!(cfg.buckets[&live], job.buckets[&live]);
+            assert_eq!(warnings.len(), 2, "{warnings:?}");
+            assert!(warnings
+                .iter()
+                .any(|t| t.contains(&stale) && t.contains("not running")));
+            assert!(warnings
+                .iter()
+                .any(|t| t.contains(&live) && t.contains("running value stays")));
+            // A backup taken during a job that ended since.
+            let (cfg, warnings) =
+                run(&running(), with_routes(&[("a_0", true)])).expect("after the job");
+            assert!(route_names(&cfg).is_empty());
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
         }
+    }
+
+    /// A live route whose key the config file gave by reference (a restart during
+    /// the job) stays when an export without it is applied: no frozen-path refusal.
+    #[test]
+    fn an_export_applied_during_a_job_keeps_a_route_with_a_frozen_key() {
+        const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        let file = "storage:\n  filesystem: ./data\n  buckets:\n    __dgmigrate_releases_0:\n      encryption:\n        mode: aes256-gcm-proxy\n        key: ${env:BUCKET_KEY}\n        key_id: x\n    releases:\n      encryption:\n        mode: aes256-gcm-proxy\n        key: ${env:BUCKET_KEY}\n        key_id: x\n";
+        let lookup = |n: &str| (n == "BUCKET_KEY").then(|| KEY.to_string());
+        let old = Config::from_template_with(file, &lookup).unwrap();
+        assert!(
+            !old.env_refs.frozen.templates.is_empty(),
+            "control: the key is frozen"
+        );
+        let mut export = old.clone();
+        export.buckets.remove("__dgmigrate_releases_0");
+        let p = prepare(
+            &old,
+            built(export),
+            &write(Surface::Document { yaml: "" }, Mode::DryRun),
+        )
+        .map_err(|r| r.error)
+        .expect("export applied");
+        assert_eq!(p.new_cfg.buckets, old.buckets);
+    }
+
+    /// Only the migrate job changes a staging route: a server-code write that
+    /// creates, changes or removes one is refused; one that keeps it passes.
+    #[test]
+    fn a_server_code_write_that_touches_a_staging_route_is_refused() {
+        let route = format!("{}a_0", crate::maintenance::migrate::TRANSIENT_PREFIX);
+        let refused = |old: &Config, new: Config| {
+            prepare(old, built(new), &write(internal(), Mode::DryRun)).err()
+        };
+        let job = with_routes(&[("a_0", true)]);
+        let created = refused(&running(), job.clone()).expect("create");
+        assert_eq!(created.status, StatusCode::BAD_REQUEST);
+        assert!(created.error.contains(&route), "{}", created.error);
+        assert!(
+            refused(&job, with_routes(&[("a_0", false)])).is_some(),
+            "change"
+        );
+        assert!(refused(&job, running()).is_some(), "remove");
+        assert!(refused(&job, job.clone()).is_none(), "keep");
     }
 
     /// What persist refuses is refused before the change is live: the pipeline asks

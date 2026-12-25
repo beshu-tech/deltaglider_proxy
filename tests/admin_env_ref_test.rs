@@ -1541,13 +1541,12 @@ async fn a_free_text_field_holding_a_secret_value_is_no_oracle() {
 
 // ── The routes of a migrate job ──────────────────────────────────────────
 
-/// No admin surface creates, changes or removes a `__dgmigrate_*` route, and
-/// a save that leaves the routes alone is accepted.
+/// No admin surface creates a `__dgmigrate_*` route: a section write that names
+/// one of a job that does not run is accepted without it, with a warning.
 #[tokio::test]
-async fn no_admin_request_makes_changes_or_removes_a_migrate_route() {
+async fn no_admin_request_creates_a_migrate_route() {
     let server = server().await;
     let admin = admin_http_client(&server.endpoint()).await;
-    let file_before = std::fs::read_to_string(server.config_path()).unwrap();
     let route = "__dgmigrate_releases_0";
     let section = json!({ "buckets": { route: { "compression": false } } });
     for (method, path, body) in [
@@ -1561,16 +1560,14 @@ async fn no_admin_request_makes_changes_or_removes_a_migrate_route() {
         let resp = req.json(&body).send().await.unwrap();
         let status = resp.status();
         let text = resp.text().await.unwrap();
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {text}");
+        assert_eq!(status, StatusCode::OK, "{path}: {text}");
         assert!(
-            text.contains(route) && text.contains("migrate job"),
+            text.contains(route) && text.contains("not applied"),
             "{text}"
         );
     }
-    assert_eq!(
-        std::fs::read_to_string(server.config_path()).unwrap(),
-        file_before
-    );
+    let file = std::fs::read_to_string(server.config_path()).unwrap();
+    assert!(!file.contains(route), "{file}");
     // Control: an unrelated bucket policy is accepted.
     let ok = admin
         .put(url(&server, "config/section/storage"))

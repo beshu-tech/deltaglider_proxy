@@ -33,6 +33,8 @@ pub(crate) mod replication;
 pub(crate) mod row_version;
 mod scanner;
 mod sessions;
+#[cfg(test)]
+mod staging_route_restore_tests;
 pub(crate) mod storage;
 #[cfg(test)]
 mod transient_listing_tests;

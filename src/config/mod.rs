@@ -2800,9 +2800,11 @@ impl Config {
         // reinsertion could match it would lose the reference.
         // Start from the FILE view: an env-overridden field shows what the
         // file says, never the env value (see [`Self::file_view`]).
-        let file_view = self.file_view().unwrap_or_else(|e| {
+        // No export holds a migrate job's staging route.
+        let source = crate::maintenance::migrate::without_transient_routes(self);
+        let file_view = source.file_view().unwrap_or_else(|e| {
             tracing::error!("file view failed ({e}); exporting with env-controlled fields cleared");
-            let mut c = self.clone();
+            let mut c = source.clone();
             c.clear_env_slots();
             c
         });

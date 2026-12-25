@@ -86,6 +86,77 @@ pub fn hide_transient_routes<V>(routes: &mut std::collections::BTreeMap<String, 
     routes.retain(|name, _| !is_transient_route(name));
 }
 
+/// `cfg` without its staging routes and their env templates: what every export writes.
+pub fn without_transient_routes(cfg: &crate::config::Config) -> crate::config::Config {
+    let mut out = cfg.clone();
+    let names: Vec<String> = out
+        .buckets
+        .keys()
+        .filter(|n| is_transient_route(n))
+        .cloned()
+        .collect();
+    for name in names {
+        out.buckets.remove(&name);
+        out.env_refs
+            .drop_templates_under(&format!("/buckets/{name}"));
+    }
+    out
+}
+
+/// A request write: the staging routes of `incoming` become those of `old` (the
+/// live config, under the config write guard). Returns one text per route that
+/// the request names with another value; that value is not applied.
+pub(crate) fn adopt_live_routes(
+    old: &crate::config::Config,
+    incoming: &mut crate::config::Config,
+) -> Vec<String> {
+    let under = |path: &str, name: &str| {
+        path.strip_prefix(&format!("/buckets/{name}"))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let redacted = |p: &crate::bucket_policy::BucketPolicyConfig| {
+        let mut p = p.clone();
+        if let Some(enc) = p.encryption.as_mut() {
+            enc.redact_secrets();
+        }
+        p
+    };
+    let named: Vec<String> = incoming
+        .buckets
+        .keys()
+        .filter(|n| is_transient_route(n))
+        .cloned()
+        .collect();
+    let mut texts = Vec::new();
+    for name in named {
+        let Some(policy) = incoming.buckets.remove(&name) else {
+            continue;
+        };
+        incoming.env_refs.templates.retain(|p, _| !under(p, &name));
+        match old.buckets.get(&name) {
+            None => texts.push(format!(
+                "`{name}` is an internal route of a migrate job that is not running. It was not \
+                 applied"
+            )),
+            Some(live) if redacted(live) != redacted(&policy) => texts.push(format!(
+                "`{name}` is an internal route of a running migrate job. Its running value stays"
+            )),
+            Some(_) => {}
+        }
+    }
+    for (name, policy) in old.buckets.iter().filter(|(n, _)| is_transient_route(n)) {
+        incoming.buckets.insert(name.clone(), policy.clone());
+        incoming.env_refs.templates.extend(
+            old.env_refs
+                .templates
+                .iter()
+                .filter(|(p, _)| under(p, name))
+                .map(|(p, t)| (p.clone(), t.clone())),
+        );
+    }
+    texts
+}
+
 /// `Some(message)` when `new` creates, changes or removes a `__dgmigrate_*` route
 /// of `old`. Such a route is the migrate job's own: no request touches one, and a
 /// request that leaves it as it is (a save while the job runs) is no change.
