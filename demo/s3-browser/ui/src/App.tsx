@@ -487,7 +487,11 @@ export default function App() {
   sessionExpiredRef.current = handleSessionExpired;
   useEffect(() => registerAccountLostHandler(() => void sessionExpiredRef.current()), []);
 
-  const handleBucketChange = useCallback((newBucket: string) => {
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const handleBucketChange = useCallback((newBucket: string, how?: 'fallback') => {
+    // A bucket chosen by the list leaves the page as it is (the Sidebar set the module bucket already).
+    if (how === 'fallback' && viewRef.current !== 'browser') return;
     // changeBucket() already navigates the URL to /browse/<bucket>/ (PUSH).
     changeS3Bucket(newBucket);
   }, [changeS3Bucket]);

@@ -88,7 +88,7 @@ test.describe('the classic Upload page has one h1 for every identity', () => {
         route.fulfill({ json: { mode: 'iam', version: 'test', auth_method: 'iam_browser', user: { name: who, access_key_id: `AK${who}`, is_admin: false, permissions } } }),
       );
       await page.setViewportSize({ width: 1280, height: 800 });
-      // The address of the Upload page, opened from a bucket (a bare /_/upload sends the app to the first bucket).
+      // The address of the Upload page, opened from a bucket.
       await page.goto(`/_/browse/${bucket}/?ui=classic`);
       await expect(page.locator('main, [role="main"]').first()).toBeVisible({ timeout: 30_000 });
       await page.evaluate(() => {

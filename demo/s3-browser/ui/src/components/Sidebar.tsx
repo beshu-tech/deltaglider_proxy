@@ -88,7 +88,8 @@ const LIST_STYLE: React.CSSProperties = { listStyle: 'none', margin: 0, padding:
 
 interface Props {
   onUploadClick: () => void;
-  onBucketChange: (bucket: string) => void;
+  /** `fallback`: the list chose the bucket (the one in use is gone); the page the user is on stays. Any other call is a user's choice. */
+  onBucketChange: (bucket: string, how?: 'fallback') => void;
   /** The bucket the page shows (the URL wins over module state). */
   activeBucket?: string;
   onBucketsChanged?: (count: number) => void;
@@ -216,11 +217,11 @@ export default function Sidebar({
             );
           }
           setBucket(firstLive.name);
-          onBucketChange(firstLive.name);
+          onBucketChange(firstLive.name, 'fallback');
         }
         if (list.length === 0 && getBucket()) {
           setBucket('');
-          onBucketChange('');
+          onBucketChange('', 'fallback');
         }
       })
       .catch((e: unknown) => {
