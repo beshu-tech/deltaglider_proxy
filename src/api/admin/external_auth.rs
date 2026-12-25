@@ -331,12 +331,14 @@ pub async fn oauth_callback(
             .as_deref()
             .unwrap_or("No description");
         tracing::warn!("OAuth callback error: {} — {}", err, desc);
+        guard.record_failure();
         return callback_failed(SignInFailure::ProviderRefused, None, &req_headers);
     }
 
     let code = match &params.code {
         Some(c) => c,
         None => {
+            guard.record_failure();
             return callback_failed(SignInFailure::IncompleteAnswer, None, &req_headers);
         }
     };
@@ -344,6 +346,7 @@ pub async fn oauth_callback(
     let state_token = match &params.state {
         Some(s) => s,
         None => {
+            guard.record_failure();
             return callback_failed(SignInFailure::IncompleteAnswer, None, &req_headers);
         }
     };
@@ -656,11 +659,11 @@ pub async fn oauth_callback(
         &auth_method,
         client_ip,
     ) else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The credential store is not ready yet; retry later.",
-        )
-            .into_response();
+        return callback_failed(
+            SignInFailure::CredentialStoreNotReady,
+            Some(&pending.provider_name),
+            &req_headers,
+        );
     };
     let session_kind = if is_admin {
         crate::session::SessionKind::AdminGui
@@ -681,7 +684,14 @@ pub async fn oauth_callback(
     );
     let token = match token {
         Ok(token) => token,
-        Err(e) => return e.into_text_response(),
+        Err(e) => {
+            tracing::warn!("OAuth callback: no session for '{}': {}", user.name, e);
+            return callback_failed(
+                SignInFailure::SessionsFull,
+                Some(&pending.provider_name),
+                &req_headers,
+            );
+        }
     };
 
     // Auto-populate S3 credentials
@@ -1524,6 +1534,10 @@ enum SignInFailure {
     NoAccess,
     /// The proxy failed on its side (database).
     ServerError,
+    /// The IAM database is not confirmed yet (config sync).
+    CredentialStoreNotReady,
+    /// The session store is full (`sessions_full`).
+    SessionsFull,
 }
 
 impl SignInFailure {
@@ -1552,7 +1566,9 @@ impl SignInFailure {
         match self {
             Self::AccountDisabled | Self::NoAccess => StatusCode::FORBIDDEN,
             Self::ProviderUnreachable => StatusCode::BAD_GATEWAY,
-            Self::ProviderNotReady => StatusCode::SERVICE_UNAVAILABLE,
+            Self::ProviderNotReady | Self::CredentialStoreNotReady | Self::SessionsFull => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::ServerError => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::BAD_REQUEST,
         }
@@ -1573,6 +1589,17 @@ impl SignInFailure {
             Self::AccountDisabled => ("Account Disabled", "Your account is disabled. Ask your administrator."),
             Self::NoAccess => ("Access Denied", "This account has no access to this proxy. Sign in with an account that an administrator allows."),
             Self::ServerError => ("Sign-In Failed", "The proxy cannot sign you in now. Try again later. If it fails again, ask your administrator."),
+            Self::CredentialStoreNotReady => ("Sign-In Not Ready", "The proxy is not ready to sign you in yet. Try again in a few seconds."),
+            Self::SessionsFull => ("Sign-In Not Available", "The proxy has the largest number of open sessions that it keeps. Try again when other users sign out."),
+        }
+    }
+
+    /// Pure: the `Retry-After` seconds of a `503`.
+    fn retry_after(self) -> Option<u64> {
+        match self {
+            Self::ProviderNotReady | Self::CredentialStoreNotReady => Some(5),
+            Self::SessionsFull => Some(60),
+            _ => None,
         }
     }
 }
@@ -1592,11 +1619,10 @@ fn themed_page(status: StatusCode, title: &str, message: &str) -> Response {
 fn failure_page(failure: SignInFailure) -> Response {
     let (title, sentence) = failure.words();
     let mut response = themed_page(failure.status(), title, sentence);
-    if failure == SignInFailure::ProviderNotReady {
-        response.headers_mut().insert(
-            header::RETRY_AFTER,
-            axum::http::HeaderValue::from_static("5"),
-        );
+    if let Some(secs) = failure.retry_after() {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, axum::http::HeaderValue::from(secs));
     }
     response
 }
@@ -1856,6 +1882,8 @@ mod tests {
             SignInFailure::AccountDisabled,
             SignInFailure::NoAccess,
             SignInFailure::ServerError,
+            SignInFailure::CredentialStoreNotReady,
+            SignInFailure::SessionsFull,
         ];
         for class in classes {
             let (title, sentence) = class.words();
@@ -1880,6 +1908,74 @@ mod tests {
                 "no-store",
                 "{class:?}"
             );
+            let retry = page.headers().contains_key(header::RETRY_AFTER);
+            let unavailable = page.status() == StatusCode::SERVICE_UNAVAILABLE;
+            assert_eq!(
+                retry, unavailable,
+                "{class:?}: Retry-After on every 503 only"
+            );
+        }
+    }
+
+    /// Every refused callback counts toward the lockout; the lockout page is
+    /// never kept and writes no audit entry.
+    #[tokio::test]
+    async fn every_failed_callback_counts_toward_the_lockout() {
+        use crate::audit::{recent_audit, ring_limit};
+        use axum::response::IntoResponse;
+        let cases = [
+            ("refused", Some("access_denied"), Some("c"), Some("s")),
+            ("no-code", None, None, Some("s")),
+            ("no-state", None, Some("c"), None),
+        ];
+        for (name, error, code, st) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let mut state = crate::api::admin::AdminState::for_tests(dir.path()).await;
+            std::sync::Arc::get_mut(&mut state).unwrap().rate_limiter =
+                crate::rate_limiter::RateLimiter::new(
+                    1,
+                    std::time::Duration::from_secs(300),
+                    std::time::Duration::from_secs(600),
+                );
+            let ua = format!("lockout-test-{name}");
+            let mut headers = HeaderMap::new();
+            headers.insert(header::USER_AGENT, ua.parse().unwrap());
+            let call = || {
+                let query = super::OAuthCallbackQuery {
+                    code: code.map(String::from),
+                    state: st.map(String::from),
+                    error: error.map(String::from),
+                    error_description: None,
+                };
+                super::oauth_callback(
+                    axum::extract::State(state.clone()),
+                    crate::api::admin::extract::PeerInfo(None),
+                    crate::api::admin::extract::AdminQuery(query),
+                    headers.clone(),
+                )
+            };
+            let first = call().await.into_response();
+            assert_eq!(first.status(), StatusCode::BAD_REQUEST, "{name}");
+            let second = call().await.into_response();
+            assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS, "{name}");
+            assert_eq!(
+                second.headers()[header::CACHE_CONTROL],
+                "no-store",
+                "{name}"
+            );
+            assert!(second.headers().contains_key(header::RETRY_AFTER), "{name}");
+            let body = axum::body::to_bytes(second.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            assert!(
+                String::from_utf8_lossy(&body).contains("Too many failed sign-in attempts"),
+                "{name}"
+            );
+            let audited = recent_audit(ring_limit())
+                .into_iter()
+                .filter(|e| e.action == "login_failed" && e.ua == ua)
+                .count();
+            assert_eq!(audited, 1, "{name}: the lockout writes no entry");
         }
     }
 

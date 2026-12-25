@@ -45,7 +45,7 @@ pub fn themed_error_html(title: &str, message: &str) -> String {
   <main class="card">
     <h1 role="alert">{title}</h1>
     <p>{message}</p>
-    <a href="/_/" aria-label="Return to DeltaGlider Proxy">Back to Home</a>
+    <a href="/_/">Back to Home</a>
   </main>
 </body>
 </html>"#
@@ -63,5 +63,28 @@ mod tests {
         assert!(!html.contains("/_/<script>"));
         assert!(html.contains("localStorage.getItem('dg-theme')"));
         assert!(html.contains("prefers-color-scheme:light"));
+    }
+
+    // WCAG 2.5.3: a link that has an aria-label has its visible text in it.
+    #[test]
+    fn a_labelled_link_has_its_visible_text_in_its_name() {
+        let html = themed_error_html("Page not found", "No page here");
+        let mut rest = html.as_str();
+        while let Some(at) = rest.find("<a ") {
+            let tag = &rest[at..];
+            let open_end = tag.find('>').unwrap();
+            let close = tag.find("</a>").unwrap();
+            let (open, text) = (&tag[..open_end], &tag[open_end + 1..close]);
+            if let Some(l) = open.find("aria-label=\"") {
+                let label = &open[l + 12..];
+                let label = &label[..label.find('"').unwrap()];
+                assert!(
+                    label.to_lowercase().contains(&text.to_lowercase()),
+                    "aria-label {label:?} lacks the visible text {text:?}"
+                );
+            }
+            rest = &tag[close..];
+        }
+        assert!(html.contains(">Back to Home</a>"));
     }
 }

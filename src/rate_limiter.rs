@@ -1635,7 +1635,11 @@ impl Blocked {
         let (secs, message) = lockout_message(self.retry_after);
         (
             axum::http::StatusCode::TOO_MANY_REQUESTS,
-            [(axum::http::header::RETRY_AFTER, secs.to_string())],
+            [
+                (axum::http::header::RETRY_AFTER, secs.to_string()),
+                // A sign-in callback URL holds its code: never kept.
+                (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+            ],
             axum::response::Html(crate::api::error_page::themed_error_html(
                 "Too Many Requests",
                 &message,
