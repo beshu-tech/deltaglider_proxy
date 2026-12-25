@@ -12,19 +12,30 @@
 #   export DGP_ADMIN_PASSWORD='your-bootstrap-plaintext'
 #   ./scripts/restore-full-backup-zip.sh http://127.0.0.1:9000 /path/to/dgp-backup-v*.zip
 #
+# A backup that changes where stored objects are served is refused (422) and its rows are
+# printed; add --confirm-storage-change (first argument) to accept them and restore:
+#   ./scripts/restore-full-backup-zip.sh --confirm-storage-change http://127.0.0.1:9000 backup.zip
+#
 # Optional — wipe local SQLCipher DB before restarting the proxy (same host as DGP_CONFIG parent dir):
 #   ./scripts/restore-full-backup-zip.sh --rm-db /path/to/dir/with/config.yaml/parent http://127.0.0.1:9000 backup.zip
 #   Stops nothing; deletes dir/deltaglider_config.db and dir/deltaglider_config.db.bak if present.
 #
 set -euo pipefail
+# shellcheck source=lib/restore-backup.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/restore-backup.sh"
 
+CONFIRM=0
+if [[ "${1:-}" == "--confirm-storage-change" ]]; then
+  CONFIRM=1
+  shift
+fi
 RM_DB_DIR=""
 if [[ "${1:-}" == "--rm-db" ]]; then
   RM_DB_DIR="${2:?}"
   shift 2
 fi
 
-BASE="${1:?usage: $0 [--rm-db CONFIG_PARENT_DIR] <base-url> <backup.zip>}"
+BASE="${1:?usage: $0 [--confirm-storage-change] [--rm-db CONFIG_PARENT_DIR] <base-url> <backup.zip>}"
 ZIP="${2:?}"
 
 if [[ -n "$RM_DB_DIR" ]]; then
@@ -54,17 +65,6 @@ if [[ "$CODE" != "200" ]]; then
   cat "$TMP_LOGIN" >&2 || true
   exit 1
 fi
-CODE="$(curl -sS -o "$TMP_BODY" -w '%{http_code}' -b "$COOKIE_JAR" \
-  -X POST "${BASE%/}/_/api/admin/backup" \
-  -H 'Content-Type: application/zip' \
-  --data-binary @"$ZIP")"
-BODY="$(cat "$TMP_BODY")"
-
-if [[ "$CODE" != "200" ]]; then
-  echo "POST backup failed: HTTP $CODE" >&2
-  echo "$BODY" >&2
-  exit 1
-fi
-
-echo "$BODY" | jq .
+dgp_restore_backup "$BASE" "$COOKIE_JAR" "" "$ZIP" "$CONFIRM" "$TMP_BODY" || exit 1
+jq . "$TMP_BODY"
 echo "Restore OK. IAM counters above; check admin Users/Groups or GET /_/api/admin/users (session)."

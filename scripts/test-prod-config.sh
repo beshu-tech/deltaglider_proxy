@@ -90,6 +90,8 @@ isolate_or_die() {
 isolate_or_die "$@"
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/restore-backup.sh
+source "${REPO}/scripts/lib/restore-backup.sh"
 BIN="$REPO/target/release/deltaglider_proxy"
 PORT="${PORT:-9450}"
 BASE="http://127.0.0.1:${PORT}"
@@ -268,8 +270,8 @@ EOF
     start_proxy
     curl -fsS -c "${COOKIES}" -X POST "${BASE}/_/api/admin/login" \
       -H 'Content-Type: application/json' -d "{\"password\":\"${PW}\"}" -o /dev/null
-    curl -fsS -b "${COOKIES}" -X POST "${BASE}/_/api/admin/backup?mode=preserve-bootstrap" \
-      -H 'Content-Type: application/zip' --data-binary "@${BACKUP}" -o /dev/null
+    # The restore moves storage onto this throwaway dir by design: its rows are confirmed.
+    dgp_restore_backup "${BASE}" "${COOKIES}" "mode=preserve-bootstrap" "${BACKUP}" 1 "${DIR}/restore.json"
     stop_proxy
     for _ in $(seq 1 20); do
       port_in_use "${PORT}" || break

@@ -12,6 +12,8 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/restore-backup.sh
+source "${REPO}/scripts/lib/restore-backup.sh"
 BIN="$REPO/target/release/deltaglider_proxy"
 DIR="/private/tmp/dgp-local"
 PORT="${2:-9000}"
@@ -66,9 +68,9 @@ curl -fsS -c "${COOKIES}" -X POST "${BASE}/_/api/admin/login" \
   -w "    login %{http_code}\n" -o /dev/null
 
 echo "==> Restoring prod backup (mode=preserve-bootstrap)"
-curl -fsS -b "${COOKIES}" -X POST "${BASE}/_/api/admin/backup?mode=preserve-bootstrap" \
-  -H 'Content-Type: application/zip' --data-binary "@${BACKUP}" \
-  -w "\n    restore %{http_code}\n"
+# A local copy serves its own data dirs, so the storage rows of the restore are confirmed.
+dgp_restore_backup "${BASE}" "${COOKIES}" "mode=preserve-bootstrap" "${BACKUP}" 1 "${DIR}/restore.json"
+echo "    restore 200"
 
 echo "==> Restarting so the restored config + re-encrypted IAM DB load fresh"
 pkill -f "target/release/deltaglider_proxy --listen 127.0.0.1:${PORT}" 2>/dev/null || true
