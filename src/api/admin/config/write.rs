@@ -789,7 +789,8 @@ pub(super) fn prepare_with_refs(
 
     // A request never sets a staging route: the live ones stay, the file's copy is ignored.
     if !matches!(write.surface, Surface::Internal { .. }) {
-        w.preserve = crate::maintenance::migrate::adopt_live_routes(old, &mut incoming);
+        let merged = matches!(write.surface, Surface::Section { .. });
+        w.preserve = crate::maintenance::migrate::adopt_live_routes(old, &mut incoming, merged);
     }
 
     // Secret preservation: the GET/export surfaces redact every secret, so a
@@ -2299,10 +2300,15 @@ mod tests {
                     .map_err(|r| r.error)
             };
             let job = with_routes(&[("a_0", true)]);
-            // An export without the route, applied while the job runs.
-            let (cfg, warnings) = run(&job, running()).expect("export applied");
+            // Without the route: a document (an export) lacks it silently; a section
+            // patch lacks it only when it set the route to `null`, which gets a text.
+            let merged = matches!(surface, Surface::Section { .. });
+            let (cfg, warnings) = run(&job, running()).expect("route kept");
             assert_eq!(cfg.buckets, job.buckets);
-            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(warnings.len(), usize::from(merged), "{warnings:?}");
+            assert!(warnings
+                .iter()
+                .all(|t| t.contains(&live) && t.contains("running value stays")));
             // The same route as it runs: no change, no text.
             let (cfg, warnings) = run(&job, job.clone()).expect("same route");
             assert_eq!(cfg.buckets, job.buckets);

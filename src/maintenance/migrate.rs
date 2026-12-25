@@ -105,10 +105,12 @@ pub fn without_transient_routes(cfg: &crate::config::Config) -> crate::config::C
 
 /// A request write: the staging routes of `incoming` become those of `old` (the
 /// live config, under the config write guard). Returns one text per route that
-/// the request names with another value; that value is not applied.
+/// the request names with another value; that value is not applied. `merged`: the
+/// request is a patch over the live config, so a live route it lacks was removed by it.
 pub(crate) fn adopt_live_routes(
     old: &crate::config::Config,
     incoming: &mut crate::config::Config,
+    merged: bool,
 ) -> Vec<String> {
     let under = |path: &str, name: &str| {
         path.strip_prefix(&format!("/buckets/{name}"))
@@ -127,7 +129,15 @@ pub(crate) fn adopt_live_routes(
         .filter(|n| is_transient_route(n))
         .cloned()
         .collect();
-    let mut texts = Vec::new();
+    let running = |name: &str| {
+        format!("`{name}` is an internal route of a running migrate job. Its running value stays")
+    };
+    let mut texts: Vec<String> = old
+        .buckets
+        .keys()
+        .filter(|n| merged && is_transient_route(n) && !incoming.buckets.contains_key(*n))
+        .map(|n| running(n))
+        .collect();
     for name in named {
         let Some(policy) = incoming.buckets.remove(&name) else {
             continue;
@@ -138,9 +148,7 @@ pub(crate) fn adopt_live_routes(
                 "`{name}` is an internal route of a migrate job that is not running. It was not \
                  applied"
             )),
-            Some(live) if redacted(live) != redacted(&policy) => texts.push(format!(
-                "`{name}` is an internal route of a running migrate job. Its running value stays"
-            )),
+            Some(live) if redacted(live) != redacted(&policy) => texts.push(running(&name)),
             Some(_) => {}
         }
     }
@@ -167,7 +175,7 @@ pub(crate) fn reserved_route_change(
     let routes = |c: &crate::config::Config| {
         c.buckets
             .iter()
-            .filter(|(name, _)| name.starts_with(TRANSIENT_PREFIX))
+            .filter(|(name, _)| is_transient_route(name))
             .map(|(name, policy)| (name.clone(), policy.clone()))
             .collect::<std::collections::BTreeMap<_, _>>()
     };
