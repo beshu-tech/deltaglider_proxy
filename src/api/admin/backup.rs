@@ -1397,7 +1397,7 @@ enum ConfigBack {
         new: crate::config_sections::IamMode,
     },
     /// Put the committed restore back (only while it is still live).
-    PutBack(crate::api::admin::config::RestoreCommitted),
+    PutBack(Box<crate::api::admin::config::RestoreCommitted>),
 }
 
 /// Undo what a restore changed after its config write committed, and say what
@@ -1642,7 +1642,7 @@ async fn import_zip_full_backup(
         Ok(r) => r,
         Err(e) => {
             let config = match committed {
-                Some(c) => ConfigBack::PutBack(c),
+                Some(c) => ConfigBack::PutBack(Box::new(c)),
                 None => ConfigBack::Untouched,
             };
             return Err(roll_back_after_commit(
