@@ -193,6 +193,56 @@ async fn test_config_update_restart_required() {
     );
 }
 
+/// A restart-only value is compared with the value the process runs with, not with the live
+/// config: a change back to the running address needs no restart, and a pending one is listed.
+#[tokio::test]
+async fn test_restart_check_compares_with_the_running_value() {
+    let server = TestServer::builder()
+        .auth("CFGKEY4B", "CFGSECRET4B")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let base = format!("{}/_/api/admin/config", server.endpoint());
+    let config = || async {
+        admin
+            .get(&base)
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap()
+    };
+    let put = |addr: String| {
+        let admin = admin.clone();
+        let url = format!("{base}/section/advanced");
+        async move {
+            let resp = admin
+                .put(url)
+                .json(&json!({ "listen_addr": addr }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            resp.json::<serde_json::Value>().await.unwrap()
+        }
+    };
+    let before = config().await;
+    let running = before["listen_addr"].as_str().unwrap().to_string();
+
+    let first = put("0.0.0.0:9999".into()).await;
+    assert_eq!(first["requires_restart"], true, "{first}");
+    let pending = config().await["restart_pending"].clone();
+    // Still pending: the same value again still needs the restart.
+    assert_eq!(put("0.0.0.0:9999".into()).await["requires_restart"], true);
+
+    let back = put(running).await;
+    assert_eq!(back["requires_restart"], false, "{back}");
+    assert_eq!(before["restart_pending"], json!([]));
+    assert_eq!(pending, json!(["listen_addr"]));
+    assert_eq!(config().await["restart_pending"], json!([]));
+}
+
 /// The engine is rebuilt on a cache_size_mb change, so the new reference
 /// cache is live at once and the apply must not ask for a restart.
 #[tokio::test]

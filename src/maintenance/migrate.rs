@@ -76,6 +76,16 @@ use crate::jobs::Stop;
 
 pub const TRANSIENT_PREFIX: &str = "__dgmigrate_";
 
+/// A `__dgmigrate_*` name is the migrate job's staging route, never a bucket a person sees.
+pub fn is_transient_route(name: &str) -> bool {
+    name.starts_with(TRANSIENT_PREFIX)
+}
+
+/// Drop the staging routes from a map that an admin response lists.
+pub fn hide_transient_routes<V>(routes: &mut std::collections::BTreeMap<String, V>) {
+    routes.retain(|name, _| !is_transient_route(name));
+}
+
 /// `Some(message)` when `new` creates, changes or removes a `__dgmigrate_*` route
 /// of `old`. Such a route is the migrate job's own: no request touches one, and a
 /// request that leaves it as it is (a save while the job runs) is no change.
@@ -97,8 +107,8 @@ pub(crate) fn reserved_route_change(
         .map(|(name, _)| name)
         .or_else(|| before.keys().find(|name| !after.contains_key(*name)))?;
     Some(format!(
-        "`/buckets/{touched}`: a `{TRANSIENT_PREFIX}*` route belongs to a migrate job: no \
-         request can create, change or remove it"
+        "The name `{touched}` belongs to a migrate job. No request can create, change or \
+         remove a name that starts with `{TRANSIENT_PREFIX}`"
     ))
 }
 const PAGE_SIZE: u32 = 1000;

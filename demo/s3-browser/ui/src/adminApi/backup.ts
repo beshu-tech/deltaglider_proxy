@@ -99,11 +99,34 @@ export class ImportBackupError extends ApiError {
 /** What a restore says when the user does not confirm the storage rows it lists. */
 export const RESTORE_NOT_CONFIRMED = 'Nothing was restored. The backup changes where stored objects are served, and the change was not confirmed.';
 
-/** The plain sentence of a refused restore (storage rows not confirmed, or "not a valid zip" from the unpack stage), or null when the text needs no rewrite. */
+/** What a restore says about a file that is no backup: a zip the server cannot unpack, or a file that is not JSON. */
+export const NOT_A_BACKUP = 'This file is not a backup zip.';
+
+/** A picked file that is neither a backup zip nor an IAM export. */
+export class NotABackupFile extends Error {
+  constructor() {
+    super(NOT_A_BACKUP);
+    this.name = 'NotABackupFile';
+  }
+}
+
+/** The body of an IAM-only JSON export; any other non-zip file throws {@link NotABackupFile}. */
+export async function legacyBackupBody(file: Blob): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = JSON.parse(await file.text());
+    if (typeof body === 'object' && body !== null && !Array.isArray(body)) return body as Record<string, unknown>;
+  } catch {
+    // Not JSON: the same answer as a file that is not an object.
+  }
+  throw new NotABackupFile();
+}
+
+/** The plain sentence of a refused restore (storage rows not confirmed, a file that is no backup), or null when the text needs no rewrite. */
 export function restoreFileSentence(e: unknown): string | null {
   if (e instanceof ConfirmableRefusal) return RESTORE_NOT_CONFIRMED;
+  if (e instanceof NotABackupFile) return NOT_A_BACKUP;
   if (!(e instanceof ImportBackupError) || e.response?.stage !== 'parse_zip') return null;
-  return /not a valid zip/i.test(e.response.detail ?? '') ? 'This file is not a backup zip.' : null;
+  return /not a valid zip/i.test(e.response.detail ?? '') ? NOT_A_BACKUP : null;
 }
 
 async function parseImportBackupError(res: Response): Promise<ImportBackupError> {

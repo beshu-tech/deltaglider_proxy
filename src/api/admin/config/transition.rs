@@ -1188,43 +1188,19 @@ async fn declarative_iam_precommit_gate(
         .map_err(|e| format!("declarative IAM reconcile failed (no state changed): {e}"))
 }
 
-/// Return one warning per restart-required field that changed between
-/// `old` and `new`. Empty vec = no restart required.
+/// One warning per restart-required field of `new` that the RUNNING process does not run with yet
+/// (`StartupBinding`, not the live config: a pending change is saved but not bound).
 ///
 /// Single source of truth for the restart-required fieldset (the GUI chips
 /// follow it, see `restart_chip_parity_tests`): [`apply_config_transition`] uses this to
 /// emit warnings + set its `requires_restart` flag, and the write pipeline's
-/// dry run uses the same predicate.
+/// dry run uses the same predicate. `old` is the live config; it stands in for the
+/// running binding only where `main` bound none (a unit test).
 pub(super) fn requires_restart_warnings(
     old: &crate::config::Config,
     new: &crate::config::Config,
 ) -> Vec<String> {
-    let mut out = Vec::new();
-    if old.listen_addr != new.listen_addr {
-        out.push(format!(
-            "listen_addr changed to {} — restart required",
-            new.listen_addr
-        ));
-    }
-    // main.rs sizes the tokio blocking pool before the runtime exists.
-    if old.blocking_threads != new.blocking_threads {
-        out.push("blocking_threads changed — restart required".to_string());
-    }
-    // TLS is bound once at startup (tls.rs) and config_sync_bucket launches its
-    // poller once at startup — neither is re-read on hot-apply, so a change here
-    // is applied to config/disk but has NO runtime effect until restart. Without
-    // this warning the operator believes TLS is on / sync is enabled when it is
-    // not (silent no-op reported as success).
-    if old.tls != new.tls {
-        out.push("tls config changed — restart required to (re)bind the listener".to_string());
-    }
-    if old.config_sync_bucket != new.config_sync_bucket {
-        out.push(
-            "config_sync_bucket changed — restart required to (re)start the sync poller"
-                .to_string(),
-        );
-    }
-    out
+    crate::config::StartupBinding::running(old).warnings(new)
 }
 
 /// The GUI's "Restart required" chips and [`RESTART_ONLY_YAML_PATHS`] name the

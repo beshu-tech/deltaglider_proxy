@@ -5,6 +5,7 @@ import {
   exportFullIamYaml,
   getSectionYaml,
   importBackup,
+  legacyBackupBody,
   restoreFileSentence,
   type IamImportSummary,
   type ImportBackupMode,
@@ -18,7 +19,7 @@ import { YAML_SECTIONS } from '../configSections';
 import { iamChangeCount, iamChangeLines } from '../iamImportSummary';
 import { downgradeSentence, keepText } from '../encryptionDowngrade';
 import { withStorageConfirm } from '../confirmBroker';
-import { isSessionExpired } from '../errorHandling';
+import { ConfirmableRefusal, isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
 import { ActionRow, BoxedGroup, CheckRow, PropertyRow, RadioRows, SelectRow, TextAreaRow } from '../kit/BoxedList';
 import { Dialog } from '../kit/Dialog';
@@ -300,18 +301,22 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
   const [iamPick, setIamPick] = useState<ImportIamMode>('replace');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A cancelled tick dialog is the user's choice, not a failure: a plain notice.
+  const [notice, setNotice] = useState<string | null>(null);
   const mode = modes.find((m) => m.mode === pick)?.mode ?? modes[0]?.mode;
   const writesIam = RESTORE_MODES.find((m) => m.mode === mode)?.iam ?? false;
   const run = async () => {
     if (!mode || busy) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      const result = zip ? await withStorageConfirm((c) => importBackup(file, mode, iamPick, c)) : await importBackup(JSON.parse(await file.text()) as Record<string, unknown>, 'iam-only', iamPick);
+      const result = zip ? await withStorageConfirm((c) => importBackup(file, mode, iamPick, c)) : await importBackup(await legacyBackupBody(file), 'iam-only', iamPick);
       onDone(result, zip ? mode : 'iam-only');
       return;
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
+      else if (e instanceof ConfirmableRefusal) setNotice(restoreFileSentence(e));
       else setError(restoreFileSentence(e) ?? failureSentence(e, 'The proxy did not restore the backup'));
     }
     setBusy(false);
@@ -338,7 +343,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
       ) : (
         <Note>This file cannot be restored here: it holds users only, and users are managed in the YAML</Note>
       )}
-      <DialogStatus busy={busy} busyText="Restoring the backup…" error={error} />
+      <DialogStatus busy={busy} busyText="Restoring the backup…" error={error} notice={notice} />
     </ActionDialog>
   );
 }

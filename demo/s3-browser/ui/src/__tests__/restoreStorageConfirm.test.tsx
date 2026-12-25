@@ -11,7 +11,7 @@ vi.mock('../queries/config', () => ({
 }));
 
 import { StorageConfirmHost } from '../components/StorageConfirmHost';
-import { RESTORE_NOT_CONFIRMED } from '../adminApi';
+import { NOT_A_BACKUP, RESTORE_NOT_CONFIRMED } from '../adminApi';
 import { useBackupImportExport } from '../hooks/useBackupImportExport';
 import { Modal } from '../components/Modal';
 import { NextStorageConfirmHost } from '../next/StorageConfirmHost';
@@ -116,8 +116,32 @@ describe('next restore', () => {
     await user.click(screen.getByRole('button', { name: 'Restore Backup' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Apply the Change?' });
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByText(RESTORE_NOT_CONFIRMED)).toBeInTheDocument();
+    // R25-4: the user's own cancel is a plain notice, not red error text and not an alert.
+    const note = await screen.findByText(RESTORE_NOT_CONFIRMED);
+    expect(note).not.toHaveClass('kit-dialog__error');
+    expect(note.closest('[role="alert"]')).toBeNull();
     expect(sent()).toEqual([undefined]);
     expect(onDone).not.toHaveBeenCalled();
+  });
+});
+
+// R25-2: a text file, or a zip under another name, got the parser's own text.
+describe('a file that is not a backup', () => {
+  const text = new File(['hello not a backup\n'], 'notes.txt', { type: 'text/plain' });
+
+  test('classic: one toast with the plain sentence, and no request', async () => {
+    const { result } = renderHook(() => useBackupImportExport());
+    await act(() => result.current.runBackupImport(text, 'iam-only', 'replace'));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(NOT_A_BACKUP, 8);
+    expect(sent()).toEqual([]);
+  });
+
+  test('next: the same sentence in the dialog, and no request', async () => {
+    renderWithQuery(<RestoreBackupDialog file={text} onClose={vi.fn()} onSessionExpired={vi.fn()} onDone={vi.fn()} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Restore Backup' }));
+    expect(await screen.findByText(NOT_A_BACKUP)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Unexpected token|not valid JSON/);
+    expect(sent()).toEqual([]);
   });
 });

@@ -822,6 +822,7 @@ export default function App() {
             />
           )}
 
+          <ProxyDownNotice />
           <main id="main-content" ref={mainRef} tabIndex={-1} style={{ outline: 'none', flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
             {/* The one level-1 heading: names the view for assistive tech
                 (the upload page and an open doc render their own visible h1). */}
@@ -874,7 +875,6 @@ export default function App() {
       {view === 'browser' && caps.canWriteFolder && <DropZone onDrop={handleBrowserDrop} prefix={s3.prefix} />}
     </Layout>
     <StorageConfirmHost />
-    <ProxyDownNotice />
     </NavigationContext.Provider>
   );
 }

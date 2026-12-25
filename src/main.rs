@@ -1197,6 +1197,8 @@ async fn async_main(
         );
     }
 
+    // What this process runs with: a change of `listen_addr`, TLS or the sync bucket is live after a restart.
+    deltaglider_proxy::config::StartupBinding::bind(&config);
     let admin_state = Arc::new(AdminState {
         password_hash: parking_lot::RwLock::new(admin_password_hash),
         sessions: session_store,

@@ -189,7 +189,8 @@ pub async fn get_section(
     };
 
     let cfg = state.config.read().await;
-    let redacted = cfg.redact_all_secrets();
+    let mut redacted = cfg.redact_all_secrets();
+    crate::maintenance::migrate::hide_transient_routes(&mut redacted.buckets);
     let version = super::version::config_version(&cfg, Some(section));
     let sectioned = SectionedConfig::from_flat(&redacted);
     drop(cfg);

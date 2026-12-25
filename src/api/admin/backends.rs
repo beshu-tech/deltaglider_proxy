@@ -368,12 +368,15 @@ pub async fn list_bucket_origins(
         );
     }
 
-    // The coordination bucket is not a client bucket.
+    // The coordination bucket and a migrate job's staging route are not client buckets.
     let registry = engine.bucket_policy_registry();
     let cfg = state.config.read().await;
     let mut buckets: Vec<BucketBackendOriginResponse> = bucket_list
         .into_iter()
-        .filter(|bucket| !registry.is_reserved(&bucket.name))
+        .filter(|bucket| {
+            !registry.is_reserved(&bucket.name)
+                && !crate::maintenance::migrate::is_transient_route(&bucket.name)
+        })
         .map(|bucket| {
             let backend_name = bucket
                 .backend_name

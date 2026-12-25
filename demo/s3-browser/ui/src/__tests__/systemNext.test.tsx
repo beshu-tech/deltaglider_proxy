@@ -193,6 +193,24 @@ test('a read-only config file shows a banner without the server path', async () 
   expect(document.body.textContent).not.toContain('/etc/dgp.yaml');
 });
 
+// R25-6: after a restart-only change, nothing said afterwards that the restart was still pending.
+test('the System page says that a restart is pending; the other pages do not', async () => {
+  http.on('GET', '/_/api/admin/config', config({ restart_pending: ['listen_addr', 'tls'] }));
+  const system = renderWithQuery(<AdminBanners onSystem onSessionExpired={vi.fn()} />);
+  expect(await screen.findByText('A restart is pending. The proxy still runs with the old value of listen_addr and tls. The saved value is live after a restart')).toBeInTheDocument();
+  system.unmount();
+  renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/config').length).toBeGreaterThan(1));
+  expect(screen.queryByText(/A restart is pending/)).toBeNull();
+});
+
+test('no restart pending: no strip', async () => {
+  http.on('GET', '/_/api/admin/config', config({ restart_pending: [] }));
+  renderWithQuery(<AdminBanners onSystem onSessionExpired={vi.fn()} />);
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/config').length).toBeGreaterThan(0));
+  expect(document.querySelector('.kit-banner')).toBeNull();
+});
+
 test('a session that is not an admin sees no System page and sends no admin request', async () => {
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: { name: 'dana', access_key_id: 'AKDANA', is_admin: false, permissions: [] } }));
   http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: false }));

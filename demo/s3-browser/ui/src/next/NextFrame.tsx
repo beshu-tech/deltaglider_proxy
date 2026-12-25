@@ -16,7 +16,6 @@ import type { WhoamiResponse } from '../adminApi';
 import type { IdentitySummary } from '../identitySummary';
 import { FrameContext } from './frameContext';
 import GoToPalette from './GoToPalette';
-import { NextProxyDownNotice } from './ProxyDownNotice';
 import type { NextUploads } from './useNextUploads';
 import { invalidateBucketTotals } from '../queries/bucketScans';
 
@@ -76,7 +75,6 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
     <ToastProvider>
       <BatchToasts uploads={uploads} navigate={navigate} arrived={arrived} />
       <NoticeToast notice={notice} />
-      <NextProxyDownNotice />
       <FrameContext.Provider value={frame}>{children}</FrameContext.Provider>
       {goTo && (
         <RouterProvider navigate={(to: string) => navigate(to)}>

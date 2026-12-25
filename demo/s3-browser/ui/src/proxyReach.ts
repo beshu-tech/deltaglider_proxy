@@ -2,9 +2,9 @@
 
 type Listener = () => void;
 
-/** Failed requests in a row that say "down" without a probe. */
-const FAILS_FOR_DOWN = 2;
-/** After one failed request, one probe settles it. */
+/** Failed requests in a row that say "down": one, so the notice shows with the first failed poll. */
+const FAILS_FOR_DOWN = 1;
+/** After a failed request, one probe settles it: an answer clears the notice. */
 const FIRST_PROBE_MS = 1500;
 /** While down, one probe each so often; the first answer clears the state. */
 const PROBE_EVERY_MS = 3000;

@@ -988,7 +988,7 @@ fn read_legacy_rows(legacy: &Path) -> Result<Vec<LegacyRow>, rusqlite::Error> {
 /// forever. Matches the engine/maintenance convention (these prefixes are
 /// already gated from creation and hidden from listings).
 pub fn is_transient_bucket(bucket: &str) -> bool {
-    bucket.starts_with("__dgmigrate_")
+    crate::maintenance::migrate::is_transient_route(bucket)
 }
 
 impl Census {

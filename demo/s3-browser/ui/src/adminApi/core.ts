@@ -185,6 +185,8 @@ export async function adminLogout(): Promise<void> {
 
 export interface AdminConfig {
   listen_addr: string;
+  /** Restart-only settings that are saved but not live: the running process has the old value. */
+  restart_pending?: string[];
   // Compression
   max_delta_ratio: number;
   /** The effective `max_object_size` in bytes (for `auto`, the derived one). */

@@ -1,4 +1,4 @@
-// R24-7: both interfaces say that the proxy does not answer within seconds of failed requests, and clear it on the next answer.
+// R24-7, R25-5: both interfaces say that the proxy does not answer as soon as a request fails, and clear it on the next answer.
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ProxyDownNotice } from '../components/ProxyDownNotice';
@@ -35,14 +35,14 @@ const NOTICES = [
   ['next', () => <NextProxyDownNotice />],
 ] as const;
 
-test.each(NOTICES)('%s: no notice while requests are answered; one failed request and a failed probe show it; the next answer clears it', async (_ui, notice) => {
+test.each(NOTICES)('%s: no notice while requests are answered; the first failed request shows it; the next answer clears it', async (_ui, notice) => {
   render(notice());
   await request();
   expect(screen.queryByText(/The proxy does not answer/)).toBeNull();
   proxy = 'down';
   await request();
-  expect(screen.queryByText(/The proxy does not answer/)).toBeNull();
-  // The probe follows the first failure: it fails too, so the notice shows within seconds.
+  expect(screen.getByText(/The proxy does not answer/)).toBeInTheDocument();
+  // The probe follows the first failure and fails too: the notice stays.
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
@@ -53,7 +53,7 @@ test.each(NOTICES)('%s: no notice while requests are answered; one failed reques
   expect(screen.queryByText(/The proxy does not answer/)).toBeNull();
 });
 
-test('two failed requests in a row show the notice at once; the probe clears it when the proxy returns', async () => {
+test('a failed request that the probe answers does not keep the notice; the probe clears it when the proxy returns', async () => {
   render(<NextProxyDownNotice />);
   proxy = 'down';
   await request();
@@ -75,4 +75,16 @@ test('an aborted request and a request to another origin are not failures', asyn
     await window.fetch('https://other.test/x').catch(() => undefined);
   });
   expect(isProxyDown()).toBe(false);
+});
+
+// R25-5: the notice is a strip in the page flow, under the top bar; a fixed card covered the sidebar footer and the status bar.
+test('every next page that has a top bar shows the notice in its flow, and neither notice is fixed', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  for (const page of ['next/ObjectsPage.tsx', 'next/SettingsPage.tsx', 'next/DocsPage.tsx']) {
+    expect(read(page), page).toContain('<NextProxyDownNotice />');
+  }
+  expect(read('next/NextFrame.tsx')).not.toContain('NextProxyDownNotice');
+  for (const file of ['components/ProxyDownNotice.tsx', 'next/ProxyDownNotice.tsx']) expect(read(file), file).not.toMatch(/position:\s*'?fixed|insetInlineStart|bottom:/);
+  expect(read('next/next.css')).not.toContain('.next-proxy-down');
 });

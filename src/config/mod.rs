@@ -42,7 +42,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod registry;
+mod startup_binding;
 pub use registry::*;
+pub use startup_binding::StartupBinding;
 pub mod test_seams;
 pub mod tuning;
 pub mod upgrade;

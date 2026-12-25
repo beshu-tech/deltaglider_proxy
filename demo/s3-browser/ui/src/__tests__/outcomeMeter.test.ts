@@ -69,6 +69,20 @@ test('running, unknown percent → indeterminate (green 0), trailing ellipsis la
   assert.equal(v.label, 'running · 20 copied…');
 });
 
+// R25-3: a running migrate said "copying · 0 copied", with no total and no bytes.
+test('running with a known total says "N of M objects", and the bytes when counted', () => {
+  const v = m({ kind: 'migrate', phase: 'copy', scanned: 0, copied: 0, status: 'running', percent: 0, total: 3 });
+  assert.equal(v.label, 'copying · 0 of 3 objects');
+  const w = m({ kind: 'migrate', phase: 'copy', scanned: 2, copied: 2, status: 'running', percent: 66, total: 3, bytes: 3 * 1024 ** 3 });
+  assert.equal(w.label, 'copying · 2 of 3 objects · 2 copied · 3.0 GiB');
+  assert.equal(m({ scanned: 1, copied: 1, status: 'running', percent: 100, total: 1 }).label, 'running · 1 of 1 object · 1 copied');
+});
+
+test('running with no total keeps the counts it had', () => {
+  assert.equal(m({ scanned: 4, copied: 4, status: 'running', percent: null, total: null }).label, 'running · 4 copied…');
+  assert.equal(m({ scanned: 0, status: 'running', percent: null, total: 0 }).label, 'running · 0 copied…');
+});
+
 // Regression: queued and cancelling one-offs read "running · 0 copied…".
 test('queued waits, cancelling says so — neither reads as running', () => {
   const q = m({ status: 'queued' });

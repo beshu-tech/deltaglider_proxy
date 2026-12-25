@@ -15,6 +15,8 @@ use super::active_config_path;
 #[derive(Serialize)]
 pub struct ConfigResponse {
     listen_addr: String,
+    /// Restart-only settings (`listen_addr`, `tls`, ...) that are saved but not live: this process runs with the old value.
+    restart_pending: Vec<&'static str>,
     // Compression
     max_delta_ratio: f32,
     /// The effective `max_object_size` in bytes (for `auto`, the derived one).
@@ -341,6 +343,7 @@ pub async fn get_config(State(state): State<Arc<AdminState>>) -> impl IntoRespon
         etag,
         Json(ConfigResponse {
             listen_addr: cfg.listen_addr.to_string(),
+            restart_pending: crate::config::StartupBinding::running(&cfg).pending(&cfg),
             // Compression
             max_delta_ratio: cfg.max_delta_ratio,
             max_object_size: cfg.max_object_size_bytes(),

@@ -106,11 +106,12 @@ impl Config {
     /// values, so a key that came from `${env:NAME}` is removed too (no
     /// reference is put back here; the export does that).
     /// `GET /config` hands the policies out on their own, outside the
-    /// whole-config redactors.
+    /// whole-config redactors. A migrate job's staging route is not listed.
     pub fn redacted_bucket_policies(
         &self,
     ) -> std::collections::BTreeMap<String, crate::bucket_policy::BucketPolicyConfig> {
         let mut out = self.buckets.clone();
+        crate::maintenance::migrate::hide_transient_routes(&mut out);
         for enc in out.values_mut().filter_map(|p| p.encryption.as_mut()) {
             enc.redact_secrets();
         }

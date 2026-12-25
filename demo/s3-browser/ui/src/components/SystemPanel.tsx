@@ -18,6 +18,9 @@ import {
   LoggingPanel,
 } from './advancedPanels';
 import { useQuery } from '@tanstack/react-query';
+import { Alert } from './Alert';
+import { useAdminConfig } from '../queries/config';
+import { restartPendingText } from '../restartPending';
 import RecoveryPanel from './RecoveryPanel';
 import ConfigYamlCard, { type ConfigYamlActions } from './ConfigYamlCard';
 import { CARD_GAP, contentColumn, CONTENT_FORM } from './shared-styles';
@@ -47,6 +50,8 @@ export default function SystemPanel({ onSessionExpired, onExportBackup, onImport
     retry: false,
   });
   useSessionExpiredOn(gate.error, onSessionExpired);
+  const config = useAdminConfig({ onSessionExpired });
+  const pending = restartPendingText(config.data?.restart_pending);
   const column = { ...contentColumn(CONTENT_FORM), display: 'flex', flexDirection: 'column', gap: CARD_GAP } as const;
   if (gate.isPending) {
     return (
@@ -69,6 +74,7 @@ export default function SystemPanel({ onSessionExpired, onExportBackup, onImport
   // margin or padding of their own).
   return (
     <div className="dg-card-stack" style={column}>
+      {pending && <Alert type="info" showIcon title={pending} />}
       <StorageCard onSessionExpired={onSessionExpired} />
       <ListenerTlsPanel onSessionExpired={onSessionExpired} />
       <CachesPanel onSessionExpired={onSessionExpired} />

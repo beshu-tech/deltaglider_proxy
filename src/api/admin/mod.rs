@@ -34,6 +34,8 @@ pub(crate) mod row_version;
 mod scanner;
 mod sessions;
 pub(crate) mod storage;
+#[cfg(test)]
+mod transient_listing_tests;
 pub(crate) mod users;
 mod versions;
 

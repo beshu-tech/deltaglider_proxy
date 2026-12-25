@@ -849,18 +849,3 @@
   font-size: 14px;
 }
 
-/* The notice that the proxy does not answer: a card at the bottom start, over the page and under the dialogs. */
-.next-proxy-down {
-  position: fixed;
-  inset-inline: 16px auto;
-  bottom: 16px;
-  max-width: min(520px, calc(100vw - 32px));
-  z-index: 20;
-  border: 1px solid var(--kit-border);
-  border-radius: var(--kit-radius-lg);
-  overflow: hidden;
-  box-shadow: var(--kit-shadow);
-}
-.next-proxy-down .kit-banner {
-  border-bottom: 0;
-}

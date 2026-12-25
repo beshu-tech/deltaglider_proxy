@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ImportBackupError, restoreFileSentence } from '../adminApi';
+import { ImportBackupError, legacyBackupBody, NotABackupFile, restoreFileSentence } from '../adminApi';
 
 describe('restoreFileSentence', () => {
   test('a file that is not a zip gets one plain sentence, in both interfaces', () => {
@@ -11,6 +11,26 @@ describe('restoreFileSentence', () => {
     expect(restoreFileSentence(new ImportBackupError(400, { stage: 'parse_zip', context: 'archive', detail: 'archive has 99999 entries (cap 1000) — refusing' }))).toBeNull();
     expect(restoreFileSentence(new ImportBackupError(409, { stage: 'restore_iam', detail: 'x' }))).toBeNull();
     expect(restoreFileSentence(new Error('network down'))).toBeNull();
+  });
+});
+
+// R25-2: a text file got the parser's own text, `Unexpected token 'h', "hello" is not valid JSON`.
+describe('a file that is neither a zip nor an IAM export', () => {
+  test.each([
+    ['text', 'hello not a backup\n'],
+    ['empty', ''],
+    ['a JSON array', '[1,2]'],
+    ['a JSON string', '"x"'],
+    ['JSON null', 'null'],
+  ])('%s is refused with the sentence of a random zip', async (_what, content) => {
+    const e = await legacyBackupBody(new Blob([content])).catch((err: unknown) => err);
+    expect(e).toBeInstanceOf(NotABackupFile);
+    expect(restoreFileSentence(e)).toBe('This file is not a backup zip.');
+    expect((e as Error).message).toBe('This file is not a backup zip.');
+  });
+
+  test('an IAM export (a JSON object) is read', async () => {
+    expect(await legacyBackupBody(new Blob(['{"users":[]}']))).toEqual({ users: [] });
   });
 });
 

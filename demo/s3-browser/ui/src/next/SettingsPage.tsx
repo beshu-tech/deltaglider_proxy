@@ -39,6 +39,7 @@ import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from '
 import { useOpenGoTo } from './frameContext';
 import { docHref } from './docsView';
 import { classicAdminHref, SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
+import { NextProxyDownNotice } from './ProxyDownNotice';
 
 /** The pages whose table gets room to the right: a name or an object key is not cut while the page has free space. */
 const TABLE_PAGES: ReadonlySet<string> = new Set(['users', 'groups', 'events']);
@@ -137,6 +138,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
             end={<MenuButton label="Main Menu" icon="menu" sections={mainMenu} />}
           />
         )}
+        <NextProxyDownNotice />
         <AdminBanners onSystem={route.page === 'system'} onSessionExpired={onSessionExpired} />
         <div className="next-body">
           {!narrow && !board && <div className="next-side">{sidebar}</div>}

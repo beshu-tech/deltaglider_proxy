@@ -11,7 +11,7 @@
  */
 
 import type { ConflictPolicy, FixAction, JobRunEntry, RerunVerdict } from './adminApi';
-import { formatBytes, formatDuration } from './utils';
+import { formatBytes, formatDuration, quantity } from './utils';
 import { failureReason } from './failureReason';
 import { ruleUid } from './ruleUid';
 import { formatDateTime } from './dateTime';
@@ -1106,8 +1106,10 @@ export interface OutcomeMeterInput {
   excluded?: number | null;
   /** Lifecycle: of `skipped`, the objects not old enough yet (null: unknown). */
   notDue?: number | null;
-  /** The run's total: for a completed verify, the source objects it compared. */
+  /** The run's total: for a completed verify, the source objects it compared; for a running run, the objects it will go through. */
   total?: number | null;
+  /** Bytes the run has handled so far (0 or null: none counted). */
+  bytes?: number | null;
 }
 
 export interface MeterView {
@@ -1176,11 +1178,14 @@ export function deriveMeter(p: OutcomeMeterInput): MeterView {
   if (status === 'running') {
     const known = percent != null;
     const head = phaseWord(kind, p.phase) ?? 'running';
+    // A known total reads "2 of 3 objects", as the new interface does; the bytes follow when the run counted some.
+    const counts = p.total != null && p.total > 0 ? [`${n(scanned)} of ${quantity(p.total, 'object')}`, ...parts(false)] : parts(true);
+    const bytes = (p.bytes ?? 0) > 0 ? [formatBytes(p.bytes ?? 0)] : [];
     return {
       state: 'running',
       greenPct: known ? Math.max(0, Math.min(100, percent)) : 0,
       redPct: 0,
-      label: [head, ...parts(true)].join(' · ') + (known ? '' : '…'),
+      label: [head, ...counts, ...bytes].join(' · ') + (known ? '' : '…'),
       aria,
     };
   }
@@ -1263,6 +1268,7 @@ export function rowMeterInput(row: JobRow, verb?: LifecycleVerb): OutcomeMeterIn
     excluded: pr.excluded ?? null,
     notDue: pr.not_due ?? null,
     total: row.total ?? pr.total ?? null,
+    bytes: pr.bytes,
   };
 }
 

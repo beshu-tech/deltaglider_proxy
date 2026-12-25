@@ -28,6 +28,7 @@ import { SETTINGS_HOME } from './settingsNav';
 import { docHref, docsPaletteSections, docsTreeGroups } from './docsView';
 import { useClaimGoToKey, useOpenGoTo } from './frameContext';
 import { useCopy } from './useObjectActions';
+import { NextProxyDownNotice } from './ProxyDownNotice';
 
 interface Props {
   /** The doc in the URL (/_/docs/<id>); none = the index. */
@@ -198,6 +199,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
             </>
           }
         />
+        <NextProxyDownNotice />
         <div className="next-body">
           {!narrow && <div className="next-side">{sidebar}</div>}
           {narrow && drawerOpen && <Drawer onClose={() => setDrawerOpen(false)}>{sidebar}</Drawer>}

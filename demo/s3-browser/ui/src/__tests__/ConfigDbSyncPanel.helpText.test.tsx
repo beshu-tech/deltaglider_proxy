@@ -23,3 +23,11 @@ test('the Sync bucket help describes the merge, not last-writer-wins', async () 
   expect(help.textContent).not.toMatch(/most recently saved copy wins/);
   expect(help.textContent).toMatch(/merge/);
 });
+
+// R25-7: the chips offered example names that are not buckets of this instance.
+test('the Sync bucket field offers no example names', async () => {
+  renderWithQuery(<ConfigDbSyncPanel />);
+  await screen.findByText(/Every instance must point at the same bucket/);
+  expect(screen.queryByText('Try:')).toBeNull();
+  expect(screen.queryByText('prod-dgp-config')).toBeNull();
+});

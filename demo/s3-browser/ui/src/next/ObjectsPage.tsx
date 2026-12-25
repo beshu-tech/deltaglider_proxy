@@ -87,6 +87,7 @@ import type { MaintenanceJobView } from '../maintenanceStatus';
 import { pageHeading } from '../pageTitle';
 import TruncatedName from '../components/TruncatedName';
 import { showText } from '../displayText';
+import { NextProxyDownNotice } from './ProxyDownNotice';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -958,6 +959,7 @@ export default function ObjectsPage({
             {banner.text}
           </Banner>
         )}
+        <NextProxyDownNotice />
         <div className="next-body" ref={bodyRef}>
           {!narrowShell && !sideEmpty && <div className="next-side">{sidebar}</div>}
           {narrowShell && !sideEmpty && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}

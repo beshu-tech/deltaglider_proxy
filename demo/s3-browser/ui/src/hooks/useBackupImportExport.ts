@@ -12,12 +12,11 @@ import {
   importBackup,
   restoreFileSentence,
   ImportBackupError,
+  legacyBackupBody,
   type ImportBackupMode,
   type ImportIamMode,
-  RESTORE_NOT_CONFIRMED,
 } from '../adminApi';
 import { withStorageConfirm } from '../confirmBroker';
-import { ConfirmableRefusal } from '../errorHandling';
 import { isZipFile } from '../components/admin/backupFile';
 import { restoreSummaryLines } from '../components/admin/backupRestore';
 import { plainError } from '../plainError';
@@ -40,7 +39,7 @@ export function useBackupImportExport() {
     try {
       const result = isZipFile(file)
         ? await withStorageConfirm((c) => importBackup(file, mode, iam, c))
-        : await importBackup(JSON.parse(await file.text()), 'iam-only', iam);
+        : await importBackup(await legacyBackupBody(file), 'iam-only', iam);
       // The page reloads to pick up the restored state; a toast followed by
       // an immediate reload was never seen, so the outcome waits for an OK.
       Modal.success({
@@ -54,19 +53,15 @@ export function useBackupImportExport() {
         onOk: () => window.location.reload(),
       });
     } catch (e) {
-      if (e instanceof ConfirmableRefusal) {
-        message.error(RESTORE_NOT_CONFIRMED, 8);
-      } else if (e instanceof ImportBackupError) {
+      const sentence = restoreFileSentence(e);
+      if (e instanceof ImportBackupError) {
         console.error('Full backup restore failed', {
           file: { name: file.name, type: file.type, size: file.size },
           status: e.status,
           response: e.response,
         });
-        message.error(restoreFileSentence(e) ?? plainError(e, 'The import failed.').text, 8);
-      } else {
-        console.error('Full backup restore failed before request', e);
-        message.error(plainError(e, 'The import failed. The file is not valid.').text);
       }
+      message.error(sentence ?? plainError(e, 'The import failed.').text, 8);
     } finally {
       setRestoreFile(null);
     }

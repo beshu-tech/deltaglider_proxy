@@ -37,10 +37,11 @@ export function DialogError({ children }: { children: ReactNode }) {
   return <p ref={ref} role="alert" className="next-dialog-note kit-dialog__error">{breakableTree(children)}</p>;
 }
 
-/** The busy line or the error of a form dialog: one place each, announced. */
-export function DialogStatus({ busy, busyText, error }: { busy: boolean; busyText: string; error: string | null }) {
+/** The busy line, the error or a plain notice (a choice of the user is no error) of a form dialog: one place each, announced. */
+export function DialogStatus({ busy, busyText, error, notice }: { busy: boolean; busyText: string; error: string | null; notice?: string | null }) {
   if (busy) return <Note role="status">{busyText}</Note>;
-  return error ? <DialogError><LinkedText text={error} /></DialogError> : null;
+  if (error) return <DialogError><LinkedText text={error} /></DialogError>;
+  return notice ? <Note role="status">{notice}</Note> : null;
 }
 
 /** A warning in a dialog: an icon and one or two sentences. */
