@@ -23,7 +23,6 @@ import type { PlainError } from '../adminApi';
 import { StorageAskCancelled } from '../confirmBroker';
 import PlainErrorAlert from './PlainErrorAlert';
 import { applySection, dryRunSection, persistFailureText, sectionApplyErrorText } from '../applySection';
-import { storageRows } from '../storageChange';
 import { useAdminConfig } from '../queries/config';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import CreateBucketModal from './CreateBucketModal';
@@ -74,9 +73,9 @@ async function reviewConversions(
   body: unknown,
   asked: ConfirmHeaders | undefined,
 ): Promise<ConfirmHeaders | undefined | null> {
-  const { answer: plan, confirm } = await dryRunSection('storage', body, asked);
-  // The storage review was cancelled: nothing is applied.
-  if (!plan.ok && storageRows(plan).length > 0) return null;
+  const { answer: plan, confirm, cancelled } = await dryRunSection('storage', body, asked);
+  // The confirm host was closed: nothing is applied.
+  if (cancelled) return null;
   const text = conversionCountText(plan.conversion_preview);
   if (!plan.ok || !text) return confirm;
   // The dialog's content is static: the box reports into a local.

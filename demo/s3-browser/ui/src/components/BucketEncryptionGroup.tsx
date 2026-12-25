@@ -241,8 +241,10 @@ export default function BucketEncryptionGroup({
       const { version } = await getSectionVersioned('storage');
       const now = await readNow();
       const body = bucketEncryptionBody(bucket, now, change);
-      // Storage rows are confirmed in the dry run; the write sends the same confirmations.
-      const { answer: response, confirm } = await dryRunSection('storage', body, confirmFor(bucket, now, change));
+      // Storage rows and downgrades are confirmed in the dry run; the write sends the same confirmations.
+      const { answer: response, confirm, cancelled } = await dryRunSection('storage', body, confirmFor(bucket, now, change));
+      // The confirm host was closed: no review dialog, nothing to apply.
+      if (cancelled) return;
       setPurge(false);
       setDialog({ response, change, body, version, confirm: confirm ?? {}, eff: now });
     } catch (e) {

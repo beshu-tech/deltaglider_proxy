@@ -143,21 +143,48 @@ test('Default Backend: a refused write puts the switch back and says why, with n
   expect(sw).not.toBeChecked();
 });
 
-test('Default Backend: a change that makes writes plaintext asks first, then sends the confirmation', async () => {
+const ROUTE_DOWN = { subject: 'route:default', token: 'route:default', kind: 'default_route', before: 'proxy AES' };
+/** The validator refuses until the request confirms the downgrade of the default route. */
+const refusesRouteDowngrade = () =>
+  http.on('POST', '/_/api/admin/config/section/storage/validate', (req) => () =>
+    req.headers['x-dgp-confirm-encryption-downgrade'] === 'route:default'
+      ? json({ ok: true, warnings: [], requires_restart: false })
+      : json({ ok: false, error: 'confirm with X-DGP-Confirm-Encryption-Downgrade: route:default', encryption_downgrades: [ROUTE_DOWN] }, 422));
+const PLAINTEXT_ROW = /New objects in every bucket that no setting names will be stored without encryption/;
+
+test('Default Backend: a change that makes writes plaintext is asked in the confirm host, then sends the confirmation', async () => {
   const user = userEvent.setup();
   http.on('GET', '/_/api/admin/config/section/storage', () => new Response(JSON.stringify(STORAGE), { status: 200, headers: { 'content-type': 'application/json', etag: '"v4"' } }));
-  http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: false, error: 'confirm with X-DGP-Confirm-Encryption-Downgrade: route:default', encryption_downgrades: [{ subject: 'the default route', token: 'route:default', kind: 'default_route', before: 'proxy AES' }] }, 422));
+  refusesRouteDowngrade();
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: true, warnings: [], requires_restart: false }));
-  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  screenOf(<><BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} /><NextStorageConfirmHost /></>);
   await user.click(await screen.findByRole('switch', { name: /Default Backend/ }));
-  const dialog = await screen.findByRole('alertdialog', { name: 'Make aws-dr the Default Backend?' });
-  expect(dialog).toHaveTextContent('The default backend main encrypts');
+  const ask = await screen.findByRole('alertdialog', { name: 'Apply the Change?' });
   expect(http.calls.some((c) => c.method === 'PUT')).toBe(false);
-  await user.click(within(dialog).getByRole('button', { name: 'Make Default' }));
+  await user.click(within(ask).getByRole('checkbox', { name: PLAINTEXT_ROW }));
+  await user.click(within(ask).getByRole('button', { name: 'Apply Change' }));
   await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
   const put = http.calls.find((c) => c.method === 'PUT');
   expect(put?.headers['if-match']).toBe('"v4"');
   expect(put?.headers['x-dgp-confirm-encryption-downgrade']).toBe('route:default');
+});
+
+test('Default Backend: Cancel in the confirm host writes nothing and asks no second time', async () => {
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/config/section/storage', () => new Response(JSON.stringify(STORAGE), { status: 200, headers: { 'content-type': 'application/json', etag: '"v4"' } }));
+  refusesRouteDowngrade();
+  http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: true, warnings: [], requires_restart: false }));
+  screenOf(<><BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} /><NextStorageConfirmHost /></>);
+  const sw = await screen.findByRole('switch', { name: /Default Backend/ });
+  await user.click(sw);
+  await user.click(within(await screen.findByRole('alertdialog', { name: 'Apply the Change?' })).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  // Give a second ask the time to open.
+  await new Promise((r) => setTimeout(r, 50));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(http.calls.some((c) => c.method === 'PUT')).toBe(false);
+  expect(http.callsTo('POST', '/_/api/admin/config/section/storage/validate')).toHaveLength(1);
+  expect(sw).not.toBeChecked();
 });
 
 test('Default Backend: a default route row with no downgrade asks the storage host, not the plaintext question', async () => {
@@ -182,7 +209,7 @@ test('Default Backend: a default route row with no downgrade asks the storage ho
   expect(put?.headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
 });
 
-test('Default Backend: sends the captured If-Match version without re-fetching and shows a conflict on 409', async () => {
+test('Default Backend: sends the If-Match version it read and shows a conflict on 409', async () => {
   const user = userEvent.setup();
   let reads = 0;
   http.on('GET', '/_/api/admin/config/section/storage', () => {
@@ -192,14 +219,15 @@ test('Default Backend: sends the captured If-Match version without re-fetching a
       headers: { 'content-type': 'application/json', etag: `"v${reads}"` },
     });
   });
-  http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: false, error: 'confirm with X-DGP-Confirm-Encryption-Downgrade: route:default', encryption_downgrades: [{ subject: 'the default route', token: 'route:default', kind: 'default_route', before: 'proxy AES' }] }, 422));
+  refusesRouteDowngrade();
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: false, error: 'config_conflict: storage changed', current_version: 'v2' }, 409));
-  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  screenOf(<><BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} /><NextStorageConfirmHost /></>);
   const sw = await screen.findByRole('switch', { name: /Default Backend/ });
   await user.click(sw);
-  const dialog = await screen.findByRole('alertdialog', { name: 'Make aws-dr the Default Backend?' });
+  const ask = await screen.findByRole('alertdialog', { name: 'Apply the Change?' });
   expect(reads).toBe(1);
-  await user.click(within(dialog).getByRole('button', { name: 'Make Default' }));
+  await user.click(within(ask).getByRole('checkbox', { name: PLAINTEXT_ROW }));
+  await user.click(within(ask).getByRole('button', { name: 'Apply Change' }));
   await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
   expect(reads).toBe(1);
   const put = http.calls.find((c) => c.method === 'PUT');

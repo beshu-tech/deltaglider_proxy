@@ -644,15 +644,27 @@ impl BucketPolicyRegistry {
     /// Build a routing table from bucket policies (for RoutingBackend).
     /// Returns map of virtual_bucket → (backend_name, real_bucket_name_or_none).
     pub fn routing_table(&self) -> HashMap<String, (String, Option<String>)> {
-        self.policies
-            .iter()
-            .filter_map(|(bucket, policy)| {
-                policy.backend.as_ref().map(|backend_name| {
-                    (bucket.clone(), (backend_name.clone(), policy.alias.clone()))
-                })
-            })
-            .collect()
+        routing_table_of(&self.policies)
     }
+}
+
+/// THE routing table of a policy set: every policy with a `backend:` (name in lowercase).
+/// The engine's router and the config's serving-backend rule both build it here.
+pub(crate) fn routing_table_of<'a, I>(policies: I) -> HashMap<String, (String, Option<String>)>
+where
+    I: IntoIterator<Item = (&'a String, &'a BucketPolicyConfig)>,
+{
+    policies
+        .into_iter()
+        .filter_map(|(bucket, policy)| {
+            policy.backend.as_ref().map(|backend_name| {
+                (
+                    bucket.to_ascii_lowercase(),
+                    (backend_name.clone(), policy.alias.clone()),
+                )
+            })
+        })
+        .collect()
 }
 
 /// Check if a key falls under a prefix.

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,10 +8,8 @@ import {
   getSectionVersioned,
   probeBackend,
   type BackendInfo,
-  type ConfirmHeaders,
 } from '../adminApi';
 import { applySection, dryRunSection, sectionApplyErrorText } from '../applySection';
-import { storageRows } from '../storageChange';
 import { backendKind } from '../backendSummary';
 import { backendBucketCountText, backendBucketCounts, bucketsWhoseEncryptionChanged, dominantTransition, type ReencryptTransition } from '../bucketEncryption';
 import { buildClearLegacySectionBody } from '../backendEncryptionPayload';
@@ -151,7 +149,6 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const [testing, setTesting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [askDefault, setAskDefault] = useState<{ from: string; version: string | null; confirm: ConfirmHeaders | undefined } | null>(null);
   const [encrypting, setEncrypting] = useState<'change' | 'rotate' | null>(null);
   const [proposal, setProposal] = useState<{ buckets: string[]; transition: ReencryptTransition } | null>(null);
   const editReasonId = useId();
@@ -162,8 +159,6 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     void Promise.all([qc.invalidateQueries({ queryKey: qk.backends.list() }), qc.invalidateQueries({ queryKey: qk.backends.origins() })]);
     navigate(LIST_HREF, { replace: true });
   });
-  // The confirmation and reviewed version the next default write carries (set by the dialog that asked for it).
-  const confirmNext = useRef<{ confirm: ConfirmHeaders; version: string | null } | undefined>(undefined);
 
   const refresh = () =>
     Promise.all([
@@ -180,34 +175,19 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     currentDefault === name,
     page,
     async () => {
-      const pending = confirmNext.current;
-      confirmNext.current = undefined;
       const body = { default_backend: name };
-      let version: string | null;
-      let confirm: ConfirmHeaders | undefined;
-      if (pending) {
-        version = pending.version;
-        confirm = pending.confirm;
-      } else {
-        ({ version } = await getSectionVersioned('storage'));
-        const dry = await dryRunSection('storage', body);
-        const plan = dry.answer;
-        // The plaintext question only for a downgrade of the default route, never for its storage row.
-        if (!plan.ok && plan.encryption_downgrades?.some((d) => d.kind === 'default_route')) {
-          setAskDefault({ from: currentDefault ?? '', version, confirm: dry.confirm });
-          return null;
-        }
-        // The storage review was cancelled: nothing is written.
-        if (!plan.ok && storageRows(plan).length > 0) return null;
-        confirm = dry.confirm;
-      }
+      const { version } = await getSectionVersioned('storage');
+      // Storage rows and downgrades (new writes stored as plaintext) are asked in the confirm host.
+      const dry = await dryRunSection('storage', body);
+      // The ask was closed: nothing is written.
+      if (dry.cancelled) return null;
+      const confirm = dry.confirm;
       try {
         const res = await applySection(qc, 'storage', body, version, confirm);
         if (res.ok) await refresh();
         return res;
       } catch (e) {
         if (e instanceof ConfigConflictError) {
-          setAskDefault(null);
           void refresh();
           throw new Error(sectionApplyErrorText(e, ''), { cause: e });
         }
@@ -491,25 +471,6 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         onAction={remove}
       >
         <p>The proxy forgets this backend and its credentials. The data stored there is not deleted</p>
-      </Dialog>
-      <Dialog
-        isOpen={askDefault !== null}
-        title={`Make ${b.name} the Default Backend?`}
-        actionLabel="Make Default"
-        destructive
-        target={{ kind: 'Backend', name: b.name }}
-        onCancel={() => setAskDefault(null)}
-        onAction={() => {
-          const version = askDefault?.version ?? null;
-          const asked = askDefault?.confirm;
-          setAskDefault(null);
-          confirmNext.current = { confirm: { ...asked, routeDefault: true }, version };
-          void makeDefault.set(true);
-        }}
-      >
-        <p>
-          {`The default backend ${askDefault?.from ?? ''} encrypts. ${b.name} does not, so new writes to buckets without a backend of their own are stored as plaintext`}
-        </p>
       </Dialog>
     </>
   );

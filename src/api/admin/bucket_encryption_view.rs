@@ -210,7 +210,7 @@ pub fn effective_encryption(
     let reencrypt = match e.config {
         BackendEncryptionConfig::Aes256GcmProxy { .. } => primary_ok,
         BackendEncryptionConfig::None { .. } => {
-            legacy_key_id.is_some() || !cfg.key_ids_readable_by(&name).is_empty()
+            legacy_key_id.is_some() || !cfg.key_ids_readable_on(&name, Some(&e.backend)).is_empty()
         }
         // The job cannot verify an AWS-side mode (maintenance::resolve_desired).
         BackendEncryptionConfig::SseKms { .. } | BackendEncryptionConfig::SseS3 { .. } => false,

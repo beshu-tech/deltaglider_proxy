@@ -25,7 +25,7 @@ use super::traits::{
 
 /// Route entry: maps a virtual bucket to a backend and optional real bucket name.
 #[derive(Debug, Clone)]
-struct BucketRoute {
+pub(crate) struct BucketRoute {
     backend_name: String,
     /// Real bucket name on the backend. `None` = same as virtual name.
     real_bucket: Option<String>,
@@ -96,6 +96,46 @@ fn alias_owns_real_bucket(
     route_names_of(routes, backend_name, real_bucket)
         .iter()
         .any(|virtual_name| virtual_name != real_bucket)
+}
+
+/// Pure: the route entries of a routing table (`virtual → (backend, real)`).
+pub(crate) fn bucket_routes(
+    table: HashMap<String, (String, Option<String>)>,
+) -> HashMap<String, BucketRoute> {
+    table
+        .into_iter()
+        .map(|(bucket, (backend_name, real_bucket))| {
+            (
+                bucket,
+                BucketRoute {
+                    backend_name,
+                    real_bucket,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Pure: THE backends that the HeadBucket round of an unrouted bucket asks, in order: the
+/// default first, then the others in byte order, without a backend where an alias route of
+/// another name owns the real bucket. The router and the config's key gate both walk it.
+pub(crate) fn probe_walk<'a>(
+    routes: &HashMap<String, BucketRoute>,
+    default_backend: &str,
+    backend_names: impl IntoIterator<Item = &'a str>,
+    virtual_bucket: &str,
+) -> Vec<String> {
+    let mut others: Vec<&str> = backend_names
+        .into_iter()
+        .filter(|n| *n != default_backend)
+        .collect();
+    others.sort_unstable();
+    others.dedup();
+    std::iter::once(default_backend)
+        .chain(others)
+        .filter(|name| !alias_owns_real_bucket(routes, name, virtual_bucket))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The one counter of bucket changes for every engine of a lineage (an apply
@@ -356,66 +396,46 @@ impl Resolver {
         // buckets. On error, route to THIS backend (the op re-hits it and
         // surfaces the real error to the client); only a clean Ok(false) means
         // "genuinely not here, keep looking".
-        let default = self.backend(&self.default_backend);
-        // A real bucket that a policy's alias owns on the default backend is
-        // that policy's storage (the same rule as the scan below): skip it.
-        let default_head =
-            if alias_owns_real_bucket(&self.routes, &self.default_backend, virtual_bucket) {
-                Ok(false)
-            } else {
-                default.head_bucket(virtual_bucket).await
-            };
-        match default_head {
-            Ok(true) => {
-                self.remember_resolution(virtual_bucket, &self.default_backend, generation);
-                return (self.default_backend.clone(), Probed::Found);
-            }
-            Err(e) => {
-                // The default is down. If the bucket was last FOUND on
-                // another backend (so the default once said "absent") and
-                // is still there, keep serving it from there.
-                if let Some(name) = self
-                    .last_known_resolution(virtual_bucket)
-                    .filter(|n| n != &self.default_backend)
-                {
-                    if matches!(
-                        self.backend(&name).head_bucket(virtual_bucket).await,
-                        Ok(true)
-                    ) {
-                        self.remember_resolution(virtual_bucket, &name, generation);
-                        return (name, Probed::Found);
-                    }
-                }
-                warn!(
-                    "resolve_existing_named: default backend head_bucket({virtual_bucket}) failed \
-                     transiently ({e}); routing to default rather than mis-routing"
-                );
-                return (self.default_backend.clone(), Probed::Failed(Arc::new(e)));
-            }
-            Ok(false) => {}
-        }
-        let mut names: Vec<&String> = self.backends.keys().collect();
-        names.sort();
-        for name in names {
-            if name == &self.default_backend {
-                continue;
-            }
-            // A real bucket that a policy's alias owns on this backend is that
-            // policy's storage, not an unconfigured bucket of the same name.
-            if alias_owns_real_bucket(&self.routes, name, virtual_bucket) {
-                continue;
-            }
-            match self.backend(name).head_bucket(virtual_bucket).await {
+        let walk = probe_walk(
+            &self.routes,
+            &self.default_backend,
+            self.backends.keys().map(String::as_str),
+            virtual_bucket,
+        );
+        for name in walk {
+            match self.backend(&name).head_bucket(virtual_bucket).await {
                 Ok(true) => {
-                    self.remember_resolution(virtual_bucket, name, generation);
-                    return (name.clone(), Probed::Found);
+                    self.remember_resolution(virtual_bucket, &name, generation);
+                    return (name, Probed::Found);
+                }
+                Err(e) if name == self.default_backend => {
+                    // The default is down. If the bucket was last FOUND on
+                    // another backend (so the default once said "absent") and
+                    // is still there, keep serving it from there.
+                    if let Some(last) = self
+                        .last_known_resolution(virtual_bucket)
+                        .filter(|n| n != &self.default_backend)
+                    {
+                        if matches!(
+                            self.backend(&last).head_bucket(virtual_bucket).await,
+                            Ok(true)
+                        ) {
+                            self.remember_resolution(virtual_bucket, &last, generation);
+                            return (last, Probed::Found);
+                        }
+                    }
+                    warn!(
+                        "resolve_existing_named: default backend head_bucket({virtual_bucket}) failed \
+                         transiently ({e}); routing to default rather than mis-routing"
+                    );
+                    return (name, Probed::Failed(Arc::new(e)));
                 }
                 Err(e) => {
                     warn!(
                         "resolve_existing_named: backend '{name}' head_bucket({virtual_bucket}) \
                          failed transiently ({e}); routing here rather than mis-routing to default"
                     );
-                    return (name.clone(), Probed::Failed(Arc::new(e)));
+                    return (name, Probed::Failed(Arc::new(e)));
                 }
                 Ok(false) => {}
             }
@@ -601,18 +621,7 @@ impl RoutingBackend {
             }
         }
 
-        let routes: HashMap<String, BucketRoute> = routes
-            .into_iter()
-            .map(|(bucket, (backend_name, real_bucket))| {
-                (
-                    bucket,
-                    BucketRoute {
-                        backend_name,
-                        real_bucket,
-                    },
-                )
-            })
-            .collect();
+        let routes = bucket_routes(routes);
 
         let resolver = Arc::new(Resolver::new(
             backends.clone(),
@@ -1911,6 +1920,25 @@ impl StorageBackend for RoutingBackend {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_probe_walk_asks_the_default_first_then_byte_order_without_alias_owned_backends() {
+        let none = HashMap::new();
+        assert_eq!(
+            super::probe_walk(&none, "m", ["z", "B", "a", "m"], "x"),
+            ["m", "B", "a", "z"]
+        );
+        // `y` owns the real bucket `x` on `a` and on the default: neither is asked for `x`.
+        let routes = super::bucket_routes(HashMap::from([
+            ("y".to_string(), ("a".to_string(), Some("x".to_string()))),
+            ("w".to_string(), ("m".to_string(), Some("x".to_string()))),
+            ("x2".to_string(), ("z".to_string(), None)),
+        ]));
+        assert_eq!(super::probe_walk(&routes, "m", ["a", "m", "z"], "x"), ["z"]);
+        // A route of the same name is no alias.
+        let own = super::bucket_routes(HashMap::from([("x".to_string(), ("a".to_string(), None))]));
+        assert_eq!(super::probe_walk(&own, "m", ["a", "m"], "x"), ["m", "a"]);
+    }
+
     use super::*;
     use std::sync::Mutex as StdMutex;
 

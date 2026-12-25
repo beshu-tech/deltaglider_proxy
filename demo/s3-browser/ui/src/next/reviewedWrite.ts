@@ -61,9 +61,10 @@ async function reviewSection<S, T, X>(
 ): Promise<ReviewOutcome<Reviewed<S>>> {
   const { body: current, version } = await getSectionVersioned<T>(section);
   const planned = build({ section: current, extra: (await extra?.()) as X });
-  // Storage rows are confirmed in the dry run; the write sends the same confirmations.
-  const { answer: plan, confirm } = await dryRunSection(section, planned.body, planned.confirm);
-  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm, shown: planned.shown } } : { ok: false, error: plan.error, downgrades: plan.encryption_downgrades };
+  // Storage rows and downgrades are confirmed in the dry run; the write sends the same confirmations.
+  const { answer: plan, confirm, cancelled } = await dryRunSection(section, planned.body, planned.confirm);
+  if (cancelled) return { ok: false, cancelled: true, error: undefined };
+  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm, shown: planned.shown } } : { ok: false, error: plan.error };
 }
 
 /** The write of a reviewed change. `purge` adds the option of the same write; it is no part of the review. */
@@ -79,7 +80,7 @@ interface Words {
 }
 
 /** What a dry run answers: the frozen review, or the server's refusal. */
-export type ReviewOutcome<R> = { ok: true; reviewed: R } | { ok: false; error: string | undefined; downgrades?: EncryptionDowngrade[]; storage?: StorageRefusal };
+export type ReviewOutcome<R> = { ok: true; reviewed: R } | { ok: false; error: string | undefined; downgrades?: EncryptionDowngrade[]; storage?: StorageRefusal; cancelled?: true };
 
 /** What a write answers; `error` is set when it is refused. */
 interface WriteAnswer extends StorageRefusal {
@@ -141,6 +142,8 @@ function useReviewSteps<R>(onSessionExpired: () => void, words: Words, onConflic
   const review = (dryRun: () => Promise<ReviewOutcome<R>>, onShown?: () => void) =>
     guard(async () => {
       const out = await dryRun();
+      // The confirm host was closed: the dialog stays on its choose step, with no error.
+      if (!out.ok && out.cancelled) return;
       if (!out.ok) {
         refused(out.error, out.downgrades, out.storage);
         return;

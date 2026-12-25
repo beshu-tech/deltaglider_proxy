@@ -633,24 +633,24 @@ impl Config {
             .collect()
     }
 
-    /// The key ids that `bucket` can still decrypt with under this config:
-    /// its own block's slots, and the slots of the backend it is stored on.
-    /// NOT the keys of other buckets on that backend: a bucket must never
-    /// depend on another bucket's block to read its own objects (review A:
-    /// two buckets that shared a key id could drop it one after the other,
-    /// each step looking safe because the other still held it).
-    pub(crate) fn key_ids_readable_by(&self, bucket: &str) -> Vec<(String, String)> {
+    /// The key ids that `bucket` can still decrypt with when `backend` serves it:
+    /// its own block's slots, and the SITE keys of that backend. NOT the keys of
+    /// other buckets on that backend: a bucket must never depend on another
+    /// bucket's block to read its own objects (review A: two buckets that shared
+    /// a key id could drop it one after the other, each step looking safe because
+    /// the other still held it).
+    pub(crate) fn key_ids_readable_on(
+        &self,
+        bucket: &str,
+        backend: Option<&str>,
+    ) -> Vec<(String, String)> {
         let mut held = Vec::new();
         if let Some(enc) = self.buckets.get(bucket).and_then(|p| p.encryption.as_ref()) {
             held.extend(resolve_site_keys(KeyScope::Bucket(bucket), enc).held());
         }
-        let backend = self
-            .bucket_storage(bucket)
-            .map(|(b, _)| b)
-            .or_else(|| self.effective_backend_for_bucket(bucket).map(|(b, _)| b));
         if let Some(backend) = backend {
-            if let Some(enc) = self.encryption_at(&EncryptionSite::Backend(backend.clone())) {
-                held.extend(resolve_site_keys(KeyScope::Backend(&backend), enc).held());
+            if let Some(enc) = self.encryption_at(&EncryptionSite::Backend(backend.to_string())) {
+                held.extend(resolve_site_keys(KeyScope::Backend(backend), enc).held());
             }
         }
         held.into_iter().map(|(id, print, _)| (id, print)).collect()
@@ -695,13 +695,18 @@ impl Config {
                 continue;
             }
             let keys = resolve_site_keys(KeyScope::Bucket(name), enc);
-            let readable = self.key_ids_readable_by(name);
+            let serving = self.serving_backend_after(old, name);
+            let readable = self.key_ids_readable_on(name, serving.as_deref());
+            // Fixed before, unfixed now: the bucket's block is gone and the router picks its backend.
+            let unpinned =
+                old.bucket_storage(name).is_some() && self.bucket_storage(name).is_none();
+            let owner = format!("bucket '{name}'");
             for lost in lost_keys(&keys, &readable) {
-                errors.extend(lost_key_error(
-                    &format!("bucket '{name}'"),
-                    &lost,
-                    confirmed,
-                ));
+                errors.extend(if unpinned && !lost.key_changed {
+                    unserved_key_error(&owner, &lost.id, serving.as_deref(), confirmed)
+                } else {
+                    lost_key_error(&owner, &lost, confirmed)
+                });
             }
         }
         errors
@@ -855,6 +860,36 @@ fn lost_key_error(owner: &str, lost: &LostKey, confirmed: &[String]) -> Option<S
          still carry it would become unreadable. Use Clear Legacy Key on the Backends page: it \
          checks every bucket on the backend first. To confirm the removal in this change, send \
          the header `X-DGP-Confirm-Key-Removal: {id}` (`config apply --confirm-key-removal {id}`)"
+    ))
+}
+
+/// The refusal for a key id that the backend now serving an unpinned bucket does not
+/// hold (`None` = no backend at its old place serves it), or `None` when confirmed.
+fn unserved_key_error(
+    owner: &str,
+    id: &str,
+    serving: Option<&str>,
+    confirmed: &[String],
+) -> Option<String> {
+    if confirmed.iter().any(|c| c == id) {
+        return None;
+    }
+    let served = match serving {
+        Some(backend) => format!(
+            "after this change the bucket has no backend of its own, so its objects are served \
+             from backend '{backend}', which does not hold key id '{id}'"
+        ),
+        None => format!(
+            "after this change the bucket has no backend of its own, and no backend at the same \
+             place serves its objects, so no backend holds key id '{id}' for them"
+        ),
+    };
+    Some(format!(
+        "{owner}: {served}. Objects written under it would become unreadable. Set `backend:` on \
+         the bucket, or add the key to the backend that serves it. To remove the key anyway, \
+         send the header `X-DGP-Confirm-Key-Removal: {id}` (`config apply \
+         --confirm-key-removal {id}`, with `--confirm-storage-change` when the answer lists \
+         storage changes)"
     ))
 }
 

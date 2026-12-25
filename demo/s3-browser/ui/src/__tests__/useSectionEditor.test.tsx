@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { qk } from '../queries/keys';
 import { getDirtySections, requestApplyFirst } from '../useDirtySection';
 import { useSectionEditor } from '../useSectionEditor';
+import { registerStorageAsker } from '../confirmBroker';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery, testQueryClient } from '../test/render';
 
@@ -105,6 +106,25 @@ describe('dirty → validate → apply', () => {
     expect(result.current.isDirty).toBe(false);
     expect(result.current.value.cache_size_mb).toBe(100);
     expect(getDirtySections().has('advanced/caches')).toBe(false);
+  });
+
+  test('a closed confirm host opens no review: nothing is applied and nothing is asked again', async () => {
+    const DOWN = { subject: 'backend:local-disk', token: 'backend:local-disk', kind: 'backend', name: 'local-disk', before: 'aes' };
+    http.on('POST', `${SECTION}/validate`, json({ ok: false, error: 'refused', encryption_downgrades: [DOWN] }, 422));
+    http.on('PUT', SECTION, json({ ok: true, persisted: true }));
+    const ask = vi.fn(async () => null);
+    const undo = registerStorageAsker(ask);
+    try {
+      const { result } = await loaded();
+      act(() => result.current.setValue((v) => ({ ...v, cache_size_mb: 256 })));
+      await act(() => result.current.runApply());
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(result.current.applyOpen).toBe(false);
+      expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
+      expect(result.current.isDirty).toBe(true);
+    } finally {
+      undo();
+    }
   });
 
   test('the PUT sends the body that was validated, not later edits (§F5)', async () => {

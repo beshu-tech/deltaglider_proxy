@@ -291,7 +291,9 @@ export function useSectionEditor<Wire, Local = Wire>(
     // An expired session is handled below us: adminFetch asks to sign in
     // again and re-sends the same snapshot (sessionRelogin.ts).
     try {
-      const { answer: resp, confirm } = await dryRunSection<Wire>(section, snapshot);
+      const { answer: resp, confirm, cancelled } = await dryRunSection<Wire>(section, snapshot);
+      // The confirm host was closed: no review dialog, nothing to apply.
+      if (cancelled) return;
       pendingConfirm.current = confirm;
       setApplyResponse(resp);
       pendingLocalRef.current = value;

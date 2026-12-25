@@ -427,20 +427,54 @@ impl Config {
         out
     }
 
-    /// The prints that read the configured bucket `name` by config (its static home).
-    fn bucket_prints(&self, name: &str) -> Prints {
-        match self.bucket_storage(name) {
-            Some((backend, real)) => self.storage_prints(&backend, &real, None),
-            None => {
-                let key = self.storage_key_of(name);
-                let mut out = self.storage_prints(&key.backend, &key.real_bucket, None);
-                // An override with no fixed storage is fatal; it still names its keys.
-                if let Some(enc) = self.buckets.get(name).and_then(|p| p.encryption.as_ref()) {
-                    out.extend(held_prints(resolve_site_keys(KeyScope::Bucket(name), enc)));
-                }
-                out
+    /// THE backend that serves the stored objects of bucket `name` (configured in `old`)
+    /// under this config. Fixed storage → its backend. Else the anchor: the old backend
+    /// if kept with an equal location, else its rename partner, and only when the router's
+    /// round reaches it for this name (real bucket = name, no alias owns it). Else `None`.
+    pub(crate) fn serving_backend_after(&self, old: &Config, name: &str) -> Option<String> {
+        if let Some((backend, _)) = self.bucket_storage(name) {
+            return Some(backend);
+        }
+        let (ob, oreal) = old.bucket_storage(name)?;
+        if oreal != name.to_ascii_lowercase() {
+            return None;
+        }
+        let kept = old.location_of(&ob).is_some() && old.location_of(&ob) == self.location_of(&ob);
+        let anchor = if kept {
+            ob
+        } else {
+            self.rename_partners(old).remove(&ob)?
+        };
+        let routes = crate::storage::routing::bucket_routes(
+            crate::bucket_policy::routing_table_of(&self.buckets),
+        );
+        crate::storage::routing::probe_walk(
+            &routes,
+            &self.default_backend_name(),
+            self.backends.iter().map(|b| b.name.as_str()),
+            &name.to_ascii_lowercase(),
+        )
+        .contains(&anchor)
+        .then_some(anchor)
+    }
+
+    /// The prints that read the configured bucket `name` (of `old`) under this config: at the
+    /// backend that serves it ([`Self::serving_backend_after`]); none when no backend does.
+    fn bucket_prints_after(&self, old: &Config, name: &str) -> Prints {
+        let real = self
+            .bucket_storage(name)
+            .map_or_else(|| name.to_ascii_lowercase(), |(_, real)| real);
+        let mut out = self
+            .serving_backend_after(old, name)
+            .map(|backend| self.storage_prints(&backend, &real, None))
+            .unwrap_or_default();
+        // An override with no fixed storage is fatal; it still names its keys.
+        if self.bucket_storage(name).is_none() {
+            if let Some(enc) = self.buckets.get(name).and_then(|p| p.encryption.as_ref()) {
+                out.extend(held_prints(resolve_site_keys(KeyScope::Bucket(name), enc)));
             }
         }
+        out
     }
 
     /// Pure: the rename partner of each removed backend, a new backend at the same location.
@@ -549,7 +583,7 @@ impl Config {
             let lost = match old.bucket_storage(name) {
                 Some((b, r)) => lost_ids(
                     &old.storage_prints(&b, &r, Some(name.as_str())),
-                    &self.bucket_prints(name),
+                    &self.bucket_prints_after(old, name),
                 ),
                 None => Vec::new(),
             };

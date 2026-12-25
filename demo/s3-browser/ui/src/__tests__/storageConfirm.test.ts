@@ -139,6 +139,43 @@ describe('the confirm loop', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  test('a refusal with downgrades only is asked too, with no all@ sent', async () => {
+    const DOWN = { subject: 'releases', kind: 'bucket' as const, name: 'releases', before: 'aes256-gcm-proxy' };
+    const asks: StorageAsk[] = [];
+    undo = registerStorageAsker(async (a) => {
+      asks.push(a);
+      return { storageAll: a.all, downgrades: ['releases'] };
+    });
+    const send = vi.fn(async (c: unknown) => ((c as { downgrades?: string[] } | undefined)?.downgrades?.includes('releases') ? { applied: true } : { applied: false, encryption_downgrades: [DOWN] }));
+    const out = await confirmLoop(send);
+    expect(out).toEqual({ answer: { applied: true }, confirm: { downgrades: ['releases'] }, cancelled: false });
+    expect(asks).toEqual([{ rows: [], all: undefined, downgrades: [DOWN] }]);
+  });
+
+  test('rows and downgrades in one refusal are one ask', async () => {
+    const DOWN = { subject: 'releases', kind: 'bucket' as const, name: 'releases', before: 'aes256-gcm-proxy' };
+    const asks: StorageAsk[] = [];
+    undo = registerStorageAsker(async (a) => {
+      asks.push(a);
+      return { storageAll: a.all, downgrades: ['releases'] };
+    });
+    const send = vi.fn(async (c: unknown) => (c ? { applied: true } : { ...REFUSAL, encryption_downgrades: [DOWN] }));
+    const out = await confirmLoop(send);
+    expect(asks).toHaveLength(1);
+    expect(out.confirm).toEqual({ storageAll: 'all@d1', downgrades: ['releases'] });
+  });
+
+  test('a cancel of a returned refusal answers cancelled; nothing lists: no ask', async () => {
+    const ask = vi.fn(async () => null);
+    undo = registerStorageAsker(ask);
+    const send = vi.fn(async () => REFUSAL);
+    expect(await confirmLoop(send)).toEqual({ answer: REFUSAL, confirm: undefined, cancelled: true });
+    expect(send).toHaveBeenCalledTimes(1);
+    const plain = { applied: false, error: 'other', storage_changes: [], encryption_downgrades: [] };
+    expect(await confirmLoop(async () => plain)).toEqual({ answer: plain, confirm: undefined, cancelled: false });
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
   test('a change that keeps moving stops asking after 3 rounds', async () => {
     const ask = vi.fn(async (a: StorageAsk) => ({ storageAll: a.all, downgrades: [] }));
     undo = registerStorageAsker(ask);
@@ -202,4 +239,29 @@ test('only dryRunSection sends a section dry run, so every dry run answers stora
     .filter((f) => /\bvalidateSection\s*(<[^>]*>)?\(/.test(readFileSync(f, 'utf8').replace(/export async function validateSection/, '')))
     .map((f) => relative(SRC, f));
   expect(callers).toEqual(['applySection.ts']);
+});
+
+/** The code of `file` without comments. */
+const code = (f: string) => readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+/** Files (relative to src/) that call `fn(`, its own declaration left out. */
+function callersOf(fn: string): string[] {
+  return sources()
+    .filter((f) => new RegExp(`\\b${fn}\\s*(<[^>]*>)?\\(`).test(code(f).replace(new RegExp(`export (async )?function ${fn}\\b`), '')))
+    .map((f) => relative(SRC, f))
+    .sort();
+}
+
+// A new caller of the broker joins these lists, so its cancel is checked by a reviewer and a test.
+test.each([
+  ['confirmLoop', ['applySection.ts', 'confirmBroker.ts']],
+  ['dryRunSection', ['components/BackendsPanel.tsx', 'components/BucketEncryptionGroup.tsx', 'next/BackendsPage.tsx', 'next/reviewedWrite.ts', 'useSectionEditor.ts']],
+  ['withStorageConfirm', ['adminApi/backends.ts', 'applySection.ts', 'hooks/useBackupImportExport.ts', 'hooks/useSetupWizard.ts', 'next/SystemYamlDialogs.tsx']],
+])('the callers of %s are known', (fn, files) => {
+  expect(callersOf(fn)).toEqual(files);
+});
+
+test('every reader of a dry run stops on a closed confirm host', () => {
+  for (const file of callersOf('dryRunSection')) {
+    expect(code(join(SRC, file)), file).toMatch(/\bcancelled\b/);
+  }
 });

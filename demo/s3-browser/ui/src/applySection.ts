@@ -14,7 +14,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ConfirmHeaders, SectionApplyResponse, SectionName } from './adminApi';
 import { ConfigConflictError, putSection, validateSection } from './adminApi';
-import { confirmLoop, withStorageConfirm } from './confirmBroker';
+import { confirmLoop, withStorageConfirm, type ConfirmLoopResult } from './confirmBroker';
 import { plainError } from './plainError';
 import { qk } from './queries/keys';
 import { sectionVersionAdvanced } from './sectionVersionBus';
@@ -43,10 +43,10 @@ export async function applySection<Wire>(
 }
 
 /**
- * THE dry run of a section write: storage rows go to the confirm host, and
- * `confirm` of the answer holds what the write must send (with `storageAll`).
+ * THE dry run of a section write: storage rows and downgrades go to the confirm host, and
+ * `confirm` of the answer holds what the write must send. `cancelled`: the caller writes nothing.
  */
-export function dryRunSection<Wire>(section: SectionName, body: Wire, confirm?: ConfirmHeaders): Promise<{ answer: SectionApplyResponse; confirm: ConfirmHeaders | undefined }> {
+export function dryRunSection<Wire>(section: SectionName, body: Wire, confirm?: ConfirmHeaders): Promise<ConfirmLoopResult<SectionApplyResponse>> {
   return confirmLoop((c) => validateSection<Wire>(section, body, c), confirm);
 }
 

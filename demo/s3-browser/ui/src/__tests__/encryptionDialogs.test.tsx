@@ -11,6 +11,7 @@ import { bucketKeyEff, eff, inheritedAesEff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { wholeText } from '../test/wholeText';
+import { NextStorageConfirmHost } from '../next/StorageConfirmHost';
 
 const SECTION = '/_/api/admin/config/section/storage';
 let http: ReturnType<typeof mockFetch>;
@@ -206,6 +207,23 @@ describe('Backend: refusals stay in the dialog', () => {
     await user.click(screen.getByRole('button', { name: 'Review' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('sse-kms is not available on a filesystem backend');
     expect(screen.queryByRole('button', { name: 'Apply Encryption' })).toBeNull();
+    expect(puts()).toHaveLength(0);
+  });
+
+  test('a review refused for a downgrade asks the confirm host; Cancel stays on the choice with no error and no second ask', async () => {
+    const DOWN = { subject: 'releases', token: 'releases', kind: 'bucket', name: 'releases', before: 'sse-s3' };
+    http.on('POST', `${SECTION}/validate`, json({ ok: false, error: 'refused', encryption_downgrades: [DOWN] }, 422));
+    const user = userEvent.setup();
+    http.on('GET', '/_/api/admin/backends', json({ default_backend: 'hetzner-fsn1', backends: [backend()] }));
+    mount(<><BackendEncryptionDialog backend={backend()} intent="change" onClose={onClose} onApplied={applied} onSessionExpired={expired} /><NextStorageConfirmHost /></>);
+    await user.click(screen.getByRole('radio', { name: /S3-Managed/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    const ask = await screen.findByRole('alertdialog', { name: 'Apply the Change?' });
+    await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Apply the Change?' })).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(validates()).toHaveLength(1);
     expect(puts()).toHaveLength(0);
   });
 

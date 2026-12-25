@@ -781,3 +781,193 @@ fn the_key_gate_refuses_a_same_place_pin_that_drops_the_own_key() {
     let rows = new.storage_changes(&old);
     assert_eq!(rows[0].unreadable_key_ids, ["k1"]);
 }
+
+// F6: the key gate judges an unfixed bucket by the backend that serves its stored objects.
+
+/// Old: backend `enc` alone (no key) at /srv/p; bucket `x` with its own key K1 (id k1).
+fn enc_alone_x_keyed() -> Config {
+    cfg(&format!(
+        "  backends:\n    - {{ name: enc, type: filesystem, path: /srv/p }}\n  buckets:\n    x: {{ encryption: {} }}\n",
+        aes(K1, "k1")
+    ))
+}
+
+/// A config of filesystem backends `(name, path, encryption)`, default `default`; `extra` = more lines.
+fn fs(default: &str, backends: &[(&str, &str, &str)], extra: &str) -> Config {
+    let mut lines = format!("  default_backend: {default}\n  backends:\n");
+    for (name, path, enc) in backends {
+        let enc = if enc.is_empty() {
+            String::new()
+        } else {
+            format!(", encryption: {enc}")
+        };
+        lines.push_str(&format!(
+            "    - {{ name: {name}, type: filesystem, path: {path}{enc} }}\n"
+        ));
+    }
+    cfg(&format!("{lines}{extra}"))
+}
+
+#[test]
+fn a_new_keyed_default_does_not_read_a_bucket_served_from_its_old_backend() {
+    let old = enc_alone_x_keyed();
+    let k1 = aes(K1, "k1");
+    let new = fs("d", &[("enc", "/srv/p", ""), ("d", "/srv/q", &k1)], "");
+    let refused = new.dropped_bucket_keys(&old, &[], &[]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    let m = &refused[0];
+    assert!(
+        m.contains("'k1'")
+            && m.contains("'enc'")
+            && m.contains("X-DGP-Confirm-Key-Removal: k1")
+            && m.contains("--confirm-storage-change"),
+        "{m}"
+    );
+    // Confirmable: the bucket's block is gone, not rotated.
+    assert!(new
+        .dropped_bucket_keys(&old, &["k1".to_string()], &[])
+        .is_empty());
+    // The key on the backend that serves the bucket: no refusal.
+    let kept = fs("d", &[("enc", "/srv/p", &k1), ("d", "/srv/q", &k1)], "");
+    assert!(kept.dropped_bucket_keys(&old, &[], &[]).is_empty());
+}
+
+#[test]
+fn a_dropped_route_is_judged_at_the_backend_that_still_serves_the_bucket() {
+    let k1 = aes(K1, "k1");
+    let old = fs(
+        "enc",
+        &[("enc", "/srv/p", ""), ("d", "/srv/q", "")],
+        &format!("  buckets:\n    x: {{ backend: enc, encryption: {k1} }}\n"),
+    );
+    let new = fs("d", &[("enc", "/srv/p", ""), ("d", "/srv/q", &k1)], "");
+    let refused = new.dropped_bucket_keys(&old, &[], &[]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("'enc'"), "{refused:?}");
+}
+
+#[test]
+fn a_removed_anchor_backend_refuses_until_the_key_is_confirmed() {
+    let old = enc_alone_x_keyed();
+    let k1 = aes(K1, "k1");
+    let new = fs("d", &[("d", "/srv/q", &k1), ("e", "/srv/r", "")], "");
+    let refused = new.dropped_bucket_keys(&old, &[], &[]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains("no backend at the same place"),
+        "{refused:?}"
+    );
+    assert!(new
+        .dropped_bucket_keys(&old, &["k1".to_string()], &[])
+        .is_empty());
+}
+
+#[test]
+fn a_renamed_anchor_at_the_same_location_keeps_serving_the_bucket() {
+    let old = enc_alone_x_keyed();
+    let k1 = aes(K1, "k1");
+    // `enc2` replaces `enc` at /srv/p and holds K1; the new default does not.
+    let new = fs("d", &[("enc2", "/srv/p", &k1), ("d", "/srv/q", "")], "");
+    assert!(
+        new.dropped_bucket_keys(&old, &[], &[]).is_empty(),
+        "{:?}",
+        new.dropped_bucket_keys(&old, &[], &[])
+    );
+}
+
+#[test]
+fn a_same_endpoint_with_another_access_key_is_no_anchor() {
+    let s3 = |name: &str, key: &str, enc: &str| {
+        let enc = if enc.is_empty() {
+            String::new()
+        } else {
+            format!(", encryption: {enc}")
+        };
+        format!("    - {{ name: {name}, type: s3, endpoint: \"https://s3.example.test\", region: eu, access_key_id: {key}, secret_access_key: SK{enc} }}\n")
+    };
+    let k1 = aes(K1, "k1");
+    let old = cfg(&format!(
+        "  backends:\n{}  buckets:\n    x: {{ encryption: {k1} }}\n",
+        s3("enc", "AKA", "")
+    ));
+    let other_tenant = cfg(&format!(
+        "  default_backend: t\n  backends:\n{}    - {{ name: f, type: filesystem, path: /srv/f }}\n",
+        s3("t", "AKB", &k1)
+    ));
+    assert_eq!(
+        other_tenant.dropped_bucket_keys(&old, &[], &[]).len(),
+        1,
+        "another access key id is another bucket namespace"
+    );
+    let same_tenant = cfg(&format!(
+        "  default_backend: t\n  backends:\n{}    - {{ name: f, type: filesystem, path: /srv/f }}\n",
+        s3("t", "AKA", &k1)
+    ));
+    assert!(same_tenant.dropped_bucket_keys(&old, &[], &[]).is_empty());
+}
+
+#[test]
+fn an_anchor_whose_real_bucket_an_alias_owns_serves_nothing_under_the_name() {
+    let old = enc_alone_x_keyed();
+    let k1 = aes(K1, "k1");
+    // `y` owns the real bucket `x` on `enc`: the router never serves `x` from there.
+    let new = fs(
+        "d",
+        &[("enc", "/srv/p", &k1), ("d", "/srv/q", &k1)],
+        "  buckets:\n    y: { backend: enc, alias: x }\n",
+    );
+    assert_eq!(
+        new.dropped_bucket_keys(&old, &[], &[]).len(),
+        1,
+        "{:?}",
+        new.dropped_bucket_keys(&old, &[], &[])
+    );
+}
+
+#[test]
+fn a_new_default_in_a_one_backend_config_adds_only_the_default_row() {
+    let old = cfg(
+        "  backends:\n    - { name: enc, type: filesystem, path: /srv/p }\n  buckets:\n    x: { public: false }\n    y: { public: false }\n",
+    );
+    let new = fs(
+        "d",
+        &[("enc", "/srv/p", ""), ("d", "/srv/q", "")],
+        "  buckets:\n    x: { public: false }\n    y: { public: false }\n",
+    );
+    assert_eq!(tokens(&new.storage_changes(&old)), ["route:default"]);
+}
+
+#[test]
+fn a_dropped_route_row_reads_the_keys_of_the_backend_that_serves_the_bucket() {
+    let k1 = aes(K1, "k1");
+    let old = fs(
+        "d",
+        &[("enc", "/srv/p", &k1), ("d", "/srv/q", "")],
+        "  buckets:\n    x: { backend: enc }\n",
+    );
+    let new = fs("d", &[("enc", "/srv/p", &k1), ("d", "/srv/q", "")], "");
+    let rows = new.storage_changes(&old);
+    let x = rows.iter().find(|r| r.token == "bucket:x").expect("row");
+    assert!(
+        x.unreadable_key_ids.is_empty(),
+        "{:?}",
+        x.unreadable_key_ids
+    );
+}
+
+#[test]
+fn the_downgrade_gate_judges_an_unpinned_bucket_by_the_backend_that_serves_it() {
+    let old = enc_alone_x_keyed();
+    let k1 = aes(K1, "k1");
+    // The new default encrypts; `enc`, which still serves `x`, does not: new writes to `x` are plaintext.
+    let new = fs(
+        "d",
+        &[("enc", "/srv/p", ""), ("d", "/srv/q", &k1)],
+        "  buckets:\n    x: { public: false }\n",
+    );
+    let downgrades = new.unconfirmed_encryption_downgrades(&old, Some(&[]));
+    assert!(
+        downgrades.iter().any(|d| d.subject == "x"),
+        "{downgrades:?}"
+    );
+}

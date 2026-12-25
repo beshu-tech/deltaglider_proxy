@@ -411,9 +411,11 @@ impl Config {
             if name.starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX) {
                 continue;
             }
+            // The new side at the backend that will serve the bucket's objects (F6), not the default.
+            let serving = self.serving_backend_after(old, name);
             let (Some(b), Some(a)) = (
                 old.encryption_for_bucket(name),
-                self.encryption_for_bucket(name),
+                self.encryption_for_listed_bucket(name, serving.as_deref()),
             ) else {
                 continue;
             };

@@ -13,6 +13,7 @@ import type { EffectiveEncryption } from '../adminApi';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { bucketKeyEff, eff } from '../test/encryption';
+import { registerStorageAsker } from '../confirmBroker';
 
 const SECTION = '/_/api/admin/config/section/storage';
 const VALIDATE = '/_/api/admin/config/section/storage/validate';
@@ -87,6 +88,29 @@ test('enabling a bucket key: the last 6 characters gate the apply; the body pins
   expect(http.callsTo('PUT', SECTION)[0].body).toEqual(validate.body);
   expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-storage-change']).toBe('bucket:db-archive');
   await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+});
+
+test('a closed confirm host opens no review and writes nothing', async () => {
+  const DOWN = { subject: 'backend:hetzner-fsn1', token: 'backend:hetzner-fsn1', kind: 'backend', name: 'hetzner-fsn1', before: 'aes' };
+  http.on('POST', VALIDATE, json({ ok: false, error: 'refused', encryption_downgrades: [DOWN] }, 422));
+  const ask = vi.fn(async () => null);
+  const undo = registerStorageAsker(ask);
+  try {
+    const user = userEvent.setup();
+    renderGroup(eff({ pinned: false }));
+    await user.click(screen.getByText('Encrypt with a bucket key'));
+    const key = (screen.getByLabelText('Generated key') as HTMLTextAreaElement).value;
+    await user.type(screen.getByLabelText('Last 6 characters of the key'), key.slice(-6));
+    const review = screen.getByRole('button', { name: 'Review & apply' });
+    await waitFor(() => expect(review).toBeEnabled());
+    await user.click(review);
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(review).toBeEnabled());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
+  } finally {
+    undo();
+  }
 });
 
 test('a pin that makes an alias active sends no self-confirmation', async () => {

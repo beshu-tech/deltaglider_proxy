@@ -6,6 +6,8 @@ import { applyConfigYaml, putSection, validateConfigYaml, validateSection, type 
 import { YamlImportExportModal } from '../components/YamlImportExportModal';
 import { downgradeSentence, downgradeText } from '../encryptionDowngrade';
 import { ImportSettingsDialog } from '../next/SystemYamlDialogs';
+import { NextStorageConfirmHost } from '../next/StorageConfirmHost';
+import { StorageConfirmHost } from '../components/StorageConfirmHost';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -62,7 +64,8 @@ test('next: each subject needs its own tick; the confirm sends the same YAML wit
   http.on('POST', '/_/api/admin/config/validate', judge(subjects, () => json({ ok: true, warnings: [] })));
   http.on('POST', '/_/api/admin/config/apply', judge(subjects, () => json({ applied: true, warnings: [], requires_restart: false })));
   const onDone = vi.fn();
-  renderWithQuery(<ImportSettingsDialog {...base} onDone={onDone} />);
+  // The confirm host is mounted: the dialog's own ticks stay the only ask.
+  renderWithQuery(<><ImportSettingsDialog {...base} onDone={onDone} /><NextStorageConfirmHost /></>);
   const user = userEvent.setup();
   fireEvent.change(await screen.findByRole('textbox', { name: 'Settings YAML' }), { target: { value: YAML } });
   await user.click(screen.getByRole('button', { name: 'Check YAML' }));
@@ -101,6 +104,7 @@ test('next: each subject needs its own tick; the confirm sends the same YAML wit
   const apply = http.callsTo('POST', '/_/api/admin/config/apply')[0];
   expect(apply.headers[HEADER]).toBe('db-archive,backend:local-disk');
   expect(apply.body).toEqual({ yaml: YAML });
+  expect(screen.queryByRole('alertdialog', { name: 'Apply the Change?' })).toBeNull();
 });
 
 test('next: a change of the text clears the ticks, and an untouched tick sends nothing', async () => {
@@ -122,13 +126,15 @@ test('classic: the same tick, the same header, the same apply', async () => {
   const subjects = [BUCKET, BACKEND];
   http.on('POST', '/_/api/admin/config/validate', judge(subjects, () => json({ ok: true, warnings: [] })));
   http.on('POST', '/_/api/admin/config/apply', judge(subjects, () => json({ applied: true, persisted: true, warnings: [], requires_restart: false })));
-  renderWithQuery(<YamlImportExportModal open mode="import" onClose={() => {}} />);
+  renderWithQuery(<><YamlImportExportModal open mode="import" onClose={() => {}} /><StorageConfirmHost /></>);
   const user = userEvent.setup();
   fireEvent.change(await screen.findByRole('textbox', { name: 'YAML to import' }), { target: { value: YAML } });
   await user.click(screen.getByRole('button', { name: 'Validate' }));
   await screen.findByText('New objects in bucket db-archive will be stored without encryption.');
   expect(document.body.textContent).not.toMatch(/X-DGP|--confirm-encryption/);
   expect(screen.queryByText('Validation error')).toBeNull();
+  // The confirm host is mounted and asks nothing: the dialog's own ticks are the one ask.
+  expect(screen.queryByRole('dialog', { name: 'Encryption turns off' })).toBeNull();
   const confirm = screen.getByRole('button', { name: 'Confirm and Validate Again' });
   expect(confirm).toBeDisabled();
   await user.click(screen.getByRole('checkbox', { name: /bucket db-archive/ }));

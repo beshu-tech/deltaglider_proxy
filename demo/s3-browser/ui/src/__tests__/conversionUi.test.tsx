@@ -344,6 +344,36 @@ test('a backend encryption dry run refused for storage rows asks the host first;
   expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-storage-change']).toBe(ALL);
 });
 
+test('a backend encryption dry run refused for a downgrade: Cancel in the host writes nothing and asks no second time', async () => {
+  const DOWN = { subject: 'releases', token: 'releases', kind: 'bucket', name: 'releases', before: 'aes' };
+  const backend = {
+    name: 'hetzner-fsn1', backend_type: 's3', path: null, endpoint: 'https://fsn1.example', region: 'eu-central-1',
+    force_path_style: true, has_credentials: true,
+    encryption: { mode: 'none', has_key: false, shim_active: false },
+  };
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
+  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
+  http.on('GET', '/_/api/admin/backends', json({ backends: [backend], default_backend: 'hetzner-fsn1' }));
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', backend_name: 'hetzner-fsn1', effective_encryption: eff() }] }));
+  http.on('GET', SECTION, json({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
+  http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
+  http.on('POST', VALIDATE, json({ ok: false, error: 'config refused', encryption_downgrades: [DOWN] }, 422));
+  http.on('PUT', SECTION, json({ ok: false, error: 'config refused', encryption_downgrades: [DOWN] }, 422));
+  const user = userEvent.setup();
+  renderWithQuery(<><BackendsPanel /><StorageConfirmHost /></>);
+  await user.click(within(await screen.findByTestId('encryption-mode-select')).getByRole('combobox'));
+  await user.click(await screen.findByText('AES-256-GCM (proxy-side)', { selector: '.ant-select-item-option-content' }));
+  await user.click(screen.getByTestId('encryption-key-stored'));
+  await user.click(screen.getByRole('button', { name: 'Apply encryption change' }));
+  const ask = await screen.findByRole('dialog', { name: 'Encryption turns off' });
+  await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await new Promise((r) => setTimeout(r, 50));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
+  expect(http.callsTo('POST', VALIDATE)).toHaveLength(1);
+});
+
 /** The visual review's bug: a job that finished left "encrypting…" on the
  *  card until a reload. The refetch itself runs on fake timers in
  *  useBucketOrigins.polling.test.tsx; here, the card follows a new

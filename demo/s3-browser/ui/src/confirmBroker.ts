@@ -1,18 +1,13 @@
-// THE confirm loop of a config write that the server refuses until its storage rows are confirmed. No React: a mounted host answers.
+// THE confirm loop of a config write that the server refuses until its storage rows or downgrades are confirmed. No React: a mounted host answers.
 import type { ConfirmHeaders } from './adminApi/core';
-import type { EncryptionDowngrade } from './encryptionDowngrade';
+import { confirmListsOf, type ConfirmLists } from './confirmLists';
 import { ConfirmableRefusal } from './errorHandling';
-import { storageRows, type StorageChange, type StorageRefusal } from './storageChange';
 
-/** What the host shows: every row of one refusal, and the downgrades that ride with it. */
-export interface StorageAsk {
-  rows: StorageChange[];
-  all: string;
-  downgrades: EncryptionDowngrade[];
-}
+/** What the host shows: every row of one refusal (with their `all`) and every downgrade. */
+export type StorageAsk = ConfirmLists;
 
-/** The user's answer: every row ticked (`storageAll`) and the downgrades ticked; null = cancelled. */
-export type StorageAnswer = { storageAll: string; downgrades: string[] } | null;
+/** The user's answer: `all@` of the rows (none without rows) and the downgrades ticked; null = cancelled. */
+export type StorageAnswer = { storageAll: string | undefined; downgrades: string[] } | null;
 
 type Asker = (ask: StorageAsk) => Promise<StorageAnswer>;
 
@@ -26,12 +21,9 @@ export function registerStorageAsker(fn: Asker): () => void {
   };
 }
 
-/** The rows of a refusal: a returned body or a thrown ConfirmableRefusal; null when there are none. */
+/** The lists of a refusal: a returned body or a thrown ConfirmableRefusal; null when there are none. */
 function askOf(value: unknown): StorageAsk | null {
-  const body = (value instanceof ConfirmableRefusal ? value.refusal : value) as (StorageRefusal & { encryption_downgrades?: EncryptionDowngrade[] }) | null;
-  const rows = storageRows(body);
-  if (rows.length === 0 || !body?.storage_confirm_all) return null;
-  return { rows, all: body.storage_confirm_all, downgrades: body.encryption_downgrades ?? [] };
+  return confirmListsOf(value instanceof ConfirmableRefusal ? value.refusal : value);
 }
 
 /** The user closed the tick dialog: the refusal stands, and it is no failure to show. A caller that shows errors checks for it first. */
@@ -45,12 +37,24 @@ export class StorageAskCancelled extends ConfirmableRefusal {
 /** At most this many refusal rounds: a change that another admin keeps moving stops asking. */
 const ROUNDS = 3;
 
+/** What a confirm loop answers: the last answer, the confirmations it sent, and whether the user cancelled the ask of a returned refusal. */
+export interface ConfirmLoopResult<R> {
+  answer: R;
+  confirm: ConfirmHeaders | undefined;
+  /** True when the user closed the ask: the answer is the refusal, and the caller sends nothing more. */
+  cancelled: boolean;
+}
+
+function confirmed(base: ConfirmHeaders | undefined, said: NonNullable<StorageAnswer>): ConfirmHeaders {
+  return { ...base, ...(said.storageAll ? { storageAll: said.storageAll } : {}), downgrades: [...(base?.downgrades ?? []), ...said.downgrades] };
+}
+
 /**
- * Send `send(confirm)`; while the server names storage rows (a returned refusal body or a thrown
- * ConfirmableRefusal), ask the host and send again with them confirmed. Without a host, or when
- * the user cancels, the refusal is the answer. Returns the answer and the confirmations it sent.
+ * Send `send(confirm)`; while the server lists storage rows or downgrades (a returned refusal body or a thrown
+ * ConfirmableRefusal), ask the host and send again with them confirmed. Without a host the refusal is the answer.
+ * A cancel of a thrown refusal throws StorageAskCancelled; of a returned one, it answers `cancelled: true`.
  */
-export async function confirmLoop<R>(send: (confirm: ConfirmHeaders | undefined) => Promise<R>, base?: ConfirmHeaders): Promise<{ answer: R; confirm: ConfirmHeaders | undefined }> {
+export async function confirmLoop<R>(send: (confirm: ConfirmHeaders | undefined) => Promise<R>, base?: ConfirmHeaders): Promise<ConfirmLoopResult<R>> {
   let confirm = base;
   for (let round = 0; ; round++) {
     let answer: R;
@@ -63,17 +67,17 @@ export async function confirmLoop<R>(send: (confirm: ConfirmHeaders | undefined)
       if (!ask || round >= ROUNDS || !asker) throw e;
       const said = await asker(ask);
       if (!said) throw e instanceof ConfirmableRefusal ? new StorageAskCancelled(e) : e;
-      confirm = { ...base, storageAll: said.storageAll, downgrades: [...(base?.downgrades ?? []), ...said.downgrades] };
+      confirm = confirmed(base, said);
       continue;
     }
-    if (!ask || round >= ROUNDS || !asker) return { answer, confirm };
+    if (!ask || round >= ROUNDS || !asker) return { answer, confirm, cancelled: false };
     const said = await asker(ask);
-    if (!said) return { answer, confirm };
-    confirm = { ...base, storageAll: said.storageAll, downgrades: [...(base?.downgrades ?? []), ...said.downgrades] };
+    if (!said) return { answer, confirm, cancelled: true };
+    confirm = confirmed(base, said);
   }
 }
 
-/** [`confirmLoop`] for a caller that needs only the answer. */
+/** [`confirmLoop`] for a write that needs only the answer: a cancelled ask answers with the refusal, which the caller shows. */
 export async function withStorageConfirm<R>(send: (confirm: ConfirmHeaders | undefined) => Promise<R>, base?: ConfirmHeaders): Promise<R> {
   return (await confirmLoop(send, base)).answer;
 }

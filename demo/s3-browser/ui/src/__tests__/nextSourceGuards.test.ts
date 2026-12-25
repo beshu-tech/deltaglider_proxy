@@ -259,13 +259,11 @@ test('src/next: the sign-in settings write no secret to storage, a log, a URL or
 
 // ONE rule for a review-then-apply dialog: the review is frozen and the write sends exactly that copy (reviewedWrite.ts).
 const DRY_RUNS_AND_DOCUMENT_WRITES = /\b(validateSection|validateConfigYaml|validateFullIamYaml|applyConfigYaml|applyFullIamYaml)\(/;
-// BackendsPage asks the validator whether Make Default needs a confirmation; the one write has a fixed body.
-const DRY_RUN_PROBES = ['BackendsPage.tsx'];
 
 /** The files of src/next (not tests) that break the review-then-apply rule. */
 function reviewRuleBreaks(files: Array<{ name: string; source: string }>): string[] {
   return files
-    .filter((f) => f.name !== 'reviewedWrite.ts' && !DRY_RUN_PROBES.includes(f.name))
+    .filter((f) => f.name !== 'reviewedWrite.ts')
     .filter((f) => DRY_RUNS_AND_DOCUMENT_WRITES.test(f.source) || (/label: 'Back'/.test(f.source) && !/useReviewed(Write|Document|SettingsYaml|IamYaml)\b/.test(f.source)))
     .map((f) => f.name);
 }

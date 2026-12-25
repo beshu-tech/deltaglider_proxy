@@ -5,7 +5,9 @@
 // export stays addressable via `?format=json` for backwards compat,
 // but every admin GUI flow uses the zip exclusively.
 import { ApiError, ConfirmableRefusal } from '../errorHandling';
-import { storageRows, storageText, type StorageChange } from '../storageChange';
+import { confirmListsOf, confirmListsText } from '../confirmLists';
+import type { EncryptionDowngrade } from '../encryptionDowngrade';
+import { storageRows, type StorageChange } from '../storageChange';
 import { adminFetch, adminRequest, confirmHeaderMap, type ConfirmHeaders } from './core';
 
 /**
@@ -73,7 +75,7 @@ interface ImportBackupErrorBody {
   upstream_status?: number;
   storage_changes?: StorageChange[];
   storage_confirm_all?: string;
-  encryption_downgrades?: unknown[];
+  encryption_downgrades?: EncryptionDowngrade[];
 }
 
 export class ImportBackupError extends ApiError {
@@ -98,6 +100,7 @@ export class ImportBackupError extends ApiError {
 
 /** What a restore says when the user does not confirm the storage rows it lists. */
 export const RESTORE_NOT_CONFIRMED = 'Nothing was restored. The backup changes where stored objects are served, and the change was not confirmed.';
+export const RESTORE_DOWNGRADE_NOT_CONFIRMED = 'Nothing was restored. The backup turns encryption off for new objects, and the change was not confirmed.';
 
 /** What a restore says about a file that is no backup: a zip the server cannot unpack, or a file that is not JSON. */
 export const NOT_A_BACKUP = 'This file is not a backup zip.';
@@ -121,9 +124,14 @@ export async function legacyBackupBody(file: Blob): Promise<Record<string, unkno
   throw new NotABackupFile();
 }
 
-/** The plain sentence of a refused restore (storage rows not confirmed, a file that is no backup), or null when the text needs no rewrite. */
+/** The sentence of a restore whose confirmation the user did not give: storage rows first, else downgrades. */
+export function restoreNotConfirmed(e: ConfirmableRefusal): string {
+  return storageRows(e.refusal).length > 0 ? RESTORE_NOT_CONFIRMED : RESTORE_DOWNGRADE_NOT_CONFIRMED;
+}
+
+/** The plain sentence of a refused restore (a confirmation not given, a file that is no backup), or null when the text needs no rewrite. */
 export function restoreFileSentence(e: unknown): string | null {
-  if (e instanceof ConfirmableRefusal) return RESTORE_NOT_CONFIRMED;
+  if (e instanceof ConfirmableRefusal) return restoreNotConfirmed(e);
   if (e instanceof NotABackupFile) return NOT_A_BACKUP;
   if (!(e instanceof ImportBackupError) || e.response?.stage !== 'parse_zip') return null;
   return /not a valid zip/i.test(e.response.detail ?? '') ? NOT_A_BACKUP : null;
@@ -166,11 +174,10 @@ export async function importBackup(
   );
   if (!res.ok) {
     const err = await parseImportBackupError(res);
-    // A restore that moves where stored objects are served: the whole body, so the confirm loop reads every list.
+    // A restore that a confirmation lifts (storage rows, downgrades): the whole body, so the confirm loop reads every list.
     const refusal = err.response;
-    if (refusal && storageRows(refusal).length > 0 && refusal.storage_confirm_all) {
-      throw new ConfirmableRefusal(`Restore backup failed (${res.status}): ${storageText(storageRows(refusal))}`, res.status, refusal);
-    }
+    const lists = confirmListsOf(refusal);
+    if (refusal && lists) throw new ConfirmableRefusal(`Restore backup failed (${res.status}): ${confirmListsText(lists)}`, res.status, refusal);
     console.error('Backup import failed', {
       status: err.status,
       response: err.response,

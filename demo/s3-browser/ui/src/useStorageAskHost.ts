@@ -8,7 +8,7 @@ export interface StorageAskHost {
   toggle: (token: string, on: boolean) => void;
   isDowngradeTicked: (subject: string) => boolean;
   toggleDowngrade: (subject: string, on: boolean) => void;
-  /** Apply is offered only when every row is ticked. */
+  /** Apply is offered only when every row and every downgrade is ticked. */
   allTicked: boolean;
   apply: () => void;
   cancel: () => void;
@@ -40,7 +40,8 @@ export function useStorageAskHost(): StorageAskHost {
     setAsk(null);
   }, []);
   const flip = (list: string[], key: string, on: boolean) => (on ? (list.includes(key) ? list : [...list, key]) : list.filter((x) => x !== key));
-  const allTicked = ask !== null && ask.rows.every((r) => ticked.includes(r.token));
+  // Every row AND every downgrade: a partial tick only earns another refusal.
+  const allTicked = ask !== null && ask.rows.every((r) => ticked.includes(r.token)) && ask.downgrades.every((d) => downTicked.includes(d.subject));
   return {
     ask,
     isTicked: (t) => ticked.includes(t),

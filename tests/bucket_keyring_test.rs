@@ -4092,3 +4092,46 @@ async fn opaque_etag_shows_no_plaintext_hash_on_any_surface() {
         }
     }
 }
+
+/// F6: a bucket that loses its backend pin is judged at the backend that serves its stored
+/// objects, not at a new default that holds its key.
+#[tokio::test]
+async fn the_key_gate_judges_an_unpinned_bucket_at_the_backend_that_serves_it() {
+    let env = spawn(
+        Shape::Single,
+        None,
+        &format!(
+            "    releases: {{ encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b }} }}\n"
+        ),
+        "",
+        "releases",
+    )
+    .await;
+    env.put("releases", "photo.jpg", b"body").await;
+    let Store::Fs(root) = &env.store else {
+        unreachable!("Single")
+    };
+    let dr = root.with_extension("dr");
+    std::fs::create_dir_all(&dr).unwrap();
+    let patch = json!({
+        "default_backend": "aws-dr",
+        "backends": [
+            { "name": "default", "type": "filesystem", "path": root },
+            { "name": "aws-dr", "type": "filesystem", "path": dr, "encryption":
+                { "mode": "aes256-gcm-proxy", "key": KB, "key_id": "releases-b" } },
+        ],
+        "buckets": { "releases": null },
+    });
+    let (code, v) = env
+        .storage_patch_with(patch, &[("X-DGP-Confirm-Encryption-Downgrade", "releases")])
+        .await;
+    let error = v["error"].as_str().unwrap_or("");
+    assert!(
+        code == 422
+            && error.contains("'releases-b'")
+            && error.contains("served from backend 'default'"),
+        "{code} {v}"
+    );
+    // Nothing changed: the object still reads.
+    assert_eq!(env.get("releases", "photo.jpg").await, b"body");
+}
