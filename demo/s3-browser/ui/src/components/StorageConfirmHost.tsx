@@ -32,7 +32,7 @@ export function StorageConfirmHost() {
     >
       {ask && (
         <div role="group" aria-label={title} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <Text>{ask.rows.length > 0 ? `${storageGroupCaption(ask.rows)}.` : `Tick every change to apply. ${keepText(ask.downgrades)}`}</Text>
+          <Text>{ask.rows.length > 0 ? `${storageGroupCaption(ask.rows)}.` : `Tick every change to apply. ${keepText(ask.downgrades, ask.rows)}`}</Text>
           {ask.rows.map((r) => (
             <Checkbox key={r.token} checked={host.isTicked(r.token)} onChange={(e) => host.toggle(r.token, e.target.checked)}>
               {storageChangeSentence(r)}

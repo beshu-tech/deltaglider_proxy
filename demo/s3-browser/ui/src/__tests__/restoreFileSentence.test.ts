@@ -22,11 +22,11 @@ describe('a file that is neither a zip nor an IAM export', () => {
     ['a JSON array', '[1,2]'],
     ['a JSON string', '"x"'],
     ['JSON null', 'null'],
-  ])('%s is refused with the sentence of a random zip', async (_what, content) => {
+  ])('%s is refused with the sentence that names the zip', async (_what, content) => {
     const e = await legacyBackupBody(new Blob([content])).catch((err: unknown) => err);
     expect(e).toBeInstanceOf(NotABackupFile);
-    expect(restoreFileSentence(e)).toBe('This file is not a backup zip.');
-    expect((e as Error).message).toBe('This file is not a backup zip.');
+    expect(restoreFileSentence(e)).toBe('Choose the .zip file from Download backup.');
+    expect((e as Error).message).toBe('Choose the .zip file from Download backup.');
   });
 
   test('an IAM export (a JSON object) is read', async () => {

@@ -105,10 +105,13 @@ export const RESTORE_DOWNGRADE_NOT_CONFIRMED = 'Nothing was restored. The backup
 /** What a restore says about a file that is no backup: a zip the server cannot unpack, or a file that is not JSON. */
 export const NOT_A_BACKUP = 'This file is not a backup zip.';
 
-/** A picked file that is neither a backup zip nor an IAM export. */
+/** What a restore says about a file whose name does not end in `.zip`: the backup is the zip that Download backup saves. */
+export const CHOOSE_A_ZIP = 'Choose the .zip file from Download backup.';
+
+/** A picked file whose name does not end in `.zip` and that is no IAM export (a renamed backup is a zip too: only its name is wrong). */
 export class NotABackupFile extends Error {
   constructor() {
-    super(NOT_A_BACKUP);
+    super(CHOOSE_A_ZIP);
     this.name = 'NotABackupFile';
   }
 }
@@ -132,7 +135,7 @@ function restoreNotConfirmed(e: ConfirmableRefusal): string {
 /** The plain sentence of a refused restore (a confirmation not given, a file that is no backup), or null when the text needs no rewrite. */
 export function restoreFileSentence(e: unknown): string | null {
   if (e instanceof ConfirmableRefusal) return restoreNotConfirmed(e);
-  if (e instanceof NotABackupFile) return NOT_A_BACKUP;
+  if (e instanceof NotABackupFile) return CHOOSE_A_ZIP;
   if (!(e instanceof ImportBackupError) || e.response?.stage !== 'parse_zip') return null;
   return /not a valid zip/i.test(e.response.detail ?? '') ? NOT_A_BACKUP : null;
 }

@@ -342,7 +342,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
               title="Encryption turns off"
               description={
                 <Space orientation="vertical" size={4}>
-                  <Text>{`Tick each change that you confirm. ${keepText(downgrades.rows)}`.trim()}</Text>
+                  <Text>{`Tick each change that you confirm. ${keepText(downgrades.rows, downgrades.storage)}`.trim()}</Text>
                   {downgrades.rows.map((d, i) => (
                     <Checkbox key={d.subject} autoFocus={i === 0 && downgrades.storage.length === 0} checked={downgrades.isTicked(d.subject)} disabled={loading} onChange={(e) => downgrades.toggle(d.subject, e.target.checked)}>
                       {downgradeSentence(d)}

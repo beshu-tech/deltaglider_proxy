@@ -11,6 +11,7 @@ import { ImportSettingsDialog } from '../next/SystemYamlDialogs';
 import type { StorageChange } from '../storageChange';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
+import { message } from '../toast';
 
 const HEADER = 'x-dgp-confirm-storage-change';
 const MOVE: StorageChange = { class: 'bucket', subject: "bucket 'releases'", token: 'bucket:releases', covers: [], before: "backend 'hetzner-fsn1'", after: "backend 'local-disk'", confirmed: false };
@@ -250,5 +251,43 @@ describe('a row that keeps the objects in place but loses their key', () => {
     expect(await screen.findByText('Stored Objects Not Readable')).toBeInTheDocument();
     expect(screen.getByText(/the new settings have no key to read them/)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/keep their encryption|not served from the new place/);
+    // R26-2: the hint of the downgrade block names the title of the group on screen.
+    expect(document.body.textContent).toMatch(/may not be readable after this change: see Stored Objects Not Readable/);
+    expect(document.body.textContent).not.toMatch(/see Stored Objects Not Served/);
   });
+
+  test.each([
+    ['next', async () => {
+      renderWithQuery(<ImportSettingsDialog onClose={vi.fn()} onSessionExpired={vi.fn()} onDone={vi.fn()} />);
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Settings YAML' }), { target: { value: YAML } });
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Check YAML' }));
+    }],
+    ['classic', async () => {
+      renderWithQuery(<YamlImportExportModal open mode="import" onClose={() => {}} />);
+      fireEvent.change(await screen.findByRole('textbox', { name: 'YAML to import' }), { target: { value: YAML } });
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Validate' }));
+    }],
+  ])('%s: a moved bucket and a lost key name the title of the group on screen', async (_ui, open) => {
+    const moved = json({ ok: false, applied: false, warnings: [], error: 'refused', storage_changes: [MOVE], storage_confirm_all: ALL, encryption_downgrades: [{ ...DOWN, served_elsewhere: true }] }, 422);
+    http.on('POST', '/_/api/admin/config/validate', () => moved);
+    await open();
+    expect(await screen.findByText('Stored Objects Not Served')).toBeInTheDocument();
+    expect(document.body.textContent).toMatch(/may not be readable after this change: see Stored Objects Not Served/);
+  });
+});
+
+// R26-1: closing the tick dialog of Save is a cancel, not a failure.
+test('setup: closing the tick dialog of Save shows no failure and no error toast', async () => {
+  setupConfig();
+  const errorToast = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ ok: true, ...SETUP_OK })));
+  http.on('POST', '/_/api/admin/config/setup', () => json({ applied: false, error: 'refused', storage_changes: ROWS, storage_confirm_all: ALL, ...SETUP_OK }, 422));
+  const user = await toReview(() => {});
+  await user.click(await screen.findByRole('button', { name: /Save and start/ }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(errorToast).not.toHaveBeenCalled();
+  expect(screen.queryByText(/^refused$|did not apply the setup/)).toBeNull();
+  expect(screen.queryAllByRole('alert').map((a) => a.textContent).join('')).not.toMatch(/refused|did not apply|could not/i);
 });

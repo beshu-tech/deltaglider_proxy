@@ -26,5 +26,5 @@ export function confirmListsOf(body: unknown): ConfirmLists | null {
 
 /** The lists as plain sentences. */
 export function confirmListsText(lists: ConfirmLists): string {
-  return [lists.downgrades.length > 0 ? downgradeText(lists.downgrades) : '', lists.rows.length > 0 ? storageText(lists.rows) : ''].filter(Boolean).join(' ');
+  return [lists.downgrades.length > 0 ? downgradeText(lists.downgrades, lists.rows) : '', lists.rows.length > 0 ? storageText(lists.rows) : ''].filter(Boolean).join(' ');
 }

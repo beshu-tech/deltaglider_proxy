@@ -52,7 +52,7 @@ A secret that comes from an environment variable (for example `DGP_SECRET_ACCESS
 
 In the admin UI:
 
-1. On **System → System**, click **Restore backup** in the backup card, and select the zip file.
+1. On **System → System**, click **Restore backup** in the backup card, and select the zip file. Select the file that **Download backup** saved. When the name of the file does not end in `.zip`, the page asks you to choose that zip file, and it restores nothing. When the name ends in `.zip` but the file is not a backup, the page says that the file is not a backup zip.
 
    ![The backup card at the bottom of the System page; the box marks the Restore backup button.](/_/screenshots/backup-restore-open.webp)
 

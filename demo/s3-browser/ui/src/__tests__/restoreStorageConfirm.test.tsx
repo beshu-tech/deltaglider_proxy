@@ -11,7 +11,7 @@ vi.mock('../queries/config', () => ({
 }));
 
 import { StorageConfirmHost } from '../components/StorageConfirmHost';
-import { NOT_A_BACKUP, RESTORE_NOT_CONFIRMED } from '../adminApi';
+import { CHOOSE_A_ZIP, NOT_A_BACKUP, RESTORE_NOT_CONFIRMED } from '../adminApi';
 import { useBackupImportExport } from '../hooks/useBackupImportExport';
 import { Modal } from '../components/Modal';
 import { NextStorageConfirmHost } from '../next/StorageConfirmHost';
@@ -40,11 +40,12 @@ function twoRounds() {
 const sent = () => http.callsTo('POST', BACKUP).map((c) => c.headers[HEADER]);
 
 let http: ReturnType<typeof mockFetch>;
-const toast = {} as { error: ReturnType<typeof vi.spyOn> };
+const toast = {} as { error: ReturnType<typeof vi.spyOn>; info: ReturnType<typeof vi.spyOn> };
 const modal = {} as { success: ReturnType<typeof vi.spyOn> };
 beforeEach(() => {
   http = mockFetch();
   toast.error = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+  toast.info = vi.spyOn(message, 'info').mockImplementation(() => undefined as never);
   modal.success = vi.spyOn(Modal, 'success').mockImplementation(() => undefined as never);
 });
 afterEach(() => {
@@ -86,7 +87,9 @@ describe('classic restore', () => {
     await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await act(() => done);
     expect(sent()).toEqual([undefined]);
-    expect(toast.error).toHaveBeenCalledWith(RESTORE_NOT_CONFIRMED, 8);
+    // R26-1: the user's own cancel is a neutral notice, never an error toast.
+    expect(toast.info).toHaveBeenCalledWith(RESTORE_NOT_CONFIRMED, 8);
+    expect(toast.error).not.toHaveBeenCalled();
     expect(modal.success).not.toHaveBeenCalled();
   });
 });
@@ -133,15 +136,42 @@ describe('a file that is not a backup', () => {
     const { result } = renderHook(() => useBackupImportExport());
     await act(() => result.current.runBackupImport(text, 'iam-only', 'replace'));
     expect(toast.error).toHaveBeenCalledTimes(1);
-    expect(toast.error).toHaveBeenCalledWith(NOT_A_BACKUP, 8);
+    expect(toast.error).toHaveBeenCalledWith(CHOOSE_A_ZIP, 8);
     expect(sent()).toEqual([]);
   });
 
   test('next: the same sentence in the dialog, and no request', async () => {
     renderWithQuery(<RestoreBackupDialog file={text} onClose={vi.fn()} onSessionExpired={vi.fn()} onDone={vi.fn()} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Restore Backup' }));
-    expect(await screen.findByText(NOT_A_BACKUP)).toBeInTheDocument();
+    expect(await screen.findByText(CHOOSE_A_ZIP)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Unexpected token|not valid JSON/);
     expect(sent()).toEqual([]);
+  });
+});
+
+// R26-3: a real backup under another name is a zip; only its name is wrong, and a `.zip` that holds no backup keeps the other sentence.
+describe('the name of the file decides the sentence', () => {
+  const renamed = new File(['PK'], 'dgp-backup.bin', { type: '' });
+  const fake = new File(['not a zip'], 'notes.zip', { type: 'application/zip' });
+  const notZip = () => http.on('POST', BACKUP, json({ error: 'import_failed', stage: 'parse_zip', context: 'archive', detail: 'not a valid zip: invalid Zip archive' }, 400));
+
+  test.each([
+    ['classic, renamed backup', renamed, CHOOSE_A_ZIP],
+    ['classic, a .zip that is no backup', fake, NOT_A_BACKUP],
+  ])('%s', async (_name, f, sentence) => {
+    if (f === fake) notZip();
+    const { result } = renderHook(() => useBackupImportExport());
+    await act(() => result.current.runBackupImport(f, 'full', 'replace'));
+    expect(toast.error).toHaveBeenCalledWith(sentence, 8);
+  });
+
+  test.each([
+    ['next, renamed backup', renamed, CHOOSE_A_ZIP],
+    ['next, a .zip that is no backup', fake, NOT_A_BACKUP],
+  ])('%s', async (_name, f, sentence) => {
+    if (f === fake) notZip();
+    renderWithQuery(<RestoreBackupDialog file={f} onClose={vi.fn()} onSessionExpired={vi.fn()} onDone={vi.fn()} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Restore Backup' }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
   });
 });

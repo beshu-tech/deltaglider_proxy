@@ -36,11 +36,12 @@ function refusesTheDowngrade() {
 const sent = () => http.callsTo('POST', BACKUP).map((c) => c.headers[HEADER]);
 
 let http: ReturnType<typeof mockFetch>;
-const toast = {} as { error: ReturnType<typeof vi.spyOn> };
+const toast = {} as { error: ReturnType<typeof vi.spyOn>; info: ReturnType<typeof vi.spyOn> };
 const modal = {} as { success: ReturnType<typeof vi.spyOn> };
 beforeEach(() => {
   http = mockFetch();
   toast.error = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+  toast.info = vi.spyOn(message, 'info').mockImplementation(() => undefined as never);
   modal.success = vi.spyOn(Modal, 'success').mockImplementation(() => undefined as never);
 });
 afterEach(() => {
@@ -81,7 +82,8 @@ describe('classic restore', () => {
     await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await act(() => done);
     expect(sent()).toEqual([undefined]);
-    expect(toast.error).toHaveBeenCalledWith(RESTORE_DOWNGRADE_NOT_CONFIRMED, 8);
+    expect(toast.info).toHaveBeenCalledWith(RESTORE_DOWNGRADE_NOT_CONFIRMED, 8);
+    expect(toast.error).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

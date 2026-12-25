@@ -42,9 +42,9 @@ describe('the sentences', () => {
 
 test('a downgrade that also moves is not called kept', () => {
   const d = { subject: 'releases', kind: 'bucket' as const, name: 'releases', before: 'aes256-gcm-proxy' };
-  expect(downgradeText([d])).toMatch(/keep their encryption\.$/);
-  expect(keepText([d, { ...d, served_elsewhere: true }])).toBe('Objects that are stored now may not be readable after this change: see Stored Objects Not Served.');
-  expect(downgradeText([{ ...d, served_elsewhere: true }])).not.toMatch(/keep/);
+  expect(downgradeText([d], [])).toMatch(/keep their encryption\.$/);
+  expect(keepText([d, { ...d, served_elsewhere: true }], [BUCKET])).toBe('Objects that are stored now may not be readable after this change: see Stored Objects Not Served.');
+  expect(downgradeText([{ ...d, served_elsewhere: true }], [BUCKET])).not.toMatch(/keep/);
 });
 
 describe('a row that loses the keys of stored objects', () => {
@@ -281,4 +281,14 @@ describe('a cancel of a refused backend or bucket write', () => {
     undo();
     expect(err).toBeInstanceOf(StorageAskCancelled);
   });
+});
+
+// R26-2: the hint and the dialog read one source, so no kind of group can name a title that is not on screen.
+test.each([
+  ['served elsewhere', [BUCKET]],
+  ['same storage', [{ ...BUCKET, same_storage: true }]],
+  ['both', [BUCKET, { ...BUCKET, same_storage: true }]],
+])('the hint of a group that is %s names the title of that group', (_kind, rows) => {
+  const hint = keepText([{ subject: 'x', kind: 'bucket', name: 'x', before: 'aes', served_elsewhere: true }], rows);
+  expect(hint).toBe(`Objects that are stored now may not be readable after this change: see ${storageGroupTitle(rows)}.`);
 });

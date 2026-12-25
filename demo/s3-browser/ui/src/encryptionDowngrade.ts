@@ -21,14 +21,14 @@ export function downgradeSentence(d: EncryptionDowngrade): string {
 }
 
 const KEEP = 'Objects that are stored now keep their encryption.';
-/** The sentence about stored objects: "keep" only when no storage row covers a listed subject; `storage` names the group to see. */
-export function keepText(list: EncryptionDowngrade[], storage: StorageChange[] = []): string {
+/** The sentence about stored objects: "keep" only when no storage row covers a listed subject; `storage` is required so the hint names the same title as the tick dialog. */
+export function keepText(list: EncryptionDowngrade[], storage: StorageChange[]): string {
   return list.some((d) => d.served_elsewhere) ? `Objects that are stored now may not be readable after this change: see ${storageGroupTitle(storage)}.` : KEEP;
 }
 
 /** The refusal as plain text, for a surface with no confirm control. */
-export function downgradeText(list: EncryptionDowngrade[]): string {
-  return [...list.map(downgradeSentence), keepText(list)].filter(Boolean).join(' ');
+export function downgradeText(list: EncryptionDowngrade[], storage: StorageChange[]): string {
+  return [...list.map(downgradeSentence), keepText(list, storage)].filter(Boolean).join(' ');
 }
 
 /** A refusal body whose text is the plain sentences when the server listed rows: the raw text names a header and a CLI flag. */
@@ -36,6 +36,6 @@ export function withPlainDowngrades<T extends { error?: string; encryption_downg
   const list = Array.isArray(body.encryption_downgrades) ? body.encryption_downgrades : [];
   const rows = storageRows(body);
   if (list.length === 0 && rows.length === 0) return body;
-  const text = [list.length > 0 ? downgradeText(list) : '', rows.length > 0 ? storageText(rows) : ''].filter(Boolean).join(' ');
+  const text = [list.length > 0 ? downgradeText(list, rows) : '', rows.length > 0 ? storageText(rows) : ''].filter(Boolean).join(' ');
   return { ...body, error: text };
 }

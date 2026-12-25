@@ -29,7 +29,7 @@ test('the sentence of every kind of subject says what turns off, with no header 
   expect(downgradeSentence(BUCKET)).toBe('New objects in bucket db-archive will be stored without encryption.');
   expect(downgradeSentence(BACKEND)).toBe('New objects in every bucket on backend local-disk that has no encryption of its own will be stored without encryption.');
   expect(downgradeSentence(ROUTE)).toBe('New objects in every bucket that no setting names will be stored without encryption.');
-  expect(downgradeText(ALL)).not.toMatch(/X-DGP|--confirm|header|`/i);
+  expect(downgradeText(ALL, [])).not.toMatch(/X-DGP|--confirm|header|`/i);
 });
 
 // The class: every API call that can carry the refusal answers the plain text and the list, never the raw server text.
@@ -42,7 +42,7 @@ const SURFACES: Array<[string, () => Promise<{ error?: string; encryption_downgr
 test.each(SURFACES)('%s answers a refused downgrade as plain text and a list', async (_name, call, method, path, status) => {
   http.on(method, path, json({ ok: false, applied: false, error: RAW, encryption_downgrades: ALL }, status));
   const res = await call();
-  expect(res.error).toBe(downgradeText(ALL));
+  expect(res.error).toBe(downgradeText(ALL, []));
   expect(res.error).not.toMatch(/X-DGP|--confirm/);
   expect(res.encryption_downgrades).toEqual(ALL);
 });

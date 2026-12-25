@@ -3,7 +3,10 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { RouterProvider } from 'react-aria-components';
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { useBackupImportExport } from '../hooks/useBackupImportExport';
+import { message } from '../toast';
 import BackendsPanel from '../components/BackendsPanel';
 import { StorageConfirmHost } from '../components/StorageConfirmHost';
 import CreateBucketModal from '../components/CreateBucketModal';
@@ -31,8 +34,10 @@ const fs = (name: string) => ({ name, backend_type: 'filesystem', path: `/data/$
 const BACKENDS = { backends: [fs('main'), fs('aws-dr')], default_backend: 'main' };
 
 let http: ReturnType<typeof mockFetch>;
+let errorToast: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   http = mockFetch();
+  errorToast = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
   http.on('GET', '/_/api/admin/backends', json(BACKENDS));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
@@ -40,7 +45,12 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/config/section/storage', json({ backends: [{ name: 'main', type: 'filesystem' }, { name: 'aws-dr', type: 'filesystem' }] }));
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
 });
-afterEach(() => vi.unstubAllGlobals());
+// R26-1: a cancel is the user's choice; in no member of the class does it raise an error toast.
+afterEach(() => {
+  expect(errorToast).not.toHaveBeenCalled();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const noRefusalText = () => expect(screen.queryByText(SENTENCE)).toBeNull();
 
@@ -162,5 +172,27 @@ describe('classic', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled());
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(/was not created/)).toBeNull();
+  });
+});
+
+describe('classic, the members that wrote their own cancel text', () => {
+  const zip = new File(['zip'], 'dgp-backup.zip', { type: 'application/zip' });
+  const DOWN = { subject: 'releases', token: 'releases', kind: 'bucket', name: 'releases', before: "aes256-gcm-proxy (key id 'k1')" };
+  test.each([
+    ['Restore backup, storage rows', json({ error: 'refused', stage: 'apply_config_yaml', ...REFUSAL }, 422), 'Nothing was restored. The backup changes where stored objects are served, and the change was not confirmed.'],
+    ['Restore backup, an encryption downgrade', json({ error: 'refused', stage: 'apply_config_yaml', encryption_downgrades: [DOWN] }, 422), 'Nothing was restored. The backup turns encryption off for new objects, and the change was not confirmed.'],
+  ])('%s: a neutral notice, no error toast', async (_name, refusal, sentence) => {
+    http.on('POST', '/_/api/admin/backup', refusal);
+    const info = vi.spyOn(message, 'info').mockImplementation(() => undefined as never);
+    renderWithQuery(<StorageConfirmHost />);
+    const { result } = renderHook(() => useBackupImportExport());
+    let done!: Promise<void>;
+    act(() => {
+      done = result.current.runBackupImport(zip, 'full', 'replace');
+    });
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await act(() => done);
+    expect(info).toHaveBeenCalledWith(sentence, 8);
   });
 });

@@ -17,6 +17,7 @@ import {
   type ImportIamMode,
 } from '../adminApi';
 import { withStorageConfirm } from '../confirmBroker';
+import { ConfirmableRefusal } from '../errorHandling';
 import { isZipFile } from '../components/admin/backupFile';
 import { restoreSummaryLines } from '../components/admin/backupRestore';
 import { plainError } from '../plainError';
@@ -61,7 +62,9 @@ export function useBackupImportExport() {
           response: e.response,
         });
       }
-      message.error(sentence ?? plainError(e, 'The import failed.').text, 8);
+      // A cancelled tick dialog is the user's choice: a neutral notice, not an error.
+      if (e instanceof ConfirmableRefusal && sentence) message.info(sentence, 8);
+      else message.error(sentence ?? plainError(e, 'The import failed.').text, 8);
     } finally {
       setRestoreFile(null);
     }
