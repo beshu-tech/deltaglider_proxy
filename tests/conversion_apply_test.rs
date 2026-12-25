@@ -1008,6 +1008,9 @@ async fn a_restore_that_encrypts_a_bucket_queues_its_job() {
     let (code, v) = env.restore(zip).await;
     assert_eq!(code, 200, "{v}");
     assert_eq!(env.reencrypt_runs().await, 1);
+    let said = v["warnings"].to_string();
+    assert!(said.contains("a re-encrypt job (job "), "{v}");
+    assert!(said.contains(RESTORE_BUCKET), "{v}");
     env.wait_done(RESTORE_BUCKET).await;
 }
 

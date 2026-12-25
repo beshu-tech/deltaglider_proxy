@@ -131,6 +131,12 @@ test('the restore summary says when the bootstrap password was kept', () => {
   expect(restoreSummaryLines(base, 'preserve-bootstrap').join('\n')).not.toContain('bootstrap');
 });
 
+test('the restore summary names the jobs and warnings of the restored config', () => {
+  const base = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+  const lines = restoreSummaryLines({ ...base, warnings: ["a re-encrypt job (job 7) runs for bucket 'releases'"] }, 'config-only');
+  expect(lines).toContain("A re-encrypt job (job 7) runs for bucket 'releases'.");
+});
+
 test('a config-only restore is one plain sentence with no user counts', () => {
   const none = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
   const lines = restoreSummaryLines(none, 'config-only');

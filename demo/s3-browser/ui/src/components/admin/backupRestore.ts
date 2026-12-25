@@ -109,6 +109,8 @@ export function restoreSummaryLines(result: ImportBackupResult, mode: ImportBack
   if (result.bootstrap_password) {
     lines.push(result.bootstrap_password);
   }
+  // The restored config's jobs and warnings, each as a sentence.
+  for (const w of result.warnings ?? []) lines.push(`${w.charAt(0).toUpperCase()}${w.slice(1)}${/[.!?]$/.test(w) ? '' : '.'}`);
   // A config-only result is one sentence: its Reload button is the next step.
   if (mode !== 'config-only') lines.push('The page reloads to show the restored state.');
   return lines;

@@ -50,6 +50,7 @@ pub(crate) use write::{
     finish_applied, frozen_check, put_back_config, run_internal, run_internal_held, run_restore,
     HeldRefusal, Internal, InternalRefusal, OnPersistError, PutBack, RestoreCommitted,
     RestoreDocument, RestoreRefusal, RestoreStep, RestoreWrite, RestoreWriteError, RunningRules,
+    StillLive,
 };
 
 /// Names of the four sections the admin API understands. Canonical

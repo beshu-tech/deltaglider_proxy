@@ -1377,12 +1377,14 @@ fn password_put_back<'a>(installed: Option<&'a (String, String)>, live: &str) ->
 enum RestoreFailure {
     /// Nothing live changed.
     Before(BackupImportError),
-    /// The commit happened, its file write failed, and the config is live again:
-    /// the rest of the rollback is the caller's.
+    /// The commit happened and its file write failed; the config is live again
+    /// unless `still_live` says the put-back failed too. The rest of the
+    /// rollback is the caller's.
     PersistFailed {
         error: BackupImportError,
         old: crate::config_sections::IamMode,
         new: crate::config_sections::IamMode,
+        still_live: Option<Box<crate::api::admin::config::StillLive>>,
     },
 }
 
@@ -1398,6 +1400,33 @@ enum ConfigBack {
     },
     /// Put the committed restore back (only while it is still live).
     PutBack(Box<crate::api::admin::config::RestoreCommitted>),
+    /// The commit's file write and its put-back failed: the restored config
+    /// (IAM mode `mode`) stays live in memory.
+    StillLive {
+        mode: crate::config_sections::IamMode,
+        kept: Box<crate::api::admin::config::StillLive>,
+    },
+}
+
+/// The re-encrypt jobs queued for `conversions`, one sentence each. Pure.
+fn job_sentences(conversions: &[crate::api::admin::config::ConversionStarted]) -> Vec<String> {
+    conversions
+        .iter()
+        .filter_map(|c| {
+            c.job_id
+                .map(|id| format!("a re-encrypt job (job {id}) runs for bucket '{}'", c.bucket))
+        })
+        .collect()
+}
+
+/// The `warnings` of a successful restore's answer: its jobs, then every warning. Pure.
+fn restored_warnings(
+    conversions: &[crate::api::admin::config::ConversionStarted],
+    warnings: Vec<String>,
+) -> Vec<String> {
+    let mut out = job_sentences(conversions);
+    out.extend(warnings);
+    out
 }
 
 /// What runs for the conversions of a restored config that stays live. Pure.
@@ -1405,13 +1434,7 @@ fn kept_job_sentences(
     conversions: &[crate::api::admin::config::ConversionStarted],
     warnings: &[String],
 ) -> Vec<String> {
-    let mut out: Vec<String> = conversions
-        .iter()
-        .filter_map(|c| {
-            c.job_id
-                .map(|id| format!("a re-encrypt job (job {id}) runs for bucket '{}'", c.bucket))
-        })
-        .collect();
+    let mut out = job_sentences(conversions);
     out.extend(
         warnings
             .iter()
@@ -1470,6 +1493,26 @@ async fn roll_back_after_commit(
                 }
             }
             modes
+        }
+        ConfigBack::StillLive { mode, mut kept } => {
+            let mut warnings = Vec::new();
+            crate::api::admin::config::finish_applied(
+                state,
+                headers,
+                true,
+                &mut kept.conversions,
+                &mut warnings,
+            )
+            .await;
+            problems.push(format!(
+                "the configuration was not put back, because the put-back failed ({}): the \
+                 restored configuration stays live until the next restart, and the config file \
+                 keeps the configuration from before the restore",
+                kept.why
+            ));
+            problems.extend(kept_job_sentences(&kept.conversions, &warnings));
+            // The IAM database follows the config that stays live.
+            (mode, mode)
         }
     };
     let live = state.password_hash.read().clone();
@@ -1630,13 +1673,22 @@ async fn import_zip_full_backup(
     {
         Ok(c) => c,
         Err(RestoreFailure::Before(e)) => return Err(e),
-        Err(RestoreFailure::PersistFailed { error, old, new }) => {
+        Err(RestoreFailure::PersistFailed {
+            error,
+            old,
+            new,
+            still_live,
+        }) => {
+            let config = match still_live {
+                None => ConfigBack::AlreadyBack { old, new },
+                Some(kept) => ConfigBack::StillLive { mode: new, kept },
+            };
             return Err(roll_back_after_commit(
                 &state,
                 &headers,
                 authority.as_ref(),
                 error,
-                ConfigBack::AlreadyBack { old, new },
+                config,
                 snapshot,
                 None,
             )
@@ -1660,7 +1712,7 @@ async fn import_zip_full_backup(
         Ok(result)
     }
     .await;
-    let iam_result = match applied {
+    let mut iam_result = match applied {
         Ok(r) => r,
         Err(e) => {
             let config = match committed {
@@ -1695,6 +1747,7 @@ async fn import_zip_full_backup(
         for w in &c.warnings {
             tracing::info!("Full-backup import: {w}");
         }
+        iam_result.0.warnings = restored_warnings(&c.conversions, c.warnings);
     }
 
     audit_log(
@@ -1967,17 +2020,24 @@ async fn restore_config(
             error,
             old_iam_mode,
             new_iam_mode,
+            still_live,
         }) => {
             tracing::error!("Full-backup import: persist of the restored config failed: {error}");
+            let then = if still_live.is_some() {
+                "so the restored configuration was not saved"
+            } else {
+                "so the restored configuration was not kept"
+            };
             Err(RestoreFailure::PersistFailed {
                 error: import_fail(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "apply_config_yaml",
                     "config.yaml",
-                    format!("{error}, so the restored configuration was not kept"),
+                    format!("{error}, {then}"),
                 ),
                 old: old_iam_mode,
                 new: new_iam_mode,
+                still_live,
             })
         }
     }
@@ -2595,6 +2655,48 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
             !restored.contains("proxy-secret-from-env-0001"),
             "{restored}"
         );
+    }
+
+    /// A restore whose file write and put-back both failed keeps its config live:
+    /// the IAM database follows that config (no Replace), and the error says so.
+    #[tokio::test]
+    async fn a_restore_that_could_not_be_put_back_says_its_config_stays_live() {
+        use super::{import_fail, roll_back_after_commit, ConfigBack, IamBackup, IamSnapshot};
+        use crate::config_sections::IamMode;
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::api::admin::AdminState::for_tests(dir.path()).await;
+        let iam: IamBackup =
+            serde_json::from_str(r#"{"version":3,"users":[],"groups":[]}"#).unwrap();
+        let failed = import_fail(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "apply_config_yaml",
+            "config.yaml",
+            "disk full, so the restored configuration was not saved",
+        );
+        let kept = Box::new(crate::api::admin::config::StillLive {
+            why: "the key gate refused".into(),
+            conversions: Vec::new(),
+        });
+        let e = roll_back_after_commit(
+            &state,
+            &axum::http::HeaderMap::new(),
+            None,
+            failed,
+            ConfigBack::StillLive {
+                mode: IamMode::Declarative,
+                kept,
+            },
+            IamSnapshot {
+                mode: IamMode::Gui,
+                iam: Some(iam),
+            },
+            None,
+        )
+        .await;
+        let d = e.detail.unwrap();
+        assert!(d.contains("stays live until the next restart"), "{d}");
+        assert!(d.contains("the key gate refused"), "{d}");
+        assert!(!d.contains("IAM DB not restored"), "{d}");
     }
 
     /// A user that the reconcile deletes after the restore created it is no

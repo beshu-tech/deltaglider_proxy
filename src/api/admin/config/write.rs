@@ -365,6 +365,10 @@ pub(super) async fn run(
         audit_write(&write);
     }
     drop(cfg);
+    // The job rows learn the rules before the provider discoveries (network I/O) run.
+    if matches!(outcome, Outcome::Applied { .. }) {
+        reconcile_job_rules(state).await;
+    }
     run_discoveries(discoveries).await;
     let mut outcome = outcome;
     if let Outcome::Applied {
@@ -377,7 +381,7 @@ pub(super) async fn run(
         finish_applied(
             state,
             write.headers.unwrap_or(&no_headers),
-            true,
+            false,
             conversions,
             &mut warnings.transition,
         )
@@ -1114,14 +1118,15 @@ where
         // removes the markers it wrote.
         let opened_by = state.s3_state.engine.load_full();
         if let (Err(error), OnPersistError::RollBack) = (&persist, write.on_persist_error) {
-            roll_back(state, &mut cfg, write.headers, old, false, &mut discoveries).await;
+            // The rollback logs its own failure.
+            let _ = roll_back(state, &mut cfg, write.headers, old, false, &mut discoveries).await;
             super::conversion_start::compensate(&opened_by, &conversions, write.headers).await;
             break 'locked Err(HeldRefusal::Persist {
                 error: scrub(error.clone()),
             });
         }
         if let Err(e) = commit(held).await {
-            roll_back(
+            let _ = roll_back(
                 state,
                 &mut cfg,
                 write.headers,
@@ -1194,9 +1199,10 @@ pub(crate) async fn put_back_config(
         )
     } else {
         let judge = super::StorageJudge::judged();
+        let back_headers = rollback_headers(headers);
         let ctx = TransitionCtx::Admin {
             state,
-            headers,
+            headers: &back_headers,
             restoring: true,
             judge: &judge,
         };
@@ -1273,14 +1279,26 @@ pub(crate) struct RestoreRefusal {
 pub(crate) enum RestoreWriteError {
     /// Nothing live changed.
     Refused(RestoreRefusal),
-    /// Applied, then the config file write failed: the old config is live again
-    /// (put back under the same guard, its conversions closed). Writes the commit
-    /// made outside the config (a declarative IAM reconcile) are the caller's.
+    /// Applied, then the config file write failed. Writes the commit made
+    /// outside the config (a declarative IAM reconcile) are the caller's.
     PersistFailed {
         error: String,
         old_iam_mode: crate::config_sections::IamMode,
         new_iam_mode: crate::config_sections::IamMode,
+        /// `None`: the old config is live again (put back under the same guard,
+        /// its conversions closed). `Some`: the put-back failed too.
+        still_live: Option<Box<StillLive>>,
     },
+}
+
+/// A restored config that stays live in memory after its file write and its
+/// put-back failed; the file keeps the config from before the restore.
+#[derive(Debug)]
+pub(crate) struct StillLive {
+    /// Why the put-back failed (scrubbed).
+    pub why: String,
+    /// The conversions it opened, still open (their jobs are the caller's).
+    pub conversions: Vec<ConversionStarted>,
 }
 
 /// A committed restore write.
@@ -1493,7 +1511,7 @@ pub(crate) async fn run_restore(
     };
     let opened_by = state.s3_state.engine.load_full();
     if let Err(error) = persist {
-        roll_back(
+        let back = roll_back(
             state,
             &mut cfg,
             headers,
@@ -1502,13 +1520,23 @@ pub(crate) async fn run_restore(
             &mut discoveries,
         )
         .await;
-        super::conversion_start::compensate(&opened_by, &conversions, headers).await;
+        let still_live = match back {
+            Ok(()) => {
+                super::conversion_start::compensate(&opened_by, &conversions, headers).await;
+                None
+            }
+            Err(why) => Some(Box::new(StillLive {
+                why: crate::config::scrub_env_values(&why, &refs),
+                conversions,
+            })),
+        };
         drop(cfg);
         run_discoveries(discoveries).await;
         return Err(RestoreWriteError::PersistFailed {
             error: crate::config::scrub_env_values(&error, &refs),
             old_iam_mode: old.iam_mode,
             new_iam_mode,
+            still_live,
         });
     }
     if let Some(dw) = &doc_write {
@@ -1537,8 +1565,23 @@ pub(crate) async fn run_restore(
     })
 }
 
+/// The headers of a rollback's transition: the request's without its
+/// `x-dgp-confirm-*` headers, so it confirms nothing the forward write confirmed. Pure.
+fn rollback_headers(headers: &HeaderMap) -> HeaderMap {
+    let mut out = headers.clone();
+    let confirms: Vec<_> = out
+        .keys()
+        .filter(|n| n.as_str().starts_with("x-dgp-confirm-"))
+        .cloned()
+        .collect();
+    for name in confirms {
+        out.remove(name);
+    }
+    out
+}
+
 /// Put `old` back after a failed internal write, and into the file when
-/// the write reached it.
+/// the write reached it. `Err` (the reason) when `old` could not be put back.
 async fn roll_back(
     state: &Arc<AdminState>,
     cfg: &mut RwLockWriteGuard<'_, Config>,
@@ -1546,11 +1589,12 @@ async fn roll_back(
     old: Config,
     re_persist: bool,
     discoveries: &mut Vec<super::super::external_auth::ProviderDiscovery>,
-) {
+) -> Result<(), String> {
     let judge = super::StorageJudge::judged();
+    let back_headers = rollback_headers(headers);
     let ctx = TransitionCtx::Admin {
         state,
-        headers,
+        headers: &back_headers,
         restoring: true,
         judge: &judge,
     };
@@ -1558,7 +1602,7 @@ async fn roll_back(
         Ok(report) => discoveries.extend(report.discovery),
         Err(e) => {
             tracing::error!("config write rollback failed, the new config stays live: {e}");
-            return;
+            return Err(e.message);
         }
     }
     if re_persist {
@@ -1566,6 +1610,7 @@ async fn roll_back(
             tracing::error!("config write rollback: the config file write failed: {e}");
         }
     }
+    Ok(())
 }
 
 /// The section dry run's declarative-IAM preview: the would-be reconcile
@@ -1648,6 +1693,22 @@ impl ScrubEnv for serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rollback confirms nothing that the forward write confirmed; it keeps the other headers.
+    #[test]
+    fn a_rollback_drops_the_confirmations_of_the_request() {
+        let mut h = HeaderMap::new();
+        h.insert("x-dgp-confirm-key-removal", "k1".parse().unwrap());
+        h.insert("x-dgp-confirm-storage-change", "all@d".parse().unwrap());
+        h.insert(
+            "x-dgp-confirm-encryption-downgrade",
+            "bucket:releases".parse().unwrap(),
+        );
+        h.insert("user-agent", "ui".parse().unwrap());
+        let back = rollback_headers(&h);
+        assert_eq!(back.len(), 1, "{back:?}");
+        assert_eq!(back["user-agent"], "ui");
+    }
 
     /// A failed config file write tells the client what happened, never the server path or the OS text.
     #[test]

@@ -131,6 +131,10 @@ pub struct ImportResult {
     /// the backup holds another one, with the reason.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bootstrap_password: Option<String>,
+    /// What a full restore that applied its config asks the admin to know:
+    /// the re-encrypt jobs it queued, then its config warnings.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Release that still converts a backup whose users carry no `id`.

@@ -50,6 +50,8 @@ export interface ImportBackupResult {
   contained_rules?: string[];
   /** Set when the restore kept the running bootstrap password although the backup holds another one: the reason. */
   bootstrap_password?: string;
+  /** A restore that applied its config: the re-encrypt jobs it queued, then its config warnings. Absent when none. */
+  warnings?: string[];
 }
 
 export type ImportBackupMode = 'full' | 'preserve-bootstrap' | 'iam-only' | 'config-only';
