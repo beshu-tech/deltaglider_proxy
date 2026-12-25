@@ -75,6 +75,12 @@ const NOT_IDENTITY: Record<string, string> = {
   's3client.ts cachedProbeClient': 'dropClient() resets it',
   's3client.ts signedAs': 'dropClient() sets it',
   's3client.ts listBucketsShared': 'dropClient() resets it',
+  'proxyReach.ts down': 'a flag: the proxy answers or not, no data of a user',
+  'proxyReach.ts failures': 'a counter of failed requests',
+  'proxyReach.ts timer': 'the probe timer',
+  'proxyReach.ts rawFetch': 'the unwrapped fetch function',
+  'proxyReach.ts listening': 'a flag: the window events are bound',
+  'proxyReach.ts listeners': 'subscribers',
 };
 
 /** The module-level state of a source: every `let`, and every lower-case collection (an UPPER_CASE one is a lookup table). */

@@ -15,6 +15,7 @@ const ERRORS: Record<string, number> = {
   'components/DeltaEfficiencyPanel.tsx': 1,
   'components/DestinationPickerModal.tsx': 1,
   'components/FormField.tsx': 2,
+  'components/ProxyDownNotice.tsx': 1,
   'components/RuleFilterFields.tsx': 1,
   'components/SetupWizard.tsx': 3,
   'components/ShareChoice.tsx': 1,
