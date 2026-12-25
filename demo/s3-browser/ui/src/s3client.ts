@@ -257,6 +257,43 @@ function isValidCommonPrefix(prefix: string | undefined, currentPrefix: string):
 
 export const MAX_LIST_PAGES = 10; // ~10,000 objects max
 
+/** Pure: a value of an `encoding-type=url` answer, decoded as aws-cli does (`+` is a space); a value that does not decode stays as it is. */
+export function decodeListText(s: string): string {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, ' '));
+  } catch {
+    return s;
+  }
+}
+
+/** Pure: a list page with every key, prefix and delimiter that the server encoded decoded. The continuation tokens are opaque and stay. */
+function decodeListPage(resp: ListObjectsV2CommandOutput): ListObjectsV2CommandOutput {
+  const opt = (s: string | undefined) => (s === undefined ? s : decodeListText(s));
+  return {
+    ...resp,
+    Prefix: opt(resp.Prefix),
+    Delimiter: opt(resp.Delimiter),
+    StartAfter: opt(resp.StartAfter),
+    Contents: resp.Contents?.map((o) => ({ ...o, Key: opt(o.Key) })),
+    CommonPrefixes: resp.CommonPrefixes?.map((p) => ({ ...p, Prefix: opt(p.Prefix) })),
+  };
+}
+
+/**
+ * THE list request of the browser: ListObjectsV2 with `encoding-type=url` (a key with a control
+ * character is not valid XML, so the server refuses a plain list of its folder), then decoded.
+ * `onFacts` also asks for the storage facts of every entry (`metadata=true`).
+ */
+async function listPage(
+  input: Omit<ConstructorParameters<typeof ListObjectsV2Command>[0], 'EncodingType'>,
+  context: string,
+  opts: { onFacts?: (facts: Map<string, ListFacts>) => void; once?: boolean } = {},
+): Promise<ListObjectsV2CommandOutput> {
+  const request = { ...input, EncodingType: 'url' as const };
+  const command = opts.onFacts ? listWithFacts(request, opts.onFacts) : new ListObjectsV2Command(request);
+  return decodeListPage(await sendCommand<ListObjectsV2CommandOutput>(command, context, undefined, opts.once ?? false));
+}
+
 /** The storage facts of one listed object, as HeadObject would show them. */
 interface ListFacts {
   storageType?: string;
@@ -275,7 +312,8 @@ export function parseListFacts(xml: string): Map<string, ListFacts> {
   const facts = new Map<string, ListFacts>();
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   for (const contents of Array.from(doc.getElementsByTagName('Contents'))) {
-    const key = Array.from(contents.children).find((c) => c.tagName === 'Key')?.textContent;
+    const encoded = Array.from(contents.children).find((c) => c.tagName === 'Key')?.textContent;
+    const key = encoded == null ? encoded : decodeListText(encoded);
     const userMetadata = Array.from(contents.children).find((c) => c.tagName === 'UserMetadata');
     if (key == null || !userMetadata) continue;
     const meta: Record<string, string> = {};
@@ -354,19 +392,10 @@ export async function listObjects(bucket: string, prefix = '', maxPages = MAX_LI
   for (let page = 0; page < pages; page++) {
     listed++;
     let facts = new Map<string, ListFacts>();
-    const resp: ListObjectsV2CommandOutput = await sendCommand<ListObjectsV2CommandOutput>(
-      listWithFacts(
-        {
-          Bucket: bucket,
-          Prefix: prefix || undefined,
-          Delimiter: '/',
-          ContinuationToken: continuationToken,
-        },
-        (parsed) => { facts = parsed; },
-      ),
+    const resp = await listPage(
+      { Bucket: bucket, Prefix: prefix || undefined, Delimiter: '/', ContinuationToken: continuationToken },
       `List objects in bucket ${bucket}`,
-      undefined,
-      once,
+      { onFacts: (parsed) => { facts = parsed; }, once },
     );
 
     let lastListed = '';
@@ -422,14 +451,9 @@ export async function listCommonPrefixes(bucket: string, prefix = ''): Promise<s
   const folders: string[] = [];
   let continuationToken: string | undefined;
   for (let page = 0; page < MAX_PREFIX_PAGES; page++) {
-    const resp = await sendCommand<ListObjectsV2CommandOutput>(
-      new ListObjectsV2Command({
-        Bucket: cleanBucket,
-        Prefix: prefix || undefined,
-        Delimiter: '/',
-        ContinuationToken: continuationToken,
-      }),
-      `List prefixes in bucket ${cleanBucket}`
+    const resp = await listPage(
+      { Bucket: cleanBucket, Prefix: prefix || undefined, Delimiter: '/', ContinuationToken: continuationToken },
+      `List prefixes in bucket ${cleanBucket}`,
     );
     for (const cp of resp.CommonPrefixes || []) {
       if (isValidCommonPrefix(cp.Prefix, prefix)) folders.push(cp.Prefix);
@@ -446,10 +470,7 @@ export async function listCommonPrefixes(bucket: string, prefix = ''): Promise<s
  * missing object answers 200, not the 404 of a HEAD that the browser logs as an error.
  */
 export async function firstKeyFrom(bucket: string, prefix: string): Promise<string | null> {
-  const resp = await sendCommand<ListObjectsV2CommandOutput>(
-    new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, MaxKeys: 1 }),
-    `Look for ${prefix}`,
-  );
+  const resp = await listPage({ Bucket: bucket, Prefix: prefix, MaxKeys: 1 }, `Look for ${prefix}`);
   return resp.Contents?.[0]?.Key ?? null;
 }
 
@@ -468,14 +489,8 @@ export async function listDirectKeys(
   folder: string,
   startAfter?: string,
 ): Promise<{ keys: string[]; truncated: boolean; next_start_after?: string }> {
-  const resp = await sendCommand<ListObjectsV2CommandOutput>(
-    new ListObjectsV2Command({
-      Bucket: bucket,
-      Prefix: folder || undefined,
-      Delimiter: '/',
-      StartAfter: startAfter,
-      MaxKeys: DIRECT_KEYS_PAGE,
-    }),
+  const resp = await listPage(
+    { Bucket: bucket, Prefix: folder || undefined, Delimiter: '/', StartAfter: startAfter, MaxKeys: DIRECT_KEYS_PAGE },
     `List ${bucket}/${folder}`,
   );
   const keys = (resp.Contents || []).flatMap((o) => (o.Key ? [o.Key] : []));
@@ -1004,10 +1019,7 @@ export async function countBucketObjects(
   name: string,
   cap: number,
 ): Promise<{ count: number; truncated: boolean }> {
-  const resp = await sendCommand<ListObjectsV2CommandOutput>(
-    new ListObjectsV2Command({ Bucket: name, MaxKeys: cap }),
-    `Count objects in bucket ${name}`,
-  );
+  const resp = await listPage({ Bucket: name, MaxKeys: cap }, `Count objects in bucket ${name}`);
   return { count: resp.KeyCount ?? resp.Contents?.length ?? 0, truncated: Boolean(resp.IsTruncated) };
 }
 
