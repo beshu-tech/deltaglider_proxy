@@ -2372,6 +2372,17 @@ code, kbd, pre, samp, .ant-typography code,
   padding-inline-end: 32px;
 }
 
+/* A tall classic dialog keeps its buttons in view: the footer sticks to the bottom of the window, and a focused field scrolls to above it. */
+.ant-modal-wrap {
+  scroll-padding-block-end: 72px;
+}
+.ant-modal-container :is(.ant-modal-footer, .ant-modal-confirm-btns) {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background-color: var(--ant-color-bg-elevated);
+}
+
 /* A drawer title can shrink below its text, so a long rule name is cut in the middle by TruncatedName. */
 .ant-drawer-title {
   min-width: 0;

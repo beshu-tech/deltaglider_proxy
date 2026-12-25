@@ -770,21 +770,28 @@
 }
 .kit-dialog {
   position: relative;
- width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  width: min(440px, 100%);
   max-height: 100%;
-  overflow: auto;
+  overflow: hidden;
   border-radius: var(--kit-radius-lg);
   background: var(--kit-elevated);
   border: 1px solid var(--kit-border);
   box-shadow: var(--kit-shadow);
 }
 .kit-dialog__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   outline: none;
 }
+/* A tall body scrolls under the title; the buttons stay in view. */
 .kit-dialog__form {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
   padding: 24px;
 }
 .kit-dialog__title {
@@ -803,6 +810,12 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  position: relative;
+  min-height: 0;
+  /* Room for a focus ring at the edge of the scroll area. */
+  margin: -4px;
+  padding: 4px;
+  overflow: auto;
   color: var(--kit-text-secondary);
   font-size: 14px;
 }
@@ -812,6 +825,7 @@
 /* A label keeps one line: when the buttons do not fit side by side, the last ones go to the next row. */
 .kit-dialog__buttons {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   gap: 8px;
   /* Room for the focus ring of the first button, so it never touches the text above. */
