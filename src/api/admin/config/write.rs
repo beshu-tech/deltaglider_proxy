@@ -2239,7 +2239,7 @@ mod tests {
         let check = write.find("incoming.check_persistable()").unwrap();
         assert!(prepare < check, "the check is outside prepare");
         let prepared = write
-            .find(".and_then(|b| prepare_with_refs(cfg, b, write, refs))")
+            .find(".and_then(|b| prepare_with_refs(old, b, write, refs))")
             .unwrap();
         let applied = write
             .find("super::apply_config_transition(ctx, cfg, new_cfg)")

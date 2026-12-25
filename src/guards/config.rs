@@ -60,8 +60,8 @@ fn a_new_bootstrap_hash_needs_a_bootstrap_authority() {
         &[
             "install_bootstrap_hash",
             "change_password",
-            "apply_secrets",
-            "RestoreSnapshot::roll_back",
+            "install_restored_hash",
+            "roll_back_after_commit",
             "prove_current_password",
             "BootstrapAuthority::of_request",
             "import_backup",
@@ -76,8 +76,8 @@ fn a_new_bootstrap_hash_needs_a_bootstrap_authority() {
             "install_bootstrap_hash(",
             &[
                 (PW, "change_password"),
-                (BK, "apply_secrets"),
-                (BK, "roll_back"),
+                (BK, "install_restored_hash"),
+                (BK, "roll_back_after_commit"),
             ],
         ),
         (
@@ -237,7 +237,7 @@ fn the_frozen_set_is_made_at_load_and_judged_by_every_writer() {
     for call in [
         "frozen_check(old, &incoming, FrozenWriter::Request)",
         "MaskedView::of(old, false)",
-        "build_over_masked_frozen(cfg,",
+        "build_over_masked_frozen(old,",
     ] {
         assert!(write.contains(call), "the write pipeline lost {call}");
     }
