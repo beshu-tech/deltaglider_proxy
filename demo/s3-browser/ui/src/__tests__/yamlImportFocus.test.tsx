@@ -29,7 +29,7 @@ test.each([
   fireEvent.change(await screen.findByRole('textbox', { name: 'Settings YAML' }), { target: { value: 'storage:\n  filesystem: /x' } });
   await userEvent.setup().click(screen.getByRole('button', { name: 'Check YAML' }));
   const tick = await screen.findByRole('checkbox', { name });
-  await vi.waitFor(() => expect(document.activeElement).toBe(tick), { timeout: 5000 });
+  await vi.waitFor(() => expect(document.activeElement).toBe(tick));
 });
 
 test.each([
@@ -41,5 +41,5 @@ test.each([
   fireEvent.change(await screen.findByRole('textbox', { name: 'YAML to import' }), { target: { value: 'storage:\n  filesystem: /x' } });
   await userEvent.setup().click(screen.getByRole('button', { name: 'Validate' }));
   const tick = await screen.findByRole('checkbox', { name });
-  await vi.waitFor(() => expect(document.activeElement).toBe(tick), { timeout: 5000 });
+  await vi.waitFor(() => expect(document.activeElement).toBe(tick));
 });

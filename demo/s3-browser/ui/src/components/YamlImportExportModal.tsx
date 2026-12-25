@@ -218,7 +218,8 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
       // Focus the YAML box, not the close button: no focus ring in the corner
       // on open; import can paste at once, export can select at once.
       afterOpenChange={(isOpen) => {
-        if (!isOpen) return;
+        // The tick list is up: the open animation ended after the check answered, so focus stays on the tick.
+        if (!isOpen || confirmRef.current) return;
         textAreaRef.current?.resizableTextArea?.textArea.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
       }}
     >
