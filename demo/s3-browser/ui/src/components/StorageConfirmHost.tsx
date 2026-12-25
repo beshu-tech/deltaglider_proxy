@@ -1,6 +1,8 @@
 // The classic interface's answer to a write that names storage rows: tick every row, then the write is sent again.
+import { useEffect } from 'react';
 import { Checkbox, Typography } from 'antd';
 import { Modal } from './Modal';
+import { Z } from '../theme';
 import { downgradeSentence } from '../encryptionDowngrade';
 import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence } from '../storageChange';
 import { useStorageAskHost } from '../useStorageAskHost';
@@ -10,9 +12,14 @@ const { Text } = Typography;
 export function StorageConfirmHost() {
   const host = useStorageAskHost();
   const { ask } = host;
+  // A confirm that waits on the write is done: its answer is given, and the ticks are the only open question.
+  useEffect(() => {
+    if (ask) Modal.destroyAll();
+  }, [ask]);
   return (
     <Modal
       open={ask !== null}
+      zIndex={Z.storageAsk}
       title={NOT_SERVED_TITLE}
       okText="Apply"
       okButtonProps={{ danger: true, disabled: !host.allTicked }}

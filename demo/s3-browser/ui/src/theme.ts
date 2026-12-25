@@ -23,6 +23,8 @@ export const Z = {
   dropTarget: 999,
   dirtyBar: 1001,
   modal: 1010,
+  /** The storage tick dialog: over every other dialog, a confirm included. */
+  storageAsk: 5000,
   /** The image lightbox, over modals. */
   lightbox: 9999,
   /** Fixed-position popups (HoverHint, autocomplete, the cost menu): over everything. */
