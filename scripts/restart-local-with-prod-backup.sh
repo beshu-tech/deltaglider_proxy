@@ -68,8 +68,8 @@ curl -fsS -c "${COOKIES}" -X POST "${BASE}/_/api/admin/login" \
   -w "    login %{http_code}\n" -o /dev/null
 
 echo "==> Restoring prod backup (mode=preserve-bootstrap)"
-# A local copy serves its own data dirs, so the storage rows of the restore are confirmed.
-dgp_restore_backup "${BASE}" "${COOKIES}" "mode=preserve-bootstrap" "${BACKUP}" 1 "${DIR}/restore.json"
+# Auto-confirm (design §4): the target is a local throwaway copy on its own data dirs; the rows are printed.
+dgp_restore_backup "${BASE}" "${COOKIES}" "mode=preserve-bootstrap" "${BACKUP}" local-copy "${DIR}/restore.json"
 echo "    restore 200"
 
 echo "==> Restarting so the restored config + re-encrypted IAM DB load fresh"

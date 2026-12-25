@@ -12,9 +12,10 @@
 #   export DGP_ADMIN_PASSWORD='your-bootstrap-plaintext'
 #   ./scripts/restore-full-backup-zip.sh http://127.0.0.1:9000 /path/to/dgp-backup-v*.zip
 #
-# A backup that changes where stored objects are served is refused (422) and its rows are
-# printed; add --confirm-storage-change (first argument) to accept them and restore:
-#   ./scripts/restore-full-backup-zip.sh --confirm-storage-change http://127.0.0.1:9000 backup.zip
+# A backup that changes where stored objects are served is refused (422): the script prints the rows
+# and the `all@…` value that confirms them, and stops. Read the rows, then run again with that value
+# (first argument); if the rows changed in between, the script prints the new ones and stops again:
+#   ./scripts/restore-full-backup-zip.sh --confirm-storage-change all@<digest> http://127.0.0.1:9000 backup.zip
 #
 # Optional — wipe local SQLCipher DB before restarting the proxy (same host as DGP_CONFIG parent dir):
 #   ./scripts/restore-full-backup-zip.sh --rm-db /path/to/dir/with/config.yaml/parent http://127.0.0.1:9000 backup.zip
@@ -24,10 +25,14 @@ set -euo pipefail
 # shellcheck source=lib/restore-backup.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/restore-backup.sh"
 
-CONFIRM=0
+CONFIRM=""
 if [[ "${1:-}" == "--confirm-storage-change" ]]; then
-  CONFIRM=1
-  shift
+  CONFIRM="${2:-}"
+  if [[ -z "$CONFIRM" || "$CONFIRM" == -* || "$CONFIRM" == *://* ]]; then
+    echo "error: --confirm-storage-change takes the all@… value (or row tokens) that a refused run printed" >&2
+    exit 2
+  fi
+  shift 2
 fi
 RM_DB_DIR=""
 if [[ "${1:-}" == "--rm-db" ]]; then
@@ -35,7 +40,7 @@ if [[ "${1:-}" == "--rm-db" ]]; then
   shift 2
 fi
 
-BASE="${1:?usage: $0 [--confirm-storage-change] [--rm-db CONFIG_PARENT_DIR] <base-url> <backup.zip>}"
+BASE="${1:?usage: $0 [--confirm-storage-change all@DIGEST] [--rm-db CONFIG_PARENT_DIR] <base-url> <backup.zip>}"
 ZIP="${2:?}"
 
 if [[ -n "$RM_DB_DIR" ]]; then

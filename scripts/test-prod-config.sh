@@ -270,8 +270,8 @@ EOF
     start_proxy
     curl -fsS -c "${COOKIES}" -X POST "${BASE}/_/api/admin/login" \
       -H 'Content-Type: application/json' -d "{\"password\":\"${PW}\"}" -o /dev/null
-    # The restore moves storage onto this throwaway dir by design: its rows are confirmed.
-    dgp_restore_backup "${BASE}" "${COOKIES}" "mode=preserve-bootstrap" "${BACKUP}" 1 "${DIR}/restore.json"
+    # Auto-confirm (design §4): the target is this throwaway instance in a loopback namespace; the rows are printed.
+    dgp_restore_backup "${BASE}" "${COOKIES}" "mode=preserve-bootstrap" "${BACKUP}" local-copy "${DIR}/restore.json"
     stop_proxy
     for _ in $(seq 1 20); do
       port_in_use "${PORT}" || break

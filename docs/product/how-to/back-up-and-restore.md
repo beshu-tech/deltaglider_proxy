@@ -91,7 +91,7 @@ curl -sS -b cookies.txt -X POST \
   "https://s3.acme.example/_/api/admin/backup?mode=preserve-bootstrap&iam=replace"
 ```
 
-The script `scripts/restore-full-backup-zip.sh` prints the rows of such an answer and stops. Run it again with `--confirm-storage-change` as its first argument to send the confirmation.
+The script `scripts/restore-full-backup-zip.sh` prints the rows of such an answer and the `all@<digest>` value that confirms them, and then it stops without restoring anything. Read the rows, and then run the script again with `--confirm-storage-change all@<digest>` as its first arguments. The script sends that value and nothing else, so it confirms only the rows that you read. When the rows changed in the meantime (for example because another admin changed the configuration), the proxy refuses the restore again, and the script prints the new rows and their new value and stops.
 
 The `mode` parameter selects what to restore, and the `iam` parameter selects `replace` or `merge`:
 

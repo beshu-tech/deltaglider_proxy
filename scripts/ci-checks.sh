@@ -31,6 +31,7 @@ check gitlinks gitlinks
 check cargo-jobs-truth-table scripts/test-cargo-jobs.sh
 check gate-plans scripts/test-gate.sh
 check shell-guard-self-tests scripts/test-guards.sh
+check restore-script-confirm scripts/test-restore-backup.sh
 check e2e-specs-run scripts/check-e2e-specs-run.sh
 check spdx-headers scripts/check-spdx-headers.sh
 check no-committed-secrets scripts/check-no-committed-secrets.sh
