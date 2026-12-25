@@ -1022,7 +1022,13 @@ async fn a_failed_restore_that_adds_the_writing_key_keeps_the_config_and_its_job
     let (code, v) = env.restore(zip).await;
     assert!(code >= 400, "{code} {v}");
     assert_eq!(v["stage"], "restore_iam", "{v}");
-    assert!(v.to_string().contains("config not restored"), "{v}");
+    let detail = v["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("was not put back"), "{v}");
+    assert!(detail.contains("restored configuration stays live"), "{v}");
+    assert!(
+        detail.contains("a re-encrypt job (job ") && detail.contains(RESTORE_BUCKET),
+        "{v}"
+    );
     assert_eq!(env.default_encryption_mode().await, "aes256-gcm-proxy");
     assert_eq!(env.reencrypt_runs().await, 1, "{v}");
     env.wait_done(RESTORE_BUCKET).await;
@@ -1063,7 +1069,7 @@ async fn a_failed_restore_that_encrypts_a_bucket_leaves_no_job_and_no_marker() {
     let (code, v) = env.restore(zip).await;
     assert!(code >= 400, "{code} {v}");
     assert_eq!(v["stage"], "restore_iam", "{v}");
-    assert!(!v.to_string().contains("not restored"), "{v}");
+    assert!(!v.to_string().contains("not put back"), "{v}");
     assert_eq!(env.reencrypt_runs().await, 0, "{v}");
     assert!(
         !env.marker_file(RESTORE_BUCKET).exists(),
@@ -1115,7 +1121,12 @@ async fn a_failed_restore_after_another_write_keeps_the_config_and_queues_the_jo
     let (code, v) = task.await.unwrap();
     assert!(code >= 400, "{code} {v}");
     assert_eq!(v["stage"], "restore_iam", "{v}");
-    assert!(v.to_string().contains("not put back"), "{v}");
+    let detail = v["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("another config write came after the restore"),
+        "{v}"
+    );
+    assert!(detail.contains("a re-encrypt job (job "), "{v}");
     assert_eq!(env.default_encryption_mode().await, "aes256-gcm-proxy");
     assert_eq!(env.reencrypt_runs().await, 1, "{v}");
     env.wait_done(RESTORE_BUCKET).await;

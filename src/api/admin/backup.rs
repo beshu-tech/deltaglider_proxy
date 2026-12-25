@@ -1400,6 +1400,27 @@ enum ConfigBack {
     PutBack(Box<crate::api::admin::config::RestoreCommitted>),
 }
 
+/// What runs for the conversions of a restored config that stays live. Pure.
+fn kept_job_sentences(
+    conversions: &[crate::api::admin::config::ConversionStarted],
+    warnings: &[String],
+) -> Vec<String> {
+    let mut out: Vec<String> = conversions
+        .iter()
+        .filter_map(|c| {
+            c.job_id
+                .map(|id| format!("a re-encrypt job (job {id}) runs for bucket '{}'", c.bucket))
+        })
+        .collect();
+    out.extend(
+        warnings
+            .iter()
+            .filter(|w| w.contains("re-encrypt job"))
+            .cloned(),
+    );
+    out
+}
+
 /// Undo what a restore changed after its config write committed, and say what
 /// happened in `e`'s detail. Best effort: every step runs.
 async fn roll_back_after_commit(
@@ -1445,6 +1466,7 @@ async fn roll_back_after_commit(
                     )
                     .await;
                     problems.push(why);
+                    problems.extend(kept_job_sentences(&c.conversions, &c.warnings));
                 }
             }
             modes

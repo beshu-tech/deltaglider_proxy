@@ -1188,7 +1188,9 @@ pub(crate) async fn put_back_config(
     let mut cfg = state.config.write().await;
     let result = if super::version::config_version(&cfg, None) != expect {
         PutBack::Kept(
-            "the configuration changed after the restore, so it was not put back".to_string(),
+            "the configuration was not put back, because another config write came after the \
+             restore: the restored configuration, with that write, stays live"
+                .to_string(),
         )
     } else {
         let judge = super::StorageJudge::judged();
@@ -1213,7 +1215,8 @@ pub(crate) async fn put_back_config(
                 PutBack::Restored { file }
             }
             Err(e) => PutBack::Kept(format!(
-                "config not restored: {}",
+                "the configuration was not put back, because the put-back was refused ({}): the \
+                 restored configuration stays live",
                 crate::config::scrub_env_values(&e.message, &cfg.env_refs)
             )),
         }
