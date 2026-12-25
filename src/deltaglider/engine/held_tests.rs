@@ -31,6 +31,44 @@ async fn engine() -> (tempfile::TempDir, Arc<DynEngine>) {
     (dir, Arc::new(engine))
 }
 
+/// Deterministic bytes that compress poorly.
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect()
+}
+
+/// `d/v1.zip` and `d/v2.zip`, the second a delta of about `len / 2` bytes.
+async fn put_delta_pair(engine: &DynEngine, len: usize) -> FileMetadata {
+    let base = noise(1, len);
+    let mut second = base.clone();
+    let other = noise(2, len);
+    let block = 64 * 1024;
+    let mut at = 0;
+    while at + block <= len {
+        second[at..at + block].copy_from_slice(&other[at..at + block]);
+        at += 2 * block;
+    }
+    put(engine, "d/v1.zip", &base).await;
+    put(engine, "d/v2.zip", &second).await;
+    let read = engine.delta_meta("b", "d", "v2.zip").await.unwrap();
+    assert!(read.is_delta(), "fixture: v2.zip is a delta");
+    read
+}
+
+fn delta_size(m: &FileMetadata) -> u64 {
+    match &m.storage_info {
+        crate::types::StorageInfo::Delta { delta_size, .. } => *delta_size,
+        other => panic!("not a delta: {other:?}"),
+    }
+}
+
 /// A body above the spool threshold: it is held in a spool file.
 fn large(engine: &DynEngine, seed: u8) -> Vec<u8> {
     vec![seed; (engine.spool_threshold() + MIB) as usize]
@@ -46,6 +84,7 @@ async fn put(engine: &DynEngine, key: &str, body: &[u8]) {
 /// The whole spool budget, the kept reference files dropped first.
 fn hog_spool(engine: &DynEngine) -> crate::deltaglider::spool::Spool {
     engine.forget_reference_files("b", "r");
+    engine.forget_reference_files("b", "d");
     // A spool file that the store keeps (a cached reference) may hold some.
     (0..SPOOL / MIB)
         .find_map(|i| engine.spool.try_acquire(SPOOL - i * MIB).ok())
@@ -360,5 +399,243 @@ async fn an_unconditional_rewrite_checks_the_version_under_the_lock() {
         now.user_metadata.get("owner").map(String::as_str),
         Some("client"),
         "the client's write was overwritten"
+    );
+}
+
+#[tokio::test]
+async fn a_busy_delta_rewrite_holds_no_lock_while_it_waits() {
+    let (_dir, engine) = engine().await;
+    let len = (4 * engine.spool_threshold()) as usize;
+    let read = put_delta_pair(&engine, len).await;
+    assert!(
+        delta_size(&read) > engine.spool_threshold(),
+        "fixture: the delta is held in a spool file"
+    );
+    let hog = hog_spool(&engine);
+    let rewrite = tokio::spawn({
+        let engine = engine.clone();
+        async move {
+            engine
+                .rewrite_object_if_unchanged(
+                    Admitted::for_test(),
+                    "b",
+                    "d/v2.zip",
+                    ObjectVariant::Delta,
+                    &read,
+                    Unconditional::Allowed,
+                )
+                .await
+        }
+    });
+    tokio::time::sleep(IN_BACKOFF).await;
+    let lock = tokio::time::timeout(
+        LOCK_WAIT,
+        engine.lock_object_write(
+            Admitted::for_test(),
+            "b",
+            "d/v2.zip",
+            crate::types::WriteOrigin::Client,
+        ),
+    )
+    .await
+    .expect("the rewrite holds the object lock while it waits for the spool");
+    let prefix = tokio::time::timeout(LOCK_WAIT, engine.acquire_prefix_lock("b", "d"))
+        .await
+        .expect("the rewrite holds the deltaspace lock while it waits for the spool");
+    drop((lock, prefix));
+    busy(rewrite.await.unwrap());
+    drop(hog);
+}
+
+/// A delta whose metadata records no size may be larger than its object:
+/// its bound is its stored size, not the object's size.
+#[tokio::test]
+async fn a_delta_with_no_recorded_size_is_bounded_by_its_stored_size() {
+    let (_dir, engine) = engine().await;
+    let mut read = put_delta_pair(&engine, (2 * MIB) as usize).await;
+    let size = delta_size(&read);
+    if let crate::types::StorageInfo::Delta { delta_size, .. } = &mut read.storage_info {
+        *delta_size = 0;
+    }
+    read.file_size = 1;
+    let out = engine
+        .rewrite_object_if_unchanged(
+            Admitted::for_test(),
+            "b",
+            "d/v2.zip",
+            ObjectVariant::Delta,
+            &read,
+            Unconditional::Allowed,
+        )
+        .await;
+    assert!(
+        matches!(out, Ok(Rewritten::Done { bytes }) if bytes == size),
+        "{out:?}"
+    );
+}
+
+/// The heal holds a reference, then the reference is written again (still
+/// with no metadata): the heal stores nothing and says `Changed`.
+#[tokio::test]
+async fn a_reference_written_after_the_heal_hold_is_changed() {
+    let (dir, engine) = engine().await;
+    put(&engine, "r/v1.zip", &large(&engine, 7)).await;
+    strip_reference_metadata(&dir);
+    let held = Arc::new(tokio::sync::Notify::new());
+    let go = Arc::new(tokio::sync::Notify::new());
+    let heal = tokio::spawn({
+        let engine = engine.clone();
+        let hooks = (held.clone(), go.clone());
+        async move {
+            rewrite::AFTER_HOLD
+                .scope(
+                    hooks,
+                    engine.heal_reference_metadata(Admitted::for_test(), "b", "r"),
+                )
+                .await
+        }
+    });
+    held.notified().await;
+    // The same bytes in a new file (a new version), no metadata.
+    let files = walk(&dir.path().join("data"));
+    let path = files
+        .iter()
+        .find(|p| p.ends_with("deltaspaces/r/reference.bin"))
+        .unwrap();
+    let copy = path.with_extension("copy");
+    std::fs::copy(path, &copy).unwrap();
+    std::fs::rename(&copy, path).unwrap();
+    go.notify_one();
+    let out = heal.await.unwrap();
+    assert!(matches!(out, Ok(ReferenceHeal::Changed)), "{out:?}");
+    let now = engine.storage.get_reference_metadata("b", "r").await;
+    assert!(
+        now.as_ref().is_ok_and(
+            DeltaGliderEngine::<crate::storage::FilesystemBackend>::reference_metadata_is_corrupt
+        ),
+        "the heal wrote: {now:?}"
+    );
+}
+
+/// The 501 version check of a delta: the same delta bytes with other
+/// metadata, written between the hold and the lock, are not overwritten.
+#[tokio::test]
+async fn an_unconditional_delta_rewrite_checks_the_version_under_the_lock() {
+    let (engine, fake) = super::delete_cost_tests::s3_engine().await;
+    let engine = Arc::new(engine);
+    let base = noise(3, 64 * 1024);
+    let mut second = base.clone();
+    second[1000..1064].fill(7);
+    let meta = |v: &str| HashMap::from([("owner".to_string(), v.to_string())]);
+    for (key, body, who) in [("d/v1.zip", &base, "first"), ("d/v2.zip", &second, "first")] {
+        engine
+            .store(Admitted::for_test(), "b", key, body, None, meta(who))
+            .await
+            .unwrap();
+    }
+    let read = engine.delta_meta("b", "d", "v2.zip").await.unwrap();
+    assert!(read.is_delta(), "fixture: v2.zip is a delta");
+    fake.set_put_if_match_unsupported(true);
+    let held = Arc::new(tokio::sync::Notify::new());
+    let go = Arc::new(tokio::sync::Notify::new());
+    let rewrite = tokio::spawn({
+        let engine = engine.clone();
+        let hooks = (held.clone(), go.clone());
+        async move {
+            rewrite::AFTER_HOLD
+                .scope(
+                    hooks,
+                    engine.rewrite_object_if_unchanged(
+                        Admitted::for_test(),
+                        "b",
+                        "d/v2.zip",
+                        ObjectVariant::Delta,
+                        &read,
+                        Unconditional::Allowed,
+                    ),
+                )
+                .await
+        }
+    });
+    held.notified().await;
+    engine
+        .store(
+            Admitted::for_test(),
+            "b",
+            "d/v2.zip",
+            &second,
+            None,
+            meta("client"),
+        )
+        .await
+        .unwrap();
+    go.notify_one();
+    let out = rewrite.await.unwrap();
+    assert!(matches!(out, Ok(Rewritten::Changed)), "{out:?}");
+    engine.metadata_cache.invalidate("b", "d/v2.zip");
+    let now = engine.head("b", "d/v2.zip").await.unwrap();
+    assert_eq!(
+        now.user_metadata.get("owner").map(String::as_str),
+        Some("client"),
+        "the client's write was overwritten"
+    );
+}
+
+/// The 501 version check of a reference: a new reference written between
+/// the hold and the lock is not overwritten by the held one.
+#[tokio::test]
+async fn an_unconditional_reference_rewrite_checks_the_version_under_the_lock() {
+    let (engine, fake) = super::delete_cost_tests::s3_engine().await;
+    let engine = Arc::new(engine);
+    let old = noise(4, 64 * 1024);
+    let new = noise(5, 64 * 1024);
+    put(&engine, "r/v1.zip", &old).await;
+    fake.set_put_if_match_unsupported(true);
+    let held = Arc::new(tokio::sync::Notify::new());
+    let go = Arc::new(tokio::sync::Notify::new());
+    let rewrite = tokio::spawn({
+        let engine = engine.clone();
+        let hooks = (held.clone(), go.clone());
+        async move {
+            rewrite::AFTER_HOLD
+                .scope(
+                    hooks,
+                    engine.rewrite_reference_if_unchanged(
+                        Admitted::for_test(),
+                        "b",
+                        "r",
+                        |_| true,
+                        Unconditional::Allowed,
+                    ),
+                )
+                .await
+        }
+    });
+    held.notified().await;
+    // The folder's only object goes, then comes back with other bytes:
+    // a new reference.
+    engine
+        .delete(
+            Admitted::for_test(),
+            "b",
+            "r/v1.zip",
+            crate::maintenance::gate::Counted::for_test(),
+        )
+        .await
+        .unwrap();
+    put(&engine, "r/v1.zip", &new).await;
+    go.notify_one();
+    let out = rewrite.await.unwrap().unwrap();
+    assert!(
+        matches!(out, Some((Rewritten::Changed, _))),
+        "{:?}",
+        out.map(|(o, _)| o)
+    );
+    let (now, _) = crate::deltaglider::spool::as_principal("t", engine.retrieve("b", "r/v1.zip"))
+        .await
+        .unwrap();
+    assert!(
+        now == new,
+        "the held reference was written over the new one"
     );
 }

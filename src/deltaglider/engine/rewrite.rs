@@ -164,9 +164,20 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let name = obj_key.filename.clone();
         let at = (bucket, deltaspace_id.as_str(), name.as_str());
         test_stall(RewriteStall::BeforeLock, key).await;
-        let (object, bound, hashes) = match form {
-            ObjectVariant::Passthrough => (StoredObject::Passthrough(&name), read.file_size, true),
-            ObjectVariant::Delta => (StoredObject::Delta(&name), delta_bound(read), false),
+        let (object, hashes) = match form {
+            ObjectVariant::Passthrough => (StoredObject::Passthrough(&name), true),
+            ObjectVariant::Delta => (StoredObject::Delta(&name), false),
+        };
+        let bound = match (form, recorded_delta_size(read)) {
+            (ObjectVariant::Passthrough, _) => read.file_size,
+            (ObjectVariant::Delta, Some(size)) => size,
+            // No recorded size: a delta may be larger than its object.
+            (ObjectVariant::Delta, None) => {
+                match self.stored_size(bucket, &deltaspace_id, object).await? {
+                    Some(size) => size,
+                    None => return Ok(Rewritten::Changed),
+                }
+            }
         };
         let Some(held) = self
             .hold_stored(at, object, bound, &version, hashes)
@@ -422,7 +433,13 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             ))));
         };
         let bound = match head.file_size {
-            0 => self.reference_stored_size(bucket, prefix).await?,
+            0 => match self
+                .stored_size(bucket, prefix, StoredObject::Reference)
+                .await?
+            {
+                Some(size) => size,
+                None => return Ok(Some((Rewritten::Changed, head))),
+            },
             n => n,
         };
         let at = (bucket, prefix, "reference.bin");
@@ -443,14 +460,20 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         Ok(Some((outcome, held.meta)))
     }
 
-    /// The stored size of reference.bin: the bound of a reference whose
-    /// metadata records no size (one GET, closed before the hold).
-    async fn reference_stored_size(&self, bucket: &str, prefix: &str) -> Result<u64, EngineError> {
-        let opened = self
-            .storage
-            .open_object(bucket, prefix, StoredObject::Reference)
-            .await?;
-        Ok(opened.stored_total)
+    /// The stored size of `object` (at least its plaintext size): the bound
+    /// of a body whose metadata records no size (one GET, closed before the
+    /// hold). `None`: it is gone.
+    async fn stored_size(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        object: StoredObject<'_>,
+    ) -> Result<Option<u64>, EngineError> {
+        match self.storage.open_object(bucket, prefix, object).await {
+            Ok(opened) => Ok(Some(opened.stored_total)),
+            Err(StorageError::NotFound(_)) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Under the deltaspace locks: the held reference, stored again.
@@ -510,12 +533,11 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     }
 }
 
-/// The bound of a delta's held body: its recorded delta size, else the
-/// object's size (a stored delta is smaller than its object).
-fn delta_bound(read: &FileMetadata) -> u64 {
+/// The delta size that `read` records, if any.
+fn recorded_delta_size(read: &FileMetadata) -> Option<u64> {
     match &read.storage_info {
-        StorageInfo::Delta { delta_size, .. } if *delta_size > 0 => *delta_size,
-        _ => read.file_size,
+        StorageInfo::Delta { delta_size, .. } if *delta_size > 0 => Some(*delta_size),
+        _ => None,
     }
 }
 
@@ -527,7 +549,7 @@ tokio::task_local! {
 }
 
 /// The window between the hold and the first lock (test seams).
-async fn after_hold(object: &str) {
+pub(super) async fn after_hold(object: &str) {
     test_stall(RewriteStall::AfterHold, object).await;
     #[cfg(test)]
     if let Ok((held, go)) = AFTER_HOLD.try_with(|p| p.clone()) {

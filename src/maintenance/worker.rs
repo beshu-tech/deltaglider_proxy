@@ -1237,7 +1237,7 @@ async fn execute_phases(
             persist(db, job, &phase, &c, None).await;
         }
         let row = current_row(db, job).await;
-        let unconverted = row.counters.failed + row.counters.deferred;
+        let unconverted = unconverted(&row.counters);
         if unconverted > 0 {
             notes.push(format!(
                 "the noncurrent plaintext versions were not deleted, because {unconverted} \
@@ -1255,12 +1255,11 @@ async fn execute_phases(
     // Every adoption of the job, a resumed run's included (the row counts
     // them; the in-memory count is this process's run only).
     let adopted = row.counters.adopted.max(adoptions.count());
-    // A deferred object is not converted yet: the conversion stays open.
     let closed = super::conversion::finish(
         &state.engine.load(),
         bucket,
         &marker,
-        row.counters.failed + row.counters.deferred,
+        unconverted(&row.counters),
         adopted,
     )
     .await;
@@ -1762,13 +1761,11 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
         forms: Default::default(),
         // A resumed walk misses the pages before its cursor.
         references: resume.is_none().then(Default::default),
-        // A resume re-walks from the first page that held a deferred
-        // object, so it finds every deferred object again.
-        c: Counters { deferred: 0, ..c },
+        // A resume keeps the deferred count of the pages before its cursor:
+        // those objects wait for the next run, which walks them again.
+        c,
         count,
-        page_token: None,
         busy: Vec::new(),
-        pinned: None,
     };
     let name = format!("maintenance: job #{} objects", job.id);
     crate::jobs::ObjectWalk {
@@ -1786,6 +1783,12 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
         c,
         references: step.references,
     })
+}
+
+/// The objects that a re-encrypt run did not convert: a failed or a deferred
+/// one keeps the conversion open and the plaintext versions in place.
+pub(crate) fn unconverted(c: &crate::config_db::job_store::RunCounters) -> i64 {
+    c.failed + c.deferred
 }
 
 /// The object count of `bucket` from the usage counter, when a full scan
@@ -1823,26 +1826,17 @@ struct ObjectsStep<'a, V> {
     /// The bucket's object count, made next to the walk (`None`: the total
     /// was known at the start).
     count: Option<BackgroundCount>,
-    /// The token of the page in progress (`None`: the first page).
-    page_token: Option<String>,
-    /// The objects that met a busy budget, tried again after the walk.
+    /// The objects of this process's walk that met a busy budget, tried
+    /// again after the walk.
     busy: Vec<String>,
-    /// The token of the first page that holds a busy object: the saved
-    /// cursor stays there, so a resume finds them again.
-    pinned: Option<Option<String>>,
 }
 
 impl<V: ObjectVisitor> ObjectsStep<'_, V> {
     /// Save the counters with `token`, the total from the count once known.
-    /// With a busy object pending, the cursor stays at its page.
     async fn save_at(&mut self, token: Option<&str>) {
         if self.c.total.is_none() {
             self.c.total = self.count.as_ref().and_then(BackgroundCount::get);
         }
-        let token = match &self.pinned {
-            Some(pinned) => pinned.as_deref(),
-            None => token,
-        };
         persist(self.db, self.job, "objects", &self.c, token).await;
     }
 
@@ -1865,7 +1859,6 @@ impl<V: ObjectVisitor> ObjectsStep<'_, V> {
             }
             self.settle(&key, visit).await?;
         }
-        self.pinned = None;
         Ok(())
     }
 }
@@ -1902,7 +1895,6 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
             list_job_keys(engine, &self.job.bucket, token, "object list failed").await?
         };
         self.forms = forms;
-        self.page_token = token.map(str::to_string);
         match (self.references.as_mut(), references) {
             (Some(seen), Some(page_refs)) => seen.extend(page_refs),
             // A page that does not report them: list them at the end.
@@ -1915,10 +1907,9 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
     /// The walk starts again at page 0: it reads every reference again.
     async fn restart(&mut self) -> Result<(), Stop> {
         self.references = Some(Default::default());
-        // Page 0 again: every busy object is met again.
-        self.c.deferred -= self.busy.len() as i64;
+        // Page 0 again: every deferred object is met again.
+        self.c.deferred = 0;
         self.busy.clear();
-        self.pinned = None;
         self.save(None).await
     }
 
@@ -1987,7 +1978,6 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
                 tracing::debug!("maintenance: job #{} defers {key}: {why}", self.job.id);
                 self.c.deferred += 1;
                 self.busy.push(key.clone());
-                self.pinned.get_or_insert_with(|| self.page_token.clone());
             }
         }
         Ok(())

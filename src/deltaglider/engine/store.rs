@@ -1868,6 +1868,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             Ok(held) => held,
             Err(outcome) => return Ok(outcome),
         };
+        super::rewrite::after_hold(deltaspace_id).await;
         // From the first lock on, nothing waits for a budget.
         crate::deltaglider::spool::commit_scope(async {
             let _lock = self.acquire_prefix_lock(bucket, deltaspace_id).await;
@@ -1920,24 +1921,30 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     ) -> Result<Result<HeldRestamp, ReferenceHeal>, EngineError> {
         let mut backoff = crate::deltaglider::held::Backoff::new();
         loop {
-            let Some(head) = self
+            // A HEAD filters the healthy ones (no GET of their bytes).
+            match self
                 .reference_metadata_if_present(bucket, deltaspace_id)
                 .await?
-            else {
-                return Ok(Err(ReferenceHeal::Absent));
-            };
-            if !Self::reference_metadata_is_corrupt(&head) {
-                return Ok(Err(ReferenceHeal::Healthy));
+            {
+                None => return Ok(Err(ReferenceHeal::Absent)),
+                Some(m) if !Self::reference_metadata_is_corrupt(&m) => {
+                    return Ok(Err(ReferenceHeal::Healthy))
+                }
+                Some(_) => {}
             }
-            // The size from the read itself: a broken reference may record none.
-            let source = self
+            // One read decides: its metadata, its size and its bytes are one version.
+            let source = match self
                 .storage
                 .open_reference_source(bucket, deltaspace_id)
-                .await?;
-            if let (Some(a), Some(b)) = (&head.backend_version, &source.metadata.backend_version) {
-                if a != b {
-                    return Ok(Err(ReferenceHeal::Changed));
-                }
+                .await
+            {
+                Ok(source) => source,
+                Err(StorageError::NotFound(_)) => return Ok(Err(ReferenceHeal::Absent)),
+                Err(e) => return Err(e.into()),
+            };
+            let head = source.metadata.clone();
+            if !Self::reference_metadata_is_corrupt(&head) {
+                return Ok(Err(ReferenceHeal::Healthy));
             }
             let object = crate::deltaglider::ingest::Destination::Object;
             let extra = self.storage_spool_extra(bucket, object, source.size).await;

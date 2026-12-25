@@ -480,6 +480,27 @@ async fn backfill_costs_get_and_fenced_copy_per_object() {
     }
 }
 
+/// A heal that finds the spool busy, also on its retry, is deferred: it is
+/// counted `deferred` (not `skipped`) and the run says so.
+#[tokio::test]
+async fn a_busy_heal_is_counted_deferred() {
+    let (engine, fake) = s3_engine().await;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine.with_spool_dir(
+        crate::deltaglider::spool::SpoolDir::new(dir.path().join("spool"), 8 << 20).unwrap(),
+    );
+    // A reference with no DG metadata: the heal reads it into a spool file.
+    fake.insert_object("b/d/reference.bin", &[b'r'; 1000], &[]);
+    let hog = engine.spool_dir().try_acquire(8 << 20).unwrap();
+    let row = run_kind(engine, &fake, super::super::backfill::KIND).await;
+    drop(hog);
+    assert_eq!(row.status, "completed", "{row:?}");
+    let c = row.counters;
+    assert_eq!((c.deferred, c.skipped, c.failed), (1, 0, 0), "{c:?}");
+    let (_, note) = crate::maintenance::settle_status(&c);
+    assert!(note.unwrap().starts_with("done with 1 deferred"));
+}
+
 /// P6.3: a backend without object ACLs answers the ACL read with 501;
 /// each self-copy asked again (one refused request per object). The
 /// refusal is kept per bucket: only the objects already in flight when
@@ -1273,6 +1294,108 @@ async fn a_busy_item_is_retried_once_and_counted_as_deferred() {
     let (status, note) = crate::maintenance::settle_status(&row.counters);
     assert_eq!(status, crate::config_db::job_store::RunStatus::Completed);
     assert!(note.unwrap().starts_with("done with 1 deferred"));
+}
+
+/// A deferred object is not converted: like a failed one, it keeps the
+/// conversion open and the plaintext versions in place.
+#[test]
+fn a_deferred_object_keeps_the_conversion_open_and_blocks_the_purge() {
+    let c = |failed, deferred| crate::config_db::job_store::RunCounters {
+        processed: 10,
+        failed,
+        deferred,
+        ..Default::default()
+    };
+    assert_eq!(unconverted(&c(0, 0)), 0, "all converted: close and purge");
+    assert_eq!(unconverted(&c(0, 1)), 1, "a deferred object blocks both");
+    assert_eq!(unconverted(&c(2, 1)), 3);
+    // Both decisions read the one rule.
+    let text = crate::source_scan::prod_fn_text("src/maintenance/worker.rs", "execute_phases");
+    assert_eq!(
+        text.matches("unconverted(&row.counters)").count(),
+        2,
+        "{text}"
+    );
+    assert!(
+        !text.contains("row.counters.failed"),
+        "a site counts failures only"
+    );
+}
+
+/// A resume after a busy object goes on from its cursor: it walks no page
+/// twice, counts no object twice, and keeps the deferred count.
+#[tokio::test]
+async fn a_resume_after_a_busy_object_walks_no_page_twice() {
+    struct Visits {
+        busy: &'static str,
+        stop_once: String,
+        seen: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    }
+    impl ObjectVisitor for Visits {
+        async fn visit(
+            &self,
+            _engine: &Arc<crate::deltaglider::DynEngine>,
+            key: &str,
+            _listed: Option<crate::storage::ObjectVariant>,
+        ) -> Visit {
+            let n = {
+                let mut seen = self.seen.lock().unwrap();
+                let n = seen.entry(key.to_string()).or_default();
+                *n += 1;
+                *n
+            };
+            if key == self.busy {
+                Visit::Busy("the budget is busy".into())
+            } else if *key == self.stop_once && n == 1 {
+                Visit::Deferred("the spool disk is full".into())
+            } else {
+                Visit::Done { bytes: 1 }
+            }
+        }
+    }
+    let e = env_own_spool(0).await;
+    // Two pages; the walk stops at the first object of page 2.
+    store_foreign(&e.fake, 1005);
+    let first = e
+        .state
+        .engine
+        .load()
+        .list_job_page("b", PAGE_SIZE, None)
+        .await
+        .unwrap();
+    let last_of_page1 = first.page.objects.last().unwrap().0.clone();
+    let mut all: Vec<String> = (0..1005).map(|i| format!("f-{i:03}.bin")).collect();
+    all.sort();
+    let stop_once = all.into_iter().find(|k| *k > last_of_page1).unwrap();
+    let job = e.claim().await.unwrap();
+    let mut visitor = Visits {
+        busy: "f-000.bin",
+        stop_once: stop_once.clone(),
+        seen: Default::default(),
+    };
+    let holder = Holder::test("inst");
+    let stop = run_count_then_walk(&e.db, &e.state, holder, &job, "test job", &mut visitor)
+        .await
+        .err()
+        .expect("the walk stops on page 2");
+    assert_eq!(stop, Stop::Deferred("the spool disk is full".into()));
+    let resumed = e.db.lock().await.jobs().run(job.id).unwrap().unwrap();
+    let holder = Holder::test("inst");
+    let walked = run_count_then_walk(&e.db, &e.state, holder, &resumed, "test job", &mut visitor)
+        .await
+        .expect("the resumed walk ends");
+    let seen = visitor.seen.into_inner().unwrap();
+    // No object of page 1 is visited twice (page 2 objects in flight at the
+    // stop are visited again, never settled twice).
+    let twice: Vec<_> = seen
+        .iter()
+        .filter(|(k, n)| **n > 1 && **k <= last_of_page1)
+        .collect();
+    assert!(twice.is_empty(), "page 1 walked again: {twice:?}");
+    assert_eq!(seen[&stop_once], 2);
+    let c = walked.c;
+    assert_eq!((c.done, c.failed, c.deferred), (1004, 0, 1), "{c:?}");
+    assert_eq!(c.total, Some(1005));
 }
 
 /// A failed rewrite is the object's failure, except a retryable refusal of

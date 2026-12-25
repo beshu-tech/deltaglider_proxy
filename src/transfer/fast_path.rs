@@ -779,6 +779,47 @@ mod tests {
         ));
     }
 
+    /// A plan that fits the budget but not the backend share of the copy's
+    /// scope falls back; outside the scope the same plan is read.
+    #[tokio::test]
+    async fn a_plan_above_the_backend_share_falls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let writer = engine(dir.path(), 64 * KIB as u64, 64 << 20).await;
+        let head = seed_pair(&writer, 3 << 20).await;
+        let reader = engine(dir.path(), 64 * KIB as u64, 16 << 20).await;
+        let shared = {
+            let data = dir.path().join("data");
+            let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
+                crate::storage::FilesystemBackend::new(crate::storage::marked_root(&data))
+                    .await
+                    .unwrap(),
+            );
+            let mut config = Config::default();
+            config.tuning.spool_threshold_bytes = Some(64 * KIB as u64);
+            let spool =
+                crate::deltaglider::spool::SpoolDir::new(dir.path().join("spool2"), 16 << 20)
+                    .unwrap()
+                    .with_backend_share(10);
+            Arc::new(
+                DeltaGliderEngine::new_with_backend(Arc::new(backend), &config, None)
+                    .with_spool_dir(spool),
+            )
+        };
+        let scoped = crate::deltaglider::spool::scoped("default", acquire_for(&shared, &head));
+        assert!(
+            matches!(scoped.await, Acquire::Fallback(_)),
+            "above the share"
+        );
+        assert!(
+            matches!(acquire_for(&shared, &head).await, Acquire::Ready(_)),
+            "outside a scope the whole budget counts"
+        );
+        assert!(matches!(
+            acquire_for(&reader, &head).await,
+            Acquire::Ready(_)
+        ));
+    }
+
     /// The seed is the reference the delta needs: content that does not
     /// hash to the recorded SHA-256 is a fallback, never a seed.
     #[tokio::test]
