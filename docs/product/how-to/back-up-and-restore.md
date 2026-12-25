@@ -68,6 +68,8 @@ In the admin UI:
 
    ![The Restore backup dialog lists what to restore; callout 1 marks the four restore modes, callout 2 marks Replace and Merge for the users and groups that exist now, and callout 3 marks the Restore button.](/_/screenshots/backup-restore-modes.webp)
 
+When the backup changes where stored objects are served, the restore does not start at once. This happens, for example, when the backup routes a bucket to another backend, gives a backend another access key ID, or holds another data directory for a filesystem backend, which is the usual case when you restore onto a fresh instance. A dialog lists each change under **Stored Objects Not Served**, with a tick box for each one. The objects are not deleted, but the proxy looks for them in the new place and serves none of those that are not there. Tick every box and click **Apply** to restore. The proxy can ask a second time, when the configuration changed while the dialog was open. When you click **Cancel**, nothing is restored, and the page says so.
+
 In declarative IAM mode, the YAML file owns the users and groups, so the dialog offers only **Config only**. To restore users, groups and OIDC providers in that mode, edit `access.iam_*` in the YAML file and apply it.
 
 With the admin API, send the zip in the body of a `POST` request:
@@ -78,6 +80,18 @@ curl -b cookies -X POST \
   --data-binary @dgp-backup-20260612-090000.zip \
   "https://s3.acme.example/_/api/admin/backup?mode=preserve-bootstrap&iam=replace"
 ```
+
+When the backup changes where stored objects are served, the restore answers `422` and changes nothing. The body lists each change in `storage_changes` and gives one value in `storage_confirm_all`. Read the rows, and send the same zip again with that value in the `X-DGP-Confirm-Storage-Change` header:
+
+```bash
+curl -sS -b cookies.txt -X POST \
+  -H 'Content-Type: application/zip' \
+  -H 'X-DGP-Confirm-Storage-Change: all@<digest from the 422 answer>' \
+  --data-binary @dgp-backup-20260612-090000.zip \
+  "https://s3.acme.example/_/api/admin/backup?mode=preserve-bootstrap&iam=replace"
+```
+
+The script `scripts/restore-full-backup-zip.sh` prints the rows of such an answer and stops. Run it again with `--confirm-storage-change` as its first argument to send the confirmation.
 
 The `mode` parameter selects what to restore, and the `iam` parameter selects `replace` or `merge`:
 
@@ -90,7 +104,7 @@ The `mode` parameter selects what to restore, and the `iam` parameter selects `r
 
 Without a `mode` parameter, the API restores in `full` mode, which also restores the admin password. The dialog starts from **Everything except the admin password** instead.
 
-The import is atomic. The proxy unpacks all four parts and verifies their sha256 before any state changes. The proxy then applies the configuration, the secrets and the IAM state in that order, and it writes the OAuth client secrets last. The live OAuth providers pick up these secrets without a restart. Before the first of these steps, it records the running configuration, the admin password and the IAM database. When a later step fails, the proxy puts the recorded state back, in memory and in the config file, so a failed restore leaves the instance as it was before. The proxy remaps `external_identities` through the imported user and provider IDs, so OAuth users keep working. The proxy also accepts a legacy JSON-only body for IAM-only restores from pre-v0.8.4 scripts.
+The import is atomic. The proxy unpacks all four parts and verifies their sha256 before any state changes. The proxy then applies the configuration and the secrets as one config write, then the admin password and the IAM state, and it writes the OAuth client secrets last. The live OAuth providers pick up these secrets without a restart. Before the first of these steps, it records the running configuration, the admin password and the IAM database. When a later step fails, the proxy puts the recorded state back, in memory and in the config file, so a failed restore leaves the instance as it was before. There are two exceptions for the configuration. When another config write came after the restore wrote the configuration, the proxy keeps that write and does not put the configuration back. When the put-back would remove an encryption key that a bucket now writes with, the proxy also keeps the restored configuration, because objects written in the meantime need that key. In both cases the proxy queues the re-encrypt jobs of the restored configuration, and the error says that the configuration was not put back. The proxy remaps `external_identities` through the imported user and provider IDs, so OAuth users keep working. The proxy also accepts a legacy JSON-only body for IAM-only restores from pre-v0.8.4 scripts.
 
 A restore of the config must be saved to the config file, or it would revert at the next restart. When the config file is read-only, for example because a Docker Compose file, the Helm chart or the Kubernetes operator mounts it read-only, the proxy refuses every mode that restores the config, before it changes anything. It answers `409` with the error `config_file_read_only`. On such an instance, restore with **Users and groups only** (`mode=iam-only`), and change the config in the YAML of your deployment.
 
