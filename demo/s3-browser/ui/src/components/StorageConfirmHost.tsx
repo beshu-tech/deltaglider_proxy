@@ -1,5 +1,6 @@
 // The classic interface's answer to a write that names storage rows: tick every row, then the write is sent again.
-import { Checkbox, Modal, Typography } from 'antd';
+import { Checkbox, Typography } from 'antd';
+import { Modal } from './Modal';
 import { downgradeSentence } from '../encryptionDowngrade';
 import { NOT_SERVED_CAPTION, NOT_SERVED_TITLE, storageChangeSentence } from '../storageChange';
 import { useStorageAskHost } from '../useStorageAskHost';
