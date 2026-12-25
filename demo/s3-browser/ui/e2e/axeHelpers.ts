@@ -17,6 +17,12 @@ export async function within<T>(where: string, ms: number, work: () => Promise<T
   }
 }
 
+/** WCAG 2.5.3 (R27-4): axe keeps this rule experimental, so a tag run skips it; it runs on its own here. */
+export async function nameMismatches(page: Page) {
+  const result = await new AxeBuilder({ page }).withRules(['label-content-name-mismatch']).exclude('.monaco-editor').analyze();
+  return result.violations;
+}
+
 /** One line per serious/critical violation: rule, impact, first targets. */
 export async function violations(page: Page, where: string): Promise<string[]> {
   // A fading popup or a fade-in card is measured mid-opacity: low contrast
@@ -49,7 +55,7 @@ export async function violations(page: Page, where: string): Promise<string[]> {
     // Monaco draws its own editor surface; its internals are not ours to fix.
     .exclude('.monaco-editor')
     .analyze();
-  return result.violations
+  return [...result.violations, ...(await nameMismatches(page))]
     .filter((v) => v.impact === 'serious' || v.impact === 'critical')
     .map((v) => {
       const targets = v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ');

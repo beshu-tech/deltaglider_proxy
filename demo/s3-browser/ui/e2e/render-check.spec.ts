@@ -20,6 +20,7 @@ import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from './fixtures';
 import { cancelDiscarding, escapeDiscarding } from './dialogs';
+import { nameMismatches } from './axeHelpers';
 import { kitThemeCss } from '../src/kit/theme';
 import { METRICS_FIXTURE } from '../src/test/metrics';
 
@@ -394,7 +395,7 @@ async function expectFocused(target: import('@playwright/test').Locator, what: s
 
 async function axeViolations(page: Page): Promise<string[]> {
   const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
-  return violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${n.html.slice(0, 160)}`).join(', ')}`);
+  return [...violations, ...(await nameMismatches(page))].map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${n.html.slice(0, 160)}`).join(', ')}`);
 }
 
 async function shoot(page: Page, testInfo: TestInfo, label: string) {
