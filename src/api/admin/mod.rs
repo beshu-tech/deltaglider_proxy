@@ -66,7 +66,6 @@ pub use backends::{
     legacy_key_usage, list_backends, list_bucket_origins, probe_backend, probe_backend_capability,
 };
 pub use backup::{export_backup, import_backup, MAX_IMPORT_BODY_BYTES};
-pub(crate) use config::apply_config_inner_with_env;
 pub use config::{
     apply_config_doc, apply_declarative_iam, apply_setup, change_password, config_defaults,
     export_config, export_declarative_iam, get_config, get_section, install_config_version_key,

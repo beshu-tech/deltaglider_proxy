@@ -603,9 +603,8 @@ impl GateInputs {
             absent,
             writer,
             storage: judge
-                .and_then(super::StorageJudge::own_tokens)
                 .filter(|_| forward)
-                .map(|own| StorageGate::of(old_cfg, new_cfg, headers, own)),
+                .map(|j| StorageGate::of(old_cfg, new_cfg, headers, j.own_tokens())),
         }
     }
 }

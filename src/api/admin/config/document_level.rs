@@ -27,8 +27,8 @@ use std::sync::Arc;
 
 use super::super::{audit_log, AdminError, AdminState};
 use super::write::{
-    self, Built, ConfigWrite, JobRules, Mode, Outcome, Rejection, ScrubEnv, ScrubMap, Stage,
-    Surface, Warnings, WriteResult,
+    self, Built, ConfigWrite, Mode, Outcome, Rejection, ScrubEnv, ScrubMap, Stage, Surface,
+    Warnings, WriteResult,
 };
 use super::{unknown_section_error, SectionName};
 use axum::response::Response;
@@ -436,7 +436,6 @@ pub async fn validate_config_doc(
         Mode::DryRun,
         Some(&headers),
         &no_env,
-        JobRules::Now,
         super::StorageJudge::judged(),
     );
     shape_validate(run_document(&state, &body.yaml, known, write).await)
@@ -569,45 +568,30 @@ pub(crate) async fn apply_config_inner(
     headers: &HeaderMap,
     body: ConfigDocumentRequest,
 ) -> (StatusCode, ConfigApplyResponse) {
-    apply_config_inner_with_env(
-        state,
-        headers,
-        body,
-        &Default::default(),
-        JobRules::Now,
-        super::StorageJudge::judged(),
-    )
-    .await
-}
-
-/// [`apply_config_inner`] that may also resolve the `${env:NAME}` refs in
-/// `extra_env` (`name → value`): a backup restore passes the refs it made
-/// for values this host's env already supplies (see `hydrate_restore_doc`).
-pub(crate) async fn apply_config_inner_with_env(
-    state: &Arc<AdminState>,
-    headers: &HeaderMap,
-    body: ConfigDocumentRequest,
-    extra: &crate::config::EnvRefs,
-    job_rules: JobRules,
-    judge: super::StorageJudge,
-) -> (StatusCode, ConfigApplyResponse) {
-    let mut known = state.config.read().await.env_refs.clone();
-    known.merge(extra.clone());
-    let extra_env: &ScrubMap = extra;
+    let known = state.config.read().await.env_refs.clone();
+    let no_env = ScrubMap::new();
     // Parse before the lock (pure work): a bad document answers 400 even
     // with a stale `If-Match`.
     let write = ConfigWrite::new(
         Surface::Document { yaml: &body.yaml },
         Mode::Apply,
         Some(headers),
-        extra_env,
-        job_rules,
-        judge,
+        &no_env,
+        super::StorageJudge::judged(),
     );
     let WriteResult { outcome, refs } = run_document(state, &body.yaml, known, write).await;
     let (status, mut resp) = shape_apply(outcome);
     resp.scrub_env(&refs);
     (status, resp)
+}
+
+/// Parse a backup's config.yaml the way the document apply parses its body
+/// (`known` = the env refs it may resolve), for [`super::write::run_restore`].
+pub(crate) fn parse_restore_document(
+    yaml: &str,
+    known: &crate::config::EnvRefs,
+) -> Result<(crate::config::Config, Vec<String>), String> {
+    parse_and_validate_yaml(yaml, known)
 }
 
 /// The `/config/apply` body of a write outcome (not yet scrubbed).
@@ -1427,7 +1411,6 @@ mod tests {
                 Mode::DryRun,
                 None,
                 &no_env,
-                JobRules::Now,
                 crate::api::admin::config::StorageJudge::judged(),
             );
             let validate_ok = parse_and_validate_yaml(yaml, &no_refs)

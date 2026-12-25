@@ -1250,13 +1250,12 @@ fn no_user_facing_text_names_an_api_path() {
     );
 }
 
-/// The storage-change gate is off only at its listed switches: the backup restore
-/// (`for_backup_restore`, `put_back_config`), the rollbacks (`restoring: true`) and
-/// the migrate flip (`TransitionCtx::Background`).
+/// The storage-change gate is off only at its listed switches: the restore's put-back
+/// (`put_back_config`), the rollbacks (`restoring: true`) and the migrate flip
+/// (`TransitionCtx::Background`).
 #[test]
-fn the_storage_judge_is_off_only_for_the_backup_restore() {
-    let switches: [(&str, &[&str]); 4] = [
-        ("for_backup_restore", &["src/api/admin/backup.rs"]),
+fn the_storage_judge_is_off_only_for_rollbacks_and_the_migrate_flip() {
+    let switches: [(&str, &[&str]); 3] = [
         (
             "put_back_config",
             &["src/api/admin/backup.rs", "src/api/admin/config/mod.rs"],
@@ -1280,7 +1279,6 @@ fn the_storage_judge_is_off_only_for_the_backup_restore() {
             let calls = code.lines().filter(|l| {
                 !l.trim_start().starts_with("//")
                     && l.contains(switch)
-                    && !l.contains("fn for_backup_restore")
                     && !l.contains("fn put_back_config")
             });
             hits.extend(calls.map(|l| format!("{rel}: {}", l.trim())));

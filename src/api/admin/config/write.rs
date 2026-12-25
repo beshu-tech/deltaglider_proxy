@@ -138,8 +138,6 @@ pub(super) struct ConfigWrite<'a> {
     /// Extra `${env:NAME}` values the write may resolve (backup restore);
     /// also scrubbed from the response.
     pub extra_env: &'a ScrubMap,
-    /// When the jobs learn the rules of the applied config.
-    pub job_rules: JobRules,
     /// The storage-change gate. Private: [`ConfigWrite::new`] is the one constructor.
     judge: super::StorageJudge,
 }
@@ -151,7 +149,6 @@ impl<'a> ConfigWrite<'a> {
         mode: Mode,
         headers: Option<&'a HeaderMap>,
         extra_env: &'a ScrubMap,
-        job_rules: JobRules,
         judge: super::StorageJudge,
     ) -> Self {
         Self {
@@ -159,22 +156,9 @@ impl<'a> ConfigWrite<'a> {
             mode,
             headers,
             extra_env,
-            job_rules,
             judge,
         }
     }
-}
-
-/// When the jobs DB learns the replication and lifecycle rules of an applied
-/// config (a rule the config leaves out loses its rows then).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum JobRules {
-    /// At the end of the write.
-    Now,
-    /// After the restore that made the write commits
-    /// ([`reconcile_job_rules`]): a rolled-back restore keeps every rule's
-    /// pause, cursor and failures.
-    AfterRestore,
 }
 
 /// What the handler's build step returns.
@@ -381,9 +365,6 @@ pub(super) async fn run(
         audit_write(&write);
     }
     drop(cfg);
-    if matches!(outcome, Outcome::Applied { .. }) && write.job_rules == JobRules::Now {
-        reconcile_job_rules(state).await;
-    }
     run_discoveries(discoveries).await;
     let mut outcome = outcome;
     if let Outcome::Applied {
@@ -393,17 +374,34 @@ pub(super) async fn run(
     } = &mut outcome
     {
         let no_headers = HeaderMap::new();
-        let config = state.config.read().await.clone();
-        super::conversion_start::enqueue(
-            &state.s3_state,
-            &config,
+        finish_applied(
+            state,
+            write.headers.unwrap_or(&no_headers),
+            true,
             conversions,
             &mut warnings.transition,
-            write.headers.unwrap_or(&no_headers),
         )
         .await;
     }
     WriteResult { outcome, refs }
+}
+
+/// THE tail of an applied write, after its config write guard is dropped: the
+/// job rows learn the rules (`reconcile`), then the re-encrypt jobs of the
+/// conversions it opened are queued.
+pub(crate) async fn finish_applied(
+    state: &Arc<AdminState>,
+    headers: &HeaderMap,
+    reconcile: bool,
+    conversions: &mut [ConversionStarted],
+    warnings: &mut Vec<String>,
+) {
+    if reconcile {
+        reconcile_job_rules(state).await;
+    }
+    let config = state.config.read().await.clone();
+    super::conversion_start::enqueue(&state.s3_state, &config, conversions, warnings, headers)
+        .await;
 }
 
 /// The dry run's gates after the static ones: the atomic-writes gate of
@@ -519,12 +517,49 @@ async fn apply_locked(
     {
         return Outcome::Conflict { current };
     }
-    let prepared = match build_over_masked_frozen(cfg, write.surface, build)
-        .and_then(|b| prepare_with_refs(cfg, b, write, refs))
-    {
+    let prepared = match prepare_locked(cfg, write, refs, build) {
         Ok(p) => p,
         Err(r) => return Outcome::Rejected(r),
     };
+    commit_locked(
+        state,
+        cfg,
+        write,
+        refs,
+        discoveries,
+        running_rules,
+        prepared,
+        (&current, &touched),
+    )
+    .await
+}
+
+/// Build and prepare `incoming` over `old` (the masked view for the writers
+/// that start from the running config). Pure.
+fn prepare_locked(
+    old: &Config,
+    write: &ConfigWrite<'_>,
+    refs: &mut ScrubMap,
+    build: impl FnOnce(&Config) -> Result<Built, Rejection>,
+) -> Result<Prepared, Rejection> {
+    build_over_masked_frozen(old, write.surface, build)
+        .and_then(|b| prepare_with_refs(old, b, write, refs))
+}
+
+/// The commit of a prepared write under the caller's guard: the running-rules
+/// check, the transition, the file write.
+#[allow(clippy::too_many_arguments)]
+async fn commit_locked(
+    state: &Arc<AdminState>,
+    cfg: &mut RwLockWriteGuard<'_, Config>,
+    write: &ConfigWrite<'_>,
+    refs: &mut ScrubMap,
+    discoveries: &mut Vec<super::super::external_auth::ProviderDiscovery>,
+    running_rules: RunningRules,
+    prepared: Prepared,
+    (current, touched): (&str, &super::version::Touched),
+) -> Outcome {
+    let section = write.surface.section();
     let Prepared {
         new_cfg,
         mut warnings,
@@ -577,7 +612,7 @@ async fn apply_locked(
     discoveries.extend(report.discovery);
     warnings.transition = report.warnings;
     let now = super::version::config_version(cfg, section);
-    let version = super::version::version_after(write.headers, &current, &now, &touched);
+    let version = super::version::version_after(write.headers, current, &now, touched);
     Outcome::Applied {
         warnings,
         // The transition computes the same list from the same two configs.
@@ -1006,7 +1041,6 @@ where
         Mode::Apply,
         Some(write.headers),
         &no_env,
-        JobRules::Now,
         write.judge.clone(),
     );
     let mut refs = ScrubMap::new();
@@ -1114,55 +1148,390 @@ where
     run_discoveries(discoveries).await;
     let mut result = result;
     if let Ok(applied) = &mut result {
-        let config = state.config.read().await.clone();
-        super::conversion_start::enqueue(
-            &state.s3_state,
-            &config,
+        finish_applied(
+            state,
+            write.headers,
+            false,
             &mut applied.conversions,
             &mut applied.warnings,
-            write.headers,
         )
         .await;
     }
     result
 }
 
-/// Put back a config that was live before a failed restore: a transition with the
-/// forward-only gates off, then the file write. It holds real values, so no mask view.
+/// What [`put_back_config`] did.
+#[derive(Debug)]
+pub(crate) enum PutBack {
+    /// The snapshot is live again and the conversions the restore opened are
+    /// closed; `file` = the config file write.
+    Restored { file: Result<(), String> },
+    /// The config stays as it is (another write came after the restore, or the
+    /// transition failed): the reason.
+    Kept(String),
+}
+
+/// Put back a config that was live before a failed restore, only while the live
+/// config is still the one the restore committed (`expect`, its version). Under
+/// ONE guard: the version check, a transition with the forward-only gates off, the
+/// file write, and the close of the conversions the restore opened
+/// (`opened_by`/`conversions`). It holds real values, so no mask view.
 pub(crate) async fn put_back_config(
     state: &Arc<AdminState>,
     headers: &HeaderMap,
     snapshot: Config,
-) -> Result<(), String> {
+    expect: &str,
+    opened_by: &crate::deltaglider::DynEngine,
+    conversions: &[ConversionStarted],
+) -> PutBack {
     let mut discoveries = Vec::new();
     let mut cfg = state.config.write().await;
-    let judge = super::StorageJudge::judged();
-    let ctx = TransitionCtx::Admin {
-        state,
-        headers,
-        restoring: true,
-        judge: &judge,
-    };
-    let result = match super::apply_config_transition(ctx, &mut cfg, snapshot).await {
-        Ok(report) => {
-            discoveries.extend(report.discovery);
-            persist(state, &cfg)
-                .map(|_| super::super::audit_log("restore_rollback", "admin", "config", headers))
-                .map_err(|e| {
-                    let e = crate::config::scrub_env_values(&e, &cfg.env_refs);
-                    format!("the config file is not restored: {e}")
-                })
+    let result = if super::version::config_version(&cfg, None) != expect {
+        PutBack::Kept(
+            "the configuration changed after the restore, so it was not put back".to_string(),
+        )
+    } else {
+        let judge = super::StorageJudge::judged();
+        let ctx = TransitionCtx::Admin {
+            state,
+            headers,
+            restoring: true,
+            judge: &judge,
+        };
+        match super::apply_config_transition(ctx, &mut cfg, snapshot).await {
+            Ok(report) => {
+                discoveries.extend(report.discovery);
+                let file = persist(state, &cfg)
+                    .map(|_| {
+                        super::super::audit_log("restore_rollback", "admin", "config", headers)
+                    })
+                    .map_err(|e| {
+                        let e = crate::config::scrub_env_values(&e, &cfg.env_refs);
+                        format!("the config file is not restored: {e}")
+                    });
+                super::conversion_start::compensate(opened_by, conversions, headers).await;
+                PutBack::Restored { file }
+            }
+            Err(e) => PutBack::Kept(format!(
+                "config not restored: {}",
+                crate::config::scrub_env_values(&e.message, &cfg.env_refs)
+            )),
         }
-        Err(e) => Err(format!(
-            "config not restored: {}",
-            crate::config::scrub_env_values(&e.message, &cfg.env_refs)
-        )),
     };
     drop(cfg);
     run_discoveries(discoveries).await;
     // The runs compare their rule with the config that is live again.
     reconcile_job_rules(state).await;
     result
+}
+
+/// The config.yaml of a backup restore: parsed, with the env values it may resolve.
+pub(crate) struct RestoreDocument<'a> {
+    pub yaml: &'a str,
+    pub incoming: Config,
+    pub warnings: Vec<String>,
+    /// The `${env:NAME}` values the restore made (see `hydrate_restore_doc`).
+    pub extra_env: &'a ScrubMap,
+}
+
+/// The inputs of [`run_restore`].
+pub(crate) struct RestoreWrite<'a> {
+    pub headers: &'a HeaderMap,
+    /// `None` = the backup has no config.yaml.
+    pub doc: Option<RestoreDocument<'a>>,
+    /// The `env_refs` the document was made against; the live ones must still be them.
+    pub env_refs_seen: &'a crate::config::EnvRefs,
+    /// The IAM mode the restore's IAM snapshot saw; the live one must still be it.
+    pub iam_mode_seen: crate::config_sections::IamMode,
+}
+
+/// Which step of [`run_restore`] refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RestoreStep {
+    /// The live config changed between the read and the lock.
+    Moved,
+    Document,
+    Secrets,
+    Commit,
+}
+
+/// A refused restore write: nothing live changed. Texts are env-scrubbed.
+#[derive(Debug)]
+pub(crate) struct RestoreRefusal {
+    pub step: RestoreStep,
+    pub status: StatusCode,
+    pub error: String,
+    pub downgrades: Vec<crate::config::EncryptionDowngrade>,
+    pub storage: Option<crate::config::StorageRefusal>,
+}
+
+/// Why [`run_restore`] did not commit.
+#[derive(Debug)]
+pub(crate) enum RestoreWriteError {
+    /// Nothing live changed.
+    Refused(RestoreRefusal),
+    /// Applied, then the config file write failed: the old config is live again
+    /// (put back under the same guard, its conversions closed). Writes the commit
+    /// made outside the config (a declarative IAM reconcile) are the caller's.
+    PersistFailed {
+        error: String,
+        old_iam_mode: crate::config_sections::IamMode,
+        new_iam_mode: crate::config_sections::IamMode,
+    },
+}
+
+/// A committed restore write.
+pub(crate) struct RestoreCommitted {
+    /// The config that the commit replaced (judged under the same guard).
+    pub old: Config,
+    pub new_iam_mode: crate::config_sections::IamMode,
+    /// The document version the commit left.
+    pub version_after: String,
+    pub warnings: Vec<String>,
+    /// The conversions the commit opened (not queued: the caller decides).
+    pub conversions: Vec<ConversionStarted>,
+    /// The engine that opened them.
+    pub opened_by: Arc<crate::deltaglider::DynEngine>,
+}
+
+const RESTORE_SECRETS_ACTION: &str = "restore_backup_secrets";
+const RESTORE_SECRETS_TARGET: &str = "secrets.json";
+
+/// Steps 1-2 of [`run_restore`], pure over `old`: config.yaml as the document
+/// apply prepares it, then secrets.json (`edit`) over that result as an internal
+/// write prepares it (the masked view included). Returns the merged config and
+/// whether `edit` ran.
+fn prepare_restore(
+    old: &Config,
+    headers: Option<&HeaderMap>,
+    doc: Option<RestoreDocument<'_>>,
+    edit: Option<impl FnOnce(&mut Config)>,
+    refs: &mut ScrubMap,
+) -> Result<(Prepared, bool), (RestoreStep, Rejection)> {
+    let no_env = ScrubMap::new();
+    let mut prepared = match doc {
+        Some(doc) => {
+            refs.extend(doc.extra_env.clone());
+            let write = ConfigWrite::new(
+                Surface::Document { yaml: doc.yaml },
+                Mode::Apply,
+                headers,
+                doc.extra_env,
+                super::StorageJudge::judged(),
+            );
+            let (incoming, warnings) = (doc.incoming, doc.warnings);
+            prepare_locked(old, &write, refs, |_| Ok(Built { incoming, warnings }))
+                .map_err(|r| (RestoreStep::Document, r))?
+        }
+        None => Prepared {
+            new_cfg: old.clone(),
+            warnings: Warnings::default(),
+            restart: Vec::new(),
+            diff: None,
+        },
+    };
+    let Some(edit) = edit else {
+        return Ok((prepared, false));
+    };
+    let write = ConfigWrite::new(
+        Surface::Internal {
+            action: RESTORE_SECRETS_ACTION,
+            target: RESTORE_SECRETS_TARGET,
+        },
+        Mode::Apply,
+        headers,
+        &no_env,
+        super::StorageJudge::judged(),
+    );
+    let new1 = prepared.new_cfg;
+    let second = prepare_locked(&new1, &write, refs, |running| {
+        let mut incoming = running.clone();
+        edit(&mut incoming);
+        Ok(Built {
+            incoming,
+            warnings: Vec::new(),
+        })
+    })
+    .map_err(|r| (RestoreStep::Secrets, r))?;
+    prepared.warnings.env.extend(second.warnings.env);
+    prepared
+        .warnings
+        .check_new
+        .extend(second.warnings.check_new);
+    prepared = Prepared {
+        restart: super::requires_restart_warnings(old, &second.new_cfg),
+        new_cfg: second.new_cfg,
+        warnings: prepared.warnings,
+        diff: None,
+    };
+    Ok((prepared, true))
+}
+
+/// [`prepare_restore`] for a test: the merged config, or the refusal text.
+#[cfg(test)]
+pub(crate) fn prepared_restore_config(
+    old: &Config,
+    doc: Option<RestoreDocument<'_>>,
+    edit: Option<impl FnOnce(&mut Config)>,
+) -> Result<Config, String> {
+    prepare_restore(old, None, doc, edit, &mut ScrubMap::new())
+        .map(|(p, _)| p.new_cfg)
+        .map_err(|(_, r)| r.error)
+}
+
+/// A refused restore write: every text env-scrubbed with `refs` (as `respond` does).
+fn refused_restore_write(step: RestoreStep, r: Rejection, refs: &ScrubMap) -> RestoreWriteError {
+    let mut storage = r.storage.map(|s| *s);
+    scrub_strings(storage.iter_mut().flat_map(|s| s.texts_mut()), refs);
+    RestoreWriteError::Refused(RestoreRefusal {
+        step,
+        status: r.status,
+        error: crate::config::scrub_env_values(&r.error, refs),
+        downgrades: r.downgrades.into_vec(),
+        storage,
+    })
+}
+
+/// THE config write of a backup restore: config.yaml (`doc`) and then secrets.json
+/// (`edit`, over the result) are prepared under ONE config write guard and judged
+/// as ONE transition (running config → merged config). The caller runs the
+/// job reconcile and the re-encrypt queue ([`finish_applied`]) once the restore
+/// is final; this function runs only the OIDC discoveries after the guard.
+pub(crate) async fn run_restore(
+    state: &Arc<AdminState>,
+    write: RestoreWrite<'_>,
+    edit: Option<impl FnOnce(&mut Config)>,
+) -> Result<RestoreCommitted, RestoreWriteError> {
+    let headers = write.headers;
+    let mut refs = ScrubMap::new();
+    let mut discoveries = Vec::new();
+    let no_env = ScrubMap::new();
+    let mut cfg = state.config.write().await;
+    refs.extend(cfg.env_refs.clone());
+    let refuse = refused_restore_write;
+    let moved = |error: &str| {
+        RestoreWriteError::Refused(RestoreRefusal {
+            step: RestoreStep::Moved,
+            status: StatusCode::CONFLICT,
+            error: error.to_string(),
+            downgrades: Vec::new(),
+            storage: None,
+        })
+    };
+    if cfg.env_refs != *write.env_refs_seen {
+        return Err(moved(
+            "the configuration changed while the backup was read; nothing was restored. \
+             Restore the backup again",
+        ));
+    }
+    if cfg.iam_mode != write.iam_mode_seen {
+        return Err(moved(
+            "the IAM mode changed while the backup was read; nothing was restored. Restore \
+             the backup again",
+        ));
+    }
+    let old = cfg.clone();
+    let current = super::version::config_version(&cfg, None);
+    if write.doc.is_some() && super::version::if_match_conflicts(headers, &current, &None) {
+        return Err(moved(
+            "config_conflict: the config changed after you loaded it; nothing was restored",
+        ));
+    }
+    let doc_yaml = write.doc.as_ref().map(|d| (d.yaml, d.extra_env));
+    let (prepared, secrets_applied) =
+        match prepare_restore(&old, Some(headers), write.doc, edit, &mut refs) {
+            Ok(p) => p,
+            Err((step, r)) => return Err(refuse(step, r, &refs)),
+        };
+    let doc_write = doc_yaml.map(|(yaml, extra_env)| {
+        ConfigWrite::new(
+            Surface::Document { yaml },
+            Mode::Apply,
+            Some(headers),
+            extra_env,
+            super::StorageJudge::judged(),
+        )
+    });
+    let secrets_write = ConfigWrite::new(
+        Surface::Internal {
+            action: RESTORE_SECRETS_ACTION,
+            target: RESTORE_SECRETS_TARGET,
+        },
+        Mode::Apply,
+        Some(headers),
+        &no_env,
+        super::StorageJudge::judged(),
+    );
+    let new_iam_mode = prepared.new_cfg.iam_mode;
+    // Step 3: ONE judged transition, then the file write.
+    let commit_write = doc_write.as_ref().unwrap_or(&secrets_write);
+    let outcome = commit_locked(
+        state,
+        &mut cfg,
+        commit_write,
+        &mut refs,
+        &mut discoveries,
+        RunningRules::Check,
+        prepared,
+        (&current, &None),
+    )
+    .await;
+    let (warnings, persist, conversions) = match outcome {
+        Outcome::Applied {
+            warnings,
+            persist,
+            conversions,
+            ..
+        } => (warnings, persist, conversions),
+        Outcome::Rejected(r) => return Err(refuse(RestoreStep::Commit, r, &refs)),
+        Outcome::Conflict { .. } | Outcome::Validated { .. } => {
+            unreachable!("the commit of a restore checks no If-Match and is no dry run")
+        }
+    };
+    let opened_by = state.s3_state.engine.load_full();
+    if let Err(error) = persist {
+        roll_back(
+            state,
+            &mut cfg,
+            headers,
+            old.clone(),
+            false,
+            &mut discoveries,
+        )
+        .await;
+        super::conversion_start::compensate(&opened_by, &conversions, headers).await;
+        drop(cfg);
+        run_discoveries(discoveries).await;
+        return Err(RestoreWriteError::PersistFailed {
+            error: crate::config::scrub_env_values(&error, &refs),
+            old_iam_mode: old.iam_mode,
+            new_iam_mode,
+        });
+    }
+    if let Some(dw) = &doc_write {
+        audit_write(dw);
+    }
+    if secrets_applied {
+        audit_write(&secrets_write);
+    }
+    let version_after = super::version::config_version(&cfg, None);
+    drop(cfg);
+    run_discoveries(discoveries).await;
+    let mut all = warnings.check_new;
+    all.extend(warnings.preserve);
+    all.extend(warnings.env);
+    all.extend(warnings.transition);
+    Ok(RestoreCommitted {
+        old,
+        new_iam_mode,
+        version_after,
+        warnings: all
+            .into_iter()
+            .map(|w| crate::config::scrub_env_values(&w, &refs))
+            .collect(),
+        conversions,
+        opened_by,
+    })
 }
 
 /// Put `old` back after a failed internal write, and into the file when
@@ -1338,7 +1707,6 @@ mod tests {
             mode,
             None,
             EMPTY.get_or_init(Default::default),
-            JobRules::Now,
             crate::api::admin::config::StorageJudge::judged(),
         )
     }
@@ -1920,5 +2288,48 @@ mod tests {
         ] {
             assert!(write.contains(sig), "a writer closure changed: {sig}");
         }
+    }
+
+    /// A refused restore answers its rows with every env value scrubbed, as `/config/apply`
+    /// does: a row's `before`/`after` can hold a resolved `${env:…}` endpoint.
+    #[test]
+    fn a_refused_restore_scrubs_the_env_values_of_its_rows() {
+        let yaml = |endpoint: &str| {
+            format!(
+                "storage:\n  default_backend: a\n  backends:\n    - {{ name: a, type: filesystem, path: /srv/a }}\n    - {{ name: s3b, type: s3, endpoint: '{endpoint}', region: us-east-1 }}\n"
+            )
+        };
+        let old = Config::from_yaml_str(&yaml("https://old-host.example")).unwrap();
+        let new = Config::from_yaml_str(&yaml("https://secret-host.example")).unwrap();
+        let rows = new.storage_changes(&old);
+        assert!(
+            rows.iter().any(|r| r.after.contains("secret-host")),
+            "{rows:?}"
+        );
+        let mut r = Rejection::new(
+            Stage::Transition,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "config refused: secret-host.example moves",
+        );
+        r.storage = Some(Box::new(crate::config::StorageRefusal {
+            storage_changes: rows,
+            storage_confirm_all: "all@d".into(),
+        }));
+        let refs: ScrubMap = [
+            (
+                "S3_ENDPOINT".to_string(),
+                "https://secret-host.example".to_string(),
+            ),
+            ("S3_HOST".to_string(), "secret-host.example".to_string()),
+        ]
+        .into();
+        let RestoreWriteError::Refused(out) = refused_restore_write(RestoreStep::Commit, r, &refs)
+        else {
+            panic!("a refusal");
+        };
+        let body = serde_json::to_string(&out.storage).unwrap();
+        assert!(!body.contains("secret-host"), "{body}");
+        assert!(!out.error.contains("secret-host"), "{}", out.error);
+        assert_eq!(out.storage.unwrap().storage_confirm_all, "all@d");
     }
 }

@@ -44,9 +44,12 @@ use transition::engine_affecting_fields_changed;
 use transition::requires_restart_warnings;
 pub(crate) use transition::{apply_config_transition, TransitionCtx, TransitionError};
 pub use version::install_version_key as install_config_version_key;
+#[cfg(test)]
+pub(crate) use write::prepared_restore_config;
 pub(crate) use write::{
-    frozen_check, put_back_config, reconcile_job_rules, run_internal, run_internal_held,
-    HeldRefusal, Internal, InternalRefusal, JobRules, OnPersistError, RunningRules,
+    finish_applied, frozen_check, put_back_config, run_internal, run_internal_held, run_restore,
+    HeldRefusal, Internal, InternalRefusal, OnPersistError, PutBack, RestoreCommitted,
+    RestoreDocument, RestoreRefusal, RestoreStep, RestoreWrite, RestoreWriteError, RunningRules,
 };
 
 /// Names of the four sections the admin API understands. Canonical
@@ -97,7 +100,7 @@ pub(super) fn unknown_section_error(name: &str) -> String {
 }
 
 pub use config_view::{get_config, BackendInfoResponse, ConfigResponse};
-pub(crate) use document_level::apply_config_inner_with_env;
+pub(crate) use document_level::parse_restore_document;
 pub use document_level::{
     apply_config_doc, apply_declarative_iam, config_defaults, export_config,
     export_declarative_iam, validate_config_doc, validate_declarative_iam, ConfigApplyResponse,

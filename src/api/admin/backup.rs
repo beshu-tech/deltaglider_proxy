@@ -51,6 +51,7 @@ use std::sync::Arc;
 use crate::config::{BackendConfig, Config};
 
 use super::config::password::BootstrapAuthority;
+use super::config::PutBack;
 use super::row_version::CheckedRow;
 use super::users::{after_iam_write, rebuild_iam_index};
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
@@ -65,6 +66,18 @@ struct ImportErrorBody {
     detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     upstream_status: Option<u16>,
+    /// The confirmable rows of a refused restore, with the `/config/apply` names.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    lists: Option<ConfirmLists>,
+}
+
+/// The rows a client confirms to resend a refused restore (same names as `/config/apply`).
+#[derive(Debug, Serialize)]
+struct ConfirmLists {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    storage: Option<crate::config::StorageRefusal>,
 }
 
 #[derive(Debug)]
@@ -74,6 +87,8 @@ pub struct BackupImportError {
     context: Option<String>,
     detail: Option<String>,
     upstream_status: Option<u16>,
+    /// Boxed: the error rides in `Result`s.
+    lists: Option<Box<ConfirmLists>>,
 }
 
 impl std::fmt::Display for BackupImportError {
@@ -93,20 +108,6 @@ impl std::fmt::Display for BackupImportError {
 }
 
 impl std::error::Error for BackupImportError {}
-
-struct BackupSecretApplyError {
-    status: StatusCode,
-    detail: String,
-}
-
-impl BackupSecretApplyError {
-    fn new(status: StatusCode, detail: impl Into<String>) -> Self {
-        Self {
-            status,
-            detail: sanitize_error_detail(detail.into()),
-        }
-    }
-}
 
 /// Query params for `POST /_/api/admin/backup`.
 #[derive(Deserialize, Default)]
@@ -170,6 +171,7 @@ impl BackupImportError {
             context: context.into(),
             detail: detail.into().map(sanitize_error_detail),
             upstream_status: None,
+            lists: None,
         }
     }
 
@@ -212,6 +214,7 @@ impl IntoResponse for BackupImportError {
             context: self.context,
             detail: self.detail,
             upstream_status: self.upstream_status,
+            lists: self.lists.map(|l| *l),
         };
         (self.status, Json(body)).into_response()
     }
@@ -1324,100 +1327,174 @@ fn plan_bootstrap_restore(
     }
 }
 
-/// What Phase B can change, taken before it starts, so a failed restore can
-/// put it back.
-struct RestoreSnapshot {
-    config: Config,
-    password_hash: String,
-    /// The IAM DB, only when the running config is GUI-mode: a backup
-    /// config in declarative mode reconciles the DB to its YAML, and
-    /// switching the config back does not undo that. (A declarative running
-    /// config reconciles the DB back itself when it is re-applied.)
+/// The IAM database before a restore, so a failed restore can put it back. Taken
+/// only when the running config is GUI-mode (a declarative running config
+/// reconciles the DB itself when it is put back), and before the config lock:
+/// the restore takes no DB lock under the config lock (config OUTER, DB INNER).
+struct IamSnapshot {
+    /// The IAM mode this snapshot saw: the restore's write refuses when it changed.
+    mode: crate::config_sections::IamMode,
     iam: Option<IamBackup>,
 }
 
-impl RestoreSnapshot {
-    /// `Err` when the IAM database cannot be read: a restore with no way
-    /// back does not start.
+impl IamSnapshot {
+    /// `Err` when the IAM database cannot be read: a restore with no way back does not start.
     async fn take(state: &Arc<AdminState>) -> Result<Self, AdminError> {
-        let config = state.config.read().await.clone();
-        let gui = matches!(config.iam_mode, crate::config_sections::IamMode::Gui);
+        let mode = state.config.read().await.iam_mode;
+        let gui = matches!(mode, crate::config_sections::IamMode::Gui);
         let iam = if gui && state.config_db.is_some() {
             Some(build_iam_backup(state).await?)
         } else {
             None
         };
-        Ok(Self {
-            config,
-            password_hash: state.password_hash.read().clone(),
-            iam,
-        })
+        Ok(Self { mode, iam })
     }
+}
 
-    /// Put back the config (memory and file, through the config write
-    /// pipeline), the admin password, and the IAM DB when the restore
-    /// switched the config to declarative or the IAM step wrote it. Best
-    /// effort: every step runs, the first error is returned.
-    /// `iam_written`: the failure came from the IAM step, which may have
-    /// committed its restore before a later part of it failed.
-    async fn roll_back(
-        self,
-        state: &Arc<AdminState>,
-        headers: &HeaderMap,
-        authority: Option<&BootstrapAuthority>,
-        iam_written: bool,
-    ) -> Result<(), String> {
-        let mut first_err: Option<String> = None;
-        let now_declarative = matches!(
-            state.config.read().await.iam_mode,
-            crate::config_sections::IamMode::Declarative
-        );
-        if let Err(e) =
-            crate::api::admin::config::put_back_config(state, headers, self.config).await
-        {
-            first_err.get_or_insert(format!("{e}; the config of the backup stays live"));
-        }
-        if *state.password_hash.read() != self.password_hash {
-            // The hash changed only if this import held the authority.
-            match authority {
-                Some(authority) => {
-                    if let Err(e) = super::config::password::install_bootstrap_hash(
-                        state,
-                        &self.password_hash,
-                        headers,
-                        authority,
-                    )
-                    .await
-                    {
-                        first_err.get_or_insert(format!("admin password not restored: {e}"));
-                    }
-                }
-                None => {
-                    first_err.get_or_insert("admin password not restored: no authority".into());
-                }
-            }
-        }
-        if let Some(iam) = self.iam.filter(|_| now_declarative || iam_written) {
-            if let Err(e) = import_backup_iam(
-                state.clone(),
-                headers.clone(),
-                iam,
-                IamRestoreMode::Replace,
-                true,
+/// Pure: does a failed restore put the IAM database back? Yes when the IAM step
+/// wrote it, or when the commit made a GUI config declarative (its reconcile
+/// rewrote the DB, and a config put-back does not undo that). Decided from the
+/// pair the restore committed, never from the live mode.
+fn iam_rollback_needed(
+    old: crate::config_sections::IamMode,
+    new: crate::config_sections::IamMode,
+    iam_written: bool,
+) -> bool {
+    use crate::config_sections::IamMode;
+    iam_written || (old == IamMode::Gui && new == IamMode::Declarative)
+}
+
+/// Pure: the hash a failed restore puts back: the one its install replaced
+/// (`installed` = (installed, replaced)), only while the live hash is still the
+/// installed one.
+fn password_put_back<'a>(installed: Option<&'a (String, String)>, live: &str) -> Option<&'a str> {
+    installed
+        .filter(|(hash, _)| hash == live)
+        .map(|(_, replaced)| replaced.as_str())
+}
+
+/// Why the restore's config write did not commit.
+enum RestoreFailure {
+    /// Nothing live changed.
+    Before(BackupImportError),
+    /// The commit happened, its file write failed, and the config is live again:
+    /// the rest of the rollback is the caller's.
+    PersistFailed {
+        error: BackupImportError,
+        old: crate::config_sections::IamMode,
+        new: crate::config_sections::IamMode,
+    },
+}
+
+/// What a rollback after the commit does with the config.
+enum ConfigBack {
+    /// No config write happened (the zip held neither config.yaml nor secrets.json).
+    Untouched,
+    /// The commit's own file write failed: the config is already back. The IAM
+    /// modes of the commit decide the IAM rollback.
+    AlreadyBack {
+        old: crate::config_sections::IamMode,
+        new: crate::config_sections::IamMode,
+    },
+    /// Put the committed restore back (only while it is still live).
+    PutBack(crate::api::admin::config::RestoreCommitted),
+}
+
+/// Undo what a restore changed after its config write committed, and say what
+/// happened in `e`'s detail. Best effort: every step runs.
+async fn roll_back_after_commit(
+    state: &Arc<AdminState>,
+    headers: &HeaderMap,
+    authority: Option<&BootstrapAuthority>,
+    mut e: BackupImportError,
+    config: ConfigBack,
+    snapshot: IamSnapshot,
+    installed: Option<(String, String)>,
+) -> BackupImportError {
+    let was = e
+        .detail
+        .clone()
+        .unwrap_or_else(|| "restore failed".to_string());
+    let iam_written = e.stage == "restore_iam";
+    let mut problems: Vec<String> = Vec::new();
+    let (old_mode, new_mode) = match config {
+        ConfigBack::Untouched => (snapshot.mode, snapshot.mode),
+        ConfigBack::AlreadyBack { old, new } => (old, new),
+        ConfigBack::PutBack(mut c) => {
+            let modes = (c.old.iam_mode, c.new_iam_mode);
+            match crate::api::admin::config::put_back_config(
+                state,
+                headers,
+                c.old.clone(),
+                &c.version_after,
+                &c.opened_by,
+                &c.conversions,
             )
             .await
             {
-                first_err.get_or_insert(format!("IAM DB not restored: {e}"));
+                PutBack::Restored { file: Ok(()) } => {}
+                PutBack::Restored { file: Err(f) } => problems.push(f),
+                PutBack::Kept(why) => {
+                    // The config that opened the conversion windows stays live: queue their jobs.
+                    crate::api::admin::config::finish_applied(
+                        state,
+                        headers,
+                        true,
+                        &mut c.conversions,
+                        &mut c.warnings,
+                    )
+                    .await;
+                    problems.push(why);
+                }
             }
+            modes
         }
-        match first_err {
-            None => {
-                audit_log("restore_rollback", "admin", "full backup", headers);
-                Ok(())
+    };
+    let live = state.password_hash.read().clone();
+    if let Some(replaced) = password_put_back(installed.as_ref(), &live) {
+        // A hash was installed only with the authority.
+        match authority {
+            Some(authority) => {
+                if let Err(err) = super::config::password::install_bootstrap_hash(
+                    state, replaced, headers, authority,
+                )
+                .await
+                {
+                    problems.push(format!("admin password not restored: {err}"));
+                }
             }
-            Some(e) => Err(e),
+            None => problems.push("admin password not restored: no authority".into()),
         }
     }
+    if let Some(iam) = snapshot
+        .iam
+        .filter(|_| iam_rollback_needed(old_mode, new_mode, iam_written))
+    {
+        if let Err(err) = import_backup_iam(
+            state.clone(),
+            headers.clone(),
+            iam,
+            IamRestoreMode::Replace,
+            true,
+        )
+        .await
+        {
+            problems.push(format!("IAM DB not restored: {err}"));
+        }
+    }
+    let detail = if problems.is_empty() {
+        audit_log("restore_rollback", "admin", "full backup", headers);
+        format!(
+            "{was}; the restore was rolled back: the config, the admin password and the IAM \
+             database are as they were before it"
+        )
+    } else {
+        let rb = problems.join("; ");
+        tracing::error!("Full-backup import: rollback incomplete: {rb}");
+        format!("{was}; the rollback of the earlier phases is incomplete: {rb}")
+    };
+    e.detail = Some(sanitize_error_detail(detail));
+    e
 }
 
 /// Unpack a Full Backup zip and apply all four parts atomically.
@@ -1494,29 +1571,65 @@ async fn import_zip_full_backup(
         ));
     }
 
-    // Phase B is atomic: when a later phase fails, the restore puts back
-    // what the earlier phases changed.
-    let snapshot = if mode.restores_config() {
-        Some(RestoreSnapshot::take(&state).await.map_err(|e| {
-            tracing::error!("Full-backup import: no rollback snapshot: {}", e.message());
-            import_fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "snapshot",
-                "IAM database",
-                "the IAM database cannot be read, so the restore cannot be undone; nothing changed",
+    if !mode.restores_config() {
+        // IAM only: no config write, nothing to judge, nothing to roll back.
+        tracing::info!("Full-backup import: skipping config.yaml and secrets.json (IAM-only)");
+        let result = apply_backup_iam(&state, &headers, mode, parts.iam, iam_mode).await?;
+        audit_log(
+            "import_full_backup",
+            "admin",
+            &format!("zip applied ({mode:?})"),
+            &headers,
+        );
+        return Ok(result);
+    }
+    let snapshot = IamSnapshot::take(&state).await.map_err(|e| {
+        tracing::error!("Full-backup import: no rollback snapshot: {}", e.message());
+        import_fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "snapshot",
+            "IAM database",
+            "the IAM database cannot be read, so the restore cannot be undone; nothing changed",
+        )
+    })?;
+    // Phase B.1: config.yaml and secrets.json, ONE judged write.
+    let mut hash_plan = BootstrapRestore::Keep;
+    let committed = match restore_config(
+        &state,
+        &headers,
+        mode,
+        parts.yaml,
+        parts.secrets.as_ref(),
+        authority.as_ref(),
+        snapshot.mode,
+        &mut hash_plan,
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(RestoreFailure::Before(e)) => return Err(e),
+        Err(RestoreFailure::PersistFailed { error, old, new }) => {
+            return Err(roll_back_after_commit(
+                &state,
+                &headers,
+                authority.as_ref(),
+                error,
+                ConfigBack::AlreadyBack { old, new },
+                snapshot,
+                None,
             )
-        })?)
-    } else {
-        None
+            .await);
+        }
     };
+    // Phases B.2 (the admin password) and B.3 (iam.json), after the config guard is dropped.
+    let mut installed = None;
     let applied: Result<Json<ImportResult>, BackupImportError> = async {
-        apply_backup_config(&state, &headers, mode, parts.yaml, parts.secrets.as_ref()).await?;
-        let note = apply_backup_secrets(
+        let note = install_restored_hash(
             &state,
             &headers,
-            mode,
-            parts.secrets.as_ref(),
+            &hash_plan,
             authority.as_ref(),
+            &mut installed,
         )
         .await?;
         let mut result = apply_backup_iam(&state, &headers, mode, parts.iam, iam_mode).await?;
@@ -1526,35 +1639,39 @@ async fn import_zip_full_backup(
     .await;
     let iam_result = match applied {
         Ok(r) => r,
-        Err(mut e) => {
-            if let Some(snapshot) = snapshot {
-                let was = e.detail.as_deref().unwrap_or("restore failed");
-                let iam_written = e.stage == "restore_iam";
-                e.detail = Some(sanitize_error_detail(
-                    match snapshot
-                        .roll_back(&state, &headers, authority.as_ref(), iam_written)
-                        .await
-                    {
-                        Ok(()) => format!(
-                            "{was}; the restore was rolled back: the config, the admin password \
-                             and the IAM database are as they were before it"
-                        ),
-                        Err(rb) => {
-                            tracing::error!("Full-backup import: rollback incomplete: {rb}");
-                            format!("{was}; the rollback of the earlier phases failed too: {rb}")
-                        }
-                    },
-                ));
-            }
-            return Err(e);
+        Err(e) => {
+            let config = match committed {
+                Some(c) => ConfigBack::PutBack(c),
+                None => ConfigBack::Untouched,
+            };
+            return Err(roll_back_after_commit(
+                &state,
+                &headers,
+                authority.as_ref(),
+                e,
+                config,
+                snapshot,
+                installed,
+            )
+            .await);
         }
     };
-    if mode.restores_config() {
-        // The config write of Phase B.1 left this to the commit.
-        crate::api::admin::config::reconcile_job_rules(&state).await;
-    }
-    if let Some(secrets) = parts.secrets.as_ref().filter(|_| mode.restores_config()) {
+    if let Some(secrets) = parts.secrets.as_ref() {
         apply_oauth_client_secrets(&state, secrets).await;
+    }
+    // The restore is final: the job rows learn its rules, and its conversions get their jobs.
+    if let Some(mut c) = committed {
+        crate::api::admin::config::finish_applied(
+            &state,
+            &headers,
+            true,
+            &mut c.conversions,
+            &mut c.warnings,
+        )
+        .await;
+        for w in &c.warnings {
+            tracing::info!("Full-backup import: {w}");
+        }
     }
 
     audit_log(
@@ -1730,81 +1847,165 @@ fn parse_backup_parts(
     })
 }
 
-/// Phase B.1 of [`import_zip_full_backup`]: apply config.yaml.
-async fn apply_backup_config(
+/// Phase B.1 of [`import_zip_full_backup`]: config.yaml and secrets.json as ONE
+/// config write ([`crate::api::admin::config::run_restore`]), judged as one
+/// transition. `Ok(None)`: the zip holds neither part, nothing is written.
+#[allow(clippy::too_many_arguments)]
+async fn restore_config(
     state: &Arc<AdminState>,
     headers: &HeaderMap,
     mode: ImportMode,
-    yaml_str: Option<String>,
+    yaml: Option<String>,
     secrets: Option<&BackupSecrets>,
-) -> Result<(), BackupImportError> {
-    if mode.restores_config() {
-        if let Some(yaml_str) = yaml_str {
-            // Skip application if the YAML is empty/whitespace-only.
-            // Exporters always emit at least `storage:` so this only
-            // fires on deliberate-empty zips.
-            if !yaml_str.trim().is_empty() {
-                // Taken first: a `&dyn Fn` held across an await is not `Send`.
-                let running = state.config.read().await.env_refs.clone();
-                let (yaml_str, restore_refs) =
-                    hydrate_restore_doc(&yaml_str, secrets, &crate::config::process_env, &running)
-                        .map_err(|e| {
-                            import_fail(
-                                StatusCode::BAD_REQUEST,
-                                "parse_config_yaml",
-                                "config.yaml",
-                                e,
-                            )
-                        })?;
-                tracing::info!(
-                    bytes = yaml_str.len(),
-                    "Full-backup import: applying config.yaml"
-                );
-                let req = crate::api::admin::ConfigDocumentRequest { yaml: yaml_str };
-                // Call the apply pipeline DIRECTLY (typed result) — no self-HTTP
-                // round-trip + response-body re-parse (retired the v0.9 TODO).
-                // The jobs learn the rules when the whole restore commits: a
-                // rollback finds every rule's job state as it was.
-                let (status, result) = crate::api::admin::apply_config_inner_with_env(
-                    state,
-                    headers,
-                    req,
-                    &restore_refs,
-                    crate::api::admin::config::JobRules::AfterRestore,
-                    crate::api::admin::config::StorageJudge::for_backup_restore(),
-                )
-                .await;
-                if !status.is_success() {
-                    // The persist-failure arm (500) carries its detail in
-                    // `warnings`, not `error` — fall back so that message isn't
-                    // lost (the old self-HTTP path surfaced it via the raw body).
-                    let detail = result.error.unwrap_or_else(|| {
-                        if result.warnings.is_empty() {
-                            "config apply failed without a detail".to_string()
-                        } else {
-                            result.warnings.join("; ")
-                        }
-                    });
-                    tracing::error!(
-                        "Full-backup import: apply config.yaml → HTTP {}: {}",
-                        status,
-                        detail
-                    );
-                    return Err(BackupImportError::new(
-                        status,
-                        "apply_config_yaml",
-                        Some("config.yaml".to_string()),
-                        Some(detail),
-                    )
-                    .with_upstream_status(status));
-                }
-                tracing::info!("Full-backup import: config.yaml applied");
-            }
-        }
-    } else {
-        tracing::info!("Full-backup import: skipping config.yaml for IAM-only restore");
+    authority: Option<&BootstrapAuthority>,
+    iam_mode_seen: crate::config_sections::IamMode,
+    hash_plan: &mut BootstrapRestore,
+) -> Result<Option<crate::api::admin::config::RestoreCommitted>, RestoreFailure> {
+    use crate::api::admin::config::{RestoreDocument, RestoreWrite, RestoreWriteError};
+    // Exporters always emit at least `storage:`; an empty file is a deliberate-empty zip.
+    let yaml = yaml.filter(|y| !y.trim().is_empty());
+    if yaml.is_none() && secrets.is_none() {
+        return Ok(None);
     }
-    Ok(())
+    // Taken first: a `&dyn Fn` held across an await is not `Send`.
+    let running = state.config.read().await.env_refs.clone();
+    let hydrated = match &yaml {
+        Some(y) => Some(
+            hydrate_restore_doc(y, secrets, &crate::config::process_env, &running).map_err(
+                |e| {
+                    RestoreFailure::Before(import_fail(
+                        StatusCode::BAD_REQUEST,
+                        "parse_config_yaml",
+                        "config.yaml",
+                        e,
+                    ))
+                },
+            )?,
+        ),
+        None => None,
+    };
+    let doc = match &hydrated {
+        Some((text, extra)) => {
+            let mut known = running.clone();
+            known.merge(extra.clone());
+            let (incoming, warnings) =
+                crate::api::admin::config::parse_restore_document(text, &known).map_err(|e| {
+                    RestoreFailure::Before(
+                        import_fail(
+                            StatusCode::BAD_REQUEST,
+                            "apply_config_yaml",
+                            "config.yaml",
+                            e,
+                        )
+                        .with_upstream_status(StatusCode::BAD_REQUEST),
+                    )
+                })?;
+            tracing::info!(
+                bytes = text.len(),
+                "Full-backup import: applying config.yaml"
+            );
+            Some(RestoreDocument {
+                yaml: text,
+                incoming,
+                warnings,
+                extra_env: extra,
+            })
+        }
+        None => None,
+    };
+    if let Some(secrets) = secrets {
+        tracing::info!(
+            bootstrap_hash = bootstrap_hash_log(mode, secrets),
+            has_access = secrets.access.is_some(),
+            named_storage_backends = secrets.storage_backends.len(),
+            oauth_client_secret_count = secrets.oauth_client_secrets.len(),
+            "Full-backup import: applying secrets.json"
+        );
+    }
+    let bootstrap = mode.restores_bootstrap().then_some(authority);
+    let edit =
+        secrets.map(|secrets| |cfg: &mut Config| secrets_edit(cfg, secrets, bootstrap, hash_plan));
+    let has_doc = doc.is_some();
+    let write = RestoreWrite {
+        headers,
+        doc,
+        env_refs_seen: &running,
+        iam_mode_seen,
+    };
+    match crate::api::admin::config::run_restore(state, write, edit).await {
+        Ok(c) => {
+            tracing::info!("Full-backup import: config.yaml and secrets.json applied");
+            Ok(Some(c))
+        }
+        Err(RestoreWriteError::Refused(r)) => {
+            Err(RestoreFailure::Before(refused_restore(r, has_doc)))
+        }
+        Err(RestoreWriteError::PersistFailed {
+            error,
+            old_iam_mode,
+            new_iam_mode,
+        }) => {
+            tracing::error!("Full-backup import: persist of the restored config failed: {error}");
+            Err(RestoreFailure::PersistFailed {
+                error: import_fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "apply_config_yaml",
+                    "config.yaml",
+                    format!("{error}, so the restored configuration was not kept"),
+                ),
+                old: old_iam_mode,
+                new: new_iam_mode,
+            })
+        }
+    }
+}
+
+/// The secrets.json step of a restore, over the config.yaml result: the bootstrap
+/// decision (`bootstrap` = the session's authority, when the mode restores the hash),
+/// then the credentials (an env-sourced slot keeps its reference).
+fn secrets_edit(
+    cfg: &mut Config,
+    secrets: &BackupSecrets,
+    bootstrap: Option<Option<&BootstrapAuthority>>,
+    hash_plan: &mut BootstrapRestore,
+) {
+    if let Some(authority) = bootstrap {
+        *hash_plan = plan_bootstrap_restore(
+            cfg.bootstrap_password_hash.as_deref(),
+            secrets.bootstrap_password_hash.as_deref(),
+            cfg.tuning.bootstrap_hash_env,
+            authority.is_some(),
+        );
+    }
+    hydrate_config_secrets(cfg, secrets, false);
+}
+
+/// The import error of a refused restore write, with the rows a client confirms
+/// (texts already env-scrubbed by the write).
+fn refused_restore(
+    r: crate::api::admin::config::RestoreRefusal,
+    has_doc: bool,
+) -> BackupImportError {
+    use crate::api::admin::config::RestoreStep;
+    let secrets_step = matches!(r.step, RestoreStep::Secrets)
+        || (matches!(r.step, RestoreStep::Commit) && !has_doc);
+    let (stage, context) = if secrets_step {
+        ("apply_secrets", "secrets.json")
+    } else {
+        ("apply_config_yaml", "config.yaml")
+    };
+    let lists = (!r.downgrades.is_empty() || r.storage.is_some()).then(|| {
+        Box::new(ConfirmLists {
+            encryption_downgrades: r.downgrades,
+            storage: r.storage,
+        })
+    });
+    let mut e = import_fail(r.status, stage, context, r.error);
+    if !secrets_step {
+        e = e.with_upstream_status(r.status);
+    }
+    e.lists = lists;
+    e
 }
 
 /// Pure: what the restore does with the bootstrap hash of `secrets.json`, for the log.
@@ -1819,42 +2020,40 @@ fn bootstrap_hash_log(mode: ImportMode, secrets: &BackupSecrets) -> &'static str
     }
 }
 
-/// Phase B.2 of [`import_zip_full_backup`]: apply secrets.json.
-async fn apply_backup_secrets(
+/// Phase B.2 of [`import_zip_full_backup`]: install the admin password of the
+/// backup (`hash_plan`, decided inside the config write), after the config guard
+/// is dropped (`install_bootstrap_hash` takes it). `installed` gets (installed,
+/// replaced) for a rollback.
+async fn install_restored_hash(
     state: &Arc<AdminState>,
     headers: &HeaderMap,
-    mode: ImportMode,
-    secrets: Option<&BackupSecrets>,
+    hash_plan: &BootstrapRestore,
     authority: Option<&BootstrapAuthority>,
+    installed: &mut Option<(String, String)>,
 ) -> Result<Option<String>, BackupImportError> {
-    // ── Phase B.2: apply secrets.json BEFORE iam import. Storage
-    //       creds need to be in place before a subsequent import of
-    //       a v0.8.3+ iam.json fires an S3 sync push. Bootstrap
-    //       hash must land before any admin session is re-issued. ──
-    if mode.restores_config() {
-        if let Some(secrets) = secrets {
-            tracing::info!(
-                bootstrap_hash = bootstrap_hash_log(mode, secrets),
-                has_access = secrets.access.is_some(),
-                named_storage_backends = secrets.storage_backends.len(),
-                oauth_client_secret_count = secrets.oauth_client_secrets.len(),
-                "Full-backup import: applying secrets.json"
-            );
-            let note = apply_secrets(
-                state,
-                secrets,
-                mode.restores_bootstrap().then_some(authority),
-                headers,
-            )
-            .await
-            .map_err(|err| import_fail(err.status, "apply_secrets", "secrets.json", err.detail))?;
-            tracing::info!("Full-backup import: secrets.json applied");
-            return Ok(note);
-        }
-    } else {
-        tracing::info!("Full-backup import: skipping secrets.json for IAM-only restore");
+    if let BootstrapRestore::EnvPinned(var) = hash_plan {
+        tracing::warn!(
+            "Full-backup import: {var} is set, so the admin password of the backup is not \
+             restored (the env var sets it at every start)"
+        );
     }
-    Ok(None)
+    if let (BootstrapRestore::Adopt(hash), Some(authority)) = (hash_plan, authority) {
+        match super::config::password::install_bootstrap_hash(state, hash, headers, authority).await
+        {
+            Ok((replaced, _)) => *installed = Some((hash.clone(), replaced)),
+            Err(e) => {
+                tracing::error!("Full-backup import: bootstrap hash not restored: {e}");
+                return Err(import_fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "apply_secrets",
+                    "secrets.json",
+                    format!("config restored, but the admin password could not be written: {e}"),
+                ));
+            }
+        }
+        super::audit_log("restore_bootstrap_password", "admin", "bootstrap", headers);
+    }
+    Ok(hash_plan.note())
 }
 
 /// Phase B.3 of [`import_zip_full_backup`]: apply iam.json.
@@ -1903,111 +2102,6 @@ async fn apply_backup_iam(
         Json(ImportResult::default())
     };
     Ok(iam_result)
-}
-
-/// Apply the plaintext secrets harvested in `secrets.json` onto the
-/// running Config.
-///
-/// X-ray fixes (HIGH #2, HIGH #3, MED #2):
-///
-/// * **bootstrap_password_hash**: adopted when it differs (S8: it is only
-///   the admin password, not the config DB key), written to the state file
-///   and swapped into the login verifier; kept when an env var pins it
-///   (`plan_bootstrap_restore`).
-/// * **Config write pipeline** (`run_internal`): the merged config goes
-///   through the same env re-apply, `check_all`, rule gates, transition
-///   (the S3 client picks up the new credentials on the next request),
-///   persist (the change survives a restart) and audit as every config
-///   write.
-async fn apply_secrets(
-    state: &Arc<AdminState>,
-    secrets: &BackupSecrets,
-    bootstrap: Option<Option<&BootstrapAuthority>>,
-    headers: &HeaderMap,
-) -> Result<Option<String>, BackupSecretApplyError> {
-    // The config write pipeline (THE path of every config write): env
-    // re-apply, check_all + rule gates, transition, persist, audit, under
-    // the config write lock, swapped in only after the transition succeeds.
-    // The bootstrap hash is only the admin password now (S8: it does not
-    // encrypt the config DB), so a restore adopts a different one, unless an
-    // env var pins it; it is installed separately below (state file + login
-    // verifier), never through the config.
-    let mut hash_plan = BootstrapRestore::Keep;
-    let applied = crate::api::admin::config::run_internal(
-        state,
-        headers,
-        "restore_backup_secrets",
-        "secrets.json",
-        crate::api::admin::config::StorageJudge::for_backup_restore(),
-        |cfg| {
-            if let Some(authority) = bootstrap {
-                hash_plan = plan_bootstrap_restore(
-                    cfg.bootstrap_password_hash.as_deref(),
-                    secrets.bootstrap_password_hash.as_deref(),
-                    cfg.tuning.bootstrap_hash_env,
-                    authority.is_some(),
-                );
-            }
-            hydrate_config_secrets(cfg, secrets, false);
-        },
-    )
-    .await;
-    use crate::api::admin::config::InternalRefusal;
-    match applied {
-        Ok(a) => {
-            // Without the file write the restore "works" until the next
-            // restart, then silently reverts.
-            if let Err(e) = a.persist {
-                tracing::error!("Full-backup import: persist merged config failed: {e}");
-                return Err(BackupSecretApplyError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "failed to persist the merged config to the config file",
-                ));
-            }
-        }
-        Err(InternalRefusal::EnvReapply(e)) => {
-            tracing::error!("Full-backup import: env overrides could not be re-applied: {e}");
-            return Err(BackupSecretApplyError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "failed to re-apply environment overrides after restoring backup secrets",
-            ));
-        }
-        Err(InternalRefusal::Transition(e)) => {
-            tracing::error!(
-                "Full-backup import: apply_config_transition failed: {}",
-                e.message
-            );
-            return Err(BackupSecretApplyError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "failed to rebuild engine after applying backup secrets",
-            ));
-        }
-        Err(InternalRefusal::Invalid { status, error }) => {
-            tracing::error!("Full-backup import: restored secrets refused: {error}");
-            return Err(BackupSecretApplyError::new(status, error));
-        }
-    }
-    if let BootstrapRestore::EnvPinned(var) = &hash_plan {
-        tracing::warn!(
-            "Full-backup import: {var} is set, so the admin password of the backup is not \
-             restored (the env var sets it at every start)"
-        );
-    }
-
-    if let (BootstrapRestore::Adopt(hash), Some(Some(authority))) = (&hash_plan, bootstrap) {
-        if let Err(e) =
-            super::config::password::install_bootstrap_hash(state, hash, headers, authority).await
-        {
-            tracing::error!("Full-backup import: bootstrap hash not restored: {e}");
-            return Err(BackupSecretApplyError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("config restored, but the admin password could not be written: {e}"),
-            ));
-        }
-        super::audit_log("restore_bootstrap_password", "admin", "bootstrap", headers);
-    }
-
-    Ok(hash_plan.note())
 }
 
 /// Phase B.4 of [`import_zip_full_backup`]: the OAuth client secret of
@@ -2072,13 +2166,12 @@ async fn import_backup_iam(
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
+    // The lock order: config OUTER, config DB INNER (as `commit_iam`). The config
+    // guard is held until the DB is locked, so no config write comes in between.
+    let cfg = state.config.read().await;
     let db = db.lock().await;
-
-    let current = state.iam_state.load_full();
-    let when_empty = current.when_empty();
     // A declarative config owns the users: its reconcile below sets them.
-    let declarative = {
-        let cfg = state.config.read().await;
+    let declarative =
         matches!(cfg.iam_mode, crate::config_sections::IamMode::Declarative).then(|| {
             crate::iam::snapshot_from_access(
                 &cfg.iam_users,
@@ -2087,8 +2180,11 @@ async fn import_backup_iam(
                 &cfg.group_mapping_rules,
                 &[],
             )
-        })
-    };
+        });
+    drop(cfg);
+
+    let current = state.iam_state.load_full();
+    let when_empty = current.when_empty();
     // A backup user with the bootstrap key would collide with the bootstrap
     // login. A GUI config stores the pair as a user in the restore itself.
     let bootstrap = match current.as_ref() {
@@ -3126,5 +3222,171 @@ mod review2_tests {
                 .unwrap();
         let expanded = serde_yaml::to_string(&tree).unwrap();
         assert!(expanded.contains(K), "{expanded}");
+    }
+
+    /// The S3 credential pair of backend `name`.
+    fn s3_pair(cfg: &Config, name: &str) -> (Option<String>, Option<String>) {
+        match &cfg
+            .backends
+            .iter()
+            .find(|b| b.name == name)
+            .unwrap()
+            .backend
+        {
+            BackendConfig::S3 {
+                access_key_id,
+                secret_access_key,
+                ..
+            } => (access_key_id.clone(), secret_access_key.clone()),
+            other => panic!("expected S3, got {other:?}"),
+        }
+    }
+
+    /// The merged restore (config.yaml, then secrets.json over it, in one
+    /// prepare) keeps the precedence of the two writes it replaced: a literal in
+    /// config.yaml that equals a secret env value stays (as that reference); any
+    /// other literal yields to secrets.json; a masked slot takes secrets.json.
+    #[test]
+    fn the_merged_restore_keeps_the_two_step_precedence() {
+        let s3 = |name: &str, pair: &str| {
+            format!("    - {{ name: {name}, type: s3, endpoint: 'https://{name}.example.test', region: eu-test-1{pair} }}\n")
+        };
+        let doc = |b: &str, c: &str, d: &str| {
+            format!(
+                "storage:\n  default_backend: a\n  backends:\n    - {{ name: a, type: filesystem, path: /srv/a }}\n{}{}{}",
+                s3("b", b),
+                s3("c", c),
+                s3("d", d)
+            )
+        };
+        let running = Config::from_yaml_str(&doc(
+            ", access_key_id: KB, secret_access_key: RUN-B",
+            ", access_key_id: KC, secret_access_key: RUN-C",
+            ", access_key_id: KD, secret_access_key: RUN-D",
+        ))
+        .unwrap();
+        // b: a literal equal to a secret env value; c: another literal; d: masked.
+        let backup = doc(
+            ", access_key_id: KB, secret_access_key: ENV-SECRET-VALUE",
+            ", access_key_id: KC, secret_access_key: LITERAL-C",
+            ", access_key_id: KD",
+        );
+        let pair = |k: &str, s: &str| SecretsStorage {
+            access_key_id: Some(k.into()),
+            secret_access_key: Some(s.into()),
+        };
+        let secrets = BackupSecrets {
+            storage_backends: BTreeMap::from([
+                ("b".into(), pair("KB", "FILE-B")),
+                ("c".into(), pair("KC", "FILE-C")),
+                ("d".into(), pair("KD", "FILE-D")),
+            ]),
+            ..Default::default()
+        };
+        let env =
+            |name: &str| (name == "DGP_SECRET_ACCESS_KEY").then(|| "ENV-SECRET-VALUE".to_string());
+        let (text, extra) =
+            hydrate_restore_doc(&backup, Some(&secrets), &env, &running.env_refs).unwrap();
+        let mut known = running.env_refs.clone();
+        known.merge(extra.clone());
+        let (incoming, warnings) =
+            crate::api::admin::config::parse_restore_document(&text, &known).unwrap();
+        let doc = crate::api::admin::config::RestoreDocument {
+            yaml: &text,
+            incoming,
+            warnings,
+            extra_env: &extra,
+        };
+        let mut plan = BootstrapRestore::Keep;
+        let merged = crate::api::admin::config::prepared_restore_config(
+            &running,
+            Some(doc),
+            Some(|cfg: &mut Config| secrets_edit(cfg, &secrets, None, &mut plan)),
+        )
+        .unwrap();
+        assert_eq!(
+            s3_pair(&merged, "b").1.as_deref(),
+            Some("ENV-SECRET-VALUE"),
+            "the env-sourced literal stays"
+        );
+        assert!(
+            merged
+                .env_refs
+                .template_at("/backends/[b]/secret_access_key")
+                .is_some(),
+            "and stays a reference"
+        );
+        assert_eq!(s3_pair(&merged, "c").1.as_deref(), Some("FILE-C"));
+        assert_eq!(s3_pair(&merged, "d").1.as_deref(), Some("FILE-D"));
+    }
+
+    /// U3: the password a failed restore puts back.
+    #[test]
+    fn a_failed_restore_puts_back_only_the_hash_it_installed() {
+        let installed = ("H-NEW".to_string(), "H-OLD".to_string());
+        assert_eq!(password_put_back(Some(&installed), "H-NEW"), Some("H-OLD"));
+        // A password change came after the install: it stays.
+        assert_eq!(password_put_back(Some(&installed), "H-OTHER"), None);
+        // Nothing installed (preserve-bootstrap, or the same hash): nothing put back.
+        assert_eq!(password_put_back(None, "H-NEW"), None);
+    }
+
+    /// B6: the IAM rollback is decided by the modes the restore committed.
+    #[test]
+    fn the_iam_rollback_follows_the_committed_modes() {
+        use crate::config_sections::IamMode::{Declarative, Gui};
+        assert!(iam_rollback_needed(Gui, Declarative, false));
+        assert!(iam_rollback_needed(Gui, Gui, true));
+        assert!(!iam_rollback_needed(Gui, Gui, false));
+        assert!(!iam_rollback_needed(Declarative, Declarative, false));
+        assert!(!iam_rollback_needed(Declarative, Gui, false));
+    }
+
+    /// U2: a refused restore carries its rows under the `/config/apply` names, and
+    /// a refusal without rows carries none.
+    #[tokio::test]
+    async fn a_refused_restore_names_its_rows_as_the_apply_does() {
+        let row_cfg = |path: &str| {
+            Config::from_yaml_str(&format!(
+                "storage:\n  backends:\n    - {{ name: default, type: filesystem, path: {path} }}\n"
+            ))
+            .unwrap()
+        };
+        let rows = row_cfg("/srv/new").storage_changes(&row_cfg("/srv/old"));
+        assert!(!rows.is_empty());
+        let refusal = crate::api::admin::config::RestoreRefusal {
+            step: crate::api::admin::config::RestoreStep::Commit,
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            error: "config refused".into(),
+            downgrades: Vec::new(),
+            storage: Some(crate::config::StorageRefusal {
+                storage_changes: rows,
+                storage_confirm_all: "all@abc".into(),
+            }),
+        };
+        let resp = refused_restore(refusal, true).into_response();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["storage_confirm_all"], "all@abc", "{v}");
+        assert_eq!(v["storage_changes"][0]["token"], "backend:default", "{v}");
+        assert_eq!(v["stage"], "apply_config_yaml");
+        assert!(v.get("encryption_downgrades").is_none(), "{v}");
+        let plain = crate::api::admin::config::RestoreRefusal {
+            step: crate::api::admin::config::RestoreStep::Secrets,
+            status: StatusCode::BAD_REQUEST,
+            error: "config refused: x".into(),
+            downgrades: Vec::new(),
+            storage: None,
+        };
+        let resp = refused_restore(plain, true).into_response();
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.get("storage_changes").is_none(), "{v}");
+        assert_eq!(v["stage"], "apply_secrets");
     }
 }

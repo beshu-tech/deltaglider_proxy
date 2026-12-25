@@ -91,19 +91,22 @@ impl BootstrapAuthority {
 /// THE place where a hash is installed, so THE place where the sessions of
 /// the old password end: every bootstrap session except the one in
 /// `headers` (the caller that makes the change stays signed in). Returns
-/// how many sessions ended. A failed write ends nothing.
+/// the hash it replaced and how many sessions ended. A failed write ends nothing.
 pub(crate) async fn install_bootstrap_hash(
     state: &AdminState,
     hash: &str,
     headers: &HeaderMap,
     _authority: &BootstrapAuthority,
-) -> std::io::Result<usize> {
+) -> std::io::Result<(String, usize)> {
     let state_file = std::path::Path::new(".deltaglider_bootstrap_hash");
     crate::config::write_bootstrap_hash_file(state_file, hash)?;
-    *state.password_hash.write() = hash.to_string();
+    let replaced = std::mem::replace(&mut *state.password_hash.write(), hash.to_string());
     state.config.write().await.bootstrap_password_hash = Some(hash.to_string());
     let keep = super::super::auth::extract_session_token(&state.sessions, headers);
-    Ok(state.sessions.revoke_bootstrap_except(keep.as_deref()))
+    Ok((
+        replaced,
+        state.sessions.revoke_bootstrap_except(keep.as_deref()),
+    ))
 }
 
 /// PUT /api/admin/password — change bootstrap password.
@@ -188,7 +191,7 @@ pub async fn change_password(
 
     // Installing the hash ends the other sessions; the caller's stays.
     let ended = match install_bootstrap_hash(&state, &new_hash, &headers, &authority).await {
-        Ok(n) => n,
+        Ok((_, n)) => n,
         Err(e) => {
             tracing::error!("Failed to persist new admin hash to disk: {}", e);
             return password_err(

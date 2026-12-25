@@ -21,8 +21,7 @@ use super::super::path_guard::AdminBucket;
 use super::super::{AdminError, AdminState};
 use super::document_level::ConfigApplyResponse;
 use super::write::{
-    self, Built, ConfigWrite, JobRules, Mode, Outcome, Rejection, ScrubEnv, ScrubMap, Stage,
-    Surface,
+    self, Built, ConfigWrite, Mode, Outcome, Rejection, ScrubEnv, ScrubMap, Stage, Surface,
 };
 use crate::bucket_policy::ClientBucket;
 use crate::config::{BackendConfig, Config, NamedBackendConfig};
@@ -373,7 +372,6 @@ async fn run_setup(
         mode,
         Some(headers),
         &no_env,
-        JobRules::Now,
         super::StorageJudge::judged(),
     );
     let bootstrap_keys_sign = !matches!(

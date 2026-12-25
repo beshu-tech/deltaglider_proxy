@@ -639,6 +639,25 @@ pub(crate) async fn enqueue(
         }
         return;
     };
+    // A bucket that the live config no longer encrypts (a later write stopped it) gets no job.
+    let encrypts = |bucket: &str| {
+        matches!(
+            crate::maintenance::resolve_desired(config, bucket),
+            Ok(crate::maintenance::DesiredEncryption::Proxy { .. })
+        )
+    };
+    for s in started.iter().filter(|s| !encrypts(&s.bucket)) {
+        warnings.push(format!(
+            "no re-encrypt job was queued for bucket '{}': the live configuration no longer \
+             encrypts it with a proxy key",
+            s.bucket
+        ));
+    }
+    let mut started: Vec<&mut ConversionStarted> =
+        started.iter_mut().filter(|s| encrypts(&s.bucket)).collect();
+    if started.is_empty() {
+        return;
+    }
     let purge = purge_requested(headers);
     let requests: Vec<QueuedReencrypt> = started
         .iter()
