@@ -675,10 +675,12 @@ test('6. config: export YAML, edit + Review & apply, persisted; env refs in YAML
   // The literal value applies.
   dlg = await importYaml(withLevel('deltaglider_proxy=warn'));
   await expect(dlg.getByRole('status').filter({ hasText: 'YAML is valid' })).toBeVisible({ timeout: 30_000 });
-  // A successful apply reloads the admin page so every panel re-fetches.
+  // The result shows first; closing the dialog reloads the admin page so every panel re-fetches.
+  await dlg.getByRole('button', { name: 'Apply and Persist' }).click();
+  await expect(dlg.getByText('Config applied')).toBeVisible({ timeout: 30_000 });
   await Promise.all([
     page.waitForEvent('load'),
-    dlg.getByRole('button', { name: 'Apply and Persist' }).click(),
+    dlg.getByRole('button', { name: 'Close', exact: true }).last().click(),
   ]);
   await expect(page.getByRole('heading', { level: 2, name: /^System/ })).toBeVisible({ timeout: 30_000 });
   const after = await exportYaml();

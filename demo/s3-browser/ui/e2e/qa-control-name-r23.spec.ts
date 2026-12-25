@@ -1,7 +1,8 @@
 /**
- * QA pass, an upload of a name with a control character (UX hunt r23, R23-3), against a real proxy
- * (scripts/qa-e2e.sh, bootstrap mode). The folder check gets a 400 from the proxy (a listing cannot echo the
- * character) and both interfaces say so in one plain sentence: no "Try again", no 500.
+ * QA pass, an upload of a name with a control character (UX hunt r23, R23-3, r24), against a real proxy
+ * (scripts/qa-e2e.sh, bootstrap mode). The UI lists with encoding-type=url, so the folder check answers 200
+ * (a plain listing cannot echo the character), the upload ends with no error and no "Try again", and the
+ * file shows in the listing with its control character marked.
  * Nightly; it skips itself without QA_REGRESSION=1. SHOTS=<dir> saves a screenshot of each check.
  */
 import { test, expect, type Page, proxy } from './fixtures';
@@ -12,7 +13,7 @@ const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.SHOTS;
-const SENTENCE = 'The name holds a control character (⟨U+0001⟩). Rename the file.';
+const LISTED = 'ctl⟨U+0001⟩one.txt';
 const NAME = 'ctl\u0001one.txt';
 
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
@@ -34,7 +35,7 @@ async function shot(page: Page, name: string) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
-test('next: the upload says the name holds a control character, with no retry', async ({ page, baseURL }) => {
+test('next: a name with a control character uploads and lists, with no error', async ({ page, baseURL }) => {
   await signIn(page, baseURL, 'next');
   const bucket = `ctln-${RUN}`;
   await makeBucket(bucket);
@@ -47,15 +48,14 @@ test('next: the upload says the name holds a control character, with no retry', 
   const dialog = page.getByRole('dialog', { name: 'Upload Files' });
   await dialog.locator('input[type=file]:not([webkitdirectory])').setInputFiles({ name: NAME, mimeType: 'text/plain', buffer: Buffer.from('x') });
   await dialog.getByRole('button', { name: /^Upload \d/ }).click();
-  const toast = page.getByText(SENTENCE);
-  await expect(toast.first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(LISTED).first()).toBeVisible({ timeout: 15_000 });
   await shot(page, 'r23-3-next-upload');
-  await expect(page.getByText(/Try again/)).toHaveCount(0);
+  await expect(page.getByText(/Try again|control character \(/)).toHaveCount(0);
   expect(statuses.length).toBeGreaterThan(0);
-  expect(statuses.every((s) => s === 400), `the folder check answers 400, not 500: ${statuses}`).toBe(true);
+  expect(statuses.every((s) => s === 200), `the folder check answers 200: ${statuses}`).toBe(true);
 });
 
-test('classic: the upload says the name holds a control character, with no retry', async ({ page, baseURL }) => {
+test('classic: a name with a control character uploads and lists, with no error', async ({ page, baseURL }) => {
   await signIn(page, baseURL, 'classic');
   const bucket = `ctlc-${RUN}`;
   await makeBucket(bucket);
@@ -63,7 +63,7 @@ test('classic: the upload says the name holds a control character, with no retry
   await page.getByRole('button', { name: 'Upload files', exact: true }).click({ timeout: 30_000 });
   await page.locator('input[type=file]').first().setInputFiles({ name: NAME, mimeType: 'text/plain', buffer: Buffer.from('x') });
   await page.getByRole('button', { name: /Upload \d+ files? to / }).click();
-  await expect(page.getByText(SENTENCE).first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(LISTED).first()).toBeVisible({ timeout: 15_000 });
   await shot(page, 'r23-3-classic-upload');
-  await expect(page.getByText(/Try again|cannot check the folder/)).toHaveCount(0);
+  await expect(page.getByText(/Try again|cannot check the folder|control character \(/)).toHaveCount(0);
 });
