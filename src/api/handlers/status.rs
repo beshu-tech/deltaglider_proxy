@@ -1086,10 +1086,10 @@ mod readiness_tests {
         (
             "src/api/admin/external_auth.rs",
             "StatusCode::SERVICE_UNAVAILABLE",
-            2,
+            3,
             Reach::PerRequest,
-            "one provider is not discovered yet; one OAuth sign-in while the IAM database \
-             is unconfirmed",
+            "one provider is not discovered yet (the authorize page and the failure class \
+             `ProviderNotReady`); one OAuth sign-in while the IAM database is unconfirmed",
         ),
         (
             "src/api/admin/objects.rs",

@@ -698,7 +698,7 @@ fn the_s3_plane_never_writes_a_record() {
 fn traffic_is_written_only_at_the_listed_files() {
     const LISTED: [(&str, usize); 11] = [
         ("src/api/admin/auth.rs", 9),
-        ("src/api/admin/external_auth.rs", 3),
+        ("src/api/admin/external_auth.rs", 4),
         ("src/api/admin/mod.rs", 2),
         ("src/api/admin/objects.rs", 4),
         ("src/api/auth.rs", 3),
