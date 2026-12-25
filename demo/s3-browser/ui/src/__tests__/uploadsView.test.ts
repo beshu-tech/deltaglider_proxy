@@ -25,6 +25,7 @@ test('a row says where its upload is, and why it failed in plain words', () => {
   expect(uploadRowStatus(item('completing'), NONE)).toBe('Finishing…');
   expect(uploadRowStatus(item('success'), NONE)).toBe('Uploaded');
   expect(uploadRowStatus(item('cancelled'), NONE)).toBe('Cancelled');
+  expect(uploadRowStatus(item('cancelled', { partsKept: true }), NONE)).toBe('Cancelled. The parts that were sent stay on the server until the server removes unfinished uploads');
   expect(uploadRowStatus(item('error', { error: new ApiError('Precondition Failed', 412, 'PreconditionFailed') }), NONE)).toBe('An object with this name appeared during the upload, so this file was not uploaded');
   expect(uploadRowStatus(item('error', { error: new Error('boom') }), NONE)).toMatch(/\S/);
 });

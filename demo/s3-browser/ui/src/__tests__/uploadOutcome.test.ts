@@ -40,6 +40,16 @@ test('the banner is success only when every file succeeded', () => {
   expect(queueOutcome([{ status: 'cancelled' }]).tone).toBe('cancelled');
 });
 
+test('a cancel whose parts stay on the server says so instead of "no files"', () => {
+  expect(outcomeHeadline(queueOutcome([{ status: 'cancelled' }]), 'd/').body).toBe('No files were uploaded.');
+  const kept = queueOutcome([{ status: 'cancelled', partsKept: true }, { status: 'cancelled' }]);
+  expect(kept.partsKept).toBe(1);
+  expect(outcomeHeadline(kept, 'd/')).toEqual({
+    title: 'Upload cancelled',
+    body: 'No files were uploaded. The parts of 1 file that were sent stay on the server until the server removes unfinished uploads.',
+  });
+});
+
 test('Retry only where it can help', () => {
   expect(canRetry({ status: 'error', retry: 'retry' })).toBe(true);
   expect(canRetry({ status: 'error', retry: 'after-fix' })).toBe(false);

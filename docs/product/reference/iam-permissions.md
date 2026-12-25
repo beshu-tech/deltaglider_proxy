@@ -33,13 +33,15 @@ A request with no matching Allow is implicitly denied.
 | Action | S3 operations |
 |--------|---------------|
 | `read` | GetObject, HeadObject, ListParts |
-| `write` | PutObject, CopyObject, CreateMultipartUpload, UploadPart, CompleteMultipartUpload |
-| `delete` | DeleteObject, DeleteObjects, AbortMultipartUpload |
+| `write` | PutObject, CopyObject, CreateMultipartUpload, UploadPart, CompleteMultipartUpload, AbortMultipartUpload |
+| `delete` | DeleteObject, DeleteObjects |
 | `list` | ListBuckets, ListObjectsV2, ListMultipartUploads, HeadBucket |
 | `admin` | CreateBucket, DeleteBucket, and every other bucket-level `PUT` or `DELETE` |
 | `*` | All actions |
 
 The proxy derives the action from the method and the path: a `GET` or `HEAD` of a key is `read`, and a `GET` or `HEAD` of a bucket is `list`. ListParts is a `GET` of the upload's key, so it needs `read`.
+
+AbortMultipartUpload needs `write` on the upload's key, not `delete`. An abort removes only the parts of an upload that is not complete, and it never removes an object that is already stored at the key. A user who can start an upload can therefore also cancel it, and the open upload stops counting toward that user's share of the open uploads (`DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT`).
 
 A user is an **admin** (admin GUI access, config changes) when at least one Allow rule has actions containing `*` or `admin` AND resources containing `*`. A Deny rule of the same shape (actions `*` or `admin`, resources `*`) removes the admin status. Direct rules and group rules count together.
 

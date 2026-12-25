@@ -4,12 +4,12 @@
  */
 import { keyPathError, normalizeDestPrefix } from '../components/destPrefix';
 import type { ToastMessage } from '../kit/logic';
-import { canRetry, LOST_RACE_TEXT, lostRace, queueOutcome } from '../uploadOutcome';
+import { canRetry, LOST_RACE_TEXT, lostRace, PARTS_KEPT_TEXT, queueOutcome } from '../uploadOutcome';
 import type { UploadQueueItem } from '../useUploadQueue';
 import { formatBytes, getFileName, quantity } from '../utils';
 import { failureText } from './errorText';
 
-type Row = Pick<UploadQueueItem, 'id' | 'key' | 'status' | 'percent' | 'transferredBytes' | 'totalBytes' | 'error' | 'retry'>;
+type Row = Pick<UploadQueueItem, 'id' | 'key' | 'status' | 'percent' | 'transferredBytes' | 'totalBytes' | 'error' | 'retry' | 'partsKept'>;
 
 const files = (n: number) => quantity(n, 'file');
 
@@ -54,7 +54,7 @@ export function uploadRowStatus(item: Row, awaiting: ReadonlySet<string>): strin
     case 'success':
       return 'Uploaded';
     case 'cancelled':
-      return 'Cancelled';
+      return item.partsKept ? `Cancelled. ${PARTS_KEPT_TEXT}` : 'Cancelled';
     default:
       return lostRace(item.error) ? LOST_RACE_TEXT : failureText(item.error, 'The upload failed');
   }

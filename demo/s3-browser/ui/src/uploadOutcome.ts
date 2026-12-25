@@ -124,7 +124,12 @@ export function uploadButtonLabel(ready: number, destination: string | null): st
 export interface QueuedFile {
   status: UploadStatus;
   retry?: UploadRetryAdvice;
+  partsKept?: boolean;
 }
+
+const UNTIL_REMOVED = 'stay on the server until the server removes unfinished uploads';
+/** Why a cancelled file still uses space: the server refused the abort. */
+export const PARTS_KEPT_TEXT = `The parts that were sent ${UNTIL_REMOVED}`;
 
 /** Pure: the state of one queued file in the outcome model. */
 export function fileState(status: UploadStatus): 'uploading' | 'done' | 'failed' | 'cancelled' {
@@ -162,6 +167,8 @@ export interface QueueOutcome {
   cancelled: number;
   /** Failed files that a retry can fix (transient errors). */
   retryable: number;
+  /** Cancelled files whose parts stay on the server. */
+  partsKept: number;
   /**
    * `running` while any file is queued or uploading; then `success` only
    * when EVERY file succeeded, `partial` when some did, `failed` when none
@@ -172,11 +179,12 @@ export interface QueueOutcome {
 
 /** Pure: the outcome of the upload queue. */
 export function queueOutcome(items: QueuedFile[]): QueueOutcome {
-  const o = { total: items.length, uploading: 0, done: 0, failed: 0, cancelled: 0, retryable: 0 };
+  const o = { total: items.length, uploading: 0, done: 0, failed: 0, cancelled: 0, retryable: 0, partsKept: 0 };
   for (const item of items) {
     const s = fileState(item.status);
     o[s] += 1;
     if (s === 'failed' && canRetry(item)) o.retryable += 1;
+    if (s === 'cancelled' && item.partsKept) o.partsKept += 1;
   }
   let tone: QueueOutcome['tone'];
   if (o.total === 0) tone = 'idle';
@@ -207,7 +215,12 @@ export function outcomeHeadline(o: QueueOutcome, destination: string): { title: 
     case 'failed':
       return { title: 'No files were uploaded', body: `${notDone}. The list below says why.` };
     case 'cancelled':
-      return { title: 'Upload cancelled', body: 'No files were uploaded.' };
+      return {
+        title: 'Upload cancelled',
+        body: o.partsKept === 0
+          ? 'No files were uploaded.'
+          : `No files were uploaded. The parts of ${files(o.partsKept)} that were sent ${UNTIL_REMOVED}.`,
+      };
     default:
       return { title: '', body: '' };
   }

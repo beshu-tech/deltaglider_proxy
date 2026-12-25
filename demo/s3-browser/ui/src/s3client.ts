@@ -14,6 +14,7 @@ import {
   CreateBucketCommand,
   HeadBucketCommand,
   DeleteBucketCommand,
+  AbortMultipartUploadCommand,
 } from '@aws-sdk/client-s3';
 import { encryptedAtRestText } from './bucketEncryption';
 import { Upload } from '@aws-sdk/lib-storage';
@@ -567,6 +568,24 @@ export interface UploadTelemetry {
   currentPart: number | null;
   elapsedMs: number;
   updatedAtMs: number;
+  /** A cancel whose abort the server refused: the parts sent so far stay on the server. */
+  partsKept?: boolean;
+}
+
+/**
+ * After a cancel: abort the started multipart upload and read the answer.
+ * True when the parts stay on the server.
+ */
+async function partsStayAfterCancel(bucket: string, key: string, uploadId: string | undefined): Promise<boolean> {
+  if (!uploadId) return false;
+  try {
+    await sendCommand(new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId: uploadId }), `Cancel the upload of ${key}`);
+    return false;
+  } catch (err) {
+    // NoSuchUpload: another abort removed it. InvalidRequest: it is being completed, no parts stay.
+    const code = err instanceof ApiError ? err.code : undefined;
+    return code !== 'NoSuchUpload' && code !== 'InvalidRequest';
+  }
 }
 
 interface UploadProgressEvent {
@@ -639,12 +658,13 @@ export async function uploadObject(
 
   // An abort before this point has no listener to fire: honour it now.
   options.signal?.throwIfAborted();
+  let upload: Upload | undefined;
   try {
     emitTelemetry(options.onTelemetry, lastTelemetry);
     // Managed upload uses multipart automatically for large payloads and
     // retries failed parts individually (critical for long uploads through
     // flaky gateways/proxies).
-    const upload = new Upload({
+    upload = new Upload({
       client: getClient(),
       params: {
         Bucket: options.bucket,
@@ -658,8 +678,9 @@ export async function uploadObject(
       leavePartsOnError: false,
     });
     if (options.signal) {
+      const started = upload;
       options.signal.addEventListener('abort', () => {
-        void upload.abort();
+        void started.abort();
       }, { once: true });
     }
     upload.on('httpUploadProgress', (progress: UploadProgressEvent) => {
@@ -717,10 +738,13 @@ export async function uploadObject(
     });
     return (output as unknown as Record<symbol, WriteFacts | undefined>)[WRITE_FACTS] ?? {};
   } catch (err) {
-    const atMs = nowMs();
     if (options.signal?.aborted) {
+      // lib-storage aborts in the background and drops the answer: send our own and read it.
+      const partsKept = await partsStayAfterCancel(options.bucket, key, upload?.uploadId);
+      const atMs = nowMs();
       emitTelemetry(options.onTelemetry, {
         ...lastTelemetry,
+        ...(partsKept ? { partsKept } : {}),
         status: 'cancelled',
         inFlightParts: 0,
         activeConnections: 0,
@@ -729,6 +753,7 @@ export async function uploadObject(
       });
       return;
     }
+    const atMs = nowMs();
     emitTelemetry(options.onTelemetry, {
       ...lastTelemetry,
       status: 'error',

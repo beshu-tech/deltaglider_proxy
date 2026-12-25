@@ -709,9 +709,10 @@ fn httpdate(t: SystemTime) -> String {
 /// operation name plus the path level s3s parsed.
 fn expected_action(op: &str, path: &S3Path, method: &Method) -> Option<S3Action> {
     let read = ["Get", "Head", "List"].iter().any(|p| op.starts_with(p));
-    let delete = op.starts_with("Delete") || op.starts_with("Abort");
+    let delete = op.starts_with("Delete");
+    // AbortMultipartUpload removes only unfinished parts: a write.
     let write = [
-        "Put", "Create", "Upload", "Complete", "Copy", "Restore", "Select", "Write",
+        "Put", "Create", "Upload", "Complete", "Copy", "Restore", "Select", "Write", "Abort",
     ]
     .iter()
     .any(|p| op.starts_with(p));
@@ -1435,6 +1436,26 @@ fn table() -> Vec<(&'static str, RawRequest, Expect)> {
             req(
                 Method::DELETE,
                 "/alpha-bucket/k?uploadId=u1",
+                &[],
+                v4(ALICE),
+            ),
+            Any,
+        ),
+        (
+            "abort multipart by x-id",
+            req(
+                Method::DELETE,
+                "/alpha-bucket/k?x-id=AbortMultipartUpload&uploadId=u1",
+                &[],
+                v4(ALICE),
+            ),
+            Any,
+        ),
+        (
+            "delete object by x-id with an upload id",
+            req(
+                Method::DELETE,
+                "/alpha-bucket/k?x-id=DeleteObject&uploadId=u1",
                 &[],
                 v4(ALICE),
             ),
@@ -2472,6 +2493,9 @@ async fn s3_op_names_the_operation_s3s_runs_for_every_routing_name() {
             "x-id=GetObject&x-id=GetObject",
             "acl&tagging",
             "uploads&delete",
+            "uploadId=u",
+            "x-id=DeleteObject&uploadId=u",
+            "x-id=AbortMultipartUpload&uploadId=u",
         ]
         .map(str::to_string),
     );

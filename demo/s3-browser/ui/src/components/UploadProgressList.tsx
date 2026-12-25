@@ -17,7 +17,7 @@ import type { UploadQueueItem } from '../useUploadQueue';
 import { uploadDisplayPath } from '../uploadTelemetry';
 import TruncatedName from './TruncatedName';
 import { plainError } from '../plainError';
-import { canRetry, fileState, LOST_RACE_TEXT, lostRace } from '../uploadOutcome';
+import { canRetry, fileState, LOST_RACE_TEXT, lostRace, PARTS_KEPT_TEXT } from '../uploadOutcome';
 import { OVERWRITE_ANSWERS } from '../overwriteWords';
 import { CARD_RADIUS, SPACE } from './shared-styles';
 import { tint } from '../themeVars';
@@ -280,6 +280,8 @@ const UploadRow = memo(function UploadRow({
           {averageSpeedBytesPerSec > 0 && <span style={facts}>{formatSpeed(averageSpeedBytesPerSec)}</span>}
         </div>
       )}
+
+      {item.status === 'cancelled' && item.partsKept && <Text style={words}>{PARTS_KEPT_TEXT}</Text>}
 
       {failure && (
         <Text role="alert" style={{ ...words, color: accentRed }}>

@@ -88,6 +88,15 @@ pub fn authz_target<'a>(
     if batch_delete {
         action = S3Action::Delete;
     }
+    // AbortMultipartUpload removes only unfinished parts: `write` on the key.
+    // Ask s3s's own op resolution (an `x-id` can name DeleteObject next to an
+    // `uploadId`); a DELETE object op reads no header.
+    if *method == axum::http::Method::DELETE
+        && crate::api::s3_op::s3_op(method, target, &axum::http::HeaderMap::new()).name()
+            == Some("AbortMultipartUpload")
+    {
+        action = S3Action::Write;
+    }
     AuthzTarget {
         action,
         bucket,
@@ -289,6 +298,41 @@ mod tests {
         assert_eq!(at("/b/k", "uploads&delete"), (S3Action::Write, false));
         assert_eq!(at("/b", "delete"), (S3Action::Delete, true));
         assert_eq!(at("/b", "%64elete"), (S3Action::Delete, true));
+    }
+
+    /// AbortMultipartUpload needs `write` on the key: it removes only
+    /// unfinished parts. The op comes from `s3_op`, so `x-id=DeleteObject`
+    /// with an `uploadId` stays a delete.
+    #[test]
+    fn abort_multipart_upload_is_a_write() {
+        use crate::api::request_target::RequestTarget;
+        let at = |path: &str, query: &str| {
+            let t = RequestTarget::parse(path, Some(query)).unwrap();
+            authz_target(&axum::http::Method::DELETE, &t).action
+        };
+        assert_eq!(at("/b/k", "uploadId=u1"), S3Action::Write);
+        assert_eq!(
+            at("/b/k", "x-id=AbortMultipartUpload&uploadId=u1"),
+            S3Action::Write
+        );
+        assert_eq!(
+            at("/b/k", "x-id=DeleteObject&uploadId=u1"),
+            S3Action::Delete
+        );
+        assert_eq!(
+            at("/b/k", "uploadId=u1&x-id=DeleteObject"),
+            S3Action::Delete
+        );
+        assert_eq!(
+            at(
+                "/b/k",
+                "x-id=AbortMultipartUpload&x-id=AbortMultipartUpload&uploadId=u1"
+            ),
+            S3Action::Delete
+        );
+        assert_eq!(at("/b/k", ""), S3Action::Delete);
+        assert_eq!(at("/b/k", "versionId=v"), S3Action::Delete);
+        assert_eq!(at("/b", "uploadId=u1"), S3Action::Admin);
     }
 
     #[test]

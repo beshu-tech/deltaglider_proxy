@@ -56,3 +56,11 @@ test('a queue of 1000 files puts only the visible rows in the DOM', () => {
   expect(screen.getByRole('listitem', { name: /f0\.txt/ })).toBeInTheDocument();
   expect(screen.queryByRole('listitem', { name: /f999\.txt/ })).toBeNull();
 });
+
+test('a cancelled row whose parts stay on the server says so', () => {
+  const kept = { ...item(1), status: 'cancelled' as const, partsKept: true };
+  render(<UploadProgressList queue={[item(0), kept]} onCancelUpload={noop} onRetryUpload={noop} {...colors} />);
+  const row = screen.getByRole('listitem', { name: /f1\.txt/ });
+  expect(row).toHaveTextContent('The parts that were sent stay on the server until the server removes unfinished uploads');
+  expect(screen.getByRole('listitem', { name: /f0\.txt/ })).not.toHaveTextContent('stay on the server');
+});

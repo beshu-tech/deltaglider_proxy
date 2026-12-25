@@ -903,3 +903,172 @@ async fn delta_facts_only_for_a_reader_of_the_whole_folder() {
     assert!(!key_reader.contains_key("dg-note"), "{key_reader:?}");
     assert!(key_reader.contains_key("dg-file-size"), "{key_reader:?}");
 }
+
+// ============================================================================
+// AbortMultipartUpload needs `write` on the key
+// ============================================================================
+
+/// Open uploads of `client` on bucket-b.
+async fn open_uploads(client: &aws_sdk_s3::Client) -> Vec<String> {
+    client
+        .list_multipart_uploads()
+        .bucket("bucket-b")
+        .send()
+        .await
+        .expect("ListMultipartUploads")
+        .uploads()
+        .iter()
+        .filter_map(|u| u.upload_id().map(str::to_string))
+        .collect()
+}
+
+async fn start_upload(client: &aws_sdk_s3::Client, key: &str) -> Result<String, String> {
+    let create = client
+        .create_multipart_upload()
+        .bucket("bucket-b")
+        .key(key)
+        .send()
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let id = create.upload_id().unwrap().to_string();
+    client
+        .upload_part()
+        .bucket("bucket-b")
+        .key(key)
+        .upload_id(&id)
+        .part_number(1)
+        .body(ByteStream::from(vec![7u8; 1024]))
+        .send()
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(id)
+}
+
+/// A writer without `delete` aborts its own upload, and the slot it held in
+/// its share of the open uploads is free again.
+#[tokio::test]
+async fn writer_aborts_own_upload_and_frees_its_share() {
+    common::expect_throttling_only("a second upload over the limit of one is 503 SlowDown");
+    let h = IamTestHarness::setup_with_env(&[("DGP_MAX_MULTIPART_UPLOADS", "1")]).await;
+    let writer = h.client_for(&h.writer_user).await;
+
+    let id = start_upload(&writer, "mpu/abort.bin").await.unwrap();
+    let refused = start_upload(&writer, "mpu/second.bin").await;
+    assert!(refused.is_err(), "the limit holds one upload: {refused:?}");
+
+    let raw = common::S3Http::signed(
+        &h.writer_user.access_key_id,
+        &h.writer_user.secret_access_key,
+    )
+    .delete(format!(
+        "{}/bucket-b/mpu/abort.bin?uploadId={id}",
+        h.server.endpoint()
+    ))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(raw.status().as_u16(), 204, "{}", raw.text().await.unwrap());
+    assert!(open_uploads(&writer).await.is_empty());
+
+    let again = start_upload(&writer, "mpu/second.bin").await;
+    assert!(
+        again.is_ok(),
+        "the share is free after the abort: {again:?}"
+    );
+}
+
+/// An abort removes only the unfinished parts: an object already stored at
+/// the key stays byte-equal.
+#[tokio::test]
+async fn writer_abort_leaves_the_stored_object_whole() {
+    let h = IamTestHarness::setup().await;
+    let admin = h.client_for(&h.admin_user).await;
+    let stored: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+    admin
+        .put_object()
+        .bucket("bucket-b")
+        .key("mpu/kept.bin")
+        .body(ByteStream::from(stored.clone()))
+        .send()
+        .await
+        .unwrap();
+
+    let writer = h.client_for(&h.writer_user).await;
+    let id = start_upload(&writer, "mpu/kept.bin").await.unwrap();
+    writer
+        .abort_multipart_upload()
+        .bucket("bucket-b")
+        .key("mpu/kept.bin")
+        .upload_id(&id)
+        .send()
+        .await
+        .expect("a writer aborts its own upload");
+
+    let body = admin
+        .get_object()
+        .bucket("bucket-b")
+        .key("mpu/kept.bin")
+        .send()
+        .await
+        .unwrap()
+        .body
+        .collect()
+        .await
+        .unwrap()
+        .into_bytes();
+    assert_eq!(body.as_ref(), stored.as_slice());
+}
+
+/// `x-id=DeleteObject` next to an `uploadId` is a DeleteObject in s3s: a
+/// principal with `write` and no `delete` is still refused, and the object stays.
+#[tokio::test]
+async fn delete_object_by_operation_id_with_an_upload_id_needs_delete() {
+    let h = IamTestHarness::setup().await;
+    seed_object(&h, "bucket-b", "mpu/xid.bin").await;
+    let writer = h.client_for(&h.writer_user).await;
+    let id = start_upload(&writer, "mpu/xid.bin").await.unwrap();
+
+    let raw = common::S3Http::signed(
+        &h.writer_user.access_key_id,
+        &h.writer_user.secret_access_key,
+    )
+    .delete(format!(
+        "{}/bucket-b/mpu/xid.bin?x-id=DeleteObject&uploadId={id}",
+        h.server.endpoint()
+    ))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(raw.status().as_u16(), 403, "{}", raw.text().await.unwrap());
+    let admin = h.client_for(&h.admin_user).await;
+    assert!(head_succeeds(&admin, "bucket-b", "mpu/xid.bin").await);
+    assert_eq!(open_uploads(&writer).await, vec![id]);
+}
+
+/// A principal with `delete` and no `write` on the key cannot abort.
+#[tokio::test]
+async fn delete_only_principal_cannot_abort() {
+    let h = IamTestHarness::setup().await;
+    let admin_client = admin_http_client(&h.server.endpoint()).await;
+    let deleter = create_iam_user(
+        &admin_client,
+        &h.server,
+        "deleter_user",
+        vec![json!({"effect": "Allow", "actions": ["delete"], "resources": ["bucket-b/*"]})],
+    )
+    .await;
+    let writer = h.client_for(&h.writer_user).await;
+    let id = start_upload(&writer, "mpu/other.bin").await.unwrap();
+
+    let result = h
+        .client_for(&deleter)
+        .await
+        .abort_multipart_upload()
+        .bucket("bucket-b")
+        .key("mpu/other.bin")
+        .upload_id(&id)
+        .send()
+        .await;
+    assert!(result.is_err(), "delete alone does not abort an upload");
+    assert_eq!(open_uploads(&writer).await, vec![id]);
+}

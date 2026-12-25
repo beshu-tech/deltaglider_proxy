@@ -46,6 +46,8 @@ export interface UploadQueueItem {
   retry?: UploadRetryAdvice;
   /** Send `If-None-Match: *`: the write fails rather than replace an object. */
   ifNoneMatch?: boolean;
+  /** Cancelled, and the server refused the abort: the parts sent so far stay there. */
+  partsKept?: boolean;
 }
 
 /** Where `addFiles` puts a batch, instead of the hook's destination and the active bucket. */
@@ -81,6 +83,7 @@ function withTelemetry(item: UploadQueueItem, telemetry: UploadTelemetry): Uploa
         : item.completingSinceMs,
     durationMs: telemetry.elapsedMs,
     error: telemetry.status === 'error' ? item.error : undefined,
+    partsKept: telemetry.partsKept,
   };
 }
 
@@ -162,6 +165,7 @@ export default function useUploadQueue(destination: string) {
       ...entry,
       status: 'uploading',
       error: undefined,
+      partsKept: undefined,
       startedAtMs: Date.now(),
       completingSinceMs: null,
       updatedAtMs: Date.now(),
