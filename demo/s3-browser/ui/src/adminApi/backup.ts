@@ -125,7 +125,7 @@ export async function legacyBackupBody(file: Blob): Promise<Record<string, unkno
 }
 
 /** The sentence of a restore whose confirmation the user did not give: storage rows first, else downgrades. */
-export function restoreNotConfirmed(e: ConfirmableRefusal): string {
+function restoreNotConfirmed(e: ConfirmableRefusal): string {
   return storageRows(e.refusal).length > 0 ? RESTORE_NOT_CONFIRMED : RESTORE_DOWNGRADE_NOT_CONFIRMED;
 }
 
