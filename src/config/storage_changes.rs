@@ -430,7 +430,8 @@ impl Config {
     /// THE backend that serves the stored objects of bucket `name` (configured in `old`)
     /// under this config. Fixed storage → its backend. Else the router's pick: the first
     /// backend of its round for this name (real bucket = name, no alias owns it) at the old
-    /// location (place + access key id), since any such backend finds the bucket. Else `None`.
+    /// PLACE, since any such backend may find the bucket (another key of one account sees it
+    /// too). It serves only with the old access key id as well; another key → `None`.
     pub(crate) fn serving_backend_after(&self, old: &Config, name: &str) -> Option<String> {
         if let Some((backend, _)) = self.bucket_storage(name) {
             return Some(backend);
@@ -451,7 +452,11 @@ impl Config {
             &real,
         )
         .into_iter()
-        .find(|b| self.location_of(b).as_ref() == Some(&place))
+        .find_map(|b| {
+            let loc = self.location_of(&b)?;
+            (loc.place == place.place).then_some((b, loc))
+        })
+        .and_then(|(b, loc)| (loc == place).then_some(b))
     }
 
     /// The prints that read the configured bucket `name` (of `old`) under this config: at the

@@ -1043,3 +1043,68 @@ fn a_dropped_pin_with_a_same_place_default_is_judged_at_that_default() {
     let refused = new.dropped_bucket_keys(&old, &[], &[]);
     assert_eq!(refused.len(), 1, "{refused:?}");
 }
+
+/// An S3 backend line at one endpoint, signed by `key`, with optional encryption.
+fn s3_at(name: &str, key: &str, enc: &str) -> String {
+    let enc = if enc.is_empty() {
+        String::new()
+    } else {
+        format!(", encryption: {enc}")
+    };
+    format!("    - {{ name: {name}, type: s3, endpoint: \"https://s3.example.test\", region: eu, access_key_id: {key}, secret_access_key: SK{enc} }}\n")
+}
+
+#[test]
+fn a_same_endpoint_backend_with_another_key_earlier_in_the_round_refuses() {
+    let k1 = aes(K1, "k1");
+    let old = cfg(&format!(
+        "  backends:\n{}  buckets:\n    x: {{ encryption: {k1} }}\n",
+        s3_at("enc", "AKA", "")
+    ));
+    // Another key of the same account may see bucket x: the router can stop at `aaa`.
+    let new = cfg(&format!(
+        "  default_backend: aaa\n  backends:\n{}{}",
+        s3_at("aaa", "AKB", ""),
+        s3_at("enc", "AKA", &k1)
+    ));
+    assert_eq!(new.serving_backend_after(&old, "x"), None);
+    let refused = new.dropped_bucket_keys(&old, &[], &[]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains("no backend at the same place serves its objects"),
+        "{}",
+        refused[0]
+    );
+    assert!(new
+        .dropped_bucket_keys(&old, &["k1".to_string()], &[])
+        .is_empty());
+}
+
+#[test]
+fn a_same_endpoint_backend_with_the_same_key_earlier_in_the_round_serves() {
+    let k1 = aes(K1, "k1");
+    let old = cfg(&format!(
+        "  backends:\n{}  buckets:\n    x: {{ encryption: {k1} }}\n",
+        s3_at("enc", "AKA", "")
+    ));
+    let new = cfg(&format!(
+        "  default_backend: aaa\n  backends:\n{}{}",
+        s3_at("aaa", "AKA", &k1),
+        s3_at("enc", "AKA", "")
+    ));
+    assert_eq!(new.serving_backend_after(&old, "x").as_deref(), Some("aaa"));
+    assert!(new.dropped_bucket_keys(&old, &[], &[]).is_empty());
+}
+
+#[test]
+fn a_same_place_default_that_an_alias_skips_leaves_the_old_backend_serving() {
+    let old = enc_alone_x_keyed();
+    let k1 = aes(K1, "k1");
+    let new = fs(
+        "plain",
+        &[("enc", "/srv/p", &k1), ("plain", "/srv/p", "")],
+        "  buckets:\n    y: { backend: plain, alias: x }\n",
+    );
+    assert_eq!(new.serving_backend_after(&old, "x").as_deref(), Some("enc"));
+    assert!(new.dropped_bucket_keys(&old, &[], &[]).is_empty());
+}
