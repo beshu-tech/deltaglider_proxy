@@ -42,7 +42,7 @@ storage:
       type: filesystem
       path: {}
   buckets:
-    b:
+    bkt:
       backend: local-disk
     nocomp:
       backend: local-disk
@@ -57,7 +57,7 @@ storage:
         .unwrap()
         .with_census(Some(usage.clone()));
     let engine = adapt(engine);
-    engine.create_bucket("b").await.unwrap();
+    engine.create_bucket("bkt").await.unwrap();
     engine.create_bucket("nocomp").await.unwrap();
     Harness {
         _tmp: tmp,
@@ -162,7 +162,7 @@ async fn put_as(
 }
 
 async fn put(h: &Harness, path: Path, key: &str, data: &[u8]) -> StoreResult {
-    put_as(h, path, "b", key, data, None)
+    put_as(h, path, "bkt", key, data, None)
         .await
         .unwrap_or_else(|e| panic!("{path:?} {key}: {e}"))
 }
@@ -179,8 +179,8 @@ async fn has_reference(h: &Harness, bucket: &str, dsid: &str) -> bool {
 async fn variants(h: &Harness, dsid: &str, filename: &str) -> (bool, bool) {
     let s = h.engine.storage();
     (
-        s.get_delta_metadata("b", dsid, filename).await.is_ok(),
-        s.get_passthrough_metadata("b", dsid, filename)
+        s.get_delta_metadata("bkt", dsid, filename).await.is_ok(),
+        s.get_passthrough_metadata("bkt", dsid, filename)
             .await
             .is_ok(),
     )
@@ -210,8 +210,8 @@ async fn a_key_that_is_not_delta_eligible_is_passthrough_without_a_baseline() {
         assert_eq!(r.metadata.storage_info.label(), "passthrough", "{path:?}");
         assert_eq!(r.stored_size, v.len() as u64, "{path:?}");
         assert_eq!(r.reference_created_bytes, 0, "{path:?}");
-        assert!(!has_reference(&h, "b", "img").await, "{path:?}");
-        assert_eq!(read_back(&h, "b", "img/a.jpg").await, v, "{path:?}");
+        assert!(!has_reference(&h, "bkt", "img").await, "{path:?}");
+        assert_eq!(read_back(&h, "bkt", "img/a.jpg").await, v, "{path:?}");
     }
 }
 
@@ -240,7 +240,7 @@ async fn baseline_then_delta_then_passthrough_sibling() {
         let r1 = put(&h, path, "rel/a.zip", &v1).await;
         assert_eq!(r1.metadata.storage_info.label(), "delta", "{path:?}");
         assert_eq!(r1.reference_created_bytes, v1.len() as u64, "{path:?}");
-        assert!(has_reference(&h, "b", "rel").await, "{path:?}");
+        assert!(has_reference(&h, "bkt", "rel").await, "{path:?}");
 
         let v2 = near(&v1);
         let r2 = put(&h, path, "rel/b.zip", &v2).await;
@@ -251,10 +251,10 @@ async fn baseline_then_delta_then_passthrough_sibling() {
         let v3 = noise(3, 200_000);
         let r3 = put(&h, path, "rel/c.zip", &v3).await;
         assert_eq!(r3.metadata.storage_info.label(), "passthrough", "{path:?}");
-        assert!(has_reference(&h, "b", "rel").await, "{path:?}");
+        assert!(has_reference(&h, "bkt", "rel").await, "{path:?}");
 
         for (key, v) in [("rel/a.zip", &v1), ("rel/b.zip", &v2), ("rel/c.zip", &v3)] {
-            assert_eq!(&read_back(&h, "b", key).await, v, "{path:?} {key}");
+            assert_eq!(&read_back(&h, "bkt", key).await, v, "{path:?} {key}");
         }
     }
 }
@@ -285,7 +285,11 @@ async fn an_overwrite_that_changes_strategy_removes_the_old_variant() {
             (true, false),
             "{path:?}"
         );
-        assert_eq!(read_back(&h, "b", "rel/b.zip").await, near(&v1), "{path:?}");
+        assert_eq!(
+            read_back(&h, "bkt", "rel/b.zip").await,
+            near(&v1),
+            "{path:?}"
+        );
     }
 }
 
@@ -302,8 +306,10 @@ async fn metadata_is_stored_on_every_strategy() {
             ("rel/c.zip", noise(3, 200_000), "passthrough"),
             ("img/a.jpg", noise(4, 1000), "passthrough"),
         ] {
-            let r = put_as(&h, path, "b", key, &data, Some(mpe)).await.unwrap();
-            let head = h.engine.head("b", key).await.unwrap();
+            let r = put_as(&h, path, "bkt", key, &data, Some(mpe))
+                .await
+                .unwrap();
+            let head = h.engine.head("bkt", key).await.unwrap();
             assert_eq!(head.storage_info.label(), label, "{path:?} {key}");
             assert_eq!(r.metadata.storage_info.label(), label, "{path:?} {key}");
             assert_eq!(head.file_size, data.len() as u64, "{path:?} {key}");
@@ -336,7 +342,7 @@ async fn a_single_put_etag_is_the_body_md5() {
             ("img/a.jpg", noise(4, 1000)),
         ] {
             put(&h, path, key, &data).await;
-            let head = h.engine.head("b", key).await.unwrap();
+            let head = h.engine.head("bkt", key).await.unwrap();
             let md5 = hex::encode(Md5::digest(&data));
             assert_eq!(head.etag(), format!("\"{md5}\""), "{path:?} {key}");
         }
@@ -359,8 +365,8 @@ async fn usage_accounting_is_the_same_on_both_paths() {
         put(&a, Path::Buffered, key, data).await;
         put(&b, Path::Spooled, key, data).await;
     }
-    assert_eq!(row(&a, "b").0, 4);
-    assert_eq!(row(&a, "b"), row(&b, "b"));
+    assert_eq!(row(&a, "bkt").0, 4);
+    assert_eq!(row(&a, "bkt"), row(&b, "bkt"));
 }
 
 // ---- One rollback rule for both paths (R11). These failed on the streaming
@@ -376,12 +382,12 @@ async fn a_fresh_baseline_whose_ratio_loses_is_removed() {
         let tiny = b"sixteen bytes!!!".to_vec();
         let r = put(&h, path, "rel/a.zip", &tiny).await;
         assert_eq!(r.metadata.storage_info.label(), "passthrough", "{path:?}");
-        assert!(!has_reference(&h, "b", "rel").await, "{path:?}");
+        assert!(!has_reference(&h, "bkt", "rel").await, "{path:?}");
         assert_eq!(r.reference_created_bytes, 0, "{path:?}: removed baseline");
-        assert_eq!(read_back(&h, "b", "rel/a.zip").await, tiny, "{path:?}");
+        assert_eq!(read_back(&h, "bkt", "rel/a.zip").await, tiny, "{path:?}");
         // The counter holds the one passthrough object, no baseline bytes.
         assert_eq!(
-            row(&h, "b"),
+            row(&h, "bkt"),
             (1, tiny.len() as u64, tiny.len() as u64),
             "{path:?}"
         );
@@ -397,15 +403,15 @@ async fn a_failed_put_removes_its_fresh_baseline() {
         let all = h.engine.codec_semaphore.available_permits() as u32;
         let busy = h.engine.codec_semaphore.acquire_many(all).await.unwrap();
         let v1 = noise(1, 200_000);
-        let r = put_as(&h, path, "b", "rel/a.zip", &v1, None).await;
+        let r = put_as(&h, path, "bkt", "rel/a.zip", &v1, None).await;
         assert!(
             matches!(r, Err(EngineError::Overloaded(_))),
             "{path:?}: {r:?}"
         );
-        assert!(!has_reference(&h, "b", "rel").await, "{path:?}");
+        assert!(!has_reference(&h, "bkt", "rel").await, "{path:?}");
         drop(busy);
         put(&h, path, "rel/a.zip", &v1).await;
-        assert_eq!(read_back(&h, "b", "rel/a.zip").await, v1, "{path:?}");
+        assert_eq!(read_back(&h, "bkt", "rel/a.zip").await, v1, "{path:?}");
     }
 }
 
@@ -422,7 +428,7 @@ async fn a_single_put_stores_no_multipart_etag() {
             ("img/a.jpg", noise(4, 1000)),
         ] {
             put(&h, path, key, &data).await;
-            let head = h.engine.head("b", key).await.unwrap();
+            let head = h.engine.head("bkt", key).await.unwrap();
             assert_eq!(head.multipart_etag, None, "{path:?} {key}");
         }
     }
@@ -601,18 +607,18 @@ async fn a_delta_larger_than_its_body_stores_the_body_whole() {
     let threshold = 64 * 1024;
     cfg.tuning.spool_threshold_bytes = Some(threshold);
     let engine = DeltaGliderEngine::new(&cfg, None).await.unwrap();
-    engine.create_bucket("b").await.unwrap();
+    engine.create_bucket("bkt").await.unwrap();
     let permit = crate::maintenance::gate::Admitted::for_test();
     let base = noise(1, threshold as usize);
-    let first = engine.store(permit, "b", "r/a.zip", &base, None, user_meta());
+    let first = engine.store(permit, "bkt", "r/a.zip", &base, None, user_meta());
     first.await.unwrap();
     let other = noise(2, threshold as usize);
     let stored = engine
-        .store(permit, "b", "r/b.zip", &other, None, user_meta())
+        .store(permit, "bkt", "r/b.zip", &other, None, user_meta())
         .await
         .unwrap();
     assert_eq!(stored.metadata.storage_info.label(), "passthrough");
-    assert_eq!(engine.retrieve("b", "r/b.zip").await.unwrap().0, other);
+    assert_eq!(engine.retrieve("bkt", "r/b.zip").await.unwrap().0, other);
 }
 
 proptest::proptest! {
@@ -656,11 +662,11 @@ async fn a_passthrough_object_stores_the_reason_for_it() {
                 (head.storage_info.label(), head.passthrough_reason)
             }
         };
-        put_as(&h, path, "b", "img/a.jpg", &noise(4, 1000), None)
+        put_as(&h, path, "bkt", "img/a.jpg", &noise(4, 1000), None)
             .await
             .unwrap();
         assert_eq!(
-            reason_of("b", "img/a.jpg").await,
+            reason_of("bkt", "img/a.jpg").await,
             ("passthrough", Some("not-delta-eligible".to_string())),
             "{path:?}"
         );
@@ -677,13 +683,13 @@ async fn a_passthrough_object_stores_the_reason_for_it() {
         put(&h, path, "rel/a.zip", &v1).await;
         put(&h, path, "rel/b.zip", &near(&v1)).await;
         assert_eq!(
-            reason_of("b", "rel/b.zip").await,
+            reason_of("bkt", "rel/b.zip").await,
             ("delta", None),
             "{path:?}"
         );
         put(&h, path, "rel/c.zip", &noise(9, 200_000)).await;
         assert_eq!(
-            reason_of("b", "rel/c.zip").await,
+            reason_of("bkt", "rel/c.zip").await,
             ("passthrough", Some("delta-ratio-over-limit".to_string())),
             "{path:?}"
         );
@@ -696,7 +702,7 @@ async fn a_passthrough_object_stores_the_reason_for_it() {
 async fn the_reason_reaches_the_metadata_headers() {
     let h = harness().await;
     put(&h, Path::Buffered, "img/a.jpg", &noise(4, 1000)).await;
-    let head = h.engine.head("b", "img/a.jpg").await.unwrap();
+    let head = h.engine.head("bkt", "img/a.jpg").await.unwrap();
     let map = head.to_bare_metadata_map();
     assert_eq!(
         map.get(crate::types::meta_keys::PASSTHROUGH_REASON)
@@ -724,7 +730,7 @@ async fn relayed_parts_of_a_delta_candidate_are_stored_as_a_delta() {
         .engine
         .lock_object_write(
             crate::maintenance::gate::Admitted::for_test(),
-            "b",
+            "bkt",
             "rel/b.zip",
             crate::types::WriteOrigin::Client,
         )
@@ -733,7 +739,7 @@ async fn relayed_parts_of_a_delta_candidate_are_stored_as_a_delta() {
         .engine
         .store_relayed_parts_delta_with_multipart_etag(
             &lock,
-            "b",
+            "bkt",
             "rel/b.zip",
             &parts,
             body.len() as u64,
@@ -745,11 +751,11 @@ async fn relayed_parts_of_a_delta_candidate_are_stored_as_a_delta() {
         .unwrap();
     drop(lock);
     assert_eq!(stored.metadata.storage_info.label(), "delta");
-    let head = h.engine.head("b", "rel/b.zip").await.unwrap();
+    let head = h.engine.head("bkt", "rel/b.zip").await.unwrap();
     assert_eq!(head.storage_info.label(), "delta");
     assert_eq!(head.etag(), mpe);
     assert_eq!(head.file_size, body.len() as u64);
-    assert_eq!(read_back(&h, "b", "rel/b.zip").await, body);
+    assert_eq!(read_back(&h, "bkt", "rel/b.zip").await, body);
 }
 
 /// The two stored-whole reasons of a relayed multipart: a write that tries
@@ -772,7 +778,7 @@ async fn relayed_parts_stored_whole_say_why() {
             .engine
             .lock_object_write(
                 crate::maintenance::gate::Admitted::for_test(),
-                "b",
+                "bkt",
                 key,
                 crate::types::WriteOrigin::Client,
             )
@@ -783,7 +789,7 @@ async fn relayed_parts_stored_whole_say_why() {
             h.engine
                 .store_relayed_parts_delta_with_multipart_etag(
                     &lock,
-                    "b",
+                    "bkt",
                     key,
                     &paths,
                     size,
@@ -797,7 +803,7 @@ async fn relayed_parts_stored_whole_say_why() {
             h.engine
                 .store_passthrough_relayed_parts_with_multipart_etag(
                     &lock,
-                    "b",
+                    "bkt",
                     key,
                     &paths,
                     size,
@@ -809,7 +815,7 @@ async fn relayed_parts_stored_whole_say_why() {
                 .unwrap();
         }
         drop(lock);
-        let head = h.engine.head("b", key).await.unwrap();
+        let head = h.engine.head("bkt", key).await.unwrap();
         assert_eq!(head.storage_info.label(), "passthrough", "{key}");
         assert_eq!(head.passthrough_reason.as_deref(), Some(expected), "{key}");
     }
@@ -848,7 +854,7 @@ async fn a_join_the_spool_cannot_hold_is_stored_whole() {
     let lock = engine
         .lock_object_write(
             crate::maintenance::gate::Admitted::for_test(),
-            "b",
+            "bkt",
             "rel/b.zip",
             crate::types::WriteOrigin::Client,
         )
@@ -858,7 +864,7 @@ async fn a_join_the_spool_cannot_hold_is_stored_whole() {
         engine
             .store_relayed_parts_delta_with_multipart_etag(
                 &lock,
-                "b",
+                "bkt",
                 "rel/b.zip",
                 &parts,
                 body.len() as u64,
@@ -881,8 +887,8 @@ async fn a_join_the_spool_cannot_hold_is_stored_whole() {
         Some("delta-unavailable")
     );
     assert_eq!(small.free_mib(), 4, "the join reservation is released");
-    assert_eq!(read_back(&h, "b", "rel/b.zip").await, body);
-    assert_eq!(h.engine.head("b", "rel/b.zip").await.unwrap().etag(), mpe);
+    assert_eq!(read_back(&h, "bkt", "rel/b.zip").await, body);
+    assert_eq!(h.engine.head("bkt", "rel/b.zip").await.unwrap().etag(), mpe);
 }
 
 /// A relay part that changed on disk since UploadPart (a local attacker
@@ -905,7 +911,7 @@ async fn a_tampered_relay_part_fails_the_store_and_nothing_is_stored() {
             .engine
             .lock_object_write(
                 crate::maintenance::gate::Admitted::for_test(),
-                "b",
+                "bkt",
                 key,
                 crate::types::WriteOrigin::Client,
             )
@@ -915,7 +921,7 @@ async fn a_tampered_relay_part_fails_the_store_and_nothing_is_stored() {
             h.engine
                 .store_relayed_parts_delta_with_multipart_etag(
                     &lock,
-                    "b",
+                    "bkt",
                     key,
                     &parts,
                     size,
@@ -928,7 +934,7 @@ async fn a_tampered_relay_part_fails_the_store_and_nothing_is_stored() {
             h.engine
                 .store_passthrough_relayed_parts_with_multipart_etag(
                     &lock,
-                    "b",
+                    "bkt",
                     key,
                     &parts,
                     size,
@@ -941,6 +947,6 @@ async fn a_tampered_relay_part_fails_the_store_and_nothing_is_stored() {
         .expect_err("a tampered part must fail the store");
         drop(lock);
         assert!(err.to_string().contains("relay part 2"), "{key}: {err}");
-        assert!(h.engine.head("b", key).await.is_err(), "{key}: stored");
+        assert!(h.engine.head("bkt", key).await.is_err(), "{key}: stored");
     }
 }

@@ -83,7 +83,7 @@ fn encrypting_config() -> crate::config::Config {
          endpoint: \"http://127.0.0.1:1\"\n      region: us-east-1\n      \
          access_key_id: k\n      secret_access_key: s\n      encryption: \
          {{ mode: aes256-gcm-proxy, key: \"{KEY}\", key_id: site }}\n  \
-         default_backend: local-disk\n  buckets:\n    b: {{ backend: b2 }}\n"
+         default_backend: local-disk\n  buckets:\n    bkt: {{ backend: b2 }}\n"
     ))
     .expect("fixture parses")
 }
@@ -105,7 +105,7 @@ async fn fixture(gates: &[Gate]) -> Fixture {
     if on(Gate::TargetOnly) {
         config
             .buckets
-            .entry("b".into())
+            .entry("bkt".into())
             .or_default()
             .replication_target_only = true;
     }
@@ -122,7 +122,7 @@ async fn fixture(gates: &[Gate]) -> Fixture {
                     .unwrap(),
             );
     if on(Gate::Reserved) {
-        engine = engine.with_reserved_bucket("b");
+        engine = engine.with_reserved_bucket("bkt");
     }
     let state = AppState::for_tests(engine);
     state.backend_capabilities.set_encrypted_plan(&config);
@@ -135,13 +135,13 @@ async fn fixture(gates: &[Gate]) -> Fixture {
         );
     }
     if on(Gate::Maintenance) {
-        state.write_gate.set_busy("b");
+        state.write_gate.set_busy("bkt");
     }
     if on(Gate::DiskWait) {
-        state.write_gate.hold_for_disk("b");
+        state.write_gate.hold_for_disk("bkt");
     }
     if on(Gate::Health) {
-        let (name, def) = config.effective_backend_for_bucket("b").unwrap();
+        let (name, def) = config.effective_backend_for_bucket("bkt").unwrap();
         let def = def.clone();
         state.backend_health.set_for_test(
             &[(name.as_str(), &def)],
@@ -241,39 +241,39 @@ async fn answer(path: Path, f: &Fixture) -> Got {
     let result = match path {
         Path::S3Put => match hook(Method::PUT, "/b/k") {
             Err(e) => Err(e),
-            Ok(()) => oh::check_client_store_allowed(state, "b").await.map(drop),
+            Ok(()) => oh::check_client_store_allowed(state, "bkt").await.map(drop),
         },
         Path::S3Delete => match hook(Method::DELETE, "/b/k") {
             Err(e) => Err(e),
-            Ok(()) => oh::check_client_write_allowed(state, "b").await.map(drop),
+            Ok(()) => oh::check_client_write_allowed(state, "bkt").await.map(drop),
         },
         Path::S3Copy => match hook(Method::PUT, "/b/k") {
             Err(e) => Err(e),
-            Ok(()) => oh::check_client_store_allowed(state, "b").await.map(drop),
+            Ok(()) => oh::check_client_store_allowed(state, "bkt").await.map(drop),
         },
         Path::S3Complete => match hook_q(Method::POST, "/b/k", "uploadId=1") {
             Err(e) => Err(e),
-            Ok(()) => oh::check_client_store_allowed(state, "b").await.map(drop),
+            Ok(()) => oh::check_client_store_allowed(state, "bkt").await.map(drop),
         },
         Path::S3DeleteObjects => match hook_q(Method::POST, "/b", "delete") {
             Err(e) => Err(e),
-            Ok(()) => oh::check_client_write_allowed(state, "b").await.map(drop),
+            Ok(()) => oh::check_client_write_allowed(state, "bkt").await.map(drop),
         },
         Path::S3DeleteBucket => match hook(Method::DELETE, "/b") {
             Err(e) => Err(e),
-            Ok(()) => oh::check_client_write_allowed(state, "b").await.map(drop),
+            Ok(()) => oh::check_client_write_allowed(state, "bkt").await.map(drop),
         },
-        Path::FormPost => match oh::check_client_store_allowed(state, "b").await.map(drop) {
+        Path::FormPost => match oh::check_client_store_allowed(state, "bkt").await.map(drop) {
             Err(e) => Err(e),
             Ok(()) => crate::maintenance::gate::check_verified_request(&f.ext, &Method::POST, "/b"),
         },
         Path::AdminCopy | Path::AdminMove | Path::AdminMoveSource | Path::AdminDeleteJob => {
             use crate::api::admin::objects as o;
             let r = match path {
-                Path::AdminCopy => o::copy_gates(state, "b").await.map(drop),
-                Path::AdminMove => o::move_gates(state, "b", "s").await.map(drop),
-                Path::AdminMoveSource => o::move_gates(state, "d", "b").await.map(drop),
-                _ => o::delete_job_gates(state, "b").await,
+                Path::AdminCopy => o::copy_gates(state, "bkt").await.map(drop),
+                Path::AdminMove => o::move_gates(state, "bkt", "s").await.map(drop),
+                Path::AdminMoveSource => o::move_gates(state, "d", "bkt").await.map(drop),
+                _ => o::delete_job_gates(state, "bkt").await,
             };
             return r.err().map(admin);
         }
@@ -530,34 +530,38 @@ async fn bg_answer(path: Bg, f: &Fixture) -> Option<(String, String)> {
             .map(|why| ("deferred".to_string(), why))
     };
     match path {
-        Bg::ReplWalkCopy => admit_stores(Some(gate), &["b"]).err().map(refused),
-        Bg::ReplRunCopies => gate.run_blocked("b", false).map(|w| ("deferred".into(), w)),
-        Bg::ReplRunDeletes => gate.run_blocked("b", true).map(|w| ("deferred".into(), w)),
+        Bg::ReplWalkCopy => admit_stores(Some(gate), &["bkt"]).err().map(refused),
+        Bg::ReplRunCopies => gate
+            .run_blocked("bkt", false)
+            .map(|w| ("deferred".into(), w)),
+        Bg::ReplRunDeletes => gate
+            .run_blocked("bkt", true)
+            .map(|w| ("deferred".into(), w)),
         Bg::EventCopy => gate
-            .admit_background("b", WriteKind::Store)
+            .admit_background("bkt", WriteKind::Store)
             .err()
             .map(refused),
         Bg::EventDelete => gate
-            .admit_background("b", WriteKind::FreesSpace)
+            .admit_background("bkt", WriteKind::FreesSpace)
             .err()
             .map(refused),
-        Bg::MirrorDelete => admit_all(Some(gate), &["b"]).err().map(refused),
-        Bg::LifecycleExpiry => window(lifecycle_rule("b", None), false),
-        Bg::LifecycleTransition => window(lifecycle_rule("s", Some("b")), true),
-        Bg::LifecycleTransitionSource => window(lifecycle_rule("b", Some("d")), true),
-        Bg::JobStore => crate::maintenance::probes::backend_store_refusal(state, "b")
+        Bg::MirrorDelete => admit_all(Some(gate), &["bkt"]).err().map(refused),
+        Bg::LifecycleExpiry => window(lifecycle_rule("bkt", None), false),
+        Bg::LifecycleTransition => window(lifecycle_rule("s", Some("bkt")), true),
+        Bg::LifecycleTransitionSource => window(lifecycle_rule("bkt", Some("d")), true),
+        Bg::JobStore => crate::maintenance::probes::backend_store_refusal(state, "bkt")
             .map(|w| ("deferred".into(), w)),
         Bg::Backfill => None,
         Bg::DeleteJobPage => {
-            if let Some(why) = gate.write_blocked("b") {
+            if let Some(why) = gate.write_blocked("bkt") {
                 return Some(("deferred".into(), why));
             }
-            gate.is_busy_for("b", WriteKind::FreesSpace)
+            gate.is_busy_for("bkt", WriteKind::FreesSpace)
                 .then(|| ("held".into(), String::new()))
         }
         Bg::CopyJobPage | Bg::MoveJobSourcePage => {
             let moving = path == Bg::MoveJobSourcePage;
-            let (dest, source) = if moving { ("d", "b") } else { ("b", "s") };
+            let (dest, source) = if moving { ("d", "bkt") } else { ("bkt", "s") };
             if let Some(why) = gate.store_blocked(dest) {
                 return Some(("deferred".into(), why));
             }

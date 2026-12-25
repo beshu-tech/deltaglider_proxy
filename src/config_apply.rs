@@ -724,7 +724,7 @@ mod tests {
             tempfile::tempdir().unwrap(),
         );
         let yaml = format!(
-            "storage:\n  backends:\n  - name: src\n    type: filesystem\n    path: {}\n  - name: dst\n    type: filesystem\n    path: {}\n  - name: spare\n    type: filesystem\n    path: {}\n  default_backend: src\n  buckets:\n    b:\n      backend: src\n",
+            "storage:\n  backends:\n  - name: src\n    type: filesystem\n    path: {}\n  - name: dst\n    type: filesystem\n    path: {}\n  - name: spare\n    type: filesystem\n    path: {}\n  default_backend: src\n  buckets:\n    bkt:\n      backend: src\n",
             crate::storage::marked_root(src.path()).display(),
             crate::storage::marked_root(dst.path()).display(),
             crate::storage::marked_root(spare.path()).display()
@@ -751,16 +751,16 @@ mod tests {
         }
         let result = mutator
             .mutate_and_apply_strict("test flip", |c| {
-                c.buckets.get_mut("b").unwrap().backend = Some("dst".into());
+                c.buckets.get_mut("bkt").unwrap().backend = Some("dst".into());
                 c.backends.retain(|b| b.name != "spare");
             })
             .await;
         std::fs::set_permissions(ro.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::set_permissions(spare.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(result.is_err(), "the persist was meant to fail");
-        let cfg_backend = mutator.read().await.buckets["b"].backend.clone();
+        let cfg_backend = mutator.read().await.buckets["bkt"].backend.clone();
         use crate::storage::StorageBackend;
-        let engine_identity = app.engine.load().storage().storage_identity("b");
+        let engine_identity = app.engine.load().storage().storage_identity("bkt");
         assert!(
             engine_identity.starts_with(cfg_backend.as_deref().unwrap_or("?")),
             "config routes b to {cfg_backend:?}, the engine to {engine_identity:?}"

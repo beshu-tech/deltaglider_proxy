@@ -135,7 +135,12 @@ async fn complete_multipart_upload(
 #[tokio::test]
 async fn test_multipart_memory_bounded() {
     // 50 MB max object size to allow our 30 MB upload
-    let server = TestServer::builder().max_object_size(50 * MB).build().await;
+    // 1 ms keepalive: the Complete always answers 200 first, as a slow host makes it.
+    let server = TestServer::builder()
+        .max_object_size(50 * MB)
+        .env("DGP_TEST_COMPLETE_KEEPALIVE_AFTER_MS", "1")
+        .build()
+        .await;
     let http = server.http();
     let endpoint = server.endpoint();
     let bucket = server.bucket();
@@ -202,10 +207,12 @@ async fn test_multipart_memory_bounded() {
         &parts_for_complete,
     )
     .await;
+    let status = resp.status();
+    // A Complete past the keepalive delay answers 200 first; its failure is in the body.
+    let body = resp.text().await.unwrap_or_default();
     assert!(
-        resp.status().is_success(),
-        "CompleteMultipartUpload failed: {}",
-        resp.status()
+        status.is_success() && !body.contains("<Error>"),
+        "CompleteMultipartUpload failed: {status} {body}"
     );
 
     // Snapshot peak RSS after CompleteMultipartUpload
