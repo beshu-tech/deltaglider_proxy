@@ -1391,3 +1391,55 @@ fn audit_lines_are_written_only_by_the_audit_module() {
         offenders.join("\n")
     );
 }
+
+/// An IAM write skips the own-admin judge only with a named `Unattended`
+/// reason, and only in the files that own those writers (sign-in, boot,
+/// whole-IAM replacement, legacy migration).
+#[test]
+fn unattended_iam_writes_appear_only_in_their_owner_files() {
+    let allowed = [
+        "src/config_db/iam_write.rs",
+        "src/api/admin/users.rs",
+        "src/api/admin/external_auth.rs",
+        "src/api/admin/config/document_level.rs",
+        "src/api/admin/config/transition.rs",
+        "src/api/admin/backup.rs",
+        "src/startup.rs",
+    ];
+    let bad = crate::source_scan::ast::outside(&allowed, |src| unattended_uses(&src.prod));
+    assert!(
+        bad.is_empty(),
+        "an unattended IAM write:\n{}",
+        bad.join("\n")
+    );
+    let seen: usize = crate::source_scan::ast::src()
+        .iter()
+        .map(|s| unattended_uses(&s.prod).len())
+        .sum();
+    assert!(seen >= 6, "the scan found the unattended writers ({seen})");
+}
+
+/// `line` of every expression path that names `Unattended` (the reason or the variant).
+fn unattended_uses(f: &crate::source_scan::ast::Facts) -> Vec<String> {
+    f.paths
+        .iter()
+        .filter(|p| p.expr && p.segs.iter().any(|s| s == "Unattended"))
+        .map(|p| p.line.to_string())
+        .collect()
+}
+
+#[test]
+fn the_unattended_guard_sees_reasons_and_the_variant() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| unattended_uses(&parse("src/api/x.rs", t).prod).len();
+    assert_eq!(
+        n("fn a() { let w = WriteActor::unattended(Unattended::Boot); }"),
+        1
+    );
+    assert_eq!(n("fn a() { let w = WriteActor::Unattended(r); }"), 1);
+    assert_eq!(n("use crate::config_db::Unattended;\nfn a() {}"), 0);
+    assert_eq!(
+        n("fn a(w: &WriteActor) { if let WriteActor::Unattended(_) = w {} }"),
+        0
+    );
+}

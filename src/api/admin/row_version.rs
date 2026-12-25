@@ -574,8 +574,11 @@ mod tests {
         use crate::config_db::ConfigDb;
 
         let db = ConfigDb::in_memory("test-pass").unwrap();
-        let dana = db.create_user("dana", "AK1", "S1", true, &[]).unwrap();
-        let eng = db.create_group("Engineering", "", &[]).unwrap();
+        let dana = db
+            .test_iam()
+            .create_user("dana", "AK1", "S1", true, &[])
+            .unwrap();
+        let eng = db.test_iam().create_group("Engineering", "", &[]).unwrap();
         let provider = db
             .create_auth_provider(&CreateAuthProviderRequest {
                 name: "corp".into(),
@@ -598,7 +601,7 @@ mod tests {
         let eng_before = db.load_groups().unwrap().remove(0);
 
         // Adding a group membership moves the set version, not the single-row versions.
-        db.add_user_to_group(eng.id, dana.id).unwrap();
+        db.test_iam().add_user_to_group(eng.id, dana.id).unwrap();
         let dana_after = db.load_users().unwrap().remove(0);
         let eng_after = db.load_groups().unwrap().remove(0);
         assert_eq!(row_version(&dana_before), row_version(&dana_after));
@@ -633,7 +636,9 @@ mod tests {
         assert_ne!(v3, v2, "external identity edit moves iam_set_version");
 
         // Removing the membership moves the set version again.
-        db.remove_user_from_group(eng.id, dana.id).unwrap();
+        db.test_iam()
+            .remove_user_from_group(eng.id, dana.id)
+            .unwrap();
         let v4 = iam_set_version(&db).unwrap();
         assert_ne!(v4, v3, "membership remove moves iam_set_version");
     }

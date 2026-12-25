@@ -18,6 +18,7 @@ use crate::config_db::auth_providers::{
     AuthProviderConfig, CreateAuthProviderRequest, CreateMappingRuleRequest,
     UpdateAuthProviderRequest, UpdateMappingRuleRequest,
 };
+use crate::config_db::{Unattended, WriteActor};
 use crate::iam::external_auth::mapping;
 use crate::iam::external_auth::types::ExternalAuthError;
 use crate::iam::keygen;
@@ -28,7 +29,7 @@ use super::row_version::{check_if_match, versioned, RowPrecondition, VersionedJs
 use super::{
     audit_log, audit_log_traffic, trigger_config_sync,
     users::{after_iam_write, rebuild_iam_index},
-    AdminError, AdminState,
+    AdminError, AdminState, SessionWriter,
 };
 
 /// Monotonic external-auth (OAuth/OIDC provider) version counter.
@@ -539,17 +540,19 @@ pub async fn oauth_callback(
 
             // User and identity link in one transaction: a failed link
             // must not leave a user that no login can ever find again.
-            match db.provision_external_user(
-                display_name,
-                &ak,
-                &sk,
-                provider_config.id,
-                &identity.subject,
-                identity.email.as_deref(),
-                identity.name.as_deref(),
-                Some(&identity.raw_claims),
-                identity.email_verified,
-            ) {
+            match db.iam_write(&WriteActor::unattended(Unattended::SignIn), |tx| {
+                tx.provision_external_user(
+                    display_name,
+                    &ak,
+                    &sk,
+                    provider_config.id,
+                    &identity.subject,
+                    identity.email.as_deref(),
+                    identity.name.as_deref(),
+                    Some(&identity.raw_claims),
+                    identity.email_verified,
+                )
+            }) {
                 Ok((user, _)) => {
                     synced_change = true;
                     tracing::info!(
@@ -589,7 +592,10 @@ pub async fn oauth_callback(
     let merged = merge_group_memberships(existing_groups.clone(), &rule_groups);
     if merged != existing_groups {
         synced_change = true;
-        match db.set_user_group_memberships(user.id, &merged) {
+        let sign_in = WriteActor::unattended(Unattended::SignIn);
+        match db.iam_write(&sign_in, |tx| {
+            tx.set_user_group_memberships(user.id, &merged)
+        }) {
             Ok(()) => {
                 let gained = vec![(user.id, added_groups(&existing_groups, &merged))];
                 for (action, target) in mapped_member_lines(&db, &gained) {
@@ -1068,6 +1074,7 @@ pub async fn list_mappings(
 /// POST /api/admin/ext-auth/mappings — create a mapping rule.
 pub async fn create_mapping(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<CreateMappingRuleRequest>,
 ) -> Result<impl IntoResponse, AdminError> {
@@ -1079,9 +1086,11 @@ pub async fn create_mapping(
 
     validate_mapping_rule(&body.match_type, &body.match_value).map_err(AdminError::invalid)?;
 
-    let rule = db.create_group_mapping_rule(&body).inspect_err(|e| {
-        tracing::error!("Failed to create mapping rule: {}", e);
-    })?;
+    let rule = db
+        .iam_write(&actor, |tx| tx.create_group_mapping_rule(&body))
+        .inspect_err(|e| {
+            tracing::error!("Failed to create mapping rule: {}", e);
+        })?;
     let target = rule_target(&db, &rule);
 
     // The rebuild makes group resolution reflect the new rule.
@@ -1099,6 +1108,7 @@ pub async fn create_mapping(
 /// PUT /api/admin/ext-auth/mappings/:id — update a mapping rule.
 pub async fn update_mapping(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
     sent: RowPrecondition,
@@ -1125,9 +1135,11 @@ pub async fn update_mapping(
     let db = db.lock().await;
 
     let row = check_if_match(&sent, &db.get_group_mapping_rule(id)?)?;
-    let rule = db.update_group_mapping_rule(&row, &body).inspect_err(|e| {
-        tracing::warn!("Failed to update mapping rule: {}", e);
-    })?;
+    let rule = db
+        .iam_write(&actor, |tx| tx.update_group_mapping_rule(&row, &body))
+        .inspect_err(|e| {
+            tracing::warn!("Failed to update mapping rule: {}", e);
+        })?;
     let target = rule_target(&db, &rule);
 
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
@@ -1144,6 +1156,7 @@ pub async fn update_mapping(
 /// DELETE /api/admin/ext-auth/mappings/:id — delete a mapping rule.
 pub async fn delete_mapping(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
     sent: RowPrecondition,
@@ -1157,9 +1170,10 @@ pub async fn delete_mapping(
     let row = check_if_match(&sent, &rule)?;
     let target = rule_target(&db, &rule);
 
-    db.delete_group_mapping_rule(&row).inspect_err(|e| {
-        tracing::warn!("Failed to delete mapping rule: {}", e);
-    })?;
+    db.iam_write(&actor, |tx| tx.delete_group_mapping_rule(&row))
+        .inspect_err(|e| {
+            tracing::warn!("Failed to delete mapping rule: {}", e);
+        })?;
 
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
@@ -1235,6 +1249,7 @@ pub struct SyncResult {
 
 pub async fn sync_memberships(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     req_headers: HeaderMap,
 ) -> Result<impl IntoResponse, AdminError> {
     let db = state
@@ -1247,53 +1262,57 @@ pub async fn sync_memberships(
     let identities = db.list_external_identities().unwrap_or_default();
     let providers = db.load_auth_providers().unwrap_or_default();
 
-    let mut users_updated = 0;
-    let mut memberships_changed = 0;
-    let mut gained = Vec::new();
+    // One write for every user: the judge sees the whole sync.
+    let (users_updated, memberships_changed, gained) = db.iam_write(&actor, |tx| {
+        let mut users_updated = 0;
+        let mut memberships_changed = 0;
+        let mut gained = Vec::new();
 
-    for ext_id in &identities {
-        // Skip identities whose provider has been deleted
-        if !providers.iter().any(|p| p.id == ext_id.provider_id) {
-            continue;
-        }
-
-        // Build a minimal identity info for mapping evaluation. Carry the
-        // STORED `email_verified` (not a hardcoded true) so the gate below
-        // matches what the live OAuth callback would grant.
-        let identity_info = crate::iam::external_auth::types::ExternalIdentityInfo {
-            subject: ext_id.external_sub.clone(),
-            email: ext_id.email.clone(),
-            email_verified: ext_id.email_verified,
-            name: ext_id.display_name.clone(),
-            groups: vec![],
-            raw_claims: ext_id.raw_claims.clone().unwrap_or(serde_json::json!({})),
-        };
-
-        // SECURITY: same email-verification gate as the OAuth callback — an
-        // unverified email must not bootstrap an email-based group mapping on a
-        // re-sync. See mapping::filter_rules_for_email_verification.
-        let gated_rules = mapping::filter_rules_for_email_verification(&rules, &identity_info);
-        let rule_groups =
-            mapping::evaluate_mappings(&gated_rules, &identity_info, ext_id.provider_id);
-        let current_groups = db.get_user_group_ids(ext_id.user_id).unwrap_or_default();
-
-        // Merge: add rule-matched groups to existing memberships (preserve manual assignments)
-        let merged = merge_group_memberships(current_groups.clone(), &rule_groups);
-
-        if merged != current_groups {
-            if let Err(e) = db.set_user_group_memberships(ext_id.user_id, &merged) {
-                tracing::warn!(
-                    "Failed to sync memberships for user {}: {}",
-                    ext_id.user_id,
-                    e
-                );
+        for ext_id in &identities {
+            // Skip identities whose provider has been deleted
+            if !providers.iter().any(|p| p.id == ext_id.provider_id) {
                 continue;
             }
-            gained.push((ext_id.user_id, added_groups(&current_groups, &merged)));
-            memberships_changed += symmetric_diff_count(&current_groups, &merged);
-            users_updated += 1;
+
+            // Build a minimal identity info for mapping evaluation. Carry the
+            // STORED `email_verified` (not a hardcoded true) so the gate below
+            // matches what the live OAuth callback would grant.
+            let identity_info = crate::iam::external_auth::types::ExternalIdentityInfo {
+                subject: ext_id.external_sub.clone(),
+                email: ext_id.email.clone(),
+                email_verified: ext_id.email_verified,
+                name: ext_id.display_name.clone(),
+                groups: vec![],
+                raw_claims: ext_id.raw_claims.clone().unwrap_or(serde_json::json!({})),
+            };
+
+            // SECURITY: same email-verification gate as the OAuth callback — an
+            // unverified email must not bootstrap an email-based group mapping on a
+            // re-sync. See mapping::filter_rules_for_email_verification.
+            let gated_rules = mapping::filter_rules_for_email_verification(&rules, &identity_info);
+            let rule_groups =
+                mapping::evaluate_mappings(&gated_rules, &identity_info, ext_id.provider_id);
+            let current_groups = tx.get_user_group_ids(ext_id.user_id).unwrap_or_default();
+
+            // Merge: add rule-matched groups to existing memberships (preserve manual assignments)
+            let merged = merge_group_memberships(current_groups.clone(), &rule_groups);
+
+            if merged != current_groups {
+                if let Err(e) = tx.set_user_group_memberships(ext_id.user_id, &merged) {
+                    tracing::warn!(
+                        "Failed to sync memberships for user {}: {}",
+                        ext_id.user_id,
+                        e
+                    );
+                    continue;
+                }
+                gained.push((ext_id.user_id, added_groups(&current_groups, &merged)));
+                memberships_changed += symmetric_diff_count(&current_groups, &merged);
+                users_updated += 1;
+            }
         }
-    }
+        Ok::<_, AdminError>((users_updated, memberships_changed, gained))
+    })?;
 
     if users_updated > 0 {
         let lines = mapped_member_lines(&db, &gained);
@@ -1576,10 +1595,16 @@ mod tests {
     #[test]
     fn mapped_member_lines_name_each_user_and_group() {
         let db = crate::config_db::ConfigDb::in_memory("test").unwrap();
-        let alice = db.create_user("alice", "AK1", "s1", true, &[]).unwrap();
-        let bob = db.create_user("bob", "AK2", "s2", true, &[]).unwrap();
-        let eng = db.create_group("Engineering", "", &[]).unwrap();
-        let ops = db.create_group("Ops", "", &[]).unwrap();
+        let alice = db
+            .test_iam()
+            .create_user("alice", "AK1", "s1", true, &[])
+            .unwrap();
+        let bob = db
+            .test_iam()
+            .create_user("bob", "AK2", "s2", true, &[])
+            .unwrap();
+        let eng = db.test_iam().create_group("Engineering", "", &[]).unwrap();
+        let ops = db.test_iam().create_group("Ops", "", &[]).unwrap();
         let lines = super::mapped_member_lines(
             &db,
             &[(alice.id, vec![eng.id, ops.id]), (bob.id, vec![eng.id])],

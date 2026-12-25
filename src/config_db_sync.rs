@@ -2177,7 +2177,8 @@ mod iam_rebuild_tests {
     #[test]
     fn a_db_read_error_keeps_the_current_iam_state() {
         let db = ConfigDb::in_memory("iam-rebuild-test-key").unwrap();
-        db.create_user("alice", "AKALICE0000000000001", "alice-secret", true, &[])
+        db.test_iam()
+            .create_user("alice", "AKALICE0000000000001", "alice-secret", true, &[])
             .unwrap();
         let iam_state: SharedIamState =
             Arc::new(arc_swap::ArcSwap::from_pointee(IamIndex::build_iam_state(
@@ -2819,7 +2820,8 @@ mod tests {
         let db_path = dir.path().join("deltaglider_config.db");
         let key = "k".repeat(40);
         let db = ConfigDb::open_or_create(&db_path, &key).unwrap();
-        db.create_user("u1", "AKU1000000001", "s1", true, &[])
+        db.test_iam()
+            .create_user("u1", "AKU1000000001", "s1", true, &[])
             .unwrap();
         let sync = ConfigDbSync::new(
             &dead_s3_backend(),
@@ -2883,6 +2885,7 @@ mod tests {
             if reads == 1 {
                 lock.try_lock()
                     .unwrap()
+                    .test_iam()
                     .create_user("u1", "AKU1000000001", "s1", true, &[])
                     .unwrap();
             }
@@ -3271,7 +3274,8 @@ mod tests {
         let db_path = dir.path().join("deltaglider_config.db");
         {
             let db = ConfigDb::open_or_create(&db_path, &key).unwrap();
-            db.create_user("local", "AKLOCAL00001", "s1", true, &[])
+            db.test_iam()
+                .create_user("local", "AKLOCAL00001", "s1", true, &[])
                 .unwrap();
         }
         std::fs::write(sync_base_path(&db_path), b"base-bytes").unwrap();
@@ -3400,13 +3404,15 @@ mod tests {
         let key = "k".repeat(40);
         let db_path = dir.path().join("deltaglider_config.db");
         let db = ConfigDb::open_or_create(&db_path, &key).unwrap();
-        db.create_user("gone", "AKGONE000001", "s2", true, &[])
+        db.test_iam()
+            .create_user("gone", "AKGONE000001", "s2", true, &[])
             .unwrap();
         let v29 = |name: &str, users: &[&str], generation: i64| -> Vec<u8> {
             let path = dir.path().join(name);
             let old = ConfigDb::create_v29_for_test(&path, &key);
             for (i, u) in users.iter().enumerate() {
-                old.create_user(u, &format!("AK{}{i:08}", u.to_uppercase()), "s", true, &[])
+                old.test_iam()
+                    .create_user(u, &format!("AK{}{i:08}", u.to_uppercase()), "s", true, &[])
                     .unwrap();
             }
             old.conn
@@ -3522,6 +3528,7 @@ mod tests {
         {
             let old_db = ConfigDb::open_or_create(&old, &key).unwrap();
             old_db
+                .test_iam()
                 .create_user("ghost", "AKGHOST00001", "s", true, &[])
                 .unwrap();
             old_db
@@ -3598,7 +3605,8 @@ mod tests {
         let copy = dir.join(format!("copy-{generation}-{name}.db"));
         {
             let db = ConfigDb::open_or_create(&copy, key).unwrap();
-            db.create_user(name, &format!("AK{name}0001"), "s", true, &[])
+            db.test_iam()
+                .create_user(name, &format!("AK{name}0001"), "s", true, &[])
                 .unwrap();
             db.conn
                 .execute("UPDATE sync_state SET sync_generation = ?1", [generation])

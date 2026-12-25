@@ -4263,3 +4263,242 @@ async fn test_connection_of_a_refused_endpoint_is_an_endpoint_error() {
         "{text}"
     );
 }
+
+/// One IAM write of the table below: method, path and body.
+struct OwnAdminCase {
+    name: &'static str,
+    /// The caller's admin right comes from a group (`grp`), not from its own rules.
+    via_group: bool,
+    request: fn(me: i64, grp: i64, deny: i64) -> (reqwest::Method, String, Value),
+}
+
+/// The users and groups as the bootstrap admin reads them.
+async fn iam_rows(admin: &reqwest::Client, ep: &str) -> (Value, Value) {
+    let get = |p: &'static str| async move {
+        admin
+            .get(format!("{ep}/_/api/admin/{p}"))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    (get("users").await, get("groups").await)
+}
+
+/// An IAM admin's own write that would remove its own admin right is
+/// refused (409 `own_identity`) and changes nothing; the same write by the
+/// bootstrap admin is accepted. One row per write path that can do it.
+#[tokio::test]
+async fn an_iam_write_that_removes_the_callers_own_admin_right_is_refused() {
+    use reqwest::Method;
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let read_only = json!([{ "actions": ["read"], "resources": ["*"] }]);
+    let cases: Vec<OwnAdminCase> = vec![
+        OwnAdminCase {
+            name: "user PUT with read-only rules",
+            via_group: false,
+            request: |me, _, _| {
+                let body = json!({ "permissions": [{ "actions": ["read"], "resources": ["*"] }] });
+                (Method::PUT, format!("users/{me}"), body)
+            },
+        },
+        OwnAdminCase {
+            name: "user PUT with an admin rule for other addresses",
+            via_group: false,
+            request: |me, _, _| {
+                let rule = json!({ "actions": ["*"], "resources": ["*"],
+                    "conditions": { "IpAddress": { "aws:SourceIp": "203.0.113.0/24" } } });
+                (
+                    Method::PUT,
+                    format!("users/{me}"),
+                    json!({ "permissions": [rule] }),
+                )
+            },
+        },
+        OwnAdminCase {
+            name: "user PUT disable",
+            via_group: false,
+            request: |me, _, _| {
+                (
+                    Method::PUT,
+                    format!("users/{me}"),
+                    json!({ "enabled": false }),
+                )
+            },
+        },
+        OwnAdminCase {
+            name: "users PATCH disable",
+            via_group: false,
+            request: |me, _, _| {
+                let body = json!({ "user_ids": [me], "enabled": false });
+                (Method::PATCH, "users".into(), body)
+            },
+        },
+        OwnAdminCase {
+            name: "user DELETE",
+            via_group: false,
+            request: |me, _, _| (Method::DELETE, format!("users/{me}"), Value::Null),
+        },
+        OwnAdminCase {
+            name: "group create with the caller in a deny group",
+            via_group: false,
+            request: |me, _, _| {
+                let body = json!({ "name": format!("deny-new-{me}"), "member_ids": [me],
+                    "permissions": [{ "effect": "Deny", "actions": ["*"], "resources": ["*"] }] });
+                (Method::POST, "groups".into(), body)
+            },
+        },
+        OwnAdminCase {
+            name: "member add to a deny group",
+            via_group: false,
+            request: |me, _, deny| {
+                let body = json!({ "user_id": me });
+                (Method::POST, format!("groups/{deny}/members"), body)
+            },
+        },
+        OwnAdminCase {
+            name: "group PUT adds the caller to a deny group",
+            via_group: false,
+            request: |me, _, deny| {
+                let body = json!({ "add_member_ids": [me] });
+                (Method::PUT, format!("groups/{deny}"), body)
+            },
+        },
+        OwnAdminCase {
+            name: "group PUT with read-only rules",
+            via_group: true,
+            request: |_, grp, _| {
+                let body = json!({ "permissions": [{ "actions": ["read"], "resources": ["*"] }] });
+                (Method::PUT, format!("groups/{grp}"), body)
+            },
+        },
+        OwnAdminCase {
+            name: "group PUT removes the caller",
+            via_group: true,
+            request: |me, grp, _| {
+                let body = json!({ "remove_member_ids": [me] });
+                (Method::PUT, format!("groups/{grp}"), body)
+            },
+        },
+        OwnAdminCase {
+            name: "group DELETE",
+            via_group: true,
+            request: |_, grp, _| (Method::DELETE, format!("groups/{grp}"), Value::Null),
+        },
+        OwnAdminCase {
+            name: "member remove",
+            via_group: true,
+            request: |me, grp, _| {
+                (
+                    Method::DELETE,
+                    format!("groups/{grp}/members/{me}"),
+                    Value::Null,
+                )
+            },
+        },
+    ];
+    let group = |name: String, perms: Value, members: Vec<i64>| {
+        let admin = admin.clone();
+        let ep = ep.clone();
+        async move {
+            let (code, g) = json_of(
+                admin
+                    .post(format!("{ep}/_/api/admin/groups"))
+                    .json(&json!({ "name": name, "permissions": perms, "member_ids": members }))
+                    .send()
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(code, StatusCode::CREATED, "{g}");
+            g["id"].as_i64().unwrap()
+        }
+    };
+    let send = |c: &reqwest::Client, (method, path, body): (Method, String, Value)| {
+        let req = c
+            .request(method, format!("{ep}/_/api/admin/{path}"))
+            .header("if-match", "*");
+        let req = if body.is_null() { req } else { req.json(&body) };
+        req.send()
+    };
+    let mut failed = Vec::new();
+    for (i, case) in cases.iter().enumerate() {
+        let name = case.name;
+        let mine = if case.via_group {
+            json!([])
+        } else {
+            admin_perms()
+        };
+        let me_user = create_user(&admin, &ep, &format!("self-{i}"), mine).await;
+        let me = me_user["id"].as_i64().unwrap();
+        let members = if case.via_group { vec![me] } else { vec![] };
+        let grp = group(format!("adm-{i}"), admin_perms(), members).await;
+        let deny_rule = json!([{ "effect": "Deny", "actions": ["*"], "resources": ["*"] }]);
+        let deny = group(format!("deny-{i}"), deny_rule, vec![]).await;
+        let client = signed_in_as(&ep, &me_user).await;
+
+        let before = iam_rows(&admin, &ep).await;
+        let (code, v) = json_of(send(&client, (case.request)(me, grp, deny)).await.unwrap()).await;
+        let refused = code == StatusCode::CONFLICT
+            && v["error"] == "own_identity"
+            && v["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(&format!("self-{i}")));
+        if !refused {
+            failed.push(format!("{name}: {code} {v}"));
+            continue;
+        }
+        if iam_rows(&admin, &ep).await != before {
+            failed.push(format!("{name}: a row changed"));
+        }
+        let r = client
+            .get(format!("{ep}/_/api/admin/config"))
+            .send()
+            .await
+            .unwrap();
+        if r.status() != StatusCode::OK {
+            failed.push(format!("{name}: the caller lost the admin pages"));
+        }
+        let (code, v) = json_of(send(&admin, (case.request)(me, grp, deny)).await.unwrap()).await;
+        if !code.is_success() {
+            failed.push(format!("{name} by the bootstrap admin: {code} {v}"));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "rows that failed:\n{}",
+        failed.join("\n")
+    );
+    // A write that keeps the caller's admin right goes through.
+    let me_user = create_user(&admin, &ep, "self-keeps", admin_perms()).await;
+    let me = me_user["id"].as_i64().unwrap();
+    let client = signed_in_as(&ep, &me_user).await;
+    let keep = json!({ "name": "self-kept", "permissions": [
+        { "actions": ["*"], "resources": ["*"] }, { "actions": ["read"], "resources": ["*"] }] });
+    let (code, v) = json_of(
+        send(&client, (Method::PUT, format!("users/{me}"), keep))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let (code, v) = json_of(
+        send(
+            &client,
+            (
+                Method::PUT,
+                format!("users/{me}"),
+                json!({ "permissions": read_only }),
+            ),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("self-kept"), "{v}");
+}

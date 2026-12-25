@@ -126,13 +126,13 @@ impl ConfigDb {
     }
 
     /// Create a new group. Returns the group with generated ID.
-    pub fn create_group(
+    pub(super) fn create_group(
         &self,
         name: &str,
         description: &str,
         permissions: &[Permission],
     ) -> Result<Group, ConfigDbError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         tx.execute(
             "INSERT INTO groups (name, description) VALUES (?1, ?2)",
             params![name, description],
@@ -147,14 +147,14 @@ impl ConfigDb {
     ///
     /// Copies description and permissions. Memberships are copied only when
     /// explicitly requested by the caller.
-    pub fn clone_group(
+    pub(super) fn clone_group(
         &self,
         source_group_id: i64,
         new_name: &str,
         copy_members: bool,
     ) -> Result<Group, ConfigDbError> {
         let source = self.get_group_by_id(source_group_id)?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         tx.execute(
             "INSERT INTO groups (name, description) VALUES (?1, ?2)",
             params![new_name, source.description],
@@ -175,8 +175,9 @@ impl ConfigDb {
         self.get_group_by_id(group_id)
     }
 
+    #[cfg(test)]
     /// Update an existing group by ID.
-    pub fn update_group(
+    pub(super) fn update_group(
         &self,
         row: &CheckedRow<Group>,
         name: Option<&str>,
@@ -189,7 +190,7 @@ impl ConfigDb {
     /// [`Self::update_group`] and, when `members` is `Some((add, remove))`,
     /// the membership change: ONE transaction, so a user that does not
     /// exist (or a name another group has) leaves the whole group as it was.
-    pub fn update_group_with_members(
+    pub(super) fn update_group_with_members(
         &self,
         row: &CheckedRow<Group>,
         name: Option<&str>,
@@ -198,7 +199,7 @@ impl ConfigDb {
         members: Option<(&[i64], &[i64])>,
     ) -> Result<Group, ConfigDbError> {
         let group_id = row.id();
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         if let Some((add, remove)) = members {
             for user_id in remove {
                 tx.execute(
@@ -237,7 +238,7 @@ impl ConfigDb {
     }
 
     /// Delete a group by ID. Permissions and memberships are cascade-deleted.
-    pub fn delete_group(&self, row: &CheckedRow<Group>) -> Result<(), ConfigDbError> {
+    pub(super) fn delete_group(&self, row: &CheckedRow<Group>) -> Result<(), ConfigDbError> {
         let group_id = row.id();
         let rows = self
             .conn
@@ -249,7 +250,11 @@ impl ConfigDb {
     }
 
     /// Add a user to a group.
-    pub fn add_user_to_group(&self, group_id: i64, user_id: i64) -> Result<(), ConfigDbError> {
+    pub(super) fn add_user_to_group(
+        &self,
+        group_id: i64,
+        user_id: i64,
+    ) -> Result<(), ConfigDbError> {
         self.conn.execute(
             "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
             params![group_id, user_id],
@@ -258,7 +263,11 @@ impl ConfigDb {
     }
 
     /// Remove a user from a group.
-    pub fn remove_user_from_group(&self, group_id: i64, user_id: i64) -> Result<(), ConfigDbError> {
+    pub(super) fn remove_user_from_group(
+        &self,
+        group_id: i64,
+        user_id: i64,
+    ) -> Result<(), ConfigDbError> {
         self.conn.execute(
             "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
             params![group_id, user_id],

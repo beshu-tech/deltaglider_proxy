@@ -61,6 +61,7 @@ pub use auth::{
     set_s3_session_creds, whoami, BrowserSessionConnectRequest, LoginAsRequest, LoginResponse,
     OpenBrowserConnectRequest, ResolveIamIdentityRequest, SessionResponse, WhoamiResponse,
 };
+pub(crate) use auth::{session_principal_is_admin, SessionWriter};
 pub use backends::{
     bucket_encryption_preview, create_backend, create_bucket_on_backend, delete_backend,
     legacy_key_usage, list_backends, list_bucket_origins, probe_backend, probe_backend_capability,

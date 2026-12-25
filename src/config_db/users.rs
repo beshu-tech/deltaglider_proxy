@@ -103,7 +103,7 @@ impl ConfigDb {
 
     /// Create a new user. Returns the user with generated ID.
     /// Wrapped in a transaction — if permission insertion fails, the user row is rolled back.
-    pub fn create_user(
+    pub(super) fn create_user(
         &self,
         name: &str,
         access_key_id: &str,
@@ -112,7 +112,7 @@ impl ConfigDb {
         permissions: &[Permission],
     ) -> Result<IamUser, ConfigDbError> {
         let secret = UsableSecret::new(secret_access_key)?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         tx.execute(
             "INSERT INTO users (name, access_key_id, secret_access_key, enabled) VALUES (?1, ?2, ?3, ?4)",
             params![name, access_key_id, secret.as_str(), enabled as i32],
@@ -128,7 +128,7 @@ impl ConfigDb {
     ///
     /// Copies direct permissions and, optionally, group memberships. External
     /// identities, sessions, and the original secret are intentionally not copied.
-    pub fn clone_user(
+    pub(super) fn clone_user(
         &self,
         source_user_id: i64,
         new_name: &str,
@@ -138,7 +138,7 @@ impl ConfigDb {
     ) -> Result<IamUser, ConfigDbError> {
         let secret = UsableSecret::new(new_secret_access_key)?;
         let source = self.get_user_by_id(source_user_id)?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         tx.execute(
             "INSERT INTO users (name, access_key_id, secret_access_key, enabled, auth_source) \
              VALUES (?1, ?2, ?3, ?4, 'local')",
@@ -165,9 +165,10 @@ impl ConfigDb {
         self.get_user_by_id(user_id)
     }
 
+    #[cfg(test)]
     /// Update an existing user by ID.
     /// Wrapped in a transaction — partial updates are rolled back on failure.
-    pub fn update_user(
+    pub(super) fn update_user(
         &self,
         row: &CheckedRow<IamUser>,
         name: Option<&str>,
@@ -181,7 +182,7 @@ impl ConfigDb {
     /// secret_access_key))`, a key rotation: ONE transaction, so a refusal of
     /// any part (a name or an access key that another user has) leaves the
     /// whole user as it was.
-    pub fn update_user_with_keys(
+    pub(super) fn update_user_with_keys(
         &self,
         row: &CheckedRow<IamUser>,
         name: Option<&str>,
@@ -193,7 +194,7 @@ impl ConfigDb {
         let keys = keys
             .map(|(key, secret)| UsableSecret::new(secret).map(|s| (key, s)))
             .transpose()?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         if let Some((access_key_id, secret)) = &keys {
             tx.execute(
                 "UPDATE users SET access_key_id = ?1, secret_access_key = ?2 WHERE id = ?3",
@@ -226,12 +227,12 @@ impl ConfigDb {
 
     /// Set `enabled` on every user in `user_ids` in ONE transaction: an id
     /// that does not exist refuses the whole change.
-    pub fn set_users_enabled(
+    pub(super) fn set_users_enabled(
         &self,
         users: &[CheckedRow<IamUser>],
         enabled: bool,
     ) -> Result<(), ConfigDbError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         for id in users.iter().map(CheckedRow::id) {
             let rows = tx.execute(
                 "UPDATE users SET enabled = ?1 WHERE id = ?2",
@@ -246,7 +247,7 @@ impl ConfigDb {
     }
 
     /// Delete a user by ID. Permissions are cascade-deleted.
-    pub fn delete_user(&self, row: &CheckedRow<IamUser>) -> Result<(), ConfigDbError> {
+    pub(super) fn delete_user(&self, row: &CheckedRow<IamUser>) -> Result<(), ConfigDbError> {
         let user_id = row.id();
         let rows = self
             .conn

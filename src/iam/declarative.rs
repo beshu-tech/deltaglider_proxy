@@ -1576,13 +1576,13 @@ pub fn snapshot_from_access(
 /// on DB error during apply (everything rolled back by the
 /// transaction; no partial state observable).
 pub fn reconcile_declarative_iam(
-    db: &ConfigDb,
+    tx: &crate::config_db::IamTx<'_>,
     yaml: &DeclarativeIam,
 ) -> Result<ReconcileStats, String> {
-    let current = load_current_iam(db)?;
+    let current = load_current_iam(tx)?;
     let diff = diff_iam(yaml, &current)?;
     check_provider_changes(&diff)?;
-    db.apply_iam_reconcile(&diff, &current)
+    tx.apply_iam_reconcile(&diff, &current)
         .map_err(|e| format!("apply reconcile: {}", e.client_text()))
 }
 
@@ -1590,12 +1590,12 @@ pub fn reconcile_declarative_iam(
 /// provider that [`check_provider_changes`] refuses is stored anyway (its
 /// discovery fails and logs, as before the check existed); the caller warns.
 pub fn reconcile_declarative_iam_at_boot(
-    db: &ConfigDb,
+    tx: &crate::config_db::IamTx<'_>,
     yaml: &DeclarativeIam,
 ) -> Result<ReconcileStats, String> {
-    let current = load_current_iam(db)?;
+    let current = load_current_iam(tx)?;
     let (diff, _) = diff_iam_with(yaml, &current, ConditionPolicy::Contain)?;
-    db.apply_iam_reconcile(&diff, &current)
+    tx.apply_iam_reconcile(&diff, &current)
         .map_err(|e| format!("apply reconcile: {}", e.client_text()))
 }
 
@@ -2724,33 +2724,36 @@ mod tests {
 
         // Two groups: 'eng' (granted by provider A's rule), 'staff'
         // (granted by provider B's rule).
-        let grp_eng = db.create_group("eng", "", &[]).unwrap();
-        let grp_staff = db.create_group("staff", "", &[]).unwrap();
+        let grp_eng = db.test_iam().create_group("eng", "", &[]).unwrap();
+        let grp_staff = db.test_iam().create_group("staff", "", &[]).unwrap();
 
         // Rule A scoped to provider A → eng. Rule B scoped to provider B
         // → staff. BOTH would match the email by domain; only the
         // provider filter keeps them apart.
-        db.create_group_mapping_rule(&CreateMappingRuleRequest {
-            provider_id: Some(prov_a.id),
-            priority: 10,
-            match_type: "email_domain".into(),
-            match_field: "email".into(),
-            match_value: "corp.example".into(),
-            group_id: grp_eng.id,
-        })
-        .unwrap();
-        db.create_group_mapping_rule(&CreateMappingRuleRequest {
-            provider_id: Some(prov_b.id),
-            priority: 10,
-            match_type: "email_domain".into(),
-            match_field: "email".into(),
-            match_value: "corp.example".into(),
-            group_id: grp_staff.id,
-        })
-        .unwrap();
+        db.test_iam()
+            .create_group_mapping_rule(&CreateMappingRuleRequest {
+                provider_id: Some(prov_a.id),
+                priority: 10,
+                match_type: "email_domain".into(),
+                match_field: "email".into(),
+                match_value: "corp.example".into(),
+                group_id: grp_eng.id,
+            })
+            .unwrap();
+        db.test_iam()
+            .create_group_mapping_rule(&CreateMappingRuleRequest {
+                provider_id: Some(prov_b.id),
+                priority: 10,
+                match_type: "email_domain".into(),
+                match_field: "email".into(),
+                match_value: "corp.example".into(),
+                group_id: grp_staff.id,
+            })
+            .unwrap();
 
         // External user with an identity ONLY on provider B.
         let user = db
+            .test_iam()
             .create_external_user("oauth-bob", "AKEXTBOB0001", "secret-bob-12")
             .unwrap();
         db.create_external_identity(
@@ -2766,7 +2769,9 @@ mod tests {
 
         // Manual extra membership in 'eng' (the cross-provider group) —
         // the kind of grant an admin adds via POST /groups/:id/members.
-        db.add_user_to_group(grp_eng.id, user.id).unwrap();
+        db.test_iam()
+            .add_user_to_group(grp_eng.id, user.id)
+            .unwrap();
 
         let rules = db.load_group_mapping_rules().unwrap();
         let baseline = compute_external_baseline_groups(&db, &rules).unwrap();
@@ -2825,20 +2830,22 @@ mod tests {
                 extra_config: None,
             })
             .unwrap();
-        let grp_eng = db.create_group("eng", "", &[]).unwrap();
-        db.create_group_mapping_rule(&CreateMappingRuleRequest {
-            provider_id: Some(prov.id),
-            priority: 10,
-            match_type: "email_domain".into(),
-            match_field: "email".into(),
-            match_value: "corp.example".into(),
-            group_id: grp_eng.id,
-        })
-        .unwrap();
+        let grp_eng = db.test_iam().create_group("eng", "", &[]).unwrap();
+        db.test_iam()
+            .create_group_mapping_rule(&CreateMappingRuleRequest {
+                provider_id: Some(prov.id),
+                priority: 10,
+                match_type: "email_domain".into(),
+                match_field: "email".into(),
+                match_value: "corp.example".into(),
+                group_id: grp_eng.id,
+            })
+            .unwrap();
 
         // External user provisioned (historically) through the now-disabled
         // provider, member of 'eng'.
         let user = db
+            .test_iam()
             .create_external_user("oauth-carol", "AKEXTCAR0001", "secret-carol1")
             .unwrap();
         db.create_external_identity(
@@ -2851,7 +2858,9 @@ mod tests {
             true,
         )
         .unwrap();
-        db.add_user_to_group(grp_eng.id, user.id).unwrap();
+        db.test_iam()
+            .add_user_to_group(grp_eng.id, user.id)
+            .unwrap();
 
         let rules = db.load_group_mapping_rules().unwrap();
         let baseline = compute_external_baseline_groups(&db, &rules).unwrap();
@@ -2894,6 +2903,7 @@ mod tests {
             })
             .unwrap();
         let user = db
+            .test_iam()
             .create_external_user("dana@example.com", "AKIADANA", "sk-dana")
             .unwrap();
         db.create_external_identity(
@@ -2951,6 +2961,7 @@ mod tests {
             })
             .unwrap();
         let user = source
+            .test_iam()
             .create_external_user("dana@example.com", "AKIADANA", "sk-dana")
             .unwrap();
         source
@@ -2968,7 +2979,7 @@ mod tests {
 
         // Wipe: a brand-new DB. Import the snapshot via the real orchestrator.
         let restored = ConfigDb::in_memory("test-pass2").unwrap();
-        let stats = reconcile_declarative_iam(&restored, &snapshot).unwrap();
+        let stats = reconcile_declarative_iam(&restored.test_iam(), &snapshot).unwrap();
         assert!(stats.external_identities_applied >= 1);
 
         // auth_source survived the round-trip as external, not local.
@@ -2995,7 +3006,7 @@ mod tests {
         // Idempotency: re-importing must be a TRUE no-op — no user churn,
         // no binding churn (a bindings-only recount would push config sync
         // and break the documented round-trippability, #71 review).
-        let stats2 = reconcile_declarative_iam(&restored, &snapshot).unwrap();
+        let stats2 = reconcile_declarative_iam(&restored.test_iam(), &snapshot).unwrap();
         assert_eq!(stats2.users_created.len(), 0);
         assert_eq!(
             stats2.external_identities_applied, 0,

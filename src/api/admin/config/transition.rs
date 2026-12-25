@@ -5,6 +5,7 @@
 //! background [`crate::config_apply::ConfigMutator`]) goes through
 //! [`apply_config_transition`].
 
+use crate::config_db::{ConfigDbError, Unattended, WriteActor};
 use std::sync::Arc;
 
 use axum::http::HeaderMap;
@@ -1040,9 +1041,12 @@ async fn commit_iam(
     // (b) The declarative reconcile: the only fallible write.
     let mut stats = None;
     if let (Some(yaml), Some(db)) = (&yaml_snapshot, &db) {
+        let replace = WriteActor::unattended(Unattended::Replace);
         stats = Some(
-            crate::iam::reconcile_declarative_iam(db, yaml)
-                .map_err(|e| format!("declarative IAM reconcile failed (no state changed): {e}"))?,
+            db.iam_write(&replace, |tx| {
+                crate::iam::reconcile_declarative_iam(tx, yaml).map_err(ConfigDbError::Other)
+            })
+            .map_err(|e| format!("declarative IAM reconcile failed (no state changed): {e}"))?,
         );
         // The DB is committed from here: a failed in-memory rebuild is a
         // warning, never an `Err` (the caller would keep the old config over

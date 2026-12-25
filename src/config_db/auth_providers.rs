@@ -463,7 +463,7 @@ impl ConfigDb {
     }
 
     /// Create a new group mapping rule.
-    pub fn create_group_mapping_rule(
+    pub(super) fn create_group_mapping_rule(
         &self,
         req: &CreateMappingRuleRequest,
     ) -> Result<GroupMappingRule, ConfigDbError> {
@@ -505,13 +505,13 @@ impl ConfigDb {
     }
 
     /// Update a group mapping rule.
-    pub fn update_group_mapping_rule(
+    pub(super) fn update_group_mapping_rule(
         &self,
         row: &CheckedRow<GroupMappingRule>,
         req: &UpdateMappingRuleRequest,
     ) -> Result<GroupMappingRule, ConfigDbError> {
         let id = row.id();
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         if let Some(ref provider_id) = req.provider_id {
             tx.execute(
                 "UPDATE group_mapping_rules SET provider_id = ?1 WHERE id = ?2",
@@ -553,7 +553,7 @@ impl ConfigDb {
     }
 
     /// Delete a group mapping rule.
-    pub fn delete_group_mapping_rule(
+    pub(super) fn delete_group_mapping_rule(
         &self,
         row: &CheckedRow<GroupMappingRule>,
     ) -> Result<(), ConfigDbError> {
@@ -729,13 +729,13 @@ impl ConfigDb {
     }
 
     /// Create a user with auth_source set to "external" (auto-provisioned via OAuth).
-    pub fn create_external_user(
+    pub(super) fn create_external_user(
         &self,
         name: &str,
         access_key_id: &str,
         secret_access_key: &str,
     ) -> Result<crate::iam::IamUser, ConfigDbError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         let user_id = Self::insert_external_user(&tx, name, access_key_id, secret_access_key)?;
         tx.commit()?;
         self.get_user_by_id(user_id)
@@ -776,7 +776,7 @@ impl ConfigDb {
     /// one unit. A failed identity insert leaves no user behind (an orphan
     /// user has no identity, so the next login would create another one).
     #[allow(clippy::too_many_arguments)]
-    pub fn provision_external_user(
+    pub(super) fn provision_external_user(
         &self,
         name: &str,
         access_key_id: &str,
@@ -789,7 +789,7 @@ impl ConfigDb {
         email_verified: bool,
     ) -> Result<(crate::iam::IamUser, ExternalIdentity), ConfigDbError> {
         // A dropped `tx` (any `?` below) rolls both inserts back.
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         let user_id = Self::insert_external_user(&tx, name, access_key_id, secret_access_key)?;
         let ident_id = Self::insert_external_identity(
             &tx,
@@ -810,12 +810,12 @@ impl ConfigDb {
 
     /// Set group memberships for a user, replacing all existing memberships.
     /// Used by the OAuth callback to reconcile groups after mapping evaluation.
-    pub fn set_user_group_memberships(
+    pub(super) fn set_user_group_memberships(
         &self,
         user_id: i64,
         group_ids: &[i64],
     ) -> Result<(), ConfigDbError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         tx.execute(
             "DELETE FROM group_members WHERE user_id = ?1",
             params![user_id],

@@ -656,8 +656,11 @@ async fn ha_legacy_hash_keyed_sync_object_is_refused() {
             common::TEST_BOOTSTRAP_PASSWORD_HASH,
         )
         .unwrap();
-        db.create_user(&user_name, "AKLEGACY0001", "legacy-secret", true, &[])
-            .unwrap();
+        use deltaglider_proxy::config_db::{Unattended, WriteActor};
+        db.iam_write(&WriteActor::unattended(Unattended::Boot), |tx| {
+            tx.create_user(&user_name, "AKLEGACY0001", "legacy-secret", true, &[])
+        })
+        .unwrap();
     }
     common::minio_client()
         .await

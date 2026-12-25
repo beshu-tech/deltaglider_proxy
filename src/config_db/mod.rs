@@ -195,6 +195,7 @@ pub(crate) mod auth_providers;
 mod declarative;
 mod groups;
 pub(crate) mod iam_merge;
+mod iam_write;
 pub mod job_store;
 pub mod jobs_db;
 pub mod key;
@@ -203,6 +204,7 @@ pub mod restore;
 mod users;
 pub(crate) use users::first_free_user_name;
 
+pub use iam_write::{IamTx, Unattended, WriteActor};
 pub use jobs_db::{jobs_db_path, JobsDb};
 pub use key::{ConfigDbKeys, DbKeySource, DbSecret, FallbackKind};
 
@@ -1035,6 +1037,14 @@ pub enum ConfigDbError {
     RollbackRefused {
         detail: String,
     },
+    /// An admin-session IAM write that ends the session's own admin right
+    /// (HTTP 409 `own_identity`): nothing was committed. Holds the user's name.
+    OwnAdminRight(String),
+}
+
+/// THE text of the [`ConfigDbError::OwnAdminRight`] refusal.
+pub(crate) fn own_admin_right_text(name: &str) -> String {
+    format!("You cannot remove the admin rights of {name}: you are signed in as this user")
 }
 
 impl std::fmt::Display for ConfigDbError {
@@ -1055,6 +1065,7 @@ impl std::fmt::Display for ConfigDbError {
             Self::NotFound(what) => write!(f, "Not found: {}", what.noun()),
             Self::Io(e) => write!(f, "I/O error: {}", e),
             Self::Other(msg) | Self::Refused(msg) => write!(f, "{}", msg),
+            Self::OwnAdminRight(name) => write!(f, "{}", own_admin_right_text(name)),
             Self::InvalidSecret(why) => write!(f, "{why}"),
             Self::RollbackRefused { detail } => {
                 write!(f, "{detail}: refusing it as a rollback")

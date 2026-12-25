@@ -16,7 +16,7 @@ use super::row_version::{check_if_match, versioned, RowPrecondition, Versioned, 
 use super::users::{
     after_iam_write, check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index,
 };
-use super::{audit_log, trigger_config_sync, AdminError, AdminState};
+use super::{audit_log, trigger_config_sync, AdminError, AdminState, SessionWriter};
 
 #[derive(Deserialize)]
 pub struct CreateGroupRequest {
@@ -102,6 +102,7 @@ pub async fn list_groups(
 /// POST /api/admin/groups — create a new group.
 pub async fn create_group(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     headers: HeaderMap,
     AdminJson(body): AdminJson<CreateGroupRequest>,
 ) -> Result<(StatusCode, Json<Versioned<Group>>), AdminError> {
@@ -120,27 +121,28 @@ pub async fn create_group(
         return Err(AdminError::invalid(format!("invalid permissions: {msg}")));
     }
 
-    let group = db
-        .create_group(&body.name, &body.description, &perms)
-        .inspect_err(|e| {
-            tracing::warn!("Failed to create group '{}': {}", body.name, e);
-        })?;
-
-    // Add members if provided in the creation request.
-    // INSERT OR IGNORE silently skips non-existent user IDs — the reloaded
-    // group response will only contain successfully added members.
-    let mut failed_ids = Vec::new();
-    for user_id in &body.member_ids {
-        if let Err(e) = db.add_user_to_group(group.id, *user_id) {
-            tracing::warn!(
-                "Failed to add user {} to group '{}': {}",
-                user_id,
-                group.name,
-                e
-            );
-            failed_ids.push(*user_id);
+    // The group and its members are one write: the judge sees both.
+    let (group, failed_ids) = db.iam_write(&actor, |tx| {
+        let group = tx
+            .create_group(&body.name, &body.description, &perms)
+            .inspect_err(|e| {
+                tracing::warn!("Failed to create group '{}': {}", body.name, e);
+            })?;
+        // A user id that does not exist is skipped: the reloaded group shows only the members added.
+        let mut failed_ids = Vec::new();
+        for user_id in &body.member_ids {
+            if let Err(e) = tx.add_user_to_group(group.id, *user_id) {
+                tracing::warn!(
+                    "Failed to add user {} to group '{}': {}",
+                    user_id,
+                    group.name,
+                    e
+                );
+                failed_ids.push(*user_id);
+            }
         }
-    }
+        Ok::<_, AdminError>((group, failed_ids))
+    })?;
     if !failed_ids.is_empty() {
         tracing::warn!(
             "Group '{}': {} of {} member_ids could not be added: {:?}",
@@ -175,6 +177,7 @@ pub async fn create_group(
 /// POST /api/admin/groups/:id/clone — duplicate a group.
 pub async fn clone_group(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
     body: Option<AdminJson<CloneGroupRequest>>,
@@ -205,7 +208,7 @@ pub async fn clone_group(
     let copy_members = body.map(|b| b.copy_members).unwrap_or(false);
 
     let group = db
-        .clone_group(group_id, &name, copy_members)
+        .iam_write(&actor, |tx| tx.clone_group(group_id, &name, copy_members))
         .inspect_err(|e| {
             tracing::warn!("Failed to clone group {} as '{}': {}", group_id, name, e);
         })?;
@@ -231,6 +234,7 @@ pub async fn clone_group(
 /// PUT /api/admin/groups/:id — update a group.
 pub async fn update_group(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
     sent: RowPrecondition,
@@ -287,15 +291,17 @@ pub async fn update_group(
     };
 
     let group = db
-        .update_group_with_members(
-            &row,
-            body.name.as_deref(),
-            body.description.as_deref(),
-            normalized_perms.as_deref(),
-            changes
-                .as_ref()
-                .map(|(add, remove)| (add.as_slice(), remove.as_slice())),
-        )
+        .iam_write(&actor, |tx| {
+            tx.update_group_with_members(
+                &row,
+                body.name.as_deref(),
+                body.description.as_deref(),
+                normalized_perms.as_deref(),
+                changes
+                    .as_ref()
+                    .map(|(add, remove)| (add.as_slice(), remove.as_slice())),
+            )
+        })
         .inspect_err(|e| {
             tracing::warn!("Failed to update group {}: {}", group_id, e);
             // A rename to a name another group has → 409; a member that does
@@ -329,6 +335,7 @@ pub async fn update_group(
 /// DELETE /api/admin/groups/:id — delete a group.
 pub async fn delete_group(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
     sent: RowPrecondition,
@@ -341,9 +348,10 @@ pub async fn delete_group(
     let row = check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
     let target = group_target(&db, group_id);
 
-    db.delete_group(&row).inspect_err(|e| {
-        tracing::warn!("Failed to delete group {}: {}", group_id, e);
-    })?;
+    db.iam_write(&actor, |tx| tx.delete_group(&row))
+        .inspect_err(|e| {
+            tracing::warn!("Failed to delete group {}: {}", group_id, e);
+        })?;
 
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
@@ -359,6 +367,7 @@ pub async fn delete_group(
 /// POST /api/admin/groups/:id/members — add a user to a group.
 pub async fn add_group_member(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<AddGroupMemberRequest>,
@@ -372,7 +381,7 @@ pub async fn add_group_member(
     // Name the missing one: the group page may be stale, or the user.
     db.get_group_by_id(group_id)?;
     db.get_user_by_id(body.user_id)?;
-    db.add_user_to_group(group_id, body.user_id)
+    db.iam_write(&actor, |tx| tx.add_user_to_group(group_id, body.user_id))
         .inspect_err(|e| {
             tracing::warn!(
                 "Failed to add user {} to group {}: {}",
@@ -401,6 +410,7 @@ pub async fn add_group_member(
 /// DELETE /api/admin/groups/:id/members/:user_id — remove a user from a group.
 pub async fn remove_group_member(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath((group_id, user_id)): AdminPath<(i64, i64)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, AdminError> {
@@ -410,7 +420,7 @@ pub async fn remove_group_member(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    db.remove_user_from_group(group_id, user_id)
+    db.iam_write(&actor, |tx| tx.remove_user_from_group(group_id, user_id))
         .inspect_err(|e| {
             tracing::warn!(
                 "Failed to remove user {} from group {}: {}",

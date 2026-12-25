@@ -86,6 +86,8 @@ Full access to one bucket needs two rules, because bucket-level operations match
 
 A Deny rule always wins. If any Deny rule matches, whether it is a direct rule or a group rule, the request fails whatever the Allow rules say. For the full grammar (the mapping of actions to S3 operations, the glob rules, and the `${iam:username}` identity templates), see the [IAM permissions reference](../reference/iam-permissions.md).
 
+When you are signed in as an IAM user, you cannot take away your own admin rights. The proxy refuses an edit of your own rules, an edit of a group that gives you the rights, a change of your group memberships, or a new Deny rule that would end your admin rights. The form shows the message "You cannot remove the admin rights of <name>: you are signed in as this user", and the proxy changes nothing. Sign in with the admin password to make such a change. A config apply, an IAM YAML import and a backup restore replace all users and groups, and the proxy does not apply this check to them.
+
 ## 4. Rotate keys
 
 A key rotation in place swaps the credential at once: the old key stops working as soon as the proxy saves the new one.

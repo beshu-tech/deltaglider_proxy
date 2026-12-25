@@ -38,6 +38,7 @@
 //!   - `application/json` → today's IAM-only flow (unchanged).
 
 use crate::api::admin::extract::AdminQuery;
+use crate::config_db::{ConfigDbError, Unattended, WriteActor};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -2285,8 +2286,11 @@ async fn import_backup_iam(
         && declarative.is_none()
         && crate::iam::AuthSurface::of_users(&db.load_users()?, &when_empty).has_credential())
     .then_some(&when_empty);
+    let replace = WriteActor::unattended(Unattended::Replace);
     let mut result = db
-        .restore_iam(&backup, mode, bootstrap.as_ref(), keep_credential)
+        .iam_write(&replace, |tx| {
+            tx.restore_iam(&backup, mode, bootstrap.as_ref(), keep_credential)
+        })
         .inspect_err(|e| {
             tracing::warn!("IAM restore rolled back: {e}");
         })?;
@@ -2299,7 +2303,10 @@ async fn import_backup_iam(
     let mut refused: Option<String> = None;
     let rebuild_result = match &declarative {
         Some(yaml) => {
-            match crate::iam::reconcile_declarative_iam(&db, yaml) {
+            let reconciled = db.iam_write(&replace, |tx| {
+                crate::iam::reconcile_declarative_iam(tx, yaml).map_err(ConfigDbError::Other)
+            });
+            match reconciled {
                 Ok(stats) => {
                     count_reconcile_deletes(&mut result, &stats.users_deleted);
                     let users = db.load_users()?;

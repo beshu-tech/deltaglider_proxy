@@ -762,8 +762,14 @@ fn init_config_db_attempt(
                                  provider will fail until the config is fixed"
                             );
                         }
-                        match deltaglider_proxy::iam::reconcile_declarative_iam_at_boot(&db, &yaml)
-                        {
+                        let boot = deltaglider_proxy::config_db::WriteActor::unattended(
+                            deltaglider_proxy::config_db::Unattended::Boot,
+                        );
+                        let reconciled = db.iam_write(&boot, |tx| {
+                            deltaglider_proxy::iam::reconcile_declarative_iam_at_boot(tx, &yaml)
+                                .map_err(deltaglider_proxy::config_db::ConfigDbError::Other)
+                        });
+                        match reconciled {
                             Ok(stats) => info!(
                                 "Declarative IAM reconciled at startup: {} user(s), {} group(s) \
                                  ({} created, {} updated)",
@@ -2514,7 +2520,13 @@ mod tests {
         let bak = db_file.with_extension("db.bak");
         let db =
             ConfigDb::open_or_create(&bak, "old-config-db-key-0123456789abcdef0123456789").unwrap();
-        db.create_user("alice", "AKALICE1", "s", true, &[]).unwrap();
+        db.iam_write(
+            &deltaglider_proxy::config_db::WriteActor::unattended(
+                deltaglider_proxy::config_db::Unattended::Boot,
+            ),
+            |tx| tx.create_user("alice", "AKALICE1", "s", true, &[]),
+        )
+        .unwrap();
         drop(db);
         let primary = "primary-key-0123456789abcdef0123456789";
         drop(ConfigDb::open_or_create(&db_file, primary).unwrap());
@@ -2538,11 +2550,22 @@ mod tests {
         let bak = db_file.with_extension("db.bak");
         let key = "primary-key-0123456789abcdef0123456789";
         let old = ConfigDb::open_or_create(&bak, key).unwrap();
-        old.create_user("stale", "AKSTALE1", "s", true, &[])
-            .unwrap();
+        old.iam_write(
+            &deltaglider_proxy::config_db::WriteActor::unattended(
+                deltaglider_proxy::config_db::Unattended::Boot,
+            ),
+            |tx| tx.create_user("stale", "AKSTALE1", "s", true, &[]),
+        )
+        .unwrap();
         drop(old);
         let live = ConfigDb::open_or_create(&db_file, key).unwrap();
-        live.create_group("eng", "", &[]).unwrap();
+        live.iam_write(
+            &deltaglider_proxy::config_db::WriteActor::unattended(
+                deltaglider_proxy::config_db::Unattended::Boot,
+            ),
+            |tx| tx.create_group("eng", "", &[]),
+        )
+        .unwrap();
         let keys = ConfigDbKeys::primary_only(key);
         assert_eq!(
             bak_disposition(&bak, &keys, &live),
@@ -2568,7 +2591,13 @@ mod tests {
         let bak = db_file.with_extension("db.bak");
         let db =
             ConfigDb::open_or_create(&bak, "old-config-db-key-0123456789abcdef0123456789").unwrap();
-        db.create_user("alice", "AKALICE1", "s", true, &[]).unwrap();
+        db.iam_write(
+            &deltaglider_proxy::config_db::WriteActor::unattended(
+                deltaglider_proxy::config_db::Unattended::Boot,
+            ),
+            |tx| tx.create_user("alice", "AKALICE1", "s", true, &[]),
+        )
+        .unwrap();
         drop(db);
         let primary = "primary-key-0123456789abcdef0123456789";
         drop(ConfigDb::open_or_create(&db_file, primary).unwrap());

@@ -18,6 +18,7 @@
 //! (`parse_and_validate_yaml`) and the response shapes.
 
 use crate::api::admin::extract::{AdminJson, AdminQuery};
+use crate::config_db::{ConfigDbError, Unattended, WriteActor};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -951,7 +952,11 @@ pub async fn apply_declarative_iam(
     let diff = crate::iam::preview_declarative_iam(&db, &snapshot)
         .map_err(|e| AdminError::invalid(format!("IAM import failed (no state changed): {e}")))?;
     import_lockout_check(&state, &db, &diff)?;
-    let stats = crate::iam::reconcile_declarative_iam(&db, &snapshot)
+    let replace = WriteActor::unattended(Unattended::Replace);
+    let stats = db
+        .iam_write(&replace, |tx| {
+            crate::iam::reconcile_declarative_iam(tx, &snapshot).map_err(ConfigDbError::Other)
+        })
         .map_err(|e| AdminError::invalid(format!("IAM import failed (no state changed): {e}")))?;
     // Rebuild the in-memory index from the now-committed DB. Use the
     // `_declarative` variant (bumps IAM_VERSION for test barriers AND skips the

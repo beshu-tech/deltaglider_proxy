@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+//! THE choke point of IAM writes. Every mutator of the users, groups,
+//! memberships and mapping rules is a method of [`IamTx`], and only
+//! [`ConfigDb::iam_write`] makes one. For an admin-session write it judges
+//! the rows the write leaves, inside the savepoint, with the same rule as
+//! the admin gate: the session's next request must still be an admin's.
+
+use super::auth_providers::{
+    CreateMappingRuleRequest, ExternalIdentity, GroupMappingRule, UpdateMappingRuleRequest,
+};
+use super::restore::{BootstrapPair, IamBackup, IamRestoreMode, ImportResult};
+use super::{ConfigDb, ConfigDbError};
+use crate::api::admin::row_version::CheckedRow;
+use crate::iam::{
+    CurrentIam, EmptyIamOutcome, Group, IamDiff, IamIndex, IamUser, Permission, ReconcileStats,
+};
+use crate::session::AuthMethod;
+use rusqlite::Connection;
+use std::net::IpAddr;
+use tracing::warn;
+
+/// Who writes: an admin session (judged), or a named unattended writer.
+#[derive(Debug, Clone)]
+pub enum WriteActor {
+    /// An admin session: `method` as the session will be after the write.
+    Session {
+        method: AuthMethod,
+        client_ip: Option<IpAddr>,
+    },
+    Unattended(Unattended),
+}
+
+/// Why a write is not judged; `src/guards/` limits where each may appear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unattended {
+    /// An external user's own sign-in sets its user and memberships.
+    SignIn,
+    /// A whole-IAM replacement that the admin confirms (config apply, IAM
+    /// import, backup restore); the bootstrap password always recovers.
+    Replace,
+    /// The bootstrap pair becomes a user on the first IAM write (adds an admin only).
+    LegacyMigration,
+    /// The declarative reconcile at boot: no session exists.
+    Boot,
+}
+
+impl WriteActor {
+    /// The one constructor of an unattended actor (see the guard list).
+    pub fn unattended(reason: Unattended) -> Self {
+        Self::Unattended(reason)
+    }
+
+    /// The actor after a key change of the user with `old`: a session that
+    /// signs in with `old` signs in with `new` from then on.
+    pub fn after_key_change(self, old: &str, new: &str) -> Self {
+        match self {
+            Self::Session {
+                method: AuthMethod::IamLoginAs { access_key_id },
+                client_ip,
+            } if access_key_id == old => Self::Session {
+                method: AuthMethod::IamLoginAs {
+                    access_key_id: new.to_string(),
+                },
+                client_ip,
+            },
+            other => other,
+        }
+    }
+
+    /// The session to judge; `None` for the bootstrap password (always an admin) and unattended writers.
+    fn judged(&self) -> Option<(&AuthMethod, Option<IpAddr>)> {
+        match self {
+            Self::Session {
+                method: AuthMethod::Bootstrap,
+                ..
+            }
+            | Self::Unattended(_) => None,
+            Self::Session { method, client_ip } => Some((method, *client_ip)),
+        }
+    }
+}
+
+/// The user that `method` names in `users`.
+fn principal_id(method: &AuthMethod, users: &[IamUser]) -> Option<i64> {
+    match method {
+        AuthMethod::IamLoginAs { access_key_id } | AuthMethod::IamBrowserLift { access_key_id } => {
+            users
+                .iter()
+                .find(|u| &u.access_key_id == access_key_id)
+                .map(|u| u.id)
+        }
+        AuthMethod::External { user_id, .. } => Some(*user_id),
+        AuthMethod::Bootstrap | AuthMethod::OpenLift => None,
+    }
+}
+
+/// A write handle that exists only inside [`ConfigDb::iam_write`]. Reads go
+/// through `Deref`; the IAM mutators are its own methods.
+pub struct IamTx<'a> {
+    db: &'a ConfigDb,
+}
+
+impl std::ops::Deref for IamTx<'_> {
+    type Target = ConfigDb;
+    fn deref(&self) -> &ConfigDb {
+        self.db
+    }
+}
+
+/// One `IamTx` method per IAM mutator of [`ConfigDb`]: the only way in from outside `config_db`.
+macro_rules! iam_mutators {
+    ($( $(#[$m:meta])* fn $name:ident(&self $(, $arg:ident : $ty:ty)* $(,)?) -> $ret:ty; )*) => {
+        impl IamTx<'_> {
+            $( $(#[$m])* pub fn $name(&self $(, $arg: $ty)*) -> $ret { self.db.$name($($arg),*) } )*
+        }
+    };
+}
+
+iam_mutators! {
+    fn create_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, enabled: bool, permissions: &[Permission]) -> Result<IamUser, ConfigDbError>;
+    fn clone_user(&self, source_user_id: i64, new_name: &str, new_access_key_id: &str, new_secret_access_key: &str, copy_group_memberships: bool) -> Result<IamUser, ConfigDbError>;
+    fn update_user_with_keys(&self, row: &CheckedRow<IamUser>, name: Option<&str>, enabled: Option<bool>, permissions: Option<&[Permission]>, keys: Option<(&str, &str)>) -> Result<IamUser, ConfigDbError>;
+    fn set_users_enabled(&self, users: &[CheckedRow<IamUser>], enabled: bool) -> Result<(), ConfigDbError>;
+    fn delete_user(&self, row: &CheckedRow<IamUser>) -> Result<(), ConfigDbError>;
+    fn create_group(&self, name: &str, description: &str, permissions: &[Permission]) -> Result<Group, ConfigDbError>;
+    fn clone_group(&self, source_group_id: i64, new_name: &str, copy_members: bool) -> Result<Group, ConfigDbError>;
+    fn update_group_with_members(&self, row: &CheckedRow<Group>, name: Option<&str>, description: Option<&str>, permissions: Option<&[Permission]>, members: Option<(&[i64], &[i64])>) -> Result<Group, ConfigDbError>;
+    fn delete_group(&self, row: &CheckedRow<Group>) -> Result<(), ConfigDbError>;
+    fn add_user_to_group(&self, group_id: i64, user_id: i64) -> Result<(), ConfigDbError>;
+    fn remove_user_from_group(&self, group_id: i64, user_id: i64) -> Result<(), ConfigDbError>;
+    fn create_group_mapping_rule(&self, req: &CreateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
+    fn update_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>, req: &UpdateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
+    fn delete_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>) -> Result<(), ConfigDbError>;
+    fn create_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str) -> Result<IamUser, ConfigDbError>;
+    #[allow(clippy::too_many_arguments)]
+    fn provision_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, provider_id: i64, external_sub: &str, email: Option<&str>, display_name: Option<&str>, raw_claims: Option<&serde_json::Value>, email_verified: bool) -> Result<(IamUser, ExternalIdentity), ConfigDbError>;
+    fn set_user_group_memberships(&self, user_id: i64, group_ids: &[i64]) -> Result<(), ConfigDbError>;
+    fn apply_iam_reconcile(&self, diff: &IamDiff, current: &CurrentIam) -> Result<ReconcileStats, ConfigDbError>;
+    fn restore_iam(&self, backup: &IamBackup, mode: IamRestoreMode, bootstrap: Option<&BootstrapPair<'_>>, keep_credential: Option<&EmptyIamOutcome>) -> Result<ImportResult, ConfigDbError>;
+}
+
+/// A SQLite savepoint, rolled back on drop unless committed. It nests:
+/// inside another savepoint its commit is the outer one's to keep.
+pub(crate) struct Savepoint<'c> {
+    conn: &'c Connection,
+    done: bool,
+}
+
+impl<'c> Savepoint<'c> {
+    pub(crate) fn begin(conn: &'c Connection) -> Result<Self, ConfigDbError> {
+        conn.execute_batch("SAVEPOINT dg_iam")?;
+        Ok(Self { conn, done: false })
+    }
+
+    pub(crate) fn commit(mut self) -> Result<(), ConfigDbError> {
+        self.conn.execute_batch("RELEASE dg_iam")?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for Savepoint<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn
+    }
+}
+
+impl Drop for Savepoint<'_> {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        if let Err(e) = self
+            .conn
+            .execute_batch("ROLLBACK TO dg_iam; RELEASE dg_iam")
+        {
+            warn!("Config DB: cannot roll back a savepoint: {e}");
+        }
+    }
+}
+
+impl ConfigDb {
+    /// A savepoint on this connection (the IAM mutators' own unit of work).
+    pub(crate) fn savepoint(&self) -> Result<Savepoint<'_>, ConfigDbError> {
+        Savepoint::begin(&self.conn)
+    }
+
+    /// Run `f` as ONE commit and, for a judged actor, refuse it
+    /// ([`ConfigDbError::OwnAdminRight`], nothing kept) when the rows it
+    /// leaves make the session no admin for its next request.
+    pub fn iam_write<R, E: From<ConfigDbError>>(
+        &self,
+        actor: &WriteActor,
+        f: impl FnOnce(&IamTx<'_>) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let sp = Savepoint::begin(&self.conn)?;
+        let value = f(&IamTx { db: self })?;
+        if let Some((method, client_ip)) = actor.judged() {
+            let users = self.load_users()?;
+            let target = principal_id(method, &users);
+            // An empty user set judges the same under every outcome: no IAM principal is an admin.
+            let after =
+                IamIndex::build_iam_state(users, self.load_groups()?, EmptyIamOutcome::DenyAll);
+            if !crate::api::admin::session_principal_is_admin(method, &after, client_ip) {
+                drop(sp);
+                let users = self.load_users()?;
+                let name = target
+                    .and_then(|id| users.iter().find(|u| u.id == id))
+                    .or_else(|| {
+                        principal_id(method, &users)
+                            .and_then(|id| users.iter().find(|u| u.id == id))
+                    })
+                    .map(|u| u.name.clone())
+                    .unwrap_or_default();
+                return Err(ConfigDbError::OwnAdminRight(name).into());
+            }
+        }
+        sp.commit()?;
+        Ok(value)
+    }
+
+    /// An [`IamTx`] outside any judge, for unit tests that seed rows.
+    #[cfg(test)]
+    pub(crate) fn test_iam(&self) -> IamTx<'_> {
+        IamTx { db: self }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn perm(effect: &str, actions: &[&str], conditions: Option<serde_json::Value>) -> Permission {
+        Permission {
+            id: 0,
+            effect: effect.into(),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+            resources: vec!["*".into()],
+            conditions,
+        }
+    }
+
+    fn admin() -> Vec<Permission> {
+        vec![perm("Allow", &["*"], None)]
+    }
+
+    fn read() -> Vec<Permission> {
+        vec![perm("Allow", &["read"], None)]
+    }
+
+    fn db() -> ConfigDb {
+        ConfigDb::in_memory("test").unwrap()
+    }
+
+    fn session(ak: &str) -> WriteActor {
+        WriteActor::Session {
+            method: AuthMethod::IamLoginAs {
+                access_key_id: ak.into(),
+            },
+            client_ip: Some("127.0.0.1".parse().unwrap()),
+        }
+    }
+
+    const SECRET: &str = "a-usable-secret-0123456789abcdef";
+
+    fn seed(db: &ConfigDb, name: &str, ak: &str, perms: &[Permission]) -> IamUser {
+        db.test_iam()
+            .create_user(name, ak, SECRET, true, perms)
+            .unwrap()
+    }
+
+    fn set_perms(tx: &IamTx<'_>, u: &IamUser, perms: &[Permission]) -> Result<(), ConfigDbError> {
+        let row = CheckedRow::for_tests(u.id);
+        tx.update_user_with_keys(&row, None, None, Some(perms), None)
+            .map(|_| ())
+    }
+
+    fn refused_name(r: Result<(), ConfigDbError>) -> Option<String> {
+        match r {
+            Err(ConfigDbError::OwnAdminRight(name)) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The table of the judge: each write, by the session of `me`, and whether it is refused.
+    #[test]
+    fn the_judge_refuses_exactly_the_writes_that_end_the_callers_admin_right() {
+        type Write = fn(&IamTx<'_>, &IamUser) -> Result<(), ConfigDbError>;
+        let cases: Vec<(&str, Write, bool)> = vec![
+            ("read-only rules", |tx, me| set_perms(tx, me, &read()), true),
+            (
+                "admin rule plus a read rule",
+                |tx, me| set_perms(tx, me, &[admin(), read()].concat()),
+                false,
+            ),
+            (
+                "a Deny next to the Allow",
+                |tx, me| {
+                    set_perms(
+                        tx,
+                        me,
+                        &[admin(), vec![perm("Deny", &["*"], None)]].concat(),
+                    )
+                },
+                true,
+            ),
+            (
+                "admin for other addresses",
+                {
+                    |tx, me| {
+                        set_perms(
+                            tx,
+                            me,
+                            &[perm(
+                                "Allow",
+                                &["*"],
+                                Some(
+                                    serde_json::json!({ "IpAddress": { "aws:SourceIp": "203.0.113.0/24" } }),
+                                ),
+                            )],
+                        )
+                    }
+                },
+                true,
+            ),
+            (
+                "admin for its own address",
+                {
+                    |tx, me| {
+                        set_perms(
+                            tx,
+                            me,
+                            &[perm(
+                                "Allow",
+                                &["*"],
+                                Some(
+                                    serde_json::json!({ "IpAddress": { "aws:SourceIp": "127.0.0.0/8" } }),
+                                ),
+                            )],
+                        )
+                    }
+                },
+                false,
+            ),
+            (
+                "disable",
+                |tx, me| tx.set_users_enabled(&[CheckedRow::for_tests(me.id)], false),
+                true,
+            ),
+            (
+                "delete",
+                |tx, me| tx.delete_user(&CheckedRow::for_tests(me.id)),
+                true,
+            ),
+            (
+                "join a Deny group",
+                |tx, me| {
+                    let g = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
+                    tx.add_user_to_group(g.id, me.id)
+                },
+                true,
+            ),
+            (
+                "memberships set to a Deny group",
+                |tx, me| {
+                    let g = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
+                    tx.set_user_group_memberships(me.id, &[g.id])
+                },
+                true,
+            ),
+            (
+                "join a read group",
+                |tx, me| {
+                    let g = tx.create_group("readers", "", &read())?;
+                    tx.add_user_to_group(g.id, me.id)
+                },
+                false,
+            ),
+        ];
+        for (name, write, refused) in cases {
+            let db = db();
+            let me = seed(&db, "me", "AKME0000000000000001", &admin());
+            let before = format!("{:?}", db.load_users().unwrap());
+            let got = refused_name(db.iam_write(&session(&me.access_key_id), |tx| write(tx, &me)));
+            assert_eq!(got.is_some(), refused, "{name}");
+            if refused {
+                assert_eq!(got.as_deref(), Some("me"), "{name}");
+                assert_eq!(
+                    format!("{:?}", db.load_users().unwrap()),
+                    before,
+                    "{name}: a row changed"
+                );
+                assert!(
+                    db.load_groups().unwrap().is_empty(),
+                    "{name}: a group stays"
+                );
+                assert!(db.conn.is_autocommit(), "{name}: a savepoint stays open");
+            }
+            // The bootstrap password and an unattended writer are not judged.
+            for actor in [
+                WriteActor::Session {
+                    method: AuthMethod::Bootstrap,
+                    client_ip: None,
+                },
+                WriteActor::unattended(Unattended::Replace),
+            ] {
+                let db = super::tests::db();
+                let me = seed(&db, "me", "AKME0000000000000001", &admin());
+                assert!(
+                    db.iam_write(&actor, |tx| write(tx, &me)).is_ok(),
+                    "{name}: {actor:?}"
+                );
+            }
+        }
+    }
+
+    /// Group rules: a session whose admin right comes from a group loses it with the group.
+    #[test]
+    fn an_admin_right_from_a_group_is_judged_on_the_group_rows() {
+        let db = db();
+        let me = seed(&db, "me", "AKME0000000000000001", &[]);
+        let g = db.test_iam().create_group("admins", "", &admin()).unwrap();
+        db.test_iam().add_user_to_group(g.id, me.id).unwrap();
+        let actor = session(&me.access_key_id);
+        let row = || CheckedRow::<Group>::for_tests(g.id);
+        let r = db.iam_write(&actor, |tx| {
+            tx.update_group_with_members(&row(), None, None, Some(&read()), None)
+                .map(|_| ())
+        });
+        assert!(refused_name(r).is_some());
+        let r = db.iam_write(&actor, |tx| tx.remove_user_from_group(g.id, me.id));
+        assert!(refused_name(r).is_some());
+        let r = db.iam_write(&actor, |tx| tx.delete_group(&row()));
+        assert!(refused_name(r).is_some());
+        assert_eq!(db.get_group_by_id(g.id).unwrap().member_ids, vec![me.id]);
+    }
+
+    /// An OAuth session is judged by its user id.
+    #[test]
+    fn an_external_session_is_judged_by_its_user_id() {
+        let db = db();
+        let me = seed(&db, "ext", "AKEXT000000000000001", &[]);
+        let g = db.test_iam().create_group("admins", "", &admin()).unwrap();
+        db.test_iam()
+            .set_user_group_memberships(me.id, &[g.id])
+            .unwrap();
+        let actor = WriteActor::Session {
+            method: AuthMethod::External {
+                provider_name: "idp".into(),
+                user_id: me.id,
+            },
+            client_ip: None,
+        };
+        let r = db.iam_write(&actor, |tx| tx.set_user_group_memberships(me.id, &[]));
+        assert_eq!(refused_name(r).as_deref(), Some("ext"));
+        assert!(db
+            .iam_write(&actor, |tx| tx.set_user_group_memberships(me.id, &[g.id]))
+            .is_ok());
+    }
+
+    /// A rotation of the session's own key is judged with the new key.
+    #[test]
+    fn an_own_key_rotation_is_judged_with_the_new_key() {
+        let db = db();
+        let me = seed(&db, "me", "AKME0000000000000001", &admin());
+        let rotate = |tx: &IamTx<'_>| {
+            let row = CheckedRow::for_tests(me.id);
+            tx.update_user_with_keys(
+                &row,
+                None,
+                None,
+                None,
+                Some(("AKME0000000000000002", SECRET)),
+            )
+            .map(|_| ())
+        };
+        let stale = session(&me.access_key_id);
+        assert!(
+            refused_name(db.iam_write(&stale, rotate)).is_some(),
+            "the old key names nobody"
+        );
+        let moved = stale.after_key_change(&me.access_key_id, "AKME0000000000000002");
+        assert!(db.iam_write(&moved, rotate).is_ok());
+    }
+
+    /// A failed inner write is undone alone; the outer write keeps the rest.
+    #[test]
+    fn a_failed_inner_mutator_rolls_back_only_itself() {
+        let db = db();
+        let actor = WriteActor::unattended(Unattended::Boot);
+        db.iam_write(&actor, |tx| {
+            tx.create_user("a", "AKA00000000000000001", SECRET, true, &[])?;
+            assert!(tx
+                .create_user("a", "AKA00000000000000002", SECRET, true, &[])
+                .is_err());
+            Ok::<_, ConfigDbError>(())
+        })
+        .unwrap();
+        let names: Vec<_> = db
+            .load_users()
+            .unwrap()
+            .into_iter()
+            .map(|u| u.name)
+            .collect();
+        assert_eq!(names, ["a"]);
+        assert!(db.conn.is_autocommit());
+    }
+}

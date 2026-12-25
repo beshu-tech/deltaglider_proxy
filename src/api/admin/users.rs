@@ -12,7 +12,7 @@ use axum::Json;
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::config_db::ConfigDb;
+use crate::config_db::{ConfigDb, Unattended, WriteActor};
 use crate::iam::{
     self, normalize_permissions, validate_permissions, IamIndex, IamState, IamUser, Permission,
     SharedIamState,
@@ -22,7 +22,7 @@ use crate::session::AuthMethod;
 use super::row_version::{
     check_if_match, versioned_user, CheckedRow, RowPrecondition, Versioned, VersionedJson,
 };
-use super::{audit_log, trigger_config_sync, AdminError, AdminState};
+use super::{audit_log, trigger_config_sync, AdminError, AdminState, SessionWriter};
 
 #[derive(Deserialize)]
 pub struct CreateUserRequest {
@@ -268,13 +268,16 @@ fn rebuild_iam_index_inner(
                     crate::config_db::restore::LEGACY_ADMIN,
                     |n| users.iter().any(|u| u.name == n),
                 );
-                match db.create_user(
-                    &name,
-                    &legacy.access_key_id,
-                    &legacy.secret_access_key,
-                    true,
-                    &admin_perms,
-                ) {
+                let migrate = WriteActor::unattended(Unattended::LegacyMigration);
+                match db.iam_write(&migrate, |tx| {
+                    tx.create_user(
+                        &name,
+                        &legacy.access_key_id,
+                        &legacy.secret_access_key,
+                        true,
+                        &admin_perms,
+                    )
+                }) {
                     Ok(migrated) => {
                         tracing::info!(
                             "Migrated legacy credentials to IAM user '{name}' ({})",
@@ -343,6 +346,7 @@ pub async fn list_users(
 /// POST /api/admin/users — create a new user (returns full secret once).
 pub async fn create_user(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     headers: HeaderMap,
     AdminJson(body): AdminJson<CreateUserRequest>,
 ) -> Result<(StatusCode, Json<Versioned<IamUser>>), AdminError> {
@@ -372,13 +376,15 @@ pub async fn create_user(
     }
 
     let user = db
-        .create_user(
-            &body.name,
-            &access_key_id,
-            &secret_access_key,
-            body.enabled,
-            &perms,
-        )
+        .iam_write(&actor, |tx| {
+            tx.create_user(
+                &body.name,
+                &access_key_id,
+                &secret_access_key,
+                body.enabled,
+                &perms,
+            )
+        })
         .inspect_err(|e| {
             tracing::warn!("Failed to create user '{}': {}", body.name, e);
         })?;
@@ -398,6 +404,7 @@ pub async fn create_user(
 /// POST /api/admin/users/:id/clone — duplicate a user with fresh credentials.
 pub async fn clone_user(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(user_id): AdminPath<i64>,
     headers: HeaderMap,
     body: Option<AdminJson<CloneUserRequest>>,
@@ -434,13 +441,15 @@ pub async fn clone_user(
     let copy_groups = body.map(|b| b.copy_group_memberships).unwrap_or(true);
 
     let user = db
-        .clone_user(
-            user_id,
-            &name,
-            &access_key_id,
-            &secret_access_key,
-            copy_groups,
-        )
+        .iam_write(&actor, |tx| {
+            tx.clone_user(
+                user_id,
+                &name,
+                &access_key_id,
+                &secret_access_key,
+                copy_groups,
+            )
+        })
         .inspect_err(|e| {
             tracing::warn!("Failed to clone user {} as '{}': {}", user_id, name, e);
         })?;
@@ -473,6 +482,7 @@ pub async fn update_user(
     State(state): State<Arc<AdminState>>,
     AdminPath(user_id): AdminPath<i64>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
+    SessionWriter(actor): SessionWriter,
     headers: HeaderMap,
     sent: RowPrecondition,
     VersionedJson(body): VersionedJson<UpdateUserRequest>,
@@ -528,16 +538,22 @@ pub async fn update_user(
         check_may_enable(&current)?;
     }
 
+    let actor = match &rotation {
+        Some(r) => actor.after_key_change(&r.old_access_key_id, &r.access_key_id),
+        None => actor,
+    };
     let user = db
-        .update_user_with_keys(
-            &row,
-            body.name.as_deref(),
-            body.enabled,
-            normalized_perms.as_deref(),
-            rotation
-                .as_ref()
-                .map(|r| (r.access_key_id.as_str(), r.secret_access_key.as_str())),
-        )
+        .iam_write(&actor, |tx| {
+            tx.update_user_with_keys(
+                &row,
+                body.name.as_deref(),
+                body.enabled,
+                normalized_perms.as_deref(),
+                rotation
+                    .as_ref()
+                    .map(|r| (r.access_key_id.as_str(), r.secret_access_key.as_str())),
+            )
+        })
         .inspect_err(|e| {
             tracing::warn!("Failed to update user {}: {}", user_id, e);
             // A rename to a name another user has (names are unique) → 409,
@@ -654,6 +670,7 @@ pub struct SetUsersEnabledRequest {
 pub async fn set_users_enabled(
     State(state): State<Arc<AdminState>>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
+    SessionWriter(actor): SessionWriter,
     headers: HeaderMap,
     AdminJson(body): AdminJson<SetUsersEnabledRequest>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
@@ -673,7 +690,7 @@ pub async fn set_users_enabled(
         .iter()
         .map(|&id| CheckedRow::bulk_enable(id))
         .collect();
-    db.set_users_enabled(&rows, body.enabled)?;
+    db.iam_write(&actor, |tx| tx.set_users_enabled(&rows, body.enabled))?;
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
     let action = if body.enabled {
@@ -881,12 +898,13 @@ async fn revoke_rotated_identity(state: &Arc<AdminState>, old_access_key: &str) 
 pub async fn delete_user(
     State(state): State<Arc<AdminState>>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(user_id): AdminPath<i64>,
     headers: HeaderMap,
     sent: RowPrecondition,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    match delete_user_inner(&state, session.as_deref(), user_id, &headers, &sent).await {
+    match delete_user_inner(&state, session.as_deref(), &actor, user_id, &headers, &sent).await {
         Ok(status) => status.into_response(),
         Err(DeleteRefusal::Lockout(e)) => AdminError::conflict(e.to_string()).into_response(),
         Err(DeleteRefusal::Other(e)) => e.into_response(),
@@ -908,6 +926,7 @@ impl<E: Into<AdminError>> From<E> for DeleteRefusal {
 async fn delete_user_inner(
     state: &Arc<AdminState>,
     session: Option<&super::auth::AdminSessionCheck>,
+    actor: &WriteActor,
     user_id: i64,
     headers: &HeaderMap,
     sent: &RowPrecondition,
@@ -954,9 +973,10 @@ async fn delete_user_inner(
         user_id,
     );
 
-    db.delete_user(&row).inspect_err(|e| {
-        tracing::warn!("Failed to delete user {}: {}", user_id, e);
-    })?;
+    db.iam_write(actor, |tx| tx.delete_user(&row))
+        .inspect_err(|e| {
+            tracing::warn!("Failed to delete user {}: {}", user_id, e);
+        })?;
     let remaining = db.load_users().map(|u| u.len()).unwrap_or(0);
 
     // Rebuild AFTER capturing the result — the revocation below must run even
@@ -1018,6 +1038,7 @@ pub async fn rotate_user_keys(
     State(state): State<Arc<AdminState>>,
     AdminPath(user_id): AdminPath<i64>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
+    SessionWriter(actor): SessionWriter,
     headers: HeaderMap,
     sent: RowPrecondition,
     body: Option<VersionedJson<RotateKeysRequest>>,
@@ -1051,14 +1072,17 @@ pub async fn rotate_user_keys(
     let old_access_key = current.access_key_id;
 
     // The same write as a user edit that rotates the keys.
+    let actor = actor.after_key_change(&old_access_key, &new_access_key);
     let user = db
-        .update_user_with_keys(
-            &row,
-            None,
-            None,
-            None,
-            Some((&new_access_key, &new_secret_key)),
-        )
+        .iam_write(&actor, |tx| {
+            tx.update_user_with_keys(
+                &row,
+                None,
+                None,
+                None,
+                Some((&new_access_key, &new_secret_key)),
+            )
+        })
         .inspect_err(|e| {
             tracing::warn!("Failed to rotate keys for user {}: {}", user_id, e);
         })?;
@@ -1403,13 +1427,16 @@ mod tests {
     fn last_user_delete_falls_back_to_bootstrap_not_open() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
         let state = legacy_state();
-        db.create_user("alice", "AKALICE", "alice-secret", true, &[])
+        db.test_iam()
+            .create_user("alice", "AKALICE", "alice-secret", true, &[])
             .unwrap();
         rebuild_iam_index(&db, &state).unwrap();
         assert!(matches!(&**state.load(), IamState::Iam(_)));
 
         for u in db.load_users().unwrap() {
-            db.delete_user(&CheckedRow::for_tests(u.id)).unwrap();
+            db.test_iam()
+                .delete_user(&CheckedRow::for_tests(u.id))
+                .unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();
         match &**state.load() {
@@ -1426,7 +1453,8 @@ mod tests {
     fn last_user_delete_after_bootstrap_removal_does_not_open_access() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
         let state = legacy_state();
-        db.create_user("alice", "AKALICE", "alice-secret", true, &[])
+        db.test_iam()
+            .create_user("alice", "AKALICE", "alice-secret", true, &[])
             .unwrap();
         rebuild_iam_index(&db, &state).unwrap();
         assert!(
@@ -1440,7 +1468,9 @@ mod tests {
         state.store(Arc::new(next));
 
         for u in db.load_users().unwrap() {
-            db.delete_user(&CheckedRow::for_tests(u.id)).unwrap();
+            db.test_iam()
+                .delete_user(&CheckedRow::for_tests(u.id))
+                .unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();
         assert!(
@@ -1455,11 +1485,14 @@ mod tests {
     fn last_user_delete_without_bootstrap_stays_open() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
         let state: SharedIamState = Arc::new(ArcSwap::from_pointee(IamState::Disabled));
-        db.create_user("alice", "AKALICE", "alice-secret", true, &[])
+        db.test_iam()
+            .create_user("alice", "AKALICE", "alice-secret", true, &[])
             .unwrap();
         rebuild_iam_index(&db, &state).unwrap();
         for u in db.load_users().unwrap() {
-            db.delete_user(&CheckedRow::for_tests(u.id)).unwrap();
+            db.test_iam()
+                .delete_user(&CheckedRow::for_tests(u.id))
+                .unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();
         assert!(matches!(&**state.load(), IamState::Disabled));

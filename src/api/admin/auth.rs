@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
+use crate::config_db::WriteActor;
 use crate::iam::{Group, IamIndex, IamState, IamUser};
 use crate::rate_limiter;
 use crate::session::{AuthMethod, S3SessionCredentials, SessionKind, SessionStore};
@@ -54,6 +55,34 @@ impl AdminSessionCheck {
     /// Does the session sign in with this IAM access key (login-as)?
     pub fn signs_in_with(&self, access_key_id: &str) -> bool {
         matches!(self.auth_method(), Some(AuthMethod::IamLoginAs { access_key_id: k }) if k == access_key_id)
+    }
+
+    /// The session as a judged IAM writer; 401 when the session lapsed.
+    pub fn write_actor(&self) -> Result<WriteActor, AdminError> {
+        let method = self.auth_method().ok_or_else(unauthorized)?;
+        Ok(WriteActor::Session {
+            method,
+            client_ip: self.client_ip,
+        })
+    }
+}
+
+/// Extractor: the admin session of the request as an IAM writer. A route
+/// without a session is a 500 (fail closed), a lapsed session a 401.
+pub struct SessionWriter(pub WriteActor);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for SessionWriter {
+    type Rejection = AdminError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let check = parts
+            .extensions
+            .get::<AdminSessionCheck>()
+            .ok_or_else(|| AdminError::internal("an IAM write without an admin session"))?;
+        check.write_actor().map(SessionWriter)
     }
 }
 

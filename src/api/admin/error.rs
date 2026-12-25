@@ -399,6 +399,10 @@ impl From<ConfigDbError> for AdminError {
         if let ConfigDbError::NotFound(entity) = e {
             return Self::gone(entity);
         }
+        if let ConfigDbError::OwnAdminRight(name) = &e {
+            let text = crate::config_db::own_admin_right_text(name);
+            return Self::coded("own_identity", StatusCode::CONFLICT, text);
+        }
         let status = db_error_status(&e);
         Self::status(status, db_error_message(status, &e))
     }

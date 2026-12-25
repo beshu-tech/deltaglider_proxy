@@ -47,12 +47,12 @@ impl ConfigDb {
     /// name-resolution maps (name → id) for **DB rows being kept**
     /// can be built without a fresh `load_groups` / `load_auth_providers`
     /// round-trip.
-    pub fn apply_iam_reconcile(
+    pub(super) fn apply_iam_reconcile(
         &self,
         diff: &IamDiff,
         current: &CurrentIam,
     ) -> Result<ReconcileStats, ConfigDbError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
 
         let mut stats = ReconcileStats::default();
 
@@ -79,7 +79,7 @@ impl ConfigDb {
 
 /// Steps 1–4 of [`ConfigDb::apply_iam_reconcile`]: the deletes.
 fn delete_rows(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     diff: &IamDiff,
     stats: &mut ReconcileStats,
 ) -> Result<(), ConfigDbError> {
@@ -123,7 +123,7 @@ fn delete_rows(
 /// Step 5: create + update groups; the `name → id` map of every group
 /// that stays.
 fn upsert_groups(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     diff: &IamDiff,
     current: &CurrentIam,
     stats: &mut ReconcileStats,
@@ -161,7 +161,7 @@ fn upsert_groups(
 /// Step 6: create + update providers; the `name → id` map of every
 /// provider that stays.
 fn upsert_providers(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     diff: &IamDiff,
     current: &CurrentIam,
     stats: &mut ReconcileStats,
@@ -227,7 +227,7 @@ fn upsert_providers(
 
 /// Step 7: create + update users with their permissions and memberships.
 fn upsert_users(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     diff: &IamDiff,
     group_name_to_id: &HashMap<String, i64>,
     stats: &mut ReconcileStats,
@@ -280,7 +280,7 @@ fn upsert_users(
 /// Step 8: re-insert the mapping rules (`ReplaceWith`), or count the
 /// rules that step 1 cleared (`ClearAll`).
 fn replace_mapping_rules(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     diff: &IamDiff,
     current: &CurrentIam,
     provider_name_to_id: &HashMap<String, i64>,
@@ -353,7 +353,7 @@ fn replace_mapping_rules(
 
 /// Step 9: upsert the OAuth login bindings.
 fn upsert_external_identities(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     diff: &IamDiff,
     current: &CurrentIam,
     provider_name_to_id: &HashMap<String, i64>,
@@ -483,7 +483,7 @@ fn count_totals(diff: &IamDiff, current: &CurrentIam, stats: &mut ReconcileStats
 /// below) are thin delegates to this — hygiene #4 collapsed the two
 /// parallel 10-line functions that used to clone each other.
 fn replace_permissions(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     table: &str,
     fk_col: &str,
     owner_id: i64,
@@ -499,7 +499,7 @@ fn replace_permissions(
 }
 
 fn replace_group_permissions(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     group_id: i64,
     perms: &[Permission],
 ) -> Result<(), ConfigDbError> {
@@ -507,7 +507,7 @@ fn replace_group_permissions(
 }
 
 fn replace_user_permissions(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     user_id: i64,
     perms: &[Permission],
 ) -> Result<(), ConfigDbError> {
@@ -515,7 +515,7 @@ fn replace_user_permissions(
 }
 
 fn replace_user_group_memberships(
-    tx: &rusqlite::Transaction,
+    tx: &rusqlite::Connection,
     user_id: i64,
     group_names: &[String],
     group_name_to_id: &HashMap<String, i64>,
@@ -545,7 +545,7 @@ fn replace_user_group_memberships(
 /// NAME to its fresh id — `last_insert_rowid` is unreliable there because
 /// group/rule INSERTs interleave between user INSERTs.
 fn query_user_id_by_access_key(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     access_key_id: &str,
 ) -> Result<Option<i64>, ConfigDbError> {
     tx.query_row(
@@ -562,7 +562,7 @@ fn query_user_id_by_access_key(
 /// re-apply of an unchanged full-IAM export stays a true no-op (#71 review).
 #[allow(clippy::too_many_arguments)]
 fn external_identity_matches(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     provider_id: i64,
     subject: &str,
     user_id: i64,
@@ -695,7 +695,7 @@ external_identities:
   - { user: dana, provider: corp, subject: sub-dana, email: dana@example.com }
 "#,
         );
-        let s = reconcile_declarative_iam_at_boot(&db, &first).unwrap();
+        let s = reconcile_declarative_iam_at_boot(&db.test_iam(), &first).unwrap();
         assert_eq!(s.groups_created, ["Engineering", "Old"]);
         assert_eq!(s.providers_created, ["corp"]);
         assert_eq!(s.users_created, ["dana", "ci-uploader"]);
@@ -719,7 +719,7 @@ external_identities:
         assert_eq!(ids[0].user_id, dana.id);
 
         // Re-applying the same snapshot changes nothing.
-        let again = reconcile_declarative_iam_at_boot(&db, &first).unwrap();
+        let again = reconcile_declarative_iam_at_boot(&db.test_iam(), &first).unwrap();
         assert!(again.users_created.is_empty() && again.users_updated.is_empty());
         assert_eq!(again.external_identities_applied, 0);
 
@@ -737,7 +737,7 @@ mapping_rules:
   - { match_type: email_exact, match_value: dana@example.com, group: Engineering }
 "#,
         );
-        let s = reconcile_declarative_iam_at_boot(&db, &second).unwrap();
+        let s = reconcile_declarative_iam_at_boot(&db.test_iam(), &second).unwrap();
         assert_eq!(s.users_deleted, ["ci-uploader"]);
         assert_eq!(s.groups_deleted, ["Old"]);
         assert!(s.providers_deleted.is_empty());
@@ -778,7 +778,7 @@ users:
   - { name: backup-bot, access_key_id: AKBOT, secret_access_key: s3 }
 "#,
         );
-        let s = reconcile_declarative_iam_at_boot(&db, &third).unwrap();
+        let s = reconcile_declarative_iam_at_boot(&db.test_iam(), &third).unwrap();
         assert_eq!(s.mapping_rules_replaced, 2);
         assert!(db.load_group_mapping_rules().unwrap().is_empty());
     }

@@ -204,14 +204,14 @@ impl ConfigDb {
     /// `keep_credential`: `Some(outcome)` refuses (`Refused`, nothing
     /// committed) a restore that leaves no user that can sign, with
     /// `outcome` as the fallback while no user exists (review A14).
-    pub fn restore_iam(
+    pub(super) fn restore_iam(
         &self,
         backup: &IamBackup,
         mode: IamRestoreMode,
         bootstrap: Option<&BootstrapPair<'_>>,
         keep_credential: Option<&crate::iam::EmptyIamOutcome>,
     ) -> Result<ImportResult, ConfigDbError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         let mut result = restore_on(&tx, backup, mode, bootstrap.map(|b| b.access_key_id))?;
         if let Some(pair) = bootstrap.filter(|b| b.becomes_user) {
             let users = self.load_users()?;
