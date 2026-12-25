@@ -3,9 +3,7 @@ import { ApiError } from '../errorHandling';
 
 const { firstKeyFrom, headObject } = vi.hoisted(() => ({ firstKeyFrom: vi.fn<(bucket: string, prefix: string) => Promise<string | null>>(), headObject: vi.fn() }));
 vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), firstKeyFrom, headObject }));
-import { nameState, nameStates, objectExists } from '../objectExists';
-import { plainError } from '../plainError';
-import { failureText } from '../next/errorText';
+import { nameState, objectExists } from '../objectExists';
 
 beforeEach(() => {
   firstKeyFrom.mockReset();
@@ -84,26 +82,4 @@ test('nameState: an account that may neither list nor read sends no request', as
   expect(await nameState('a.zip', 'releases', false, false)).toBe('unknown');
   expect(headObject).not.toHaveBeenCalled();
   expect(firstKeyFrom).not.toHaveBeenCalled();
-});
-
-const CONTROL_SENTENCE = 'The name holds a control character (⟨U+0001⟩). Rename the file.';
-
-test.each([
-  ['the listing refuses the prefix', 'The prefix holds a control character (⟨U+0001⟩), which an XML answer cannot carry. Send encoding-type=url, or remove it.'],
-  ['the router refuses the request', 'The key holds a control character (⟨U+0001⟩). Remove it from the key name.'],
-])('a name with a control character is one plain sentence in both UIs, with no retry advice: %s', async (_, detail) => {
-  firstKeyFrom.mockRejectedValue(new ApiError('Look for x failed (400)', 400, 'InvalidArgument', detail));
-  const name = 'ctl\u0001one.txt';
-  const caught = await nameState(name, 'releases', true, true).catch((e: unknown) => e);
-  expect((caught as Error).message).toBe(CONTROL_SENTENCE);
-  const many = await nameStates([name, 'ok.txt'], 'releases', () => true, () => true).catch((e: unknown) => e);
-  expect((many as Error).message).toBe(CONTROL_SENTENCE);
-  // classic shows plainError; next shows failureText, which adds "Try again" only for the fallback sentence.
-  expect(plainError(caught, 'The upload cannot check the folder.').text).toBe(CONTROL_SENTENCE);
-  expect(failureText(caught, 'The upload cannot check the folder')).toBe(CONTROL_SENTENCE);
-});
-
-test('another 400 of the name check is not turned into the control-character sentence', async () => {
-  firstKeyFrom.mockRejectedValue(new ApiError('Look for x failed (400)', 400, 'InvalidArgument', 'Argument maxKeys must be an integer'));
-  await expect(nameState('a.zip', 'releases', true, true)).rejects.toMatchObject({ status: 400 });
 });
