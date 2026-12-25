@@ -11,6 +11,10 @@ export interface StorageChange {
   confirmed: boolean;
   /** An added backend that the router asks before kept backends (it may hide their buckets). */
   shadows?: boolean;
+  /** Key ids whose objects the new config cannot read there. */
+  unreadable_key_ids?: string[];
+  /** The objects stay at the same storage; only the keys that read them change. */
+  same_storage?: boolean;
 }
 
 /** The storage part of a refusal body. */
@@ -36,19 +40,36 @@ export function coversText(c: StorageChange): string {
   return more > 0 ? `${shown.join(', ')} and ${more} more` : shown.join(', ');
 }
 
+/** `key id 'a'` or `key ids 'a', 'b'`; empty for none. */
+function keyIdsText(ids: string[] | undefined): string {
+  const quoted = (ids ?? []).map((i) => `'${i}'`);
+  if (quoted.length === 0) return '';
+  return quoted.length === 1 ? `key id ${quoted[0]}` : `key ids ${quoted.join(', ')}`;
+}
+
 /** One row as a sentence with a final period. */
 export function storageChangeSentence(c: StorageChange): string {
   const covers = c.covers.length > 0 ? ` It covers ${coversText(c)}.` : '';
+  const ids = keyIdsText(c.unreadable_key_ids);
+  if (c.class === 'bucket' && c.same_storage) {
+    return `${cap(c.subject)} now maps to ${c.after}. Before: ${c.before}. Its objects stay where they are, but the new mapping has no key for ${ids}, so objects written under it are not readable until the bucket maps back. To keep them readable, keep the old key as the bucket's legacy_key.${covers}`;
+  }
   if (c.class === 'bucket') {
-    return `${cap(c.subject)} now maps to ${c.after}. Before: ${c.before}. Objects it holds elsewhere are not served until it maps there again.${covers}`;
+    const keys = ids ? ` The new mapping has no key for ${ids}.` : '';
+    return `${cap(c.subject)} now maps to ${c.after}. Before: ${c.before}. Objects it holds elsewhere are not served until it maps there again.${keys}${covers}`;
   }
   if (c.class === 'backend' && c.shadows) {
     return `${cap(c.subject)} ${c.after}. Before: ${c.before}. The router asks it before the kept backends that sort after it, so an unrouted bucket that also lives on one of them is served from it, and the objects there are not served.${covers}`;
   }
   if (c.class === 'backend') {
-    return `${cap(c.subject)} ${c.after}. Before: ${c.before}. Buckets that live there may hold objects, and the proxy does not serve them until it points back.${covers}`;
+    const keys = ids ? ` ${cap(ids)} leaves this backend: objects written under it are not readable until the key comes back. Keep a copy of it, or keep it as the backend's legacy_key.` : '';
+    return `${cap(c.subject)} ${c.after}. Before: ${c.before}. Buckets that live there may hold objects, and the proxy does not serve them until it points back.${keys}${covers}`;
   }
-  return `The default backend changes from ${c.before} to ${c.after}. Buckets with no route that live on ${c.before} may be served from another backend.${covers}`;
+  if (c.same_storage) {
+    return `The default backend changes from ${c.before} to ${c.after}. Both point to the same place, but ${c.after} has no key for ${ids}, so objects written under it in buckets with no route are not readable until the default goes back. To keep them readable, keep the old key as the backend's legacy_key.${covers}`;
+  }
+  const keys = ids ? ` The new default has no key for ${ids}.` : '';
+  return `The default backend changes from ${c.before} to ${c.after}. Buckets with no route that live on ${c.before} may be served from another backend.${keys}${covers}`;
 }
 
 function cap(s: string): string {

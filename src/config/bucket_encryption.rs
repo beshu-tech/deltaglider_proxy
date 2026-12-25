@@ -780,9 +780,8 @@ impl Config {
             };
             if moved.iter().any(|m| m.eq_ignore_ascii_case(name)) {
                 notes.push(format!(
-                    "bucket '{name}': new writes use {} instead of {}. The change also moves \
-                     where the bucket is served: objects stored at the old place are not \
-                     served from the new one",
+                    "bucket '{name}': new writes use {} instead of {}. A storage row covers \
+                     this bucket: objects stored before may not be readable after this change",
                     describe(&a),
                     describe(&b)
                 ));

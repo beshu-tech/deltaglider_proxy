@@ -373,7 +373,7 @@ fn a_removed_backend_with_keys_says_to_keep_them() {
     );
     let rows = new.storage_changes(&old);
     assert_eq!(tokens(&rows), ["backend:enc"]);
-    assert!(rows[0].message().contains("keep a copy"));
+    assert!(rows[0].message().contains("Keep a copy"));
 }
 
 #[test]
@@ -393,4 +393,311 @@ fn a_downgrade_of_a_moved_bucket_is_not_called_kept() {
     assert!(d[0].served_elsewhere);
     assert!(!d[0].message().contains("keep their encryption"));
     assert_eq!(buckets_in_rows(&rows), ["x"]);
+}
+
+// --- The keys that read a storage are part of its home (encpin) ---
+
+const K1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const K2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+fn aes(key: &str, id: &str) -> String {
+    format!("{{ mode: aes256-gcm-proxy, key: \"{key}\", key_id: {id} }}")
+}
+
+/// Backend `enc` (key K1, id k1) and the listed others, all on ONE path; `extra` = more storage lines.
+fn one_place(others: &[(&str, &str)], extra: &str) -> Config {
+    let mut lines = format!(
+        "  default_backend: enc\n  backends:\n    - {{ name: enc, type: filesystem, path: /srv/p, encryption: {} }}\n",
+        aes(K1, "k1")
+    );
+    for (name, enc) in others {
+        let enc = if enc.is_empty() {
+            String::new()
+        } else {
+            format!(", encryption: {enc}")
+        };
+        lines.push_str(&format!(
+            "    - {{ name: {name}, type: filesystem, path: /srv/p{enc} }}\n"
+        ));
+    }
+    cfg(&format!("{lines}{extra}"))
+}
+
+#[test]
+fn a_pin_to_a_plain_backend_at_the_same_place_is_a_row() {
+    let old = one_place(&[("plain", "")], "  buckets:\n    x: { backend: enc }\n");
+    let new = one_place(&[("plain", "")], "  buckets:\n    x: { backend: plain }\n");
+    let rows = new.storage_changes(&old);
+    assert_eq!(tokens(&rows), ["bucket:x"]);
+    let r = &rows[0];
+    assert_eq!(r.unreadable_key_ids, ["k1"]);
+    assert!(r.same_storage);
+    assert!(
+        !r.confirms_own_pin(),
+        "a row with lost keys is never self-confirmed"
+    );
+    let m = r.message();
+    assert!(
+        m.contains("no key for key id 'k1'") && m.contains("legacy_key"),
+        "{m}"
+    );
+    assert!(!m.contains("migrate job"), "{m}");
+    // The way back loses nothing: no row.
+    assert!(old.storage_changes(&new).is_empty());
+}
+
+#[test]
+fn a_pin_that_keeps_the_key_as_the_buckets_legacy_key_is_no_row() {
+    let old = one_place(&[("plain", "")], "  buckets:\n    x: { backend: enc }\n");
+    let new = one_place(
+        &[("plain", "")],
+        &format!(
+            "  buckets:\n    x: {{ backend: plain, encryption: {{ mode: none, legacy_key: \"{K1}\", legacy_key_id: k1 }} }}\n"
+        ),
+    );
+    assert!(new.storage_changes(&old).is_empty());
+    // The same key under the backend of the new pin: no row either.
+    let keyed = one_place(
+        &[("plain", &aes(K1, "other-id"))],
+        "  buckets:\n    x: { backend: plain }\n",
+    );
+    assert!(keyed.storage_changes(&old).is_empty());
+    // Another key under the same id is a loss.
+    let swapped = one_place(
+        &[("plain", &aes(K2, "k1"))],
+        "  buckets:\n    x: { backend: plain }\n",
+    );
+    assert_eq!(swapped.storage_changes(&old)[0].unreadable_key_ids, ["k1"]);
+}
+
+#[test]
+fn a_one_backend_config_knows_the_home_of_an_unrouted_bucket() {
+    // B1: one backend, `x` has no route; a plain backend at the same place joins and takes the pin.
+    let old = cfg(&format!(
+        "  backends:\n    - {{ name: enc, type: filesystem, path: /srv/p, encryption: {} }}\n  buckets:\n    x: {{ public: false }}\n",
+        aes(K1, "k1")
+    ));
+    let new = one_place(&[("plain", "")], "  buckets:\n    x: { backend: plain }\n");
+    let rows = new.storage_changes(&old);
+    let x = rows
+        .iter()
+        .find(|r| r.token == "bucket:x")
+        .expect("bucket row");
+    assert_eq!(x.unreadable_key_ids, ["k1"]);
+    assert!(!x.confirms_own_pin());
+    // No policy at all for `x` in the old config: the same row.
+    let bare = cfg(&format!(
+        "  backends:\n    - {{ name: enc, type: filesystem, path: /srv/p, encryption: {} }}\n",
+        aes(K1, "k1")
+    ));
+    let rows = new.storage_changes(&bare);
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.token == "bucket:x")
+            .unwrap()
+            .unreadable_key_ids,
+        ["k1"]
+    );
+}
+
+#[test]
+fn an_unrouted_bucket_of_a_multi_backend_config_keeps_the_b1_row_without_ids() {
+    let old = one_place(&[("plain", "")], "");
+    let new = one_place(&[("plain", "")], "  buckets:\n    x: { backend: plain }\n");
+    let rows = new.storage_changes(&old);
+    assert_eq!(tokens(&rows), ["bucket:x"]);
+    assert!(rows[0].unreadable_key_ids.is_empty());
+    assert!(
+        rows[0].confirms_own_pin(),
+        "create and pin-to-holder still confirm themselves"
+    );
+}
+
+#[test]
+fn the_key_of_an_alias_on_the_same_storage_reads_the_real_bucket() {
+    // B2 A: `v` aliases real bucket `r` on `enc` with its own key; `r` reads `v`'s objects.
+    let base = |r_backend: &str| {
+        one_place(
+            &[("plain", "")],
+            &format!(
+                "  buckets:\n    v: {{ backend: enc, alias: r, encryption: {} }}\n    r: {{ backend: {r_backend} }}\n",
+                aes(K2, "kv")
+            ),
+        )
+    };
+    let rows = base("plain").storage_changes(&base("enc"));
+    let r = rows
+        .iter()
+        .find(|r| r.token == "bucket:r")
+        .expect("row for r");
+    assert_eq!(r.unreadable_key_ids, ["k1", "kv"]);
+}
+
+#[test]
+fn an_alias_reads_with_the_key_of_the_bucket_it_names() {
+    // B2 B: `r` holds the key; `v` moves from enc/alias r to plain/alias r.
+    let base = |v_backend: &str| {
+        one_place(
+            &[("plain", "")],
+            &format!(
+                "  buckets:\n    r: {{ backend: enc, encryption: {} }}\n    v: {{ backend: {v_backend}, alias: r }}\n",
+                aes(K2, "kr")
+            ),
+        )
+    };
+    let rows = base("plain").storage_changes(&base("enc"));
+    let v = rows
+        .iter()
+        .find(|r| r.token == "bucket:v")
+        .expect("row for v");
+    assert_eq!(v.unreadable_key_ids, ["k1", "kr"]);
+}
+
+#[test]
+fn a_move_to_another_place_also_names_the_lost_keys() {
+    let old = cfg(&format!(
+        "  default_backend: enc\n  backends:\n    - {{ name: enc, type: filesystem, path: /srv/p, encryption: {} }}\n    - {{ name: far, type: filesystem, path: /srv/q }}\n  buckets:\n    x: {{ backend: enc }}\n",
+        aes(K1, "k1")
+    ));
+    let mut new = old.clone();
+    new.buckets.get_mut("x").unwrap().backend = Some("far".into());
+    let r = &new.storage_changes(&old)[0];
+    assert_eq!(r.unreadable_key_ids, ["k1"]);
+    assert!(!r.same_storage);
+    assert!(r.message().contains("migrate job") && r.message().contains("no key for key id 'k1'"));
+}
+
+#[test]
+fn a_default_change_to_the_same_place_without_the_key_is_a_row() {
+    let old = one_place(&[("plain", "")], "");
+    let mut new = old.clone();
+    new.default_backend = Some("plain".into());
+    let rows = new.storage_changes(&old);
+    let d = rows
+        .iter()
+        .find(|r| r.class == StorageRowClass::DefaultRoute)
+        .expect("default row");
+    assert!(d.same_storage);
+    assert_eq!(d.unreadable_key_ids, ["k1"]);
+    assert!(d.message().contains("Both point to the same place"));
+    // A same-place default that holds the key: no row.
+    let keyed = one_place(&[("plain", &aes(K1, "k1"))], "");
+    let mut moved = keyed.clone();
+    moved.default_backend = Some("plain".into());
+    assert!(moved.storage_changes(&keyed).is_empty());
+}
+
+#[test]
+fn a_rename_pairs_with_the_backend_that_keeps_the_keys() {
+    let old = one_place(&[], "");
+    // Two same-place candidates; only `z-enc` keeps K1. List order must not matter.
+    for order in [
+        [("a-plain", String::new()), ("z-enc", aes(K1, "k1"))],
+        [("z-enc", aes(K1, "k1")), ("a-plain", String::new())],
+    ] {
+        let mut new = cfg(&format!(
+            "  default_backend: {}\n  backends:\n    - {{ name: {}, type: filesystem, path: /srv/p{} }}\n    - {{ name: {}, type: filesystem, path: /srv/p{} }}\n",
+            "z-enc",
+            order[0].0,
+            if order[0].1.is_empty() { String::new() } else { format!(", encryption: {}", order[0].1) },
+            order[1].0,
+            if order[1].1.is_empty() { String::new() } else { format!(", encryption: {}", order[1].1) },
+        ));
+        new.default_backend = Some("z-enc".into());
+        let rows = new.storage_changes(&old);
+        let enc = rows
+            .iter()
+            .find(|r| r.token == "backend:enc")
+            .expect("rename row");
+        assert_eq!(enc.after, "is renamed to 'z-enc'", "{order:?}");
+        assert!(enc.unreadable_key_ids.is_empty());
+    }
+}
+
+#[test]
+fn a_rename_that_drops_the_keys_names_them() {
+    let old = one_place(&[], "");
+    let new = cfg("  backends:\n    - { name: plain, type: filesystem, path: /srv/p }\n");
+    let rows = new.storage_changes(&old);
+    let enc = rows.iter().find(|r| r.token == "backend:enc").unwrap();
+    assert_eq!(enc.after, "is renamed to 'plain'");
+    assert_eq!(enc.unreadable_key_ids, ["k1"]);
+    assert!(enc.message().contains("Key id 'k1' leaves this backend"));
+}
+
+#[test]
+fn a_removed_backend_names_its_keys() {
+    let mut old = one_place(&[("plain", "")], "");
+    old.default_backend = Some("plain".into());
+    let new = cfg("  backends:\n    - { name: plain, type: filesystem, path: /srv/p }\n");
+    let rows = new.storage_changes(&old);
+    let enc = rows.iter().find(|r| r.token == "backend:enc").unwrap();
+    assert_eq!(enc.after, "is removed");
+    assert_eq!(enc.unreadable_key_ids, ["k1"]);
+}
+
+#[test]
+fn a_key_change_on_a_kept_backend_is_left_to_the_key_gates() {
+    let old = one_place(&[], "  buckets:\n    x: { backend: enc }\n");
+    let mut new = old.clone();
+    new.backends[0].encryption = serde_yaml::from_str(&format!(
+        "{{ mode: aes256-gcm-proxy, key: \"{K2}\", key_id: k2 }}"
+    ))
+    .unwrap();
+    assert!(new.storage_changes(&old).is_empty());
+    assert!(!new.dropped_backend_keys(&old, &[]).is_empty());
+}
+
+#[test]
+fn the_digest_covers_the_lost_key_ids() {
+    let old = one_place(&[("plain", "")], "  buckets:\n    x: { backend: enc }\n");
+    let new = one_place(&[("plain", "")], "  buckets:\n    x: { backend: plain }\n");
+    let rows = new.storage_changes(&old);
+    let d = storage_digest("o", "n", &rows);
+    let mut other = rows.clone();
+    other[0].unreadable_key_ids.push("k9".into());
+    assert_ne!(d, storage_digest("o", "n", &other));
+    let mut moved = rows.clone();
+    moved[0].same_storage = false;
+    assert_ne!(d, storage_digest("o", "n", &moved));
+}
+
+#[test]
+fn lost_key_ids_are_sorted_and_deduped() {
+    let old: Prints = vec![
+        ("p2".into(), "b".into()),
+        ("p1".into(), "a".into()),
+        ("p1".into(), "a".into()),
+        ("p3".into(), "kept".into()),
+    ];
+    let new: Prints = vec![("p3".into(), "renamed-id".into())];
+    assert_eq!(lost_ids(&old, &new), ["a", "b"]);
+}
+
+#[test]
+fn the_apply_note_of_a_bucket_in_a_row_never_says_readable() {
+    let old = one_place(&[("plain", "")], "  buckets:\n    x: { backend: enc }\n");
+    let new = one_place(&[("plain", "")], "  buckets:\n    x: { backend: plain }\n");
+    let moved = buckets_in_rows(&new.storage_changes(&old));
+    let notes = new.bucket_encryption_notes(&old, &[], &moved);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(!notes[0].contains("stay readable"), "{notes:?}");
+    let mut downgrades = new.unconfirmed_encryption_downgrades(&old, Some(&[]));
+    mark_served_elsewhere(&mut downgrades, &new.storage_changes(&old));
+    let x = downgrades
+        .iter()
+        .find(|d| d.name.as_deref() == Some("x"))
+        .expect("downgrade of x");
+    assert!(x.served_elsewhere);
+    assert!(
+        !x.message().contains("keep their encryption"),
+        "{}",
+        x.message()
+    );
+    assert!(
+        x.message().contains("may not be readable"),
+        "{}",
+        x.message()
+    );
+    assert!(notes[0].contains("may not be readable"), "{notes:?}");
 }

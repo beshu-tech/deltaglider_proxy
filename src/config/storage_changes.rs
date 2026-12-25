@@ -55,12 +55,15 @@ pub struct StorageRow {
     /// An added backend that the router asks before kept backends (it may hide their buckets).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shadows: bool,
+    /// Key ids whose objects the new config cannot read here (sorted, deduped).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unreadable_key_ids: Vec<String>,
+    /// The objects stay at the same storage; only the keys that read them change.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub same_storage: bool,
     /// The configured buckets in `covers` (the notes rule reads them).
     #[serde(skip)]
     pub buckets: Vec<String>,
-    /// The removed backend held encryption keys.
-    #[serde(skip)]
-    pub held_keys: bool,
     /// A bucket row whose new or old route names another real bucket (an alias).
     #[serde(skip)]
     pub aliased: bool,
@@ -155,6 +158,38 @@ pub fn decode_token(token: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Pure: `key id 'a'` or `key ids 'a', 'b'`; empty for no id.
+fn key_ids_text(ids: &[String]) -> String {
+    let quoted: Vec<String> = ids.iter().map(|i| format!("'{i}'")).collect();
+    match quoted.len() {
+        0 => String::new(),
+        1 => format!("key id {}", quoted[0]),
+        _ => format!("key ids {}", quoted.join(", ")),
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// Key prints (fingerprint, key id) that can read objects at one storage.
+type Prints = Vec<(String, String)>;
+
+/// Pure: the ids of the prints in `old` that `new` does not hold, sorted and deduped.
+fn lost_ids(old: &Prints, new: &Prints) -> Vec<String> {
+    let mut ids: Vec<String> = old
+        .iter()
+        .filter(|(p, _)| !new.iter().any(|(q, _)| q == p))
+        .map(|(_, id)| id.clone())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 /// What a request confirms of the storage rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StorageConfirm {
@@ -211,6 +246,11 @@ pub fn storage_digest(old_version: &str, new_version: &str, rows: &[StorageRow])
         field(&r.token);
         field(&r.before);
         field(&r.after);
+        field(if r.same_storage { "same" } else { "moved" });
+        field(&r.unreadable_key_ids.len().to_string());
+        for id in &r.unreadable_key_ids {
+            field(id);
+        }
         field(&r.covers.len().to_string());
         for c in &r.covers {
             field(c);
@@ -240,17 +280,19 @@ impl StorageRow {
             after,
             confirmed: false,
             shadows: false,
+            unreadable_key_ids: Vec::new(),
+            same_storage: false,
             buckets: Vec::new(),
-            held_keys: false,
             aliased: false,
         }
     }
 
     /// Pure: whether an endpoint may confirm this row as its own pin: a bucket
-    /// row with no alias on either side that covers only its own bucket.
+    /// row with no alias on either side and no key loss that covers only its own bucket.
     pub fn confirms_own_pin(&self) -> bool {
         self.class == StorageRowClass::Bucket
             && !self.aliased
+            && self.unreadable_key_ids.is_empty()
             && self.buckets.len() == 1
             && self.covers.len() == 1
     }
@@ -267,17 +309,27 @@ impl StorageRow {
         } else {
             format!(" It covers: {}.", self.covers.join(", "))
         };
-        let keys = if self.held_keys {
-            " Its encryption keys leave the configuration: keep a copy of them."
-        } else {
-            ""
-        };
+        let ids = key_ids_text(&self.unreadable_key_ids);
         match self.class {
+            StorageRowClass::Bucket if self.same_storage => format!(
+                "{} now maps to {} (before: {}). Its objects stay where they are, but the new \
+                 mapping has no key for {ids}, so objects written under it are not readable until \
+                 the bucket maps back. Nothing is deleted. To keep them readable, keep the old key \
+                 as the bucket's legacy_key.{covered}",
+                self.subject, self.after, self.before
+            ),
             StorageRowClass::Bucket => format!(
                 "{} now maps to {} (before: {}). Objects it holds elsewhere are not served \
                  until it maps there again. Nothing is deleted. To move objects with a bucket, \
-                 use a migrate job.{covered}",
-                self.subject, self.after, self.before
+                 use a migrate job.{}{covered}",
+                self.subject,
+                self.after,
+                self.before,
+                if ids.is_empty() {
+                    String::new()
+                } else {
+                    format!(" The new mapping has no key for {ids}.")
+                }
             ),
             StorageRowClass::Backend if self.shadows => format!(
                 "{} {} (before: {}). The router asks it before the kept backends that sort after \
@@ -287,13 +339,39 @@ impl StorageRow {
             ),
             StorageRowClass::Backend => format!(
                 "{} {} (before: {}). Buckets that live there may hold objects, and these are \
-                 not served until it points back. Nothing is deleted.{keys}{covered}",
-                self.subject, self.after, self.before
+                 not served until it points back. Nothing is deleted.{}{covered}",
+                self.subject,
+                self.after,
+                self.before,
+                if ids.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " {} leaves this backend: objects written under it are not readable \
+                         until the key comes back. Keep a copy of it, or keep it as the \
+                         backend's legacy_key.",
+                        capitalize(&ids)
+                    )
+                }
+            ),
+            StorageRowClass::DefaultRoute if self.same_storage => format!(
+                "the default backend changes from {} to {}. Both point to the same place, but {} \
+                 has no key for {ids}, so objects written under it in buckets with no route are \
+                 not readable until the default goes back. Nothing is deleted. To keep them \
+                 readable, keep the old key as the backend's legacy_key.{covered}",
+                self.before, self.after, self.after
             ),
             StorageRowClass::DefaultRoute => format!(
                 "the default backend changes from {} to {}. Unrouted buckets that live on {} \
-                 may be served from another backend. Nothing is deleted.{covered}",
-                self.before, self.after, self.before
+                 may be served from another backend. Nothing is deleted.{}{covered}",
+                self.before,
+                self.after,
+                self.before,
+                if ids.is_empty() {
+                    String::new()
+                } else {
+                    format!(" The new default has no key for {ids}.")
+                }
             ),
         }
     }
@@ -321,6 +399,46 @@ impl Config {
         let key = self.storage_key_of(bucket);
         let loc = self.location_of(&key.backend);
         (key.backend, loc, key.real_bucket)
+    }
+
+    /// The prints of the site keys of backend `name` (none when it is not defined).
+    fn site_prints(&self, name: &str) -> Prints {
+        self.backends
+            .iter()
+            .find(|b| b.name == name)
+            .map(|b| held_prints(resolve_site_keys(KeyScope::Backend(name), &b.encryption)))
+            .unwrap_or_default()
+    }
+
+    /// THE prints that can read objects of `real_bucket` on `backend`, as the
+    /// engine wrapper resolves them: the backend's keys plus the overrides on that storage.
+    fn storage_prints(&self, backend: &str, real_bucket: &str) -> Prints {
+        let mut out = self.site_prints(backend);
+        for o in self.bucket_encryption_overrides() {
+            if o.backend == backend && o.real_bucket == real_bucket {
+                out.extend(held_prints(resolve_site_keys(
+                    KeyScope::Bucket(o.bucket),
+                    o.config,
+                )));
+            }
+        }
+        out
+    }
+
+    /// The prints that read the configured bucket `name` by config (its static home).
+    fn bucket_prints(&self, name: &str) -> Prints {
+        match self.bucket_storage(name) {
+            Some((backend, real)) => self.storage_prints(&backend, &real),
+            None => {
+                let key = self.storage_key_of(name);
+                let mut out = self.storage_prints(&key.backend, &key.real_bucket);
+                // An override with no fixed storage is fatal; it still names its keys.
+                if let Some(enc) = self.buckets.get(name).and_then(|p| p.encryption.as_ref()) {
+                    out.extend(held_prints(resolve_site_keys(KeyScope::Bucket(name), enc)));
+                }
+                out
+            }
+        }
     }
 
     /// The configured buckets whose static home is backend `name`.
@@ -389,7 +507,12 @@ impl Config {
             let same_home = oloc.is_some() && oloc == nloc && oreal == nreal;
             // B1: an unrouted bucket may live on any backend of the old config.
             let gains_route = !routed(op) && routed(np) && old_has_other;
-            if same_home && !gains_route {
+            // The keys that read the old storage must reach the new one (only a fixed old storage is known).
+            let lost = match old.bucket_storage(name) {
+                Some(_) => lost_ids(&old.bucket_prints(name), &self.bucket_prints(name)),
+                None => Vec::new(),
+            };
+            if same_home && !gains_route && lost.is_empty() {
                 continue;
             }
             let describe = |backend: &str, real: &str| {
@@ -412,6 +535,8 @@ impl Config {
                 describe(&nb, &nreal),
             );
             row.cover_buckets(vec![name.clone()]);
+            row.same_storage = same_home && !lost.is_empty();
+            row.unreadable_key_ids = lost;
             row.aliased = nreal != name.as_str() || oreal != name.as_str();
             // n1: a new route + alias hides an unrouted bucket of the real name.
             if nreal != name.as_str() && routed(np) && !self.buckets.contains_key(&nreal) {
@@ -443,7 +568,7 @@ impl Config {
         let mut renamed_from: Vec<(&str, &str)> = Vec::new();
         for ob in &old.backends {
             let oloc = StorageLocation::of(&ob.backend);
-            let (after, held_keys) = match self.backends.iter().find(|b| b.name == ob.name) {
+            let (after, unreadable) = match self.backends.iter().find(|b| b.name == ob.name) {
                 Some(nb) => {
                     let nloc = StorageLocation::of(&nb.backend);
                     if nloc == oloc {
@@ -454,24 +579,34 @@ impl Config {
                     } else {
                         "now uses another access key id".to_string()
                     };
-                    (after, false)
+                    (after, Vec::new())
                 }
                 None => {
-                    let renamed = self.backends.iter().find(|b| {
-                        !old_names.contains(b.name.as_str())
-                            && !renamed_to.contains(&b.name)
-                            && StorageLocation::of(&b.backend) == oloc
-                    });
+                    let old_prints = old.site_prints(&ob.name);
+                    let candidates: Vec<&NamedBackendConfig> = self
+                        .backends
+                        .iter()
+                        .filter(|b| {
+                            !old_names.contains(b.name.as_str())
+                                && !renamed_to.contains(&b.name)
+                                && StorageLocation::of(&b.backend) == oloc
+                        })
+                        .collect();
+                    // The partner that keeps the keys, else the first one (with its lost ids).
+                    let renamed = candidates
+                        .iter()
+                        .find(|b| lost_ids(&old_prints, &self.site_prints(&b.name)).is_empty())
+                        .or(candidates.first());
                     match renamed {
                         Some(nb) => {
                             renamed_to.push(nb.name.clone());
                             renamed_from.push((nb.name.as_str(), ob.name.as_str()));
-                            (format!("is renamed to '{}'", nb.name), false)
+                            (
+                                format!("is renamed to '{}'", nb.name),
+                                lost_ids(&old_prints, &self.site_prints(&nb.name)),
+                            )
                         }
-                        None => (
-                            "is removed".to_string(),
-                            !is_default_encryption(&ob.encryption),
-                        ),
+                        None => ("is removed".to_string(), lost_ids(&old_prints, &Vec::new())),
                     }
                 }
             };
@@ -488,7 +623,7 @@ impl Config {
                 before,
                 after,
             );
-            row.held_keys = held_keys;
+            row.unreadable_key_ids = unreadable;
             row.cover_buckets(old.buckets_homed_on(&ob.name));
             row.covers.push(EVERY_UNROUTED_THERE.to_string());
             rows.push(row);
@@ -538,9 +673,11 @@ impl Config {
         if od == nd {
             return None;
         }
-        // A default that is only renamed points to the same storage.
+        // A default that is only renamed points to the same storage and keeps its keys.
         let (ol, nl) = (old.location_of(&od), self.location_of(&nd));
-        if ol.is_some() && ol == nl {
+        let same = ol.is_some() && ol == nl;
+        let lost = lost_ids(&old.site_prints(&od), &self.site_prints(&nd));
+        if same && lost.is_empty() {
             return None;
         }
         let mut row = StorageRow::new(
@@ -560,6 +697,8 @@ impl Config {
             .collect();
         row.cover_buckets(unrouted);
         row.covers.push(EVERY_UNROUTED_DEFAULT.to_string());
+        row.same_storage = same;
+        row.unreadable_key_ids = lost;
         Some(row)
     }
 }
@@ -580,6 +719,13 @@ impl StorageRefusal {
                 .chain(r.covers.iter_mut())
         })
     }
+}
+
+fn held_prints(keys: SiteKeys) -> Prints {
+    keys.held()
+        .into_iter()
+        .map(|(id, print, _)| (print, id))
+        .collect()
 }
 
 /// Pure: the configured buckets that any row covers (the notes rule).

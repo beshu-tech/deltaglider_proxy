@@ -171,7 +171,7 @@ pub struct EncryptionDowngrade {
     pub subject: String,
     /// The confirmation token: the subject, percent-encoded outside `[A-Za-z0-9._:-]`.
     pub token: String,
-    /// The same change also moves where the subject is served (a storage row covers it).
+    /// A storage row of the same change covers the subject: its old objects are not called kept.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub served_elsewhere: bool,
     pub kind: DowngradeKind,
@@ -219,7 +219,7 @@ impl EncryptionDowngrade {
             self.token,
             self.token,
             if self.served_elsewhere {
-                " The change also moves where it is served: see the storage rows"
+                " Objects stored before may not be readable after this change: see the storage rows"
             } else {
                 " Objects stored before keep their encryption"
             }

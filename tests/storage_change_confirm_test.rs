@@ -288,3 +288,80 @@ async fn a_pin_that_activates_an_alias_is_not_confirmed_by_its_surface() {
         "{dry}"
     );
 }
+
+/// Backends `enc` (proxy encryption, key id `k1`) and `plain` on ONE directory; `releases` pinned to `enc`.
+fn one_place(data: &std::path::Path) -> String {
+    format!(
+        "access:\n  access_key_id: {KEY_ID}\n  secret_access_key: {SECRET}\n\
+         storage:\n  default_backend: enc\n  backends:\n\
+         \x20   - name: enc\n      type: filesystem\n      path: {p}\n\
+         \x20     encryption: {{ mode: aes256-gcm-proxy, key: \"{key}\", key_id: k1 }}\n\
+         \x20   - name: plain\n      type: filesystem\n      path: {p}\n\
+         \x20 buckets:\n    releases:\n      backend: enc\n\
+         advanced:\n  listen_addr: {}\n  bootstrap_password_hash: \"{}\"\n",
+        common::LISTEN_ADDR_PLACEHOLDER,
+        common::TEST_BOOTSTRAP_PASSWORD_HASH,
+        p = data.join("p").display(),
+        key = "1111111111111111111111111111111111111111111111111111111111111111",
+    )
+}
+
+/// A pin to a backend at the same place that has no key for the bucket's
+/// objects names `bucket:releases` with the key id; confirmed, the objects
+/// are not readable until the pin goes back, and no text calls them readable.
+#[tokio::test]
+async fn a_pin_to_a_same_place_backend_without_the_key_names_it() {
+    let data = common::data_dir();
+    let root = data.path().to_path_buf();
+    std::fs::create_dir_all(root.join("p")).unwrap();
+    common::mark_root(&root.join("p"));
+    let doc = one_place(&root);
+    let server =
+        TestServer::from_config_document(&doc, data, (KEY_ID, SECRET), "releases", vec![]).await;
+    let ep = server.endpoint();
+    put_object(
+        &server.http(),
+        &ep,
+        "releases",
+        "app.zip",
+        b"v1-bytes".to_vec(),
+        "application/zip",
+    )
+    .await;
+    let admin = admin_http_client(&ep).await;
+    let url = format!("{ep}/_/api/admin/config/section/storage");
+    let pin = |b: &str| json!({ "buckets": { "releases": { "backend": b } } });
+
+    let (status, refused) = send(admin.put(&url).json(&pin("plain"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(tokens(&refused), ["bucket:releases"], "{refused}");
+    let row = &refused["storage_changes"][0];
+    assert_eq!(row["unreadable_key_ids"], json!(["k1"]), "{refused}");
+    assert_eq!(row["same_storage"], json!(true), "{refused}");
+    let all = refused["storage_confirm_all"].as_str().unwrap().to_string();
+
+    let (status, applied) = send(
+        admin
+            .put(&url)
+            .header(HEADER, &all)
+            .header("x-dgp-confirm-encryption-downgrade", "releases")
+            .json(&pin("plain")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    let text = applied.to_string();
+    assert!(!text.contains("stay readable"), "{applied}");
+    assert!(!text.contains("keep their encryption"), "{applied}");
+    let head = |http: common::S3Http| {
+        let u = format!("{ep}/releases/app.zip");
+        async move { http.head(u).send().await.unwrap() }
+    };
+    assert!(!head(server.http()).await.status().is_success());
+
+    // Back to `enc`: no key is lost, no row; the object reads again.
+    let (status, back) = send(admin.put(&url).json(&pin("enc"))).await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    let resp = head(server.http()).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-length"], "8");
+}

@@ -43,8 +43,31 @@ describe('the sentences', () => {
 test('a downgrade that also moves is not called kept', () => {
   const d = { subject: 'releases', kind: 'bucket' as const, name: 'releases', before: 'aes256-gcm-proxy' };
   expect(downgradeText([d])).toMatch(/keep their encryption\.$/);
-  expect(keepText([d, { ...d, served_elsewhere: true }])).toBe('');
+  expect(keepText([d, { ...d, served_elsewhere: true }])).toBe('Objects that are stored now may not be readable after this change: see Stored Objects Not Served.');
   expect(downgradeText([{ ...d, served_elsewhere: true }])).not.toMatch(/keep/);
+});
+
+describe('a row that loses the keys of stored objects', () => {
+  test('a bucket at the same storage names the key and the legacy_key fix, not a migrate job', () => {
+    const same = row({ unreadable_key_ids: ['k1'], same_storage: true });
+    expect(storageChangeSentence(same)).toBe("Bucket 'releases' now maps to backend 'local-disk'. Before: backend 'hetzner-fsn1'. Its objects stay where they are, but the new mapping has no key for key id 'k1', so objects written under it are not readable until the bucket maps back. To keep them readable, keep the old key as the bucket's legacy_key.");
+    expect(storageChangeSentence(same)).not.toMatch(/elsewhere|migrate/);
+  });
+
+  test('a moved bucket adds the key ids', () => {
+    expect(storageChangeSentence(row({ unreadable_key_ids: ['a', 'b'] }))).toMatch(/until it maps there again\. The new mapping has no key for key ids 'a', 'b'\.$/);
+  });
+
+  test('a backend row says that the key leaves it', () => {
+    const renamed = row({ class: 'backend', subject: "backend 'enc'", token: 'backend:enc', before: 'filesystem /p', after: "is renamed to 'plain'", unreadable_key_ids: ['k1'] });
+    expect(storageChangeSentence(renamed)).toMatch(/Key id 'k1' leaves this backend: objects written under it are not readable until the key comes back\. Keep a copy of it, or keep it as the backend's legacy_key\.$/);
+  });
+
+  test('a default change to the same place names the key', () => {
+    const route = { class: 'default_route' as const, subject: 'the default backend', token: 'route:default', before: "'enc'", after: "'plain'" };
+    expect(storageChangeSentence(row({ ...route, unreadable_key_ids: ['k1'], same_storage: true }))).toMatch(/^The default backend changes from 'enc' to 'plain'\. Both point to the same place, but 'plain' has no key for key id 'k1'/);
+    expect(storageChangeSentence(row({ ...route, unreadable_key_ids: ['k1'] }))).toMatch(/The new default has no key for key id 'k1'\.$/);
+  });
 });
 
 describe('the header', () => {

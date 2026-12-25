@@ -1,5 +1,5 @@
 // A refused change that turns encryption off: the server lists each subject, the UI says it in plain words. No React.
-import { storageRows, storageText, type StorageChange } from './storageChange';
+import { NOT_SERVED_TITLE, storageRows, storageText, type StorageChange } from './storageChange';
 
 /** One downgrade that the server refused for lack of a confirmation. `subject` is the token that the confirm header carries. */
 export interface EncryptionDowngrade {
@@ -9,7 +9,7 @@ export interface EncryptionDowngrade {
   kind: 'bucket' | 'backend' | 'default_route';
   name?: string;
   before: string;
-  /** The same change also moves where the subject is served: its old objects are not called kept. */
+  /** A storage row of the same change covers the subject: its old objects are not called kept. */
   served_elsewhere?: boolean;
 }
 
@@ -21,10 +21,11 @@ export function downgradeSentence(d: EncryptionDowngrade): string {
 }
 
 const KEEP = 'Objects that are stored now keep their encryption.';
+const MAY_NOT_READ = `Objects that are stored now may not be readable after this change: see ${NOT_SERVED_TITLE}.`;
 
-/** The sentence about stored objects: only when no listed subject also moves. */
+/** The sentence about stored objects: "keep" only when no storage row covers a listed subject. */
 export function keepText(list: EncryptionDowngrade[]): string {
-  return list.some((d) => d.served_elsewhere) ? '' : KEEP;
+  return list.some((d) => d.served_elsewhere) ? MAY_NOT_READ : KEEP;
 }
 
 /** The refusal as plain text, for a surface with no confirm control. */
