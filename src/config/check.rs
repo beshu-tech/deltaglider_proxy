@@ -525,6 +525,7 @@ impl Config {
                 }
             }
         }
+        errors.extend(self.bucket_name_errors());
         errors.extend(self.zero_tunable_errors());
         errors.extend(self.coordination_bucket_exposures());
         errors.extend(self.bucket_encryption_errors());
@@ -624,6 +625,28 @@ impl Config {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    /// Every bucket key and `alias` of `storage.buckets` is a bucket name: a key that S3 refuses never matches a request (lookups lowercase).
+    fn bucket_name_errors(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        for (bucket, policy) in &self.buckets {
+            // A migrate job's transient route is no bucket name; the job owns it.
+            let transient = bucket.starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX);
+            if let (false, Err(why)) = (transient, crate::security::validate_bucket_name(bucket)) {
+                errors.push(format!(
+                    "bucket '{bucket}' is not a valid bucket name. {why}"
+                ));
+            }
+            if let Some(alias) = policy.alias.as_deref() {
+                if let Err(why) = crate::security::validate_bucket_name(alias) {
+                    errors.push(format!(
+                        "bucket '{bucket}': alias '{alias}' is not a valid bucket name. {why}"
+                    ));
+                }
+            }
+        }
+        errors
     }
 
     /// `advanced` count settings where 0 stops the proxy: `blocking_threads: 0`

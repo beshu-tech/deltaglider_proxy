@@ -310,7 +310,7 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
         tempfile::tempdir().unwrap(),
     );
     let yaml = format!(
-        "storage:\n  backends:\n  - name: src\n    type: filesystem\n    path: {}\n  - name: dst\n    type: filesystem\n    path: {}\n  default_backend: src\n  buckets:\n    b:\n      backend: src\n",
+        "storage:\n  backends:\n  - name: src\n    type: filesystem\n    path: {}\n  - name: dst\n    type: filesystem\n    path: {}\n  default_backend: src\n  buckets:\n    bkt:\n      backend: src\n",
         crate::storage::marked_root(src.path()).display(),
         crate::storage::marked_root(dst.path()).display()
     );
@@ -319,7 +319,7 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
         disk_wait: false,
         target_backend: "dst".into(),
         delete_source: false,
-        transient_key: "__dgmigrate_b_0".into(),
+        transient_key: "__dgmigrate_bkt_0".into(),
         from_backend: "src".into(),
         target: MigrateTarget::Empty,
     };
@@ -327,7 +327,7 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
         params.transient_key.clone(),
         crate::bucket_policy::BucketPolicyConfig {
             backend: Some("dst".into()),
-            alias: Some("b".into()),
+            alias: Some("bkt".into()),
             ..Default::default()
         },
     );
@@ -336,7 +336,7 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
         .unwrap();
     let usage = Arc::new(crate::census::Census::in_memory().unwrap());
     usage
-        .overwrite_from_scan(usage.begin_scan("b"), &Default::default(), 100)
+        .overwrite_from_scan(usage.begin_scan("bkt"), &Default::default(), 100)
         .unwrap();
     let state = Arc::new(AppState {
         census: Some(usage.clone()),
@@ -347,7 +347,7 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
         .jobs()
         .oneoff_create(
             "migrate",
-            "b",
+            "bkt",
             "flip",
             Some(&serde_json::to_string(&params).unwrap()),
             "admin",
@@ -387,7 +387,7 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
     .await
     .unwrap();
     usage.flush_pending();
-    let row = usage.read("b").unwrap().unwrap();
+    let row = usage.read("bkt").unwrap().unwrap();
     assert_eq!(row.last_scan_at, None, "the row still reads as scanned");
 }
 

@@ -2571,3 +2571,53 @@ fn first_run_banner_outcome_table() {
     assert!(err.contains("--set-bootstrap-password"), "{err}");
     assert!(!err.contains("pw123"), "the password must not leak: {err}");
 }
+
+/// A bucket key and an alias are bucket names: `check_fatal` refuses one that S3 refuses, whichever path loaded the config.
+#[test]
+fn check_fatal_refuses_a_bucket_key_or_alias_that_is_not_a_bucket_name() {
+    let fatal = |yaml: &str| Config::from_yaml_str(yaml).expect("parses").check_fatal();
+    let doc = |bucket: &str, alias: &str| {
+        format!(
+            "storage:\n  backends:\n  - {{name: main, type: filesystem, path: /tmp/x}}\n  buckets:\n    \"{bucket}\": {{backend: main{alias}}}\n"
+        )
+    };
+    for bad in [
+        "Bad Name",
+        "UPPER",
+        "a_b",
+        "ab",
+        "-lead",
+        "trail-",
+        "a..b",
+        "127.0.0.1",
+    ] {
+        let errors = fatal(&doc(bad, ""));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains(&format!("'{bad}' is not a valid bucket name"))),
+            "key {bad}: {errors:?}"
+        );
+        let errors = fatal(&doc("good-name", &format!(", alias: \"{bad}\"")));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains(&format!("alias '{bad}' is not a valid bucket name"))),
+            "alias {bad}: {errors:?}"
+        );
+    }
+    assert!(fatal(&doc("good-name", ", alias: real.bucket-1")).is_empty());
+}
+
+/// The migrate job's `__dgmigrate_*` route key is no bucket name, and `check_fatal` leaves it alone.
+#[test]
+fn check_fatal_leaves_a_migrate_route_key_alone() {
+    let yaml = format!(
+        "storage:\n  backends:\n  - {{name: main, type: filesystem, path: /tmp/x}}\n  buckets:\n    {}a_0: {{backend: main, alias: real-bucket}}\n",
+        crate::maintenance::migrate::TRANSIENT_PREFIX
+    );
+    assert!(Config::from_yaml_str(&yaml)
+        .expect("parses")
+        .check_fatal()
+        .is_empty());
+}

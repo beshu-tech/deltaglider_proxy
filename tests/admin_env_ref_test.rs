@@ -1342,10 +1342,10 @@ async fn a_failed_restore_puts_the_config_back_while_fields_are_frozen() {
 #[tokio::test]
 async fn an_unrelated_bucket_policy_edit_is_accepted_while_a_bucket_key_is_frozen() {
     let server = TestServer::builder()
-        .bucket("kb")
+        .bucket("kbk")
         .env("AUDIT_KB_KEY", BUCKET_KEY)
         .bucket_policy(
-            "kb",
+            "kbk",
             "encryption: {mode: aes256-gcm-proxy, key: \"${env:AUDIT_KB_KEY}\", key_id: kb1}",
         )
         .build()
@@ -1387,7 +1387,7 @@ async fn an_unrelated_bucket_policy_edit_is_accepted_while_a_bucket_key_is_froze
     );
     assert!(file.contains("other"), "{file}");
     assert_eq!(
-        cfg["bucket_policies"]["kb"]["encryption"]["mode"],
+        cfg["bucket_policies"]["kbk"]["encryption"]["mode"],
         "aes256-gcm-proxy"
     );
 }

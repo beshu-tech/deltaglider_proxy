@@ -1415,6 +1415,114 @@ async fn section_put_storage_refuses_a_bucket_name_that_no_backend_takes() {
     );
 }
 
+/// A bucket key or alias that S3 refuses is a `400` on every config write path, and nothing changes.
+#[tokio::test]
+async fn config_writes_refuse_a_bucket_key_or_alias_that_is_not_a_bucket_name() {
+    let server = TestServer::builder()
+        .auth("SECBK1", "SECBKSECRET")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let base = format!("{}/_/api/admin/config", server.endpoint());
+    let before: serde_json::Value = admin.get(&base).send().await.unwrap().json().await.unwrap();
+    let refusal = |body: &serde_json::Value| {
+        body["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("is not a valid bucket name")
+    };
+    for (key, alias) in [("Bad Name", None), ("good-name", Some("Bad_Alias"))] {
+        let mut policy = json!({ "compression": false });
+        if let Some(a) = alias {
+            policy["backend"] = json!("default");
+            policy["alias"] = json!(a);
+        }
+        let section = json!({ "buckets": { key: policy } });
+        let resp = admin
+            .put(format!("{base}/section/storage"))
+            .json(&section)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "section PUT {key}");
+        assert!(refusal(&resp.json().await.unwrap()), "section PUT {key}");
+        let resp = admin
+            .post(format!("{base}/section/storage/validate"))
+            .json(&section)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "validate {key}");
+        let mut yaml_policy = String::from("compression: false");
+        if let Some(a) = alias {
+            yaml_policy = format!("backend: default, alias: \"{a}\"");
+        }
+        let yaml = format!(
+            "storage:\n  filesystem: /tmp/dgp-bucket-key-test\n  buckets:\n    \"{key}\": {{ {yaml_policy} }}\n"
+        );
+        for route in ["validate", "apply"] {
+            let resp = admin
+                .post(format!("{base}/{route}"))
+                .header("x-dgp-confirm-storage-change", "backend:default")
+                .json(&json!({ "yaml": yaml }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{route} {key}");
+            assert!(refusal(&resp.json().await.unwrap()), "{route} {key}");
+        }
+    }
+    let after: serde_json::Value = admin.get(&base).send().await.unwrap().json().await.unwrap();
+    assert_eq!(before["bucket_policies"], after["bucket_policies"]);
+}
+
+/// Section PUT is a merge patch: a bucket left out of `buckets` stays, `null` removes it.
+#[tokio::test]
+async fn section_put_storage_keeps_an_omitted_bucket_and_null_removes_it() {
+    let server = TestServer::builder()
+        .auth("SECBK2", "SECBK2SECRET")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let url = format!("{}/_/api/admin/config/section/storage", server.endpoint());
+    let put = |body: serde_json::Value| {
+        let admin = admin.clone();
+        let url = url.clone();
+        async move { admin.put(url).json(&body).send().await.unwrap() }
+    };
+    let policies = || async {
+        let cfg: serde_json::Value = admin
+            .get(format!("{}/_/api/admin/config", server.endpoint()))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        cfg["bucket_policies"].clone()
+    };
+    let resp = put(json!({ "buckets": { "alpha": { "compression": false }, "beta": { "compression": false } } })).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = put(json!({ "buckets": { "beta": { "compression": false } } })).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(
+        policies().await["alpha"].is_object(),
+        "an omitted bucket stays"
+    );
+    let resp = put(json!({ "buckets": { "alpha": null } })).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        !body["diff"].as_object().is_none_or(|d| d.is_empty()),
+        "{body}"
+    );
+    let after = policies().await;
+    assert!(
+        after["alpha"].is_null() && after["beta"].is_object(),
+        "{after}"
+    );
+}
+
 // ═══════════════════════════════════════════════════
 // Env-controlled fields never reach the YAML file
 // ═══════════════════════════════════════════════════
