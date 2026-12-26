@@ -357,19 +357,9 @@ fn describe_value_error(path: &str, msg: &str) -> Option<String> {
         }
     };
     let ticked = |s: &str| s.trim_matches('`').to_string();
-    if let Some(rest) = msg.strip_prefix("unknown field ") {
-        let field = ticked(rest.split(',').next().unwrap_or(rest));
-        // The path of an unknown key already ends at the key itself.
-        let full = if path.ends_with(&field) {
-            path.to_string()
-        } else if path.is_empty() || path == "." {
-            field.clone()
-        } else {
-            format!("{path}.{field}")
-        };
-        return Some(format!(
-            "{full} is not a known setting. Check the spelling and the section it is in."
-        ));
+    if msg.starts_with("unknown field ") {
+        // The admin API's sentence for the same refusal.
+        return Some(crate::api::admin::extract::data_error_sentence(path, msg));
     }
     if let Some(rest) = msg.strip_prefix("missing field ") {
         return Some(format!("{} needs the setting {}.", at(path), ticked(rest)));
@@ -1347,7 +1337,7 @@ mod tests {
             ),
             (
                 "advanced:\n  no_such_field: 1\n",
-                "advanced.no_such_field is not a known setting.",
+                "The field \"advanced.no_such_field\" is not known here. Use one of: ",
             ),
             ("advanced: [unclosed\n", "The text is not valid YAML: "),
         ];

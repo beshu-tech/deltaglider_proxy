@@ -835,3 +835,22 @@ fn a_misspelled_rule_field_in_a_section_body_is_refused() {
     )
     .expect("the valid rule");
 }
+
+/// A refused key reads as in every other admin answer: one sentence, the full path.
+#[test]
+fn merge_into_typed_names_a_refused_key_as_the_admin_api_does() {
+    use serde_json::json;
+    let current = crate::config_sections::AccessSection::default();
+    let patch = json!({ "auth_providers": [{
+        "name": "corp", "provider_type": "oidc", "issuer_url": "https://id.example.com",
+        "extra_config": { "allowed_domains": ["example.com"] },
+    }] });
+    let err = merge_into_typed::<crate::config_sections::AccessSection>(&current, &patch, "access")
+        .expect_err("an unknown setting is refused");
+    assert!(
+        err.starts_with(
+            "The field \"auth_providers[0].extra_config.allowed_domains\" is not known here. Use one of: allow_local,"
+        ),
+        "{err}"
+    );
+}

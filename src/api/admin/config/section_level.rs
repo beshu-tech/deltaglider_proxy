@@ -615,13 +615,11 @@ where
     // offending field ("buckets.beshu-b2.public_prefixes: invalid type …")
     // instead of a path-less serde message the operator can't act on.
     let typed: T = crate::strict_de::deserialize(merged).map_err(|e| {
-        let path = e.path();
-        let inner = e.text();
-        if path == "." {
-            format!("invalid {label} section body: {inner}")
-        } else {
-            format!("invalid {label} section body at `{path}`: {inner}")
-        }
+        let rule = e
+            .data()
+            .map_or_else(|| e.text(), crate::api::admin::extract::strip_position);
+        // The admin API's sentence for the same refusal.
+        crate::api::admin::extract::data_error_sentence(&e.path(), &rule)
     })?;
     // The check above reads the CURRENT value, so a struct field that holds
     // none (`event_delivery`, `tls`) let `[true]` through: serde reads an

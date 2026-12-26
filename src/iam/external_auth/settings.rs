@@ -136,10 +136,18 @@ impl ProviderSettings {
 impl<'de> Deserialize<'de> for ProviderSettings {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         // A map only: a derived struct also reads a sequence by position.
-        let map = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
-        serde_json::from_value::<Known>(serde_json::Value::Object(map))
-            .map(|k| Self(State::Known(k)))
-            .map_err(serde::de::Error::custom)
+        struct MapOnly;
+        impl<'de> serde::de::Visitor<'de> for MapOnly {
+            type Value = Known;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map")
+            }
+            // The caller's map access: a refused key keeps its path.
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Known, A::Error> {
+                Known::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+        d.deserialize_map(MapOnly).map(|k| Self(State::Known(k)))
     }
 }
 
@@ -242,6 +250,27 @@ mod tests {
             ),
             ("config lint", lint),
         ]
+    }
+
+    /// A refused key or type names its full path, as every other admin field does.
+    #[test]
+    fn a_refusal_names_the_setting_inside_extra_config() {
+        use crate::config_db::auth_providers::CreateAuthProviderRequest;
+        let message = |extra: serde_json::Value| {
+            crate::api::admin::extract::from_value::<CreateAuthProviderRequest>(provider(extra))
+                .map(drop)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(
+            message(json!({"allow_local": "yes"}))
+                .contains(r#"The field "extra_config.allow_local" must be true or false."#),
+            "{}",
+            message(json!({"allow_local": "yes"}))
+        );
+        assert!(message(json!({"allowed_domains": []}))
+            .contains(r#"The field "extra_config.allowed_domains" is not known here."#));
+        assert!(message(json!([true])).contains(r#"The field "extra_config" must be an object."#));
     }
 
     #[test]
