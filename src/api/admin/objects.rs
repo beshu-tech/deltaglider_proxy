@@ -381,10 +381,13 @@ impl BulkActor {
                     r.refusal(crate::admission::Effect::of_action(action), bucket, key)
                 }) {
                     refused.add(refusal.matched());
+                    // One plain sentence; the caller names the key, and the rule name stays in the log.
+                    let why = refusal
+                        .operator_message()
+                        .map_or_else(String::new, |m| format!(": {m}"));
                     return Err(format!(
-                        "AccessDenied: a request rule refuses to {} {bucket}/{key}: {}",
-                        action.as_str(),
-                        refusal.message()
+                        "a request rule refuses to {} it{why}",
+                        action.as_str()
                     ));
                 }
                 if user.can_with_context(action, bucket, key, context) {
@@ -1977,14 +1980,10 @@ mod tests {
             .with_admission(&chain);
         for action in [S3Action::Read, S3Action::Write, S3Action::Delete] {
             let err = actor.check(action, "releases", "secret/a.txt").unwrap_err();
-            assert!(
-                err.contains("Access Denied") && !err.contains("no-secret"),
-                "{err}"
-            );
-            // R30-13: a request rule refuses it, not a permission of the user.
-            assert!(
-                err.starts_with("AccessDenied: a request rule refuses") && !err.contains("dana"),
-                "{err}"
+            // R30-13 + R31-7: one plain sentence; no rule name, user name, code or repeat of "Access Denied".
+            assert_eq!(
+                err,
+                format!("a request rule refuses to {} it", action.as_str())
             );
             assert!(actor.check(action, "releases", "team/a.txt").is_ok());
             assert!(actor.check(action, "downloads", "secret/a.txt").is_ok());
@@ -2023,6 +2022,29 @@ mod tests {
                 action: ActionSpec::Simple(SimpleAction::Deny),
             }],
         ));
+        let rejecting = std::sync::Arc::new(crate::admission::AdmissionChain::from_config_parts(
+            &Default::default(),
+            &[AdmissionBlockSpec {
+                name: "maint".into(),
+                match_: MatchSpec {
+                    bucket: Some("releases".into()),
+                    ..Default::default()
+                },
+                action: ActionSpec::Tagged(crate::admission::spec::TaggedAction::Reject {
+                    status: 503,
+                    message: Some("back soon".into()),
+                }),
+            }],
+        ));
+        let actor_r = BulkActor::for_user(&iam, "AKDANA", None)
+            .expect("dana")
+            .with_admission(&rejecting);
+        assert_eq!(
+            actor_r
+                .check(S3Action::Read, "releases", "a.txt")
+                .unwrap_err(),
+            "a request rule refuses to read it: back soon"
+        );
         let actor_d = BulkActor::for_user(&iam, "AKDANA", None)
             .expect("dana")
             .with_admission(&delete_only);

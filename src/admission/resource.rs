@@ -64,6 +64,14 @@ impl Refusal {
         );
     }
 
+    /// The words an operator wrote for a `reject`; None for a `deny` and for a `reject` without a message.
+    pub fn operator_message(&self) -> Option<&str> {
+        match self {
+            Self::Reject { message, .. } => message.as_deref(),
+            Self::Deny { .. } => None,
+        }
+    }
+
     /// THE client text of a refusal (resource and request line): never the
     /// rule name, which goes to the log and the admin trace only. An
     /// operator's own `reject` message is kept.

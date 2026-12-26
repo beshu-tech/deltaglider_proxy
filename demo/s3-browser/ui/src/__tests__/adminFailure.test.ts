@@ -82,6 +82,11 @@ describe('the reason of a failed bulk delete', () => {
     expect(bulkFailureSentence(undefined)).toBeNull();
   });
 
+  test('a key that a request rule refuses says so, not that the user lacks a permission', () => {
+    expect(bulkFailureSentence([{ error: 'a request rule refuses to delete it' }])).toBe('A request rule refuses to delete it.');
+    expect(bulkFailureSentence([{ error: 'a request rule refuses to read it: back soon' }])).toBe('A request rule refuses to read it: back soon.');
+  });
+
   test('the result toast carries the reason after the count', () => {
     const job = { objects_done: 0, objects_failed: 1, objects_skipped_changed: 0, reason: 'You do not have permission to do this. Ask an administrator for access.' };
     expect(resultTitle(job, 1)).toBe('1 object could not be deleted. You do not have permission to do this. Ask an administrator for access.');
