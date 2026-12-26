@@ -647,6 +647,11 @@ async fn run_kind<K: JobKind<Outcome = ()>>(kind: K, run: &RunCtx, id: i64) -> R
 /// One audit entry of a one-off job: a record, or traffic for a kind that any browser session can start.
 /// It names the session that started the job and its address; a job that no session started names its origin.
 fn audit_job(job: &JobRun, action: &str, bucket: &str) {
+    audit_job_with(job, action, bucket, &[]);
+}
+
+/// [`audit_job`] with more `(name, value)` fields.
+fn audit_job_with(job: &JobRun, action: &str, bucket: &str, extra: &[(&str, &str)]) {
     let record = Kind::parse(&job.kind).is_none_or(Kind::audits_as_record);
     let (user, ip) = job
         .started_by
@@ -661,6 +666,7 @@ fn audit_job(job: &JobRun, action: &str, bucket: &str) {
         target: &target,
         ip,
         bucket,
+        extra,
         ..Default::default()
     };
     if record {
@@ -668,6 +674,21 @@ fn audit_job(job: &JobRun, action: &str, bucket: &str) {
     } else {
         crate::audit::audit_traffic_event(&event);
     }
+}
+
+/// The audit of the keys a page of `job` refused: `maintenance_<kind>_refused`
+/// with the count and the admission rules (the WARN line names them too).
+pub(crate) fn refusal_report(job: &JobRun) -> crate::api::admin::objects::RefusalReport {
+    let job = job.clone();
+    Box::new(move |refused, rules| {
+        let count = refused.to_string();
+        let mut extra = vec![("refused", count.as_str())];
+        if let Some(rules) = rules {
+            extra.push(("rules", rules));
+        }
+        let action = format!("maintenance_{}_refused", job.kind);
+        audit_job_with(&job, &action, &job.bucket, &extra);
+    })
 }
 
 /// Execute one claimed job to a terminal state. Never panics the loop:
@@ -903,8 +924,12 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
         }
         state.write_gate.sync_from(&db);
         let row = db.jobs().run(job.id).ok().flatten();
-        settled_status(status, row.as_ref().map(|j| j.status)).to_string()
+        (
+            settled_status(status, row.as_ref().map(|j| j.status)).to_string(),
+            row.map(|r| r.counters),
+        )
     };
+    let (status, counters) = status;
     if kind == Some(Kind::Verify) {
         crate::replication::parity::bump_parity_version();
     }
@@ -918,7 +943,23 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
             .map(|e| format!(" ({e})"))
             .unwrap_or_default()
     );
-    audit_job(&job, &format!("maintenance_{}_{status}", job.kind), &bucket);
+    let counts = counters
+        .map(|c| {
+            [c.processed, c.failed, c.skipped]
+                .map(|n| n.to_string())
+                .to_vec()
+        })
+        .unwrap_or_default();
+    let extra: Vec<(&str, &str)> = ["processed", "failed", "skipped"]
+        .into_iter()
+        .zip(counts.iter().map(String::as_str))
+        .collect();
+    audit_job_with(
+        &job,
+        &format!("maintenance_{}_{status}", job.kind),
+        &bucket,
+        &extra,
+    );
 }
 
 /// The row of `job` as the DB holds it now (the claimed row when the DB

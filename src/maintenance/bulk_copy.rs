@@ -351,7 +351,8 @@ impl WalkStep for TransferStep<'_> {
             .map_err(|_| Stop::Deferred("the credential store is not ready".into()))?;
         self.actor = Some(
             BulkActor::for_principal(view, &self.params.principal)?
-                .with_admission(&self.deps.admission.load_full()),
+                .with_admission(&self.deps.admission.load_full())
+                .reporting_refusals(super::worker::refusal_report(self.job)),
         );
         let p = self.params;
         let mut targets = vec![(p.dest_bucket.as_str(), WriteKind::Store)];

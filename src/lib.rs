@@ -58,6 +58,7 @@ pub(crate) mod single_flight;
 pub mod slack_format;
 pub mod sqlite_open;
 pub mod storage;
+pub mod strict_de;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod tls;

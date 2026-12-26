@@ -49,6 +49,7 @@ use crate::iam::{AuthenticatedUser, S3Action};
 
 /// The body of a copy or move job (`POST /jobs`, kind `copy` / `move`).
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransferRequest {
     /// Every item's source key is read from here.
     pub source_bucket: AdminBucket,
@@ -67,6 +68,7 @@ pub struct TransferRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransferItemRequest {
     pub source_key: AdminObjectPath,
     pub relative: AdminObjectPath,
@@ -148,18 +150,31 @@ pub(crate) enum BulkActor {
 }
 
 /// The keys an actor's admission rules refused, by rule: one log line when
-/// the actor ends (a request, or one page of a job), not one per key.
+/// the actor ends (a request, or one page of a job), not one per key. A job's
+/// actor also reports every refusal (admission and IAM) to its audit.
 #[derive(Default)]
-pub(crate) struct RefusalTally(parking_lot::Mutex<std::collections::BTreeMap<String, u64>>);
+pub(crate) struct RefusalTally {
+    by_rule: parking_lot::Mutex<std::collections::BTreeMap<String, u64>>,
+    by_iam: std::sync::atomic::AtomicU64,
+    report: Option<RefusalReport>,
+}
+
+/// Gets the refused count and the `rule×count` summary when an actor ends.
+pub(crate) type RefusalReport = Box<dyn Fn(u64, Option<&str>) + Send + Sync>;
 
 impl RefusalTally {
     fn add(&self, rule: &str) {
-        *self.0.lock().entry(rule.to_string()).or_default() += 1;
+        *self.by_rule.lock().entry(rule.to_string()).or_default() += 1;
+    }
+
+    fn add_iam(&self) {
+        self.by_iam
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// `rule×count` pairs, by rule name.
     fn summary(&self) -> Option<String> {
-        let by_rule = self.0.lock();
+        let by_rule = self.by_rule.lock();
         (!by_rule.is_empty()).then(|| {
             by_rule
                 .iter()
@@ -172,12 +187,17 @@ impl RefusalTally {
 
 impl Drop for RefusalTally {
     fn drop(&mut self) {
-        if let Some(by_rule) = self.summary() {
-            let total: u64 = self.0.lock().values().sum();
+        let by_rule = self.summary();
+        let blocks: u64 = self.by_rule.lock().values().sum();
+        if let Some(by_rule) = &by_rule {
             tracing::warn!(
                 target: "deltaglider_proxy::admission",
-                "[admission] bulk request: {total} keys refused by blocks {by_rule}"
+                "[admission] bulk request: {blocks} keys refused by blocks {by_rule}"
             );
+        }
+        let total = blocks + *self.by_iam.get_mut();
+        if let (Some(report), true) = (&self.report, total > 0) {
+            report(total, by_rule.as_deref());
         }
     }
 }
@@ -219,6 +239,14 @@ impl BulkActor {
         {
             // The admin endpoints have no S3 request line: only the effect counts.
             *rules = crate::admission::ResourceRules::new(chain.clone(), "", *client_ip, true);
+        }
+        self
+    }
+
+    /// Report the refusals of this actor to `report` when it ends (a job page).
+    pub(crate) fn reporting_refusals(mut self, report: RefusalReport) -> Self {
+        if let Self::User { refused, .. } = &mut self {
+            refused.report = Some(report);
         }
         self
     }
@@ -333,6 +361,7 @@ impl BulkActor {
                 if user.can_with_context(action, bucket, key, context) {
                     Ok(())
                 } else {
+                    refused.add_iam();
                     Err(format!(
                         "AccessDenied: {} may not {} {bucket}/{key}",
                         user.name,
@@ -508,6 +537,7 @@ pub(crate) const BULK_KINDS: [&str; 3] = [
 ];
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeleteJobRequest {
     pub bucket: AdminBucket,
     /// Folders: everything under each is deleted.

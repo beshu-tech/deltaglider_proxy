@@ -133,6 +133,8 @@ serde_yaml = { package = "serde_norway", version = "0.9" }
 # Field-path context on config deserialization errors ("storage.buckets.x.public_prefixes:
 # expected a sequence") — operators must never see a path-less serde error.
 serde_path_to_error = "0.1"
+# Admin bodies and config documents refuse a key their type skips (`strict_de`).
+serde_ignored = "0.1"
 schemars = "1"
 # IP + CIDR parsing for admission block source_ip_list authoring.
 ipnet = { version = "2.11", features = ["serde"] }

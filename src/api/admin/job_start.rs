@@ -27,6 +27,7 @@ pub const MAX_JOB_START_BODY_BYTES: usize = 24 * 1024 * 1024;
 
 /// The body of a job start.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StartJob {
     /// A job kind (`Kind::as_str`).
     pub kind: String,

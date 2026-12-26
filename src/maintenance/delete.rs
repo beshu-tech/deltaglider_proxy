@@ -391,7 +391,8 @@ impl WalkStep for DeleteStep<'_> {
             .map_err(|_| Stop::Deferred("the credential store is not ready".into()))?;
         self.actor = Some(
             BulkActor::for_principal(view, &self.params.principal)?
-                .with_admission(&self.deps.admission.load_full()),
+                .with_admission(&self.deps.admission.load_full())
+                .reporting_refusals(super::worker::refusal_report(self.job)),
         );
         self.budget = self.config.read().await.filtered_list_max_engine_pages;
         self.permit = Some(self.gate.admit()?);

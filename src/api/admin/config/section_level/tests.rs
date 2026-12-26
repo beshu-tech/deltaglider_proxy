@@ -783,3 +783,55 @@ async fn no_surface_prints_a_destination_value() {
         );
     }
 }
+
+/// A misspelled field in a replication or lifecycle rule of a section body is
+/// refused with its path, never dropped (the rule kept its default instead).
+#[test]
+fn a_misspelled_rule_field_in_a_section_body_is_refused() {
+    use serde_json::json;
+    let current = crate::config_sections::StorageSection::default();
+    let rep = |extra: serde_json::Value| {
+        let mut r =
+            json!({ "name": "r", "source": { "bucket": "a" }, "destination": { "bucket": "b" } });
+        r.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({ "replication": { "rules": [r] } })
+    };
+    let life = |extra: serde_json::Value| {
+        let mut r = json!({ "name": "l", "bucket": "a", "expire_after": "30d" });
+        r.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({ "lifecycle": { "rules": [r] } })
+    };
+    for (patch, path) in [
+        (
+            rep(json!({ "replicate_delete": true })),
+            "replication.rules[0].replicate_delete",
+        ),
+        (
+            rep(json!({ "source": { "bucket": "a", "prefx": "x/" } })),
+            "replication.rules[0].source.prefx",
+        ),
+        (
+            json!({ "replication": { "enabeld": false } }),
+            "replication.enabeld",
+        ),
+        (
+            life(json!({ "enabeld": true })),
+            "lifecycle.rules[0].enabeld",
+        ),
+    ] {
+        let err =
+            merge_into_typed::<crate::config_sections::StorageSection>(&current, &patch, "storage")
+                .expect_err(path);
+        assert!(err.contains(path), "{path}: {err}");
+    }
+    merge_into_typed::<crate::config_sections::StorageSection>(
+        &current,
+        &rep(json!({})),
+        "storage",
+    )
+    .expect("the valid rule");
+}

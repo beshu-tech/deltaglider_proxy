@@ -52,7 +52,7 @@ fn backup(part: &str, row: Value) -> Value {
 
 /// `(name, parser, a valid body, the JSON pointer of an object in it that
 /// holds a permission list or is a permission, or "" for none)`.
-fn members() -> Vec<(&'static str, Parser, Value, &'static str)> {
+pub(super) fn members() -> Vec<(&'static str, Parser, Value, &'static str)> {
     use super::external_auth::{PreviewRequest, TestProviderRequest};
     use super::groups::{
         AddGroupMemberRequest, CloneGroupRequest, CreateGroupRequest, UpdateGroupRequest,

@@ -187,24 +187,30 @@ fn json_rejection(rej: JsonRejection) -> AdminInputRejection {
 }
 
 /// A JSON value as [`AdminJson`] parses a body: a data error names its field.
+/// A field the type does not read is refused (`strict_de`), never dropped.
 pub fn from_value<T: DeserializeOwned>(value: serde_json::Value) -> Result<T, AdminError> {
-    serde_path_to_error::deserialize(value).map_err(|e: serde_path_to_error::Error<_>| {
-        let message = data_error_sentence(&e.path().to_string(), &strip_position(e.inner()));
+    crate::strict_de::deserialize(value).map_err(|e| {
+        let message = data_error_sentence(&e.path(), &strict_text(&e));
         AdminError::coded(input_error_code(&message), StatusCode::BAD_REQUEST, message)
     })
+}
+
+/// serde's words of a strict parse error, without serde_json's position.
+fn strict_text(e: &crate::strict_de::StrictError<serde_json::Error>) -> String {
+    e.data().map_or_else(|| e.text(), strip_position)
 }
 
 /// The `params` of a job start, parsed as [`AdminJson`] parses a body: a
 /// data error names its field (`params.<path>`), with the same error code.
 pub fn admin_params<T: DeserializeOwned>(params: serde_json::Value) -> Result<T, AdminError> {
-    serde_path_to_error::deserialize(params).map_err(|e: serde_path_to_error::Error<_>| {
-        let path = e.path().to_string();
+    crate::strict_de::deserialize(params).map_err(|e| {
+        let path = e.path();
         let field = if path == "." {
             "params".to_string()
         } else {
             format!("params.{path}")
         };
-        let message = data_error_sentence(&field, &strip_position(e.inner()));
+        let message = data_error_sentence(&field, &strict_text(&e));
         AdminError::coded(input_error_code(&message), StatusCode::BAD_REQUEST, message)
     })
 }

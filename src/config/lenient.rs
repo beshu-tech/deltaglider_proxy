@@ -232,12 +232,17 @@ fn contains_env_ref(v: &Value) -> bool {
     }
 }
 
-/// `serde_yaml::from_value`, with `!envref` nodes typed by their target.
+/// `serde_yaml::from_value`, with `!envref` nodes typed by their target. A
+/// key the target type does not read is an error (`strict_de`).
 pub(crate) fn from_value<T: DeserializeOwned>(v: Value) -> Result<T, Error> {
+    let strict = |e: crate::strict_de::StrictError<Error>| match e {
+        crate::strict_de::StrictError::Data(e) => e.into_inner(),
+        unknown => de::Error::custom(unknown),
+    };
     if !contains_env_ref(&v) {
-        return serde_yaml::from_value(v);
+        return crate::strict_de::deserialize(v).map_err(strict);
     }
-    T::deserialize(Lenient(v))
+    crate::strict_de::deserialize(Lenient(v)).map_err(strict)
 }
 
 struct Lenient(Value);

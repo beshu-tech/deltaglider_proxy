@@ -1934,3 +1934,143 @@ async fn bulk_move_records_events_and_audit() {
         .unwrap();
     assert!(audit.to_string().contains("bulk_move"), "{audit}");
 }
+
+/// A job body with a field the proxy does not know is refused whole, before
+/// any work: a misspelled `no_overwrit` never runs an overwriting copy, a
+/// misspelled `delay_sec` never starts a delete without its Undo window.
+#[tokio::test]
+async fn a_job_body_with_an_unknown_field_is_refused() {
+    let server = TestServer::filesystem().await;
+    let http = server.http();
+    let admin = admin_http_client(&server.endpoint()).await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    for (key, body) in [("src/a.txt", "SRC"), ("out/a.txt", "DST ORIGINAL")] {
+        let r = http
+            .put(format!("{ep}/{bucket}/{key}"))
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success());
+    }
+    let copy = |extra: Value, item_extra: Value| {
+        let mut item = json!({ "source_key": "src/a.txt", "relative": "a.txt" });
+        item.as_object_mut()
+            .unwrap()
+            .extend(item_extra.as_object().unwrap().clone());
+        let mut body = json!({
+            "source_bucket": bucket, "dest_bucket": bucket, "dest_prefix": "out/",
+            "items": [item]
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    let refused = |resp: reqwest::Response, field: &'static str| async move {
+        let status = resp.status().as_u16();
+        let text = resp.text().await.unwrap();
+        assert_eq!(status, 400, "{field}: {text}");
+        assert!(text.contains(field), "{field}: {text}");
+    };
+    for (kind, params, field) in [
+        (
+            "copy",
+            copy(json!({ "no_overwrit": true }), json!({})),
+            "no_overwrit",
+        ),
+        (
+            "move",
+            copy(json!({}), json!({ "replac": true })),
+            "items[0].replac",
+        ),
+        (
+            "delete",
+            json!({ "bucket": bucket, "keys": ["src/a.txt"], "delay_sec": 60 }),
+            "delay_sec",
+        ),
+    ] {
+        let resp = common::start_job(&admin, &ep, kind, params).await;
+        refused(resp, field).await;
+    }
+    // A field beside `kind` and `params` too.
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&json!({ "kind": "delete", "params": { "bucket": bucket, "keys": ["src/a.txt"] }, "vai": "api" }))
+        .send()
+        .await
+        .unwrap();
+    refused(resp, "vai").await;
+    let get = |key: &'static str| {
+        let url = format!("{ep}/{bucket}/{key}");
+        let http = http.clone();
+        async move { http.get(url).send().await.unwrap() }
+    };
+    assert_eq!(
+        get("out/a.txt").await.bytes().await.unwrap(),
+        "DST ORIGINAL"
+    );
+    assert_eq!(get("src/a.txt").await.status().as_u16(), 200);
+}
+
+/// A delete job that the user's permissions and an admission block partly
+/// refuse: the audit log alone shows it. A `maintenance_delete_refused` row
+/// carries the refused count and the block names; the completion row
+/// carries the job's counts.
+#[tokio::test]
+async fn a_partly_refused_delete_job_audits_the_refused_count() {
+    let server = TestServer::builder()
+        .auth("REFAUDIT", "REFAUDITSECRET")
+        .extra_yaml_section(
+            "admission",
+            "blocks:\n  - name: no-secret\n    match:\n      path_glob: \"dana/secret/**\"\n    action: deny\n",
+        )
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let admin = admin_http_client(&ep).await;
+    let http = server.http();
+    for key in ["dana/a.txt", "dana/secret/s.txt", "shared/c.txt"] {
+        let r = http
+            .put(format!("{ep}/{bucket}/{key}"))
+            .body(b"x".to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success());
+    }
+    let (dana, _) = browser_user(&admin, &ep, &bucket, "dana").await;
+    let id = common::start_job_ok(
+        &dana,
+        &ep,
+        "delete",
+        json!({ "bucket": bucket, "keys": ["dana/a.txt", "dana/secret/s.txt", "shared/c.txt"] }),
+    )
+    .await;
+    let done = common::wait_for_bulk_job(&dana, &ep, id).await;
+    assert_eq!(done["job"]["objects_failed"], 2, "{done}");
+    let audit: Value = admin
+        .get(format!("{ep}/_/api/admin/audit?limit=500"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = audit["entries"].as_array().expect("entries");
+    let target = format!("job:{id}");
+    let row = |action: &str| {
+        rows.iter()
+            .find(|e| e["action"] == action && e["target"] == target.as_str())
+            .unwrap_or_else(|| panic!("no {action} row for {target}: {audit}"))
+            .clone()
+    };
+    let refused = row("maintenance_delete_refused");
+    assert_eq!(refused["extra"]["refused"], "2", "{refused}");
+    assert_eq!(refused["extra"]["rules"], "`no-secret`×1", "{refused}");
+    let completed = row("maintenance_delete_completed");
+    assert_eq!(completed["extra"]["failed"], "2", "{completed}");
+    assert_eq!(completed["extra"]["processed"], "1", "{completed}");
+}

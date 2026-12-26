@@ -2621,3 +2621,24 @@ fn check_fatal_leaves_a_migrate_route_key_alone() {
         .check_fatal()
         .is_empty());
 }
+
+/// A typo at any depth of a config document stops the load: a replication
+/// rule field, a lifecycle rule field, a bucket policy field.
+#[test]
+fn a_nested_typo_in_a_config_document_is_a_hard_error() {
+    for (yaml, field) in [
+        (
+            "storage:\n  replication:\n    rules:\n      - name: r\n        source: { bucket: a }\n        destination: { bucket: b }\n        replicate_delete: true\n",
+            "replicate_delete",
+        ),
+        (
+            "storage:\n  lifecycle:\n    rules:\n      - name: l\n        bucket: a\n        expire_after: 30d\n        enabeld: true\n",
+            "enabeld",
+        ),
+    ] {
+        let err = Config::from_yaml_str(yaml).expect_err(field);
+        assert!(err.to_string().contains(field), "{field}: {err}");
+        Config::from_yaml_str(&yaml.replace(&format!("        {field}: true\n"), ""))
+            .unwrap_or_else(|e| panic!("{field}: the valid document is refused: {e}"));
+    }
+}

@@ -1032,7 +1032,9 @@ fn test_form(body: &[u8]) -> Result<TestProviderRequest, AdminError> {
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(TestProviderRequest::default());
     }
-    serde_json::from_slice(body).map_err(|e| AdminError::invalid(format!("test body: {e}")))
+    let value =
+        serde_json::from_slice(body).map_err(|e| AdminError::invalid(format!("test body: {e}")))?;
+    super::extract::from_value(value)
 }
 
 /// Run the discovery test. A config the test cannot use is a failed test

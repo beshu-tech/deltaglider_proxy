@@ -614,9 +614,9 @@ where
     // Deserialize with field-path tracking so a type error names the exact
     // offending field ("buckets.beshu-b2.public_prefixes: invalid type …")
     // instead of a path-less serde message the operator can't act on.
-    let typed: T = serde_path_to_error::deserialize(merged).map_err(|e| {
-        let path = e.path().to_string();
-        let inner = e.into_inner();
+    let typed: T = crate::strict_de::deserialize(merged).map_err(|e| {
+        let path = e.path();
+        let inner = e.text();
         if path == "." {
             format!("invalid {label} section body: {inner}")
         } else {
