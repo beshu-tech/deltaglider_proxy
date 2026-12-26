@@ -32,6 +32,7 @@ import BrowserScreen from './screens/BrowserScreen';
 import MissingBucketScreen from './screens/MissingBucketScreen';
 import { useGlobalShortcuts } from './useGlobalShortcuts';
 import { useBrowserKeyboardNav } from './useBrowserKeyboardNav';
+import { useFocusMainOnPlaceChange } from './focusOnNavigate';
 import { useFilePreview } from './browser/useFilePreview';
 import { getBucket, setBucket, hasCredentials, disconnect, initFromSession, getCredentials } from './s3client';
 import { focusPageTitle } from './kit/focus';
@@ -392,6 +393,8 @@ export default function App() {
     const marker = document.title.startsWith('● ') ? '● ' : '';
     document.title = marker + pageTitle(view, activeBucket, label, { folder: s3.prefix, doc: openDoc });
   }, [view, activeBucket, subPath, target, s3.prefix, openDoc, subject, nextFlag]);
+
+  useFocusMainOnPlaceChange(mainRef, `${browser.bucket}\u0000${s3.prefix}`);
 
   // Focus management: move focus to main content area on view change
   useEffect(() => {
