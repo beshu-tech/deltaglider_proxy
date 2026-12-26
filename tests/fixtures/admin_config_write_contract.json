@@ -184,28 +184,19 @@
     "body": {
       "diff": {
         "advanced": {
-          "event_delivery": {
-            "after": {
-              "batch_size": 50,
-              "delivered_max_rows": 10000,
-              "delivered_retention": "24h",
-              "destinations": [
-                {
-                  "name": "local",
-                  "type": "webhook",
-                  "url": "fp:e4352457"
-                }
-              ],
-              "enabled": true,
-              "max_attempts": 8,
-              "prune_batch": 100,
-              "request_timeout": "5s",
-              "retry_base": "5s",
-              "retry_max": "5m",
-              "stale_claim_after": "60s",
-              "tick_interval": "10s"
-            },
+          "event_delivery.destinations": {
+            "after": [
+              {
+                "name": "local",
+                "type": "webhook",
+                "url": "fp:e4352457"
+              }
+            ],
             "before": null
+          },
+          "event_delivery.enabled": {
+            "after": true,
+            "before": false
           }
         }
       },
