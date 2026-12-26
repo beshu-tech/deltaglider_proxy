@@ -250,8 +250,8 @@ const RECOVER_DB_SYNC_REFUSAL: &str = "This key opens the preserved config datab
 
 /// The answer when the live config DB is not the placeholder of the locked start.
 const RECOVER_DB_NOT_PLACEHOLDER: &str = "This key opens the preserved config database, but \
-     the live config DB is not the placeholder that the locked start made, so the server does \
-     not replace it. Restore the original key and restart.";
+     the live config DB can hold data (it is not the placeholder that the locked start made), \
+     so the server does not replace it. Restore the original key and restart.";
 
 /// The answer when the preserved DB has a schema that this release does not open.
 const RECOVER_DB_SCHEMA_REFUSAL: &str = "This key opens the preserved config database, but \
@@ -386,6 +386,11 @@ pub async fn recover_db(
         .then(|| crate::config_db::probe_schema_version(&db_path, &candidate).ok())
         .flatten()
         .flatten();
+    let bak_iam_rows = matched
+        .then(|| crate::config_db::probe_iam_rows(&db_path, &candidate).ok())
+        .flatten()
+        .flatten()
+        .unwrap_or(0);
 
     // The recovery temp file (from the S3 download) goes now, whatever
     // the outcome.
@@ -401,9 +406,14 @@ pub async fn recover_db(
             .as_deref()
             .is_some_and(|b| !b.trim().is_empty());
 
-    // The boot replaces only the placeholder (or a live DB that no key opens).
+    // The boot replaces only the placeholder, a live DB that no key opens,
+    // or a live DB without IAM rows when the backup holds some.
     let live_is_placeholder = match &state.config_db {
-        Some(db) => db.lock().await.is_placeholder().unwrap_or(false),
+        Some(db) => {
+            let db = db.lock().await;
+            db.is_placeholder().unwrap_or(false)
+                || (bak_iam_rows > 0 && db.iam_row_count().ok() == Some(0))
+        }
         None => true,
     };
     let refusal = if sync_set || !from_backup {

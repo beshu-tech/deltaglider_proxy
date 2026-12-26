@@ -447,7 +447,9 @@ enum Backup {
     /// not read (fail closed).
     Unusable,
     /// A key of the keyring (a staged recovery key included) opens it.
-    Opens,
+    Opens {
+        iam_rows: usize,
+    },
 }
 
 /// What the boot does about the config DB files.
@@ -465,8 +467,9 @@ enum Recovery {
     WarnStray,
 }
 
-/// THE recovery rule. A usable backup is promoted only over the placeholder
-/// or over a live DB that no key opens; any other live DB wins. Nothing
+/// THE recovery rule. A usable backup is promoted only over the placeholder,
+/// over a live DB that no key opens, or over a live DB without IAM rows when
+/// the backup holds some; any other live DB wins. Nothing
 /// renames over a backup. A real live DB with no IAM rows next to a backup
 /// that does not open stays locked (a placeholder of an older release).
 fn decide_recovery(live: LiveDb, bak: Backup) -> Recovery {
@@ -474,10 +477,11 @@ fn decide_recovery(live: LiveDb, bak: Backup) -> Recovery {
     match (live, bak) {
         (L::Placeholder | L::Real { .. }, B::Absent) => R::Normal,
         (L::NoKeyOpens, B::Absent) => R::ParkAndLock,
-        (L::NoKeyOpens | L::Placeholder, B::Opens) => R::Promote,
+        (L::NoKeyOpens | L::Placeholder, B::Opens { .. }) => R::Promote,
+        (L::Real { iam_rows: 0 }, B::Opens { iam_rows }) if iam_rows > 0 => R::Promote,
         (L::NoKeyOpens | L::Placeholder, B::Unusable) => R::StayLocked,
         (L::Real { iam_rows: 0 }, B::Unusable) => R::StayLocked,
-        (L::Real { .. }, B::Opens | B::Unusable | B::Empty) => R::WarnStray,
+        (L::Real { .. }, B::Opens { .. } | B::Unusable | B::Empty) => R::WarnStray,
         (L::Placeholder, B::Empty) => R::WarnStray,
         (L::NoKeyOpens, B::Empty) => R::StayLocked,
     }
@@ -488,17 +492,26 @@ fn probe_backup(
     bak_path: &std::path::Path,
     keys: &deltaglider_proxy::config_db::ConfigDbKeys,
 ) -> Backup {
-    use deltaglider_proxy::config_db::{probe_schema_version, schema_is_openable};
+    use deltaglider_proxy::config_db::{probe_iam_rows, probe_schema_version, schema_is_openable};
     match std::fs::metadata(bak_path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Backup::Absent,
         Err(_) => Backup::Unusable,
         Ok(m) if m.len() == 0 => Backup::Empty,
         Ok(_) => {
-            let version = std::iter::once(&keys.primary)
+            let found = std::iter::once(&keys.primary)
                 .chain(keys.fallbacks.iter().map(|(_, k)| k))
-                .find_map(|k| probe_schema_version(bak_path, k.expose()).ok().flatten());
-            match version {
-                Some(v) if schema_is_openable(v) => Backup::Opens,
+                .find_map(|k| {
+                    let v = probe_schema_version(bak_path, k.expose()).ok().flatten()?;
+                    Some((v, k))
+                });
+            match found {
+                Some((v, k)) if schema_is_openable(v) => Backup::Opens {
+                    // A count that fails reads as no rows: the backup never wins over a real DB.
+                    iam_rows: probe_iam_rows(bak_path, k.expose())
+                        .ok()
+                        .flatten()
+                        .unwrap_or(0),
+                },
                 _ => Backup::Unusable,
             }
         }
@@ -531,11 +544,21 @@ fn rename_db_files(from: &std::path::Path, to: &std::path::Path) -> std::io::Res
         }
     }
     std::fs::rename(from, to)?;
+    let mut moved: Vec<&str> = Vec::new();
     for suffix in DB_SIDE_FILES {
         let side = side_file(from, suffix);
-        if side.exists() {
-            std::fs::rename(&side, side_file(to, suffix))?;
+        if !side.exists() {
+            continue;
         }
+        if let Err(e) = std::fs::rename(&side, side_file(to, suffix)) {
+            // All or nothing: a side file never stays apart from its DB.
+            for back in moved {
+                let _ = std::fs::rename(side_file(to, back), side_file(from, back));
+            }
+            let _ = std::fs::rename(to, from);
+            return Err(e);
+        }
+        moved.push(suffix);
     }
     Ok(())
 }
@@ -991,16 +1014,13 @@ fn init_config_db_attempt(
                             keys.source.describe(),
                             bak_path.display()
                         );
-                        match deltaglider_proxy::config_db::ConfigDb::open_or_create(
-                            &db_file,
-                            keys.primary.expose(),
-                        ) {
+                        match create_marked_placeholder(&db_file, keys.primary.expose()) {
                             Ok(db) => {
                                 info!(
                                     "Created the placeholder config database: {}",
                                     db_file.display()
                                 );
-                                locked_placeholder(db, true)
+                                locked_placeholder(db, false)
                             }
                             Err(e2) => {
                                 error!("Failed to create the placeholder config database: {e2}");
@@ -1026,8 +1046,31 @@ fn init_config_db_attempt(
     }
 }
 
-/// The handle of a locked boot: the placeholder, marked when this boot made
-/// it, and read-only so that no write lands in it.
+/// Make the placeholder in a temp file, mark it, then rename it into place,
+/// so `db_file` never holds an unmarked placeholder (a crash included).
+fn create_marked_placeholder(
+    db_file: &std::path::Path,
+    key: &str,
+) -> Result<deltaglider_proxy::config_db::ConfigDb, deltaglider_proxy::config_db::ConfigDbError> {
+    use deltaglider_proxy::config_db::{ConfigDb, ConfigDbError};
+    let tmp = db_file.with_extension("db.placeholder-tmp");
+    for path in std::iter::once(tmp.clone())
+        .chain(DB_SIDE_FILES.iter().map(|suffix| side_file(&tmp, suffix)))
+    {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ConfigDbError::Io(e)),
+            _ => {}
+        }
+    }
+    let db = ConfigDb::open_or_create(&tmp, key)?;
+    db.mark_placeholder()?;
+    drop(db);
+    rename_db_files(&tmp, db_file).map_err(ConfigDbError::Io)?;
+    ConfigDb::open_or_create(db_file, key)
+}
+
+/// The handle of a locked boot: the placeholder, marked when asked, and
+/// read-only so that no write lands in it.
 fn locked_placeholder(
     mut db: deltaglider_proxy::config_db::ConfigDb,
     mark: bool,
@@ -2546,6 +2589,8 @@ mod tests {
         let unknown = L::Real {
             iam_rows: usize::MAX,
         };
+        let opens0 = B::Opens { iam_rows: 0 };
+        let opens2 = B::Opens { iam_rows: 2 };
         let table = [
             (ph, B::Absent, R::Normal),
             (empty, B::Absent, R::Normal),
@@ -2553,13 +2598,18 @@ mod tests {
             // First wrong-key boot: park, never delete.
             (L::NoKeyOpens, B::Absent, R::ParkAndLock),
             // S31-1: the original key is back, whatever the backup holds.
-            (L::NoKeyOpens, B::Opens, R::Promote),
+            (L::NoKeyOpens, opens0, R::Promote),
+            (L::NoKeyOpens, opens2, R::Promote),
             // The wizard staged the key while the wrong key stays primary.
-            (ph, B::Opens, R::Promote),
-            // Only the placeholder is replaced: any other live DB wins.
-            (empty, B::Opens, R::WarnStray),
-            (populated, B::Opens, R::WarnStray),
-            (unknown, B::Opens, R::WarnStray),
+            (ph, opens0, R::Promote),
+            // An unmarked empty live DB (an older placeholder, or a crash
+            // before the mark) loses to a backup with IAM rows.
+            (empty, opens2, R::Promote),
+            // Any other live DB wins.
+            (empty, opens0, R::WarnStray),
+            (populated, opens0, R::WarnStray),
+            (populated, opens2, R::WarnStray),
+            (unknown, opens2, R::WarnStray),
             // Same wrong key again, or a backup this binary cannot open: locked.
             (ph, B::Unusable, R::StayLocked),
             (L::NoKeyOpens, B::Unusable, R::StayLocked),
@@ -2600,6 +2650,39 @@ mod tests {
         assert_eq!(std::fs::read(&to).unwrap(), b"db");
     }
 
+    /// A side file that fails to move rolls the whole move back.
+    #[test]
+    fn rename_db_files_is_all_or_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("deltaglider_config.db");
+        let to = dir.path().join("deltaglider_config.db.bak");
+        std::fs::write(&from, b"db").unwrap();
+        std::fs::write(side_file(&from, "-journal"), b"journal").unwrap();
+        // A directory never renames onto a non-directory: the `-wal` step fails.
+        std::fs::create_dir(side_file(&from, "-wal")).unwrap();
+        std::fs::write(side_file(&from, "-wal").join("x"), b"x").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), side_file(&to, "-wal")).unwrap();
+        assert!(rename_db_files(&from, &to).is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"db");
+        assert_eq!(
+            std::fs::read(side_file(&from, "-journal")).unwrap(),
+            b"journal"
+        );
+        assert!(!to.exists() && !side_file(&to, "-journal").exists());
+    }
+
+    /// The placeholder lands in place already marked; a stale temp is replaced.
+    #[test]
+    fn the_placeholder_is_marked_before_it_is_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("deltaglider_config.db");
+        let key = "primary-key-0123456789abcdef0123456789";
+        std::fs::write(db_file.with_extension("db.placeholder-tmp"), b"junk").unwrap();
+        let db = create_marked_placeholder(&db_file, key).unwrap();
+        assert!(db.is_placeholder().unwrap());
+        assert!(!db_file.with_extension("db.placeholder-tmp").exists());
+    }
+
     /// Only a missing file is `Absent`; a zero-byte file is `Empty`.
     #[test]
     fn probe_backup_reads_each_state() {
@@ -2613,14 +2696,24 @@ mod tests {
         std::fs::write(&bak, b"").unwrap();
         assert_eq!(probe_backup(&bak, &keys), Backup::Empty);
         std::fs::remove_file(&bak).unwrap();
-        // A DB with no IAM rows still opens: rows play no part in the probe.
-        drop(ConfigDb::open_or_create(&bak, good).unwrap());
+        // A DB with no IAM rows still opens.
+        let db = ConfigDb::open_or_create(&bak, good).unwrap();
         assert_eq!(probe_backup(&bak, &keys), Backup::Unusable);
         let staged = keys.with_fallback(FallbackKind::RecoveryKey, good);
-        assert_eq!(probe_backup(&bak, &staged), Backup::Opens);
+        assert_eq!(probe_backup(&bak, &staged), Backup::Opens { iam_rows: 0 });
+        // The rows are counted with the key that opens it.
+        db.iam_write(
+            &deltaglider_proxy::config_db::WriteActor::unattended(
+                deltaglider_proxy::config_db::Unattended::Boot,
+            ),
+            |tx| tx.create_user("alice", "AKALICE1", "s", true, &[]),
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(probe_backup(&bak, &staged), Backup::Opens { iam_rows: 1 });
         assert_eq!(
             probe_backup(&bak, &ConfigDbKeys::primary_only(good)),
-            Backup::Opens
+            Backup::Opens { iam_rows: 1 }
         );
         // A schema from a newer binary is never promoted.
         {
@@ -2738,7 +2831,7 @@ mod tests {
             FallbackKind::PreviousKey,
             "old-config-db-key-0123456789abcdef0123456789",
         );
-        assert_eq!(probe_backup(&bak, &keys), Backup::Opens);
+        assert_eq!(probe_backup(&bak, &keys), Backup::Opens { iam_rows: 1 });
         drop(promote_backup_db(&db_file, &bak, &keys, false, lock_of(&db_file)).unwrap());
         assert!(probe_key(&db_file, primary).unwrap());
     }
@@ -2753,7 +2846,16 @@ mod tests {
         let db_file = dir.path().join("deltaglider_config.db");
         let bak = db_file.with_extension("db.bak");
         let key = "primary-key-0123456789abcdef0123456789";
-        drop(ConfigDb::open_or_create(&bak, key).unwrap());
+        let stale = ConfigDb::open_or_create(&bak, key).unwrap();
+        stale
+            .iam_write(
+                &deltaglider_proxy::config_db::WriteActor::unattended(
+                    deltaglider_proxy::config_db::Unattended::Boot,
+                ),
+                |tx| tx.create_user("alice", "AKALICE1", "s", true, &[]),
+            )
+            .unwrap();
+        drop(stale);
         let live = ConfigDb::open_or_create(&db_file, key).unwrap();
         live.iam_write(
             &deltaglider_proxy::config_db::WriteActor::unattended(

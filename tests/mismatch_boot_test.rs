@@ -760,8 +760,36 @@ async fn an_iam_write_while_locked_is_refused_and_the_wizard_still_recovers() {
 /// A live DB that is not the placeholder of the locked start (here an empty
 /// DB without the mark, as a release before the mark made it) is never
 /// replaced: the wizard answers 409 and keeps no key.
+/// Remove the mark of the placeholder (an older release, or a crash before the mark).
+fn unmark_placeholder(server: &TestServer) {
+    let db_path = data_dir(server).join("deltaglider_config.db");
+    let db = deltaglider_proxy::config_db::ConfigDb::open_or_create(&db_path, KEY_WRONG).unwrap();
+    assert!(db.is_placeholder().unwrap());
+    db.clear_placeholder_mark().unwrap();
+}
+
+/// An unmarked placeholder under the wrong key file, and the original key in
+/// `DGP_CONFIG_DB_KEY`: the placeholder moves to the env key and holds no IAM
+/// rows, so the backup (with IAM rows) replaces it.
 #[tokio::test]
-async fn the_wizard_refuses_when_the_live_db_is_not_the_placeholder() {
+async fn an_unmarked_placeholder_loses_to_the_backup_under_the_env_key() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let original = park_with_a_wrong_key_file(&mut server).await;
+    server.kill();
+    unmark_placeholder(&server);
+    server
+        .respawn_with_env(&[("DGP_CONFIG_DB_KEY", original.trim())])
+        .await;
+    assert_recovered(&server, "env key over an unmarked placeholder").await;
+}
+
+/// A crash between the placeholder file and its mark: the boot stays locked
+/// with the wrong key, and the wizard with the original key recovers.
+#[tokio::test]
+async fn an_unmarked_empty_live_db_stays_locked_and_the_wizard_recovers() {
     let mut server = TestServer::builder()
         .auth("testkey", "testsecret")
         .build()
@@ -776,6 +804,33 @@ async fn the_wizard_refuses_when_the_live_db_is_not_the_placeholder() {
     let endpoint = server.endpoint();
     assert_locked(&whoami(&endpoint).await, "unmarked empty live DB");
     let (code, body) = recover_db(&endpoint, original.trim()).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["restart_required"], true, "{body}");
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "wizard over an unmarked empty live DB").await;
+}
+
+/// An unmarked empty live DB next to a backup without IAM rows can be the
+/// working DB: the wizard refuses, and the original key still recovers.
+#[tokio::test]
+async fn the_wizard_refuses_when_the_live_db_is_not_the_placeholder() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let dir = data_dir(&server);
+    let key_path = dir.join("deltaglider_config.db.key");
+    server.kill();
+    let original = std::fs::read_to_string(&key_path).expect("first boot writes the key file");
+    std::fs::write(&key_path, KEY_WRONG).unwrap();
+    server.respawn_with_env(&[]).await;
+    assert_locked(&whoami(&endpoint).await, "wrong key file");
+    server.kill();
+    unmark_placeholder(&server);
+    server.respawn_with_env(&[]).await;
+    assert_locked(&whoami(&endpoint).await, "unmarked empty live DB");
+    let (code, body) = recover_db(&endpoint, original.trim()).await;
     assert_eq!(code, 409, "{body}");
     assert!(
         body["error"].as_str().unwrap_or("").contains("placeholder"),
@@ -785,9 +840,11 @@ async fn the_wizard_refuses_when_the_live_db_is_not_the_placeholder() {
     assert!(dir.join("deltaglider_config.db.bak").exists());
     // The documented way still works: the original key back, restart.
     server.kill();
-    std::fs::write(dir.join("deltaglider_config.db.key"), &original).unwrap();
+    std::fs::write(&key_path, &original).unwrap();
     server.respawn_with_env(&[]).await;
-    assert_recovered(&server, "original key after a refused wizard").await;
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(code, 200, "the original key must unlock the node: {body}");
+    assert!(!dir.join("deltaglider_config.db.bak").exists());
 }
 
 /// The operator removes `.db.bak` (and the jobs DB) and keeps the wrong key: the placeholder

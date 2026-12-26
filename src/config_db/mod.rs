@@ -32,6 +32,11 @@ pub struct ConfigDb {
 
 /// `PRAGMA application_id` of the placeholder DB that a key-mismatch boot
 /// makes ("DGPP"). It sits in the file header, so it moves with the file.
+/// Rows that make a DB hold IAM state: users, groups, providers, mapping rules.
+const IAM_ROW_COUNT_SQL: &str =
+    "SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM groups) \
+     + (SELECT count(*) FROM auth_providers) + (SELECT count(*) FROM group_mapping_rules)";
+
 pub const PLACEHOLDER_APPLICATION_ID: i32 = 0x4447_5050;
 
 /// THE text of a write refused by a locked placeholder ([`ConfigDbError::Locked`]).
@@ -751,13 +756,7 @@ impl ConfigDb {
     /// only for a DB that holds no IAM at all (the fresh DB that a key
     /// mismatch boot creates), so recovery can tell it from a working one.
     pub fn iam_row_count(&self) -> Result<usize, ConfigDbError> {
-        let n: i64 = self.conn.query_row(
-            "SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM groups)
-                  + (SELECT count(*) FROM auth_providers)
-                  + (SELECT count(*) FROM group_mapping_rules)",
-            [],
-            |r| r.get(0),
-        )?;
+        let n: i64 = self.conn.query_row(IAM_ROW_COUNT_SQL, [], |r| r.get(0))?;
         Ok(n as usize)
     }
 
@@ -787,6 +786,7 @@ impl ConfigDb {
     pub fn make_read_only(&mut self) -> Result<(), ConfigDbError> {
         self.conn.pragma_update(None, "query_only", true)?;
         self.read_only = true;
+        CONFIG_DB_LOCKED.store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
@@ -809,6 +809,24 @@ impl ConfigDb {
 /// `false`, so it is never taken for a wrong key.
 pub fn probe_key(path: &Path, key: &str) -> Result<bool, ConfigDbError> {
     Ok(probe_schema_version(path, key)?.is_some())
+}
+
+/// The IAM rows (as [`ConfigDb::iam_row_count`]) of the DB file at `path`
+/// when `key` opens it, `None` when it does not. Read-only: no migration.
+pub fn probe_iam_rows(path: &Path, key: &str) -> Result<Option<usize>, ConfigDbError> {
+    use rusqlite::OpenFlags;
+    if probe_schema_version(path, key)?.is_none() {
+        return Ok(None);
+    }
+    let conn = crate::sqlite_open::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.pragma_update(None, "key", key)?;
+    conn.pragma_update(None, "busy_timeout", "5000")?;
+    conn.pragma_update(None, "query_only", true)?;
+    let n: i64 = conn.query_row(IAM_ROW_COUNT_SQL, [], |r| r.get(0))?;
+    Ok(Some(n as usize))
 }
 
 /// The schema version of the DB file at `path` when `key` opens it, `None`
@@ -1236,12 +1254,16 @@ pub fn classify_sqlite_error(e: &rusqlite::Error) -> SqliteErrorClass {
     }
 }
 
+/// Set once a locked boot makes the placeholder read-only; never cleared in-process.
+static CONFIG_DB_LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl From<rusqlite::Error> for ConfigDbError {
     fn from(e: rusqlite::Error) -> Self {
-        // `query_only` (the locked placeholder) refuses a write with SQLITE_READONLY.
+        // The locked placeholder (`query_only`) refuses a write with SQLITE_READONLY.
         match &e {
             rusqlite::Error::SqliteFailure(f, _)
-                if f.extended_code == rusqlite::ffi::SQLITE_READONLY =>
+                if f.extended_code == rusqlite::ffi::SQLITE_READONLY
+                    && CONFIG_DB_LOCKED.load(std::sync::atomic::Ordering::SeqCst) =>
             {
                 Self::Locked
             }
@@ -1605,8 +1627,18 @@ mod tests {
         let path = dir.path().join("c.db");
         let mut db = ConfigDb::open_or_create(&path, "pw").unwrap();
         assert!(!db.is_placeholder().unwrap());
+        // Before a lock (this is the only test that sets one), a read-only
+        // mount keeps its own error, never "locked".
+        let readonly = || {
+            ConfigDbError::from(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY),
+                None,
+            ))
+        };
+        assert!(matches!(readonly(), ConfigDbError::Sqlite(_)));
         db.mark_placeholder().unwrap();
         db.make_read_only().unwrap();
+        assert!(matches!(readonly(), ConfigDbError::Locked));
         assert!(db.is_read_only());
         let boot = WriteActor::unattended(Unattended::Boot);
         let err = db
