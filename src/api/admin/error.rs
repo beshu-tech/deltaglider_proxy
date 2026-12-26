@@ -389,6 +389,9 @@ impl From<ConfigDbError> for AdminError {
         if let ConfigDbError::NotFound(entity) = e {
             return Self::gone(entity);
         }
+        if let ConfigDbError::Locked = e {
+            return Self::unavailable_coded("config_db_locked", crate::config_db::LOCKED_TEXT);
+        }
         if let ConfigDbError::OwnAdminRight(name) = &e {
             let text = crate::config_db::own_admin_right_text(name);
             return Self::coded("own_identity", StatusCode::CONFLICT, text);
@@ -611,6 +614,7 @@ fn db_error_status(e: &ConfigDbError) -> StatusCode {
         ConfigDbError::NotFound(_) => StatusCode::NOT_FOUND,
         ConfigDbError::Refused(_) => StatusCode::CONFLICT,
         ConfigDbError::InvalidSecret(_) => StatusCode::BAD_REQUEST,
+        ConfigDbError::Locked => StatusCode::SERVICE_UNAVAILABLE,
         ConfigDbError::Sqlite(rusqlite::Error::SqliteFailure(f, _))
             if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
         {
@@ -1260,6 +1264,10 @@ mod tests {
 
     #[test]
     fn db_error_status_truth_table() {
+        assert_eq!(
+            db_error_status(&ConfigDbError::Locked),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
         assert_eq!(
             db_error_status(&ConfigDbError::NotFound(AdminEntity::Provider)),
             StatusCode::NOT_FOUND

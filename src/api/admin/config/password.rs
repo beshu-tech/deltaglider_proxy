@@ -248,6 +248,15 @@ const RECOVER_DB_SYNC_REFUSAL: &str = "This key opens the preserved config datab
      config_sync_bucket is set, so the server does not keep the key: set DGP_CONFIG_DB_KEY \
      to this key on this node and restart.";
 
+/// The answer when the live config DB is not the placeholder of the locked start.
+const RECOVER_DB_NOT_PLACEHOLDER: &str = "This key opens the preserved config database, but \
+     the live config DB is not the placeholder that the locked start made, so the server does \
+     not replace it. Restore the original key and restart.";
+
+/// The answer when the preserved DB has a schema that this release does not open.
+const RECOVER_DB_SCHEMA_REFUSAL: &str = "This key opens the preserved config database, but \
+     this release does not open its schema. Start the release that wrote it.";
+
 /// POST /api/admin/recover-db — try a candidate key against the parked config DB.
 ///
 /// Only available when `config_db_mismatch` is true. The candidate is a config
@@ -373,6 +382,10 @@ pub async fn recover_db(
 
     // Read-only probe: the parked DB is never migrated or re-encrypted here.
     let matched = crate::config_db::probe_key(&db_path, &candidate).unwrap_or(false);
+    let version = matched
+        .then(|| crate::config_db::probe_schema_version(&db_path, &candidate).ok())
+        .flatten()
+        .flatten();
 
     // The recovery temp file (from the S3 download) goes now, whatever
     // the outcome.
@@ -388,9 +401,25 @@ pub async fn recover_db(
             .as_deref()
             .is_some_and(|b| !b.trim().is_empty());
 
-    match matched {
-        true if sync_set || !from_backup => {
+    // The boot replaces only the placeholder (or a live DB that no key opens).
+    let live_is_placeholder = match &state.config_db {
+        Some(db) => db.lock().await.is_placeholder().unwrap_or(false),
+        None => true,
+    };
+    let refusal = if sync_set || !from_backup {
+        Some(RECOVER_DB_SYNC_REFUSAL)
+    } else if !live_is_placeholder {
+        Some(RECOVER_DB_NOT_PLACEHOLDER)
+    } else if !version.is_some_and(crate::config_db::schema_is_openable) {
+        Some(RECOVER_DB_SCHEMA_REFUSAL)
+    } else {
+        None
+    };
+
+    match (matched, refusal) {
+        (true, Some(why)) => {
             guard.record_proven();
+            audit_log("recover_db_refused", "admin", "", &headers);
             (
                 StatusCode::CONFLICT,
                 [(
@@ -398,17 +427,21 @@ pub async fn recover_db(
                     "no-store, no-cache, must-revalidate, private",
                 )],
                 Json(RecoverDbResponse {
-                    error: Some(RECOVER_DB_SYNC_REFUSAL.into()),
+                    error: Some(why.into()),
                     ..Default::default()
                 }),
             )
                 .into_response()
         }
-        true => {
+        (true, None) => {
             guard.record_proven();
             // Success only when the staged key is on disk and opens the backup.
             if let Err(e) = stage_and_verify(&guard, &db_file, &db_path, &candidate) {
                 tracing::error!("recover-db: could not stage the recovery key: {e}");
+                // A key that failed the check must not reach the next start.
+                if let Err(e) = crate::config_db::key::remove_staged_recovery_key(&db_file) {
+                    tracing::error!("recover-db: could not remove the staged key: {e}");
+                }
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(RecoverDbResponse {
@@ -442,7 +475,7 @@ pub async fn recover_db(
             )
                 .into_response()
         }
-        false => {
+        (false, _) => {
             guard.record_failure();
             (
                 StatusCode::UNAUTHORIZED,

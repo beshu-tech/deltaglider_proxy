@@ -711,3 +711,117 @@ async fn with_a_sync_bucket_the_wizard_stages_nothing() {
         .await;
     assert_recovered(&server, "right env key with sync").await;
 }
+
+/// While the node is locked, a change of IAM state is refused (503) and
+/// lands nowhere; the wizard then still brings the DB back.
+#[tokio::test]
+async fn an_iam_write_while_locked_is_refused_and_the_wizard_still_recovers() {
+    common::expect_server_errors("an IAM write while the config DB is locked answers 503");
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let original = park_with_a_wrong_key_file(&mut server).await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let resp = admin
+        .post(format!("{endpoint}/_/api/admin/groups"))
+        .json(&json!({ "name": "interim", "permissions": [] }))
+        .send()
+        .await
+        .expect("create group");
+    let code = resp.status().as_u16();
+    let text = resp.text().await.unwrap();
+    assert_eq!(code, 503, "a write while locked must be refused: {text}");
+    assert!(text.contains("locked"), "{text}");
+    // The IAM import goes through the same refusal.
+    let yaml = "access:\n  iam_users:\n    - name: bob\n      access_key_id: BOBKEY0123456789AB\n      secret_access_key: bob-secret-0123456789\n      permissions: []\n";
+    let resp = admin
+        .post(format!(
+            "{endpoint}/_/api/admin/config/declarative-iam-apply"
+        ))
+        .header("if-match", "*")
+        .json(&json!({ "yaml": yaml }))
+        .send()
+        .await
+        .expect("IAM import");
+    let code = resp.status().as_u16();
+    let text = resp.text().await.unwrap();
+    assert_eq!(
+        code, 503,
+        "an IAM import while locked must be refused: {text}"
+    );
+    let (code, body) = recover_db(&endpoint, original.trim()).await;
+    assert_eq!(code, 200, "{body}");
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "wizard after a refused write while locked").await;
+}
+
+/// A live DB that is not the placeholder of the locked start (here an empty
+/// DB without the mark, as a release before the mark made it) is never
+/// replaced: the wizard answers 409 and keeps no key.
+#[tokio::test]
+async fn the_wizard_refuses_when_the_live_db_is_not_the_placeholder() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let original = park_with_a_wrong_key_file(&mut server).await;
+    let dir = data_dir(&server);
+    let db_path = dir.join("deltaglider_config.db");
+    server.kill();
+    std::fs::remove_file(&db_path).unwrap();
+    drop(deltaglider_proxy::config_db::ConfigDb::open_or_create(&db_path, KEY_WRONG).unwrap());
+    server.respawn_with_env(&[]).await;
+    let endpoint = server.endpoint();
+    assert_locked(&whoami(&endpoint).await, "unmarked empty live DB");
+    let (code, body) = recover_db(&endpoint, original.trim()).await;
+    assert_eq!(code, 409, "{body}");
+    assert!(
+        body["error"].as_str().unwrap_or("").contains("placeholder"),
+        "{body}"
+    );
+    assert!(!staged_key_path(&server).exists(), "nothing is staged");
+    assert!(dir.join("deltaglider_config.db.bak").exists());
+    // The documented way still works: the original key back, restart.
+    server.kill();
+    std::fs::write(dir.join("deltaglider_config.db.key"), &original).unwrap();
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "original key after a refused wizard").await;
+}
+
+/// The operator removes `.db.bak` (and the jobs DB) and keeps the wrong key: the placeholder
+/// becomes the working DB, so it loses its mark and takes writes again.
+#[tokio::test]
+async fn a_placeholder_without_a_backup_becomes_the_working_db() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    park_with_a_wrong_key_file(&mut server).await;
+    let dir = data_dir(&server);
+    let db_path = dir.join("deltaglider_config.db");
+    server.kill();
+    {
+        let db =
+            deltaglider_proxy::config_db::ConfigDb::open_or_create(&db_path, KEY_WRONG).unwrap();
+        assert!(
+            db.is_placeholder().unwrap(),
+            "the park boot marks its placeholder"
+        );
+    }
+    // The jobs DB has the original key too: the operator gives up both.
+    std::fs::remove_file(dir.join("deltaglider_config.db.bak")).unwrap();
+    std::fs::remove_file(dir.join("deltaglider_jobs.db")).unwrap();
+    server.respawn_with_env(&[]).await;
+    let endpoint = server.endpoint();
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(code, 200, "{body}");
+    create_alice(&endpoint).await;
+    server.kill();
+    let db = deltaglider_proxy::config_db::ConfigDb::open_or_create(&db_path, KEY_WRONG).unwrap();
+    assert!(
+        !db.is_placeholder().unwrap(),
+        "the working DB keeps the mark"
+    );
+}

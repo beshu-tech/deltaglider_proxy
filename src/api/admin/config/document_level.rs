@@ -948,7 +948,10 @@ pub async fn apply_declarative_iam(
         .iam_write(&replace, |tx| {
             crate::iam::reconcile_declarative_iam(tx, &snapshot).map_err(ConfigDbError::Other)
         })
-        .map_err(|e| AdminError::invalid(format!("IAM import failed (no state changed): {e}")))?;
+        .map_err(|e| match e {
+            ConfigDbError::Locked => AdminError::from(e),
+            e => AdminError::invalid(format!("IAM import failed (no state changed): {e}")),
+        })?;
     // Rebuild the in-memory index from the now-committed DB. Use the
     // `_declarative` variant (bumps IAM_VERSION for test barriers AND skips the
     // legacy-admin auto-migration): a full-IAM YAML import is authoritative for

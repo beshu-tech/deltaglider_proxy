@@ -180,6 +180,9 @@ impl ConfigDb {
         actor: &WriteActor,
         f: impl FnOnce(&IamTx<'_>) -> Result<R, E>,
     ) -> Result<R, E> {
+        if self.read_only {
+            return Err(ConfigDbError::Locked.into());
+        }
         let sp = Savepoint::begin(&self.conn)?;
         let value = f(&IamTx { db: self })?;
         if let Some(session) = actor.judged() {

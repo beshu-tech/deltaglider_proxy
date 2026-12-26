@@ -1107,6 +1107,14 @@ mod readiness_tests {
         ),
         (
             "src/api/admin/error.rs",
+            "ConfigDbError::Locked => StatusCode::SERVICE_UNAVAILABLE,",
+            1,
+            Reach::PerRequest,
+            "an admin write to the read-only placeholder; the config_db_key_mismatch row \
+             above already makes the node not ready",
+        ),
+        (
+            "src/api/admin/error.rs",
             "Self::status(StatusCode::SERVICE_UNAVAILABLE, message)",
             1,
             Reach::PerRequest,

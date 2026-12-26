@@ -26,7 +26,18 @@ pub struct ConfigDb {
     /// Which connection `conn` is: a new one on every open and reopen (see
     /// [`ConfigDb::change_token`]).
     connection_id: u64,
+    /// The placeholder of a locked boot: `query_only`, every write refused.
+    read_only: bool,
 }
+
+/// `PRAGMA application_id` of the placeholder DB that a key-mismatch boot
+/// makes ("DGPP"). It sits in the file header, so it moves with the file.
+pub const PLACEHOLDER_APPLICATION_ID: i32 = 0x4447_5050;
+
+/// THE text of a write refused by a locked placeholder ([`ConfigDbError::Locked`]).
+pub const LOCKED_TEXT: &str = "The config database is locked: no config DB key opened it at \
+     startup, so the proxy stores no change. Restore the original key and restart, or use \
+     the recovery wizard.";
 
 /// Source of [`ConfigDb::connection_id`].
 static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -439,6 +450,7 @@ impl ConfigDb {
             local_path: local_path.to_path_buf(),
             s3_etag: None,
             connection_id: next_connection_id(),
+            read_only: false,
         })
     }
 
@@ -485,6 +497,7 @@ impl ConfigDb {
             local_path: path.to_path_buf(),
             s3_etag: None,
             connection_id: next_connection_id(),
+            read_only: false,
         }
     }
 
@@ -500,6 +513,7 @@ impl ConfigDb {
             local_path: PathBuf::from(":memory:"),
             s3_etag: None,
             connection_id: next_connection_id(),
+            read_only: false,
         })
     }
 
@@ -666,6 +680,9 @@ impl ConfigDb {
         // Per-connection settings (not persisted in DB)
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "busy_timeout", "5000")?;
+        if self.read_only {
+            conn.pragma_update(None, "query_only", true)?;
+        }
         self.conn = conn;
         self.connection_id = next_connection_id();
         info!("Config database re-opened after S3 sync");
@@ -742,6 +759,40 @@ impl ConfigDb {
             |r| r.get(0),
         )?;
         Ok(n as usize)
+    }
+
+    /// Mark this DB as the placeholder of a key-mismatch boot (header only).
+    pub fn mark_placeholder(&self) -> Result<(), ConfigDbError> {
+        self.conn
+            .pragma_update(None, "application_id", PLACEHOLDER_APPLICATION_ID)?;
+        Ok(())
+    }
+
+    /// Remove the mark: the placeholder is now the working DB.
+    pub fn clear_placeholder_mark(&self) -> Result<(), ConfigDbError> {
+        self.conn.pragma_update(None, "application_id", 0)?;
+        Ok(())
+    }
+
+    /// True when a key-mismatch boot made this DB ([`Self::mark_placeholder`]).
+    pub fn is_placeholder(&self) -> Result<bool, ConfigDbError> {
+        let id: i32 = self
+            .conn
+            .pragma_query_value(None, "application_id", |r| r.get(0))?;
+        Ok(id == PLACEHOLDER_APPLICATION_ID)
+    }
+
+    /// Refuse every write from now on (`query_only`, kept over a reopen):
+    /// the handle a locked boot gives the server.
+    pub fn make_read_only(&mut self) -> Result<(), ConfigDbError> {
+        self.conn.pragma_update(None, "query_only", true)?;
+        self.read_only = true;
+        Ok(())
+    }
+
+    /// True after [`Self::make_read_only`].
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Re-encrypt the open database in place with a new key.
@@ -958,6 +1009,15 @@ enum MigrationPlan {
 }
 
 /// Pure: what `migrate` does for a DB at `version`.
+/// True for a schema version that this binary opens as it is or migrates
+/// (not an empty file, not a release before 2.2, not a newer binary).
+pub fn schema_is_openable(version: i32) -> bool {
+    matches!(
+        migration_plan(version),
+        MigrationPlan::UpToDate | MigrationPlan::FromV29
+    )
+}
+
 fn migration_plan(version: i32) -> MigrationPlan {
     match version {
         0 => MigrationPlan::Create,
@@ -1040,6 +1100,8 @@ pub enum ConfigDbError {
     /// An admin-session IAM write that ends the session's own admin right
     /// (HTTP 409 `own_identity`): nothing was committed. Holds the user's name.
     OwnAdminRight(String),
+    /// A write to the read-only placeholder of a locked boot (HTTP 503).
+    Locked,
 }
 
 /// THE text of the [`ConfigDbError::OwnAdminRight`] refusal.
@@ -1066,6 +1128,7 @@ impl std::fmt::Display for ConfigDbError {
             Self::Io(e) => write!(f, "I/O error: {}", e),
             Self::Other(msg) | Self::Refused(msg) => write!(f, "{}", msg),
             Self::OwnAdminRight(name) => write!(f, "{}", own_admin_right_text(name)),
+            Self::Locked => write!(f, "{LOCKED_TEXT}"),
             Self::InvalidSecret(why) => write!(f, "{why}"),
             Self::RollbackRefused { detail } => {
                 write!(f, "{detail}: refusing it as a rollback")
@@ -1175,7 +1238,15 @@ pub fn classify_sqlite_error(e: &rusqlite::Error) -> SqliteErrorClass {
 
 impl From<rusqlite::Error> for ConfigDbError {
     fn from(e: rusqlite::Error) -> Self {
-        Self::Sqlite(e)
+        // `query_only` (the locked placeholder) refuses a write with SQLITE_READONLY.
+        match &e {
+            rusqlite::Error::SqliteFailure(f, _)
+                if f.extended_code == rusqlite::ffi::SQLITE_READONLY =>
+            {
+                Self::Locked
+            }
+            _ => Self::Sqlite(e),
+        }
     }
 }
 
@@ -1524,6 +1595,45 @@ mod tests {
         let db = ConfigDb::in_memory("pw").unwrap();
         let golden = include_str!("../../tests/fixtures/config_db_schema_v30.sql");
         assert_eq!(schema_dump(&db.conn), golden);
+    }
+
+    /// The placeholder mark sits in the file header; a read-only handle
+    /// refuses every write as `Locked`, also after a reopen.
+    #[test]
+    fn a_read_only_placeholder_refuses_every_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let mut db = ConfigDb::open_or_create(&path, "pw").unwrap();
+        assert!(!db.is_placeholder().unwrap());
+        db.mark_placeholder().unwrap();
+        db.make_read_only().unwrap();
+        assert!(db.is_read_only());
+        let boot = WriteActor::unattended(Unattended::Boot);
+        let err = db
+            .iam_write(&boot, |tx| tx.create_group("g", "", &[]))
+            .unwrap_err();
+        assert!(matches!(err, ConfigDbError::Locked), "{err:?}");
+        // A write outside `iam_write` meets `query_only`.
+        let err = db.revoke_identity_sessions("alice", 1).unwrap_err();
+        assert!(matches!(err, ConfigDbError::Locked), "{err:?}");
+        db.reopen("pw").unwrap();
+        let err = db.revoke_identity_sessions("alice", 1).unwrap_err();
+        assert!(matches!(err, ConfigDbError::Locked), "{err:?}");
+        drop(db);
+        let db = ConfigDb::open_or_create(&path, "pw").unwrap();
+        assert!(db.is_placeholder().unwrap(), "the mark moves with the file");
+        assert!(db.iam_row_count().unwrap() == 0);
+        db.clear_placeholder_mark().unwrap();
+        assert!(!db.is_placeholder().unwrap());
+    }
+
+    #[test]
+    fn schema_is_openable_only_for_the_versions_this_binary_reads() {
+        assert!(!schema_is_openable(0));
+        assert!(!schema_is_openable(28));
+        assert!(schema_is_openable(OLDEST_SCHEMA_VERSION));
+        assert!(schema_is_openable(SCHEMA_VERSION));
+        assert!(!schema_is_openable(SCHEMA_VERSION + 1));
     }
 
     #[test]
