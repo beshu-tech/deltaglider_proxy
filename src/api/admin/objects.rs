@@ -382,8 +382,7 @@ impl BulkActor {
                 }) {
                     refused.add(refusal.matched());
                     return Err(format!(
-                        "AccessDenied: {} may not {} {bucket}/{key}: {}",
-                        user.name,
+                        "AccessDenied: a request rule refuses to {} {bucket}/{key}: {}",
                         action.as_str(),
                         refusal.message()
                     ));
@@ -1980,6 +1979,11 @@ mod tests {
             let err = actor.check(action, "releases", "secret/a.txt").unwrap_err();
             assert!(
                 err.contains("Access Denied") && !err.contains("no-secret"),
+                "{err}"
+            );
+            // R30-13: a request rule refuses it, not a permission of the user.
+            assert!(
+                err.starts_with("AccessDenied: a request rule refuses") && !err.contains("dana"),
                 "{err}"
             );
             assert!(actor.check(action, "releases", "team/a.txt").is_ok());

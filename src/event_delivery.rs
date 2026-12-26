@@ -336,6 +336,22 @@ impl HttpWebhookDeliveryClient {
     }
 }
 
+/// The text of a failed send: the reason chain of the error, never the URL (it holds a secret).
+fn send_error_text(e: reqwest::Error) -> String {
+    let e = e.without_url();
+    let mut text = e.to_string();
+    let mut source = std::error::Error::source(&e);
+    while let Some(cause) = source {
+        let part = cause.to_string();
+        if !text.contains(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        source = cause.source();
+    }
+    text
+}
+
 /// Redact EVERY URL inside a free-text error (pure). Error sources we do not
 /// format ourselves can embed the full URL — reqwest's Display is
 /// `error sending request for url (https://hooks.slack.com/services/…)` —
@@ -631,7 +647,7 @@ impl HttpWebhookDeliveryClient {
             .json(&req.body)
             .send()
             .await
-            .map_err(|e| e.without_url().to_string())?;
+            .map_err(send_error_text)?;
         if !response.status().is_success() {
             return Err(format!("webhook returned HTTP {}", response.status()));
         }
@@ -656,7 +672,7 @@ impl HttpWebhookDeliveryClient {
                 .json(&req.body)
                 .send()
                 .await
-                .map_err(|e| format!("{}", e.without_url()))?;
+                .map_err(send_error_text)?;
             if !response.status().is_success() {
                 return Err(format!("HTTP {}", response.status()));
             }
@@ -690,7 +706,7 @@ impl HttpWebhookDeliveryClient {
             .json(&req.body)
             .send()
             .await
-            .map_err(|e| e.without_url().to_string())?;
+            .map_err(send_error_text)?;
         if !response.status().is_success() {
             return Err(format!("slack webhook returned HTTP {}", response.status()));
         }
@@ -3159,6 +3175,34 @@ mod tests {
             "Slack order: {keys:?}"
         );
         server.abort();
+    }
+
+    /// R30-12: a refused connection names its cause, never its host.
+    #[tokio::test]
+    async fn a_refused_connection_says_why_and_not_where() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let client = HttpWebhookDeliveryClient::for_tests();
+        let request = |url: String| PostRequest {
+            url,
+            bearer: Some("xoxb-t".into()),
+            headers: Vec::new(),
+            body: json!({}),
+        };
+        let url = format!("http://127.0.0.1:{port}/hook");
+        let hook = client
+            .post_raw(&cfg(), request(url.clone()), Duration::from_secs(2))
+            .await
+            .unwrap_err();
+        let chat = client
+            .post_slack_channel(&cfg(), request(url), "chat", Duration::from_secs(2))
+            .await
+            .unwrap_err();
+        for err in [hook, chat] {
+            assert!(err.to_lowercase().contains("refused"), "no reason: {err}");
+            assert!(!err.contains("127.0.0.1"), "host in the text: {err}");
+        }
     }
 
     #[test]
