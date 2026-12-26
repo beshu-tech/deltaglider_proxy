@@ -21,7 +21,7 @@ function ids(): () => string {
 function build(wire: EventDeliveryWire, edit?: (f: WebhookFormState) => void) {
   const form = formFromWire(wire, ids());
   edit?.(form);
-  return buildPayloadFromForm(form, formFromWire(wire, ids()));
+  return buildPayloadFromForm(form);
 }
 function sent(wire: EventDeliveryWire, edit?: (f: WebhookFormState) => void): EventDestinationWire[] {
   const res = build(wire, edit);
@@ -189,23 +189,4 @@ test('enabled round-trips: absent is on, and only false is written', () => {
   expect(sent({ destinations: [HOOK] })[0]).not.toHaveProperty('enabled');
   expect(sent({ destinations: [{ ...HOOK, enabled: true }] })[0]).not.toHaveProperty('enabled');
   expect(sent({ destinations: [{ ...HOOK, enabled: false }] })[0].enabled).toBe(false);
-});
-
-test('R30-14: a scalar that still equals what the server holds is not sent', () => {
-  const res = build({}, (f) => {
-    f.allow_local = true;
-    f.destinations.push(newDestination(ids(), 'webhook', []));
-    Object.assign(f.destinations[0], { url: 'http://127.0.0.1/x' });
-  });
-  expect(res.errors).toEqual([]);
-  expect(Object.keys(res.body!.event_delivery!).sort()).toEqual(['allow_local', 'destinations']);
-});
-
-test('R30-14: a changed scalar is sent, also when it goes back to the default', () => {
-  const res = build({ batch_size: 100 }, (f) => {
-    f.max_attempts = 3;
-    f.batch_size = 50;
-  });
-  expect(res.body!.event_delivery).toMatchObject({ batch_size: 50, max_attempts: 3 });
-  expect(Object.keys(res.body!.event_delivery!).sort()).toEqual(['batch_size', 'destinations', 'max_attempts']);
 });

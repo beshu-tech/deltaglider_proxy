@@ -877,6 +877,10 @@ pub(super) fn compute_section_diff(
         ),
     };
 
+    let (mut old_json, mut new_json) = (old_json, new_json);
+    for side in [&mut old_json, &mut new_json] {
+        fill_skipped_defaults(section, side);
+    }
     let mut diff = serde_json::Map::new();
     shallow_diff("", &old_json, &new_json, &mut diff);
 
@@ -886,6 +890,31 @@ pub(super) fn compute_section_diff(
         serde_json::Value::Object(diff),
     );
     serde_json::Value::Object(out)
+}
+
+/// A section leaves out a struct while it is default; a diff against a side with the struct
+/// would list every field of it. Put the default back, so the diff names only what changed.
+fn fill_skipped_defaults(section: SectionName, json: &mut serde_json::Value) {
+    use crate::config_sections::{
+        EventDeliveryConfig, JobsConfig, LifecycleConfig, ReplicationConfig,
+    };
+    fn fill<T: serde::Serialize + Default>(json: &mut serde_json::Value, key: &str) {
+        if let serde_json::Value::Object(map) = json {
+            map.entry(key)
+                .or_insert_with(|| serde_json::to_value(T::default()).unwrap_or_default());
+        }
+    }
+    match section {
+        SectionName::Storage => {
+            fill::<ReplicationConfig>(json, "replication");
+            fill::<LifecycleConfig>(json, "lifecycle");
+        }
+        SectionName::Advanced => {
+            fill::<EventDeliveryConfig>(json, "event_delivery");
+            fill::<JobsConfig>(json, "jobs");
+        }
+        SectionName::Access | SectionName::Admission => {}
+    }
 }
 
 /// How one field appears in the raw PUT body: absent, `null`, or a value.

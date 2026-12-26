@@ -77,14 +77,11 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
   const seqRef = useRef(0);
   const nextId = useMemo(() => () => `r${seqRef.current++}`, []);
   const [destinationFilter, setDestinationFilter] = useState('');
-  // What the server holds, for `toPayload` (it runs inside the editor hook, before `baseline` exists).
-  const baselineRef = useRef<WebhookFormState>(EMPTY_FORM);
 
   const {
     value: form,
     setValue: setForm,
     isDirty,
-    baseline,
     discard,
     loading,
     loadError,
@@ -105,11 +102,10 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
     // Guarded runApply below blocks on validation failure, so this only runs
     // for a valid form; `{}` is the unreachable type-non-null fallback.
     toPayload: (v) => {
-      const res = buildPayloadFromForm(v, baselineRef.current);
+      const res = buildPayloadFromForm(v);
       return res.ok ? (res.body as AdvancedSectionWebhookBody) : {};
     },
   });
-  baselineRef.current = baseline;
 
   // Live delivery status strip (best-effort, read-only: a failure hides it).
   const outboxQuery = useEventOutboxSummary();
@@ -139,9 +135,9 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
   }, [isDirty]);
   const liveErrors = useMemo(() => {
     if (!isDirty) return [];
-    const res = buildPayloadFromForm(form, baseline);
+    const res = buildPayloadFromForm(form);
     return res.ok ? [] : applyTried ? res.errors : res.errors.filter((e) => !res.unfilled.includes(e));
-  }, [form, baseline, isDirty, applyTried]);
+  }, [form, isDirty, applyTried]);
 
   // Field checks (validation framework): the number fields keep what was
   // typed and say what is wrong (UX harvest D9); URLs and durations say it
@@ -154,7 +150,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
     setApplyTried(true);
     inline.submit();
     const numbersOk = numbers.submit();
-    const res = buildPayloadFromForm(form, baseline);
+    const res = buildPayloadFromForm(form);
     if (!res.ok || !numbersOk) return; // errors already shown via liveErrors and the fields
     editorRunApply();
   };

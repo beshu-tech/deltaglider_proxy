@@ -354,13 +354,8 @@ function destinationToWire(d: DestinationRow): EventDestinationWire {
   return out;
 }
 
-const SCALAR_KEYS = [
-  'enabled', 'allow_local', 'tick_interval', 'batch_size', 'request_timeout', 'max_attempts', 'retry_base',
-  'retry_max', 'stale_claim_after', 'delivered_retention', 'delivered_max_rows', 'prune_batch',
-] as const;
-
-/** Validate the form and build the section PUT body: a merge patch, so a scalar that still equals `baseline` (what the server holds) is not sent. */
-export function buildPayloadFromForm(form: WebhookFormState, baseline: WebhookFormState): ValidationResult {
+/** Validate the form and build the section PUT body. */
+export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
   const errors: string[] = [];
   const unfilled: string[] = [];
   if (form.enabled && form.destinations.length === 0) {
@@ -393,17 +388,26 @@ export function buildPayloadFromForm(form: WebhookFormState, baseline: WebhookFo
   }
   if (errors.length > 0) return { ok: false, errors, unfilled };
 
-  const sent: Record<string, string | number | boolean> = {};
-  for (const k of SCALAR_KEYS) {
-    const raw = form[k];
-    const value = typeof raw === 'string' ? raw.trim() : raw;
-    const was = baseline[k];
-    if (value !== (typeof was === 'string' ? was.trim() : was)) sent[k] = value;
-  }
   return {
     ok: true,
     errors: [],
     unfilled: [],
-    body: { event_delivery: { ...sent, destinations: form.destinations.map(destinationToWire) } },
+    body: {
+      event_delivery: {
+        enabled: form.enabled,
+        destinations: form.destinations.map(destinationToWire),
+        allow_local: form.allow_local,
+        tick_interval: form.tick_interval.trim(),
+        batch_size: form.batch_size,
+        request_timeout: form.request_timeout.trim(),
+        max_attempts: form.max_attempts,
+        retry_base: form.retry_base.trim(),
+        retry_max: form.retry_max.trim(),
+        stale_claim_after: form.stale_claim_after.trim(),
+        delivered_retention: form.delivered_retention.trim(),
+        delivered_max_rows: form.delivered_max_rows,
+        prune_batch: form.prune_batch,
+      },
+    },
   };
 }

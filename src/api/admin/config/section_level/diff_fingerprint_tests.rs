@@ -115,3 +115,26 @@ fn a_destination_url_change_shows_only_fingerprints() {
         "the change must show as fingerprints: {s}"
     );
 }
+
+/// R30-14: the first change of a struct that the section leaves out while it is default lists
+/// only what changed, not the untouched defaults of the whole struct.
+#[test]
+fn the_first_save_of_a_default_struct_lists_only_its_changes() {
+    let old_cfg = base_cfg();
+    let mut new_cfg = base_cfg();
+    new_cfg.event_delivery.allow_local = true;
+    let diff = compute_section_diff(SectionName::Advanced, &old_cfg, &new_cfg);
+    let keys: Vec<&String> = diff["advanced"].as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["event_delivery.allow_local"], "{diff}");
+
+    let mut new_cfg = base_cfg();
+    new_cfg.replication.tick_interval = "2h".into();
+    new_cfg.lifecycle.tick_interval = "3h".into();
+    let diff = compute_section_diff(SectionName::Storage, &old_cfg, &new_cfg);
+    let keys: Vec<&String> = diff["storage"].as_object().unwrap().keys().collect();
+    assert_eq!(
+        keys,
+        ["lifecycle.tick_interval", "replication.tick_interval"],
+        "{diff}"
+    );
+}
