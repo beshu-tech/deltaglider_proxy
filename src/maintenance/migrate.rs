@@ -1029,6 +1029,10 @@ impl WalkStep for Unstage<'_> {
         .await
     }
 
+    fn unfinished(_: &Self::Done) -> Option<String> {
+        None
+    }
+
     async fn settle(
         &mut self,
         keys: &Vec<String>,
@@ -1293,6 +1297,7 @@ impl MigrateRun<'_> {
             let cfg = self.mutator.read().await;
             super::bucket_writes_plaintext(&cfg, &self.job.bucket)
         };
+        c.begin_walk();
         let mut step = CopyStep {
             m: self,
             c,
@@ -1324,13 +1329,33 @@ impl MigrateRun<'_> {
         // A refused key never reaches the verify and the flip: its object
         // would be lost there. Every other object is copied or skipped.
         if step.c.failed > 0 {
-            return Err(Stop::Failed(refused_copies_message(
-                step.c.failed,
-                &step.refused,
-            )));
+            // Only refusals reach here: a throttle never counts, a failed copy stops the walk.
+            let keys = self.refused_keys(std::mem::take(&mut step.refused)).await;
+            return Err(Stop::Failed(refused_copies_message(step.c.failed, &keys)));
         }
         c.total = Some(c.done + c.skipped);
         self.checkpoint("verify", c, None).await
+    }
+
+    /// The refused keys to name: this run's, else (a resumed run) the job's recorded failures.
+    async fn refused_keys(&self, own: Vec<String>) -> Vec<String> {
+        if !own.is_empty() {
+            return own;
+        }
+        let rows = self
+            .db
+            .lock()
+            .await
+            .jobs()
+            .oneoff_failures(self.job.id, REFUSED_KEYS_NAMED * 4)
+            .unwrap_or_default();
+        let mut keys: Vec<String> = Vec::new();
+        for row in rows.into_iter().rev() {
+            if keys.len() < REFUSED_KEYS_NAMED && !keys.contains(&row.object_key) {
+                keys.push(row.object_key);
+            }
+        }
+        keys
     }
 
     /// ── Phase: verify ──
@@ -1634,21 +1659,22 @@ struct CopyStep<'a, 'r> {
 const REFUSED_KEYS_NAMED: usize = 10;
 
 /// Pure: why a migration stops before the verify when the destination refused
-/// `count` keys. Names the first `keys`.
+/// `count` keys. Names the first `keys` (none: a resumed run, whose failures
+/// list them).
 fn refused_copies_message(count: i64, keys: &[String]) -> String {
     let named = keys
         .iter()
         .map(|k| format!("'{k}'"))
         .collect::<Vec<_>>()
         .join(", ");
-    let more = if (keys.len() as i64) < count {
-        ", and more (the failures of the job list every key)"
-    } else {
-        ""
+    let listed = match (keys.is_empty(), (keys.len() as i64) < count) {
+        (true, _) => " (the failures of the job list every key)".to_string(),
+        (false, true) => format!(": {named}, and more (the failures of the job list every key)"),
+        (false, false) => format!(": {named}"),
     };
     format!(
         "{count} object(s) were not copied because the destination backend refuses their key \
-         names: {named}{more}. Nothing was switched, and the source stays authoritative. \
+         names{listed}. Nothing was switched, and the source stays authoritative. \
          Rename or delete these keys on the source, then start the migration again."
     )
 }
@@ -1685,6 +1711,9 @@ enum CopyDone {
     /// The object needs a spool file and the spool disk is at level high or
     /// critical: not the object's failure. The job waits and does it again.
     Deferred(String),
+    /// The backend could not answer now: no failure of the object, never settled
+    /// ([`WalkStep::unfinished`]).
+    Unanswered(String),
 }
 
 /// Pure: what a failed copy ends in. A copy that the proxy found busy while
@@ -1732,16 +1761,17 @@ impl WalkStep for CopyStep<'_, '_> {
         Ok(page)
     }
 
-    /// Restart from page 0: the verdict skip makes the re-list idempotent.
-    /// (Counters are NOT reset, so already-copied objects tally as
-    /// `skipped` a second time — display drift only, never a re-copy.)
+    /// Restart from page 0: every object counts anew.
     async fn restart(&mut self) -> Result<(), Stop> {
         self.recopy = self.recopy.on_restart_fresh();
-        self.save(None).await
+        self.refused.clear();
+        self.c.restart_walk();
+        self.m.checkpoint("copy", self.c, None).await.map(drop)
     }
 
     async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
         self.take_count();
+        self.c.pass_cursor(token);
         self.m.checkpoint("copy", self.c, token).await.map(drop)
     }
 
@@ -1833,6 +1863,9 @@ impl WalkStep for CopyStep<'_, '_> {
             Err(e) if e.key_refused() => CopyDone::Refused {
                 message: e.to_string(),
             },
+            Err(e) if e.class.backend_unanswered() => CopyDone::Unanswered(format!(
+                "copy of '{key}' failed — source remains authoritative: {e}"
+            )),
             Err(e) => copy_error_done(
                 e.class == crate::transfer::CopyClass::Busy,
                 engine.spool_dir().write_refusal(),
@@ -1844,6 +1877,13 @@ impl WalkStep for CopyStep<'_, '_> {
 
     fn stops(done: &CopyDone) -> bool {
         matches!(done, CopyDone::Failed { .. } | CopyDone::Deferred(_))
+    }
+
+    fn unfinished(done: &CopyDone) -> Option<String> {
+        match done {
+            CopyDone::Unanswered(why) => Some(why.clone()),
+            _ => None,
+        }
     }
 
     // A refused key does not stop the walk: see `CopyDone::Refused`.
@@ -1869,6 +1909,7 @@ impl WalkStep for CopyStep<'_, '_> {
             // The job waits for the spool disk; nothing is recorded, and the
             // page is not saved (the copies of it are idempotent).
             CopyDone::Deferred(why) => return Err(Stop::Deferred(why)),
+            CopyDone::Unanswered(why) => return Err(Stop::FailedTransient(why)),
             CopyDone::Refused { message } => {
                 record_failure(m.db, m.job.id, key, &message).await?;
                 self.c.failed += 1;
@@ -1971,6 +2012,10 @@ impl WalkStep for VerifyStep<'_, '_> {
         done.is_err()
     }
 
+    fn unfinished(_: &Self::Done) -> Option<String> {
+        None
+    }
+
     async fn settle(&mut self, _key: &String, done: Result<(), Stop>) -> Result<(), Stop> {
         done?;
         self.verified += 1;
@@ -2043,6 +2088,10 @@ impl WalkStep for PruneStep<'_, '_> {
 
     fn stops(done: &Result<bool, Stop>) -> bool {
         done.is_err()
+    }
+
+    fn unfinished(_: &Self::Done) -> Option<String> {
+        None
     }
 
     async fn settle(&mut self, key: &String, done: Result<bool, Stop>) -> Result<(), Stop> {

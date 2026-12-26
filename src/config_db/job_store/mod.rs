@@ -136,6 +136,20 @@ pub struct RunCounters {
     /// original size) and the listing pages read.
     pub stored_bytes: i64,
     pub pages: i64,
+    /// A paged walk in progress: the counts before its saved cursor (a resume starts from them).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_cursor: Option<CursorTally>,
+}
+
+/// The counts of the objects before a walk's saved cursor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CursorTally {
+    pub processed: i64,
+    pub skipped: i64,
+    pub failed: i64,
+    pub bytes: i64,
+    pub deferred: i64,
 }
 
 impl RunCounters {

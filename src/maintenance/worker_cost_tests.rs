@@ -195,6 +195,45 @@ async fn a_job_that_a_timeout_stops_goes_back_to_the_queue() {
     assert_eq!(row.status, "failed", "{row:?}");
 }
 
+/// A throttled object of a re-encrypt is no failure of the object: it stays
+/// unsettled, the job goes back to the queue with its cursor, and a resume
+/// counts every object once.
+#[tokio::test]
+async fn a_throttled_object_of_a_reencrypt_stays_unsettled_and_counts_once() {
+    let e = env(8).await;
+    e.fake.fail("HEAD", "b/k-003", 503, "SlowDown", u32::MAX);
+    let job = e.claim().await.unwrap();
+    let id = job.id;
+    e.run(job).await;
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
+    assert_eq!(row.status, "queued", "{row:?}");
+    assert_eq!(row.counters.failed, 0, "{row:?}");
+    let failures = e.db.lock().await.jobs().oneoff_failures(id, 10).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+
+    e.fake.clear_faults();
+    let later = current_unix_seconds() + 100_000;
+    let job =
+        e.db.lock()
+            .await
+            .jobs()
+            .oneoff_claim_next(None, "inst", later, 60)
+            .unwrap()
+            .expect("claimable once the wait is over");
+    e.run(job).await;
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
+    assert_eq!(row.status, "completed", "{row:?}");
+    assert_eq!(
+        (
+            row.counters.skipped,
+            row.counters.failed,
+            row.counters.total
+        ),
+        (8, 0, Some(8)),
+        "{row:?}"
+    );
+}
+
 /// The requests for one object (`/{bucket}/{key}` and its `.delta` form),
 /// by operation: `HEAD`, `GET`, `PUT`, `COPY` (CopyObject), `ACL` (object
 /// ACL), `DELETE`. Listings are not object requests.

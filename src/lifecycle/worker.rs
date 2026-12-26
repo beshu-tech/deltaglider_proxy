@@ -771,6 +771,9 @@ struct AgeDone {
 enum Acted {
     Planned(Box<Planned>),
     Failed(String),
+    /// The backend could not answer now: no failure of the object, never settled
+    /// ([`WalkStep::unfinished`]).
+    Unanswered(String),
     /// A write bucket is gated: the run defers before the next object.
     Deferred(String),
 }
@@ -918,6 +921,9 @@ impl WalkStep for AgeStep<'_, '_> {
                                 Err(err) if err.is::<CutByJob>() => {
                                     Acted::Deferred(err.to_string())
                                 }
+                                Err(err) if err.is::<BackendUnanswered>() => {
+                                    Acted::Unanswered(err.to_string())
+                                }
                                 Err(err) => Acted::Failed(err.to_string()),
                             }
                         }
@@ -931,6 +937,13 @@ impl WalkStep for AgeStep<'_, '_> {
 
     fn stops(done: &AgeDone) -> bool {
         matches!(done.acted, Some(Acted::Deferred(_)))
+    }
+
+    fn unfinished(done: &AgeDone) -> Option<String> {
+        match &done.acted {
+            Some(Acted::Unanswered(why)) => Some(why.clone()),
+            _ => None,
+        }
     }
 
     async fn settle(&mut self, (key, meta): &Self::Item, done: AgeDone) -> Result<(), Stop> {
@@ -995,6 +1008,7 @@ impl WalkStep for AgeStep<'_, '_> {
                         }
                         Planned::Skipped => out.objects_skipped += 1,
                     },
+                    Some(Acted::Unanswered(why)) => return Err(Stop::FailedTransient(why)),
                     Some(Acted::Failed(msg)) => {
                         out.write_attempts += 1;
                         out.write_failures += 1;
@@ -1515,6 +1529,10 @@ impl WalkStep for Collect<'_, '_> {
 
     async fn object(&self, _item: &Self::Item) {}
 
+    fn unfinished(_: &Self::Done) -> Option<String> {
+        None
+    }
+
     async fn settle(&mut self, (key, meta): &Self::Item, _done: ()) -> Result<(), Stop> {
         // Same structural guards as the age path (the pure plan_object's
         // first three checks), BEFORE the size/age qualify ranking.
@@ -1904,6 +1922,8 @@ async fn plan_action(
                 let message = copy_failure_message(destination_bucket, destination_key, &err);
                 if err.class == crate::transfer::CopyClass::Cut {
                     Box::new(CutByJob(message))
+                } else if err.class.backend_unanswered() {
+                    Box::new(BackendUnanswered(message))
                 } else {
                     message.into()
                 }
@@ -1932,6 +1952,18 @@ async fn plan_action(
         }
     }
 }
+
+/// A transition copy that the backend could not answer now: the object is not failed.
+#[derive(Debug)]
+struct BackendUnanswered(String);
+
+impl std::fmt::Display for BackendUnanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BackendUnanswered {}
 
 /// A transition copy that a maintenance job cut: the object is not failed,
 /// the run defers (the copy is `CopyClass::Cut`).
@@ -2337,6 +2369,22 @@ fn push_failure(failures: &mut Vec<LifecycleFailure>, cap: usize, key: String, e
 mod tests {
     use super::retain_newest_may_delete;
     use super::{execute_action, PlannedLifecycleAction};
+
+    /// A throttled transition copy leaves its object unsettled; a failed one does not.
+    #[test]
+    fn a_throttled_transition_is_unfinished_and_a_failed_one_is_not() {
+        use crate::jobs::WalkStep;
+        let done = |acted| super::AgeDone {
+            decision: Err("planned".into()),
+            acted: Some(acted),
+        };
+        let unfinished = |acted| <super::AgeStep<'_, '_> as WalkStep>::unfinished(&done(acted));
+        assert_eq!(
+            unfinished(super::Acted::Unanswered("SlowDown".into())),
+            Some("SlowDown".to_string())
+        );
+        assert_eq!(unfinished(super::Acted::Failed("denied".into())), None);
+    }
     use crate::config::Config;
     use crate::config_db::job_store::{RuleKind, RunStatus};
     use crate::config_sections::LifecycleRule;

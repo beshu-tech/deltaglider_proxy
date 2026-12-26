@@ -834,8 +834,8 @@ fn update_progress(
                                     '$.total', ?4, '$.processed', ?5, '$.skipped', ?6,
                                     '$.failed', ?7, '$.bytes', ?8, '$.deleted', ?9,
                                     '$.in_place', ?10, '$.stored_bytes', ?11, '$.pages', ?12,
-                                    '$.deferred', ?13)
-          WHERE id = ?14 AND rule IS NULL AND status IN ('running','cancelling')",
+                                    '$.deferred', ?13, '$.at_cursor', json(?14))
+          WHERE id = ?15 AND rule IS NULL AND status IN ('running','cancelling')",
         params![
             phase,
             cursor,
@@ -850,6 +850,7 @@ fn update_progress(
             c.stored_bytes,
             c.pages,
             c.deferred,
+            serde_json::to_string(&c.at_cursor).unwrap_or_else(|_| "null".into()),
             id
         ],
     )?;

@@ -180,6 +180,9 @@ pub(crate) enum ItemOutcome {
     Exists,
     /// Not copied: the error.
     Failed(String),
+    /// The backend could not answer now: no failure of the item, its page is never settled
+    /// ([`WalkStep::unfinished`]).
+    Unanswered(String),
     /// Not tried: a job armed a write gate on the destination first.
     Held,
 }
@@ -189,10 +192,12 @@ pub(crate) enum ItemOutcome {
 /// the page landed, and only for an item that was copied away from its
 /// source (never one in place, skipped, held or failed).
 pub(crate) fn sources_to_delete(outcomes: &[ItemOutcome]) -> Option<Vec<usize>> {
-    if outcomes
-        .iter()
-        .any(|o| matches!(o, ItemOutcome::Failed(_) | ItemOutcome::Held))
-    {
+    if outcomes.iter().any(|o| {
+        matches!(
+            o,
+            ItemOutcome::Failed(_) | ItemOutcome::Unanswered(_) | ItemOutcome::Held
+        )
+    }) {
         return None;
     }
     Some(
@@ -415,6 +420,13 @@ impl WalkStep for TransferStep<'_> {
         .await
     }
 
+    fn unfinished(done: &PageDone) -> Option<String> {
+        done.outcomes.iter().find_map(|o| match o {
+            ItemOutcome::Unanswered(why) => Some(why.clone()),
+            _ => None,
+        })
+    }
+
     async fn settle(&mut self, range: &Self::Item, done: Self::Done) -> Result<(), Stop> {
         let p = self.params;
         let items = &p.items[range.clone()];
@@ -444,6 +456,7 @@ impl WalkStep for TransferStep<'_> {
                     )
                     .await?;
                 }
+                ItemOutcome::Unanswered(why) => return Err(Stop::FailedTransient(why.clone())),
                 ItemOutcome::Held => {}
             }
         }
@@ -652,6 +665,8 @@ async fn copy_one(
                     CopyFault::Exists
                 } else if e.is_uploads_paused() {
                     CopyFault::Paused
+                } else if e.class.backend_unanswered() {
+                    CopyFault::Unanswered(format!("copy {sb}/{sk} -> {db}/{dk}: {e}"))
                 } else {
                     CopyFault::Failed(format!("copy {sb}/{sk} -> {db}/{dk}: {e}"))
                 }
@@ -690,6 +705,7 @@ async fn copy_one(
             0,
         ),
         Err(CopyFault::Failed(e)) => (ItemOutcome::Failed(e), 0),
+        Err(CopyFault::Unanswered(e)) => (ItemOutcome::Unanswered(e), 0),
     }
 }
 
@@ -703,6 +719,7 @@ enum CopyFault {
     Exists,
     Paused,
     Failed(String),
+    Unanswered(String),
 }
 
 /// Delete the sources `doomed` of a page whose copies all landed; returns
@@ -823,6 +840,7 @@ mod tests {
             (vec![copied(), fail()], None, "one copy failed"),
             (vec![fail(), copied()], None, "the first copy failed"),
             (vec![copied(), ItemOutcome::Held], None, "a held item"),
+            (vec![copied(), ItemOutcome::Unanswered("SlowDown".into())], None, "a throttled copy"),
             (vec![copied(), ItemOutcome::Exists], Some(vec![0]), "a skipped item keeps its source"),
             (vec![ItemOutcome::InPlace, copied()], Some(vec![1]), "an item in place keeps its source"),
             (vec![ItemOutcome::AlreadyMoved], Some(vec![]), "a source already gone"),
@@ -830,6 +848,25 @@ mod tests {
         for (outcomes, want, why) in table {
             assert_eq!(sources_to_delete(&outcomes), want, "{why}");
         }
+    }
+
+    /// A throttled item leaves its page unsettled; a failed one does not.
+    #[test]
+    fn a_page_with_a_throttled_item_is_unfinished() {
+        let done = |o| PageDone {
+            outcomes: vec![copied(), o],
+            deleted: 0,
+            bytes: 0,
+            deferred: None,
+        };
+        assert_eq!(
+            TransferStep::unfinished(&done(ItemOutcome::Unanswered("SlowDown".into()))),
+            Some("SlowDown".to_string())
+        );
+        assert_eq!(
+            TransferStep::unfinished(&done(ItemOutcome::Failed("denied".into()))),
+            None
+        );
     }
 
     #[test]

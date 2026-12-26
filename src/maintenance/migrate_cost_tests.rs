@@ -164,6 +164,19 @@ impl Env {
         }
     }
 
+    /// The run of a job row that was saved since (a resume).
+    fn run_of<'a>(&'a self, job: &'a JobRun) -> MigrateRun<'a> {
+        MigrateRun {
+            job,
+            provenance: provenance_value(&self.params, job.id),
+            ..self.run()
+        }
+    }
+
+    async fn row(&self) -> JobRun {
+        super::super::worker::current_row(&self.db, &self.job).await
+    }
+
     fn count(&self, method: &str) -> usize {
         self.fake
             .requests()
@@ -735,4 +748,94 @@ fn a_copy_error_defers_the_job_only_for_the_spool_gate() {
     ));
     assert!(failed(copy_error_done(true, None, true, "busy".into())));
     assert!(failed(copy_error_done(false, why(), true, "x".into())));
+}
+
+/// R31-1/2/3: a migrate on a backend that throttles one copy. The copy stops
+/// with the throttle's own text; the object is no failure and no counter holds it.
+async fn throttled_copy_stop(e: &Env) -> Stop {
+    e.fake
+        .fail("COPY", "t/run/k-026", 503, "SlowDown", u32::MAX);
+    let mut c = Counters::default();
+    let err = e.run().copy(&mut c).await.unwrap_err();
+    assert!(matches!(err, Stop::FailedTransient(_)), "{err:?}");
+    err
+}
+
+#[tokio::test]
+async fn a_throttled_copy_is_no_failure_of_the_object() {
+    let e = env_with("stage", 40, false).await;
+    let err = throttled_copy_stop(&e).await;
+    assert!(err.to_string().contains("k-026"), "{err}");
+    let row = e.row().await;
+    assert_eq!(row.counters.failed, 0, "{row:?}");
+    let failures =
+        e.db.lock()
+            .await
+            .jobs()
+            .oneoff_failures(row.id, 10)
+            .unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// R31-1 + R31-3: once the throttle ends, the resumed copy copies the
+/// refused object and ends the phase. It does not fail with a key-name refusal.
+#[tokio::test]
+async fn a_resumed_copy_copies_the_throttled_object_and_goes_on() {
+    let e = env_with("stage", 40, false).await;
+    throttled_copy_stop(&e).await;
+    e.fake.clear_faults();
+    let row = e.row().await;
+    let mut c = Counters::of(&row);
+    let result = e.run_of(&row).copy(&mut c).await;
+    assert!(result.is_ok(), "{result:?}");
+    e.state
+        .engine
+        .load()
+        .head("t", "run/k-026.txt")
+        .await
+        .expect("the refused object is copied");
+    assert_eq!(c.failed, 0, "{c:?}");
+    assert_eq!(e.row().await.phase, "verify");
+}
+
+/// R31-2: a resumed copy redoes its page, and no object counts twice.
+#[tokio::test]
+async fn a_resumed_copy_counts_each_object_once() {
+    let e = env_with("stage", 40, false).await;
+    throttled_copy_stop(&e).await;
+    e.fake.clear_faults();
+    let row = e.row().await;
+    let mut c = Counters::of(&row);
+    e.run_of(&row).copy(&mut c).await.unwrap();
+    assert_eq!(
+        (c.done + c.skipped + c.failed, c.total),
+        (40, Some(40)),
+        "{c:?}"
+    );
+}
+
+#[test]
+fn the_message_of_refused_copies_does_not_invent_keys() {
+    let msg = refused_copies_message(1, &[]);
+    assert!(
+        msg.contains("key names (the failures of the job list every key).") && !msg.contains(": ,"),
+        "{msg}"
+    );
+}
+
+/// A resumed run names the refused keys that the job recorded.
+#[tokio::test]
+async fn a_resumed_run_names_the_recorded_refused_keys() {
+    let e = env_with("copy", 3, false).await;
+    for key in ["run/k-001.txt", "run/k-000.txt", "run/k-001.txt"] {
+        e.db.lock()
+            .await
+            .jobs()
+            .oneoff_record_failure(e.job.id, key, None, "refused", 200)
+            .unwrap();
+    }
+    let keys = e.run().refused_keys(Vec::new()).await;
+    assert_eq!(keys, ["run/k-001.txt", "run/k-000.txt"]);
+    let own = vec!["x".to_string()];
+    assert_eq!(e.run().refused_keys(own.clone()).await, own);
 }

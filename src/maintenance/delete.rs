@@ -467,6 +467,10 @@ impl WalkStep for DeleteStep<'_> {
         run_bulk_delete(self.state, permit, bucket, paths, seen, actor, &|_| {}).await
     }
 
+    fn unfinished(_: &Self::Done) -> Option<String> {
+        None
+    }
+
     async fn settle(&mut self, _paths: &Self::Item, answer: Self::Done) -> Result<(), Stop> {
         // A gate that closed mid-page skipped the rest of it: do the page
         // again once it opens (deleted keys are gone, so the listing starts

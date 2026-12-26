@@ -22,6 +22,8 @@ struct Fake {
     object_ms: u64,
     /// The item whose outcome stops the walk.
     stop_at: Option<&'static str>,
+    /// The item that meets a throttling backend.
+    throttle_at: Option<&'static str>,
     /// A walk that stores bytes: no item starts once this many ran (the
     /// disk turned critical); `None`: never.
     refuse_after: Option<usize>,
@@ -32,6 +34,15 @@ struct Fake {
     lose_on_save: Option<tokio::sync::watch::Sender<bool>>,
     /// The lease that the item of this name loses while it runs.
     lose_at: Option<(&'static str, tokio::sync::watch::Sender<bool>)>,
+}
+
+/// What the work on one item of the fake ended in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Done {
+    Ok,
+    /// The outcome stops the walk.
+    Stop,
+    Throttled,
 }
 
 impl Fake {
@@ -59,8 +70,7 @@ fn page(keys: &[&str], next: Option<&str>) -> Page<String> {
 
 impl WalkStep for Fake {
     type Item = String;
-    /// `false`: this item's outcome stops the walk.
-    type Done = bool;
+    type Done = Done;
 
     async fn list(&mut self, token: Option<&str>) -> Result<Page<String>, ListError> {
         self.push(format!("list {token:?}"));
@@ -104,7 +114,7 @@ impl WalkStep for Fake {
             .load(Ordering::SeqCst)
             .then(|| "the disk is critical".to_string())
     }
-    async fn object(&self, key: &String) -> bool {
+    async fn object(&self, key: &String) -> Done {
         let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
         if self.object_ms > 0 {
@@ -121,17 +131,26 @@ impl WalkStep for Fake {
                 let _ = lease.send(false);
             }
         }
-        self.stop_at != Some(key.as_str())
-    }
-    fn stops(done: &bool) -> bool {
-        !*done
-    }
-    async fn settle(&mut self, key: &String, done: bool) -> Result<(), Stop> {
-        self.push(format!("obj {key}"));
-        if done {
-            Ok(())
+        if self.throttle_at == Some(key.as_str()) {
+            Done::Throttled
+        } else if self.stop_at == Some(key.as_str()) {
+            Done::Stop
         } else {
+            Done::Ok
+        }
+    }
+    fn stops(done: &Done) -> bool {
+        *done == Done::Stop
+    }
+    fn unfinished(done: &Done) -> Option<String> {
+        (*done == Done::Throttled).then(|| "SlowDown".to_string())
+    }
+    async fn settle(&mut self, key: &String, done: Done) -> Result<(), Stop> {
+        self.push(format!("obj {key}"));
+        if done == Done::Stop {
             Err(Stop::Failed(format!("{key} failed")))
+        } else {
+            Ok(())
         }
     }
 }
@@ -358,6 +377,38 @@ async fn an_item_that_stops_the_walk_starts_no_more_items() {
         "{:?}",
         f.log()
     );
+}
+
+/// A throttled item is never settled, nor any item after it (in turn or at
+/// once): the cursor stays before the page and the walk ends transient.
+#[tokio::test]
+async fn a_throttled_item_is_never_settled_and_the_cursor_stays() {
+    for concurrency in [1, 4] {
+        let d = db();
+        let mut f = Fake {
+            throttle_at: Some("k2"),
+            ..Fake::default()
+        };
+        f.pages
+            .insert(None, page(&["k0", "k1", "k2", "k3"], Some("t")));
+        f.pages.insert(Some("t".into()), page(&["k4"], None));
+        let w = ObjectWalk {
+            concurrency,
+            ..d.walk(None, None)
+        };
+        let err = w.run(&mut f).await.unwrap_err();
+        assert_eq!(
+            err,
+            Stop::FailedTransient("SlowDown".into()),
+            "{concurrency}"
+        );
+        assert_eq!(
+            settled(&f),
+            ["list None", "obj k0", "obj k1", "mid None"],
+            "{concurrency}: {:?}",
+            f.log()
+        );
+    }
 }
 
 #[tokio::test]

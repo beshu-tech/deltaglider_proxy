@@ -1460,6 +1460,12 @@ impl CopyClass {
         matches!(self, CopyClass::Transient)
     }
 
+    /// Did the backend not answer NOW (throttle, 5xx, timeout)? That says nothing about the object:
+    /// a walk keeps it unsettled.
+    pub(crate) fn backend_unanswered(self) -> bool {
+        matches!(self, CopyClass::Throttled | CopyClass::Transient)
+    }
+
     /// May the copy try again AT ONCE ([`copy_object_from`])? Only for what
     /// the SDK does not retry itself: a source that changed under the copy,
     /// or a proxy that was busy. A throttle, a 5xx or a timeout already had
@@ -3096,6 +3102,21 @@ mod tests {
         assert!(Transient.retryable() && Throttled.retryable() && SourceChanged.retryable());
         assert!(Busy.retryable());
         assert!(!DestinationFatal.retryable() && !Permanent.retryable());
+        // Only a backend that did not answer leaves an item unsettled.
+        for class in [Throttled, Transient] {
+            assert!(class.backend_unanswered(), "{class:?}");
+        }
+        for class in [
+            Refused,
+            SourceChanged,
+            Cut,
+            Busy,
+            DestinationFatal,
+            DestinationExists,
+            Permanent,
+        ] {
+            assert!(!class.backend_unanswered(), "{class:?}");
+        }
         // The copy itself tries again only for what the SDK did not retry.
         assert!(SourceChanged.copy_retry_helps() && Busy.copy_retry_helps());
         for sdk_retried in [Transient, Throttled, DestinationFatal, Permanent] {

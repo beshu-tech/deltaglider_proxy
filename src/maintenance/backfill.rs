@@ -114,12 +114,15 @@ pub fn split_key(key: &str) -> (&str, &str) {
 /// Stream an object's content through SHA-256 + MD5 without buffering it,
 /// via the engine (so encryption stays transparent and the hash is of the
 /// LOGICAL bytes — what a client GET returns).
-pub async fn hash_object_content<S: crate::storage::StorageBackend>(
+pub(crate) async fn hash_object_content<S: crate::storage::StorageBackend>(
     engine: &crate::deltaglider::DeltaGliderEngine<S>,
     bucket: &str,
     key: &str,
-) -> Result<(String, String, u64), String> {
+) -> Result<(String, String, u64), super::worker::Visit> {
     use crate::deltaglider::RetrieveResponse;
+    let unread = |e: &dyn std::fmt::Display| {
+        super::worker::Visit::Failed(format!("read for hashing failed: {e}"))
+    };
     use futures::StreamExt;
 
     let mut sha = Sha256::new();
@@ -128,11 +131,11 @@ pub async fn hash_object_content<S: crate::storage::StorageBackend>(
     match engine
         .retrieve_stream(bucket, key)
         .await
-        .map_err(|e| format!("read for hashing failed: {e}"))?
+        .map_err(|e| super::worker::Visit::of_engine_error(&e, "read for hashing failed"))?
     {
         RetrieveResponse::Streamed { mut stream, .. } => {
             while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|e| format!("read for hashing failed: {e}"))?;
+                let chunk = chunk.map_err(|e| unread(&e))?;
                 sha.update(&chunk);
                 md5.update(&chunk);
                 size += chunk.len() as u64;
@@ -333,9 +336,10 @@ impl Backfill<'_> {
                 }
                 Err(StorageError::NotFound(_)) => {}
                 Err(e) => {
-                    return Err(super::worker::Visit::Failed(format!(
-                        "could not read object metadata: {e}"
-                    )))
+                    return Err(super::worker::Visit::of_storage_error(
+                        &e,
+                        "could not read object metadata",
+                    ))
                 }
             }
         }
@@ -368,12 +372,14 @@ impl Backfill<'_> {
             Ok(None) => Visit::Skipped,
             // A delta that a delete or an overwrite removed since the listing.
             Err(crate::storage::StorageError::NotFound(_)) => Visit::Skipped,
+            // A lost precondition (the delta changed under the job) also reads
+            // as a throttle: it is a lost race, not a busy backend.
             Err(crate::storage::StorageError::Throttled(_)) => Visit::Failed(
                 "dg-ref-key conversion failed: the delta changed while the job read it; \
                  the next run converts it"
                     .to_string(),
             ),
-            Err(e) => Visit::Failed(format!("dg-ref-key conversion failed: {e}")),
+            Err(e) => Visit::of_storage_error(&e, "dg-ref-key conversion failed"),
         }
     }
 }
@@ -418,7 +424,7 @@ impl super::worker::ObjectVisitor for Backfill<'_> {
         let (sha256, md5, size) = match hash_object_content(engine.as_ref(), self.bucket, key).await
         {
             Ok(h) => h,
-            Err(e) => return Visit::Failed(e),
+            Err(e) => return e,
         };
         let new_meta = backfilled_metadata(
             meta,
@@ -434,7 +440,7 @@ impl super::worker::ObjectVisitor for Backfill<'_> {
             .stamp_passthrough_metadata(&_lock, (self.bucket, prefix, filename), &new_meta, &basis)
             .await
         {
-            return Visit::Failed(format!("metadata write failed: {e}"));
+            return Visit::of_storage_error(&e, "metadata write failed");
         }
         // The 10-minute metadata cache would otherwise keep serving the
         // pre-backfill fallback shape on LIST.

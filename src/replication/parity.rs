@@ -1544,6 +1544,10 @@ where
 
     async fn object(&self, _item: &Self::Item) -> Self::Done {}
 
+    fn unfinished(_: &Self::Done) -> Option<String> {
+        None
+    }
+
     async fn settle(&mut self, item: &Self::Item, _done: ()) -> Result<(), crate::jobs::Stop> {
         if self.seen >= self.max {
             return Err(crate::jobs::Stop::Deferred(SCAN_CAP.into()));

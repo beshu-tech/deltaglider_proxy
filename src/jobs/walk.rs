@@ -101,6 +101,9 @@ pub(crate) trait WalkStep {
     fn stops(_done: &Self::Done) -> bool {
         false
     }
+    /// `Some(why)`: the backend could not answer now (throttle, 5xx, timeout). The driver settles
+    /// no item from it on, and ends the walk with [`Stop::FailedTransient`]; the cursor stays.
+    fn unfinished(done: &Self::Done) -> Option<String>;
     /// Record one item's outcome, in page order. An `Err` stops the walk.
     async fn settle(&mut self, item: &Self::Item, done: Self::Done) -> Result<(), Stop>;
     /// After the last item of a page, before its save.
@@ -317,6 +320,9 @@ impl<'a> ObjectWalk<'a> {
         }
         let started = outcomes.len();
         for (item, done) in items.iter().zip(outcomes) {
+            if let Some(why) = S::unfinished(&done) {
+                return Err(Stop::FailedTransient(why));
+            }
             step.settle(item, done).await?;
         }
         if started < items.len() {
@@ -352,6 +358,9 @@ impl<'a> ObjectWalk<'a> {
                 tokio::time::sleep(std::time::Duration::from_millis(self.stall_ms)).await;
             }
             let done = step.object(item).await;
+            if let Some(why) = S::unfinished(&done) {
+                return Err(Stop::FailedTransient(why));
+            }
             let stops = S::stops(&done);
             step.settle(item, done).await?;
             if stops && i + 1 < items.len() {

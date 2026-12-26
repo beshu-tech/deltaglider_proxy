@@ -50,7 +50,7 @@ use super::paged::{
     PAGE_CONCURRENCY,
 };
 use super::{needs_rewrite, resolve_desired, DesiredEncryption};
-use crate::config_db::job_store::{current_unix_seconds, JobRun, Lane, RunStatus};
+use crate::config_db::job_store::{current_unix_seconds, CursorTally, JobRun, Lane, RunStatus};
 use crate::jobs::{ListError, ObjectWalk, OnBudget, Page, WalkStep};
 
 /// How long a job whose backend is gated waits before a worker claims it
@@ -1254,6 +1254,7 @@ async fn execute_phases(
                         match rewrite_error_visit(&e, refusal, failed) {
                             Visit::Deferred(why) => return Err(Stop::Deferred(why)),
                             Visit::Busy(_) => busy.push(prefix),
+                            Visit::Unanswered(why) => return Err(Stop::FailedTransient(why)),
                             Visit::Failed(reason) => {
                                 record_failure(db, job.id, &key, &reason).await?;
                                 c.failed += 1;
@@ -1465,6 +1466,10 @@ where
 
     async fn object(&self, _item: &()) {}
 
+    fn unfinished(_: &Self::Done) -> Option<String> {
+        None
+    }
+
     async fn settle(&mut self, _item: &(), _done: ()) -> Result<(), Stop> {
         Ok(())
     }
@@ -1514,12 +1519,21 @@ impl ObjectVisitor for Reencrypt<'_> {
         let failed = |e: &dyn std::fmt::Display| {
             Visit::Failed(format!("{}: {e}", super::conversion::REWRITE_FAILED))
         };
+        let unread = |e: &crate::deltaglider::EngineError| {
+            Visit::of_engine_error(
+                e,
+                &format!(
+                    "{}: could not read object metadata",
+                    super::conversion::REWRITE_FAILED
+                ),
+            )
+        };
         // A key that is gone since the listing: a client deleted it (or
         // replaced it in a way the listing did not see). Nothing to do.
         let (meta, forms) = match engine.head_listed(self.bucket, key, listed).await {
             Ok(read) => read,
             Err(crate::deltaglider::EngineError::NotFound(_)) => return Visit::Changed,
-            Err(e) => return failed(&format!("could not read object metadata: {e}")),
+            Err(e) => return unread(&e),
         };
         // The newest stored form (the object), and the other one when a
         // crash between a write and its other-form DELETE left both: each
@@ -1534,7 +1548,7 @@ impl ObjectVisitor for Reencrypt<'_> {
             match engine.stored_form(self.bucket, key, other).await {
                 Ok(Some(m)) => targets.push((other, m)),
                 Ok(None) => {}
-                Err(e) => return failed(&format!("could not read object metadata: {e}")),
+                Err(e) => return unread(&e),
             }
         }
         let mut bytes = 0i64;
@@ -1629,6 +1643,35 @@ pub(crate) enum Visit {
     /// is counted as deferred and tried once more at the end of the walk;
     /// the job goes on.
     Busy(String),
+    /// The backend could not answer now: no failure of the object, never settled
+    /// ([`crate::jobs::WalkStep::unfinished`]).
+    Unanswered(String),
+}
+
+impl Visit {
+    /// The visit that ends in `error`: unanswered leaves the object unsettled, any other is its failure.
+    pub(crate) fn of_engine_error(error: &crate::deltaglider::EngineError, what: &str) -> Self {
+        Self::of_class(
+            crate::transfer::CopyClass::of_engine(error),
+            format!("{what}: {error}"),
+        )
+    }
+
+    /// [`Visit::of_engine_error`] for a storage error.
+    pub(crate) fn of_storage_error(error: &crate::storage::StorageError, what: &str) -> Self {
+        Self::of_class(
+            crate::transfer::CopyClass::of_storage(error),
+            format!("{what}: {error}"),
+        )
+    }
+
+    fn of_class(class: crate::transfer::CopyClass, text: String) -> Self {
+        if class.backend_unanswered() {
+            Self::Unanswered(text)
+        } else {
+            Self::Failed(text)
+        }
+    }
 }
 
 /// Pure: what a failed rewrite means for the visit. A retryable refusal of
@@ -1642,6 +1685,9 @@ pub(crate) fn rewrite_error_visit(
     match (error, disk_refusal) {
         (crate::deltaglider::EngineError::Overloaded(_), Some(why)) => Visit::Deferred(why),
         (crate::deltaglider::EngineError::Overloaded(m), None) => Visit::Busy(m.to_string()),
+        _ if crate::transfer::CopyClass::of_engine(error).backend_unanswered() => {
+            Visit::Unanswered(format!("{}: {error}", super::conversion::REWRITE_FAILED))
+        }
         _ => failed(),
     }
 }
@@ -1687,7 +1733,7 @@ pub(crate) async fn read_listed(
     engine
         .head_listed(bucket, key, listed)
         .await
-        .map_err(|e| Visit::Failed(format!("could not read object metadata: {e}")))
+        .map_err(|e| Visit::of_engine_error(&e, "could not read object metadata"))
 }
 
 /// A job's counters, as its row stores them.
@@ -1700,9 +1746,49 @@ pub(crate) struct Counters {
     pub bytes: i64,
     /// Items left for a later run: their budget stayed busy.
     pub deferred: i64,
+    /// While a walk runs: the counts that its saved cursor covers.
+    at_cursor: Option<CursorTally>,
 }
 
 impl Counters {
+    fn tally(&self) -> CursorTally {
+        CursorTally {
+            processed: self.done,
+            skipped: self.skipped,
+            failed: self.failed,
+            bytes: self.bytes,
+            deferred: self.deferred,
+        }
+    }
+
+    fn restore(&mut self, t: CursorTally) {
+        self.done = t.processed;
+        self.skipped = t.skipped;
+        self.failed = t.failed;
+        self.bytes = t.bytes;
+        self.deferred = t.deferred;
+    }
+
+    /// A walk starts or resumes: it redoes the page at its cursor, so counts go back to the cursor's.
+    pub(crate) fn begin_walk(&mut self) {
+        if let Some(t) = self.at_cursor {
+            self.restore(t);
+        }
+        self.at_cursor = Some(self.tally());
+    }
+
+    /// The walk saved `token` as its cursor: the counts so far are covered.
+    /// `None`: the walk is complete.
+    pub(crate) fn pass_cursor(&mut self, token: Option<&str>) {
+        self.at_cursor = token.map(|_| self.tally());
+    }
+
+    /// The walk starts again at page 0: every object counts anew.
+    pub(crate) fn restart_walk(&mut self) {
+        self.restore(CursorTally::default());
+        self.at_cursor = Some(CursorTally::default());
+    }
+
     /// The run counters this save writes.
     pub(crate) fn run_counters(&self) -> crate::config_db::job_store::RunCounters {
         crate::config_db::job_store::RunCounters {
@@ -1712,6 +1798,7 @@ impl Counters {
             failed: self.failed,
             bytes: self.bytes,
             deferred: self.deferred,
+            at_cursor: self.at_cursor,
             ..Default::default()
         }
     }
@@ -1725,6 +1812,7 @@ impl Counters {
             failed: job.counters.failed,
             bytes: job.counters.bytes,
             deferred: job.counters.deferred,
+            at_cursor: job.counters.at_cursor,
         }
     }
 }
@@ -1793,6 +1881,7 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
             super::live::JobKey::of(job),
         )
     });
+    c.begin_walk();
     let mut step = ObjectsStep {
         db,
         state,
@@ -1921,6 +2010,13 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
         matches!(done, Visit::Deferred(_))
     }
 
+    fn unfinished(done: &Visit) -> Option<String> {
+        match done {
+            Visit::Unanswered(why) => Some(why.clone()),
+            _ => None,
+        }
+    }
+
     async fn begin_page(&mut self) -> Result<(), Stop> {
         self.visitor.begin_page().await?;
         self.engine = Some(self.state.engine.load().clone());
@@ -1948,10 +2044,11 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
     /// The walk starts again at page 0: it reads every reference again.
     async fn restart(&mut self) -> Result<(), Stop> {
         self.references = Some(Default::default());
-        // Page 0 again: every deferred object is met again.
-        self.c.deferred = 0;
+        // Page 0 again: every object is met again, and counts anew.
+        self.c.restart_walk();
         self.busy.clear();
-        self.save(None).await
+        self.save_at(None).await;
+        Ok(())
     }
 
     // A restart re-scans from page 0: the visitor skips objects already
@@ -1960,6 +2057,7 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
     // never a second rewrite.
 
     async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
+        self.c.pass_cursor(token);
         self.save_at(token).await;
         Ok(())
     }
@@ -2015,6 +2113,7 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
             // The job waits for the spool disk: the objects before this one
             // are settled, the page is not saved, the job does this one again.
             Visit::Deferred(why) => return Err(Stop::Deferred(why)),
+            Visit::Unanswered(why) => return Err(Stop::FailedTransient(why)),
             Visit::Busy(why) => {
                 tracing::debug!("maintenance: job #{} defers {key}: {why}", self.job.id);
                 self.c.deferred += 1;
