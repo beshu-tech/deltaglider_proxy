@@ -135,7 +135,7 @@ export default function RuleEditor({
         <FormField
           label="Action"
           yamlPath="storage.lifecycle.rules[].action"
-          helpText="What to do with candidates. Delete removes them. Keep newest N keeps the newest N objects and deletes the rest. Archive / move copies them to another bucket the same way replication does, and can then delete the source after the copy is verified."
+          helpText="What to do with candidates. Delete removes them. Keep newest N keeps the newest N objects and deletes the rest. Archive / move copies them to another bucket the same way replication does, and can then delete the source after the copy is verified. Request rules do not stop these deletes."
         >
           <Select
             value={kind}

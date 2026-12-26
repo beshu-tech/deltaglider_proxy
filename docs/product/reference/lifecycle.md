@@ -6,6 +6,8 @@ Lifecycle rules act on engine-visible objects. A rule deletes old objects by age
 
 Lifecycle does not implement AWS XML lifecycle compatibility and does not scan raw storage artifacts. Every delete goes through `engine.delete`; every transition goes through the same shared engine transfer primitive used by replication (`engine.retrieve` → `engine.store` / `store_with_multipart_etag`). DeltaGlider metadata, reference cleanup, encryption wrappers, multipart ETag preservation, provenance metadata, and event outbox behavior stay on the same paths as normal S3/replication operations.
 
+Request rules apply to requests only. A lifecycle rule is a server action that an admin configures, so a `deny` request rule does not stop its deletes. Leave a prefix that must stay out of the rule.
+
 Lifecycle is disabled by default. A rule has to be present, the global switch must be `enabled: true`, and the rule itself must be `enabled: true` before automatic scheduler or run-now execution deletes anything. Preview is available even while disabled and stays read-only: it does not create run-history rows or take a lease.
 
 ## YAML grammar
