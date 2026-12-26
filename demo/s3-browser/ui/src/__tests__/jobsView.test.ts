@@ -306,8 +306,8 @@ test('mergeDraftRules', () => {
 });
 
 test('parityKindMeta (Verify tab findings table)', () => {
-  assert.deepEqual(parityKindMeta('missing_on_dest'), { label: 'Missing on dest', color: 'gold' });
-  assert.deepEqual(parityKindMeta('orphan_on_dest'), { label: 'Extra on dest', color: 'blue' });
+  assert.deepEqual(parityKindMeta('missing_on_dest'), { label: 'Missing on destination', color: 'gold' });
+  assert.deepEqual(parityKindMeta('orphan_on_dest'), { label: 'Extra on destination', color: 'blue' });
   assert.deepEqual(parityKindMeta('checksum_mismatch'), { label: 'Checksum mismatch', color: 'red' });
   assert.deepEqual(parityKindMeta('match'), { label: 'match', color: 'default' }, 'unknown kind falls through');
 });

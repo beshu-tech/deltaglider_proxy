@@ -153,7 +153,7 @@ describe('what the result offers', () => {
     page();
     const group = (await screen.findByRole('heading', { level: 2, name: 'Differences' })).closest('section')!;
     expect(within(group).getByText('app/v0.zip')).toBeInTheDocument();
-    expect(within(group).getAllByText('Missing on dest')).toHaveLength(2);
+    expect(within(group).getAllByText('Missing on destination')).toHaveLength(2);
     expect(within(group).getAllByText(/Re-run fixes this · Missing on the destination/)).toHaveLength(2);
     expect(group).toHaveTextContent('A run of the rule fixes 2 of the 2 shown. After a fix, audit again to confirm');
     expect(screen.getByText(/Re-run will fix 2 \(in the sampled findings, not the exact totals\)$/)).toBeInTheDocument();

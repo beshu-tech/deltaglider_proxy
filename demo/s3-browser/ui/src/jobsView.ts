@@ -723,9 +723,9 @@ export function lastReencryptText(rows: readonly JobRow[], bucket: string): { te
 export function parityKindMeta(kind: string): { label: string; color: string } {
   switch (kind) {
     case 'missing_on_dest':
-      return { label: 'Missing on dest', color: 'gold' };
+      return { label: 'Missing on destination', color: 'gold' };
     case 'orphan_on_dest':
-      return { label: 'Extra on dest', color: 'blue' };
+      return { label: 'Extra on destination', color: 'blue' };
     case 'checksum_mismatch':
       return { label: 'Checksum mismatch', color: 'red' };
     default:

@@ -1,6 +1,7 @@
 // The words and rules of Verify the Copies (src/next/verifyPageView.ts); each text that states server behaviour names its fact.
 import { describe, expect, test } from 'vitest';
 import type { ParityFinding, ParityOutcome } from '../adminApi';
+import { parityKindMeta } from '../jobsView';
 import { citeProblems, fact } from '../test/serverFacts';
 import {
   actionableText,
@@ -91,6 +92,11 @@ describe('the verdict', () => {
     ]);
   });
 
+  test('R29-5: a count row and the chip of a finding of that kind use the same words', () => {
+    const rows = differenceRows(outcome({ in_sync: false, missing_on_dest: 1, orphan_on_dest: 1, checksum_mismatch: 1 })).map((r) => r.label);
+    expect(rows).toEqual(['missing_on_dest', 'orphan_on_dest', 'checksum_mismatch'].map((k) => parityKindMeta(k).label));
+  });
+
   test('the tally names only the clauses above zero, and says it covers the samples', () => {
     expect(actionableText(outcome())).toBeNull();
     expect(actionableText(outcome({ actionable: { rerun_fixes: 5, rerun_conditional: 0, needs_manual: 2, copy_failing: 1 } }))).toBe('Re-run will fix 5 · 2 need attention · 1 failing (in the sampled findings, not the exact totals)');
@@ -174,7 +180,7 @@ describe('findings', () => {
 
   test('a finding a run fixes offers the rule run; the others say what to do by hand', () => {
     const run = findingRow(finding());
-    expect(run).toMatchObject({ key: 'a/b.zip', issue: { label: 'Missing on dest', tone: 'warn' }, why: 'Re-run fixes this · The object is missing on the destination', fix: { label: 'Run the rule', runnable: true } });
+    expect(run).toMatchObject({ key: 'a/b.zip', issue: { label: 'Missing on destination', tone: 'warn' }, why: 'Re-run fixes this · The object is missing on the destination', fix: { label: 'Run the rule', runnable: true } });
     const del = findingRow(finding({ kind: 'orphan_on_dest', remediation: { reason: 'missing_on_destination', reason_detail: 'x', rerun_helps: { verdict: 'no', why: 'orphan_needs_delete' }, fix: { action: 'delete_from_dest', foreign: false }, fix_detail: 'd' } } as Partial<ParityFinding>));
     expect(del.fix).toEqual({ label: 'Delete from destination', how: 'Remove it in Browser with a bulk delete', runnable: false });
     expect(del.why).toBe('A re-run does not help · needs a delete');

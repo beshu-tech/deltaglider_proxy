@@ -41,9 +41,9 @@ export function ruleContextText(o: ParityOutcome): string {
 export function differenceRows(o: ParityOutcome): Array<{ label: string; value: string; tone: StatusTone }> {
   if (o.in_sync) return [];
   const rows: Array<{ label: string; value: string; tone: StatusTone }> = [];
-  if (o.missing_on_dest > 0) rows.push({ label: 'Missing on destination', value: o.missing_on_dest.toLocaleString(), tone: 'warn' });
-  if (o.orphan_on_dest > 0) rows.push({ label: 'Extra on destination', value: o.orphan_on_dest.toLocaleString(), tone: 'neutral' });
-  if (o.checksum_mismatch > 0) rows.push({ label: 'Checksum mismatch', value: o.checksum_mismatch.toLocaleString(), tone: 'bad' });
+  if (o.missing_on_dest > 0) rows.push({ label: parityKindMeta('missing_on_dest').label, value: o.missing_on_dest.toLocaleString(), tone: 'warn' });
+  if (o.orphan_on_dest > 0) rows.push({ label: parityKindMeta('orphan_on_dest').label, value: o.orphan_on_dest.toLocaleString(), tone: 'neutral' });
+  if (o.checksum_mismatch > 0) rows.push({ label: parityKindMeta('checksum_mismatch').label, value: o.checksum_mismatch.toLocaleString(), tone: 'bad' });
   if (o.unverifiable > 0) rows.push({ label: 'Matched on size only', value: o.unverifiable.toLocaleString(), tone: 'neutral' });
   return rows;
 }
