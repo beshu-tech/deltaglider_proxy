@@ -178,6 +178,7 @@ function FolderSizeCell({
   // While a scan runs the cell is a spinner; pointing at it (or focusing it)
   // turns the spinner into the cancel icon. Both at once read as noise.
   const [cancelShown, setCancelShown] = useState(false);
+  const folderName = folderPrefix.replace(/\/$/, '').split('/').pop() ?? folderPrefix;
 
   if (isVirtual) {
     return (
@@ -229,6 +230,7 @@ function FolderSizeCell({
     return (
       <Button
         title={sizeState.error}
+        aria-label={`Retry counting the size of ${folderName}`}
         type="text"
         size="small"
         icon={<CalculatorOutlined />}
@@ -241,6 +243,7 @@ function FolderSizeCell({
   }
   return (
     <Button
+      aria-label={`Size of ${folderName}`}
       type="text"
       size="small"
       icon={<CalculatorOutlined />}
@@ -444,7 +447,9 @@ export default function ObjectTable({
       const root = scrollContainerRef.current;
       const active = document.activeElement;
       const onRow = active instanceof HTMLElement && active.classList.contains('ant-table-row') && root?.contains(active);
-      if (root && (onRow || active === null || active === document.body)) {
+      // Main holds focus after a folder change (focusOnNavigate): the rows take it back with the cursor.
+      const onMain = active instanceof HTMLElement && active === root?.closest('main');
+      if (root && (onRow || onMain || active === null || active === document.body)) {
         inner = requestAnimationFrame(() => rowElement(root, cursorKey)?.focus({ preventScroll: true }));
       }
     });
