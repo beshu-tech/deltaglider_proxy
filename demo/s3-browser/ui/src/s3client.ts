@@ -208,6 +208,31 @@ function captureWriteFacts(client: S3Client) {
   );
 }
 
+/** Uploads that wait for a signal that their backend is busy, by key. */
+const busyWatchers = new Map<string, Set<() => void>>();
+
+/** Pure: the backend refused one attempt because it is busy (a throttle answer, which the SDK retries). */
+export function isBusyAnswer(e: unknown): boolean {
+  const err = e as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } } | null;
+  return err?.$metadata?.httpStatusCode === 503 || err?.name === 'SlowDown' || err?.Code === 'SlowDown' || err?.name === 'ServiceUnavailable';
+}
+
+/** Tell the watchers of a key that an attempt of one of its requests met a busy backend (and the SDK tries again). Runs inside the SDK retry loop. */
+function watchBusyAttempts(client: S3Client) {
+  client.middlewareStack.addRelativeTo(
+    ((next: (args: unknown) => Promise<unknown>) => async (args: { input?: { Key?: string } }) => {
+      try {
+        return await next(args);
+      } catch (e) {
+        const key = args.input?.Key;
+        if (key && isBusyAnswer(e)) busyWatchers.get(key)?.forEach((tell) => tell());
+        throw e;
+      }
+    }) as never,
+    { relation: 'after', toMiddleware: 'retryMiddleware', name: 'dgBusyAttempts' },
+  );
+}
+
 /** THE choke point of every S3 request: with no keys the server can only answer 403, which the browser logs as an error, so none is sent. */
 function getClient(): S3Client {
   if (!hasCredentials()) {
@@ -227,6 +252,7 @@ function createClient(endpoint: string, region: string, creds: { accessKeyId: st
     ...(once ? { maxAttempts: 1 } : {}),
   });
   captureWriteFacts(client);
+  watchBusyAttempts(client);
   return client;
 }
 
@@ -570,6 +596,8 @@ export interface UploadTelemetry {
   updatedAtMs: number;
   /** A cancel whose abort the server refused: the parts sent so far stay on the server. */
   partsKept?: boolean;
+  /** The backend answered busy and the upload tries again; the next byte sent clears it. */
+  busy?: boolean;
 }
 
 /**
@@ -659,8 +687,19 @@ export async function uploadObject(
   // An abort before this point has no listener to fire: honour it now.
   options.signal?.throwIfAborted();
   let upload: Upload | undefined;
+  let stopWatching = () => {};
   try {
     emitTelemetry(options.onTelemetry, lastTelemetry);
+    const tellBusy = () => {
+      lastTelemetry = emitTelemetry(options.onTelemetry, { ...lastTelemetry, busy: true, updatedAtMs: nowMs() });
+    };
+    const watchers = busyWatchers.get(key) ?? new Set<() => void>();
+    watchers.add(tellBusy);
+    busyWatchers.set(key, watchers);
+    stopWatching = () => {
+      watchers.delete(tellBusy);
+      if (watchers.size === 0) busyWatchers.delete(key);
+    };
     // Managed upload uses multipart automatically for large payloads and
     // retries failed parts individually (critical for long uploads through
     // flaky gateways/proxies).
@@ -722,6 +761,7 @@ export async function uploadObject(
     const atMs = nowMs();
     lastTelemetry = emitTelemetry(options.onTelemetry, {
       ...lastTelemetry,
+      busy: false,
       status: 'success',
       loadedBytes: totalBytes,
       totalBytes,
@@ -745,6 +785,7 @@ export async function uploadObject(
       emitTelemetry(options.onTelemetry, {
         ...lastTelemetry,
         ...(partsKept ? { partsKept } : {}),
+        busy: false,
         status: 'cancelled',
         inFlightParts: 0,
         activeConnections: 0,
@@ -756,6 +797,7 @@ export async function uploadObject(
     const atMs = nowMs();
     emitTelemetry(options.onTelemetry, {
       ...lastTelemetry,
+      busy: false,
       status: 'error',
       inFlightParts: 0,
       activeConnections: 0,
@@ -763,6 +805,8 @@ export async function uploadObject(
       updatedAtMs: atMs,
     });
     throw normalizeS3Error(err, `Upload object ${key}`);
+  } finally {
+    stopWatching();
   }
 }
 

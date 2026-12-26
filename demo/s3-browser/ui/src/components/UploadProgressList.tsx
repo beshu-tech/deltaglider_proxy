@@ -17,7 +17,7 @@ import type { UploadQueueItem } from '../useUploadQueue';
 import { uploadDisplayPath } from '../uploadTelemetry';
 import TruncatedName from './TruncatedName';
 import { plainError } from '../plainError';
-import { canRetry, fileState, LOST_RACE_TEXT, lostRace, PARTS_KEPT_TEXT } from '../uploadOutcome';
+import { BACKEND_BUSY_TEXT, canRetry, fileState, LOST_RACE_TEXT, lostRace, PARTS_KEPT_TEXT } from '../uploadOutcome';
 import { OVERWRITE_ANSWERS } from '../overwriteWords';
 import { CARD_RADIUS, SPACE } from './shared-styles';
 import { tint } from '../themeVars';
@@ -267,6 +267,7 @@ const UploadRow = memo(function UploadRow({
           <span style={facts}>{formatBytes(item.transferredBytes)} / {formatBytes(item.totalBytes)}</span>
           {!isCompleting && <span style={facts}>{formatPercent(item.percent)}</span>}
           {!isCompleting && item.speedBytesPerSec > 0 && <span style={facts}>{formatSpeed(item.speedBytesPerSec)}</span>}
+          {item.busy && <span style={words}>{BACKEND_BUSY_TEXT}</span>}
           {isCompleting && (
             <span style={{ ...words, color: finalizingColor }}>
               The proxy is storing the file · {hasCompletingStart ? formatClockMs(finalizingElapsedMs) : '00:00'}

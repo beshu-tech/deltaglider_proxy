@@ -64,3 +64,10 @@ test('a cancelled row whose parts stay on the server says so', () => {
   expect(row).toHaveTextContent('The parts that were sent stay on the server until the server removes unfinished uploads');
   expect(screen.getByRole('listitem', { name: /f0\.txt/ })).not.toHaveTextContent('stay on the server');
 });
+
+test('a queued row whose backend is busy says so and that the upload tries again', () => {
+  const busy = { ...item(1), busy: true };
+  render(<UploadProgressList queue={[item(0), busy]} onCancelUpload={noop} onRetryUpload={noop} {...colors} />);
+  expect(screen.getByRole('listitem', { name: /f1\.txt/ })).toHaveTextContent('The backend is busy. The upload tries again.');
+  expect(screen.getByRole('listitem', { name: /f0\.txt/ })).not.toHaveTextContent('backend is busy');
+});

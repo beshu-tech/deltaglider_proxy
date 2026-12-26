@@ -4,12 +4,12 @@
  */
 import { keyPathError, normalizeDestPrefix } from '../components/destPrefix';
 import type { ToastMessage } from '../kit/logic';
-import { canRetry, LOST_RACE_TEXT, lostRace, PARTS_KEPT_TEXT, queueOutcome } from '../uploadOutcome';
+import { BACKEND_BUSY_TEXT, canRetry, LOST_RACE_TEXT, lostRace, PARTS_KEPT_TEXT, queueOutcome } from '../uploadOutcome';
 import type { UploadQueueItem } from '../useUploadQueue';
 import { formatBytes, getFileName, quantity } from '../utils';
 import { failureText } from './errorText';
 
-type Row = Pick<UploadQueueItem, 'id' | 'key' | 'status' | 'percent' | 'transferredBytes' | 'totalBytes' | 'error' | 'retry' | 'partsKept'>;
+type Row = Pick<UploadQueueItem, 'id' | 'key' | 'status' | 'percent' | 'transferredBytes' | 'totalBytes' | 'error' | 'retry' | 'partsKept' | 'busy'>;
 
 const files = (n: number) => quantity(n, 'file');
 
@@ -44,6 +44,7 @@ export function awaitsAnswer(item: Row, awaiting: ReadonlySet<string>): boolean 
 /** What one row says about its upload. */
 export function uploadRowStatus(item: Row, awaiting: ReadonlySet<string>): string {
   if (awaitsAnswer(item, awaiting)) return 'Waiting for your answer';
+  if (item.busy && (item.status === 'queued' || item.status === 'uploading')) return BACKEND_BUSY_TEXT;
   switch (item.status) {
     case 'queued':
       return 'Waiting';

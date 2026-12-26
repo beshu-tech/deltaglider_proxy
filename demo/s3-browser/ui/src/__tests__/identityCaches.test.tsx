@@ -36,6 +36,7 @@ function sources(dir: string): string[] {
 
 /** Module-level state that holds no data of a signed-in user, and why. */
 const NOT_IDENTITY: Record<string, string> = {
+  's3client.ts busyWatchers': 'callbacks of the uploads that run now, removed when each upload ends, no user data',
   'kit/focus.ts pageControl': 'the last focused page control, a DOM node with no user data',
   'kit/focus.ts layerWatcher': 'the one MutationObserver of open dialogs, no user data',
   'kit/focus.ts anchors': 'a WeakMap of DOM nodes to their labels, no user data and no strong reference',

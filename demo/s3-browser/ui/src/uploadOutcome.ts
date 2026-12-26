@@ -150,6 +150,9 @@ export function lostRace(e: unknown): boolean {
   return e instanceof ApiError && e.status === 412;
 }
 
+/** What a row says while the backend answers busy and the upload tries again (both interfaces). */
+export const BACKEND_BUSY_TEXT = 'The backend is busy. The upload tries again.';
+
 /** What a row says about a file whose write lost the name to another object. */
 export const LOST_RACE_TEXT = 'An object with this name appeared during the upload, so this file was not uploaded';
 

@@ -48,6 +48,8 @@ export interface UploadQueueItem {
   ifNoneMatch?: boolean;
   /** Cancelled, and the server refused the abort: the parts sent so far stay there. */
   partsKept?: boolean;
+  /** The backend answered busy and the upload tries again. */
+  busy?: boolean;
 }
 
 /** Where `addFiles` puts a batch, instead of the hook's destination and the active bucket. */
@@ -84,6 +86,7 @@ function withTelemetry(item: UploadQueueItem, telemetry: UploadTelemetry): Uploa
     durationMs: telemetry.elapsedMs,
     error: telemetry.status === 'error' ? item.error : undefined,
     partsKept: telemetry.partsKept,
+    busy: telemetry.busy,
   };
 }
 
