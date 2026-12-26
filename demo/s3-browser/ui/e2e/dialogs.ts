@@ -18,3 +18,8 @@ export async function cancelDiscarding(page: Page, dialog: Locator): Promise<voi
 export async function settled(page: Page): Promise<void> {
   await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity));
 }
+
+/** The sidebar's Upload files button: the empty bucket view has a second button of the same name. */
+export function sidebarUpload(page: Page): Locator {
+  return page.getByRole('navigation', { name: 'Bucket list' }).getByRole('button', { name: 'Upload files', exact: true });
+}

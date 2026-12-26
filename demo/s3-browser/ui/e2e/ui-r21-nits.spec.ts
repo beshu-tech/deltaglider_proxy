@@ -4,6 +4,7 @@
  * one upload shows one toast (R21-7) and the classic Upload page keeps keyboard focus on the page when the upload ends (R21-8).
  */
 import { test, expect, type Page } from './fixtures';
+import { sidebarUpload } from './dialogs';
 
 test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
 
@@ -133,7 +134,7 @@ test.describe('classic Upload page', () => {
     const bucket = `r21f-${Date.now().toString(36)}`;
     expect((await page.context().request.put(`/${bucket}`)).ok()).toBe(true);
     await page.goto(`/_/browse/${bucket}/?ui=classic`);
-    await page.getByRole('button', { name: 'Upload files', exact: true }).click({ timeout: 30_000 });
+    await sidebarUpload(page).click({ timeout: 30_000 });
     await expect(page.getByRole('heading', { name: new RegExp(`Upload to ${bucket}`) })).toBeVisible();
     await page.locator('input[type=file]').first().setInputFiles({ name: 'kbfile.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(3000, 7) });
     const send = page.getByRole('button', { name: /Upload \d+ files? to / });

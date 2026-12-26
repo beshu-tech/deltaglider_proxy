@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { settled } from './dialogs';
+import { settled, sidebarUpload } from './dialogs';
 
 /** Matches `TEST_BOOTSTRAP_PASSWORD` in `tests/common/mod.rs`. */
 const TEST_BOOTSTRAP_PASSWORD = 'testpass';
@@ -37,7 +37,7 @@ test('bootstrap auth: sign in, bucket, upload, list, admin, sign out, sign in, o
   await bucketRowBtn.click();
 
   // ── Upload (signed by the session's S3 credentials) ──────────────
-  await page.getByRole('button', { name: 'Upload files', exact: true }).click();
+  await sidebarUpload(page).click();
   await expect(page.getByRole('heading', { name: new RegExp(`Upload to ${bucketName}`) })).toBeVisible({
     timeout: 30_000,
   });

@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { settled } from './dialogs';
+import { settled, sidebarUpload } from './dialogs';
 
 /** Matches `TEST_BOOTSTRAP_PASSWORD` in `tests/common/mod.rs`. */
 const TEST_BOOTSTRAP_PASSWORD = 'testpass';
@@ -34,7 +34,7 @@ test('open auth: bucket, upload, list, admin login, sign out, reconnect, object 
   await bucketRowBtn.click();
 
   // ── Upload page ─────────────────────────────────────────────────
-  await page.getByRole('button', { name: 'Upload files', exact: true }).click();
+  await sidebarUpload(page).click();
   await expect(page.getByRole('heading', { name: new RegExp(`Upload to ${bucketName}`) })).toBeVisible({
     timeout: 30_000,
   });
@@ -49,8 +49,6 @@ test('open auth: bucket, upload, list, admin login, sign out, reconnect, object 
   // Upload completes near-instantly for a tiny file; the page swaps the
   // "Back to browse" button for the success panel's single Done action.
   await expect(page.getByText('Upload complete')).toBeVisible({ timeout: 60_000 });
-  // (not ^-anchored: the button's icon prepends "check-circle" to its
-  // accessible name)
   await page.getByRole('button', { name: /\bDone$/ }).click();
   await expect(page.getByText(uploadName)).toBeVisible({ timeout: 60_000 });
 

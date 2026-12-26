@@ -6,6 +6,7 @@
  * Nightly; it skips itself without QA_REGRESSION=1. SHOTS=<dir> saves a screenshot of each check.
  */
 import { test, expect, type Page, proxy } from './fixtures';
+import { sidebarUpload } from './dialogs';
 import { S3Client, CreateBucketCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
@@ -60,7 +61,7 @@ test('classic: a name with a control character uploads and lists, with no error'
   const bucket = `ctlc-${RUN}`;
   await makeBucket(bucket);
   await page.goto(`/_/browse/${bucket}/?ui=classic`);
-  await page.getByRole('button', { name: 'Upload files', exact: true }).click({ timeout: 30_000 });
+  await sidebarUpload(page).click({ timeout: 30_000 });
   await page.locator('input[type=file]').first().setInputFiles({ name: NAME, mimeType: 'text/plain', buffer: Buffer.from('x') });
   await page.getByRole('button', { name: /Upload \d+ files? to / }).click();
   await expect(page.getByText(LISTED).first()).toBeVisible({ timeout: 15_000 });

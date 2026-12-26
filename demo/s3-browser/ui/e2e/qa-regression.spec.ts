@@ -15,7 +15,7 @@
  * console error or 4xx/5xx response that a step does not expect.
  */
 import { test, expect, type Page, type Response, proxy } from './fixtures';
-import { settled } from './dialogs';
+import { settled, sidebarUpload } from './dialogs';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { readFileSync } from 'node:fs';
 import {
@@ -186,7 +186,7 @@ async function uploadViaUi(
   files: { name: string; mimeType: string; buffer: Buffer }[],
 ) {
   await openBucket(bucket);
-  await page.getByRole('button', { name: 'Upload files', exact: true }).click();
+  await sidebarUpload(page).click();
   await expect(page.getByRole('heading', { name: new RegExp(`Upload to ${bucket}`) })).toBeVisible({ timeout: 30_000 });
   if (dest) {
     const input = page.getByRole('combobox', { name: /Destination path prefix/ });
@@ -249,7 +249,7 @@ test('1. bootstrap login, create bucket, upload, inspect, preview, download, del
   // Download (one click: the browser streams a presigned URL) and check the bytes.
   const [dl] = await Promise.all([
     page.waitForEvent('download', { timeout: 30_000 }),
-    page.getByRole('button', { name: /^download Download$/ }).click(),
+    page.getByRole('button', { name: 'Download', exact: true }).click(),
   ]);
   expect(dl.suggestedFilename()).toBe('notes.txt');
   const path = await dl.path();
@@ -398,7 +398,7 @@ test('3. bulk copy, move, ZIP, delete; refusals for move-into-source and path es
 
   // Upload to a '..' destination: refused on the page, no request is sent.
   await page.goto(`/_/browse/${BUCKET}/`);
-  await page.getByRole('button', { name: 'Upload files', exact: true }).click();
+  await sidebarUpload(page).click();
   await page.getByRole('combobox', { name: /Destination path prefix/ }).fill('../up-escape/');
   await expect(page.getByRole('alert').filter({ hasText: 'cannot be "." or ".."' })).toBeVisible();
   await page.locator('input[type=file]').first().setInputFiles({ name: 'esc.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
