@@ -52,18 +52,23 @@ impl Refusal {
         }
     }
 
-    /// The message of the refusal (the same text the request-line check gives).
+    /// THE client text of a refusal (resource and request line): never the
+    /// rule name, which goes to the log and the admin trace only. An
+    /// operator's own `reject` message is kept.
     pub fn message(&self) -> String {
         match self {
-            Self::Deny { matched } => format!("Blocked by access rule '{matched}'"),
-            Self::Reject {
-                matched, message, ..
-            } => message
+            Self::Deny { .. } => DENY_CLIENT_TEXT.to_string(),
+            Self::Reject { message, .. } => message
                 .clone()
-                .unwrap_or_else(|| format!("Rejected by access rule '{matched}'")),
+                .unwrap_or_else(|| REJECT_CLIENT_TEXT.to_string()),
         }
     }
 }
+
+/// The client text of a `deny` (S3's own AccessDenied text).
+const DENY_CLIENT_TEXT: &str = "Access Denied";
+/// The client text of a `reject` without an operator message.
+const REJECT_CLIENT_TEXT: &str = "The request was refused";
 
 /// What a request does to a resource that its request line does not name:
 /// the meaning of a block's `method` for that resource. THE mapping:
@@ -627,7 +632,11 @@ mod tests {
         let r = rules(vec![block("d", Some("b"), Some("x/**"), deny())], true);
         let refusal = r.refusal(Effect::Read, "b", "x/y").unwrap();
         assert_eq!(refusal.status(), 403);
-        assert!(refusal.message().contains("'d'"));
+        assert_eq!(
+            refusal.message(),
+            "Access Denied",
+            "the client text names no rule"
+        );
     }
 
     /// A LIST whose every key is refused is refused outright; a prefix that
@@ -869,5 +878,49 @@ mod tests {
         assert!(!r.affects_bucket("other"));
         let r = rules(vec![block("d", None, Some("x/**"), deny())], true);
         assert!(r.affects_bucket("any"));
+    }
+}
+
+#[cfg(test)]
+mod client_text_tests {
+    use super::Refusal;
+
+    /// N3: the client text of a refusal never names the rule (also for an
+    /// anonymous caller); an operator's own `reject` message is kept.
+    #[test]
+    fn a_refusal_never_names_its_rule_to_the_client() {
+        let secret = "ip-block-of-partner-x";
+        for r in [
+            Refusal::Deny {
+                matched: secret.into(),
+            },
+            Refusal::Reject {
+                matched: secret.into(),
+                status: 503,
+                message: None,
+            },
+            Refusal::Reject {
+                matched: secret.into(),
+                status: 429,
+                message: None,
+            },
+        ] {
+            let text = r.message();
+            assert!(!text.contains(secret), "{r:?}: {text}");
+            assert!(!text.is_empty(), "{r:?}");
+        }
+        assert_eq!(
+            Refusal::Deny {
+                matched: secret.into()
+            }
+            .message(),
+            "Access Denied"
+        );
+        let own = Refusal::Reject {
+            matched: secret.into(),
+            status: 503,
+            message: Some("maintenance window".into()),
+        };
+        assert_eq!(own.message(), "maintenance window");
     }
 }

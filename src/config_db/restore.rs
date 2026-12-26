@@ -24,6 +24,7 @@ use crate::iam::{normalize_permissions, Permission};
 
 /// Full IAM backup: users (with credentials) + groups + memberships + external auth.
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct IamBackup {
     pub version: u32,
     pub users: Vec<BackupUser>,
@@ -40,6 +41,7 @@ pub struct IamBackup {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct BackupUser {
     /// Source user id: the importer remaps `external_identities.user_id`
     /// and `groups.member_ids` through it.
@@ -61,6 +63,7 @@ fn local_auth_source() -> String {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct BackupGroup {
     pub id: i64,
     pub name: String,

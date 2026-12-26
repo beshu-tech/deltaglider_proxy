@@ -89,6 +89,7 @@ fn default_allow() -> String {
 /// permissions structurally; `JsonSchema` surfaces this type in the
 /// auto-generated schema exposed by the admin API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Permission {
     #[serde(default)]
     pub id: i64,

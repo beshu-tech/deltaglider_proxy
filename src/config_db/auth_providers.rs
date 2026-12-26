@@ -13,6 +13,7 @@ use crate::api::admin::row_version::CheckedRow;
 
 /// Configuration for an external authentication provider (stored in ConfigDb).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuthProviderConfig {
     pub id: i64,
     pub name: String,
@@ -82,6 +83,7 @@ pub(crate) fn default_scopes() -> String {
 
 /// Request to create a new auth provider.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateAuthProviderRequest {
     pub name: String,
     pub provider_type: String,
@@ -100,6 +102,7 @@ pub struct CreateAuthProviderRequest {
 
 /// Request to update an existing auth provider.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateAuthProviderRequest {
     pub name: Option<String>,
     pub provider_type: Option<String>,
@@ -118,6 +121,7 @@ pub struct UpdateAuthProviderRequest {
 
 /// A rule that maps an external identity attribute to a local group.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GroupMappingRule {
     pub id: i64,
     /// Provider ID this rule applies to (None = all providers).
@@ -136,6 +140,7 @@ pub struct GroupMappingRule {
 
 /// Request to create a mapping rule.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateMappingRuleRequest {
     pub provider_id: Option<i64>,
     #[serde(default)]
@@ -164,6 +169,7 @@ where
 
 /// Request to update a mapping rule.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateMappingRuleRequest {
     /// Absent: keep. `null`: all providers. A number: that provider.
     #[serde(default, deserialize_with = "absent_or_nullable")]
@@ -179,6 +185,7 @@ pub struct UpdateMappingRuleRequest {
 
 /// An external identity linked to a local IAM user.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExternalIdentity {
     pub id: i64,
     pub user_id: i64,

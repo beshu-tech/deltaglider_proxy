@@ -19,6 +19,8 @@ Each IAM user carries one or more permission rules, evaluated per request after 
 
 `effect`, `actions`, and `resources` are required; `conditions` is optional.
 
+A permission has no other fields. The proxy refuses a permission with a field that it does not know, for example a misspelled `conditoins`, and the error names the field. If the proxy dropped such a field, the stored rule would grant more than its text says. The same rule applies to every IAM document: the admin API bodies of users, groups, external providers and mapping rules, the declarative IAM document (`access.iam_users`, `access.iam_groups` and the other IAM lists), and the `iam.json` file of a backup.
+
 ### Effect
 
 | Value | Meaning |
@@ -40,6 +42,8 @@ A request with no matching Allow is implicitly denied.
 | `*` | All actions |
 
 The proxy derives the action from the method and the path: a `GET` or `HEAD` of a key is `read`, and a `GET` or `HEAD` of a bucket is `list`. ListParts is a `GET` of the upload's key, so it needs `read`.
+
+A multipart upload is not bound to the principal that started it, as in S3. A principal that has `write` on the key can upload parts to an open upload of that key, complete it and abort it, and a principal that has `list` on the bucket sees the open uploads of the bucket.
 
 AbortMultipartUpload needs `write` on the upload's key, not `delete`. An abort removes only the parts of an upload that is not complete, and it never removes an object that is already stored at the key. A user who can start an upload can therefore also cancel it, and the open upload stops counting toward that user's share of the open uploads (`DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT`).
 
@@ -136,6 +140,8 @@ In a resource and in a `StringLike`, `StringNotLike`, `ArnLike` or `ArnNotLike` 
 | `s3:max-keys` | Number | LIST requests | The `max-keys` query parameter |
 
 A client can write any `X-Forwarded-For` value, so the proxy reads that header for `aws:SourceIp` only when `DGP_TRUST_PROXY_HEADERS=true` and the connection comes from a reverse proxy that `DGP_TRUSTED_PROXY_CIDRS` lists. The proxy refuses to start with `DGP_TRUST_PROXY_HEADERS=true` and no `DGP_TRUSTED_PROXY_CIDRS`.
+
+The proxy sets no other key, so it refuses a condition on any other key, for example a misspelled `s3:prefx` or `aws:username`. A condition on a key that has no value never matches as written: a negated operator in an `Allow` rule would always be true, and a positive operator in a `Deny` rule would never apply. A rule of this kind that is already stored (for example in a backup from an earlier release) is contained: an `Allow` rule grants nothing, and a `Deny` rule applies without its condition. The server log names the user or group and the rule.
 
 `s3:prefix` string values accept the identity templates above, with the same storage, expansion, and character rules as resource patterns.
 

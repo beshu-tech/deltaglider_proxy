@@ -25,6 +25,7 @@
 //! chain's internal types. Either side can change without the other
 //! rebuilding.
 
+use super::resource::Refusal;
 use super::{evaluator::RequestInfo, AdmissionChain, Decision, SharedAdmissionChain};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -117,16 +118,10 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
                 "[admission] DENY matched block `{}`",
                 matched
             );
-            // Route through the canonical S3 error builder so the XML shape
-            // (and the `x-amz-request-id` header) match every other
-            // AccessDenied the proxy emits — while keeping the matched-block
-            // name in the `<Message>`. That name is a deliberate
-            // operator-debugging affordance (asserted by
-            // tests/admission_test.rs): a denied client can see which rule
-            // fired, mirroring how SigV4/IAM denials are already traceable.
-            return crate::api::errors::S3Error::AccessDeniedReason(format!(
-                "Blocked by access rule '{matched}'",
-            ))
+            // The canonical S3 error builder; the client text never names the rule (log above, trace).
+            return crate::api::errors::S3Error::AccessDeniedReason(
+                Refusal::Deny { matched }.message(),
+            )
             .into_response();
         }
         Decision::Reject {
@@ -148,7 +143,12 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
             // windows or rate-exceeded responses. The body is an S3 XML
             // error: an S3 SDK cannot parse a plain-text body, so it lost
             // the operator's message.
-            let message = message.unwrap_or_else(|| format!("Rejected by access rule '{matched}'"));
+            let message = Refusal::Reject {
+                matched,
+                status,
+                message,
+            }
+            .message();
             let mut response = crate::api::errors::xml_error_response(
                 code,
                 crate::api::errors::reject_error_code(code),

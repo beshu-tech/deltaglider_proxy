@@ -344,6 +344,14 @@ The proxy refuses such an Allow rule when you save it, and a stored one grants n
 
 A Deny rule with a negated condition now also applies to requests that do not carry its key. Check each such Deny rule too: a Deny on `read` with `StringNotLike` on `s3:prefix` now refuses every `GetObject` request.
 
+## IAM documents refuse unknown fields (next release)
+
+The next release refuses a field that it does not know in a permission, a user, a group, an external provider or a mapping rule. Before, the proxy dropped such a field without a warning. A misspelled `conditoins` therefore stored a rule with no condition, which granted more than its text. The check applies to the admin API, the declarative IAM document, the config file and the `iam.json` file of a backup.
+
+A condition on a key that the proxy does not set is refused too. The proxy sets only `aws:SourceIp`, `s3:prefix`, `s3:delimiter` and `s3:max-keys`. A stored rule with another key is contained: an Allow rule grants nothing, a Deny rule applies without its condition, and the proxy logs a warning that names the user or group and the rule.
+
+Before you upgrade, run `deltaglider_proxy config lint` on the new binary with your config file. A config file with an unknown field does not start, and the error names the field and its path. Fix the spelling, or remove the field. Backups and exports that the proxy wrote hold no unknown fields, so they restore as before.
+
 ## A dropped request stops its work (next release)
 
 An S3 request is stateless: when the client drops the connection or the request times out, the proxy stops the work of that request. Release 2.2.1 ran a `DeleteObjects` batch and the store of a `CompleteMultipartUpload` on a task that went on after the request ended. The next release runs them inside the request, so a dropped connection stops them.

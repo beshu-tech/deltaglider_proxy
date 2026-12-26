@@ -25,6 +25,7 @@ use super::row_version::{
 use super::{audit_log, trigger_config_sync, AdminError, AdminState, SessionWriter};
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateUserRequest {
     pub name: String,
     pub access_key_id: Option<String>,
@@ -36,6 +37,7 @@ pub struct CreateUserRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateUserRequest {
     pub name: Option<String>,
     pub enabled: Option<bool>,
@@ -49,6 +51,7 @@ pub struct UpdateUserRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RotateKeysRequest {
     pub access_key_id: Option<String>,
     pub secret_access_key: Option<String>,
@@ -179,6 +182,7 @@ fn check_access_key_id(access_key_id: &str) -> Result<(), AdminError> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CloneUserRequest {
     pub name: Option<String>,
     #[serde(default = "default_copy_group_memberships")]

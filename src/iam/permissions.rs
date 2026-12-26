@@ -283,7 +283,7 @@ pub(crate) enum KeyType {
 
 /// THE request context keys the proxy sets (iam/middleware.rs and
 /// `insert_source_ip`), with their value types. A condition on another key
-/// sees it absent.
+/// is refused ([`parse_conditions`]).
 pub(crate) const PROXY_CONTEXT_KEYS: &[(&str, KeyType)] = &[
     ("aws:SourceIp", KeyType::Ip),
     ("s3:prefix", KeyType::Text),
@@ -315,6 +315,7 @@ pub(crate) fn negated_list_key_in_allow(
 /// THE rule for a permission's condition block (review B5): parse it, and
 /// refuse what iam-rs cannot evaluate as meant. Save-time validation
 /// refuses on `Err`; the policy build contains it. Checks, in order:
+/// - a key the proxy does not set (`PROXY_CONTEXT_KEYS`; a misspelled key);
 /// - an empty value list (never matches; a Deny with it never fires);
 /// - a negated operator on a LIST-only key in an Allow
 ///   ([`negated_list_key_in_allow`]);
@@ -335,6 +336,20 @@ pub(crate) fn parse_conditions(
         .map_err(|e| format!("could not be parsed: {e}"))?;
     for (op, entries) in &block.conditions {
         for (key, value) in entries {
+            let Some(&(_, ty)) = PROXY_CONTEXT_KEYS
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            else {
+                return Err(format!(
+                    "`{op}` on {key}: the proxy does not set the key {key}, so the condition \
+                     never sees a value: use one of {}",
+                    PROXY_CONTEXT_KEYS
+                        .iter()
+                        .map(|(k, _)| *k)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            };
             let list = match value {
                 iam_rs::ConditionValue::StringList(v) => Some(v),
                 _ => None,
@@ -381,19 +396,16 @@ pub(crate) fn parse_conditions(
                 ));
             }
             probe_condition_value(op, key, value, templated)?;
-            if let Some((_, ty)) = PROXY_CONTEXT_KEYS
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(key))
             {
                 let fits = if op.is_numeric_operator() {
-                    *ty == KeyType::Number
+                    ty == KeyType::Number
                 } else if op.is_date_operator() {
                     false
                 } else if op.is_ip_operator() {
-                    *ty == KeyType::Ip
+                    ty == KeyType::Ip
                 } else if op.is_string_operator() || op.is_arn_operator() {
                     // iam-rs 0.15 reads a negated text operator on a number as true.
-                    *ty != KeyType::Number
+                    ty != KeyType::Number
                 } else {
                     true
                 };
@@ -3602,6 +3614,8 @@ mod review_b5_tests {
             serde_json::json!({"StringNotEquals": {"s3:max-keys": "5"}}),
             serde_json::json!({"StringEquals": {"s3:prefix": 5}}),
             serde_json::json!({"DateLessThan": {"aws:CurrentTime": "soon"}}),
+            // A key the proxy does not set never has a value.
+            serde_json::json!({"DateLessThan": {"aws:CurrentTime": 1700000000}}),
             serde_json::json!({"ArnLike": {"aws:SourceArn": 5}}),
             serde_json::json!({"StringEqualsIfExists": {"s3:prefix": 5}}),
             serde_json::json!({"StringLike": {"s3:prefix": []}}),
@@ -3619,7 +3633,6 @@ mod review_b5_tests {
             serde_json::json!({"Null": {"aws:SourceIp": false}}),
             serde_json::json!({"Null": {"aws:SourceIp": "true"}}),
             serde_json::json!({"Null": {"aws:SourceIp": ["true"]}}),
-            serde_json::json!({"DateLessThan": {"aws:CurrentTime": 1700000000}}),
             serde_json::json!({"ForAllValues:StringNotLike": {"s3:prefix": "a/*"}}),
             serde_json::json!({"ForAnyValue:StringLike": {"s3:prefix": "a/*"}}),
             serde_json::json!({"StringLike": {"s3:prefix": ["a/*", "b/*"]}}),
@@ -4153,5 +4166,93 @@ mod bucket_glob_admin_tests {
                 "{action:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod condition_key_tests {
+    use super::*;
+
+    fn rule(effect: &str, cond: serde_json::Value) -> Permission {
+        Permission {
+            id: 0,
+            effect: effect.into(),
+            actions: vec!["read".into(), "list".into()],
+            resources: vec!["b/*".into()],
+            conditions: Some(cond),
+        }
+    }
+
+    /// A condition key the proxy does not set is an unknown field: refused at
+    /// save, contained when stored. A negated operator on it in an Allow was
+    /// always true, and a positive one in a Deny never fired.
+    #[test]
+    fn a_condition_key_the_proxy_does_not_set_is_refused() {
+        for (effect, cond) in [
+            (
+                "Allow",
+                serde_json::json!({"StringNotLike": {"s3:prefx": "secret/*"}}),
+            ),
+            (
+                "Deny",
+                serde_json::json!({"StringLike": {"s3:prefx": "secret/*"}}),
+            ),
+            (
+                "Allow",
+                serde_json::json!({"StringEquals": {"aws:username": "bob"}}),
+            ),
+            (
+                "Deny",
+                serde_json::json!({"NotIpAddress": {"aws:SourceIP4": "10.0.0.0/8"}}),
+            ),
+            (
+                "Allow",
+                serde_json::json!({"DateLessThan": {"aws:CurrentTime": "2030-01-01T00:00:00Z"}}),
+            ),
+        ] {
+            let p = rule(effect, cond.clone());
+            let err = validate_permissions(std::slice::from_ref(&p))
+                .expect_err(&format!("{effect} {cond} is accepted"));
+            let key = cond
+                .as_object()
+                .unwrap()
+                .values()
+                .next()
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .keys()
+                .next()
+                .unwrap()
+                .clone();
+            assert!(err.contains(&key), "{err}");
+            assert!(
+                err.contains("aws:SourceIp") && err.contains("s3:prefix"),
+                "names the keys: {err}"
+            );
+            assert!(
+                contained_condition(&p).is_some(),
+                "stored {effect} {cond} is not contained"
+            );
+        }
+        for key in ["aws:SourceIp", "AWS:SOURCEIP", "s3:prefix", "s3:delimiter"] {
+            let op = if key.eq_ignore_ascii_case("aws:SourceIp") {
+                "IpAddress"
+            } else {
+                "StringLike"
+            };
+            let v = if op == "IpAddress" {
+                "10.0.0.0/8"
+            } else {
+                "a/*"
+            };
+            validate_permissions(&[rule("Allow", serde_json::json!({ op: { key: v } }))])
+                .unwrap_or_else(|e| panic!("{key}: {e}"));
+        }
+        validate_permissions(&[rule(
+            "Allow",
+            serde_json::json!({"NumericLessThan": {"s3:max-keys": "100"}}),
+        )])
+        .expect("s3:max-keys");
     }
 }

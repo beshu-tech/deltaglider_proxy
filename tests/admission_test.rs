@@ -510,10 +510,10 @@ admission:
         body.contains("AccessDenied"),
         "expected S3 AccessDenied XML, got: {body}"
     );
-    // The XML body escapes quotes (&apos;), so match the two fragments separately.
+    // The client gets a plain text; the rule name stays in the log and the admin trace.
     assert!(
-        body.contains("Blocked by access rule") && body.contains("block-unauth-put"),
-        "error message must name the matched block: {body}"
+        body.contains("<Message>Access Denied</Message>") && !body.contains("block-unauth-put"),
+        "the message must not name the matched block: {body}"
     );
 
     let metrics = metrics_text(&server.endpoint()).await;

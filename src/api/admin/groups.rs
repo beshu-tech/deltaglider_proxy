@@ -19,6 +19,7 @@ use super::users::{
 use super::{audit_log, trigger_config_sync, AdminError, AdminState, SessionWriter};
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateGroupRequest {
     pub name: String,
     #[serde(default)]
@@ -31,6 +32,7 @@ pub struct CreateGroupRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateGroupRequest {
     pub name: Option<String>,
     pub description: Option<String>,
@@ -71,6 +73,7 @@ pub(crate) fn member_changes(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CloneGroupRequest {
     pub name: Option<String>,
     #[serde(default)]
@@ -78,6 +81,7 @@ pub struct CloneGroupRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AddGroupMemberRequest {
     pub user_id: i64,
 }

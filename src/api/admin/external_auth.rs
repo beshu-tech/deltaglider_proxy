@@ -1202,6 +1202,7 @@ pub async fn delete_mapping(
 
 /// POST /api/admin/ext-auth/mappings/preview — preview which groups an email would match.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PreviewRequest {
     email: String,
 }

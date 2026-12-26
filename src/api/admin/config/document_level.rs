@@ -47,6 +47,7 @@ use axum::response::Response;
 /// The `yaml` field is the full canonical document. A partial patch is not
 /// accepted here — use the field-level `PUT /api/admin/config` for that.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfigDocumentRequest {
     /// Full canonical YAML document. Secrets may be omitted; they will be
     /// preserved from the running config by `apply`.

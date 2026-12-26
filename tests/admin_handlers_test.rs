@@ -1864,19 +1864,19 @@ async fn oauth_authorize_reports_an_unreachable_provider_and_crud_errors() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
-    for (method, path) in [
-        (reqwest::Method::PUT, "providers/999999".to_string()),
-        (reqwest::Method::DELETE, "providers/999999".to_string()),
-        (reqwest::Method::PUT, "mappings/999999".to_string()),
-        (reqwest::Method::DELETE, "mappings/999999".to_string()),
+    let provider = json!({ "name": "x" });
+    let mapping = json!({ "match_type": "email_exact", "match_field": "email",
+                          "match_value": "a@b.c", "group_id": 1 });
+    for (method, path, body) in [
+        (reqwest::Method::PUT, "providers/999999", &provider),
+        (reqwest::Method::DELETE, "providers/999999", &provider),
+        (reqwest::Method::PUT, "mappings/999999", &mapping),
+        (reqwest::Method::DELETE, "mappings/999999", &mapping),
     ] {
         let code = admin
             .request(method.clone(), format!("{ep}/_/api/admin/ext-auth/{path}"))
             .header("if-match", "*")
-            .json(
-                &json!({ "name": "x", "match_type": "email_exact", "match_field": "email",
-                           "match_value": "a@b.c", "group_id": 1 }),
-            )
+            .json(body)
             .send()
             .await
             .unwrap()
@@ -4501,4 +4501,309 @@ async fn an_iam_write_that_removes_the_callers_own_admin_right_is_refused() {
     .await;
     assert_eq!(code, StatusCode::CONFLICT, "{v}");
     assert!(v["message"].as_str().unwrap().contains("self-kept"), "{v}");
+}
+
+// ── IAM bodies refuse an unknown field ─────────────────────────────────
+
+/// One row per IAM body path: a body with a field the proxy does not know
+/// (a misspelled one included) is refused, and the answer names the field.
+#[tokio::test]
+async fn every_iam_body_refuses_an_unknown_field() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let user = create_user(&admin, &ep, "strict-u", json!([])).await;
+    let uid = user["id"].as_i64().unwrap();
+    let (code, g) = json_of(
+        admin
+            .post(format!("{ep}/_/api/admin/groups"))
+            .json(&json!({ "name": "strict-g" }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{g}");
+    let gid = g["id"].as_i64().unwrap();
+    let (code, p) = json_of(
+        admin
+            .post(format!("{ep}/_/api/admin/ext-auth/providers"))
+            .json(&json!({ "name": "strict-p", "provider_type": "oidc",
+                           "issuer_url": "https://idp.example.com" }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{p}");
+    let pid = p["id"].as_i64().unwrap();
+    let (code, r) = json_of(
+        admin
+            .post(format!("{ep}/_/api/admin/ext-auth/mappings"))
+            .json(
+                &json!({ "match_type": "email_domain", "match_value": "example.com",
+                           "group_id": gid }),
+            )
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{r}");
+    let rid = r["id"].as_i64().unwrap();
+
+    let misspelled = json!([{ "actions": ["read"], "resources": ["b/*"],
+                              "conditoins": { "IpAddress": { "aws:SourceIp": "10.0.0.0/8" } } }]);
+    let bad_key = json!([{ "actions": ["read"], "resources": ["b/*"],
+                           "conditions": { "StringNotLike": { "s3:prefx": "secret/*" } } }]);
+    let yaml_perm = "access:\n  iam_users:\n    - name: y\n      access_key_id: AKIAYSTRICT\n      \
+                     secret_access_key: ysecret-ysecret\n      permissions:\n        - actions: [read]\n          \
+                     resources: ['b/*']\n          conditoins: {}\n";
+    // The running document with one user whose permission has the misspelled field.
+    let exported = admin
+        .get(format!("{ep}/_/api/admin/config/export"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(&exported).unwrap();
+    let access = doc
+        .as_mapping_mut()
+        .unwrap()
+        .entry("access".into())
+        .or_insert_with(|| serde_yaml::Value::Mapping(Default::default()));
+    access.as_mapping_mut().unwrap().insert(
+        "iam_users".into(),
+        serde_yaml::from_str::<serde_yaml::Value>(yaml_perm).unwrap()["access"]["iam_users"]
+            .clone(),
+    );
+    let config_doc = serde_yaml::to_string(&doc).unwrap();
+    let (code, v) = json_of(
+        admin
+            .post(format!("{ep}/_/api/admin/config/validate"))
+            .json(&json!({ "yaml": config_doc.replace("conditoins", "conditions") }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        code.is_success() && v["ok"] == true,
+        "the control document validates: {code} {v}"
+    );
+    let backup = json!({ "version": 2, "groups": [], "users": [{
+        "id": 7, "name": "bk", "access_key_id": "AKIABKSTRICT", "secret_access_key": "bksecret-bksecret",
+        "enabled": true, "group_ids": [], "permissions": misspelled }] });
+    let rows: Vec<(&str, reqwest::Method, String, Value, &str)> = vec![
+        (
+            "create user: top",
+            reqwest::Method::POST,
+            "/users".into(),
+            json!({ "name": "n1", "enabld": true }),
+            "enabld",
+        ),
+        (
+            "create user: permission",
+            reqwest::Method::POST,
+            "/users".into(),
+            json!({ "name": "n2", "permissions": misspelled }),
+            "conditoins",
+        ),
+        (
+            "create user: condition key",
+            reqwest::Method::POST,
+            "/users".into(),
+            json!({ "name": "n3", "permissions": bad_key }),
+            "s3:prefx",
+        ),
+        (
+            "update user: top",
+            reqwest::Method::PUT,
+            format!("/users/{uid}"),
+            json!({ "permissons": [] }),
+            "permissons",
+        ),
+        (
+            "update user: permission",
+            reqwest::Method::PUT,
+            format!("/users/{uid}"),
+            json!({ "permissions": misspelled }),
+            "conditoins",
+        ),
+        (
+            "rotate keys",
+            reqwest::Method::POST,
+            format!("/users/{uid}/rotate-keys"),
+            json!({ "access_key": "AKIAX" }),
+            "access_key",
+        ),
+        (
+            "clone user",
+            reqwest::Method::POST,
+            format!("/users/{uid}/clone"),
+            json!({ "copy_groups": false }),
+            "copy_groups",
+        ),
+        (
+            "create group: permission",
+            reqwest::Method::POST,
+            "/groups".into(),
+            json!({ "name": "g2", "permissions": misspelled }),
+            "conditoins",
+        ),
+        (
+            "update group: top",
+            reqwest::Method::PUT,
+            format!("/groups/{gid}"),
+            json!({ "members": [uid] }),
+            "members",
+        ),
+        (
+            "update group: permission",
+            reqwest::Method::PUT,
+            format!("/groups/{gid}"),
+            json!({ "permissions": misspelled }),
+            "conditoins",
+        ),
+        (
+            "clone group",
+            reqwest::Method::POST,
+            format!("/groups/{gid}/clone"),
+            json!({ "copy_member": true }),
+            "copy_member",
+        ),
+        (
+            "add member",
+            reqwest::Method::POST,
+            format!("/groups/{gid}/members"),
+            json!({ "user_id": uid, "role": "x" }),
+            "role",
+        ),
+        (
+            "create provider",
+            reqwest::Method::POST,
+            "/ext-auth/providers".into(),
+            json!({ "name": "p2", "provider_type": "oidc", "client_secrte": "x" }),
+            "client_secrte",
+        ),
+        (
+            "update provider",
+            reqwest::Method::PUT,
+            format!("/ext-auth/providers/{pid}"),
+            json!({ "issuer": "https://x" }),
+            "issuer",
+        ),
+        (
+            "create mapping",
+            reqwest::Method::POST,
+            "/ext-auth/mappings".into(),
+            json!({ "match_type": "email_exact", "match_value": "a@b.c", "group_id": gid, "provider": "x" }),
+            "provider",
+        ),
+        (
+            "update mapping",
+            reqwest::Method::PUT,
+            format!("/ext-auth/mappings/{rid}"),
+            json!({ "match_typ": "email_exact" }),
+            "match_typ",
+        ),
+        (
+            "preview mapping",
+            reqwest::Method::POST,
+            "/ext-auth/mappings/preview".into(),
+            json!({ "email": "a@b.c", "provider": "x" }),
+            "provider",
+        ),
+        (
+            "declarative validate: body",
+            reqwest::Method::POST,
+            "/config/declarative-iam-validate".into(),
+            json!({ "yaml": "access: {}\n", "dry": true }),
+            "dry",
+        ),
+        (
+            "declarative validate: permission",
+            reqwest::Method::POST,
+            "/config/declarative-iam-validate".into(),
+            json!({ "yaml": yaml_perm }),
+            "conditoins",
+        ),
+        (
+            "config validate: permission",
+            reqwest::Method::POST,
+            "/config/validate".into(),
+            json!({ "yaml": config_doc }),
+            "conditoins",
+        ),
+        (
+            "section validate: permission",
+            reqwest::Method::POST,
+            "/config/section/access/validate".into(),
+            json!({ "iam_users": [{ "name": "y", "access_key_id": "AKIAYSTRICT", "secret_access_key": "ysecret-ysecret",
+                                    "permissions": misspelled }] }),
+            "conditoins",
+        ),
+        (
+            "backup restore: permission",
+            reqwest::Method::POST,
+            "/backup".into(),
+            backup,
+            "conditoins",
+        ),
+        (
+            "backup restore: top",
+            reqwest::Method::POST,
+            "/backup".into(),
+            json!({ "version": 2, "users": [], "groups": [], "mapping_rule": [] }),
+            "mapping_rule",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, method, path, body, field) in rows {
+        let (code, v) = json_of(
+            admin
+                .request(method, format!("{ep}/_/api/admin{path}"))
+                .header("if-match", "*")
+                .json(&body)
+                .send()
+                .await
+                .unwrap(),
+        )
+        .await;
+        let text = v.to_string();
+        // The name as a whole word (`access_key` must not match `access_key_id`).
+        let named = text.match_indices(field).any(|(i, _)| {
+            let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == ':';
+            !text[..i].ends_with(ident) && !text[i + field.len()..].starts_with(ident)
+        });
+        if code.is_success() || !named {
+            wrong.push(format!("{name}: {code} {text}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "accepted or unnamed:\n{}",
+        wrong.join("\n")
+    );
+    // Nothing of the refused bodies was stored.
+    let users: Value = admin
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<&str> = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|u| u["name"].as_str())
+        .collect();
+    assert!(
+        !names.iter().any(|n| ["n1", "n2", "n3", "bk"].contains(n)),
+        "{names:?}"
+    );
 }

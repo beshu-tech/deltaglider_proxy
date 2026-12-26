@@ -21,6 +21,8 @@ pub(crate) mod job_start;
 pub use filter_preview::filter_preview as jobs_filter_preview;
 pub use job_runs::list_runs as jobs_run_list;
 mod groups;
+#[cfg(test)]
+mod iam_bodies_tests;
 pub(crate) mod jobs;
 mod lifecycle;
 mod logs;

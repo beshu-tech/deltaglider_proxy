@@ -284,6 +284,12 @@ impl BulkActor {
                 if let Some(refusal) = rules.as_ref().and_then(|r| {
                     r.refusal(crate::admission::Effect::of_action(action), bucket, key)
                 }) {
+                    tracing::warn!(
+                        target: "deltaglider_proxy::admission",
+                        block = %refusal.matched(),
+                        "[admission] {bucket}/{key} refused by block `{}`",
+                        refusal.matched()
+                    );
                     return Err(format!(
                         "AccessDenied: {} may not {} {bucket}/{key}: {}",
                         user.name,
@@ -1843,7 +1849,10 @@ mod tests {
             .with_admission(&chain);
         for action in [S3Action::Read, S3Action::Write, S3Action::Delete] {
             let err = actor.check(action, "releases", "secret/a.txt").unwrap_err();
-            assert!(err.contains("no-secret"), "{err}");
+            assert!(
+                err.contains("Access Denied") && !err.contains("no-secret"),
+                "{err}"
+            );
             assert!(actor.check(action, "releases", "team/a.txt").is_ok());
             assert!(actor.check(action, "downloads", "secret/a.txt").is_ok());
         }

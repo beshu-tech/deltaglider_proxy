@@ -107,9 +107,16 @@ pub fn data_error_sentence(path: &str, serde_text: &str) -> String {
     }
     if serde_text.starts_with("unknown field") {
         let allowed = list(1);
+        let name = names.first().copied().unwrap_or("");
+        // The path of an unknown field already ends in its name.
+        let named = if path == name || path.ends_with(&format!(".{name}")) {
+            field_subject(path)
+        } else {
+            field(name)
+        };
         return format!(
             "{} is not known here.{}",
-            field(names.first().copied().unwrap_or("")),
+            named,
             if allowed.is_empty() {
                 String::new()
             } else {
@@ -629,6 +636,48 @@ mod tests {
         ] {
             assert_eq!(data_error_sentence(path, serde), want, "{path}: {serde}");
         }
+    }
+
+    /// R28-2: an unknown field is named once, at its real path (serde_path_to_error's path of an
+    /// unknown field already ends in its name), at the top, nested, and in job `params`.
+    #[test]
+    fn an_unknown_field_is_named_once() {
+        #[derive(serde::Deserialize, Debug)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Inner {
+            a: Option<u32>,
+        }
+        #[derive(serde::Deserialize, Debug)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Outer {
+            p: Option<Vec<Inner>>,
+        }
+        let msg = |e: AdminError| e.message().to_string();
+        for (body, want) in [
+            (
+                serde_json::json!({"foo": 1}),
+                "The field \"foo\" is not known here. Use one of: p.",
+            ),
+            (
+                serde_json::json!({"p": [{"bar": 1}]}),
+                "The field \"p[0].bar\" is not known here. Use one of: a.",
+            ),
+        ] {
+            let e = from_value::<Outer>(body.clone()).unwrap_err();
+            assert_eq!(msg(e), want, "{body}");
+        }
+        let e = admin_params::<Outer>(serde_json::json!({"foo": 1})).unwrap_err();
+        assert_eq!(
+            msg(e),
+            "The field \"params.foo\" is not known here. Use one of: p."
+        );
+        assert_eq!(
+            data_error_sentence("p[0]", "missing field `a`"),
+            "The field \"p[0].a\" is required.",
+            "a missing field's path is its parent"
+        );
     }
 
     #[test]

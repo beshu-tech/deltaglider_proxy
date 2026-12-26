@@ -657,7 +657,9 @@ admission:
 
 The operator chain holds at most 1000 blocks. The proxy checks the blocks for every request, so it refuses a longer chain with an error that names the count. To gate many addresses, list them in the `source_ip_list` of one block.
 
-`reject` answers the request with its `status` and an S3 XML error body, so that S3 clients can read the message. The `<Message>` of the body is the rule's `message`, or `Rejected by access rule '<name>'` when the rule has no message. The `<Code>` follows the status: `SlowDown` for `429` and `503`, `AccessDenied` for `403`, `InvalidRequest` for `400`, and `Rejected` for a status that has no S3 code. A `503` also carries a `Retry-After` header.
+`reject` answers the request with its `status` and an S3 XML error body, so that S3 clients can read the message. The `<Message>` of the body is the rule's `message`, or `The request was refused` when the rule has no message. The `<Code>` follows the status: `SlowDown` for `429` and `503`, `AccessDenied` for `403`, `InvalidRequest` for `400`, and `Rejected` for a status that has no S3 code. A `503` also carries a `Retry-After` header.
+
+`deny` answers `403 AccessDenied` with the message `Access Denied`. The answer of a `deny` rule, and of a `reject` rule without a message, does not name the rule, also for a request without credentials, because a rule name can tell something about the policy. The server log names the rule (a WARN line with the target `deltaglider_proxy::admission`), and so does the trace (`POST /_/api/admin/config/trace`).
 
 `continue` is an explicit terminal action that passes the request on to authentication. It is useful as the final block, because the trace output then shows where the chain ended.
 
