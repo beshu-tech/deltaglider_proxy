@@ -8,6 +8,7 @@ const ALERT = /role=(?:"alert"|\{[^}]*'alert'[^}]*\})|role: 'alert'/g;
 
 /** The places with an alert role, and how many each has: a field error, a failed request, a refusal, an urgent banner. */
 const ERRORS: Record<string, number> = {
+  'ChunkErrorBoundary.tsx': 1,
   'components/AdmissionBlockEditorModal.tsx': 1,
   'components/BucketCard.tsx': 3,
   'components/BucketKeySetup.tsx': 4,

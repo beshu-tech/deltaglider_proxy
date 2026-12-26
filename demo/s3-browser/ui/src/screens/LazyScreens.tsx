@@ -1,20 +1,21 @@
-import { lazy, Suspense, type ComponentProps } from 'react';
+import { Suspense, type ComponentProps } from 'react';
 import { Spin } from 'antd';
+import { lazyChunk } from '../chunkRecovery';
 
 // Heavy admin/docs pages are lazy-loaded so the file-browser
 // shell doesn't pay for Monaco / mermaid / recharts on first paint.
-const AdminPage = lazy(() => import('../components/AdminPage'));
-const DocsPage = lazy(() => import('../components/DocsPage'));
-const CommandPalette = lazy(() => import('../components/CommandPalette'));
+const AdminPage = lazyChunk(() => import('../components/AdminPage'));
+const DocsPage = lazyChunk(() => import('../components/DocsPage'));
+const CommandPalette = lazyChunk(() => import('../components/CommandPalette'));
 // The opt-in Objects screen and its kit: a chunk of its own, off the default bundle.
-const ObjectsPage = lazy(() => import('../next/ObjectsPage'));
-const GatedSettingsScreen = lazy(() => import('./GatedSettingsScreen'));
-const ShortcutsDialogPage = lazy(() => import('../next/ShortcutsDialog'));
-const NextFrame = lazy(() => import('../next/NextFrame'));
-const SignInPage = lazy(() => import('../next/SignInPage'));
-const ReloginDialogPage = lazy(() => import('../next/ReloginDialog'));
-const NextDocsPage = lazy(() => import('../next/DocsPage'));
-const GateLoadingPage = lazy(() => import('../next/GateScreens').then((m) => ({ default: m.GateLoading })));
+const ObjectsPage = lazyChunk(() => import('../next/ObjectsPage'));
+const GatedSettingsScreen = lazyChunk(() => import('./GatedSettingsScreen'));
+const ShortcutsDialogPage = lazyChunk(() => import('../next/ShortcutsDialog'));
+const NextFrame = lazyChunk(() => import('../next/NextFrame'));
+const SignInPage = lazyChunk(() => import('../next/SignInPage'));
+const ReloginDialogPage = lazyChunk(() => import('../next/ReloginDialog'));
+const NextDocsPage = lazyChunk(() => import('../next/DocsPage'));
+const GateLoadingPage = lazyChunk(() => import('../next/GateScreens').then((m) => ({ default: m.GateLoading })));
 
 // Shared Suspense fallback for the lazy page chunks. Module-scope so it is
 // not reallocated on every render.
