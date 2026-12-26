@@ -161,6 +161,12 @@ pub struct ReadinessResponse {
     /// Config DB state ("ready" | "locked" = mutex held too long |
     /// "key_mismatch" = no key opens it, the S3 API answers 503 | "absent").
     pub config_db: &'static str,
+    /// The `.db.bak` next to the config DB, when one exists ("parked" = the
+    /// backup of this node's park, waiting for its key | "stray" = a backup
+    /// that no park record ties to the live DB: never used, kept as it is).
+    /// Information only: the lock decides readiness.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_db_backup: Option<&'static str>,
     /// Spool directory ("ready" | "unusable"): can a temp file be made.
     pub spool: &'static str,
     /// The coordination bucket ("proven" | "unproven" = no probe proved its
@@ -591,6 +597,7 @@ pub async fn readiness_check(
             status: if ready { "ready" } else { "not_ready" },
             backend,
             config_db,
+            config_db_backup: crate::config_db::recovery::backup_report_word(),
             jobs_db,
             spool: if spool_usable { "ready" } else { "unusable" },
             coordination: readiness_word(coordination, "proven", "unproven"),

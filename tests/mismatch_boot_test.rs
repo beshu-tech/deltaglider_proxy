@@ -757,9 +757,6 @@ async fn an_iam_write_while_locked_is_refused_and_the_wizard_still_recovers() {
     assert_recovered(&server, "wizard after a refused write while locked").await;
 }
 
-/// A live DB that is not the placeholder of the locked start (here an empty
-/// DB without the mark, as a release before the mark made it) is never
-/// replaced: the wizard answers 409 and keeps no key.
 /// Remove the mark of the placeholder (an older release, or a crash before the mark).
 fn unmark_placeholder(server: &TestServer) {
     let db_path = data_dir(server).join("deltaglider_config.db");
@@ -769,8 +766,8 @@ fn unmark_placeholder(server: &TestServer) {
 }
 
 /// An unmarked placeholder under the wrong key file, and the original key in
-/// `DGP_CONFIG_DB_KEY`: the placeholder moves to the env key and holds no IAM
-/// rows, so the backup (with IAM rows) replaces it.
+/// `DGP_CONFIG_DB_KEY`: the placeholder moves to the env key, keeps its salt,
+/// so the park record still proves it and the backup replaces it.
 #[tokio::test]
 async fn an_unmarked_placeholder_loses_to_the_backup_under_the_env_key() {
     let mut server = TestServer::builder()
@@ -786,10 +783,12 @@ async fn an_unmarked_placeholder_loses_to_the_backup_under_the_env_key() {
     assert_recovered(&server, "env key over an unmarked placeholder").await;
 }
 
-/// A crash between the placeholder file and its mark: the boot stays locked
-/// with the wrong key, and the wizard with the original key recovers.
+/// A live DB that is not the placeholder of the park (here a new empty DB
+/// in its place, as a release before the park record leaves it) is never
+/// replaced: the wizard refuses, the original key does not unlock, and the
+/// backup is reported as stray and kept.
 #[tokio::test]
-async fn an_unmarked_empty_live_db_stays_locked_and_the_wizard_recovers() {
+async fn a_live_db_that_is_not_the_parked_placeholder_is_never_replaced() {
     let mut server = TestServer::builder()
         .auth("testkey", "testsecret")
         .build()
@@ -797,39 +796,13 @@ async fn an_unmarked_empty_live_db_stays_locked_and_the_wizard_recovers() {
     let original = park_with_a_wrong_key_file(&mut server).await;
     let dir = data_dir(&server);
     let db_path = dir.join("deltaglider_config.db");
+    let key_path = dir.join("deltaglider_config.db.key");
     server.kill();
     std::fs::remove_file(&db_path).unwrap();
     drop(deltaglider_proxy::config_db::ConfigDb::open_or_create(&db_path, KEY_WRONG).unwrap());
     server.respawn_with_env(&[]).await;
     let endpoint = server.endpoint();
-    assert_locked(&whoami(&endpoint).await, "unmarked empty live DB");
-    let (code, body) = recover_db(&endpoint, original.trim()).await;
-    assert_eq!(code, 200, "{body}");
-    assert_eq!(body["restart_required"], true, "{body}");
-    server.respawn_with_env(&[]).await;
-    assert_recovered(&server, "wizard over an unmarked empty live DB").await;
-}
-
-/// An unmarked empty live DB next to a backup without IAM rows can be the
-/// working DB: the wizard refuses, and the original key still recovers.
-#[tokio::test]
-async fn the_wizard_refuses_when_the_live_db_is_not_the_placeholder() {
-    let mut server = TestServer::builder()
-        .auth("testkey", "testsecret")
-        .build()
-        .await;
-    let endpoint = server.endpoint();
-    let dir = data_dir(&server);
-    let key_path = dir.join("deltaglider_config.db.key");
-    server.kill();
-    let original = std::fs::read_to_string(&key_path).expect("first boot writes the key file");
-    std::fs::write(&key_path, KEY_WRONG).unwrap();
-    server.respawn_with_env(&[]).await;
-    assert_locked(&whoami(&endpoint).await, "wrong key file");
-    server.kill();
-    unmark_placeholder(&server);
-    server.respawn_with_env(&[]).await;
-    assert_locked(&whoami(&endpoint).await, "unmarked empty live DB");
+    assert_locked(&whoami(&endpoint).await, "a new empty live DB");
     let (code, body) = recover_db(&endpoint, original.trim()).await;
     assert_eq!(code, 409, "{body}");
     assert!(
@@ -837,14 +810,42 @@ async fn the_wizard_refuses_when_the_live_db_is_not_the_placeholder() {
         "{body}"
     );
     assert!(!staged_key_path(&server).exists(), "nothing is staged");
-    assert!(dir.join("deltaglider_config.db.bak").exists());
-    // The documented way still works: the original key back, restart.
     server.kill();
     std::fs::write(&key_path, &original).unwrap();
     server.respawn_with_env(&[]).await;
+    assert_locked(
+        &whoami(&endpoint).await,
+        "the original key without the proof",
+    );
     let (code, body) = ready(&endpoint).await;
-    assert_eq!(code, 200, "the original key must unlock the node: {body}");
-    assert!(!dir.join("deltaglider_config.db.bak").exists());
+    assert_eq!(code, 503, "{body}");
+    assert_eq!(body["config_db_backup"], "stray", "{body}");
+    assert!(dir.join("deltaglider_config.db.bak").exists());
+    assert!(!dir.join("deltaglider_config.db.discarded").exists());
+}
+
+/// The park record, not the mark, proves the placeholder: without its mark
+/// (a crash before the mark, or an edit) the wizard still recovers.
+#[tokio::test]
+async fn an_unmarked_placeholder_is_proven_by_the_park_record() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let original = park_with_a_wrong_key_file(&mut server).await;
+    let endpoint = server.endpoint();
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(body["config_db_backup"], "parked", "{code}: {body}");
+    server.kill();
+    unmark_placeholder(&server);
+    server.respawn_with_env(&[]).await;
+    assert_locked(&whoami(&endpoint).await, "unmarked placeholder");
+    let (code, body) = recover_db(&endpoint, original.trim()).await;
+    assert_eq!(code, 200, "{body}");
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "wizard over an unmarked placeholder").await;
+    let (_, body) = ready(&endpoint).await;
+    assert!(body.get("config_db_backup").is_none(), "{body}");
 }
 
 /// The operator removes `.db.bak` (and the jobs DB) and keeps the wrong key: the placeholder
@@ -881,4 +882,134 @@ async fn a_placeholder_without_a_backup_becomes_the_working_db() {
         !db.is_placeholder().unwrap(),
         "the working DB keeps the mark"
     );
+}
+
+/// Delete the user `name` through the admin API.
+async fn delete_user(endpoint: &str, name: &str) {
+    let admin = admin_http_client(endpoint).await;
+    let users: serde_json::Value = admin
+        .get(format!("{endpoint}/_/api/admin/users"))
+        .send()
+        .await
+        .expect("list users")
+        .json()
+        .await
+        .expect("users JSON");
+    let id = users
+        .as_array()
+        .expect("users array")
+        .iter()
+        .find(|u| u["name"] == name)
+        .and_then(|u| u["id"].as_i64())
+        .expect("the user exists");
+    let resp = admin
+        .delete(format!("{endpoint}/_/api/admin/users/{id}"))
+        .header("if-match", "*")
+        .send()
+        .await
+        .expect("delete user");
+    assert!(resp.status().is_success(), "delete user: {}", resp.status());
+}
+
+/// A manual copy of the working DB is not the backup of a park: after every
+/// IAM row is deleted, the next start never brings the deleted user back.
+#[tokio::test]
+async fn a_stale_backup_never_brings_back_deleted_users() {
+    // Open access: with a bootstrap pair the last user delete adds `legacy-admin`.
+    let mut server = TestServer::builder().open_access().build().await;
+    let endpoint = server.endpoint();
+    create_alice(&endpoint).await;
+    let dir = data_dir(&server);
+    let db_path = dir.join("deltaglider_config.db");
+    let bak_path = dir.join("deltaglider_config.db.bak");
+    server.kill();
+    std::fs::copy(&db_path, &bak_path).unwrap();
+    server.respawn_with_env(&[]).await;
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(code, 200, "a stray backup next to users: {body}");
+    delete_user(&endpoint, "alice").await;
+    server.respawn_with_env(&[]).await;
+    let names = user_names(&admin_http_client(&endpoint).await, &endpoint).await;
+    assert!(
+        !names.iter().any(|n| n == "alice"),
+        "a stale backup brought back a deleted user: {names:?}"
+    );
+    assert!(bak_path.exists(), "a stray backup is never deleted");
+    assert!(!dir.join("deltaglider_config.db.discarded").exists());
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(body["config_db_backup"], "stray", "{body}");
+    // No IAM rows next to a backup with rows: fail closed.
+    assert_eq!(code, 503, "{body}");
+    assert_locked(
+        &whoami(&endpoint).await,
+        "0 IAM rows next to a stray backup",
+    );
+}
+
+/// A locked start keeps the sync base that its keyring does not open; the
+/// recovery then moves it to the key of the start.
+#[tokio::test]
+async fn a_locked_start_keeps_the_sync_base_and_the_recovery_heals_it() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    create_alice(&endpoint).await;
+    let dir = data_dir(&server);
+    let key_path = dir.join("deltaglider_config.db.key");
+    let base_path = dir.join("deltaglider_config.db.sync-base");
+    server.kill();
+    let original = std::fs::read_to_string(&key_path).expect("first boot writes the key file");
+    std::fs::copy(dir.join("deltaglider_config.db"), &base_path).unwrap();
+    let base = std::fs::read(&base_path).unwrap();
+    std::fs::write(&key_path, KEY_WRONG).unwrap();
+    server.respawn_with_env(&[]).await;
+    assert_locked(&whoami(&endpoint).await, "wrong key file");
+    // Each locked start after the park opens the placeholder, and the open heals companions.
+    server.respawn_with_env(&[]).await;
+    assert_locked(
+        &whoami(&endpoint).await,
+        "second start with the wrong key file",
+    );
+    assert!(
+        std::fs::read(&base_path).ok().as_deref() == Some(base.as_slice()),
+        "a locked start must keep the sync base as it is"
+    );
+    let (code, body) = recover_db(&endpoint, original.trim()).await;
+    assert_eq!(code, 200, "{body}");
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "wizard with a sync base").await;
+    assert!(
+        deltaglider_proxy::config_db::probe_key(&base_path, KEY_WRONG).unwrap(),
+        "the recovery moves the sync base to the key of the start"
+    );
+}
+
+/// A backup that opens but whose IAM count fails is unusable: an empty live
+/// DB next to it keeps the node locked.
+#[tokio::test]
+async fn a_backup_whose_row_count_fails_keeps_the_node_locked() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let dir = data_dir(&server);
+    let key = std::fs::read_to_string(dir.join("deltaglider_config.db.key"))
+        .expect("first boot writes the key file");
+    let bak_path = dir.join("deltaglider_config.db.bak");
+    server.kill();
+    std::fs::copy(dir.join("deltaglider_config.db"), &bak_path).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&bak_path).unwrap();
+        conn.pragma_update(None, "key", key.trim()).unwrap();
+        conn.execute_batch("DROP TABLE group_mapping_rules;")
+            .unwrap();
+    }
+    server.respawn_with_env(&[]).await;
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(code, 503, "a failed count must not unlock the node: {body}");
+    assert_locked(&whoami(&endpoint).await, "a backup whose count fails");
+    assert!(bak_path.exists(), "the backup is kept");
 }

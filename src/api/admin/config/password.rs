@@ -250,12 +250,14 @@ const RECOVER_DB_SYNC_REFUSAL: &str = "This key opens the preserved config datab
 
 /// The answer when the live config DB is not the placeholder of the locked start.
 const RECOVER_DB_NOT_PLACEHOLDER: &str = "This key opens the preserved config database, but \
-     the live config DB can hold data (it is not the placeholder that the locked start made), \
-     so the server does not replace it. Restore the original key and restart.";
+     the live config DB can hold data (no park record shows that it is the placeholder that \
+     the locked start made with this backup), so the server does not replace it. To use the \
+     backup, stop the proxy and move the files by hand, as the server log says.";
 
 /// The answer when the preserved DB has a schema that this release does not open.
 const RECOVER_DB_SCHEMA_REFUSAL: &str = "This key opens the preserved config database, but \
-     this release does not open its schema. Start the release that wrote it.";
+     this release cannot read it: its schema is not one this release opens, or its IAM rows \
+     do not count. Start the release that wrote it.";
 
 /// POST /api/admin/recover-db — try a candidate key against the parked config DB.
 ///
@@ -382,15 +384,10 @@ pub async fn recover_db(
 
     // Read-only probe: the parked DB is never migrated or re-encrypted here.
     let matched = crate::config_db::probe_key(&db_path, &candidate).unwrap_or(false);
-    let version = matched
-        .then(|| crate::config_db::probe_schema_version(&db_path, &candidate).ok())
-        .flatten()
-        .flatten();
-    let bak_iam_rows = matched
-        .then(|| crate::config_db::probe_iam_rows(&db_path, &candidate).ok())
-        .flatten()
-        .flatten()
-        .unwrap_or(0);
+    let backup = crate::config_db::recovery::probe_backup(
+        &db_path,
+        &crate::config_db::ConfigDbKeys::primary_only(&candidate),
+    );
 
     // The recovery temp file (from the S3 download) goes now, whatever
     // the outcome.
@@ -406,21 +403,27 @@ pub async fn recover_db(
             .as_deref()
             .is_some_and(|b| !b.trim().is_empty());
 
-    // The boot replaces only the placeholder, a live DB that no key opens,
-    // or a live DB without IAM rows when the backup holds some.
-    let live_is_placeholder = match &state.config_db {
+    // THE rule of the next start: stage only a key that makes it promote.
+    use crate::config_db::recovery::{decide_recovery, same_park, LiveDb, Recovery};
+    let live = match &state.config_db {
         Some(db) => {
             let db = db.lock().await;
-            db.is_placeholder().unwrap_or(false)
-                || (bak_iam_rows > 0 && db.iam_row_count().ok() == Some(0))
+            if db.is_placeholder().unwrap_or(false) {
+                LiveDb::Placeholder
+            } else {
+                LiveDb::Real {
+                    iam_rows: db.iam_row_count().unwrap_or(usize::MAX),
+                }
+            }
         }
-        None => true,
+        None => LiveDb::NoKeyOpens,
     };
+    let same = same_park(&db_file);
     let refusal = if sync_set || !from_backup {
         Some(RECOVER_DB_SYNC_REFUSAL)
-    } else if !live_is_placeholder {
+    } else if !same {
         Some(RECOVER_DB_NOT_PLACEHOLDER)
-    } else if !version.is_some_and(crate::config_db::schema_is_openable) {
+    } else if decide_recovery(live, backup, same) != Recovery::Promote {
         Some(RECOVER_DB_SCHEMA_REFUSAL)
     } else {
         None

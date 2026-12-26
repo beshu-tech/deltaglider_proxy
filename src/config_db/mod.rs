@@ -216,6 +216,7 @@ pub mod job_store;
 pub mod jobs_db;
 pub mod key;
 mod node_facts;
+pub mod recovery;
 pub mod restore;
 mod users;
 pub(crate) use users::first_free_user_name;
@@ -861,8 +862,10 @@ pub fn probe_schema_version(path: &Path, key: &str) -> Result<Option<i32>, Confi
 /// Files next to the DB that are encrypted with its key: the config sync's
 /// merge base (`config_db_sync::sync_base_path`), and the `.db.bak` that a
 /// key-mismatch boot parks. `true` = the file may be removed when no key
-/// opens it (a missing merge base only makes the next merge a union; a
-/// parked `.db.bak` is recovery data and is never removed).
+/// opens it and no `.db.bak` exists (a missing merge base only makes the
+/// next merge a union; a parked `.db.bak` is recovery data and is never
+/// removed; while it exists, a companion can be under its key and is healed
+/// after the recovery).
 fn key_companions(db_path: &Path) -> Vec<(PathBuf, bool)> {
     vec![
         (db_path.with_extension("db.sync-base"), true),
@@ -894,7 +897,8 @@ fn heal_companions(db_path: &Path, keys: &ConfigDbKeys) {
         };
         match result {
             Ok(()) => info!("{} is now re-encrypted with the config DB key", c.display()),
-            Err(e) if removable => {
+            // A backup means an open incident: the companion may be under its key.
+            Err(e) if removable && !db_path.with_extension("db.bak").exists() => {
                 warn!(
                     "{} did not re-encrypt with the config DB key ({e}); removing it",
                     c.display()
