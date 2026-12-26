@@ -3055,7 +3055,7 @@ mod tests {
             &d2s,
         );
         let rem = diff.missing_samples[0].remediation.as_ref().unwrap();
-        assert_eq!(rem.reason, ReasonCode::NeverCopied);
+        assert_eq!(rem.reason, ReasonCode::MissingOnDestination);
         assert_eq!(rem.rerun_helps, RerunVerdict::Yes);
         assert_eq!(rem.fix, FixAction::RunNow);
     }
@@ -3152,7 +3152,7 @@ mod tests {
             &d2s,
         );
         // With the inversion the missing object is correctly CopyFailing, NOT
-        // the harmful NeverCopied/"re-run fixes this".
+        // the harmful "never copied" / "re-run fixes this".
         let rem = diff.missing_samples[0].remediation.as_ref().unwrap();
         assert_eq!(rem.reason, ReasonCode::CopyFailing);
     }

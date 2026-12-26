@@ -1061,7 +1061,10 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert!(list.iter().any(|s| s.identity.as_deref() == Some("okta:7")));
         let ext = list.iter().find(|s| s.auth == "external").unwrap();
-        assert_eq!((ext.provider.as_deref(), ext.user_id), (Some("okta"), Some(7)));
+        assert_eq!(
+            (ext.provider.as_deref(), ext.user_id),
+            (Some("okta"), Some(7))
+        );
         let iam = list.iter().find(|s| s.auth == "iam").unwrap();
         assert_eq!((iam.provider.as_deref(), iam.user_id), (None, None));
 
