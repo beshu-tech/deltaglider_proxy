@@ -264,7 +264,7 @@ const RECOVER_DB_SCHEMA_REFUSAL: &str = "This key opens the preserved config dat
 /// Only available when `config_db_mismatch` is true. The candidate is a config
 /// DB key (an earlier `DGP_CONFIG_DB_KEY` or key-file value). A key that opens
 /// `.db.bak` is staged in `<db>.recovery-key`; the next boot promotes the
-/// parked DB with it (`startup::decide_recovery`). With a sync bucket set,
+/// parked DB with it (`config_db::recovery::decide_recovery`). With a sync bucket set,
 /// nothing is staged and the answer is 409.
 pub async fn recover_db(
     State(state): State<Arc<AdminState>>,
