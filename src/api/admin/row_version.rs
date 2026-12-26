@@ -271,6 +271,10 @@ pub struct Versioned<T> {
     /// new one. Absent for every other row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     needs_new_secret: bool,
+    /// A provider whose stored `extra_config` is refused: why. No sign-in
+    /// passes through it until it is saved with valid settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extra_config_refused: Option<String>,
 }
 
 /// `row` as `mask` shows it, with the version of the UNMASKED row.
@@ -279,6 +283,23 @@ pub(super) fn versioned<T: VersionedRow>(row: T, mask: impl FnOnce(T) -> T) -> V
         version: row_version(&row),
         row: mask(row),
         needs_new_secret: false,
+        extra_config_refused: None,
+    }
+}
+
+/// [`versioned`] for a provider: also says when its stored settings are refused.
+pub(super) fn versioned_provider(
+    p: AuthProviderConfig,
+    mask: impl FnOnce(AuthProviderConfig) -> AuthProviderConfig,
+) -> Versioned<AuthProviderConfig> {
+    let extra_config_refused = p
+        .extra_config
+        .as_ref()
+        .and_then(|s| s.refusal())
+        .map(str::to_string);
+    Versioned {
+        extra_config_refused,
+        ..versioned(p, mask)
     }
 }
 
@@ -381,6 +402,28 @@ pub(super) fn check_if_match<T: VersionedRow>(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_provider_answer_names_refused_settings() {
+        use crate::iam::external_auth::settings::ProviderSettings;
+        let row: AuthProviderConfig = serde_json::from_value(json!({
+            "id": 1, "name": "corp", "provider_type": "oidc", "enabled": true, "priority": 0,
+            "scopes": "openid", "created_at": "", "updated_at": "",
+        }))
+        .unwrap();
+        let ok = serde_json::to_value(versioned_provider(row.clone(), |p| p)).unwrap();
+        assert!(ok.get("extra_config_refused").is_none(), "{ok}");
+        let refused = AuthProviderConfig {
+            extra_config: Some(ProviderSettings::from_stored(r#"{"hd":"a.example"}"#)),
+            ..row
+        };
+        let v = serde_json::to_value(versioned_provider(refused, |p| p)).unwrap();
+        assert!(
+            v["extra_config_refused"].as_str().unwrap().contains("hd"),
+            "{v}"
+        );
+        assert_eq!(v["extra_config"]["hd"], "a.example");
+    }
 
     fn user(v: Value) -> IamUser {
         let mut base = json!({

@@ -7,13 +7,36 @@
 
 type ExtraConfig = Record<string, unknown> | null | undefined;
 
-/** The network policy a form sets, merged over the saved `extra_config`. */
+/** The keys that the server reads in `extra_config`, with their type; it refuses every other key. */
+const SETTING_TYPES: Record<string, 'boolean' | 'string'> = {
+  allow_local: 'boolean',
+  ca_cert_path: 'string',
+  prompt: 'string',
+  require_email_verified: 'boolean',
+  provision_unmapped: 'boolean',
+};
+
+/** The saved settings split into what a save may send back and the keys that the server refuses. */
+export function splitSettings(base: unknown): { kept: Record<string, unknown>; dropped: string[] } {
+  if (base === null || base === undefined) return { kept: {}, dropped: [] };
+  if (typeof base !== 'object' || Array.isArray(base)) return { kept: {}, dropped: ['extra_config'] };
+  const kept: Record<string, unknown> = {};
+  const dropped: string[] = [];
+  for (const [k, value] of Object.entries(base)) {
+    const type = SETTING_TYPES[k];
+    if (type && (value === null || typeof value === type)) kept[k] = value;
+    else dropped.push(k);
+  }
+  return { kept, dropped };
+}
+
+/** The network policy a form sets, merged over the known keys of the saved `extra_config`. */
 export function withNetworkPolicy(
   base: ExtraConfig,
   allowLocal: boolean,
   caCertPath: string,
 ): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...(base ?? {}) };
+  const next: Record<string, unknown> = { ...splitSettings(base).kept };
   delete next.allow_local;
   delete next.ca_cert_path;
   if (allowLocal) next.allow_local = true;

@@ -14,6 +14,8 @@ export interface AuthProvider {
   issuer_url?: string;
   scopes: string;
   extra_config?: Record<string, unknown>;
+  /** Why the stored `extra_config` is refused: no one can sign in with the provider until a save repairs it. */
+  extra_config_refused?: string;
   created_at: string;
   updated_at: string;
   /** Moves with every change of the row; a write sends it back (see RowRef). */

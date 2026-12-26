@@ -1,6 +1,6 @@
 // Pure logic of Settings › External Authentication on the new interface: provider and rule forms, their requests, and the words of each change. No React, no I/O.
 import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule, ProviderTestForm } from '../adminApi';
-import { savingClearsTheSecret, withNetworkPolicy } from '../providerSecret';
+import { savingClearsTheSecret, splitSettings, withNetworkPolicy } from '../providerSecret';
 import { v } from '../validation';
 import { fieldSentence } from './usersView';
 import { formatDate } from '../dateTime';
@@ -13,7 +13,14 @@ export function providerLabel(p: Pick<AuthProvider, 'name' | 'display_name'>): s
 }
 
 export function providerSubtitle(p: AuthProvider): string {
-  return [p.provider_type.toUpperCase(), p.name, p.enabled ? 'Enabled' : 'Disabled'].join(' · ');
+  const parts = [p.provider_type.toUpperCase(), p.name, p.enabled ? 'Enabled' : 'Disabled'];
+  if (p.extra_config_refused) parts.push('Settings refused');
+  return parts.join(' · ');
+}
+
+/** The stored keys that a save drops, when the server refuses the stored settings. */
+export function droppedSettings(p: AuthProvider | null): string[] {
+  return p?.extra_config_refused ? splitSettings(p.extra_config).dropped : [];
 }
 
 export interface ProviderForm {
@@ -82,7 +89,8 @@ export function updateProviderPatch(f: ProviderForm, saved: AuthProvider): Recor
   if (f.clientId !== held.clientId && f.clientId) patch.client_id = f.clientId;
   if (f.issuerUrl !== held.issuerUrl && f.issuerUrl) patch.issuer_url = f.issuerUrl;
   if (f.scopes !== held.scopes) patch.scopes = f.scopes;
-  if (f.allowLocal !== held.allowLocal || f.caCertPath.trim() !== held.caCertPath.trim()) {
+  // Refused stored settings: every save repairs them with the known keys.
+  if (saved.extra_config_refused || f.allowLocal !== held.allowLocal || f.caCertPath.trim() !== held.caCertPath.trim()) {
     patch.extra_config = withNetworkPolicy(saved.extra_config, f.allowLocal, f.caCertPath);
   }
   if (f.clientSecret) patch.client_secret = f.clientSecret;
@@ -164,7 +172,7 @@ export function ruleRow(r: MappingRule, groups: IamGroup[], providers: AuthProvi
   };
 }
 
-const letsUnmatchedIn = (p: AuthProvider) => p.extra_config?.provision_unmapped === true;
+const letsUnmatchedIn = (p: AuthProvider) => !p.extra_config_refused && p.extra_config?.provision_unmapped === true;
 const listNames = (ps: AuthProvider[]) => ps.map(providerLabel).join(', ');
 
 /** Delete: a rule gates only a first sign-in, and rules only add groups (a returning person skips the check, and a sync never removes a group). */

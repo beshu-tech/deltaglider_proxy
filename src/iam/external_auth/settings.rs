@@ -55,7 +55,9 @@ impl ProviderSettings {
     /// The settings of a stored row. A value that does not parse is kept as
     /// [`Self::refusal`]: the provider then refuses every sign-in (fail closed).
     pub fn from_stored(text: &str) -> Self {
-        match serde_json::from_str::<Known>(text) {
+        match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text)
+            .and_then(|map| serde_json::from_value::<Known>(serde_json::Value::Object(map)))
+        {
             Ok(k) => Self(State::Known(k)),
             Err(e) => Self(State::Refused {
                 text: text.to_string(),
@@ -133,7 +135,11 @@ impl ProviderSettings {
 
 impl<'de> Deserialize<'de> for ProviderSettings {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Known::deserialize(d).map(|k| Self(State::Known(k)))
+        // A map only: a derived struct also reads a sequence by position.
+        let map = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
+        serde_json::from_value::<Known>(serde_json::Value::Object(map))
+            .map(|k| Self(State::Known(k)))
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -239,6 +245,18 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_value_that_is_no_map_is_refused() {
+        use super::ProviderSettings;
+        for text in ["[true, null, null, false, true]", "\"x\"", "not json"] {
+            assert!(
+                ProviderSettings::from_stored(text).refusal().is_some(),
+                "{text}"
+            );
+        }
+        assert_eq!(ProviderSettings::from_stored("{}").refusal(), None);
+    }
+
+    #[test]
     fn every_write_path_refuses_an_unknown_extra_config_key() {
         for key in ["allowed_domains", "email_verified_required", "allow_locl"] {
             for (path, res) in write_paths(json!({ key: ["example.com"] })) {
@@ -249,7 +267,12 @@ mod tests {
             }
         }
         // A known key of the wrong type is refused too.
-        for bad in [json!({"prompt": 5}), json!({"provision_unmapped": "true"})] {
+        for bad in [
+            json!({"prompt": 5}),
+            json!({"provision_unmapped": "true"}),
+            // A sequence is no map, so it is not read by position.
+            json!([true, null, null, false, true]),
+        ] {
             for (path, res) in write_paths(bad.clone()) {
                 assert!(res.is_err(), "{path} accepted {bad}");
             }

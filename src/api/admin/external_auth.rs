@@ -25,7 +25,9 @@ use crate::iam::keygen;
 use crate::rate_limiter;
 use crate::session::AuthMethod;
 
-use super::row_version::{check_if_match, versioned, RowPrecondition, VersionedJson};
+use super::row_version::{
+    check_if_match, versioned, versioned_provider, RowPrecondition, VersionedJson,
+};
 use super::{
     audit_log, audit_log_traffic, trigger_config_sync,
     users::{after_iam_write, rebuild_iam_index},
@@ -788,6 +790,42 @@ fn check_provider(
     crate::iam::external_auth::validate_provider(provider_type, issuer_url, extra_config, true)
 }
 
+/// Pure: the check of a provider as it will be after `body`. An edit that names
+/// no `extra_config` keeps refused stored settings, so the row stays refused for
+/// sign-in; it passes unless it moves the issuer or the type.
+fn check_provider_update(
+    current: &AuthProviderConfig,
+    body: &UpdateAuthProviderRequest,
+) -> Result<(), String> {
+    let kept_refusal = match &body.extra_config {
+        Some(_) => None,
+        None => current.extra_config.as_ref().and_then(|s| s.refusal()),
+    };
+    if let Some(why) = kept_refusal {
+        let moves = body
+            .provider_type
+            .as_deref()
+            .is_some_and(|t| t != current.provider_type)
+            || body
+                .issuer_url
+                .as_deref()
+                .is_some_and(|u| Some(u) != current.issuer_url.as_deref());
+        return match moves {
+            true => Err(format!(
+                "{why}. Send a valid extra_config with the new issuer_url or provider_type"
+            )),
+            false => Ok(()),
+        };
+    }
+    check_provider(
+        body.provider_type
+            .as_deref()
+            .unwrap_or(&current.provider_type),
+        body.issuer_url.as_deref().or(current.issuer_url.as_deref()),
+        body.extra_config.as_ref().or(current.extra_config.as_ref()),
+    )
+}
+
 /// GET /api/admin/ext-auth/providers — list all providers (secrets masked).
 pub async fn list_providers(
     State(state): State<Arc<AdminState>>,
@@ -796,7 +834,7 @@ pub async fn list_providers(
         super::with_config_db(&state, "load auth providers", |db| db.load_auth_providers()).await?;
     let providers: Vec<_> = providers
         .into_iter()
-        .map(|p| versioned(p, mask_client_secret))
+        .map(|p| versioned_provider(p, mask_client_secret))
         .collect();
     Ok(Json(providers))
 }
@@ -832,7 +870,7 @@ pub async fn create_provider(
 
     (
         StatusCode::CREATED,
-        Json(versioned(provider, mask_client_secret)),
+        Json(versioned_provider(provider, mask_client_secret)),
     )
         .into_response()
 }
@@ -853,15 +891,7 @@ async fn update_provider_row(
     let db = db.lock().await;
     let current = db.get_auth_provider(id).map_err(|e| refused(e.into()))?;
     let row = check_if_match(sent, &current).map_err(refused)?;
-    // Validate the provider as it will be after the update.
-    check_provider(
-        body.provider_type
-            .as_deref()
-            .unwrap_or(&current.provider_type),
-        body.issuer_url.as_deref().or(current.issuer_url.as_deref()),
-        body.extra_config.as_ref().or(current.extra_config.as_ref()),
-    )
-    .map_err(invalid_provider)?;
+    check_provider_update(&current, body).map_err(invalid_provider)?;
     db.update_auth_provider(&row, body).map_err(|e| {
         tracing::warn!("Failed to update auth provider {id}: {e}");
         refused(e.into())
@@ -888,7 +918,7 @@ pub async fn update_provider(
         return status.into_response();
     }
 
-    Json(versioned(updated, mask_client_secret)).into_response()
+    Json(versioned_provider(updated, mask_client_secret)).into_response()
 }
 
 /// DELETE /api/admin/ext-auth/providers/:id — delete a provider.
@@ -1991,6 +2021,43 @@ mod tests {
             .expect("in the ring");
         assert_eq!(entry.class, AuditClass::Traffic);
         assert_eq!(entry.user, "");
+    }
+
+    /// An edit that names no `extra_config` (a disable) passes on a row whose
+    /// stored settings are refused, and the row stays refused. A move of the
+    /// issuer needs new settings; new settings are checked as usual.
+    #[test]
+    fn an_edit_without_settings_passes_on_a_refused_row() {
+        use crate::config_db::auth_providers::{AuthProviderConfig, UpdateAuthProviderRequest};
+        use crate::iam::external_auth::settings::ProviderSettings;
+        let row: AuthProviderConfig = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "corp", "provider_type": "oidc", "enabled": true, "priority": 0,
+            "client_id": "c", "issuer_url": "https://accounts.google.com",
+            "scopes": "openid", "created_at": "", "updated_at": "",
+        }))
+        .unwrap();
+        let row = AuthProviderConfig {
+            extra_config: Some(ProviderSettings::from_stored(
+                r#"{"allowed_domains":["a.example"]}"#,
+            )),
+            ..row
+        };
+        let body = |v: serde_json::Value| -> UpdateAuthProviderRequest {
+            serde_json::from_value(v).unwrap()
+        };
+        super::check_provider_update(&row, &body(serde_json::json!({"enabled": false}))).unwrap();
+        super::check_provider_update(
+            &row,
+            &body(serde_json::json!({"issuer_url": "https://accounts.google.com"})),
+        )
+        .unwrap();
+        let e = super::check_provider_update(
+            &row,
+            &body(serde_json::json!({"issuer_url": "https://login.example.org"})),
+        )
+        .unwrap_err();
+        assert!(e.contains("allowed_domains"), "{e}");
+        super::check_provider_update(&row, &body(serde_json::json!({"extra_config": {}}))).unwrap();
     }
 
     #[test]

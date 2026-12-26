@@ -52,7 +52,11 @@ The `extra_config` object of an OIDC provider accepts only the keys in this tabl
 
 The proxy refuses any other key, and a value of the wrong type, when the provider is saved. This applies to the admin API, the admin UI, declarative YAML (the config file at startup, `config apply`, a section change and `config lint`) and a backup restore. The error names the key and lists the keys that the proxy accepts. Because of this check, a stored key always has an effect: a misspelled key cannot look like a setting that the proxy ignores. There is no key that limits sign-in to email domains. To admit only some domains, use a group mapping rule of type `email_domain` and leave `provision_unmapped` off, so that the proxy refuses the first sign-in of every account that no rule matches.
 
-An earlier release could store a provider with a key that the proxy does not know. Such a provider still appears in the list, and its `extra_config` shows the stored key. The proxy refuses every sign-in through it, and a test connection names the key. Sign-in with other providers and with the bootstrap password still works. To repair the provider, save it with a valid `extra_config` through the admin API or declarative YAML. The admin UI form sends the stored keys back, so it cannot repair such a provider.
+An `extra_config` value must be an object. The proxy refuses a list, because a list could be read by position.
+
+An earlier release could store a provider with a key that the proxy does not know. Such a provider still appears in the list, and its `extra_config` shows the stored key. The admin API adds `extra_config_refused` to the provider with the reason, and both admin interfaces mark the provider as having refused settings. The proxy refuses every sign-in through it, and a test connection names the key. Sign-in with other providers and with the bootstrap password still works.
+
+An edit that does not send `extra_config`, for example a request that disables the provider, is accepted and keeps the stored settings, so the provider still refuses every sign-in. Such an edit cannot change the issuer URL or the provider type, because the proxy cannot check them against settings that it refuses. To repair the provider, save it with a valid `extra_config`. In the admin UI, open the provider and save it: the form names the keys that it drops, and it sends only the known keys. Because the settings change, the proxy clears the stored client secret unless you type it again in the same save.
 
 ## Bootstrap password
 

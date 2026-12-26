@@ -3,12 +3,14 @@ import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule } from '../a
 import {
   createProviderRequest,
   deleteProviderText,
+  droppedSettings,
   deleteRuleText,
   disableProviderText,
   identityRow,
   previewText,
   providerErrors,
   providerFormOf,
+  providerSubtitle,
   providerTestForm,
   ruleErrors,
   ruleFormOf,
@@ -46,6 +48,15 @@ describe('provider form', () => {
     // An issuer that another admin changed meanwhile is not sent back, so the server does not clear the secret.
     expect(updateProviderPatch({ ...f, clientId: 'cid2' }, GOOGLE)).not.toHaveProperty('issuer_url');
     expect(updateProviderPatch({ ...f, allowLocal: true }, GOOGLE)).toEqual({ extra_config: { allow_local: true } });
+  });
+  test('refused stored settings: the row says so, and any save sends the known keys only', () => {
+    const p = provider({ extra_config: { hd: 'x', prompt: 'login' }, extra_config_refused: 'extra_config: unknown field `hd`' });
+    expect(providerSubtitle(p)).toBe('OIDC · google · Enabled · Settings refused');
+    expect(droppedSettings(p)).toEqual(['hd']);
+    expect(droppedSettings(GOOGLE)).toEqual([]);
+    const f = providerFormOf(p);
+    expect(updateProviderPatch({ ...f, scopes: 'openid' }, p)).toEqual({ scopes: 'openid', extra_config: { prompt: 'login' } });
+    expect(providerTestForm(f, p).extra_config).toEqual({ prompt: 'login' });
   });
   test('create: an OIDC provider with the network policy in extra_config', () => {
     const req = createProviderRequest({ ...providerFormOf(null), name: ' corp ', clientId: 'c', allowLocal: true, caCertPath: ' /ca.pem ' });
@@ -100,6 +111,9 @@ describe('mapping rules', () => {
     expect(deleteRuleText(rule(), [ENG], [GOOGLE, open])).toMatch(/^New people who match only this rule cannot sign in for the first time, except with Okta, which lets in people that no rule matches\. They do not get the group engineering/);
     expect(deleteRuleText(rule({ provider_id: 2 }), [ENG], [GOOGLE, open])).toMatch(/^New people still sign in with Okta, which lets in people that no rule matches\. They do not get the group engineering/);
     expect(deleteRuleText(rule({ provider_id: 1 }), [ENG], [GOOGLE, open])).toMatch(/^New people who match only this rule cannot sign in for the first time\./);
+    // Refused stored settings let no one in.
+    const refused = { ...open, extra_config_refused: 'extra_config: unknown field `hd`' };
+    expect(deleteRuleText(rule({ provider_id: 2 }), [ENG], [GOOGLE, refused])).toMatch(/^New people who match only this rule cannot sign in for the first time\./);
   });
   test('the form: errors, and a request with null for all providers and email as the field of an email rule', () => {
     const f = ruleFormOf(null, [ENG]);

@@ -9,6 +9,7 @@ import { useTouched } from '../kit/useTouched';
 import { DialogStatus } from './DialogParts';
 import { failureSentence } from './errorText';
 import {
+  droppedSettings,
   MATCH_TYPES,
   matchPlaceholder,
   providerErrors,
@@ -126,6 +127,13 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
           action={<IconButton label="Copy Callback URL" icon="copy" onPress={() => void copy(callbackUrl, 'Callback URL copied')} />}
         />
       </BoxedGroup>
+      {saved?.extra_config_refused && (
+        <div className="next-dialog-note">
+          <StatusText tone="warn">
+            {`The stored settings are refused, so no one can sign in with this provider: ${saved.extra_config_refused}. Saving keeps the known settings and drops these keys: ${droppedSettings(saved).join(', ') || 'none'}`}
+          </StatusText>
+        </div>
+      )}
       <BoxedGroup title="Network" caption="A CA certificate file is optional: a PEM file on the proxy host, for an identity provider whose certificate a private CA signs. The proxy trusts it in addition to the public roots">
         <CheckRow
           title="Allow http:// and private addresses"

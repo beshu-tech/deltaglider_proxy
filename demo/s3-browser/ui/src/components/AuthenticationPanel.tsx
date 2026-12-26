@@ -29,7 +29,7 @@ import FormField from './FormField';
 import IamSourceBanner from './IamSourceBanner';
 import MappingRuleRow from './MappingRuleRow';
 import MaskedSecretInput from './MaskedSecretInput';
-import { savingClearsTheSecret, withNetworkPolicy } from '../providerSecret';
+import { savingClearsTheSecret, splitSettings, withNetworkPolicy } from '../providerSecret';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../queries/keys';
 import { ApiError } from '../errorHandling';
@@ -342,7 +342,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                 {p.display_name || p.name}
               </div>
               <div style={{ fontSize: 11, color: colors.TEXT_MUTED }}>
-                {p.provider_type} {p.enabled ? '' : '(disabled)'}
+                {p.provider_type} {p.enabled ? '' : '(disabled)'} {p.extra_config_refused ? '(settings refused)' : ''}
               </div>
             </button>
             </div>
@@ -613,7 +613,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
     const v = provider?.extra_config?.ca_cert_path;
     return typeof v === 'string' ? v : '';
   });
-  // The server's save-time refusal (422), shown in the form, not as a toast.
+  // The server's save-time refusal (400 or 422), shown in the form, not as a toast.
   const [saveRefusal, setSaveRefusal] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
@@ -686,7 +686,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       onSaved();
     } catch (e) {
       if (isStaleVersion(e)) setStale(true);
-      else if (e instanceof ApiError && e.status === 422 && e.detail) setSaveRefusal(e.detail);
+      else if (e instanceof ApiError && (e.status === 400 || e.status === 422) && e.detail) setSaveRefusal(e.detail);
       else message.error(plainError(e, 'The proxy could not save the provider.').text);
     } finally {
       setSaving(false);
@@ -810,6 +810,15 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         />
       </FormField>
 
+      {provider?.extra_config_refused && (
+        <Alert
+          type="warning"
+          showIcon
+          title="The stored settings are refused"
+          description={`No one can sign in with this provider: ${provider.extra_config_refused}. Saving keeps the known settings and drops these keys: ${splitSettings(provider.extra_config).dropped.join(', ') || 'none'}.`}
+          style={{ marginBottom: SPACE.sm }}
+        />
+      )}
       {stale && <StaleRowAlert what="provider" onReload={onReload} />}
       {saveRefusal && (
         <Alert
