@@ -170,9 +170,7 @@ pub async fn oauth_authorize(
     tracing::info!("OAuth authorize request for provider '{}'", provider_name);
     let ext_auth = match &state.external_auth {
         Some(ea) => ea,
-        None => {
-            return AdminError::no_match("external auth is not configured").into_response();
-        }
+        None => return failure_page(SignInFailure::NotSetUp),
     };
 
     let next_url = params.next.and_then(|n| sanitize_next_param(&n));
@@ -1516,8 +1514,9 @@ pub(super) fn publish_provider_set(
 
 /// THE sign-in gate of the handlers, under the held DB lock: the current row
 /// of `name` and the `loaded` provider pass [`admit_sign_in`], or the
-/// sign-in fails closed. A stale provider set is republished; the caller runs
-/// the returned discovery after the lock is released.
+/// sign-in fails closed. A provider set that does not match the row is
+/// republished (a republish ends every pending flow); the caller runs the
+/// returned discovery after the lock is released.
 fn gate_sign_in(
     state: &AdminState,
     db: &crate::config_db::ConfigDb,
@@ -1532,9 +1531,19 @@ fn gate_sign_in(
         Ok(admitted) => Ok(admitted.clone()),
         Err(blocked) => {
             tracing::warn!("Sign-in through provider '{name}' refused: {blocked}");
-            let discovery = match blocked {
-                SignInBlocked::Stale => publish_provider_set(state, db).ok().flatten(),
-                _ => None,
+            // `loaded` may be older than the set (a rebuild during the token
+            // exchange): reload only when the set itself differs from the row.
+            let current = state
+                .external_auth
+                .as_ref()
+                .and_then(|e| e.get_provider(name));
+            let set_differs = blocked == SignInBlocked::Stale
+                && crate::iam::external_auth::admit_sign_in(row.as_ref(), current.as_deref())
+                    .is_err();
+            let discovery = if set_differs {
+                publish_provider_set(state, db).ok().flatten()
+            } else {
+                None
             };
             Err((SignInFailure::NotSetUp, discovery))
         }
@@ -1783,6 +1792,7 @@ mod tests {
     };
     use axum::http::HeaderMap;
     use axum::http::{header, StatusCode};
+    use std::sync::Arc;
 
     #[test]
     fn added_groups_are_the_merged_groups_the_user_did_not_hold() {
@@ -1858,6 +1868,79 @@ mod tests {
             !body.contains("access_denied") && !body.contains("the user said no"),
             "{body}"
         );
+    }
+
+    /// External sign-in not set up at all: the plain page, never JSON.
+    #[tokio::test]
+    async fn authorize_without_external_auth_answers_the_plain_page() {
+        use axum::response::IntoResponse;
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::api::admin::AdminState::for_tests(dir.path()).await;
+        let response = super::oauth_authorize(
+            axum::extract::State(state),
+            crate::api::admin::extract::PeerInfo(None),
+            crate::api::admin::extract::AdminPath("corp".to_string()),
+            crate::api::admin::extract::AdminQuery(super::OAuthAuthorizeQuery { next: None }),
+            HeaderMap::new(),
+        )
+        .await
+        .into_response();
+        let html = response.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html");
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert!(html, "{}", String::from_utf8_lossy(&body));
+        assert!(String::from_utf8_lossy(&body).contains("This sign-in provider is not available."));
+    }
+
+    /// A row that changed while a callback was in flight refuses the
+    /// callback; a provider set that already matches the row is not reloaded.
+    #[tokio::test]
+    async fn the_gate_reloads_only_a_provider_set_that_differs_from_the_row() {
+        use crate::api::admin::row_version::CheckedRow;
+        use crate::config_db::auth_providers::{
+            CreateAuthProviderRequest, UpdateAuthProviderRequest,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = crate::api::admin::AdminState::for_tests(dir.path()).await;
+        let ext = Arc::new(crate::iam::external_auth::ExternalAuthManager::new());
+        Arc::get_mut(&mut state).unwrap().external_auth = Some(ext.clone());
+        let db = crate::config_db::ConfigDb::in_memory("gate-test").unwrap();
+        let req: CreateAuthProviderRequest = serde_json::from_value(serde_json::json!({
+            "name": "corp", "provider_type": "oidc", "client_id": "c",
+            "client_secret": "s", "issuer_url": "https://id.example.com",
+        }))
+        .unwrap();
+        let row = db.create_auth_provider(&req).unwrap();
+        ext.rebuild(&db.load_auth_providers().unwrap());
+        let in_flight = ext.get_provider("corp").unwrap();
+        let update: UpdateAuthProviderRequest =
+            serde_json::from_value(serde_json::json!({ "scopes": "openid" })).unwrap();
+        db.update_auth_provider(&CheckedRow::for_tests(row.id), &update)
+            .unwrap();
+
+        // The admin write rebuilt the set: the callback fails, nothing reloads.
+        ext.rebuild(&db.load_auth_providers().unwrap());
+        let current = ext.get_provider("corp").unwrap();
+        let refused = super::gate_sign_in(&state, &db, "corp", Some(&in_flight));
+        assert!(matches!(refused, Err((SignInFailure::NotSetUp, None))));
+        assert!(Arc::ptr_eq(&current, &ext.get_provider("corp").unwrap()));
+
+        // A write that skipped the rebuild: the gate reloads the set.
+        db.update_auth_provider(
+            &CheckedRow::for_tests(row.id),
+            &serde_json::from_value(serde_json::json!({ "scopes": "openid email" })).unwrap(),
+        )
+        .unwrap();
+        let stale = ext.get_provider("corp").unwrap();
+        let refused = super::gate_sign_in(&state, &db, "corp", Some(&stale));
+        assert!(matches!(refused, Err((SignInFailure::NotSetUp, Some(_)))));
+        let reloaded = ext.get_provider("corp").unwrap();
+        assert!(!Arc::ptr_eq(&stale, &reloaded));
+        assert_eq!(reloaded.scopes, "openid email");
     }
 
     #[test]

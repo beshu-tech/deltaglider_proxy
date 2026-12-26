@@ -226,7 +226,11 @@ pub async fn change_password(
 
 #[derive(Deserialize)]
 pub struct RecoverDbRequest {
+    #[serde(default)]
     config_db_key: String,
+    /// The name of `config_db_key` before r30: answered with the new name.
+    #[serde(default)]
+    candidate_password: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Default)]
@@ -247,6 +251,19 @@ pub async fn recover_db(
     headers: HeaderMap,
     AdminJson(body): AdminJson<RecoverDbRequest>,
 ) -> impl IntoResponse {
+    if body.candidate_password.is_some() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(RecoverDbResponse {
+                error: Some(
+                    "The field \"candidate_password\" is renamed: send the key as \"config_db_key\"."
+                        .into(),
+                ),
+                ..Default::default()
+            }),
+        )
+            .into_response();
+    }
     if !state.config_db_mismatch {
         return (
             StatusCode::NOT_FOUND,

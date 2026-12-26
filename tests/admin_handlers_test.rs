@@ -989,6 +989,24 @@ async fn recover_db_answers_only_under_a_mismatch() {
     create_user(&admin, &ep, "keeper", admin_perms()).await;
     let (code, v) = json_of(recover(&admin, KEY_GOOD).await.unwrap()).await;
     assert_eq!(code, StatusCode::NOT_FOUND, "no mismatch, no recovery: {v}");
+    // The field's earlier name gets its new name.
+    let (code, v) = json_of(
+        admin
+            .post(format!("{ep}/_/api/admin/recover-db"))
+            .json(&json!({ "candidate_password": KEY_GOOD }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+    let said = v.to_string();
+    assert!(
+        said.contains("candidate_password")
+            && said.contains("renamed")
+            && said.contains("config_db_key"),
+        "{v}"
+    );
 
     server
         .respawn_with_env(&[("DGP_CONFIG_DB_KEY", KEY_WRONG)])
