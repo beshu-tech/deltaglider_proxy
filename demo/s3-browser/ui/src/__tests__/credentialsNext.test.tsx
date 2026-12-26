@@ -62,7 +62,7 @@ test('Change IAM Mode: Continue runs the dry run, the review says the effect and
   expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
   expect(dialog).toHaveAccessibleDescription(/users, groups, providers and mapping rules that it does not list are deleted/);
   expect(dialog).not.toHaveAccessibleDescription(/signed in as/);
-  expect(within(dialog).getByText('Declarative IAM preview: 1 user to delete')).toBeInTheDocument();
+  expect(within(dialog).getByText('Declarative IAM preview: 1 user to delete.')).toBeInTheDocument();
   await user.click(verb);
   await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
   const put = http.callsTo('PUT', SECTION)[0];

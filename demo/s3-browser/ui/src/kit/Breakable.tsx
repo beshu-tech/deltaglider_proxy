@@ -1,4 +1,5 @@
 import { showText } from '../displayText';
+import { closeSentences } from '../closeSentences';
 import { Children, cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 
 const IDENTIFIER = /([A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)+)/;
@@ -45,4 +46,9 @@ export function breakableTree(node: ReactNode): ReactNode {
   if (el.type !== Fragment && (typeof el.type !== 'string' || !TEXT_TAGS.has(el.type))) return node;
   if (el.props.children === undefined) return node;
   return cloneElement(el, undefined, Children.map(el.props.children, breakableTree));
+}
+
+/** THE text of a dialog body (a message, a note, a warning): full stops closed, `breakableTree` applied. */
+export function dialogBody(node: ReactNode): ReactNode {
+  return breakableTree(closeSentences(node));
 }

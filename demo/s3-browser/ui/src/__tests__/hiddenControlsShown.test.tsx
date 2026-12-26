@@ -185,7 +185,7 @@ test('classic Alert: title and description show the marks', () => {
 
 test('classic confirm dialog: title and content show the marks', async () => {
   void confirmDialog({ title: `Delete ${EVIL_NAME}?`, content: `Delete “${EVIL_NAME}” for good` });
-  expect(await screen.findByText(`Delete “${MARKED_NAME}” for good`)).toBeInTheDocument();
+  expect(await screen.findByText(`Delete “${MARKED_NAME}” for good.`)).toBeInTheDocument();
   expect(leftoverControls()).toEqual([]);
 });
 

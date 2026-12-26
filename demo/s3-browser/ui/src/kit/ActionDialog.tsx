@@ -4,7 +4,7 @@ import { showText } from '../displayText';
 import { Button } from './Button';
 import { Dialog, type DialogTarget } from './Dialog';
 import { ReturnFocus } from './focus';
-import { breakableTree } from './Breakable';
+import { dialogBody } from './Breakable';
 import { useDropGuard, useLeaveGuard } from '../leaveGuard';
 import { useFormChanged } from '../formChanged';
 import { useBackClosesOverlay } from './overlayStack';
@@ -177,7 +177,7 @@ export function ActionDialog({ title, onEscape, escapeKeepsInput, cancel, action
                     {target.kind} <span className="kit-mono">{showText(target.name)}</span>
                   </p>
                 )}
-                {breakableTree(children)}
+                {dialogBody(children)}
               </div>
               {status}
             </div>

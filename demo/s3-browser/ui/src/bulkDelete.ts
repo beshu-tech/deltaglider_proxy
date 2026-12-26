@@ -44,7 +44,7 @@ const LARGE_DELETE_OBJECTS = 10_000;
  * counted: the exact number of objects, what the selection holds, and for a
  * large delete how it runs and how it stops.
  */
-export function bulkDeleteConfirm(s: DeletePlanSummary, target?: { kind: string; name: string }): { title: string; body: string[]; okText: string } {
+export function bulkDeleteConfirm(s: DeletePlanSummary, target?: { kind: string; name: string }): { title: string; target?: string; body: string[]; okText: string } {
   const objects = `${count(s.objects)} ${noun(s.objects, 'object')}`;
   const parts = [
     s.folders > 0 ? `${count(s.folders)} ${noun(s.folders, 'folder')}` : '',
@@ -54,7 +54,6 @@ export function bulkDeleteConfirm(s: DeletePlanSummary, target?: { kind: string;
     s.folders > 0
       ? [`You selected ${parts.join(' and ')}. With everything inside the ${noun(s.folders, 'folder')}, that is ${objects}. This cannot be undone.`]
       : [`This cannot be undone.`];
-  if (target) body.unshift(`${target.kind} ${target.name}`);
   if (s.objects >= LARGE_DELETE_OBJECTS) {
     body.push(
       `A delete this large can take several minutes. It runs on the server, so you can close this tab. The bucket shows how far it got.`,
@@ -63,6 +62,7 @@ export function bulkDeleteConfirm(s: DeletePlanSummary, target?: { kind: string;
   }
   return {
     title: `Delete ${objects} permanently?`,
+    ...(target ? { target: `${target.kind} ${target.name}` } : {}),
     body,
     okText: s.objects >= LARGE_DELETE_OBJECTS ? `Delete ${objects}` : 'Delete',
   };

@@ -97,7 +97,7 @@ describe('Backend: proxy encryption', () => {
     expect(screen.getByText(/If you lose this key, the encrypted objects are unrecoverable/)).toBeInTheDocument();
     expect(screen.getByText(/DGP_BACKEND_HETZNER_FSN1_ENCRYPTION_KEY/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
-    expect(screen.getByText('Confirm that you stored the key')).toBeInTheDocument();
+    expect(screen.getByText('Confirm that you stored the key.')).toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: /I stored this key safely/ }));
     await user.click(screen.getByRole('button', { name: 'Review' }));
     // The review: the conversion count, the versioning note and the purge box.
@@ -166,7 +166,7 @@ describe('Backend: the other modes and the downgrade', () => {
     backendDialog();
     await user.click(screen.getByRole('radio', { name: /AWS KMS/ }));
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
-    expect(screen.getByText('Enter the KMS key ARN or alias')).toBeInTheDocument();
+    expect(screen.getByText('Enter the KMS key ARN or alias.')).toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: /KMS Key ARN or Alias/ }), 'alias/prod');
     await user.click(screen.getByRole('checkbox', { name: /Enable S3 bucket keys/ }));
     await user.click(screen.getByRole('button', { name: 'Review' }));
@@ -344,7 +344,7 @@ describe('Bucket', () => {
     const tail = screen.getByRole('textbox', { name: /Last 6 Characters of the Key/ });
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
     await user.type(tail, 'zzzzzz');
-    expect((await screen.findAllByText('These are not the last 6 characters of the key')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('These are not the last 6 characters of the key.')).length).toBeGreaterThan(0);
     await user.clear(tail);
     await user.type(tail, key.slice(-6));
     expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();

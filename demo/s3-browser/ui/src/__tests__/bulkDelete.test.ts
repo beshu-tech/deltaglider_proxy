@@ -20,6 +20,12 @@ test('the message after the start, a cancel, or an empty selection', () => {
   });
 });
 
+test('the target line of a delete confirmation is its own field: a name, not a sentence', () => {
+  const plan = bulkDeleteConfirm({ objects: 1, folders: 0, files: 1 }, { kind: 'Object', name: 'a.txt' });
+  assert.equal(plan.target, 'Object a.txt');
+  assert.deepEqual(plan.body, ['This cannot be undone.']);
+});
+
 test('the delete confirmation gives the exact count, and explains a large delete', () => {
   assert.deepEqual(bulkDeleteConfirm({ objects: 2, folders: 0, files: 2 }), {
     title: 'Delete 2 objects permanently?',

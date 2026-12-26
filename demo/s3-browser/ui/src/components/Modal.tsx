@@ -1,19 +1,20 @@
 /* eslint-disable react-refresh/only-export-components -- a component with the static dialogs of AntD */
 import { Modal as AntModal, type ModalFuncProps, type ModalProps } from 'antd';
 import { showTree } from '../displayText';
+import { closeSentences } from '../closeSentences';
 
 type Func = (config: ModalFuncProps) => ReturnType<typeof AntModal.confirm>;
 
 /** The static dialogs whose `onOk` has not settled: each one waits on its action. */
 const running = new Set<{ destroy: () => void }>();
 
-/** A static dialog (`confirm`, `info`, …): its title and content show the hidden controls of a name; one whose `onOk` runs is tracked. */
+/** A static dialog (`confirm`, `info`, …): its title and content show the hidden controls of a name, and its content ends in a full stop; one whose `onOk` runs is tracked. */
 const shown = (open: Func): Func => (config) => {
   // `instance` is read by onOk only after open() returns.
   const instance: ReturnType<Func> = open({
     ...config,
     title: showTree(config.title),
-    content: showTree(config.content),
+    content: closeSentences(showTree(config.content)),
     onOk: config.onOk
       ? (...args) => {
           const result = config.onOk!(...args);
@@ -37,7 +38,7 @@ function destroyRunning(): void {
 
 /** THE classic dialog: the title, and the title and content of a static one, show the hidden controls of a name. The raw AntD Modal is for modalFocus.ts and the tests. */
 function ModalView(props: ModalProps) {
-  return <AntModal {...props} title={showTree(props.title)} />;
+  return <AntModal {...props} title={showTree(props.title)}>{closeSentences(props.children, false)}</AntModal>;
 }
 
 // Looked up at call time: modalFocus.ts replaces the AntD statics once at start-up.

@@ -21,11 +21,15 @@ export function confirmDelete(content: string, onOk: () => unknown): void {
  * The bulk-delete confirmation, after the selection is counted: resolves
  * `true` on the OK button, `false` on Cancel or close.
  */
-export function confirmDeletePlan(c: { title: string; body: string[]; okText: string }): Promise<boolean> {
+export function confirmDeletePlan(c: { title: string; target?: string; body: string[]; okText: string }): Promise<boolean> {
   return new Promise((resolve) => {
     Modal.confirm({
       title: c.title,
-      content: c.body.map((text, i) => createElement('p', { key: i, style: { margin: i ? '8px 0 0' : 0 } }, text)),
+      // The target line is a name, not a sentence: no full stop (closeSentences skips a `p` of class `target`).
+      content: [
+        ...(c.target ? [createElement('p', { key: 'target', className: 'target', style: { margin: 0 } }, c.target)] : []),
+        ...c.body.map((text, i) => createElement('p', { key: i, style: { margin: i || c.target ? '8px 0 0' : 0 } }, text)),
+      ],
       okText: c.okText,
       okButtonProps: { danger: true },
       autoFocusButton: 'cancel',

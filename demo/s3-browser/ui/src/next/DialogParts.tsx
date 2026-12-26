@@ -1,14 +1,14 @@
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { Icon } from '../kit/Icon';
-import { breakableTree } from '../kit/Breakable';
+import { dialogBody } from '../kit/Breakable';
 import { splitLinkSegments } from '../linkifyDocUrl';
 
 /** A note under the fields of a dialog: a hyphenated name in it stays whole on a line. `error`: the note is an error. */
 export function Note({ id, role, error, children }: { id?: string; role?: 'status' | 'alert'; error?: boolean; children: ReactNode }) {
   return (
     <p id={id} role={role} className={error ? 'next-dialog-note kit-dialog__error' : 'next-dialog-note'}>
-      {breakableTree(children)}
+      {dialogBody(children)}
     </p>
   );
 }
@@ -34,7 +34,7 @@ export function DialogError({ children }: { children: ReactNode }) {
   useEffect(() => {
     ref.current?.scrollIntoView?.({ block: 'nearest' });
   }, []);
-  return <p ref={ref} role="alert" className="next-dialog-note kit-dialog__error">{breakableTree(children)}</p>;
+  return <p ref={ref} role="alert" className="next-dialog-note kit-dialog__error">{dialogBody(children)}</p>;
 }
 
 /** The busy line, the error or a plain notice (a choice of the user is no error) of a form dialog: one place each, announced. */
@@ -49,7 +49,7 @@ export function Callout({ id, children }: { id?: string; children: string }) {
   return (
     <p id={id} className="next-callout">
       <Icon name="warning" />
-      <span>{breakableTree(children)}</span>
+      <span>{dialogBody(children)}</span>
     </p>
   );
 }
