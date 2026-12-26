@@ -324,8 +324,8 @@ struct ManifestEntry {
 
 /// Parses `secrets.json`; the single-backend fields of older backups are refused.
 fn parse_backup_secrets(bytes: &[u8]) -> Result<BackupSecrets, String> {
-    let doc: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|e| format!("malformed JSON: {e}"))?;
+    let doc: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|e| crate::config_db::restore::json_file_error("secrets.json", "", &e))?;
     for (old, new) in [
         ("storage", "storage_backends"),
         ("backend_encryption", "backend_encryption_named"),
@@ -1781,7 +1781,7 @@ fn verify_manifest(
             StatusCode::BAD_REQUEST,
             "parse_manifest",
             "manifest.json",
-            format!("malformed JSON: {e}"),
+            crate::config_db::restore::json_file_error("manifest.json", "", &e),
         )
     })?;
     let ver = manifest
@@ -3184,7 +3184,7 @@ storage:
 
         let (_, stage, detail) = bad(files(&[("manifest.json", b"{")]));
         assert_eq!(stage, "parse_manifest");
-        assert!(detail.starts_with("malformed JSON"), "{detail}");
+        assert_eq!(detail, "manifest.json is not valid JSON.");
 
         let (_, stage, detail) = bad(files(&[("manifest.json", &manifest(2, &[]))]));
         assert_eq!(stage, "parse_manifest");

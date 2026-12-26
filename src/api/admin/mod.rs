@@ -14,7 +14,7 @@ mod delta_efficiency;
 mod error;
 mod event_outbox;
 pub mod external_auth;
-mod extract;
+pub(crate) mod extract;
 pub(crate) mod filter_preview;
 mod job_runs;
 pub(crate) mod job_start;

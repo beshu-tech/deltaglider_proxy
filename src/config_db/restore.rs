@@ -143,26 +143,47 @@ pub struct ImportResult {
 /// Release that still converts a backup whose users carry no `id`.
 const BACKUP_ID_CONVERTER_RELEASE: &str = "2.2.3";
 
+/// The sentence for a backup JSON file that does not parse: a syntax error says so (the line only when
+/// the file has several), a data error names the field by its path, as the admin API does.
+pub(crate) fn json_file_error(what: &str, path: &str, e: &serde_json::Error) -> String {
+    if e.is_syntax() || e.is_eof() {
+        let at = if e.line() > 1 {
+            format!(" (line {}, column {})", e.line(), e.column())
+        } else {
+            String::new()
+        };
+        return format!("{what} is not valid JSON{at}.");
+    }
+    crate::api::admin::extract::data_error_sentence(
+        path,
+        &crate::api::admin::extract::strip_position(e),
+    )
+}
+
 /// Parse an IAM backup. A user without `id` (a backup from before the id was
 /// exported) is refused with a message that names the release that converts it.
 pub fn parse_iam_backup(bytes: &[u8]) -> Result<IamBackup, String> {
-    match serde_json::from_slice::<IamBackup>(bytes) {
-        Ok(b) => Ok(b),
-        Err(e) => {
-            let missing_id = serde_json::from_slice::<serde_json::Value>(bytes)
-                .ok()
-                .and_then(|v| v.get("users")?.as_array().cloned())
-                .is_some_and(|us| us.iter().any(|u| u.get("id").is_none()));
-            if missing_id {
-                Err(format!(
-                    "this backup has no user ids (it comes from an old release). Restore it with \
-                     release {BACKUP_ID_CONVERTER_RELEASE}, export a new backup there, and restore \
-                     that backup here"
-                ))
-            } else {
-                Err(format!("malformed IAM backup JSON: {e}"))
-            }
-        }
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let parsed = serde_path_to_error::deserialize::<_, IamBackup>(&mut de);
+    let failed = match parsed {
+        Ok(b) => match de.end() {
+            Ok(()) => return Ok(b),
+            Err(e) => ("".to_string(), e),
+        },
+        Err(e) => (e.path().to_string(), e.into_inner()),
+    };
+    let missing_id = serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|v| v.get("users")?.as_array().cloned())
+        .is_some_and(|us| us.iter().any(|u| u.get("id").is_none()));
+    if missing_id {
+        Err(format!(
+            "this backup has no user ids (it comes from an old release). Restore it with \
+             release {BACKUP_ID_CONVERTER_RELEASE}, export a new backup there, and restore \
+             that backup here"
+        ))
+    } else {
+        Err(json_file_error("The IAM backup", &failed.0, &failed.1))
     }
 }
 
@@ -1041,6 +1062,28 @@ mod backup_parse_tests {
         let ok = br#"{"version":2,"users":[{"id":4,"name":"alice","access_key_id":"A","secret_access_key":"a","enabled":true,"permissions":[],"group_ids":[]}],"groups":[]}"#;
         assert_eq!(parse_iam_backup(ok).unwrap().users[0].id, 4);
         let junk = parse_iam_backup(b"{").err().unwrap();
-        assert!(junk.contains("malformed"), "{junk}");
+        assert_eq!(junk, "The IAM backup is not valid JSON.");
+    }
+
+    /// R29-3: a misspelled field is named by its path; a one-line file gets no line and column.
+    #[test]
+    fn a_misspelled_field_is_named_by_its_path_without_line_and_column() {
+        let bad = br#"{"version":2,"users":[{"id":4,"name":"a","access_key_id":"A","secret_access_key":"a","enabled":true,"permissions":[{"id":1,"effect":"Allow","actions":["read"],"resources":["*"],"conditoins":{}}],"group_ids":[]}],"groups":[]}"#;
+        let err = parse_iam_backup(bad).err().expect("refused");
+        assert!(
+            err.starts_with("The field \"users[0].permissions[0].conditoins\" is not known here."),
+            "{err}"
+        );
+        assert!(!err.contains("line ") && !err.contains("column"), "{err}");
+        let missing = br#"{"version":2,"users":[{"id":4,"enabled":true,"permissions":[],"group_ids":[]}],"groups":[]}"#;
+        let err = parse_iam_backup(missing).err().expect("refused");
+        assert!(
+            err.contains("The field \"users[0].name\" is required."),
+            "{err}"
+        );
+        let multi = parse_iam_backup(b"{\n\"version\": 2,\n oops")
+            .err()
+            .unwrap();
+        assert!(multi.contains("line 3"), "{multi}");
     }
 }

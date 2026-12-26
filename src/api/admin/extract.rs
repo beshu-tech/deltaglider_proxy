@@ -55,7 +55,7 @@ pub fn input_error_message(field: &str, rule: &str) -> String {
 
 /// serde_json's Display appends " at line L column C"; drop it, the admin
 /// caller wants the rule.
-fn strip_position(e: &serde_json::Error) -> String {
+pub(crate) fn strip_position(e: &serde_json::Error) -> String {
     let full = e.to_string();
     let suffix = format!(" at line {} column {}", e.line(), e.column());
     full.strip_suffix(&suffix).unwrap_or(&full).to_string()
