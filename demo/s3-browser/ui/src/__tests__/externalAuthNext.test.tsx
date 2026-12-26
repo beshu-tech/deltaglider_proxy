@@ -125,7 +125,7 @@ test('Disable the last enabled provider: the confirmation says no external sign-
   view();
   await user.click(within(await menu('Google')).getByRole('menuitem', { name: 'Disable Provider…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Disable Google?' });
-  expect(ask).toHaveTextContent('No other provider is enabled, so no one can sign in with an external account after this');
+  expect(ask).toHaveTextContent('No other provider is enabled, so no one can sign in with an external account after this.');
   expect(http.callsTo('PUT', `${API}/providers/1`)).toHaveLength(0);
   await user.click(within(ask).getByRole('button', { name: 'Disable Provider' }));
   await waitFor(() => expect(http.callsTo('PUT', `${API}/providers/1`)[0]?.body).toEqual({ enabled: false }));

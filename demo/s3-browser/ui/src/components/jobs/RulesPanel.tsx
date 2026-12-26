@@ -72,7 +72,7 @@ import { carryRuleUids, ruleUid } from '../../ruleUid';
 import { filterItems } from '../../masterDetailFilter';
 import ListFilter from '../ListFilter';
 import { listCount } from '../../utils';
-import { tickPeriodMs, useNow } from '../../hooks/useNow';
+import { useNow } from '../../hooks/useNow';
 import { qk } from '../../queries/keys';
 import { isGone } from '../../adminFailure';
 import { useJobs } from '../../queries/jobs';
@@ -293,7 +293,7 @@ const MENU_CONFIRM: Record<MenuAction, (row: JobRow) => RowActionConfirm> = {
 function LastRunCell({ row, schedulerOn }: { row: JobRow; schedulerOn: boolean }) {
   const { navigate } = useNavigation();
   const live = isActiveJobStatus(row.status);
-  const now = useNow(live ? 1000 : tickPeriodMs(3600));
+  const now = useNow(live ? 1000 : 30_000);
   const cell = lastRunCell(row, now / 1000);
   const next = nextRunText(row, now, row.kind === 'lifecycle' ? schedulerOn : true);
   const deferred = deferredText(row);

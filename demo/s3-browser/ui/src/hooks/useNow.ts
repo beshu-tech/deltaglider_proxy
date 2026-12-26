@@ -33,7 +33,8 @@ export function tickPeriodMs(ageSec: number): number {
   return 300_000;
 }
 
-/** Current time in ms, rounded down to `periodMs`, refreshed every `periodMs`. */
+/** The exact time in ms; the component renders again every `periodMs`, so the text moves without a data poll. */
 export function useNow(periodMs = 1000): number {
-  return useSyncExternalStore(subscribe, () => Math.floor(Date.now() / periodMs)) * periodMs;
+  useSyncExternalStore(subscribe, () => Math.floor(Date.now() / periodMs));
+  return Date.now();
 }

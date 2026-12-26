@@ -3,6 +3,7 @@ import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule, ProviderTes
 import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy } from '../providerSecret';
 import { v } from '../validation';
 import { fieldSentence } from './usersView';
+import { sentenceText } from './errorText';
 import { formatDate } from '../dateTime';
 import { quantity as plural } from '../utils';
 
@@ -128,7 +129,7 @@ const NO_EXTERNAL = 'No other provider is enabled, so no one can sign in with an
 export function disableProviderText(p: AuthProvider, all: AuthProvider[]): string {
   const out = [`No one can sign in with ${providerLabel(p)} until it is enabled again. Sessions that are open now stay until they end`];
   if (lastEnabled(p, all)) out.push(NO_EXTERNAL);
-  return out.join('. ');
+  return sentenceText(out.join('. '));
 }
 
 /** Delete: the database deletes the provider's mapping rules and sign-in links with it (ON DELETE CASCADE); the users stay. */
@@ -139,7 +140,7 @@ export function deleteProviderText(p: AuthProvider, all: AuthProvider[], rules: 
   if (r > 0) out.push(`${plural(r, 'mapping rule')} for this provider ${r === 1 ? 'is' : 'are'} deleted with it`);
   if (i > 0) out.push(`The sign-in links of ${plural(i, 'person', 'people')} to it are deleted. Their users stay`);
   if (lastEnabled(p, all)) out.push(NO_EXTERNAL);
-  return out.join('. ');
+  return sentenceText(out.join('. '));
 }
 
 export type MatchType = 'email_glob' | 'email_domain' | 'email_exact' | 'email_regex' | 'claim_value';

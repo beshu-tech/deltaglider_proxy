@@ -9,7 +9,7 @@
  * restores them by destination name and field.
  */
 import { DESTINATIONS_HELP, ENABLE_HELP, RETENTION_HELP } from './eventDeliveryTexts';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Space, Switch, Typography } from 'antd';
 import { Alert } from './Alert';
 import { ApiOutlined } from '@ant-design/icons';
@@ -77,11 +77,14 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
   const seqRef = useRef(0);
   const nextId = useMemo(() => () => `r${seqRef.current++}`, []);
   const [destinationFilter, setDestinationFilter] = useState('');
+  // What the server holds, for `toPayload` (it runs inside the editor hook, before `baseline` exists).
+  const baselineRef = useRef<WebhookFormState>(EMPTY_FORM);
 
   const {
     value: form,
     setValue: setForm,
     isDirty,
+    baseline,
     discard,
     loading,
     loadError,
@@ -102,10 +105,11 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
     // Guarded runApply below blocks on validation failure, so this only runs
     // for a valid form; `{}` is the unreachable type-non-null fallback.
     toPayload: (v) => {
-      const res = buildPayloadFromForm(v);
+      const res = buildPayloadFromForm(v, baselineRef.current);
       return res.ok ? (res.body as AdvancedSectionWebhookBody) : {};
     },
   });
+  baselineRef.current = baseline;
 
   // Live delivery status strip (best-effort, read-only: a failure hides it).
   const outboxQuery = useEventOutboxSummary();
@@ -128,11 +132,16 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
   ) => setForm((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
 
   // Live, non-blocking validation preview.
+  // A field that is still empty is said after Apply is tried, not while the row is new.
+  const [applyTried, setApplyTried] = useState(false);
+  useEffect(() => {
+    if (!isDirty) setApplyTried(false);
+  }, [isDirty]);
   const liveErrors = useMemo(() => {
     if (!isDirty) return [];
-    const res = buildPayloadFromForm(form);
-    return res.ok ? [] : res.errors;
-  }, [form, isDirty]);
+    const res = buildPayloadFromForm(form, baseline);
+    return res.ok ? [] : applyTried ? res.errors : res.errors.filter((e) => !res.unfilled.includes(e));
+  }, [form, baseline, isDirty, applyTried]);
 
   // Field checks (validation framework): the number fields keep what was
   // typed and say what is wrong (UX harvest D9); URLs and durations say it
@@ -142,13 +151,15 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
   const numbers = useFieldValidation();
   const inline = useFieldValidation();
   const runApply = () => {
+    setApplyTried(true);
     inline.submit();
     const numbersOk = numbers.submit();
-    const res = buildPayloadFromForm(form);
+    const res = buildPayloadFromForm(form, baseline);
     if (!res.ok || !numbersOk) return; // errors already shown via liveErrors and the fields
     editorRunApply();
   };
   const discardAll = () => {
+    setApplyTried(false);
     discard();
     numbers.reset();
     inline.reset();

@@ -152,3 +152,12 @@ test('R18-2: the filter keeps the destinations that match and says when none doe
   await user.type(filter, 'zzz');
   expect(await screen.findByText(/No destination matches “zzz”/)).toBeInTheDocument();
 });
+
+test('R30-11: a new destination shows no "needs a URL" until Apply is tried', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<WebhookDeliveryPanel />);
+  await user.click(await screen.findByRole('button', { name: /Add destination/ }));
+  expect(screen.queryByText(/needs a URL/)).toBeNull();
+  await user.click(await screen.findByRole('button', { name: /Review & apply/ }));
+  expect(await screen.findByText(/needs a URL/)).toBeInTheDocument();
+});

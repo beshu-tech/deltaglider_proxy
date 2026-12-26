@@ -440,18 +440,22 @@ export default function ObjectTable({
     // With `virtual`, offscreen rows have no DOM node, so use the table's
     // scrollTo({key}) instead of querySelector + scrollIntoView.
     let inner = 0;
+    // The element that has the focus when the cursor moves: a later move of the focus to another element is not ours to undo.
+    const focusAtMove = document.activeElement;
     const id = requestAnimationFrame(() => {
       tableRef.current?.scrollTo?.({ key: cursorKey });
-      // Roving focus: when a row, or nothing, has the focus, the focus follows the
-      // cursor, so a screen reader announces the row the arrows moved to.
-      const root = scrollContainerRef.current;
-      const active = document.activeElement;
-      const onRow = active instanceof HTMLElement && active.classList.contains('ant-table-row') && root?.contains(active);
-      // Main holds focus after a folder change (focusOnNavigate): the rows take it back with the cursor.
-      const onMain = active instanceof HTMLElement && active === root?.closest('main');
-      if (root && (onRow || onMain || active === null || active === document.body)) {
-        inner = requestAnimationFrame(() => rowElement(root, cursorKey)?.focus({ preventScroll: true }));
-      }
+      inner = requestAnimationFrame(() => {
+        // Roving focus: when a row, or nothing, has the focus, the focus follows the
+        // cursor, so a screen reader announces the row the arrows moved to.
+        const root = scrollContainerRef.current;
+        const active = document.activeElement;
+        const lost = active === null || active === document.body;
+        if (!root || (!lost && active !== focusAtMove)) return;
+        const onRow = active instanceof HTMLElement && active.classList.contains('ant-table-row') && root.contains(active);
+        // Main holds focus after a folder change (focusOnNavigate): the rows take it back with the cursor.
+        const onMain = active instanceof HTMLElement && active === root.closest('main');
+        if (onRow || onMain || lost) rowElement(root, cursorKey)?.focus({ preventScroll: true });
+      });
     });
     // Both frames end with the cursor's move: a late focus on the old row would move the cursor back.
     return () => {

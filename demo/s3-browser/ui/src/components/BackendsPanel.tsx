@@ -376,6 +376,26 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
     }
   };
 
+  /** One validated write of `default_backend`; the confirm host asks for downgrades first. */
+  const makeDefaultBackend = async (name: string) => {
+    try {
+      const body = { default_backend: name };
+      const { version } = await getSectionVersioned('storage');
+      const dry = await dryRunSection('storage', body);
+      if (dry.cancelled) return;
+      const result = await applySection(qc, 'storage', body, version, dry.confirm);
+      if (!result.ok) {
+        setSaveResult({ ok: false, message: result.error || 'The proxy did not change the default backend.' });
+        return;
+      }
+      setSaveResult({ ok: true, message: [`Backend '${name}' is now the default`, persistFailureText(result)].filter(Boolean).join('. ') });
+      await refresh();
+    } catch (e) {
+      if (e instanceof StorageAskCancelled) return;
+      setSaveResult({ ok: false, message: sectionApplyErrorText(e, 'The proxy did not change the default backend.') });
+    }
+  };
+
   // Server-side probe: exercises the SERVER's credentials + endpoint +
   // network (the client-side test never could test creds — the exact class
   // of silent breakage that hid the unpopulated-B2-secrets incident).
@@ -643,11 +663,15 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                   <RowActionsMenu
                     label={`More actions for backend ${b.name}`}
                     actions={[
+                      ...(b.name === defaultBackend
+                        ? []
+                        : [{ key: 'default', label: 'Make default backend', icon: <CheckCircleOutlined />, onSelect: () => makeDefaultBackend(b.name) }]),
                       {
                         key: 'remove',
-                        label: 'Remove backend…',
+                        label: b.name === defaultBackend ? 'Remove backend… (make another backend the default first)' : 'Remove backend…',
                         icon: <DeleteOutlined />,
-                        danger: true,
+                        danger: true as const,
+                        disabled: b.name === defaultBackend,
                         confirm: removeConfirm(b.name),
                         onSelect: () => removeBackend(b.name),
                       },

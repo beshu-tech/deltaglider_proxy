@@ -254,6 +254,8 @@ const NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 interface ValidationResult {
   ok: boolean;
   errors: string[];
+  /** The errors (a subset of `errors`) that only say a required field is still empty. */
+  unfilled: string[];
   /** Wire body for the section PUT, only present when ok. */
   body?: AdvancedSectionWebhookBody;
 }
@@ -267,8 +269,12 @@ function maskedSecrets(d: DestinationRow): string[] {
   ].filter(Boolean);
 }
 
-function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string[]): string[] {
+function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string[], unfilled: string[]): string[] {
   const errors: string[] = [];
+  const empty = (text: string) => {
+    errors.push(text);
+    unfilled.push(text);
+  };
   const name = d.name.trim();
   const label = `Destination "${name || '(no name)'}"`;
   if (!NAME_RE.test(name)) {
@@ -287,7 +293,7 @@ function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string
   if (d.type === 'webhook') {
     if (d.urlMasked) {
       // The stored URL: the server checks it.
-    } else if (!url) errors.push(`${label} needs a URL.`);
+    } else if (!url) empty(`${label} needs a URL.`);
     else if (!URL_RE.test(url)) errors.push(`${label}: "${url}" is not a valid http(s) URL.`);
     else if (!allowLocal && /^http:\/\//i.test(url)) {
       errors.push(`${label} uses http://. Use https://, or turn on Allow local receivers.`);
@@ -309,11 +315,11 @@ function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string
       errors.push(`${label}: two headers have the same name.`);
     }
   } else if (d.slackConnect === 'webhook') {
-    if (!d.urlMasked && !url) errors.push(`${label} needs the Slack Incoming Webhook URL.`);
+    if (!d.urlMasked && !url) empty(`${label} needs the Slack Incoming Webhook URL.`);
     else if (!d.urlMasked && !URL_RE.test(url)) errors.push(`${label}: the Incoming Webhook URL is not a valid URL.`);
   } else {
-    if (!d.channel.trim()) errors.push(`${label} needs a channel.`);
-    if (!d.botTokenMasked && !d.botToken.trim()) errors.push(`${label} needs a bot token.`);
+    if (!d.channel.trim()) empty(`${label} needs a channel.`);
+    if (!d.botTokenMasked && !d.botToken.trim()) empty(`${label} needs a bot token.`);
   }
   return errors;
 }
@@ -348,14 +354,20 @@ function destinationToWire(d: DestinationRow): EventDestinationWire {
   return out;
 }
 
-/** Validate the form and build the section PUT body. */
-export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
+const SCALAR_KEYS = [
+  'enabled', 'allow_local', 'tick_interval', 'batch_size', 'request_timeout', 'max_attempts', 'retry_base',
+  'retry_max', 'stale_claim_after', 'delivered_retention', 'delivered_max_rows', 'prune_batch',
+] as const;
+
+/** Validate the form and build the section PUT body: a merge patch, so a scalar that still equals `baseline` (what the server holds) is not sent. */
+export function buildPayloadFromForm(form: WebhookFormState, baseline: WebhookFormState): ValidationResult {
   const errors: string[] = [];
+  const unfilled: string[] = [];
   if (form.enabled && form.destinations.length === 0) {
     errors.push('Delivery is on but there is no destination. Add one, or turn delivery off.');
   }
   const names = form.destinations.map((d) => d.name.trim());
-  for (const d of form.destinations) errors.push(...destinationErrors(d, form.allow_local, names));
+  for (const d of form.destinations) errors.push(...destinationErrors(d, form.allow_local, names, unfilled));
 
   // The names are the field labels of the page: a message names a field the way the page does.
   const durations: Array<[string, string, DurationLimit]> = [
@@ -379,27 +391,19 @@ export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
   for (const [field, v, min] of numbers) {
     if (!Number.isInteger(v) || v < min) errors.push(`${field} must be an integer ≥ ${min}.`);
   }
-  if (errors.length > 0) return { ok: false, errors };
+  if (errors.length > 0) return { ok: false, errors, unfilled };
 
+  const sent: Record<string, string | number | boolean> = {};
+  for (const k of SCALAR_KEYS) {
+    const raw = form[k];
+    const value = typeof raw === 'string' ? raw.trim() : raw;
+    const was = baseline[k];
+    if (value !== (typeof was === 'string' ? was.trim() : was)) sent[k] = value;
+  }
   return {
     ok: true,
     errors: [],
-    body: {
-      event_delivery: {
-        enabled: form.enabled,
-        destinations: form.destinations.map(destinationToWire),
-        allow_local: form.allow_local,
-        tick_interval: form.tick_interval.trim(),
-        batch_size: form.batch_size,
-        request_timeout: form.request_timeout.trim(),
-        max_attempts: form.max_attempts,
-        retry_base: form.retry_base.trim(),
-        retry_max: form.retry_max.trim(),
-        stale_claim_after: form.stale_claim_after.trim(),
-        delivered_retention: form.delivered_retention.trim(),
-        delivered_max_rows: form.delivered_max_rows,
-        prune_batch: form.prune_batch,
-      },
-    },
+    unfilled: [],
+    body: { event_delivery: { ...sent, destinations: form.destinations.map(destinationToWire) } },
   };
 }
