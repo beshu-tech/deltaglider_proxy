@@ -8,6 +8,7 @@
 
 pub mod mapping;
 pub mod oidc;
+pub mod settings;
 pub mod types;
 
 use parking_lot::RwLock;
@@ -33,7 +34,7 @@ pub const SUPPORTED_PROVIDER_TYPE: &str = "oidc";
 pub fn validate_provider(
     provider_type: &str,
     issuer_url: Option<&str>,
-    extra_config: Option<&serde_json::Value>,
+    extra_config: Option<&settings::ProviderSettings>,
     check_files: bool,
 ) -> Result<(), String> {
     if provider_type != SUPPORTED_PROVIDER_TYPE {
@@ -162,7 +163,7 @@ impl ExternalAuthManager {
                             client_secret.clone(),
                             issuer_url.clone(),
                             config.scopes.clone(),
-                            config.extra_config.clone().unwrap_or(serde_json::json!({})),
+                            config.extra_config.clone().unwrap_or_default(),
                         );
                         providers.insert(config.name.clone(), Arc::new(provider));
                     } else {
@@ -485,7 +486,9 @@ mod tests {
     fn local_provider(name: &str, issuer: &str) -> AuthProviderConfig {
         let mut config = make_provider_config(name, true);
         config.issuer_url = Some(issuer.into());
-        config.extra_config = Some(serde_json::json!({ "allow_local": true }));
+        config.extra_config = Some(settings::ProviderSettings::of(
+            serde_json::json!({ "allow_local": true }),
+        ));
         config
     }
 

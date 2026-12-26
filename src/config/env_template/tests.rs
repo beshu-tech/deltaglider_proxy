@@ -607,7 +607,12 @@ fn a_frozen_field_and_a_destination_of_its_credential_cannot_change() {
         ),
         (
             OIDC,
-            |c| c.auth_providers[0].extra_config = Some(serde_json::json!({"allow_local": true})),
+            |c| {
+                c.auth_providers[0].extra_config =
+                    Some(crate::iam::external_auth::settings::ProviderSettings::of(
+                        serde_json::json!({"allow_local": true}),
+                    ))
+            },
             "/auth_providers/[corp]/extra_config",
         ),
         // The object goes, or goes under another name.

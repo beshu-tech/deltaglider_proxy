@@ -138,7 +138,7 @@ pub struct DeclarativeAuthProvider {
     #[serde(default = "default_scopes")]
     pub scopes: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub extra_config: Option<serde_json::Value>,
+    pub extra_config: Option<crate::iam::external_auth::settings::ProviderSettings>,
 }
 
 /// One entry in `access.group_mapping_rules`. Provider and group
@@ -2126,18 +2126,21 @@ mod tests {
 
     #[test]
     fn only_new_or_changed_oidc_providers_are_refused() {
-        let prov = |issuer: &str, extra: Option<serde_json::Value>| DeclarativeAuthProvider {
-            name: "corp".into(),
-            provider_type: "oidc".into(),
-            enabled: true,
-            priority: 0,
-            display_name: None,
-            client_id: Some("c".into()),
-            client_secret: Some("s".into()),
-            issuer_url: Some(issuer.into()),
-            scopes: default_scopes(),
-            extra_config: extra,
-        };
+        let prov =
+            |issuer: &str, extra: Option<crate::iam::external_auth::settings::ProviderSettings>| {
+                DeclarativeAuthProvider {
+                    name: "corp".into(),
+                    provider_type: "oidc".into(),
+                    enabled: true,
+                    priority: 0,
+                    display_name: None,
+                    client_id: Some("c".into()),
+                    client_secret: Some("s".into()),
+                    issuer_url: Some(issuer.into()),
+                    scopes: default_scopes(),
+                    extra_config: extra,
+                }
+            };
         let yaml = |p| DeclarativeIam {
             auth_providers: vec![p],
             ..Default::default()
@@ -2151,7 +2154,9 @@ mod tests {
         assert!(check_provider_changes(&diff).is_err());
         let local = prov(
             "http://127.0.0.1:9",
-            Some(serde_json::json!({"allow_local": true})),
+            Some(crate::iam::external_auth::settings::ProviderSettings::of(
+                serde_json::json!({"allow_local": true}),
+            )),
         );
         let diff = diff_iam(&yaml(local), &empty_db()).unwrap();
         assert!(refused_provider_changes(&diff).is_empty());

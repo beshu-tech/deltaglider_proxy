@@ -229,7 +229,12 @@ storage:
 #       client_secret: "${env:OIDC_CLIENT_SECRET}"
 #       issuer_url: https://accounts.google.com
 #       scopes: openid email profile
-#       # extra_config: { allow_local: true, ca_cert_path: /etc/deltaglider/idp-ca.pem }
+#       # extra_config: only these keys; any other key is refused.
+#       #   allow_local: true                         # http:// and private issuer addresses
+#       #   ca_cert_path: /etc/deltaglider/idp-ca.pem # extra trust roots
+#       #   prompt: select_account                    # OIDC prompt ("" sends none)
+#       #   require_email_verified: true              # default true
+#       #   provision_unmapped: false                 # default false
 #   group_mapping_rules:
 #     - provider: google-sso
 #       priority: 0

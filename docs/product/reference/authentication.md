@@ -38,6 +38,22 @@ OAuth providers appear as buttons on the `/_/` login page:
 
 ![The sign-in page of a proxy with the Okta provider; the arrow points at the Sign in with Okta button above the link to sign in with credentials.](/_/screenshots/sso-login-button.webp)
 
+### OIDC provider settings (`extra_config`)
+
+The `extra_config` object of an OIDC provider accepts only the keys in this table. Each key changes how the proxy talks to the provider or how it treats a sign-in.
+
+| Key | Type | Default | Effect |
+|-----|------|---------|--------|
+| `allow_local` | boolean | `false` | When `true`, the issuer URL and the endpoints that its discovery document names may use `http://` and private addresses. Cloud metadata addresses stay refused. |
+| `ca_cert_path` | path to a PEM file | none | The certificates in the file are added to the trust roots for this provider. |
+| `prompt` | string | `select_account` for Google, none for other providers | The `prompt` value of the authorization request. An empty string sends no `prompt`. |
+| `require_email_verified` | boolean | `true` | When `false`, the proxy accepts a sign-in whose email the provider does not mark as verified. |
+| `provision_unmapped` | boolean | `false` | When `true`, the first sign-in of an account that no mapping rule matches still creates an IAM user with no permissions. |
+
+The proxy refuses any other key, and a value of the wrong type, when the provider is saved. This applies to the admin API, the admin UI, declarative YAML (the config file at startup, `config apply`, a section change and `config lint`) and a backup restore. The error names the key and lists the keys that the proxy accepts. Because of this check, a stored key always has an effect: a misspelled key cannot look like a setting that the proxy ignores. There is no key that limits sign-in to email domains. To admit only some domains, use a group mapping rule of type `email_domain` and leave `provision_unmapped` off, so that the proxy refuses the first sign-in of every account that no rule matches.
+
+An earlier release could store a provider with a key that the proxy does not know. Such a provider still appears in the list, and its `extra_config` shows the stored key. The proxy refuses every sign-in through it, and a test connection names the key. Sign-in with other providers and with the bootstrap password still works. To repair the provider, save it with a valid `extra_config` through the admin API or declarative YAML. The admin UI form sends the stored keys back, so it cannot repair such a provider.
+
 ## Bootstrap password
 
 One infrastructure secret with two roles:

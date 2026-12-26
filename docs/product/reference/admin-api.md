@@ -335,7 +335,7 @@ A config write that makes a bucket that holds objects start to encrypt with a pr
 | `GET` | `/_/api/admin/ext-auth/identities` | List external identities (read-only, not gated) |
 | `POST` | `/_/api/admin/ext-auth/sync-memberships` | Re-evaluate mapping rules and sync group memberships |
 
-No response carries a provider's `client_secret`: it reads `****`. An OIDC provider's `extra_config` takes `allow_local` and `ca_cert_path` for an identity provider in a private network (see [How to set up SSO](../how-to/set-up-sso.md#an-identity-provider-in-a-private-network)).
+No response carries a provider's `client_secret`: it reads `****`. An OIDC provider's `extra_config` takes only the keys of the [provider settings table](authentication.md#oidc-provider-settings-extra_config), for example `allow_local` and `ca_cert_path` for an identity provider in a private network (see [How to set up SSO](../how-to/set-up-sso.md#an-identity-provider-in-a-private-network)). A body with any other key, or with a value of the wrong type, is refused with `400` and a message that names the key.
 
 A test connection request may carry a JSON body with the fields of the provider form (`client_id`, `client_secret`, `issuer_url`, `scopes`, `extra_config`). For a saved provider, each field in the body replaces the saved value for this test only, and the proxy saves nothing. A blank or absent `client_secret` keeps the saved secret, because the form never shows it. The answer is `200` with `{success, issuer, authorization_endpoint, error}`. A failed test, for example an unreachable issuer or a form without a client ID, has `success: false` and names the cause in `error`. An unknown provider id returns `404`.
 

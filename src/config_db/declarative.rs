@@ -35,6 +35,7 @@ use crate::iam::{
 };
 
 use super::{ConfigDb, ConfigDbError};
+use crate::iam::external_auth::settings::ProviderSettings;
 
 impl ConfigDb {
     /// Apply a pre-computed [`IamDiff`] atomically. Assumes the diff
@@ -190,7 +191,7 @@ fn upsert_providers(
                 p.client_secret,
                 p.issuer_url,
                 p.scopes,
-                p.extra_config.as_ref().map(|v| v.to_string()),
+                p.extra_config.as_ref().map(ProviderSettings::to_stored),
             ],
         )?;
         let pid = tx.last_insert_rowid();
@@ -215,7 +216,7 @@ fn upsert_providers(
                 p.client_secret,
                 p.issuer_url,
                 p.scopes,
-                p.extra_config.as_ref().map(|v| v.to_string()),
+                p.extra_config.as_ref().map(ProviderSettings::to_stored),
                 pid,
             ],
         )?;

@@ -904,6 +904,58 @@ async fn a_moved_issuer_with_no_new_secret_clears_the_stored_secret() {
     assert!(!stored_secret_is_set(&admin, &endpoint, "dest-move-renamed").await);
 }
 
+/// An `extra_config` key that has no effect is refused on create and update,
+/// and the provider stays as it was.
+#[tokio::test]
+async fn an_unknown_extra_config_key_is_refused() {
+    let (server, admin) = setup().await;
+    let endpoint = server.endpoint();
+    let resp = admin
+        .post(format!("{}/_/api/admin/ext-auth/providers", endpoint))
+        .json(&json!({
+            "name": "domains", "provider_type": "oidc",
+            "client_id": "c", "client_secret": "s",
+            "issuer_url": "https://accounts.google.com",
+            "extra_config": { "allowed_domains": ["example.com"] },
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
+    assert!(status.is_client_error(), "{status}: {body}");
+    assert!(body.contains("allowed_domains"), "{body}");
+
+    let created = create_provider(&admin, &endpoint, "domains").await;
+    let id = created["id"].as_i64().unwrap();
+    let resp = put_provider(
+        &admin,
+        &endpoint,
+        id,
+        json!({ "extra_config": { "provision_unmapped": true, "allow_locl": true } }),
+    )
+    .await;
+    assert!(resp.status().is_client_error(), "{}", resp.status());
+    let list: serde_json::Value = admin
+        .get(format!("{}/_/api/admin/ext-auth/providers", endpoint))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let saved = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap();
+    assert!(
+        saved.get("extra_config").is_none_or(|v| v.is_null()),
+        "{saved}"
+    );
+}
+
 // ============================================================================
 // Conditional writes of the IAM rows (#222)
 // ============================================================================

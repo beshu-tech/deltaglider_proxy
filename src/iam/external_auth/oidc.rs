@@ -15,6 +15,7 @@ use crate::security::{jwt_alg_is_allowed, validate_outbound_url, UrlKind};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
+use super::settings::ProviderSettings;
 use super::types::{
     error_chain, AuthorizationRequest, ExternalAuthError, ExternalIdentityInfo, PendingAuth,
     ProviderTestResult,
@@ -34,34 +35,18 @@ pub struct OidcNetPolicy {
 }
 
 impl OidcNetPolicy {
-    /// Read the policy from `extra_config`. Wrong types are errors, so a
-    /// quoted `"true"` never silently means "off".
-    pub fn from_extra_config(extra: Option<&serde_json::Value>) -> Result<Self, String> {
-        let Some(extra) = extra.filter(|v| !v.is_null()) else {
+    /// Read the policy from the provider settings (types are checked at
+    /// parse). Settings refused at load are an error.
+    pub fn from_settings(extra: Option<&ProviderSettings>) -> Result<Self, String> {
+        let Some(extra) = extra else {
             return Ok(Self::default());
         };
-        let allow_local = match extra.get("allow_local") {
-            None | Some(serde_json::Value::Null) => false,
-            Some(serde_json::Value::Bool(b)) => *b,
-            Some(other) => {
-                return Err(format!(
-                    "extra_config.allow_local must be true or false, got {other}"
-                ))
-            }
-        };
-        let ca_cert_path = match extra.get("ca_cert_path") {
-            None | Some(serde_json::Value::Null) => None,
-            Some(serde_json::Value::String(p)) if p.trim().is_empty() => None,
-            Some(serde_json::Value::String(p)) => Some(p.trim().to_string()),
-            Some(other) => {
-                return Err(format!(
-                    "extra_config.ca_cert_path must be a file path, got {other}"
-                ))
-            }
-        };
+        if let Some(e) = extra.refusal() {
+            return Err(e.to_string());
+        }
         Ok(Self {
-            allow_local,
-            ca_cert_path,
+            allow_local: extra.allow_local(),
+            ca_cert_path: extra.ca_cert_path().map(str::to_string),
         })
     }
 
@@ -100,10 +85,10 @@ impl OidcNetPolicy {
 /// [`super::validate_provider`], which checks the provider type first.
 pub(super) fn validate_provider_config(
     issuer_url: Option<&str>,
-    extra_config: Option<&serde_json::Value>,
+    extra_config: Option<&ProviderSettings>,
     check_files: bool,
 ) -> Result<(), String> {
-    let policy = OidcNetPolicy::from_extra_config(extra_config)?;
+    let policy = OidcNetPolicy::from_settings(extra_config)?;
     if let Some(url) = issuer_url.filter(|u| !u.trim().is_empty()) {
         validate_outbound_url(url, policy.url_kind()).map_err(|e| {
             let hint = if policy.allow_local {
@@ -200,7 +185,7 @@ pub struct OidcProvider {
     pub client_secret: String,
     pub issuer_url: String,
     pub scopes: String,
-    pub extra_config: serde_json::Value,
+    pub extra_config: ProviderSettings,
     /// `None` when the guarded client could not be built (`config_error`
     /// says why): there is no fallback client, so nothing is sent.
     http: Option<reqwest::Client>,
@@ -220,8 +205,8 @@ pub struct OidcProvider {
 /// shows its account chooser, so a browser with a personal and a work
 /// account can sign in with the wrong one. Other providers get none by
 /// default: not every one accepts `select_account`.
-fn prompt_param(issuer_url: &str, extra_config: &serde_json::Value) -> Option<String> {
-    match extra_config.get("prompt").and_then(|v| v.as_str()) {
+fn prompt_param(issuer_url: &str, extra_config: &ProviderSettings) -> Option<String> {
+    match extra_config.prompt() {
         Some(p) => Some(p.trim().to_string()).filter(|p| !p.is_empty()),
         None => {
             let google = reqwest::Url::parse(issuer_url)
@@ -286,10 +271,9 @@ impl OidcProvider {
         client_secret: String,
         issuer_url: String,
         scopes: String,
-        extra_config: serde_json::Value,
+        extra_config: ProviderSettings,
     ) -> Self {
-        let (policy, mut config_error) = match OidcNetPolicy::from_extra_config(Some(&extra_config))
-        {
+        let (policy, mut config_error) = match OidcNetPolicy::from_settings(Some(&extra_config)) {
             Ok(p) => (p, None),
             Err(e) => (OidcNetPolicy::default(), Some(e)),
         };
@@ -882,7 +866,7 @@ mod tests {
             "s".into(),
             "https://idp.example".into(),
             "openid".into(),
-            serde_json::json!({}),
+            ProviderSettings::of(serde_json::json!({})),
         );
         let pending = PendingAuth {
             provider_name: "p".into(),
@@ -909,57 +893,67 @@ mod tests {
         use serde_json::json;
         let g = "https://accounts.google.com";
         assert_eq!(
-            prompt_param(g, &json!({})).as_deref(),
+            prompt_param(g, &ProviderSettings::of(json!({}))).as_deref(),
             Some("select_account")
         );
         assert_eq!(
-            prompt_param(&format!("{g}/"), &json!({})).as_deref(),
+            prompt_param(&format!("{g}/"), &ProviderSettings::of(json!({}))).as_deref(),
             Some("select_account")
         );
         assert_eq!(
-            prompt_param(g, &json!({"prompt": ""})),
+            prompt_param(g, &ProviderSettings::of(json!({"prompt": ""}))),
             None,
             "empty opts out"
         );
         assert_eq!(
-            prompt_param(g, &json!({"prompt": "consent select_account"})).as_deref(),
+            prompt_param(
+                g,
+                &ProviderSettings::of(json!({"prompt": "consent select_account"}))
+            )
+            .as_deref(),
             Some("consent select_account")
         );
         // Other providers send none unless configured.
         let okta = "https://acme.okta.com";
-        assert_eq!(prompt_param(okta, &json!({})), None);
+        assert_eq!(prompt_param(okta, &ProviderSettings::of(json!({}))), None);
         assert_eq!(
-            prompt_param("https://accounts.google.com.evil.example", &json!({})),
+            prompt_param(
+                "https://accounts.google.com.evil.example",
+                &ProviderSettings::of(json!({}))
+            ),
             None
         );
         assert_eq!(
-            prompt_param(okta, &json!({"prompt": "login"})).as_deref(),
+            prompt_param(okta, &ProviderSettings::of(json!({"prompt": "login"}))).as_deref(),
             Some("login")
         );
     }
 
     #[test]
-    fn net_policy_reads_extra_config_strictly() {
+    fn net_policy_reads_the_provider_settings() {
         use serde_json::json;
         assert_eq!(
-            OidcNetPolicy::from_extra_config(None).unwrap(),
+            OidcNetPolicy::from_settings(None).unwrap(),
             OidcNetPolicy::default()
         );
-        let p = OidcNetPolicy::from_extra_config(Some(&json!({
-            "allow_local": true, "ca_cert_path": " /etc/ca.pem ", "allowed_domains": ["x"]
-        })))
+        let p = OidcNetPolicy::from_settings(Some(&ProviderSettings::of(json!({
+            "allow_local": true, "ca_cert_path": " /etc/ca.pem "
+        }))))
         .unwrap();
         assert!(p.allow_local);
         assert_eq!(p.ca_cert_path.as_deref(), Some("/etc/ca.pem"));
         assert_eq!(p.url_kind(), UrlKind::BackendDev);
-        assert!(OidcNetPolicy::from_extra_config(Some(&json!({"allow_local": "true"}))).is_err());
-        assert!(OidcNetPolicy::from_extra_config(Some(&json!({"ca_cert_path": 5}))).is_err());
+        // Settings refused at load (an unknown key in a stored row) are an error.
+        let stored =
+            ProviderSettings::from_stored(r#"{"allow_local": true, "allowed_domains": ["x"]}"#);
+        let e = OidcNetPolicy::from_settings(Some(&stored)).unwrap_err();
+        assert!(e.contains("allowed_domains"), "{e}");
     }
 
     #[test]
     fn provider_validation_applies_the_allow_local_policy() {
         use serde_json::json;
-        let local = json!({"allow_local": true});
+        let local = ProviderSettings::of(json!({"allow_local": true}));
         // Private and http:// issuers need allow_local.
         for url in [
             "https://10.0.0.5",
@@ -977,13 +971,13 @@ mod tests {
         );
         validate_provider_config(Some("https://accounts.google.com"), None, false).unwrap();
         // A CA file that is missing, or holds no certificate, is refused.
-        let missing = json!({"ca_cert_path": "/nonexistent/ca.pem"});
+        let missing = ProviderSettings::of(json!({"ca_cert_path": "/nonexistent/ca.pem"}));
         assert!(validate_provider_config(None, Some(&missing), true).is_err());
         assert!(validate_provider_config(None, Some(&missing), false).is_ok());
         let dir = tempfile::tempdir().unwrap();
         let junk = dir.path().join("junk.pem");
         std::fs::write(&junk, "not a certificate").unwrap();
-        let cfg = json!({"ca_cert_path": junk.display().to_string()});
+        let cfg = ProviderSettings::of(json!({"ca_cert_path": junk.display().to_string()}));
         assert!(validate_provider_config(None, Some(&cfg), true).is_err());
         let key = rcgen::KeyPair::generate().unwrap();
         let cert = rcgen::CertificateParams::new(vec!["idp.test".into()])
@@ -992,7 +986,7 @@ mod tests {
             .unwrap();
         let good = dir.path().join("ca.pem");
         std::fs::write(&good, cert.pem()).unwrap();
-        let cfg = json!({"ca_cert_path": good.display().to_string()});
+        let cfg = ProviderSettings::of(json!({"ca_cert_path": good.display().to_string()}));
         validate_provider_config(None, Some(&cfg), true).unwrap();
     }
 
@@ -1004,10 +998,25 @@ mod tests {
             "s".into(),
             "https://idp.example".into(),
             "openid".into(),
-            serde_json::json!({"ca_cert_path": "/nonexistent/ca.pem"}),
+            ProviderSettings::of(serde_json::json!({"ca_cert_path": "/nonexistent/ca.pem"})),
         );
         let err = p.check_config().unwrap_err().to_string();
         assert!(err.contains("/nonexistent/ca.pem"), "{err}");
+    }
+
+    #[test]
+    fn stored_settings_with_an_unknown_key_fail_every_request() {
+        let p = OidcProvider::new(
+            "p".into(),
+            "c".into(),
+            "s".into(),
+            "https://idp.example".into(),
+            "openid".into(),
+            ProviderSettings::from_stored(r#"{"allowed_domains": ["example.com"]}"#),
+        );
+        let err = p.check_config().unwrap_err().to_string();
+        assert!(err.contains("allowed_domains"), "{err}");
+        assert!(p.client().is_err(), "no outbound request, so no sign-in");
     }
 
     #[test]

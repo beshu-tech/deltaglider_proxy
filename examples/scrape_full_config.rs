@@ -223,7 +223,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scopes: Vec<&str> = provider.scopes.split_whitespace().collect();
         out.push_str(&format!("      scopes: {:?}\n", scopes));
         if let Some(ref extra) = provider.extra_config {
-            out.push_str(&format!("      extra_config: {}\n", extra));
+            out.push_str(&format!(
+                "      extra_config: {}\n",
+                serde_json::to_string(extra).unwrap_or_default()
+            ));
         }
     }
 

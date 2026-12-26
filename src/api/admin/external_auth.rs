@@ -428,12 +428,7 @@ pub async fn oauth_callback(
     };
 
     // Check email_verified if required
-    let extra = &provider.extra_config;
-    let require_verified = extra
-        .get("require_email_verified")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    if require_verified && !identity.email_verified {
+    if provider.extra_config.require_email_verified() && !identity.email_verified {
         return callback_failed(
             SignInFailure::EmailNotVerified,
             Some(&pending.provider_name),
@@ -788,7 +783,7 @@ fn invalid_provider(msg: String) -> Response {
 fn check_provider(
     provider_type: &str,
     issuer_url: Option<&str>,
-    extra_config: Option<&serde_json::Value>,
+    extra_config: Option<&crate::iam::external_auth::settings::ProviderSettings>,
 ) -> Result<(), String> {
     crate::iam::external_auth::validate_provider(provider_type, issuer_url, extra_config, true)
 }
@@ -949,7 +944,7 @@ pub struct TestProviderRequest {
     #[serde(default)]
     pub scopes: Option<String>,
     #[serde(default)]
-    pub extra_config: Option<serde_json::Value>,
+    pub extra_config: Option<crate::iam::external_auth::settings::ProviderSettings>,
 }
 
 /// What a Test Connection builds its OIDC client from.
@@ -960,7 +955,7 @@ pub(crate) struct ProviderTestConfig {
     pub client_secret: String,
     pub issuer_url: String,
     pub scopes: String,
-    pub extra_config: serde_json::Value,
+    pub extra_config: crate::iam::external_auth::settings::ProviderSettings,
 }
 
 /// Pure: the form over the saved provider (if any). `Err` names the
@@ -998,7 +993,7 @@ pub(crate) fn resolve_provider_test(
         extra_config: form
             .extra_config
             .or_else(|| saved.and_then(|p| p.extra_config.clone()))
-            .unwrap_or(serde_json::json!({})),
+            .unwrap_or_default(),
     })
 }
 
@@ -1654,12 +1649,11 @@ fn audit_login_refused(email: &str, provider: &str, headers: &axum::http::Header
 /// mapping rule matches it, or when the provider's `extra_config` sets
 /// `provision_unmapped: true`. Otherwise any account at the IdP (any Google
 /// account, for a Google provider) would get a user row.
-fn first_login_allowed(rule_groups: &[i64], extra_config: &serde_json::Value) -> bool {
-    !rule_groups.is_empty()
-        || extra_config
-            .get("provision_unmapped")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+fn first_login_allowed(
+    rule_groups: &[i64],
+    extra_config: &crate::iam::external_auth::settings::ProviderSettings,
+) -> bool {
+    !rule_groups.is_empty() || extra_config.provision_unmapped()
 }
 
 /// Merge rule-evaluated groups into existing memberships, preserving manual assignments.
@@ -2001,21 +1995,22 @@ mod tests {
 
     #[test]
     fn a_first_login_needs_a_matching_rule_or_the_opt_in() {
+        use crate::iam::external_auth::settings::ProviderSettings;
         use serde_json::json;
-        let none = json!({});
+        let none = ProviderSettings::default();
         assert!(!first_login_allowed(&[], &none), "unmapped is refused");
         assert!(!first_login_allowed(
             &[],
-            &json!({"provision_unmapped": false})
+            &ProviderSettings::of(json!({"provision_unmapped": false}))
         ));
-        // A non-boolean is not an opt-in.
+        // Stored settings that are refused are no opt-in.
         assert!(!first_login_allowed(
             &[],
-            &json!({"provision_unmapped": "true"})
+            &ProviderSettings::from_stored(r#"{"provision_unmapped": true, "x": 1}"#)
         ));
         assert!(first_login_allowed(
             &[],
-            &json!({"provision_unmapped": true})
+            &ProviderSettings::of(json!({"provision_unmapped": true}))
         ));
         assert!(first_login_allowed(&[3], &none), "a matching rule admits");
     }
@@ -2278,7 +2273,10 @@ mod provider_test_tests {
             c.client_secret, "saved-secret",
             "blank keeps the saved secret"
         );
-        assert_eq!(c.extra_config, serde_json::json!({}));
+        assert_eq!(
+            c.extra_config,
+            crate::iam::external_auth::settings::ProviderSettings::default()
+        );
         let c = resolve_provider_test(Some(&s), form(serde_json::json!({"client_secret": "new"})))
             .unwrap();
         assert_eq!(c.client_secret, "new");

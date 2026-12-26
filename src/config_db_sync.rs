@@ -2609,7 +2609,11 @@ mod tests {
                         client_secret: Some("s".into()),
                         issuer_url: Some(issuer),
                         scopes: "openid".into(),
-                        extra_config: Some(serde_json::json!({ "allow_local": true })),
+                        extra_config: Some(
+                            crate::iam::external_auth::settings::ProviderSettings::of(
+                                serde_json::json!({ "allow_local": true }),
+                            ),
+                        ),
                     },
                 )
                 .unwrap();

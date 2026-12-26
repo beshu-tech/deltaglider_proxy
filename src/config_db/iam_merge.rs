@@ -590,7 +590,8 @@ fn provider_secret_follows_destination(table: &str, merged: &mut Entity, sides: 
             Some(Value::Text(t)) => Some(t.as_str()),
             _ => None,
         };
-        let extra = text("extra_config").and_then(|t| serde_json::from_str(t).ok());
+        let extra = text("extra_config")
+            .map(crate::iam::external_auth::settings::ProviderSettings::from_stored);
         super::auth_providers::Destination::new(
             text("provider_type").unwrap_or(""),
             text("issuer_url"),

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{ConfigDb, ConfigDbError};
 use crate::admin_entity::AdminEntity;
 use crate::api::admin::row_version::CheckedRow;
+use crate::iam::external_auth::settings::ProviderSettings;
 
 // ── Auth Provider types ──
 
@@ -31,9 +32,9 @@ pub struct AuthProviderConfig {
     pub issuer_url: Option<String>,
     #[serde(default = "default_scopes")]
     pub scopes: String,
-    /// Provider settings: `allow_local`, `ca_cert_path` (`OidcNetPolicy`) and `prompt`.
+    /// Provider settings: every key has an effect ([`ProviderSettings`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub extra_config: Option<serde_json::Value>,
+    pub extra_config: Option<crate::iam::external_auth::settings::ProviderSettings>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -44,7 +45,7 @@ pub struct AuthProviderConfig {
 pub(crate) struct Destination {
     provider_type: String,
     issuer_url: Option<String>,
-    extra_config: Option<serde_json::Value>,
+    extra_config: Option<ProviderSettings>,
 }
 
 impl Destination {
@@ -52,17 +53,12 @@ impl Destination {
     pub(crate) fn new(
         provider_type: &str,
         issuer_url: Option<&str>,
-        extra_config: Option<&serde_json::Value>,
+        extra_config: Option<&ProviderSettings>,
     ) -> Self {
-        let no_setting = |v: &&serde_json::Value| match v {
-            serde_json::Value::Null => true,
-            serde_json::Value::Object(m) => m.is_empty(),
-            _ => false,
-        };
         Self {
             provider_type: provider_type.to_string(),
             issuer_url: issuer_url.filter(|u| !u.is_empty()).map(str::to_string),
-            extra_config: extra_config.filter(|v| !no_setting(v)).cloned(),
+            extra_config: extra_config.filter(|v| !v.is_empty()).cloned(),
         }
     }
 
@@ -97,7 +93,7 @@ pub struct CreateAuthProviderRequest {
     pub issuer_url: Option<String>,
     #[serde(default = "default_scopes")]
     pub scopes: String,
-    pub extra_config: Option<serde_json::Value>,
+    pub extra_config: Option<crate::iam::external_auth::settings::ProviderSettings>,
 }
 
 /// Request to update an existing auth provider.
@@ -114,7 +110,7 @@ pub struct UpdateAuthProviderRequest {
     pub client_secret: Option<String>,
     pub issuer_url: Option<String>,
     pub scopes: Option<String>,
-    pub extra_config: Option<serde_json::Value>,
+    pub extra_config: Option<crate::iam::external_auth::settings::ProviderSettings>,
 }
 
 // ── Group Mapping Rule types ──
@@ -229,9 +225,9 @@ impl ConfigDb {
 
     /// Map a row from the auth_providers table to an AuthProviderConfig.
     fn auth_provider_from_row(row: &rusqlite::Row) -> rusqlite::Result<AuthProviderConfig> {
-        let extra_config: Option<serde_json::Value> = row
+        let extra_config = row
             .get::<_, Option<String>>(10)?
-            .and_then(|s| serde_json::from_str(&s).ok());
+            .map(|s| ProviderSettings::from_stored(&s));
         Ok(AuthProviderConfig {
             id: row.get(0)?,
             name: row.get(1)?,
@@ -304,10 +300,7 @@ impl ConfigDb {
         &self,
         req: &CreateAuthProviderRequest,
     ) -> Result<AuthProviderConfig, ConfigDbError> {
-        let extra_json: Option<String> = req
-            .extra_config
-            .as_ref()
-            .map(|v| serde_json::to_string(v).unwrap_or_default());
+        let extra_json = req.extra_config.as_ref().map(ProviderSettings::to_stored);
         self.conn.execute(
             "INSERT INTO auth_providers (name, provider_type, enabled, priority, display_name, \
              client_id, client_secret, issuer_url, scopes, extra_config) \
@@ -411,7 +404,7 @@ impl ConfigDb {
             )?;
         }
         if let Some(ref extra_config) = req.extra_config {
-            let json = serde_json::to_string(extra_config).unwrap_or_default();
+            let json = extra_config.to_stored();
             tx.execute(
                 "UPDATE auth_providers SET extra_config = ?1 WHERE id = ?2",
                 params![json, id],
@@ -871,6 +864,54 @@ mod tests {
         }
     }
 
+    /// A row that an older release stored with an unknown `extra_config` key
+    /// loads refused (narrow readers), shows the key, and a write that does
+    /// not replace the settings keeps the refusal.
+    #[test]
+    fn a_stored_unknown_extra_config_key_loads_refused_and_stays_refused() {
+        let db = ConfigDb::in_memory("test-pass").unwrap();
+        let p = db.create_auth_provider(&make_provider_req("corp")).unwrap();
+        let stored = r#"{"provision_unmapped":true,"require_email_verified":false,"allowed_domains":["example.com"]}"#;
+        db.conn
+            .execute(
+                "UPDATE auth_providers SET extra_config = ?1 WHERE id = ?2",
+                params![stored, p.id],
+            )
+            .unwrap();
+        let loaded = db.get_auth_provider(p.id).unwrap();
+        let settings = loaded.extra_config.as_ref().unwrap();
+        let why = settings.refusal().expect("refused");
+        assert!(why.contains("allowed_domains"), "{why}");
+        assert!(!settings.provision_unmapped(), "narrow default");
+        assert!(settings.require_email_verified(), "narrow default");
+        let shown = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(shown["extra_config"]["allowed_domains"][0], "example.com");
+        // The other providers and the list still load.
+        assert_eq!(db.load_auth_providers().unwrap().len(), 1);
+
+        // A write that keeps the settings (a new secret) keeps the stored text.
+        let mut keep = no_change();
+        keep.client_secret = Some("new".into());
+        db.update_auth_provider(&CheckedRow::for_tests(p.id), &keep)
+            .unwrap();
+        let text: String = db
+            .conn
+            .query_row(
+                "SELECT extra_config FROM auth_providers WHERE id = ?1",
+                params![p.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(text, stored);
+        // New valid settings end the refusal.
+        let mut fix = no_change();
+        fix.extra_config = Some(ProviderSettings::default());
+        let fixed = db
+            .update_auth_provider(&CheckedRow::for_tests(p.id), &fix)
+            .unwrap();
+        assert_eq!(fixed.extra_config.unwrap().refusal(), None);
+    }
+
     #[test]
     fn test_auth_provider_crud() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
@@ -1191,11 +1232,17 @@ mod tests {
         let none = Destination::new("oidc", None, None);
         assert_eq!(
             none,
-            Destination::new("oidc", Some(""), Some(&serde_json::json!({})))
+            Destination::new("oidc", Some(""), Some(&ProviderSettings::default()))
         );
         assert_eq!(
             none,
-            Destination::new("oidc", None, Some(&serde_json::Value::Null))
+            Destination::new(
+                "oidc",
+                None,
+                Some(&ProviderSettings::of(
+                    serde_json::json!({"allow_local": null})
+                ))
+            )
         );
         assert_ne!(none, Destination::new("oidc", Some("https://a"), None));
         assert_ne!(none, Destination::new("github", None, None));
@@ -1204,7 +1251,9 @@ mod tests {
             Destination::new(
                 "oidc",
                 None,
-                Some(&serde_json::json!({"allow_local": true}))
+                Some(&ProviderSettings::of(
+                    serde_json::json!({"allow_local": true})
+                ))
             )
         );
     }
@@ -1226,7 +1275,7 @@ mod tests {
             with(&|r| r.scopes = Some("openid email".into())),
             with(&|r| r.client_id = Some("other-id".into())),
             with(&|r| r.issuer_url = Some("https://issuer.example.com".into())),
-            with(&|r| r.extra_config = Some(serde_json::json!({}))),
+            with(&|r| r.extra_config = Some(ProviderSettings::default())),
         ] {
             db.update_auth_provider(&CheckedRow::for_tests(p.id), &r)
                 .unwrap();
@@ -1246,7 +1295,11 @@ mod tests {
         for r in [
             with(&|r| r.issuer_url = Some("https://c.example.com".into())),
             with(&|r| r.provider_type = Some("oidc-other".into())),
-            with(&|r| r.extra_config = Some(serde_json::json!({"allow_local": true}))),
+            with(&|r| {
+                r.extra_config = Some(ProviderSettings::of(
+                    serde_json::json!({"allow_local": true}),
+                ))
+            }),
         ] {
             db.update_auth_provider(
                 &CheckedRow::for_tests(p.id),

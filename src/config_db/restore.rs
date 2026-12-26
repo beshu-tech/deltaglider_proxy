@@ -446,10 +446,10 @@ fn restore_on(
             provider_id_map.insert(bp.id, pid);
             continue;
         }
-        let extra_json: Option<String> = bp
+        let extra_json = bp
             .extra_config
             .as_ref()
-            .map(|v| serde_json::to_string(v).unwrap_or_default());
+            .map(crate::iam::external_auth::settings::ProviderSettings::to_stored);
         let id = keep_id(replace, Some(bp.id), &provider_ids_taken);
         conn.execute(
             "INSERT INTO auth_providers (id, name, provider_type, enabled, priority, \
