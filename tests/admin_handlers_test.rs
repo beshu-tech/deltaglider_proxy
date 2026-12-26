@@ -3203,6 +3203,41 @@ async fn a_misspelled_query_parameter_is_refused() {
     );
 }
 
+/// An optional body sent without `Content-Type: application/json` is 415 on
+/// every route that takes one: rotate-keys never swaps the chosen keys for
+/// random ones, and the current key stays.
+#[tokio::test]
+async fn an_optional_body_without_a_json_content_type_is_refused() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let u = create_user(&admin, &ep, "ct-user", admin_perms()).await;
+    let id = u["id"].as_i64().unwrap();
+    let (ak, sk) = (
+        u["access_key_id"].as_str().unwrap().to_string(),
+        u["secret_access_key"].as_str().unwrap().to_string(),
+    );
+    let chosen = r#"{"access_key_id":"CHOSENKEY0000001","secret_access_key":"chosen-secret-0001"}"#;
+    for (path, body) in [
+        (format!("users/{id}/rotate-keys"), chosen),
+        (format!("users/{id}/clone"), r#"{"name":"ct-copy"}"#),
+    ] {
+        let r = admin
+            .post(format!("{ep}/_/api/admin/{path}"))
+            .header("if-match", "*")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE, "{path}");
+    }
+    assert_eq!(
+        s3_status(&server, &ak, &sk).await,
+        200,
+        "the current key stays"
+    );
+}
+
 /// A backup restore that brings back another admin password ends the other
 /// sessions of the bootstrap password. The session that restores stays.
 #[tokio::test]

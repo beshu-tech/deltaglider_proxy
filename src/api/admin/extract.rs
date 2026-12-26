@@ -291,35 +291,58 @@ where
     }
 }
 
-/// `Option<AdminJson<T>>`: an empty body without `Content-Type` is "no body";
-/// a non-empty one is 415, never ignored. Any other body is parsed as
-/// [`AdminJson`] parses it, so a bad one gets the same plain 400.
-impl<T, S> axum::extract::OptionalFromRequest<S> for AdminJson<T>
-where
-    T: DeserializeOwned,
-    S: Send + Sync,
-{
-    type Rejection = AdminInputRejection;
-
-    async fn from_request(req: Request, state: &S) -> Result<Option<Self>, Self::Rejection> {
-        if !req.headers().contains_key(axum::http::header::CONTENT_TYPE) {
-            let body = axum::body::Bytes::from_request(req, state)
-                .await
-                .map_err(|r| AdminError::coded("invalid_request", r.status(), r.body_text()))?;
-            if body.is_empty() {
-                return Ok(None);
-            }
-            return Err(AdminError::coded(
-                "invalid_request",
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                SEND_JSON,
-            ));
-        }
-        <Self as FromRequest<S>>::from_request(req, state)
-            .await
-            .map(Some)
+/// THE decision of every optional admin body (`Option<X<T>>`): a request
+/// with a `Content-Type` is handed back to be parsed; an empty body without
+/// one is "no body"; a non-empty body without one is 415, never ignored.
+pub(crate) async fn optional_request<S: Send + Sync>(
+    req: Request,
+    state: &S,
+) -> Result<Option<Request>, AdminError> {
+    if req.headers().contains_key(axum::http::header::CONTENT_TYPE) {
+        return Ok(Some(req));
     }
+    let body = axum::body::Bytes::from_request(req, state)
+        .await
+        .map_err(|r| AdminError::coded("invalid_request", r.status(), r.body_text()))?;
+    if body.is_empty() {
+        return Ok(None);
+    }
+    Err(AdminError::coded(
+        "invalid_request",
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        SEND_JSON,
+    ))
 }
+
+/// `Option<X<T>>` for the admin body extractor `X`, through
+/// [`optional_request`]. The only `OptionalFromRequest` impl of the admin API
+/// (source guard `optional_bodies_use_the_one_decision`).
+macro_rules! optional_admin_body {
+    ($ty:ident) => {
+        impl<T, S> axum::extract::OptionalFromRequest<S> for $ty<T>
+        where
+            T: serde::de::DeserializeOwned,
+            S: Send + Sync,
+        {
+            type Rejection = $crate::api::admin::AdminError;
+
+            async fn from_request(
+                req: axum::extract::Request,
+                state: &S,
+            ) -> Result<Option<Self>, Self::Rejection> {
+                match $crate::api::admin::extract::optional_request(req, state).await? {
+                    None => Ok(None),
+                    Some(req) => <Self as axum::extract::FromRequest<S>>::from_request(req, state)
+                        .await
+                        .map(Some),
+                }
+            }
+        }
+    };
+}
+pub(crate) use optional_admin_body;
+
+optional_admin_body!(AdminJson);
 
 impl<T, S> FromRequestParts<S> for AdminQuery<T>
 where
@@ -338,9 +361,19 @@ where
 /// is skipped. Every other admin query is an [`AdminQuery`].
 pub struct RedirectQuery<T>(pub T);
 
+mod redirect {
+    pub trait Sealed {}
+}
+
+/// The query types of [`RedirectQuery`]: sealed, so only the OAuth callback skips keys.
+pub trait RedirectParams: redirect::Sealed + DeserializeOwned {}
+
+impl redirect::Sealed for super::external_auth::OAuthCallbackQuery {}
+impl RedirectParams for super::external_auth::OAuthCallbackQuery {}
+
 impl<T, S> FromRequestParts<S> for RedirectQuery<T>
 where
-    T: DeserializeOwned,
+    T: RedirectParams,
     S: Send + Sync,
 {
     type Rejection = AdminInputRejection;
@@ -425,6 +458,9 @@ mod tests {
         dest_prefix: AdminObjectPath,
         count: u32,
     }
+
+    impl super::redirect::Sealed for Body1 {}
+    impl super::RedirectParams for Body1 {}
 
     async fn call(req: axum::http::Request<Body>) -> (StatusCode, serde_json::Value) {
         let app = Router::new()
@@ -774,34 +810,58 @@ mod tests {
 
     #[tokio::test]
     async fn an_optional_body_without_a_content_type_is_refused_unless_empty() {
-        let app = Router::new().route(
-            "/o",
-            post(|b: Option<AdminJson<Body1>>| async move {
-                if b.is_some() {
-                    "some"
-                } else {
-                    "none"
+        use crate::api::admin::row_version::VersionedJson;
+        let some = |b: bool| if b { "some" } else { "none" };
+        let app = Router::new()
+            .route(
+                "/json",
+                post(move |b: Option<AdminJson<Body1>>| async move { some(b.is_some()) }),
+            )
+            .route(
+                "/versioned",
+                post(move |b: Option<VersionedJson<Body1>>| async move { some(b.is_some()) }),
+            );
+        for route in ["/json", "/versioned"] {
+            let send = |body: &'static str| {
+                let app = app.clone();
+                async move {
+                    let req = axum::http::Request::post(route)
+                        .body(Body::from(body))
+                        .unwrap();
+                    let resp = app.oneshot(req).await.unwrap();
+                    let status = resp.status();
+                    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16)
+                        .await
+                        .unwrap();
+                    (status, String::from_utf8_lossy(&bytes).to_string())
                 }
-            }),
-        );
-        let send = |body: &'static str| {
-            let app = app.clone();
-            async move {
-                let req = axum::http::Request::post("/o")
-                    .body(Body::from(body))
-                    .unwrap();
-                let resp = app.oneshot(req).await.unwrap();
-                let status = resp.status();
-                let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16)
-                    .await
-                    .unwrap();
-                (status, String::from_utf8_lossy(&bytes).to_string())
+            };
+            assert_eq!(
+                send("").await,
+                (StatusCode::OK, "none".to_string()),
+                "{route}"
+            );
+            let (s, b) = send(r#"{"bucket":"releases","dest_prefix":"","count":1}"#).await;
+            assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{route}: {b}");
+            assert!(b.contains("Content-Type: application/json"), "{route}: {b}");
+        }
+    }
+
+    /// Source guard: every `OptionalFromRequest` impl of the admin API comes
+    /// from `optional_admin_body!`, so it decides through `optional_request`.
+    #[test]
+    fn optional_bodies_use_the_one_decision() {
+        let needle = ["OptionalFromRequest", "<"].concat();
+        let mut bad = Vec::new();
+        for p in crate::source_scan::rust_files("src") {
+            let src = std::fs::read_to_string(&p).unwrap();
+            let own = p.ends_with("api/admin/extract.rs");
+            let n = src.matches(needle.as_str()).count();
+            if n > usize::from(own) {
+                bad.push(p.display().to_string());
             }
-        };
-        assert_eq!(send("").await, (StatusCode::OK, "none".to_string()));
-        let (s, b) = send(r#"{"bucket":"releases","dest_prefix":"","count":1}"#).await;
-        assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{b}");
-        assert!(b.contains("Content-Type: application/json"), "{b}");
+        }
+        assert!(bad.is_empty(), "use optional_admin_body!: {bad:?}");
     }
 
     /// Source guard: admin handlers take bodies, queries and path parameters

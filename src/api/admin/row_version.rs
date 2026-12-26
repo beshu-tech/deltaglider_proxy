@@ -138,22 +138,7 @@ where
     }
 }
 
-impl<T, S> axum::extract::OptionalFromRequest<S> for VersionedJson<T>
-where
-    T: DeserializeOwned,
-    S: Send + Sync,
-{
-    type Rejection = AdminError;
-
-    async fn from_request(req: Request, state: &S) -> Result<Option<Self>, Self::Rejection> {
-        if !req.headers().contains_key(axum::http::header::CONTENT_TYPE) {
-            return Ok(None);
-        }
-        <Self as FromRequest<S>>::from_request(req, state)
-            .await
-            .map(Some)
-    }
-}
+super::extract::optional_admin_body!(VersionedJson);
 
 /// Pure: a body with a top-level `version` field is refused, whatever its type.
 fn refuse_body_version(body: &Value) -> Result<(), AdminError> {
