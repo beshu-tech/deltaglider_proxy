@@ -52,6 +52,18 @@ impl Refusal {
         }
     }
 
+    /// The log line of a refusal that a live request gets (the rule name is
+    /// not in the client text). The admin trace never calls it.
+    pub fn log(&self) {
+        tracing::warn!(
+            target: "deltaglider_proxy::admission",
+            block = %self.matched(),
+            status = self.status(),
+            "[admission] resource refused by block `{}`",
+            self.matched()
+        );
+    }
+
     /// THE client text of a refusal (resource and request line): never the
     /// rule name, which goes to the log and the admin trace only. An
     /// operator's own `reject` message is kept.

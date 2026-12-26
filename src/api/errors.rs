@@ -20,14 +20,6 @@ fn escape_xml(s: &str) -> String {
 
 impl From<&crate::admission::Refusal> for S3Error {
     fn from(refusal: &crate::admission::Refusal) -> Self {
-        // The rule name goes to the log only; the client gets `message()`.
-        tracing::warn!(
-            target: "deltaglider_proxy::admission",
-            block = %refusal.matched(),
-            status = refusal.status(),
-            "[admission] resource refused by block `{}`",
-            refusal.matched()
-        );
         S3Error::Refused {
             status: refusal.status(),
             message: refusal.message(),

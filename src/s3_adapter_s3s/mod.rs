@@ -445,6 +445,7 @@ fn request_policy_context(ext: &axum::http::Extensions) -> iam_rs::Context {
 /// request-line answer (`deny` = 403, `reject` = the operator's status and
 /// message) for that resource.
 pub(crate) fn refusal_error(refusal: &crate::admission::Refusal) -> s3s::S3Error {
+    refusal.log();
     crate::api::S3Error::from(refusal).into()
 }
 

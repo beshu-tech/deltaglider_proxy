@@ -31,7 +31,7 @@ pub struct AuthProviderConfig {
     pub issuer_url: Option<String>,
     #[serde(default = "default_scopes")]
     pub scopes: String,
-    /// Provider-specific JSON config (e.g., allowed_domains, email_verified_required).
+    /// Provider settings: `allow_local`, `ca_cert_path` (`OidcNetPolicy`) and `prompt`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra_config: Option<serde_json::Value>,
     pub created_at: String,

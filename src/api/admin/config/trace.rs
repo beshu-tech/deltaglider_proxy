@@ -814,6 +814,71 @@ mod tests {
         assert!(check_form_key(Some("${filename}")).is_err());
     }
 
+    /// A trace that reaches an admission refusal logs nothing: no request happened.
+    #[test]
+    fn a_traced_refusal_writes_no_log_line() {
+        use crate::admission::spec::{ActionSpec, AdmissionBlockSpec, MatchSpec, SimpleAction};
+        let block = AdmissionBlockSpec {
+            name: "no-secret".into(),
+            match_: MatchSpec {
+                bucket: Some("releases".into()),
+                path_glob: Some("secret/**".into()),
+                ..Default::default()
+            },
+            action: ActionSpec::Simple(SimpleAction::Deny),
+        };
+        let buckets = std::collections::BTreeMap::new();
+        let chain = crate::admission::build_shared_chain_from_parts(&buckets, &[block]).load_full();
+        let snapshot = crate::bucket_policy::PublicPrefixSnapshot::from_config(&buckets);
+        let iam = crate::iam::IamState::Disabled;
+        let state = TraceState {
+            chain: &chain,
+            snapshot: &snapshot,
+            iam: &iam,
+            locked: false,
+            iam_confirmed: true,
+            max_object_size: 1 << 20,
+        };
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            "multipart/form-data; boundary=x".parse().unwrap(),
+        );
+        headers.insert(axum::http::header::CONTENT_LENGTH, "100".parse().unwrap());
+        let uri: axum::http::Uri = "/releases".parse().unwrap();
+        let log = crate::test_log_capture::capture("warn");
+        let traced = trace_outcome(
+            &TraceInput {
+                method: &axum::http::Method::POST,
+                uri: &uri,
+                headers: &headers,
+                client_ip: None,
+                signer: None,
+                form_key: Some("secret/a.txt"),
+            },
+            &state,
+        );
+        assert_eq!(
+            traced.outcome.stage,
+            TraceStage::Admission,
+            "{:?}",
+            traced.outcome
+        );
+        assert_eq!(traced.outcome.status, Some(403));
+        assert!(!log.text().contains("[admission]"), "{}", log.text());
+        // The capture sees the live path's line (the check above is not blind).
+        crate::admission::Refusal::Deny {
+            matched: "no-secret".into(),
+        }
+        .log();
+        assert_eq!(
+            log.text().matches("[admission]").count(),
+            1,
+            "{}",
+            log.text()
+        );
+    }
+
     /// T1 (#220): a trace signed by a user carries its credential, so an
     /// allow-anonymous block never takes it, also on a public prefix.
     #[test]

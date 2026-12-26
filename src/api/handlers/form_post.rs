@@ -1274,6 +1274,7 @@ where
             bucket,
             &head.resolved_key,
         );
+        refusal.log();
         return Err(S3Error::from(&refusal));
     }
     // THE client-write admission (every write gate, in gate order), after

@@ -143,7 +143,43 @@ pub(crate) enum BulkActor {
         context: Box<iam_rs::Context>,
         rules: Option<crate::admission::ResourceRules>,
         client_ip: Option<std::net::IpAddr>,
+        refused: RefusalTally,
     },
+}
+
+/// The keys an actor's admission rules refused, by rule: one log line when
+/// the actor ends (a request, or one page of a job), not one per key.
+#[derive(Default)]
+pub(crate) struct RefusalTally(parking_lot::Mutex<std::collections::BTreeMap<String, u64>>);
+
+impl RefusalTally {
+    fn add(&self, rule: &str) {
+        *self.0.lock().entry(rule.to_string()).or_default() += 1;
+    }
+
+    /// `rule×count` pairs, by rule name.
+    fn summary(&self) -> Option<String> {
+        let by_rule = self.0.lock();
+        (!by_rule.is_empty()).then(|| {
+            by_rule
+                .iter()
+                .map(|(rule, n)| format!("`{rule}`×{n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+    }
+}
+
+impl Drop for RefusalTally {
+    fn drop(&mut self) {
+        if let Some(by_rule) = self.summary() {
+            let total: u64 = self.0.lock().values().sum();
+            tracing::warn!(
+                target: "deltaglider_proxy::admission",
+                "[admission] bulk request: {total} keys refused by blocks {by_rule}"
+            );
+        }
+    }
 }
 
 impl BulkActor {
@@ -267,6 +303,7 @@ impl BulkActor {
             context: Box::new(context),
             rules: None,
             client_ip,
+            refused: RefusalTally::default(),
         })
     }
 
@@ -279,17 +316,13 @@ impl BulkActor {
                 user,
                 context,
                 rules,
+                refused,
                 ..
             } => {
                 if let Some(refusal) = rules.as_ref().and_then(|r| {
                     r.refusal(crate::admission::Effect::of_action(action), bucket, key)
                 }) {
-                    tracing::warn!(
-                        target: "deltaglider_proxy::admission",
-                        block = %refusal.matched(),
-                        "[admission] {bucket}/{key} refused by block `{}`",
-                        refusal.matched()
-                    );
+                    refused.add(refusal.matched());
                     return Err(format!(
                         "AccessDenied: {} may not {} {bucket}/{key}: {}",
                         user.name,
@@ -1717,6 +1750,7 @@ mod tests {
             context: Box::new(iam_rs::Context::new()),
             rules: None,
             client_ip: None,
+            refused: Default::default(),
         }
     }
 
@@ -1781,6 +1815,7 @@ mod tests {
                     context: Box::new(iam_rs::Context::new()),
                     rules: None,
                     client_ip: None,
+                    refused: Default::default(),
                 };
                 for prefix in ["", "team/", "other/"] {
                     let uri = format!("/releases?list-type=2&prefix={prefix}");
@@ -1844,6 +1879,7 @@ mod tests {
                 action: ActionSpec::Simple(SimpleAction::Deny),
             }],
         ));
+        let log = crate::test_log_capture::capture("warn");
         let actor = BulkActor::for_user(&iam, "AKDANA", None)
             .expect("dana")
             .with_admission(&chain);
@@ -1856,6 +1892,18 @@ mod tests {
             assert!(actor.check(action, "releases", "team/a.txt").is_ok());
             assert!(actor.check(action, "downloads", "secret/a.txt").is_ok());
         }
+        // One summary line when the actor ends, not one line per refused key.
+        assert!(!log.text().contains("[admission]"), "{}", log.text());
+        drop(actor);
+        let text = log.text();
+        assert_eq!(text.matches("[admission]").count(), 1, "{text}");
+        assert!(
+            text.contains("3 keys refused by blocks `no-secret`×3"),
+            "{text}"
+        );
+        let actor = BulkActor::for_user(&iam, "AKDANA", None)
+            .expect("dana")
+            .with_admission(&chain);
         // The listing the bulk endpoints walk drops the key too.
         assert!(actor
             .rules()
