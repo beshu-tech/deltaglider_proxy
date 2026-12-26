@@ -718,6 +718,20 @@ pub async fn run_rule_gated(
     Ok((run_id, RunOutcome { status, totals }))
 }
 
+impl PerObjectResult {
+    /// What the walk learns from this copy: the one place that decides if the cursor may pass it.
+    fn walk_event(&self, item_id: u64) -> walk::Event {
+        // A throttle says nothing about the object: it stays open, so the cursor never passes it.
+        if self.throttled {
+            return walk::Event::CopyDeferred { item_id };
+        }
+        walk::Event::CopySettled {
+            item_id,
+            ok: !self.had_error,
+        }
+    }
+}
+
 /// Outcome of one concurrent per-object copy unit. Totals deltas are
 /// folded by the caller; DB failure/clear writes already happened inside.
 #[derive(Default)]
@@ -1234,6 +1248,38 @@ mod tests {
     use crate::config_sections::{BucketPrefix, ConflictPolicy, ReplicationRule};
     use crate::coordination::DynCoordinationLease;
     use crate::storage::DynStorageBackend;
+
+    #[test]
+    fn a_throttled_copy_is_not_settled_so_the_cursor_stays_before_it() {
+        // R30-4: a settled copy lets the resume cursor pass it, and a run resumed after a throttle abort skips it.
+        let throttled = PerObjectResult {
+            had_error: true,
+            throttled: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            throttled.walk_event(7),
+            walk::Event::CopyDeferred { item_id: 7 }
+        ));
+        let failed = PerObjectResult {
+            had_error: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            failed.walk_event(8),
+            walk::Event::CopySettled {
+                item_id: 8,
+                ok: false
+            }
+        ));
+        assert!(matches!(
+            PerObjectResult::default().walk_event(9),
+            walk::Event::CopySettled {
+                item_id: 9,
+                ok: true
+            }
+        ));
+    }
 
     #[test]
     fn throttle_abort_fires_for_small_batch_full_page() {

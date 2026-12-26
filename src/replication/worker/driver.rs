@@ -544,10 +544,7 @@ impl<'a> WalkDriver<'a> {
                 if r.had_error {
                     flags.had_any_error = true;
                 }
-                machine.on_event(walk::Event::CopySettled {
-                    item_id,
-                    ok: !r.had_error,
-                });
+                machine.on_event(r.walk_event(item_id));
                 // Destination unusable (bucket missing / over quota): abort
                 // instead of retrying every remaining object. Gated on zero
                 // successes this window — a stray token in one error must
