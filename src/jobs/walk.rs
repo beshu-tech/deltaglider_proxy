@@ -329,8 +329,20 @@ impl<'a> ObjectWalk<'a> {
         if self.concurrency <= 1 {
             return self.run_items_in_turn(step, items).await;
         }
+        let mut rest = items;
+        while !rest.is_empty() {
+            let started = self.run_batch(step, rest).await?;
+            rest = &rest[started..];
+        }
+        Ok(())
+    }
+
+    /// One batch of the items: it ends early after an unanswered item that was given up, so the
+    /// caller runs the rest. Returns how many items it started.
+    async fn run_batch<S: WalkStep>(&self, step: &mut S, items: &[S::Item]) -> Result<usize, Stop> {
         let mut outcomes: Vec<S::Done> = Vec::with_capacity(items.len());
         let mut stopped_by: Option<Stop> = None;
+        let mut stop_seen = false;
         {
             let step: &S = step;
             let stall = self.stall_ms;
@@ -363,7 +375,8 @@ impl<'a> ObjectWalk<'a> {
                 let Some(done) = in_flight.next().await else {
                     break;
                 };
-                stopped |= S::stops(&done) || S::unfinished(&done).is_some();
+                stop_seen |= S::stops(&done);
+                stopped |= stop_seen || S::unfinished(&done).is_some();
                 outcomes.push(done);
             }
         }
@@ -386,7 +399,7 @@ impl<'a> ObjectWalk<'a> {
         if let Some(stop) = ended {
             return Err(stop);
         }
-        if started < items.len() {
+        if started < items.len() && (stop_seen || stopped_by.is_some()) {
             stop_if_shutting_down()?;
             return Err(stopped_by.unwrap_or_else(|| {
                 Stop::Failed(format!(
@@ -396,7 +409,16 @@ impl<'a> ObjectWalk<'a> {
                 ))
             }));
         }
-        Ok(())
+        if started < items.len() {
+            stop_if_shutting_down()?;
+            if started == 0 {
+                return Err(Stop::Failed(format!(
+                    "{}: no item of the page started",
+                    self.name
+                )));
+            }
+        }
+        Ok(started)
     }
 
     /// The outcome of one try of `item`: an unfinished one ends the walk transient, until the
@@ -416,7 +438,6 @@ impl<'a> ObjectWalk<'a> {
         };
         if let (Some(scope), Some(id)) = (scope, id) {
             if count_try(scope, &id) >= MAX_UNFINISHED_TRIES {
-                forget_try(scope, &id);
                 if let Some(failed) = S::give_up(done, &why) {
                     warn!(
                         "{}: gave up on '{id}' after {MAX_UNFINISHED_TRIES} tries: {why}",

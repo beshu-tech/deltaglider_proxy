@@ -42,6 +42,11 @@ async fn env(objects: usize) -> Env {
             .await
             .unwrap();
     }
+    env_of("reencrypt", engine, fake)
+}
+
+/// A job of `kind` on bucket `b` of this engine.
+fn env_of(kind: &str, engine: crate::deltaglider::DynEngine, fake: Arc<FakeS3>) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let config: SharedConfig = crate::config::Config::default().into_shared();
     let state = AppState::for_tests(engine);
@@ -52,14 +57,7 @@ async fn env(objects: usize) -> Env {
     };
     let db = JobsDb::in_memory("k").unwrap();
     db.jobs()
-        .oneoff_create(
-            "reencrypt",
-            "b",
-            "counting",
-            None,
-            "admin",
-            unique_created_at(),
-        )
+        .oneoff_create(kind, "b", "counting", None, "admin", unique_created_at())
         .unwrap()
         .unwrap();
     fake.clear();
@@ -1778,12 +1776,8 @@ async fn a_deferral_stops_the_objects_after_it() {
     );
 }
 
-/// A key whose HEAD always answers 503 does not stop the objects after it: its tries run out, it
-/// settles as its own failure that names the key, and the job visits every other object.
-#[tokio::test]
-async fn a_persistent_503_key_fails_alone_and_the_rest_is_visited() {
-    let e = env(8).await;
-    e.fake.fail("HEAD", "b/k-003", 503, "SlowDown", u32::MAX);
+/// Runs the job again after each transient stop, until it leaves the queue.
+async fn run_until_settled(e: &Env) -> (JobRun, Vec<String>) {
     let mut id = 0;
     for run in 0..=TRANSIENT_RETRIES {
         let later = current_unix_seconds() + 100_000 * (run as i64 + 1);
@@ -1802,17 +1796,42 @@ async fn a_persistent_503_key_fails_alone_and_the_rest_is_visited() {
         }
     }
     let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
-    assert_ne!(row.status, "queued", "{row:?}");
     let failures = e.db.lock().await.jobs().oneoff_failures(id, 10).unwrap();
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert_eq!(failures[0].object_key, "k-003.txt", "{failures:?}");
+    (row, failures.into_iter().map(|f| f.object_key).collect())
+}
+
+/// A key whose HEAD always answers 503 does not stop the objects after it: its tries run out, it
+/// settles as its own failure that names the key, and the job visits every other object. 30
+/// objects are more than a page runs at once.
+#[tokio::test]
+async fn a_persistent_503_key_fails_alone_and_the_rest_is_visited() {
+    let e = env(30).await;
+    e.fake.fail("HEAD", "b/k-003", 503, "SlowDown", u32::MAX);
+    let (row, failed_keys) = run_until_settled(&e).await;
+    assert_ne!(row.status, "failed", "{row:?}");
+    assert_eq!(failed_keys, ["k-003.txt"], "{row:?}");
     assert_eq!(
         (
             row.counters.skipped,
             row.counters.failed,
             row.counters.total
         ),
-        (7, 1, Some(8)),
+        (29, 1, Some(30)),
         "{row:?}"
     );
+}
+
+/// The same for a backfill: a foreign object whose read always answers 503 fails alone.
+#[tokio::test]
+async fn a_persistent_503_object_of_a_backfill_fails_alone() {
+    let (engine, fake) = counted_engine().await;
+    store_foreign(&fake, 30);
+    let e = env_of(super::super::backfill::KIND, engine, fake);
+    e.fake.fail("GET", "b/f-003.bin", 503, "SlowDown", u32::MAX);
+    let (row, failed_keys) = run_until_settled(&e).await;
+    assert_ne!(row.status, "failed", "{row:?}");
+    assert_eq!(failed_keys, ["f-003.bin"], "{row:?}");
+    // An object that an earlier run stamped reads as skipped in the next run.
+    let c = row.counters;
+    assert_eq!((c.processed + c.skipped, c.failed), (29, 1), "{row:?}");
 }

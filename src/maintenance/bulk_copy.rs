@@ -248,7 +248,7 @@ pub(crate) async fn execute_transfer_phases(
         moving,
         actor: None,
         permit: None,
-        resumed: job.counters_written.then(|| job.cursor.clone()),
+        resumed: (job.counters.pages > 0).then(|| job.cursor.clone()),
         at: job.cursor.clone(),
         c: job.counters,
     };
@@ -317,8 +317,8 @@ struct TransferStep<'a> {
     actor: Option<BulkActor>,
     /// The page's admission.
     permit: Option<Admitted>,
-    /// `Some(cursor)`: the job ran before and resumed at `cursor`, where the first page may find
-    /// its own work done. `None`: a first run.
+    /// `Some(cursor)`: a page of the job ran before (`counters.pages` > 0) and the job resumed at
+    /// `cursor`, where the first page may find its own work done. `None`: no page ran yet.
     resumed: Option<Option<String>>,
     /// The cursor of the page in progress.
     at: Option<String>,
@@ -378,6 +378,9 @@ impl WalkStep for TransferStep<'_> {
                 .await
                 .map_err(|r| refusal_stop(&r))?,
         );
+        // A page counts as started before its first copy, so a crash still marks it.
+        self.c.pages += 1;
+        self.persist().await;
         Ok(())
     }
 
@@ -457,6 +460,9 @@ impl WalkStep for TransferStep<'_> {
         let items = &p.items[range.clone()];
         if let Some(why) = done.deferred {
             // Nothing of this page counts: it runs again once the gate opens.
+            if done.outcomes.iter().all(|o| matches!(o, ItemOutcome::Held)) {
+                self.c.pages -= 1;
+            }
             return Err(Stop::Deferred(why));
         }
         self.c.deleted += done.deleted as i64;
@@ -1319,14 +1325,77 @@ mod tests {
             }
         }
 
+        /// A move job in a jobs DB, run again by hand.
+        struct Rig {
+            state: Arc<AppState>,
+            db: Arc<Mutex<crate::config_db::JobsDb>>,
+            deps: crate::maintenance::delete::DeleteDeps,
+            id: i64,
+        }
+
+        impl Rig {
+            async fn new(state: &Arc<AppState>, p: &TransferParams) -> Rig {
+                use crate::config_db::job_store::current_unix_seconds;
+                let db = Arc::new(Mutex::new(
+                    crate::config_db::JobsDb::in_memory("t").unwrap(),
+                ));
+                let id = {
+                    let db = db.lock().await;
+                    let id = db
+                        .jobs()
+                        .oneoff_create(
+                            MOVE,
+                            "b",
+                            PHASE,
+                            Some(&serde_json::to_string(p).unwrap()),
+                            "admin",
+                            1,
+                        )
+                        .unwrap()
+                        .unwrap();
+                    db.jobs()
+                        .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
+                        .unwrap()
+                        .unwrap();
+                    id
+                };
+                let deps = crate::maintenance::delete::DeleteDeps {
+                    iam: Arc::new(arc_swap::ArcSwap::from_pointee(
+                        crate::iam::IamState::Disabled,
+                    )),
+                    admission: crate::admission::build_shared_chain_from_parts(
+                        &Default::default(),
+                        &[],
+                    ),
+                };
+                Rig {
+                    state: state.clone(),
+                    db,
+                    deps,
+                    id,
+                }
+            }
+
+            async fn run(&self) -> Result<(), Stop> {
+                let job = self.db.lock().await.jobs().run(self.id).unwrap().unwrap();
+                let control = crate::jobs::Control::of_run(
+                    self.db.clone(),
+                    job.id,
+                    crate::background::LeaseAlive::always(),
+                );
+                let holder = Holder {
+                    control: Some(&control),
+                    deletes: Some(&self.deps),
+                    ..Holder::test("inst")
+                };
+                execute_transfer_phases(&self.db, &self.state, holder, &job).await
+            }
+        }
+
         /// A move whose first page met a throttle runs that page again as a resumed page: its
         /// own copies from the first try are not "exists", and the sources go.
         #[tokio::test]
         async fn a_move_redoes_its_first_page_after_a_throttle_as_resumed() {
-            use crate::config_db::job_store::current_unix_seconds;
-            use crate::config_db::JobsDb;
-            use crate::jobs::Control;
-            use crate::maintenance::delete::DeleteDeps;
             let (engine, fake) = s3_engine().await;
             for k in ["src/a.txt", "src/b.txt"] {
                 engine
@@ -1340,63 +1409,14 @@ mod tests {
             );
             p.no_overwrite = true;
             let state = AppState::for_tests(engine);
-            let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
-            let id = {
-                let db = db.lock().await;
-                let id = db
-                    .jobs()
-                    .oneoff_create(
-                        MOVE,
-                        "b",
-                        PHASE,
-                        Some(&serde_json::to_string(&p).unwrap()),
-                        "admin",
-                        1,
-                    )
-                    .unwrap()
-                    .unwrap();
-                db.jobs()
-                    .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
-                    .unwrap()
-                    .unwrap();
-                id
-            };
-            let deps = DeleteDeps {
-                iam: Arc::new(arc_swap::ArcSwap::from_pointee(
-                    crate::iam::IamState::Disabled,
-                )),
-                admission: crate::admission::build_shared_chain_from_parts(
-                    &Default::default(),
-                    &[],
-                ),
-            };
-            let run = |job: JobRun| {
-                let (db, state, deps) = (db.clone(), state.clone(), deps.clone());
-                async move {
-                    let control = Control::of_run(
-                        db.clone(),
-                        job.id,
-                        crate::background::LeaseAlive::always(),
-                    );
-                    let holder = Holder {
-                        control: Some(&control),
-                        deletes: Some(&deps),
-                        ..Holder::test("inst")
-                    };
-                    execute_transfer_phases(&db, &state, holder, &job).await
-                }
-            };
-            let row = |db: &Arc<Mutex<JobsDb>>| {
-                let db = db.clone();
-                async move { db.lock().await.jobs().run(id).unwrap().unwrap() }
-            };
+            let rig = Rig::new(&state, &p).await;
             for op in ["PUT", "COPY"] {
                 fake.fail(op, "moved/b.txt", 503, "SlowDown", u32::MAX);
             }
-            let first = run(row(&db).await).await;
+            let first = rig.run().await;
             assert!(matches!(first, Err(Stop::FailedTransient(_))), "{first:?}");
             fake.clear_faults();
-            run(row(&db).await).await.unwrap();
+            rig.run().await.unwrap();
             let engine = state.engine.load();
             for k in ["src/a.txt", "src/b.txt"] {
                 assert!(engine.head("b", k).await.is_err(), "{k} is moved");
@@ -1404,6 +1424,33 @@ mod tests {
             for k in ["moved/a.txt", "moved/b.txt"] {
                 assert!(engine.head("b", k).await.is_ok(), "{k} is there");
             }
+        }
+
+        /// A move deferred before its first page ran has done nothing: its next run is a first
+        /// run, so a destination that already holds the same bytes is skipped and its source stays.
+        #[tokio::test]
+        async fn a_move_deferred_before_its_first_page_is_not_resumed() {
+            let (engine, _fake) = s3_engine().await;
+            for k in ["src/a.txt", "moved/a.txt"] {
+                engine
+                    .store(Admitted::for_test(), "b", k, b"x", None, Default::default())
+                    .await
+                    .unwrap();
+            }
+            let mut p = transfer("moved/", vec![item("src/a.txt", "a.txt")]);
+            p.no_overwrite = true;
+            let state = AppState::for_tests(engine);
+            let rig = Rig::new(&state, &p).await;
+            state.write_gate.set_busy("b");
+            let first = rig.run().await;
+            assert!(matches!(first, Err(Stop::Deferred(_))), "{first:?}");
+            state.write_gate.clear("b");
+            rig.run().await.unwrap();
+            let engine = state.engine.load();
+            assert!(
+                engine.head("b", "src/a.txt").await.is_ok(),
+                "the source stays"
+            );
         }
 
         #[test]

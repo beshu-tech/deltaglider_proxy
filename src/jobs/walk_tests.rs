@@ -24,6 +24,8 @@ struct Fake {
     stop_at: Option<&'static str>,
     /// The item that meets a throttling backend.
     throttle_at: Option<&'static str>,
+    /// More items that meet a throttling backend.
+    throttle_also: &'static [&'static str],
     /// A walk that stores bytes: no item starts once this many ran (the
     /// disk turned critical); `None`: never.
     refuse_after: Option<usize>,
@@ -136,7 +138,7 @@ impl WalkStep for Fake {
                 let _ = lease.send(false);
             }
         }
-        if self.throttle_at == Some(key.as_str()) {
+        if self.throttle_at == Some(key.as_str()) || self.throttle_also.contains(&key.as_str()) {
             Done::Throttled
         } else if self.stop_at == Some(key.as_str()) {
             Done::Stop
@@ -512,6 +514,71 @@ async fn an_item_that_stays_unanswered_is_given_up_after_its_tries() {
         1,
         "the walk went on after the give-up: {log:?}"
     );
+}
+
+/// A give-up in a page with more items than the concurrency: the rest of the page still runs and
+/// the walk ends whole.
+#[tokio::test]
+async fn a_give_up_in_a_busy_page_goes_on_with_the_rest_of_the_page() {
+    let scope = format!("busy-{:?}", std::thread::current().id());
+    let mut f = Fake {
+        throttle_at: Some("k3"),
+        ..Fake::default()
+    };
+    let keys: Vec<String> = (0..12).map(|i| format!("k{i}")).collect();
+    let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    f.pages.insert(None, page(&refs, None));
+    for run in 1..=MAX_UNFINISHED_TRIES {
+        let d = db();
+        let w = ObjectWalk {
+            concurrency: 4,
+            tries: Some(scope.clone()),
+            ..d.walk(None, None)
+        };
+        let result = w.run(&mut f).await;
+        if run < MAX_UNFINISHED_TRIES {
+            assert_eq!(result, Err(Stop::FailedTransient("SlowDown".into())));
+        } else {
+            result.unwrap();
+        }
+    }
+    let log = settled(&f);
+    for k in ["k3", "k4", "k11"] {
+        assert_eq!(
+            log.iter().filter(|l| **l == format!("obj {k}")).count(),
+            1,
+            "{k} settles once: {log:?}"
+        );
+    }
+}
+
+/// Two stuck items on one page, one at a time: each is given up after its own tries, and the
+/// first one stays given up in the later runs.
+#[tokio::test]
+async fn two_stuck_items_are_given_up_one_after_the_other() {
+    let scope = format!("two-{:?}", std::thread::current().id());
+    let mut f = Fake {
+        throttle_at: Some("k1"),
+        throttle_also: &["k3"],
+        ..Fake::default()
+    };
+    f.pages
+        .insert(None, page(&["k0", "k1", "k2", "k3", "k4"], None));
+    let mut runs = 0;
+    loop {
+        runs += 1;
+        assert!(runs <= 12, "no end after {runs} runs: {:?}", f.log());
+        let d = db();
+        let w = ObjectWalk {
+            concurrency: 1,
+            tries: Some(scope.clone()),
+            ..d.walk(None, None)
+        };
+        if w.run(&mut f).await.is_ok() {
+            break;
+        }
+    }
+    assert_eq!(runs, 2 * MAX_UNFINISHED_TRIES - 1, "{:?}", f.log());
 }
 
 #[tokio::test]
