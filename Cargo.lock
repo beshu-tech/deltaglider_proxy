@@ -1307,6 +1307,7 @@ dependencies = [
  "criterion",
  "dashmap",
  "dynosaur",
+ "form_urlencoded",
  "futures",
  "globset",
  "hex",

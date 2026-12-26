@@ -3162,6 +3162,47 @@ async fn one_job_reads_by_id() {
     }
 }
 
+/// A misspelled query parameter is a 400 that names it: `iam_mode=merge` never
+/// restores with the default `replace`, and `runid` never stops another run.
+#[tokio::test]
+async fn a_misspelled_query_parameter_is_refused() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let zip = admin
+        .get(format!("{ep}/_/api/admin/backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let restore = admin
+        .post(format!("{ep}/_/api/admin/backup?mode=full&iam_mode=merge"))
+        .header("content-type", "application/zip")
+        .body(zip)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(restore.status(), StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = restore.json().await.unwrap();
+    assert_eq!(
+        body["message"], "The query parameter \"iam_mode\" is not known here.",
+        "{body}"
+    );
+    let kill = admin
+        .post(format!("{ep}/_/api/admin/jobs/maintenance:1/kill?runid=3"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(kill.status(), StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = kill.json().await.unwrap();
+    assert_eq!(
+        body["message"], "The query parameter \"runid\" is not known here.",
+        "{body}"
+    );
+}
+
 /// A backup restore that brings back another admin password ends the other
 /// sessions of the bootstrap password. The session that restores stays.
 #[tokio::test]

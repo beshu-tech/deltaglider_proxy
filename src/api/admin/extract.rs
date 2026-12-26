@@ -12,7 +12,7 @@
 //! other admin validation errors (400). `admin_handlers_use_admin_extractors`
 //! (below) keeps new handlers on these types.
 
-use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
@@ -28,6 +28,9 @@ pub struct AdminQuery<T>(pub T);
 
 /// The sentence for a body that is no JSON object.
 const NOT_AN_OBJECT: &str = "The request body must be a JSON object.";
+
+/// The sentence for a body sent without a JSON content type.
+const SEND_JSON: &str = "Send the body as JSON, with the header Content-Type: application/json.";
 
 /// The rejection of both extractors.
 pub type AdminInputRejection = AdminError;
@@ -169,9 +172,7 @@ fn json_rejection(rej: JsonRejection) -> AdminInputRejection {
             "The request body is not valid JSON.".to_string()
         }
         (Some(e), _) => data_error_sentence(&e.path().to_string(), &strip_position(e.inner())),
-        (None, JsonRejection::MissingJsonContentType(_)) => {
-            "Send the body as JSON, with the header Content-Type: application/json.".to_string()
-        }
+        (None, JsonRejection::MissingJsonContentType(_)) => SEND_JSON.to_string(),
         (None, JsonRejection::JsonSyntaxError(_)) => {
             "The request body is not valid JSON.".to_string()
         }
@@ -215,18 +216,18 @@ pub fn admin_params<T: DeserializeOwned>(params: serde_json::Value) -> Result<T,
     })
 }
 
-fn query_rejection(rej: QueryRejection) -> AdminInputRejection {
-    let text = rej.body_text();
-    let message = text
-        .strip_prefix("Failed to deserialize query string: ")
-        .unwrap_or(&text)
-        .to_string();
-    let sentence = query_error_sentence(&message);
-    AdminError::coded(
-        input_error_code(&message),
-        StatusCode::BAD_REQUEST,
-        sentence,
-    )
+/// A query string as [`AdminQuery`] parses it: a key the type does not read
+/// is refused (`strict_de`), never dropped.
+pub fn from_query<T: DeserializeOwned>(query: &str) -> Result<T, AdminError> {
+    let de = serde_urlencoded::Deserializer::new(form_urlencoded::parse(query.as_bytes()));
+    crate::strict_de::deserialize(de).map_err(|e| {
+        let message = e.to_string();
+        AdminError::coded(
+            input_error_code(&message),
+            StatusCode::BAD_REQUEST,
+            query_error_sentence(&message),
+        )
+    })
 }
 
 /// Pure: the sentence for a query-string error (`field: rule` from serde).
@@ -255,6 +256,10 @@ fn query_error_sentence(message: &str) -> String {
         }
         r if r.contains("float") => "must be a number",
         r if r.contains("`true` or `false`") => "must be true or false",
+        r if r.starts_with("unknown field") => {
+            let name = backticked(r).first().copied().unwrap_or(field);
+            return format!("The query parameter \"{name}\" is not known here.");
+        }
         r if r.starts_with("unknown variant") => {
             return format!(
                 "{subject} must be one of: {}.",
@@ -286,8 +291,9 @@ where
     }
 }
 
-/// `Option<AdminJson<T>>`: no `Content-Type` is "no body"; any body is parsed
-/// as [`AdminJson`] parses it, so a bad one gets the same plain 400.
+/// `Option<AdminJson<T>>`: an empty body without `Content-Type` is "no body";
+/// a non-empty one is 415, never ignored. Any other body is parsed as
+/// [`AdminJson`] parses it, so a bad one gets the same plain 400.
 impl<T, S> axum::extract::OptionalFromRequest<S> for AdminJson<T>
 where
     T: DeserializeOwned,
@@ -297,7 +303,17 @@ where
 
     async fn from_request(req: Request, state: &S) -> Result<Option<Self>, Self::Rejection> {
         if !req.headers().contains_key(axum::http::header::CONTENT_TYPE) {
-            return Ok(None);
+            let body = axum::body::Bytes::from_request(req, state)
+                .await
+                .map_err(|r| AdminError::coded("invalid_request", r.status(), r.body_text()))?;
+            if body.is_empty() {
+                return Ok(None);
+            }
+            return Err(AdminError::coded(
+                "invalid_request",
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                SEND_JSON,
+            ));
         }
         <Self as FromRequest<S>>::from_request(req, state)
             .await
@@ -312,11 +328,36 @@ where
 {
     type Rejection = AdminInputRejection;
 
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        axum::extract::Query::<T>::from_request_parts(parts, state)
-            .await
-            .map(|axum::extract::Query(v)| AdminQuery(v))
-            .map_err(query_rejection)
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        from_query(parts.uri.query().unwrap_or_default()).map(AdminQuery)
+    }
+}
+
+/// Query extractor for a redirect that another party writes (an IdP's OAuth
+/// callback adds keys such as `scope` or `iss`): a key the type does not read
+/// is skipped. Every other admin query is an [`AdminQuery`].
+pub struct RedirectQuery<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for RedirectQuery<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AdminInputRejection;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let query = parts.uri.query().unwrap_or_default();
+        let de = serde_urlencoded::Deserializer::new(form_urlencoded::parse(query.as_bytes()));
+        serde_path_to_error::deserialize(de)
+            .map(RedirectQuery)
+            .map_err(|e| {
+                let message = e.to_string();
+                AdminError::coded(
+                    input_error_code(&message),
+                    StatusCode::BAD_REQUEST,
+                    query_error_sentence(&message),
+                )
+            })
     }
 }
 
@@ -701,6 +742,66 @@ mod tests {
         assert_eq!(input_error_message("a.b", "rule"), "a.b: rule");
         assert_eq!(input_error_message("", "rule"), "rule");
         assert_eq!(input_error_message(".", "rule"), "rule");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_query_parameter_is_refused_with_its_name() {
+        let req = axum::http::Request::get("/q?bucket=releases&dest_prefix=x/&count=1&cuont=2")
+            .body(Body::empty())
+            .unwrap();
+        let (s, b) = call(req).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+        assert_eq!(b["error"], "invalid_request", "{b}");
+        assert_eq!(
+            b["message"], "The query parameter \"cuont\" is not known here.",
+            "{b}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_redirect_query_skips_the_keys_another_party_adds() {
+        let app = Router::new().route(
+            "/r",
+            get(|RedirectQuery(b): RedirectQuery<Body1>| async move { b.count.to_string() }),
+        );
+        let req =
+            axum::http::Request::get("/r?bucket=releases&dest_prefix=x/&count=7&scope=openid")
+                .body(Body::empty())
+                .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn an_optional_body_without_a_content_type_is_refused_unless_empty() {
+        let app = Router::new().route(
+            "/o",
+            post(|b: Option<AdminJson<Body1>>| async move {
+                if b.is_some() {
+                    "some"
+                } else {
+                    "none"
+                }
+            }),
+        );
+        let send = |body: &'static str| {
+            let app = app.clone();
+            async move {
+                let req = axum::http::Request::post("/o")
+                    .body(Body::from(body))
+                    .unwrap();
+                let resp = app.oneshot(req).await.unwrap();
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16)
+                    .await
+                    .unwrap();
+                (status, String::from_utf8_lossy(&bytes).to_string())
+            }
+        };
+        assert_eq!(send("").await, (StatusCode::OK, "none".to_string()));
+        let (s, b) = send(r#"{"bucket":"releases","dest_prefix":"","count":1}"#).await;
+        assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{b}");
+        assert!(b.contains("Content-Type: application/json"), "{b}");
     }
 
     /// Source guard: admin handlers take bodies, queries and path parameters

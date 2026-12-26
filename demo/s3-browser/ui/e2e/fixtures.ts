@@ -12,7 +12,7 @@ import { writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { test as base, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { test as base, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
 export { expect, request } from '@playwright/test';
 export type { Browser, BrowserContext, Locator, Page, Request, Response, Route, TestInfo } from '@playwright/test';
@@ -154,8 +154,19 @@ export const test = base.extend<{ apiTrail: void }, { workerProxy: Proxy | undef
         if (new URL(r.url()).pathname.startsWith('/_/') && !new URL(r.url()).pathname.startsWith('/_/assets/')) trail.push(`${stamp()} ${r.request().method()} ${r.status()} ${new URL(r.url()).pathname}`);
       });
       context.on('requestfailed', (r) => trail.push(`${stamp()} ${r.method()} FAILED ${new URL(r.url()).pathname} ${r.failure()?.errorText ?? ''}`));
+      // The UIs never send a body field or query parameter that the proxy does not know (it answers 400 "… is not known here.").
+      const unknown: Promise<string | null>[] = [];
+      context.on('response', (r) => {
+        if (r.status() !== 400 || !new URL(r.url()).pathname.startsWith('/_/api/')) return;
+        unknown.push(r.text().then((t) => (t.includes('is not known here') ? `${r.request().method()} ${new URL(r.url()).pathname}: ${t}` : null), () => null));
+      });
       await provide();
-      if (testInfo.status === testInfo.expectedStatus) return;
+      const refused = (await Promise.all(unknown)).filter((t) => t !== null);
+      if (testInfo.status === testInfo.expectedStatus) {
+        expect(refused, 'the page sent a field the proxy does not know').toEqual([]);
+        return;
+      }
+      trail.push(...refused.map((t) => `refused: ${t}`));
       // A file in the test output dir stays on disk for every reporter.
       const attachText = async (name: string, body: string) => {
         const path = testInfo.outputPath(name);

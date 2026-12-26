@@ -289,7 +289,7 @@ pub async fn oauth_authorize(
 pub async fn oauth_callback(
     State(state): State<Arc<AdminState>>,
     crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
-    AdminQuery(params): AdminQuery<OAuthCallbackQuery>,
+    super::extract::RedirectQuery(params): super::extract::RedirectQuery<OAuthCallbackQuery>,
     req_headers: HeaderMap,
 ) -> Response {
     tracing::info!(
@@ -1814,7 +1814,7 @@ mod tests {
         let response = super::oauth_callback(
             axum::extract::State(state),
             crate::api::admin::extract::PeerInfo(None),
-            crate::api::admin::extract::AdminQuery(query),
+            crate::api::admin::extract::RedirectQuery(query),
             HeaderMap::new(),
         )
         .await
@@ -1977,7 +1977,7 @@ mod tests {
                 super::oauth_callback(
                     axum::extract::State(state.clone()),
                     crate::api::admin::extract::PeerInfo(None),
-                    crate::api::admin::extract::AdminQuery(query),
+                    crate::api::admin::extract::RedirectQuery(query),
                     headers.clone(),
                 )
             };

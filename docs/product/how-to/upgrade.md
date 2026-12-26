@@ -352,11 +352,11 @@ A condition on a key that the proxy does not set is refused too. The proxy sets 
 
 Before you upgrade, run `deltaglider_proxy config lint` on the new binary with your config file. A config file with an unknown field does not start, and the error names the field and its path. Fix the spelling, or remove the field. Backups and exports that the proxy wrote hold no unknown fields, so they restore as before.
 
-## Admin request bodies and config documents refuse unknown fields (next release)
+## Admin request bodies, query strings and config documents refuse unknown fields (next release)
 
-The next release refuses a field that it does not know in every admin API request body, in the `params` of a job start, and at every level of a config document. Before, the proxy dropped such a field without a warning. A copy job with a misspelled `no_overwrit` therefore replaced an object at the destination, and a misspelled field of a replication rule kept its default value. The check covers the section writes, the document apply and validate requests, `config lint` and the config file.
+The next release refuses a field that it does not know in every admin API request body and query string, in the `params` of a job start, and at every level of a config document. Before, the proxy dropped such a field without a warning. A copy job with a misspelled `no_overwrit` therefore replaced an object at the destination, and a misspelled field of a replication rule kept its default value. The check covers the section writes, the document apply and validate requests, `config lint` and the config file.
 
-Before you upgrade, run `deltaglider_proxy config lint` on the new binary with your config file. A config file with an unknown field at any level, for example in a replication rule or a lifecycle rule, does not start, and the error names the field and its path. Fix the spelling, or remove the field. Check the scripts that send requests to the admin API in the same way: a request with an unknown field answers `400`, and the message names the field.
+Before you upgrade, run `deltaglider_proxy config lint` on the new binary with your config file. A config file with an unknown field at any level, for example in a replication rule or a lifecycle rule, does not start, and the error names the field and its path. Fix the spelling, or remove the field. Check the scripts that send requests to the admin API in the same way: a request with an unknown field or query parameter answers `400`, and the message names it. A request that sends a body without `Content-Type: application/json` to an endpoint whose body is optional answers `415`.
 
 ## A dropped request stops its work (next release)
 

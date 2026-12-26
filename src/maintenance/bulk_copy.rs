@@ -388,6 +388,9 @@ impl WalkStep for TransferStep<'_> {
     async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
         self.at = token.map(String::from);
         self.persist().await;
+        if let Some(actor) = &self.actor {
+            actor.flush_refusals();
+        }
         // Test seam: the pause between pages, before the next page's principal check.
         let stall = super::paged::object_stall_ms();
         if stall > 0 && token.is_some() {

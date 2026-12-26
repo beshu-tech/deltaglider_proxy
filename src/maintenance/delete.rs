@@ -445,6 +445,11 @@ impl WalkStep for DeleteStep<'_> {
         if let Some(t) = token {
             self.at = Cursor::parse(Some(t));
             persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
+        }
+        if let Some(actor) = &self.actor {
+            actor.flush_refusals();
+        }
+        if token.is_some() {
             // Test seam: the pause between pages, before the next page's principal check.
             let stall = super::paged::object_stall_ms();
             if stall > 0 {

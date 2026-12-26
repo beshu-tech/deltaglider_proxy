@@ -151,32 +151,35 @@ pub(crate) enum BulkActor {
 
 /// The keys an actor's admission rules refused, by rule: one log line when
 /// the actor ends (a request, or one page of a job), not one per key. A job's
-/// actor also reports every refusal (admission and IAM) to its audit.
+/// actor also reports its refusals (admission and IAM) to the job's audit,
+/// each time the walk saves its progress ([`BulkActor::flush_refusals`]).
 #[derive(Default)]
 pub(crate) struct RefusalTally {
-    by_rule: parking_lot::Mutex<std::collections::BTreeMap<String, u64>>,
-    by_iam: std::sync::atomic::AtomicU64,
+    /// Every refusal of the actor: the log line.
+    seen: parking_lot::Mutex<RefusalCounts>,
+    /// The refusals since the last flush: a page that runs again after a stop drops them.
+    unsaved: parking_lot::Mutex<RefusalCounts>,
     report: Option<RefusalReport>,
 }
 
-/// Gets the refused count and the `rule×count` summary when an actor ends.
+/// Gets the refused count and the `rule×count` summary of the keys of saved pages.
 pub(crate) type RefusalReport = Box<dyn Fn(u64, Option<&str>) + Send + Sync>;
 
-impl RefusalTally {
-    fn add(&self, rule: &str) {
-        *self.by_rule.lock().entry(rule.to_string()).or_default() += 1;
-    }
+#[derive(Default)]
+struct RefusalCounts {
+    by_rule: std::collections::BTreeMap<String, u64>,
+    by_iam: u64,
+}
 
-    fn add_iam(&self) {
-        self.by_iam
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+impl RefusalCounts {
+    fn blocks(&self) -> u64 {
+        self.by_rule.values().sum()
     }
 
     /// `rule×count` pairs, by rule name.
     fn summary(&self) -> Option<String> {
-        let by_rule = self.by_rule.lock();
-        (!by_rule.is_empty()).then(|| {
-            by_rule
+        (!self.by_rule.is_empty()).then(|| {
+            self.by_rule
                 .iter()
                 .map(|(rule, n)| format!("`{rule}`×{n}"))
                 .collect::<Vec<_>>()
@@ -185,19 +188,38 @@ impl RefusalTally {
     }
 }
 
+impl RefusalTally {
+    fn add(&self, rule: &str) {
+        for counts in [&self.seen, &self.unsaved] {
+            *counts.lock().by_rule.entry(rule.to_string()).or_default() += 1;
+        }
+    }
+
+    fn add_iam(&self) {
+        for counts in [&self.seen, &self.unsaved] {
+            counts.lock().by_iam += 1;
+        }
+    }
+
+    /// Report the refusals since the last flush, and forget them.
+    fn flush(&self) {
+        let counts = std::mem::take(&mut *self.unsaved.lock());
+        let total = counts.blocks() + counts.by_iam;
+        if let (Some(report), true) = (&self.report, total > 0) {
+            report(total, counts.summary().as_deref());
+        }
+    }
+}
+
 impl Drop for RefusalTally {
     fn drop(&mut self) {
-        let by_rule = self.summary();
-        let blocks: u64 = self.by_rule.lock().values().sum();
-        if let Some(by_rule) = &by_rule {
+        let seen = self.seen.get_mut();
+        if let Some(by_rule) = seen.summary() {
             tracing::warn!(
                 target: "deltaglider_proxy::admission",
-                "[admission] bulk request: {blocks} keys refused by blocks {by_rule}"
+                "[admission] bulk request: {} keys refused by blocks {by_rule}",
+                seen.blocks()
             );
-        }
-        let total = blocks + *self.by_iam.get_mut();
-        if let (Some(report), true) = (&self.report, total > 0) {
-            report(total, by_rule.as_deref());
         }
     }
 }
@@ -243,12 +265,20 @@ impl BulkActor {
         self
     }
 
-    /// Report the refusals of this actor to `report` when it ends (a job page).
+    /// Report the refusals of this actor to `report` at each [`Self::flush_refusals`].
     pub(crate) fn reporting_refusals(mut self, report: RefusalReport) -> Self {
         if let Self::User { refused, .. } = &mut self {
             refused.report = Some(report);
         }
         self
+    }
+
+    /// The walk saved its progress: report the refusals since the last save.
+    /// A page that runs again after a stop is counted once, at its own save.
+    pub(crate) fn flush_refusals(&self) {
+        if let Self::User { refused, .. } = self {
+            refused.flush();
+        }
     }
 
     /// The admission rules the S3 LIST of this actor applies.
@@ -1764,6 +1794,39 @@ pub async fn list_all(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_run_again_after_a_stop_reports_its_refused_keys_once() {
+        use super::RefusalTally;
+        let reports =
+            std::sync::Arc::new(parking_lot::Mutex::new(Vec::<(u64, Option<String>)>::new()));
+        let tally = || {
+            let reports = reports.clone();
+            let mut t = RefusalTally::default();
+            t.report = Some(Box::new(move |n, rules| {
+                reports.lock().push((n, rules.map(str::to_string)))
+            }));
+            t
+        };
+        // The page refuses two keys; a stop ends it before its save.
+        {
+            let t = tally();
+            t.add("no-secret");
+            t.add_iam();
+        }
+        // The page runs again and is saved.
+        {
+            let t = tally();
+            t.add("no-secret");
+            t.add_iam();
+            t.flush();
+            t.flush();
+        }
+        assert_eq!(
+            *reports.lock(),
+            vec![(2, Some("`no-secret`×1".to_string()))]
+        );
+    }
+
     fn list_actor(perms: &[(&str, &[&str], &[&str])]) -> super::BulkActor {
         let perms = perms
             .iter()
