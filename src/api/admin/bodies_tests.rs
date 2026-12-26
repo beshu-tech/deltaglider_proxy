@@ -141,7 +141,7 @@ fn members() -> Vec<(&'static str, Parser, Value, &'static [&'static str])> {
         (
             "RecoverDbRequest",
             body::<RecoverDbRequest>,
-            json!({ "candidate_password": "a" }),
+            json!({ "config_db_key": "a" }),
             &[],
         ),
         (

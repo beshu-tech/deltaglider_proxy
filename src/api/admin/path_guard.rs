@@ -248,6 +248,8 @@ mod tests {
             // Encryption keys in a backup, not object keys.
             "backup.rs:SecretsEncryption.key",
             "backup.rs:SecretsEncryption.legacy_key",
+            // The config DB key that recover-db tests, not an object key.
+            "password.rs:RecoverDbRequest.config_db_key",
             // The run params that the proxy itself writes to the jobs DB
             // (after `StartScan` admitted the bucket and the prefix).
             "bucket_scan.rs:ScanParams.bucket",
