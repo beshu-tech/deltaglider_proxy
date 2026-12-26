@@ -14,12 +14,12 @@ const missing = (key: string): ParityFinding => ({
   key,
   kind: 'missing_on_dest',
   unverifiable: false,
-  detail: 'present on source, never copied to destination',
+  detail: 'present on the source, missing on the destination',
   remediation: {
-    reason: 'never_copied',
+    reason: 'missing_on_destination',
     rerun_helps: { verdict: 'yes' },
     fix: { action: 'run_now' },
-    reason_detail: 'present on source, never copied to destination',
+    reason_detail: 'present on the source, missing on the destination',
     fix_detail: 're-run the rule — a missing key is always copied',
   },
 });

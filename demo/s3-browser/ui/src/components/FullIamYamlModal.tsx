@@ -202,8 +202,39 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
       </>
     );
 
+  // The buttons sit in the dialog footer, which stays in view (R28-1).
+  const footer =
+    mode === 'export' ? (
+      <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
+        <Button onClick={onClose}>Close</Button>
+        <Button icon={<DownloadOutlined />} onClick={handleDownload} disabled={!yaml || loading}>
+          Download .yaml
+        </Button>
+        <Button
+          type="primary"
+          icon={copied ? <CheckOutlined /> : <CopyOutlined />}
+          onClick={() => {
+            void handleCopy();
+          }}
+          disabled={!yaml || loading}
+        >
+          {copied ? 'Copied!' : 'Copy to clipboard'}
+        </Button>
+      </Space>
+    ) : (
+      <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
+        <Button onClick={onClose}>Close</Button>
+        <Button onClick={handleValidate} loading={loading} disabled={!yaml.trim()}>
+          Validate (dry run)
+        </Button>
+        <Button type="primary" danger onClick={handleApply} loading={loading} disabled={!preview || preview.no_changes || !!applied}>
+          Apply IAM changes
+        </Button>
+      </Space>
+    );
+
   return (
-    <GuardedModal title={title} open={open} onCancel={onClose} busy={loading || applied !== null} width={820} mask={{ closable: false }} footer={null} destroyOnHidden>
+    <GuardedModal title={title} open={open} onCancel={onClose} busy={loading || applied !== null} width={820} mask={{ closable: false }} footer={footer} destroyOnHidden>
       {mode === 'export' && (
         <Space orientation="vertical" size="small" style={{ width: '100%' }}>
           <Alert
@@ -235,22 +266,6 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
             style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12, background: colors.BG_ELEVATED }}
             placeholder={loading ? 'Loading…' : ''}
           />
-          <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
-            <Button onClick={onClose}>Close</Button>
-            <Button icon={<DownloadOutlined />} onClick={handleDownload} disabled={!yaml || loading}>
-              Download .yaml
-            </Button>
-            <Button
-              type="primary"
-              icon={copied ? <CheckOutlined /> : <CopyOutlined />}
-              onClick={() => {
-                void handleCopy();
-              }}
-              disabled={!yaml || loading}
-            >
-              {copied ? 'Copied!' : 'Copy to clipboard'}
-            </Button>
-          </Space>
         </Space>
       )}
 
@@ -302,22 +317,6 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
               description={applied.no_changes ? 'The page reloads when you close this dialog.' : <><SummaryTags s={applied} /><div>The page reloads when you close this dialog.</div></>}
             />
           )}
-
-          <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
-            <Button onClick={onClose}>Close</Button>
-            <Button onClick={handleValidate} loading={loading} disabled={!yaml.trim()}>
-              Validate (dry run)
-            </Button>
-            <Button
-              type="primary"
-              danger
-              onClick={handleApply}
-              loading={loading}
-              disabled={!preview || preview.no_changes || !!applied}
-            >
-              Apply IAM changes
-            </Button>
-          </Space>
         </Space>
       )}
     </GuardedModal>

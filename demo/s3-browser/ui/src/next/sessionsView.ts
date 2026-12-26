@@ -43,7 +43,7 @@ function sessionRow(s: SessionSummary, asOfMs: number, names?: UserNames): Sessi
   return {
     session: s,
     who: sessionPrincipal(s, names).label,
-    method: sessionMethod(s.auth),
+    method: sessionMethod(s),
     since: agoText(s.age_secs),
     at: formatDateTimeBefore(s.age_secs, asOfMs),
     from: s.ip,
@@ -54,7 +54,7 @@ function sessionRow(s: SessionSummary, asOfMs: number, names?: UserNames): Sessi
 
 /** The rows to show: filtered by who, how, address or ID; then sorted (by who: then newest first). */
 export function visibleSessions(sessions: SessionSummary[], q: string, sort: TableSort<SessionColumn>, asOfMs: number, names?: UserNames): SessionRow[] {
-  const rows = filterItems(sessions.map((s) => sessionRow(s, asOfMs, names)), q.trim(), (r) => [r.who, r.method, r.from ?? '', r.session.id, r.where]);
+  const rows = filterItems(sessions.map((s) => sessionRow(s, asOfMs, names)), q.trim(), (r) => [r.who, r.method, r.session.identity ?? '', r.from ?? '', r.session.id, r.where]);
   const byAge = (a: SessionRow, b: SessionRow) => a.session.age_secs - b.session.age_secs;
   const cmp = sort.column === 'who' ? (a: SessionRow, b: SessionRow) => a.who.localeCompare(b.who) || byAge(a, b) : byAge;
   const sorted = [...rows].sort(cmp);

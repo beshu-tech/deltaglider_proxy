@@ -168,14 +168,14 @@ const operatorWords = (n: number) => `Re-Check These ${n} Objects`;
 describe('findings', () => {
   const finding = (over: Partial<ParityFinding> = {}): ParityFinding => ({
     key: 'a/b.zip', kind: 'missing_on_dest', unverifiable: false, detail: 'not on the destination',
-    remediation: { reason: 'never_copied', reason_detail: 'The object was never copied.', rerun_helps: { verdict: 'yes' }, fix: { action: 'run_now' }, fix_detail: 'A run copies it.' },
+    remediation: { reason: 'missing_on_destination', reason_detail: 'The object is missing on the destination.', rerun_helps: { verdict: 'yes' }, fix: { action: 'run_now' }, fix_detail: 'A run copies it.' },
     ...over,
   } as ParityFinding);
 
   test('a finding a run fixes offers the rule run; the others say what to do by hand', () => {
     const run = findingRow(finding());
-    expect(run).toMatchObject({ key: 'a/b.zip', issue: { label: 'Missing on dest', tone: 'warn' }, why: 'Re-run fixes this · The object was never copied', fix: { label: 'Run the rule', runnable: true } });
-    const del = findingRow(finding({ kind: 'orphan_on_dest', remediation: { reason: 'never_copied', reason_detail: 'x', rerun_helps: { verdict: 'no', why: 'orphan_needs_delete' }, fix: { action: 'delete_from_dest', foreign: false }, fix_detail: 'd' } } as Partial<ParityFinding>));
+    expect(run).toMatchObject({ key: 'a/b.zip', issue: { label: 'Missing on dest', tone: 'warn' }, why: 'Re-run fixes this · The object is missing on the destination', fix: { label: 'Run the rule', runnable: true } });
+    const del = findingRow(finding({ kind: 'orphan_on_dest', remediation: { reason: 'missing_on_destination', reason_detail: 'x', rerun_helps: { verdict: 'no', why: 'orphan_needs_delete' }, fix: { action: 'delete_from_dest', foreign: false }, fix_detail: 'd' } } as Partial<ParityFinding>));
     expect(del.fix).toEqual({ label: 'Delete from destination', how: 'Remove it in Browser with a bulk delete', runnable: false });
     expect(del.why).toBe('A re-run does not help · needs a delete');
   });

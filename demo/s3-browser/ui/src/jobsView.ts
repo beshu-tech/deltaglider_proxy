@@ -88,6 +88,12 @@ export function parseJobId(id: string): { subsystem: string; key: string } | nul
   return { subsystem: id.slice(0, idx), key: id.slice(idx + 1) };
 }
 
+/** The drawer that a rules page URL names: `?job=&tab=`, or `?verify=<rule>` (the link of the new interface) for the Verify tab of a replication rule. */
+export function drawerFromQuery(q: Record<string, string>, kind: 'replication' | 'lifecycle'): { job: string | null; tab: string } {
+  if (kind === 'replication' && q.verify) return { job: `replication:${q.verify}`, tab: 'verify' };
+  return { job: q.job ?? null, tab: q.tab ?? 'definition' };
+}
+
 /** Statuses for which a one-off job is live (busy chips, fast polling). */
 export function isActiveJobStatus(status: string): boolean {
   return status === 'queued' || status === 'running' || status === 'cancelling';

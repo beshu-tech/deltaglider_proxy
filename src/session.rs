@@ -171,6 +171,9 @@ pub struct SessionSummary {
     /// Revocation identity: access_key_id (IAM) or `provider:user_id`
     /// (external); None for bootstrap/open.
     pub identity: Option<String>,
+    /// External logins only: the provider name and the IAM user id behind `identity`.
+    pub provider: Option<String>,
+    pub user_id: Option<i64>,
     /// True for the session making the list request. The UI labels it
     /// instead of offering a force-logout the server refuses for it.
     pub current: bool,
@@ -428,6 +431,14 @@ impl SessionStore {
                     // The same string revoke-by-identity matches on, so what the
                     // admin sees in the table is exactly what they can revoke.
                     identity: info.auth_method.revocation_identity(),
+                    provider: match &info.auth_method {
+                        AuthMethod::External { provider_name, .. } => Some(provider_name.clone()),
+                        _ => None,
+                    },
+                    user_id: match &info.auth_method {
+                        AuthMethod::External { user_id, .. } => Some(*user_id),
+                        _ => None,
+                    },
                     current: false,
                 }
             })
@@ -1049,6 +1060,10 @@ mod tests {
         let list = store.list();
         assert_eq!(list.len(), 2);
         assert!(list.iter().any(|s| s.identity.as_deref() == Some("okta:7")));
+        let ext = list.iter().find(|s| s.auth == "external").unwrap();
+        assert_eq!((ext.provider.as_deref(), ext.user_id), (Some("okta"), Some(7)));
+        let iam = list.iter().find(|s| s.auth == "iam").unwrap();
+        assert_eq!((iam.provider.as_deref(), iam.user_id), (None, None));
 
         // A revocation epoch at/after creation hides the session from list().
         store.note_revocation("AKL1", now_unix() + 1);

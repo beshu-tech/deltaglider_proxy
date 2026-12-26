@@ -30,7 +30,7 @@ installThemeVars();
 // The causes the fixtures below exercise — keeps the storyboard honest about
 // which remediation reasons get a visual once-over (typed by ReasonCode).
 const DEMOED_REASONS: ReasonCode[] = [
-  'never_copied',
+  'missing_on_destination',
   'copy_failing',
   'source_modified_after_copy',
   'dest_modified_after_copy',
@@ -59,10 +59,10 @@ const noActionable: ActionableSummary = {
 
 // ── Remediation fixtures (one per interesting verdict) ──────────────────────
 const remNeverCopied: Remediation = {
-  reason: 'never_copied',
+  reason: 'missing_on_destination',
   rerun_helps: { verdict: 'yes' },
   fix: { action: 'run_now' },
-  reason_detail: 'present on source, never copied to destination',
+  reason_detail: 'present on the source, missing on the destination',
   fix_detail: 're-run the rule — a missing key is always copied',
 };
 const remCopyFailing: Remediation = {
@@ -83,7 +83,7 @@ const remOrphanNeedsDelete: Remediation = {
   reason: 'rule_owned_orphan_source_deleted',
   rerun_helps: { verdict: 'no', why: 'orphan_needs_delete' },
   fix: { action: 'enable_replicate_deletes' },
-  reason_detail: 'we copied this key and the source is gone, but mirror-delete is disabled',
+  reason_detail: 'present on the destination but absent at source; mirror-delete is off',
   fix_detail: 'enable replicate_deletes on the rule, then re-run to remove it',
 };
 const remSrcNewer: Remediation = {

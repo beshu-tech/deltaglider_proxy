@@ -54,7 +54,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
   const [sessionFilter, setSessionFilter] = useState('');
   const { cardStyle } = useCardStyles();
   const groups = useMemo(() => groupSessions(sessions.data ?? [], names), [sessions.data, names]);
-  const shownGroups = useMemo(() => filterItems(groups, sessionFilter.trim(), (g) => [g.label, g.method, ...g.sessions.flatMap((x) => [x.id, x.ip])]), [groups, sessionFilter]);
+  const shownGroups = useMemo(() => filterItems(groups, sessionFilter.trim(), (g) => [g.label, g.method, ...g.sessions.flatMap((x) => [x.id, x.ip, x.identity])]), [groups, sessionFilter]);
 
   useSessionExpiredOn(sessions.error, onSessionExpired);
 

@@ -205,6 +205,40 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
       </>
     );
 
+  // The buttons sit in the dialog footer, which stays in view (R28-1).
+  const footer =
+    mode === 'export' ? (
+      <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
+        <Button onClick={onClose}>Close</Button>
+        <Button
+          type="primary"
+          icon={copied ? <CheckOutlined /> : <CopyOutlined />}
+          onClick={() => {
+            void handleCopy();
+          }}
+          disabled={!yaml || loading}
+        >
+          {copied ? 'Copied!' : 'Copy to clipboard'}
+        </Button>
+      </Space>
+    ) : (
+      <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
+        <Button onClick={onClose}>Close</Button>
+        {confirming ? (
+          <Button danger onClick={() => void handleValidate({ downgrades: downgrades.ticked, storageAll: downgrades.storageAll })} loading={loading} disabled={!canConfirm}>
+            Confirm and Validate Again
+          </Button>
+        ) : (
+          <Button onClick={() => void handleValidate()} loading={loading} disabled={!yaml.trim()}>
+            Validate
+          </Button>
+        )}
+        <Button type="primary" onClick={handleApply} loading={loading} disabled={!validated || !!applyResult?.applied}>
+          Apply and Persist
+        </Button>
+      </Space>
+    );
+
   return (
     <GuardedModal
       title={title}
@@ -213,7 +247,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
       busy={loading || applied}
       width={820}
       mask={{ closable: false }}
-      footer={null}
+      footer={footer}
       destroyOnHidden
       // Focus the YAML box, not the close button: no focus ring in the corner
       // on open; import can paste at once, export can select at once.
@@ -248,19 +282,6 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             }}
             placeholder={loading ? 'Loading…' : ''}
           />
-          <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
-            <Button onClick={onClose}>Close</Button>
-            <Button
-              type="primary"
-              icon={copied ? <CheckOutlined /> : <CopyOutlined />}
-              onClick={() => {
-                void handleCopy();
-              }}
-              disabled={!yaml || loading}
-            >
-              {copied ? 'Copied!' : 'Copy to clipboard'}
-            </Button>
-          </Space>
         </Space>
       )}
 
@@ -411,27 +432,6 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
               showIcon
             />
           )}
-
-          <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
-            <Button onClick={onClose}>Close</Button>
-            {confirming ? (
-              <Button danger onClick={() => void handleValidate({ downgrades: downgrades.ticked, storageAll: downgrades.storageAll })} loading={loading} disabled={!canConfirm}>
-                Confirm and Validate Again
-              </Button>
-            ) : (
-              <Button onClick={() => void handleValidate()} loading={loading} disabled={!yaml.trim()}>
-                Validate
-              </Button>
-            )}
-            <Button
-              type="primary"
-              onClick={handleApply}
-              loading={loading}
-              disabled={!validated || !!applyResult?.applied}
-            >
-              Apply and Persist
-            </Button>
-          </Space>
         </Space>
       )}
     </GuardedModal>

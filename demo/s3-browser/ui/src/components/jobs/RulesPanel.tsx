@@ -65,6 +65,7 @@ import {
   watchSettled,
   parseJobId,
   killRunText,
+  drawerFromQuery,
 } from '../../jobsView';
 import { stopDoneText } from './stopTexts';
 import { carryRuleUids, ruleUid } from '../../ruleUid';
@@ -84,6 +85,7 @@ import RowActionsMenu, { type RowActionConfirm } from '../RowActionsMenu';
 import { cloneRule } from '../ruleClone';
 import { draftRemoveAction } from './draftRemoveAction';
 import { cloneRuleAction } from './cloneRuleAction';
+import { verifyCopiesAction } from './verifyCopiesAction';
 import OutcomeMeter from './OutcomeMeter';
 import { useSectionEditor } from '../../useSectionEditor';
 import { useApplyHandler } from '../../useDirtySection';
@@ -613,16 +615,17 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
   // ?job=…&tab=… so shared links, browser Back/Forward, and reloads all land
   // on the right view.
   const queryParams = useMemo(() => parseAdminQuery(search ?? ''), [search]);
-  const [drawerJobId, setDrawerJobId] = useState<string | null>(queryParams.job ?? null);
-  const [drawerTab, setDrawerTab] = useState<string>(queryParams.tab ?? 'definition');
+  const deepLink = drawerFromQuery(queryParams, kind);
+  const [drawerJobId, setDrawerJobId] = useState<string | null>(deepLink.job);
+  const [drawerTab, setDrawerTab] = useState<string>(deepLink.tab);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [confirmRun, setConfirmRun] = useState<JobRow | null>(null);
 
   // Sync URL → state (Back/Forward / shared link).
   useEffect(() => {
-    setDrawerJobId(queryParams.job ?? null);
-    setDrawerTab(queryParams.tab ?? 'definition');
-  }, [queryParams.job, queryParams.tab]);
+    setDrawerJobId(deepLink.job);
+    setDrawerTab(deepLink.tab);
+  }, [deepLink.job, deepLink.tab]);
 
   const pageUrl = useCallback(
     (query?: Record<string, string>) => buildViewUrl('admin', spec.path, query),
@@ -964,6 +967,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
                 ...(stagedForRemoval(d.row.name)
                   ? [{ key: 'keep', icon: <UndoOutlined />, label: 'Keep this rule', onSelect: () => keepRule(d.row) }]
                   : [cloneRuleAction(d.row, cloneRuleRow)]),
+                ...(kind === 'replication' && !stagedForRemoval(d.row.name) ? [verifyCopiesAction(d.row, (r) => openDrawer(r.id, 'verify'))] : []),
                 ...availableActions(d.row)
                   .filter((a) => MENU_ACTIONS.includes(a) && !(a === 'delete' && stagedForRemoval(d.row.name)))
                   .map((a) => ({

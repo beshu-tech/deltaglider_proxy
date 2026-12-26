@@ -38,7 +38,7 @@ pub struct FindingFacts<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasonCode {
-    NeverCopied,
+    MissingOnDestination,
     CopyFailing,
     SourceModifiedAfterCopy,
     DestModifiedAfterCopy,
@@ -247,7 +247,7 @@ pub fn analyze_finding(facts: &FindingFacts) -> Remediation {
         FindingKind::OrphanOnDest => analyze_orphan(facts),
         // A `Match` never reaches here, but stay total.
         FindingKind::Match => Remediation {
-            reason: ReasonCode::NeverCopied,
+            reason: ReasonCode::MissingOnDestination,
             rerun_helps: RerunVerdict::No {
                 why: NoReason::CopyKeepsFailing,
             },
@@ -265,10 +265,10 @@ fn analyze_missing(facts: &FindingFacts) -> Remediation {
         return copy_failing(led, facts.error_names);
     }
     Remediation {
-        reason: ReasonCode::NeverCopied,
+        reason: ReasonCode::MissingOnDestination,
         rerun_helps: RerunVerdict::Yes,
         fix: FixAction::RunNow,
-        reason_detail: "present on source, never copied to destination".to_string(),
+        reason_detail: "present on the source, missing on the destination".to_string(),
         fix_detail: "re-run the rule — a missing key is always copied".to_string(),
     }
 }
@@ -428,10 +428,10 @@ mod tests {
     // ─────────────── Missing (2 rows) ───────────────
 
     #[test]
-    fn missing_no_ledger_is_never_copied_rerun_fixes() {
+    fn missing_no_ledger_is_missing_on_destination_rerun_fixes() {
         let f = facts(FindingKind::MissingOnDest, ConflictPolicy::NewerWins);
         let r = analyze_finding(&f);
-        assert_eq!(r.reason, ReasonCode::NeverCopied);
+        assert_eq!(r.reason, ReasonCode::MissingOnDestination);
         assert_eq!(r.rerun_helps, RerunVerdict::Yes);
         assert_eq!(r.fix, FixAction::RunNow);
     }
@@ -756,6 +756,13 @@ mod tests {
                 error_names: &[],
             };
             let r = analyze_finding(&f);
+
+            // (a) The audit holds no copy history: no text says the object was never copied.
+            if !has_ledger {
+                for text in [&r.reason_detail, &r.fix_detail] {
+                    prop_assert!(!text.contains("never copied"), "{text}");
+                }
+            }
 
             // (b) Yes ⟹ fix ∈ {RunNow, DeleteFromDest{foreign:false}}.
             if r.rerun_helps == RerunVerdict::Yes {

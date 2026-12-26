@@ -27,23 +27,35 @@ const METHOD: Readonly<Record<string, string>> = {
   open: 'Open access',
 };
 
-/** Access key id → user name, from the users list: a session names the key, an admin reads the user. */
-export type UserNames = ReadonlyMap<string, string>;
+/** The users list as a session reads it: an IAM session names the access key, an external one the user id; an admin reads the name. */
+export interface UserNames {
+  keys: ReadonlyMap<string, string>;
+  ids: ReadonlyMap<number, string>;
+}
 
-export const userNamesOf = (users: ReadonlyArray<{ name: string; access_key_id: string }> | undefined): UserNames =>
-  new Map((users ?? []).map((u) => [u.access_key_id, u.name]));
+export const userNamesOf = (users: ReadonlyArray<{ name: string; access_key_id: string; id?: number }> | undefined): UserNames => ({
+  keys: new Map((users ?? []).map((u) => [u.access_key_id, u.name])),
+  ids: new Map((users ?? []).flatMap((u) => (u.id === undefined ? [] : [[u.id, u.name] as const]))),
+});
+
+/** The name of the person behind a session, when the users list knows it. */
+function personName(s: SessionSummary, names?: UserNames): string | undefined {
+  if (!s.identity) return undefined;
+  return s.user_id != null ? names?.ids.get(s.user_id) : names?.keys.get(s.identity);
+}
 
 /** Who a session belongs to: a stable key and the name the admin reads. */
 export function sessionPrincipal(s: SessionSummary, names?: UserNames): { key: string; label: string } {
-  if (s.identity) return { key: `id:${s.identity}`, label: names?.get(s.identity) ?? s.identity };
+  if (s.identity) return { key: `id:${s.identity}`, label: personName(s, names) ?? s.identity };
   if (s.auth === 'bootstrap') return { key: 'bootstrap', label: 'Bootstrap admin' };
   if (s.auth === 'open') return { key: 'open', label: 'Anonymous (open access)' };
   return { key: `auth:${s.auth}`, label: s.auth };
 }
 
-/** How a session signed in, in words. */
-export function sessionMethod(auth: string): string {
-  return METHOD[auth] ?? auth;
+/** How a session signed in, in words; an external one adds its provider. */
+export function sessionMethod(s: Pick<SessionSummary, 'auth' | 'provider'>): string {
+  const how = METHOD[s.auth] ?? s.auth;
+  return s.provider ? `${how}: ${s.provider}` : how;
 }
 
 export function groupSessions(rows: readonly SessionSummary[], names?: UserNames): SessionGroup[] {
@@ -52,7 +64,7 @@ export function groupSessions(rows: readonly SessionSummary[], names?: UserNames
     const { key, label } = sessionPrincipal(s, names);
     let g = groups.get(key);
     if (!g) {
-      g = { key, label, method: sessionMethod(s.auth), sessions: [], others: [], hasCurrent: false };
+      g = { key, label, method: sessionMethod(s), sessions: [], others: [], hasCurrent: false };
       groups.set(key, g);
     }
     g.sessions.push(s);

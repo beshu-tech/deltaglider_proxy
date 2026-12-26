@@ -8,6 +8,9 @@ export interface SessionSummary {
   admin_gui: boolean;
   auth: string;
   identity: string | null;
+  /** External logins: the provider and the IAM user id behind `identity`. */
+  provider?: string | null;
+  user_id?: number | null;
   /** The session making this request (it cannot revoke itself). */
   current: boolean;
 }

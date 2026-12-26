@@ -1,12 +1,12 @@
 /**
- * QA pass, r27 R27-3, in both interfaces, against a real proxy (scripts/qa-e2e.sh, bootstrap mode).
+ * QA pass, r27 R27-3 and r28 R28-1, in both interfaces, against a real proxy (scripts/qa-e2e.sh, bootstrap mode).
  * Nightly; it skips itself without QA_REGRESSION=1. SHOTS=<dir> saves a screenshot of each check.
  *
  * At 360 × 640 a dialog taller than the window keeps its buttons in view (no scroll needed): the shared confirm host
  * (the restore tick dialog) in both interfaces, the restore dialog itself, and the classic dialogs whose buttons are in the footer.
  */
 import { join } from 'node:path';
-import { S3Client, CreateBucketCommand } from '@aws-sdk/client-s3';
+import { S3Client, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { test, expect, type Locator, type Page, proxy, lazy } from './fixtures';
 import { settled } from './dialogs';
 
@@ -149,3 +149,42 @@ for (const ui of ['classic', 'next'] as const) {
     await expect(ask).toBeHidden();
   });
 }
+
+// R28-1: the classic dialogs that draw their own buttons keep them in the dialog footer.
+const OWN_BUTTONS: { name: string; open: string; buttons: (string | RegExp)[] }[] = [
+  { name: 'Import settings YAML', open: 'Import settings YAML', buttons: ['Close', 'Validate', 'Apply and Persist'] },
+  { name: 'Export settings YAML', open: 'Export settings YAML', buttons: ['Close', /Copy to clipboard/] },
+  { name: 'Import full IAM YAML', open: 'Import full IAM (YAML)', buttons: ['Close', 'Validate (dry run)', 'Apply IAM changes'] },
+  { name: 'Export full IAM YAML', open: 'Export full IAM (YAML)', buttons: ['Close', /Download \.yaml/, /Copy to clipboard/] },
+];
+
+for (const member of OWN_BUTTONS) {
+  test(`classic: ${member.name} keeps its buttons in view at ${VIEW.width} × ${VIEW.height}`, async ({ page }) => {
+    await signIn(page, 'classic');
+    await page.goto('/_/admin/system?ui=classic');
+    await page.getByRole('button', { name: member.open }).click();
+    const content = page.locator('.ant-modal-wrap:visible .ant-modal-container');
+    await expect(content).toBeVisible();
+    expect(await scrolls(content), `${member.name}: the dialog is taller than the window`).toBe(true);
+    await buttonsInView(page, page.locator('.ant-modal-wrap:visible .ant-modal-footer'), member.buttons, `classic: ${member.name}`);
+    await shot(page, `r28-1-classic-${member.name.replace(/\W+/g, '-')}`);
+  });
+}
+
+test(`classic: the Share link dialog keeps Cancel and Create link in view at ${VIEW.width} × ${VIEW.height}`, async ({ page }) => {
+  await signIn(page, 'classic');
+  const bucket = `share-${Date.now().toString(36)}`;
+  const name = `${'a-long-name-'.repeat(15)}.txt`;
+  const key = `dir-one/${name}`;
+  await s3.send(new CreateBucketCommand({ Bucket: bucket }));
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: 'hello' }));
+  await page.goto(`/_/browse/${bucket}/dir-one/?ui=classic`);
+  await page.getByText(name.slice(0, 24)).first().click({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Share link' }).click();
+  const footer = page.locator('.ant-modal-wrap:visible .ant-modal-footer');
+  await buttonsInView(page, footer, ['Cancel', 'Create link'], 'classic: the Share link dialog');
+  await shot(page, 'r28-1-classic-share-choice');
+  await footer.getByRole('button', { name: 'Create link' }).click();
+  await buttonsInView(page, footer, [/Copy link/], 'classic: the Share link dialog (link ready)');
+  await shot(page, 'r28-1-classic-share-ready');
+});

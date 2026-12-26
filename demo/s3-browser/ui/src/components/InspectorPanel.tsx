@@ -28,7 +28,7 @@ import { objectStorageHeadline, storageSentence } from '../deltaSummary';
 import { tint } from '../themeVars';
 import { agoWithDate, formatDateTime } from '../dateTime';
 import IconButton from './IconButton';
-import ShareChoice from './ShareChoice';
+import { useShareChoice } from './ShareChoice';
 import { showText } from '../displayText';
 import { SHARE_LIFETIMES } from '../next/shareLinks';
 
@@ -257,9 +257,12 @@ export default function InspectorPanel({
     return () => { cancelled = true; };
   }, [objectKey, overwriteRev, currentBucket, accountKnown]);
 
+  const shareChoice = useShareChoice(object ? getFileName(object.key) : '');
+  const resetShareChoice = shareChoice.reset;
   const closeModal = useCallback(() => {
     setModalState(null);
-  }, []);
+    resetShareChoice();
+  }, [resetShareChoice]);
 
   // Clear any in-flight / completed download or share modal when the selected
   // object changes. Otherwise a "Download ready" / "Share ready" modal opened
@@ -400,6 +403,21 @@ export default function InspectorPanel({
       void copyToClipboard(modalState.url, { successMessage: 'Link copied' });
     }
   };
+
+  // The buttons sit in the dialog footer, which stays in view (R28-1).
+  const shareFooter =
+    modalState?.phase === 'choose' ? (
+      <>
+        <Button onClick={closeModal}>Cancel</Button>
+        <Button type="primary" disabled={shareChoice.seconds === null} onClick={() => shareChoice.seconds !== null && void handleCopyLink(shareChoice.seconds)}>
+          Create link
+        </Button>
+      </>
+    ) : modalState?.phase === 'ready' ? (
+      <Button type="primary" icon={<CopyOutlined />} onClick={handleCopyUrl} style={{ fontWeight: 600, fontFamily: 'var(--font-ui)', minWidth: 180 }}>
+        Copy link
+      </Button>
+    ) : null;
 
   return (
     <>
@@ -724,7 +742,7 @@ export default function InspectorPanel({
         open={!!modalState}
         title="Share link"
         onCancel={closeModal}
-        footer={null}
+        footer={shareFooter}
         centered
         width={420}
         closable={modalState?.phase !== 'loading'}
@@ -733,7 +751,7 @@ export default function InspectorPanel({
       >
         {modalState?.mode === 'share' && (
           <>
-            {modalState.phase === 'choose' && <ShareChoice name={getFileName(object.key)} onCreate={(seconds) => void handleCopyLink(seconds)} onCancel={closeModal} />}
+            {modalState.phase === 'choose' && shareChoice.fields}
             {modalState.phase === 'loading' && (
               <div style={MODAL_CENTER_STACK}>
                 <LoadingSpinner size={40} color={ACCENT_BLUE} />
@@ -793,18 +811,6 @@ export default function InspectorPanel({
                   >
                     {modalState.url}
                   </div>
-                  <Button
-                    type="primary"
-                    icon={<CopyOutlined />}
-                    onClick={handleCopyUrl}
-                    style={{
-                      fontWeight: 600,
-                      fontFamily: "var(--font-ui)",
-                      minWidth: 180,
-                    }}
-                  >
-                    Copy link
-                  </Button>
                 </div>
               </div>
             )}

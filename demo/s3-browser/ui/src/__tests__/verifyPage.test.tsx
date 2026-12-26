@@ -29,7 +29,7 @@ const missing = (n: number): ParityOutcome => ({
   actionable: { rerun_fixes: n, rerun_conditional: 0, needs_manual: 0, copy_failing: 0 },
   missing_samples: Array.from({ length: n }, (_, i) => ({
     key: `app/v${i}.zip`, kind: 'missing_on_dest' as const, unverifiable: false, detail: 'not on the destination',
-    remediation: { reason: 'never_copied' as const, reason_detail: 'Never copied.', rerun_helps: { verdict: 'yes' as const }, fix: { action: 'run_now' as const }, fix_detail: 'A run copies it.' },
+    remediation: { reason: 'missing_on_destination' as const, reason_detail: 'Missing on the destination.', rerun_helps: { verdict: 'yes' as const }, fix: { action: 'run_now' as const }, fix_detail: 'A run copies it.' },
   })),
 });
 
@@ -154,7 +154,7 @@ describe('what the result offers', () => {
     const group = (await screen.findByRole('heading', { level: 2, name: 'Differences' })).closest('section')!;
     expect(within(group).getByText('app/v0.zip')).toBeInTheDocument();
     expect(within(group).getAllByText('Missing on dest')).toHaveLength(2);
-    expect(within(group).getAllByText(/Re-run fixes this · Never copied/)).toHaveLength(2);
+    expect(within(group).getAllByText(/Re-run fixes this · Missing on the destination/)).toHaveLength(2);
     expect(group).toHaveTextContent('A run of the rule fixes 2 of the 2 shown. After a fix, audit again to confirm');
     expect(screen.getByText(/Re-run will fix 2 \(in the sampled findings, not the exact totals\)$/)).toBeInTheDocument();
     await userEvent.setup().click(within(group).getByRole('button', { name: 'Run the Rule Now' }));

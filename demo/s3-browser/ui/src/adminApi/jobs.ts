@@ -67,7 +67,7 @@ export type ConflictPolicy = 'newer-wins' | 'content-diff' | 'skip-if-dest-exist
 
 /** The diagnosed cause of a finding (mirrors backend `ReasonCode`). */
 export type ReasonCode =
-  | 'never_copied'
+  | 'missing_on_destination'
   | 'copy_failing'
   | 'source_modified_after_copy'
   | 'dest_modified_after_copy'
