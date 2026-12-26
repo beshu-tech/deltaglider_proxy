@@ -336,20 +336,63 @@ impl HttpWebhookDeliveryClient {
     }
 }
 
-/// The text of a failed send: the reason chain of the error, never the URL (it holds a secret).
+/// Pure: the plain cause of a failed send, from the text of its error chain (no layer names, no OS error numbers).
+fn plain_send_cause(chain: &str) -> String {
+    let lower = chain.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
+    let known = if has(&["connection refused"]) {
+        "Connection refused."
+    } else if has(&[
+        "dns error",
+        "failed to lookup",
+        "name or service not known",
+        "no such host",
+    ]) {
+        "The host name was not found."
+    } else if has(&["timed out", "timeout"]) {
+        "The destination did not answer in time."
+    } else if has(&["certificate"]) {
+        "The certificate of the destination is not trusted."
+    } else if has(&["connection reset", "connection closed", "broken pipe"]) {
+        "The destination closed the connection."
+    } else {
+        ""
+    };
+    if !known.is_empty() {
+        return known.to_string();
+    }
+    // The innermost cause says the most; the layer names above it say nothing.
+    let cause = chain.rsplit(": ").next().unwrap_or(chain);
+    let cause = match cause.rfind(" (os error ") {
+        Some(at) => &cause[..at],
+        None => cause,
+    };
+    let mut chars = cause.trim().chars();
+    match chars.next() {
+        Some(first) => format!(
+            "{}{}.",
+            first.to_uppercase(),
+            chars.as_str().trim_end_matches('.')
+        ),
+        None => "The request failed.".to_string(),
+    }
+}
+
+/// The text of a failed send: its plain cause, never the URL (it holds a secret). The whole chain goes to the log.
 fn send_error_text(e: reqwest::Error) -> String {
     let e = e.without_url();
-    let mut text = e.to_string();
+    let mut chain = e.to_string();
     let mut source = std::error::Error::source(&e);
     while let Some(cause) = source {
         let part = cause.to_string();
-        if !text.contains(&part) {
-            text.push_str(": ");
-            text.push_str(&part);
+        if !chain.contains(&part) {
+            chain.push_str(": ");
+            chain.push_str(&part);
         }
         source = cause.source();
     }
-    text
+    warn!("[event delivery] send failed: {chain}");
+    plain_send_cause(&chain)
 }
 
 /// Redact EVERY URL inside a free-text error (pure). Error sources we do not
@@ -3202,6 +3245,45 @@ mod tests {
         for err in [hook, chat] {
             assert!(err.to_lowercase().contains("refused"), "no reason: {err}");
             assert!(!err.contains("127.0.0.1"), "host in the text: {err}");
+            // R31-8: the plain cause, none of the library layers.
+            assert!(err.ends_with("Connection refused."), "{err}");
+            assert!(
+                !err.contains("client error") && !err.contains("os error"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_send_failure_reads_as_one_plain_cause() {
+        let cases = [
+            (
+                "error sending request: client error (Connect): tcp connect error: Connection refused (os error 111)",
+                "Connection refused.",
+            ),
+            (
+                "error sending request: client error (Connect): dns error: failed to lookup address information: Name or service not known",
+                "The host name was not found.",
+            ),
+            (
+                "error sending request: operation timed out",
+                "The destination did not answer in time.",
+            ),
+            (
+                "error sending request: client error (Connect): invalid peer certificate: UnknownIssuer",
+                "The certificate of the destination is not trusted.",
+            ),
+            (
+                "error sending request: connection closed before message completed",
+                "The destination closed the connection.",
+            ),
+            (
+                "error sending request: client error (SendRequest): something odd happened (os error 5)",
+                "Something odd happened.",
+            ),
+        ];
+        for (chain, cause) in cases {
+            assert_eq!(plain_send_cause(chain), cause, "{chain}");
         }
     }
 
