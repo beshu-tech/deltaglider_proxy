@@ -290,7 +290,10 @@ async fn section_put_invalid_body_returns_400_and_no_change() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let body: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(body["ok"], false);
-    assert!(body["error"].as_str().unwrap().contains("invalid advanced"));
+    assert_eq!(
+        body["error"],
+        "The field \"max_delta_ratio\" must be a number."
+    );
 
     // Field-level GET still shows the original value — f32 round-trip
     // loses precision so compare with an epsilon.

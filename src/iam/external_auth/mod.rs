@@ -201,14 +201,15 @@ impl std::fmt::Display for SignInBlocked {
 
 /// THE sign-in gate (fail closed): `provider` may sign in only if the
 /// CURRENT stored `row` is usable and `provider` was built from exactly it.
-pub fn admit_sign_in(
-    row: Option<&AuthProviderConfig>,
+/// Returns the admitted row.
+pub fn admit_sign_in<'a>(
+    row: Option<&'a AuthProviderConfig>,
     provider: Option<&OidcProvider>,
-) -> Result<(), SignInBlocked> {
+) -> Result<&'a AuthProviderConfig, SignInBlocked> {
     let row = row.ok_or(SignInBlocked::NoRow)?;
     let spec = SignInSpec::from_row(row).map_err(SignInBlocked::Unusable)?;
     match provider {
-        Some(p) if p.built_from(&spec) => Ok(()),
+        Some(p) if p.built_from(&spec) => Ok(row),
         _ => Err(SignInBlocked::Stale),
     }
 }
@@ -517,17 +518,17 @@ mod tests {
         let row = make_provider_config("corp", true);
         mgr.rebuild(std::slice::from_ref(&row));
         let loaded = mgr.get_provider("corp").expect("built");
-        assert_eq!(admit_sign_in(Some(&row), Some(&loaded)), Ok(()));
-        assert_eq!(
-            admit_sign_in(None, Some(&loaded)),
-            Err(SignInBlocked::NoRow)
-        );
-        assert_eq!(admit_sign_in(Some(&row), None), Err(SignInBlocked::Stale));
+        assert!(admit_sign_in(Some(&row), Some(&loaded)).is_ok_and(|r| r.name == "corp"));
+        let admit = |r: Option<&AuthProviderConfig>, p: Option<&OidcProvider>| {
+            admit_sign_in(r, p).map(drop)
+        };
+        assert_eq!(admit(None, Some(&loaded)), Err(SignInBlocked::NoRow));
+        assert_eq!(admit(Some(&row), None), Err(SignInBlocked::Stale));
 
         let changed = |f: &dyn Fn(&mut AuthProviderConfig)| {
             let mut r = row.clone();
             f(&mut r);
-            admit_sign_in(Some(&r), Some(&loaded))
+            admit_sign_in(Some(&r), Some(&loaded)).map(drop)
         };
         let refused = settings::ProviderSettings::from_stored(r#"{"allowed_domains":["a"]}"#);
         let blocked = |u: Unusable| Err(SignInBlocked::Unusable(u));

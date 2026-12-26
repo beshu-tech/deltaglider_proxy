@@ -111,7 +111,7 @@
   },
   "section_400": {
     "body": {
-      "error": "invalid advanced section body at `max_delta_ratio`: invalid type: string \"not a number\", expected f32",
+      "error": "The field \"max_delta_ratio\" must be a number.",
       "ok": false,
       "requires_restart": false
     },

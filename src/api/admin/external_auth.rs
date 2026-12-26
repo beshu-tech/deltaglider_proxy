@@ -1529,7 +1529,7 @@ fn gate_sign_in(
         (SignInFailure::ServerError, None)
     })?;
     match crate::iam::external_auth::admit_sign_in(row.as_ref(), loaded) {
-        Ok(()) => Ok(row.expect("admitted rows exist")),
+        Ok(admitted) => Ok(admitted.clone()),
         Err(blocked) => {
             tracing::warn!("Sign-in through provider '{name}' refused: {blocked}");
             let discovery = match blocked {
