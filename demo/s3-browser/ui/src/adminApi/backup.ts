@@ -4,7 +4,7 @@
 // iam.json + secrets.json + manifest.json. The legacy IAM-only JSON
 // export stays addressable via `?format=json` for backwards compat,
 // but every admin GUI flow uses the zip exclusively.
-import { ApiError, ConfirmableRefusal } from '../errorHandling';
+import { ApiError, ConfirmableRefusal, HTML_ERROR_TEXT, looksLikeHtml } from '../errorHandling';
 import { confirmListsOf, confirmListsText } from '../confirmLists';
 import type { EncryptionDowngrade } from '../encryptionDowngrade';
 import { storageRows, type StorageChange } from '../storageChange';
@@ -141,7 +141,8 @@ export function restoreFileSentence(e: unknown): string | null {
 }
 
 async function parseImportBackupError(res: Response): Promise<ImportBackupError> {
-  const text = await res.text().catch(() => '');
+  const body = await res.text().catch(() => '');
+  const text = looksLikeHtml(res.headers.get('content-type')?.toLowerCase() ?? '', body) ? HTML_ERROR_TEXT : body;
   try {
     const parsed = text ? (JSON.parse(text) as ImportBackupErrorBody) : undefined;
     return new ImportBackupError(res.status, parsed, text);

@@ -75,6 +75,11 @@ function parseXmlError(xmlText: string): { code?: string; message?: string } {
   }
 }
 
+/** The one sentence for an error page that is not the proxy's own (a reverse proxy sends HTML, the proxy never does). */
+export const HTML_ERROR_TEXT = 'A gateway between you and the proxy sent an error page. Try again; if it fails again, check the reverse proxy and the proxy log.';
+
+export const looksLikeHtml = (ct: string, body: string) => ct.includes('text/html') || /^\s*<(!doctype html|html[\s>]|head[\s>]|body[\s>])/i.test(body);
+
 async function readResponseBodyMessage(res: Response): Promise<{ code?: string; message?: string; reason?: string; entity?: AdminEntity }> {
   const ct = (res.headers.get('content-type') || '').toLowerCase();
   const body = await res.text();
@@ -88,6 +93,8 @@ async function readResponseBodyMessage(res: Response): Promise<{ code?: string; 
       return { message: trimOneLine(body) };
     }
   }
+
+  if (looksLikeHtml(ct, body)) return { message: HTML_ERROR_TEXT };
 
   if (ct.includes('xml') || body.includes('<Error>')) {
     const parsed = parseXmlError(body);

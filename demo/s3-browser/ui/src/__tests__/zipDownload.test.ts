@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'vitest';
 import { zipPreflightError, downloadZip, type ZipDownloadDeps } from '../zipDownload';
-import { ApiError, isSessionExpired } from '../errorHandling';
+import { ApiError, HTML_ERROR_TEXT, isSessionExpired } from '../errorHandling';
 
 // The limits mirror the server constants in src/api/admin/objects.rs.
 const ZIP_MAX_KEYS = 10_000;
@@ -72,6 +72,20 @@ test('413 (a file too large to read): the empty file is deleted, the server mess
   await assert.rejects(downloadZip('/zip', 'a.zip', deps), /object too large/);
   assert.equal(calls.removed, 1, '413: the empty file is deleted');
   assert.equal(calls.wrote, 0);
+});
+
+// R31-4: a reverse proxy answers a failed ZIP with an HTML page; the toast shows one sentence, never the markup.
+test('an HTML error page from a gateway: the empty file is deleted, one sentence shows', async () => {
+  for (const status of [400, 403, 404, 500, 503]) {
+    const { calls, deps } = fakes(200);
+    deps.fetch = (async () => new Response('<html><body>Bad gateway</body></html>', { status, headers: { 'content-type': 'text/html' } })) as typeof fetch;
+    await assert.rejects(downloadZip('/zip', 'a.zip', deps), (e: unknown) => {
+      assert.ok(e instanceof ApiError);
+      assert.equal(e.message, `ZIP download failed (${status}): ${HTML_ERROR_TEXT}`);
+      return true;
+    });
+    assert.equal(calls.removed, 1, `${status}: the empty file is deleted`);
+  }
 });
 
 // U4: the server streams the archive and aborts the response when a file

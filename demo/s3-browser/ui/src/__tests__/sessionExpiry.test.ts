@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'vitest';
-import { throwApiError, isSessionExpired, ApiError } from '../errorHandling';
+import { throwApiError, isSessionExpired, ApiError, HTML_ERROR_TEXT } from '../errorHandling';
 import * as core from '../adminApi/core';
 import * as api from '../adminApi/whoami';
 
@@ -65,11 +65,11 @@ test('{error: <code>, message: <text>} keeps the code separate from the message'
 });
 
 test('a body that is not the admin JSON shape falls back to its text or the status hint', async () => {
-  // A reverse proxy in front of the proxy answers in HTML or plain text.
+  // A reverse proxy in front of the proxy answers in HTML (one sentence, never the markup) or plain text.
   const html = (await thrown(502, '<html><body>Bad Gateway</body></html>', 'text/html')) as ApiError;
   assert.equal(html.status, 502);
   assert.equal(html.code, undefined);
-  assert.match(html.message, /^Load users failed \(502\): <html><body>Bad Gateway<\/body><\/html>$/);
+  assert.equal(html.message, `Load users failed (502): ${HTML_ERROR_TEXT}`);
   const empty = (await thrown(504, '', 'text/plain')) as ApiError;
   assert.match(empty.message, /Load users failed \(504\): Gateway timeout \(504\)/);
   const tooLarge = (await thrown(413, '', 'text/html')) as ApiError;
