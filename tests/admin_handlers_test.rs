@@ -982,7 +982,7 @@ async fn recover_db_answers_only_under_a_mismatch() {
     let ep = server.endpoint();
     let recover = |c: &reqwest::Client, candidate: &str| {
         c.post(format!("{ep}/_/api/admin/recover-db"))
-            .json(&json!({ "candidate_password": candidate }))
+            .json(&json!({ "config_db_key": candidate }))
             .send()
     };
     let admin = admin_http_client(&ep).await;
@@ -1012,6 +1012,57 @@ async fn recover_db_answers_only_under_a_mismatch() {
         "a typed key is never echoed: {v}"
     );
     assert_audited(&admin, &ep, "recover_db_success", "").await;
+}
+
+/// Wrong config DB keys share the sign-in attempt limit: per address, with
+/// a lockout that answers 429 and `Retry-After`, and no key in the audit.
+#[tokio::test]
+async fn recover_db_guesses_share_the_sign_in_attempt_limit() {
+    const KEY_GOOD: &str = "recover-good-key-0123456789abcdef0123456789ab";
+    const KEY_WRONG: &str = "recover-wrong-key-0123456789abcdef012345678a";
+    let mut server = TestServer::builder()
+        .env("DGP_CONFIG_DB_KEY", KEY_GOOD)
+        .env("DGP_RATE_LIMIT_MAX_ATTEMPTS", "3")
+        .env("DGP_RATE_LIMIT_WINDOW_SECS", "60")
+        .env("DGP_RATE_LIMIT_LOCKOUT_SECS", "60")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    create_user(&admin, &ep, "keeper", admin_perms()).await;
+    server
+        .respawn_with_env(&[("DGP_CONFIG_DB_KEY", KEY_WRONG)])
+        .await;
+    let anon = reqwest::Client::new();
+    let mut codes = Vec::new();
+    let mut retry_after = None;
+    for i in 0..5 {
+        let r = anon
+            .post(format!("{ep}/_/api/admin/recover-db"))
+            .json(&json!({ "config_db_key": format!("wrong-guess-{i}-0123456789") }))
+            .send()
+            .await
+            .unwrap();
+        if r.status() == StatusCode::TOO_MANY_REQUESTS {
+            retry_after = r.headers().get("retry-after").cloned();
+        }
+        codes.push(r.status());
+    }
+    assert_eq!(codes[0], StatusCode::UNAUTHORIZED, "{codes:?}");
+    assert_eq!(
+        codes[3..],
+        [StatusCode::TOO_MANY_REQUESTS, StatusCode::TOO_MANY_REQUESTS],
+        "guesses stop at the limit: {codes:?}"
+    );
+    assert!(retry_after.is_some(), "a lockout names its wait");
+    // The right key waits for the lockout too.
+    let r = anon
+        .post(format!("{ep}/_/api/admin/recover-db"))
+        .json(&json!({ "config_db_key": KEY_GOOD }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 // ── Groups ──────────────────────────────────────────────────────────────
@@ -1846,23 +1897,25 @@ async fn oauth_authorize_reports_an_unreachable_provider_and_crud_errors() {
         .await
         .unwrap();
     // A DNS failure can be a resolver blip, so it stays retryable: 503 with
-    // Retry-After while the background task retries. The page names the cause.
+    // Retry-After while the background task retries. The cause goes to the
+    // log, not to the visitor.
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(resp.headers().contains_key("retry-after"));
     let body = resp.text().await.unwrap();
     assert!(
-        body.contains("Provider Not Ready")
-            && body.contains("dead-idp")
-            && body.contains("has not reached the identity provider yet (")
-            && body.contains("does-not-exist.invalid"),
-        "an unreachable IdP gets an explanation page with the cause: {body}"
+        body.contains("Sign-In Not Ready") && body.contains("not ready yet"),
+        "{body}"
     );
+    assert!(!body.contains("does-not-exist.invalid"), "{body}");
+    // An unknown provider: a plain page, never JSON.
     let resp = anon
         .get(format!("{ep}/_/api/admin/oauth/authorize/ghost"))
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("Sign-In Not Available"), "{body}");
 
     let provider = json!({ "name": "x" });
     let mapping = json!({ "match_type": "email_exact", "match_field": "email",

@@ -96,7 +96,6 @@ export default function ConnectPage({ onConnect, showError }: Props) {
                     {SIGN_IN_TEXT.recoveryLost}
                   </div>
                 </div>
-                {recovery.error && <PlainErrorAlert error={recovery.error} />}
                 <div>
                   <label htmlFor="recovery-key" style={{ fontSize: 13, fontWeight: 600, color: TEXT_SECONDARY, fontFamily: "var(--font-ui)", marginBottom: SPACE.xs, display: 'block' }}>
                     Config DB key
@@ -110,6 +109,8 @@ export default function ConnectPage({ onConnect, showError }: Props) {
                     rows={2}
                     className="dg-login-input dg-recovery-hash-input"
                   />
+                  {/* Under its field, as on every other form. */}
+                  {recovery.error && <PlainErrorAlert error={recovery.error} style={{ marginTop: SPACE.sm }} />}
                 </div>
                 <Button
                   type="primary"

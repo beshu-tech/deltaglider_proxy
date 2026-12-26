@@ -264,6 +264,28 @@ struct IdTokenClaims {
 const DISCOVERY_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
 
 impl OidcProvider {
+    /// The provider of a usable row ([`super::SignInSpec::from_row`]).
+    pub fn from_spec(spec: super::SignInSpec) -> Self {
+        Self::new(
+            spec.name,
+            spec.client_id,
+            spec.client_secret,
+            spec.issuer_url,
+            spec.scopes,
+            spec.extra_config,
+        )
+    }
+
+    /// Pure: whether this provider was built from `spec`.
+    pub fn built_from(&self, spec: &super::SignInSpec) -> bool {
+        self.name == spec.name
+            && self.client_id == spec.client_id
+            && self.client_secret == spec.client_secret
+            && self.issuer_url == spec.issuer_url
+            && self.scopes == spec.scopes
+            && self.extra_config == spec.extra_config
+    }
+
     /// Create a new OIDC provider instance.
     pub fn new(
         name: String,

@@ -21,6 +21,7 @@ use crate::config_db::auth_providers::{
 use crate::config_db::{Unattended, WriteActor};
 use crate::iam::external_auth::mapping;
 use crate::iam::external_auth::types::ExternalAuthError;
+use crate::iam::external_auth::SignInBlocked;
 use crate::iam::keygen;
 use crate::rate_limiter;
 use crate::session::AuthMethod;
@@ -198,6 +199,22 @@ pub async fn oauth_authorize(
     let client_ip =
         rate_limiter::extract_client_ip_with_peer(&req_headers, connect_info.map(|ci| ci.0.ip()));
 
+    // The current stored row decides, not only the provider set in memory.
+    let gated = match &state.config_db {
+        Some(config_db) => {
+            let db = config_db.lock().await;
+            let loaded = ext_auth.get_provider(&provider_name);
+            gate_sign_in(&state, &db, &provider_name, loaded.as_deref()).map(drop)
+        }
+        None => Err((SignInFailure::NotSetUp, None)),
+    };
+    if let Err((failure, discovery)) = gated {
+        if let Some(discovery) = discovery {
+            discovery.run().await;
+        }
+        return failure_page(failure);
+    }
+
     // If discovery isn't cached yet, run it on-demand before initiating auth.
     // This avoids the "provider not ready" error on first click after startup.
     if let Some(provider) = ext_auth.get_provider(&provider_name) {
@@ -249,32 +266,10 @@ pub async fn oauth_authorize(
             )
                 .into_response()
         }
-        Err(ExternalAuthError::ProviderNotFound(_)) => {
-            AdminError::gone(crate::admin_entity::AdminEntity::Provider).into_response()
-        }
-        // The admin's discovery problem names its cause on the page (#154).
-        Err(ExternalAuthError::DiscoveryPending(msg)) => {
-            tracing::warn!("OIDC discovery pending for '{}': {}", provider_name, msg);
-            let mut response = themed_page(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Provider Not Ready",
-                &format!("The sign-in provider '{provider_name}' is not ready yet: {msg}"),
-            );
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                axum::http::HeaderValue::from_static("5"),
-            );
-            response
-        }
-        Err(ExternalAuthError::DiscoveryFailed(msg)) => {
-            tracing::error!("OIDC discovery failed for '{}': {}", provider_name, msg);
-            themed_page(
-                StatusCode::BAD_GATEWAY,
-                "Provider Unavailable",
-                &format!(
-                    "Could not reach the authentication provider '{provider_name}'. Check the issuer URL and network connectivity. ({msg})"
-                ),
-            )
+        // The cause of a discovery problem goes to the log, not to the visitor.
+        Err(e @ ExternalAuthError::DiscoveryFailed(_)) => {
+            tracing::error!("OIDC discovery failed for '{}': {}", provider_name, e);
+            failure_page(SignInFailure::of(&e))
         }
         Err(e) => {
             tracing::warn!("OAuth authorize for '{}' failed: {}", provider_name, e);
@@ -431,11 +426,11 @@ pub async fn oauth_callback(
 
     // Check email_verified if required
     if provider.extra_config.require_email_verified() && !identity.email_verified {
-        return callback_failed(
-            SignInFailure::EmailNotVerified,
-            Some(&pending.provider_name),
-            &req_headers,
-        );
+        let failure = match identity.email {
+            None => SignInFailure::NoEmail,
+            Some(_) => SignInFailure::EmailNotVerified,
+        };
+        return callback_failed(failure, Some(&pending.provider_name), &req_headers);
     }
 
     // Get the config DB
@@ -452,16 +447,16 @@ pub async fn oauth_callback(
 
     let db = config_db.lock().await;
 
-    // Look up the provider in config DB to get its ID
-    // A provider disabled while this login was in flight logs nobody in.
-    let provider_config = match db.get_auth_provider_by_name(&pending.provider_name) {
-        Ok(Some(p)) if p.enabled => p,
-        _ => {
-            return callback_failed(
-                SignInFailure::NotSetUp,
-                Some(&pending.provider_name),
-                &req_headers,
-            );
+    // The gate, under the lock that provisions: a row changed while this
+    // login was in flight (disabled, refused, new secret) logs nobody in.
+    let provider_config = match gate_sign_in(&state, &db, &pending.provider_name, Some(&provider)) {
+        Ok(p) => p,
+        Err((failure, discovery)) => {
+            drop(db);
+            if let Some(discovery) = discovery {
+                discovery.run().await;
+            }
+            return callback_failed(failure, Some(&pending.provider_name), &req_headers);
         }
     };
 
@@ -1519,6 +1514,33 @@ pub(super) fn publish_provider_set(
     Ok(Some(ProviderDiscovery(ext_auth.clone())))
 }
 
+/// THE sign-in gate of the handlers, under the held DB lock: the current row
+/// of `name` and the `loaded` provider pass [`admit_sign_in`], or the
+/// sign-in fails closed. A stale provider set is republished; the caller runs
+/// the returned discovery after the lock is released.
+fn gate_sign_in(
+    state: &AdminState,
+    db: &crate::config_db::ConfigDb,
+    name: &str,
+    loaded: Option<&crate::iam::external_auth::oidc::OidcProvider>,
+) -> Result<AuthProviderConfig, (SignInFailure, Option<ProviderDiscovery>)> {
+    let row = db.get_auth_provider_by_name(name).map_err(|e| {
+        tracing::error!("Sign-in through provider '{name}': cannot read its row: {e}");
+        (SignInFailure::ServerError, None)
+    })?;
+    match crate::iam::external_auth::admit_sign_in(row.as_ref(), loaded) {
+        Ok(()) => Ok(row.expect("admitted rows exist")),
+        Err(blocked) => {
+            tracing::warn!("Sign-in through provider '{name}' refused: {blocked}");
+            let discovery = match blocked {
+                SignInBlocked::Stale => publish_provider_set(state, db).ok().flatten(),
+                _ => None,
+            };
+            Err((SignInFailure::NotSetUp, discovery))
+        }
+    }
+}
+
 /// The OIDC discovery of a published provider set, started in the
 /// background (never awaited: a hanging identity provider must not stall the
 /// write), and then the version bump.
@@ -1557,6 +1579,8 @@ enum SignInFailure {
     /// External sign-in or this provider is not set up.
     NotSetUp,
     EmailNotVerified,
+    /// The provider sent no email address, and the provider requires a verified one.
+    NoEmail,
     AccountDisabled,
     /// No mapping rule allows this account (audited as `external_login_refused`).
     NoAccess,
@@ -1614,6 +1638,7 @@ impl SignInFailure {
             Self::ProviderNotReady => ("Sign-In Not Ready", "The sign-in provider is not ready yet. Try again in a few seconds."),
             Self::NotSetUp => ("Sign-In Not Available", "This sign-in provider is not available. Ask your administrator."),
             Self::EmailNotVerified => ("Sign-In Failed", "The sign-in provider did not confirm your email address. Confirm it at the provider, then sign in again."),
+            Self::NoEmail => ("Sign-In Failed", "The sign-in provider sent no email address for this account. Ask your administrator to check the provider settings."),
             Self::AccountDisabled => ("Account Disabled", "Your account is disabled. Ask your administrator."),
             Self::NoAccess => ("Access Denied", "This account has no access to this proxy. Sign in with an account that an administrator allows."),
             Self::ServerError => ("Sign-In Failed", "The proxy cannot sign you in now. Try again later. If it fails again, ask your administrator."),
@@ -1906,6 +1931,7 @@ mod tests {
             SignInFailure::ProviderNotReady,
             SignInFailure::NotSetUp,
             SignInFailure::EmailNotVerified,
+            SignInFailure::NoEmail,
             SignInFailure::AccountDisabled,
             SignInFailure::NoAccess,
             SignInFailure::ServerError,

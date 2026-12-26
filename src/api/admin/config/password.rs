@@ -226,7 +226,7 @@ pub async fn change_password(
 
 #[derive(Deserialize)]
 pub struct RecoverDbRequest {
-    candidate_password: String,
+    config_db_key: String,
 }
 
 #[derive(Serialize, Default)]
@@ -283,7 +283,7 @@ pub async fn recover_db(
         Err(blocked) => return blocked.into_response(),
     };
 
-    let candidate = body.candidate_password.trim().to_string();
+    let candidate = body.config_db_key.trim().to_string();
     if candidate.is_empty() {
         guard.record_failure();
         return (

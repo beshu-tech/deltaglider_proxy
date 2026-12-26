@@ -116,3 +116,13 @@ test('a provider with refused settings is marked, and a save repairs it by dropp
   const body = http.callsTo('PUT', '/_/api/admin/ext-auth/providers/7')[0].body as { extra_config: unknown };
   expect(body.extra_config).toEqual({ prompt: 'login' });
 });
+
+test('a provider that cannot sign in says why in the list and at the top of the form', async () => {
+  const why = 'the client secret is not set; save the provider with its client secret';
+  http.on('GET', '/_/api/admin/ext-auth/providers', json([{ ...PROVIDER, sign_in_blocked: why }]));
+  await openProvider();
+  expect(screen.getByText(/\(cannot sign in: the client secret is not set/)).toBeInTheDocument();
+  const alert = screen.getByText(new RegExp(`No one can sign in with this provider: ${why}`));
+  const displayName = screen.getByDisplayValue('Corp SSO');
+  expect(alert.compareDocumentPosition(displayName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

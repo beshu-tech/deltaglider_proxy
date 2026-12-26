@@ -29,7 +29,7 @@ import FormField from './FormField';
 import IamSourceBanner from './IamSourceBanner';
 import MappingRuleRow from './MappingRuleRow';
 import MaskedSecretInput from './MaskedSecretInput';
-import { savingClearsTheSecret, splitSettings, withNetworkPolicy } from '../providerSecret';
+import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy } from '../providerSecret';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../queries/keys';
 import { ApiError } from '../errorHandling';
@@ -342,7 +342,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                 {p.display_name || p.name}
               </div>
               <div style={{ fontSize: 11, color: colors.TEXT_MUTED }}>
-                {p.provider_type} {p.enabled ? '' : '(disabled)'} {p.extra_config_refused ? '(settings refused)' : ''}
+                {p.provider_type} {p.enabled ? '' : '(disabled)'} {signInProblem(p) ? `(${signInProblem(p)?.toLowerCase()})` : ''}
               </div>
             </button>
             </div>
@@ -719,6 +719,23 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
 
   return (
     <div style={{ ...cardStyle, padding: SPACE.md }}>
+      {provider?.extra_config_refused ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="The stored settings are refused"
+          description={`No one can sign in with this provider: ${provider.extra_config_refused}. Saving keeps the known settings and drops these keys: ${splitSettings(provider.extra_config).dropped.join(', ') || 'none'}.`}
+          style={{ marginBottom: SPACE.md }}
+        />
+      ) : provider?.sign_in_blocked && (
+        <Alert
+          type="warning"
+          showIcon
+          title="This provider cannot sign in"
+          description={`No one can sign in with this provider: ${provider.sign_in_blocked}.`}
+          style={{ marginBottom: SPACE.md }}
+        />
+      )}
       <FormField label="Display name" helpText="The sign-in button shows this name." style={{ marginBottom: 16 }}>
         <Input value={formDisplayName} onChange={e => setFormDisplayName(e.target.value)} placeholder="Google Workspace" disabled={readOnly} />
       </FormField>
@@ -727,7 +744,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         <Input {...nameField.inputProps} placeholder="google-corp" disabled={readOnly} />
       </FormField>
 
-      <FormField label="Issuer URL" error={issuerField.error} helpText={secretWillClear ? secretClearNote : undefined} style={{ marginBottom: 16 }}>
+      <FormField label="Issuer URL" error={issuerField.error} style={{ marginBottom: 16 }}>
         <Input {...issuerField.inputProps} placeholder="https://accounts.google.com" disabled={readOnly} />
       </FormField>
 
@@ -810,15 +827,6 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         />
       </FormField>
 
-      {provider?.extra_config_refused && (
-        <Alert
-          type="warning"
-          showIcon
-          title="The stored settings are refused"
-          description={`No one can sign in with this provider: ${provider.extra_config_refused}. Saving keeps the known settings and drops these keys: ${splitSettings(provider.extra_config).dropped.join(', ') || 'none'}.`}
-          style={{ marginBottom: SPACE.sm }}
-        />
-      )}
       {stale && <StaleRowAlert what="provider" onReload={onReload} />}
       {saveRefusal && (
         <Alert

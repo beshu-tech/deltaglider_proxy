@@ -57,7 +57,8 @@ test('a moved issuer with a blank secret shows the note, a typed secret hides it
   const issuer = screen.getByDisplayValue('https://idp.acme.example');
   await user.clear(issuer);
   await user.type(issuer, 'https://login.other.example');
-  expect((await screen.findAllByText(NOTE)).length).toBeGreaterThan(0);
+  // Once, under the secret field: the field where the fix is typed.
+  expect(await screen.findAllByText(NOTE)).toHaveLength(1);
   await user.type(screen.getByPlaceholderText('Unchanged'), 'typed-again');
   expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
 });

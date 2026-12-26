@@ -16,6 +16,12 @@ const SETTING_TYPES: Record<string, 'boolean' | 'string'> = {
   provision_unmapped: 'boolean',
 };
 
+/** The list note of a provider that cannot sign in, or null. Refused settings keep their own short note. */
+export function signInProblem(p: { extra_config_refused?: string; sign_in_blocked?: string }): string | null {
+  if (p.extra_config_refused) return 'Settings refused';
+  return p.sign_in_blocked ? `Cannot sign in: ${p.sign_in_blocked}` : null;
+}
+
 /** The saved settings split into what a save may send back and the keys that the server refuses. */
 export function splitSettings(base: unknown): { kept: Record<string, unknown>; dropped: string[] } {
   if (base === null || base === undefined) return { kept: {}, dropped: [] };

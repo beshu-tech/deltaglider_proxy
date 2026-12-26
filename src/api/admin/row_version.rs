@@ -260,6 +260,10 @@ pub struct Versioned<T> {
     /// passes through it until it is saved with valid settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     extra_config_refused: Option<String>,
+    /// An enabled provider that cannot sign anyone in: why. The sign-in
+    /// page does not offer it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in_blocked: Option<String>,
 }
 
 /// `row` as `mask` shows it, with the version of the UNMASKED row.
@@ -269,6 +273,7 @@ pub(super) fn versioned<T: VersionedRow>(row: T, mask: impl FnOnce(T) -> T) -> V
         row: mask(row),
         needs_new_secret: false,
         extra_config_refused: None,
+        sign_in_blocked: None,
     }
 }
 
@@ -282,8 +287,13 @@ pub(super) fn versioned_provider(
         .as_ref()
         .and_then(|s| s.refusal())
         .map(str::to_string);
+    let sign_in_blocked = match crate::iam::external_auth::SignInSpec::from_row(&p) {
+        Ok(_) | Err(crate::iam::external_auth::Unusable::Disabled) => None,
+        Err(why) => Some(why.to_string()),
+    };
     Versioned {
         extra_config_refused,
+        sign_in_blocked,
         ..versioned(p, mask)
     }
 }

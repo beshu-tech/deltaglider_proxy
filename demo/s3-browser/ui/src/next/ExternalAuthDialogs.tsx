@@ -102,6 +102,17 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: saved ? 'Save' : 'Add Provider', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
     >
+      {saved?.extra_config_refused ? (
+        <div className="next-dialog-note">
+          <StatusText tone="warn">
+            {`The stored settings are refused, so no one can sign in with this provider: ${saved.extra_config_refused}. Saving keeps the known settings and drops these keys: ${droppedSettings(saved).join(', ') || 'none'}`}
+          </StatusText>
+        </div>
+      ) : saved?.sign_in_blocked && (
+        <div className="next-dialog-note">
+          <StatusText tone="warn">{`No one can sign in with this provider: ${saved.sign_in_blocked}`}</StatusText>
+        </div>
+      )}
       <BoxedGroup>
         <EntryRow label="Display Name" help="The sign-in page shows the display name on its button" autoFocus value={form.displayName} onChange={set('displayName')} placeholder="Google Workspace" />
         <EntryRow label="Provider Name" help={bad(shown('name', errors.name))} mono isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} placeholder="google-corp" isInvalid={Boolean(shown('name', errors.name))} />
@@ -127,13 +138,6 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
           action={<IconButton label="Copy Callback URL" icon="copy" onPress={() => void copy(callbackUrl, 'Callback URL copied')} />}
         />
       </BoxedGroup>
-      {saved?.extra_config_refused && (
-        <div className="next-dialog-note">
-          <StatusText tone="warn">
-            {`The stored settings are refused, so no one can sign in with this provider: ${saved.extra_config_refused}. Saving keeps the known settings and drops these keys: ${droppedSettings(saved).join(', ') || 'none'}`}
-          </StatusText>
-        </div>
-      )}
       <BoxedGroup title="Network" caption="A CA certificate file is optional: a PEM file on the proxy host, for an identity provider whose certificate a private CA signs. The proxy trusts it in addition to the public roots">
         <CheckRow
           title="Allow http:// and private addresses"

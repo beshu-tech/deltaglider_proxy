@@ -1030,7 +1030,8 @@ pub async fn whoami(
             db.load_auth_providers()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|p| p.enabled)
+                // Only a provider that can sign in is offered.
+                .filter(|p| crate::iam::external_auth::SignInSpec::from_row(p).is_ok())
                 .map(|p| ExternalProviderInfo {
                     name: p.name,
                     provider_type: p.provider_type,

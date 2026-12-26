@@ -52,6 +52,8 @@ describe('provider form', () => {
   test('refused stored settings: the row says so, and any save sends the known keys only', () => {
     const p = provider({ extra_config: { hd: 'x', prompt: 'login' }, extra_config_refused: 'extra_config: unknown field `hd`' });
     expect(providerSubtitle(p)).toBe('OIDC · google · Enabled · Settings refused');
+    const noSecret = provider({ sign_in_blocked: 'the client secret is not set' });
+    expect(providerSubtitle(noSecret)).toBe('OIDC · google · Enabled · Cannot sign in: the client secret is not set');
     expect(droppedSettings(p)).toEqual(['hd']);
     expect(droppedSettings(GOOGLE)).toEqual([]);
     const f = providerFormOf(p);

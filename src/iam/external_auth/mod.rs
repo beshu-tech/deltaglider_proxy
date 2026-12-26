@@ -104,6 +104,115 @@ fn discovery_verdict(last: Option<ExternalAuthError>, running: bool) -> External
     }
 }
 
+/// Why a stored provider row cannot sign anyone in. `Display`: one
+/// sentence for the admin (log, provider list), never for the visitor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unusable {
+    Disabled,
+    UnsupportedType(String),
+    MissingClientId,
+    MissingClientSecret,
+    MissingIssuer,
+    /// The stored `extra_config` does not parse: why.
+    SettingsRefused(String),
+}
+
+impl std::fmt::Display for Unusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Disabled => f.write_str("the provider is disabled"),
+            Self::UnsupportedType(t) => write!(
+                f,
+                "provider_type '{t}' is not supported; the only provider type is \
+                 '{SUPPORTED_PROVIDER_TYPE}'"
+            ),
+            Self::MissingClientId => f.write_str("the client ID is not set"),
+            Self::MissingClientSecret => f.write_str(
+                "the client secret is not set; save the provider with its client secret",
+            ),
+            Self::MissingIssuer => f.write_str("the issuer URL is not set"),
+            Self::SettingsRefused(why) => f.write_str(why),
+        }
+    }
+}
+
+/// What a provider row signs in with. THE rule of a usable row: the
+/// provider map, the sign-in gate, the sign-in page and the admin list all
+/// use [`SignInSpec::from_row`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignInSpec {
+    pub name: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub issuer_url: String,
+    pub scopes: String,
+    pub extra_config: settings::ProviderSettings,
+}
+
+impl SignInSpec {
+    /// Pure: the spec of a row, or why the row cannot sign anyone in.
+    pub fn from_row(row: &AuthProviderConfig) -> Result<Self, Unusable> {
+        let set = |v: &Option<String>| v.as_ref().filter(|s| !s.trim().is_empty()).cloned();
+        if !row.enabled {
+            return Err(Unusable::Disabled);
+        }
+        if row.provider_type != SUPPORTED_PROVIDER_TYPE {
+            return Err(Unusable::UnsupportedType(row.provider_type.clone()));
+        }
+        let extra_config = row.extra_config.clone().unwrap_or_default();
+        if let Some(why) = extra_config.refusal() {
+            return Err(Unusable::SettingsRefused(why.to_string()));
+        }
+        Ok(Self {
+            name: row.name.clone(),
+            client_id: set(&row.client_id).ok_or(Unusable::MissingClientId)?,
+            // A blank secret (a restore of an env-sourced one) is none.
+            client_secret: set(&row.client_secret).ok_or(Unusable::MissingClientSecret)?,
+            issuer_url: set(&row.issuer_url).ok_or(Unusable::MissingIssuer)?,
+            scopes: row.scopes.clone(),
+            extra_config,
+        })
+    }
+}
+
+/// Why a sign-in does not go through a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInBlocked {
+    /// No row of this name.
+    NoRow,
+    /// The current row cannot sign in.
+    Unusable(Unusable),
+    /// The current row can sign in, but the provider in memory was not built
+    /// from it: a write skipped the rebuild. The caller republishes the set.
+    Stale,
+}
+
+impl std::fmt::Display for SignInBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoRow => f.write_str("no provider of this name is stored"),
+            Self::Unusable(why) => why.fmt(f),
+            Self::Stale => f.write_str(
+                "the loaded provider does not match its stored row; the provider set is reloaded",
+            ),
+        }
+    }
+}
+
+/// THE sign-in gate (fail closed): `provider` may sign in only if the
+/// CURRENT stored `row` is usable and `provider` was built from exactly it.
+pub fn admit_sign_in(
+    row: Option<&AuthProviderConfig>,
+    provider: Option<&OidcProvider>,
+) -> Result<(), SignInBlocked> {
+    let row = row.ok_or(SignInBlocked::NoRow)?;
+    let spec = SignInSpec::from_row(row).map_err(SignInBlocked::Unusable)?;
+    match provider {
+        Some(p) if p.built_from(&spec) => Ok(()),
+        _ => Err(SignInBlocked::Stale),
+    }
+}
+
 /// TTL for pending OAuth flows (5 minutes).
 const PENDING_AUTH_TTL: Duration = Duration::from_secs(300);
 
@@ -138,47 +247,19 @@ impl ExternalAuthManager {
         }
     }
 
-    /// Rebuild the provider map from ConfigDb records.
-    /// Called at startup and when providers are modified via admin API.
+    /// Rebuild the provider map from ConfigDb records: only the rows that
+    /// [`SignInSpec::from_row`] admits. Called at boot and after every
+    /// provider write; a sign-in still checks the current row ([`admit_sign_in`]).
     pub fn rebuild(&self, configs: &[AuthProviderConfig]) {
         let mut providers = HashMap::new();
         for config in configs {
-            if !config.enabled {
-                continue;
-            }
-            match config.provider_type.as_str() {
-                "oidc" => {
-                    if let (Some(client_id), Some(client_secret), Some(issuer_url)) = (
-                        config.client_id.as_ref(),
-                        // A blank secret (a restore of an env-sourced one) is none.
-                        config
-                            .client_secret
-                            .as_ref()
-                            .filter(|s| !s.trim().is_empty()),
-                        config.issuer_url.as_ref(),
-                    ) {
-                        let provider = OidcProvider::new(
-                            config.name.clone(),
-                            client_id.clone(),
-                            client_secret.clone(),
-                            issuer_url.clone(),
-                            config.scopes.clone(),
-                            config.extra_config.clone().unwrap_or_default(),
-                        );
-                        providers.insert(config.name.clone(), Arc::new(provider));
-                    } else {
-                        tracing::warn!(
-                            "Skipping OIDC provider '{}': missing client_id, client_secret, or issuer_url",
-                            config.name
-                        );
-                    }
+            match SignInSpec::from_row(config) {
+                Ok(spec) => {
+                    providers.insert(config.name.clone(), Arc::new(OidcProvider::from_spec(spec)));
                 }
-                other => {
-                    tracing::warn!(
-                        "Unsupported provider type '{}' for provider '{}' (only 'oidc' is currently supported)",
-                        other,
-                        config.name
-                    );
+                Err(Unusable::Disabled) => {}
+                Err(why) => {
+                    tracing::warn!("Provider '{}' cannot sign in: {why}", config.name);
                 }
             }
         }
@@ -426,6 +507,70 @@ mod tests {
         }
         mgr.rebuild(&[make_provider_config("corp", true)]);
         assert!(mgr.get_provider("corp").is_some());
+    }
+
+    /// THE gate: a sign-in passes only with a usable current row and a
+    /// provider built from exactly that row.
+    #[test]
+    fn the_sign_in_gate_follows_the_current_row() {
+        let mgr = ExternalAuthManager::new();
+        let row = make_provider_config("corp", true);
+        mgr.rebuild(std::slice::from_ref(&row));
+        let loaded = mgr.get_provider("corp").expect("built");
+        assert_eq!(admit_sign_in(Some(&row), Some(&loaded)), Ok(()));
+        assert_eq!(
+            admit_sign_in(None, Some(&loaded)),
+            Err(SignInBlocked::NoRow)
+        );
+        assert_eq!(admit_sign_in(Some(&row), None), Err(SignInBlocked::Stale));
+
+        let changed = |f: &dyn Fn(&mut AuthProviderConfig)| {
+            let mut r = row.clone();
+            f(&mut r);
+            admit_sign_in(Some(&r), Some(&loaded))
+        };
+        let refused = settings::ProviderSettings::from_stored(r#"{"allowed_domains":["a"]}"#);
+        let blocked = |u: Unusable| Err(SignInBlocked::Unusable(u));
+        assert_eq!(changed(&|r| r.enabled = false), blocked(Unusable::Disabled));
+        assert!(matches!(
+            changed(&|r| r.extra_config = Some(refused.clone())),
+            Err(SignInBlocked::Unusable(Unusable::SettingsRefused(why))) if why.contains("allowed_domains")
+        ));
+        assert_eq!(
+            changed(&|r| r.client_secret = Some(" ".into())),
+            blocked(Unusable::MissingClientSecret)
+        );
+        assert_eq!(
+            changed(&|r| r.client_id = None),
+            blocked(Unusable::MissingClientId)
+        );
+        assert_eq!(
+            changed(&|r| r.issuer_url = None),
+            blocked(Unusable::MissingIssuer)
+        );
+        assert_eq!(
+            changed(&|r| r.provider_type = "saml".into()),
+            blocked(Unusable::UnsupportedType("saml".into()))
+        );
+        // A usable row the loaded provider was not built from.
+        for f in [
+            &(|r: &mut AuthProviderConfig| r.client_secret = Some("new".into()))
+                as &dyn Fn(&mut AuthProviderConfig),
+            &|r| r.issuer_url = Some("https://other.example".into()),
+            &|r| r.scopes = "openid".into(),
+            &|r| {
+                r.extra_config = Some(settings::ProviderSettings::of(
+                    serde_json::json!({"provision_unmapped": true}),
+                ))
+            },
+        ] {
+            assert_eq!(changed(f), Err(SignInBlocked::Stale));
+        }
+        // The map holds only usable rows.
+        let mut bad = row.clone();
+        bad.extra_config = Some(refused);
+        mgr.rebuild(&[bad]);
+        assert!(mgr.get_provider("corp").is_none());
     }
 
     /// The login-start answer for a provider that is not discovered.

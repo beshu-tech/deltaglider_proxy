@@ -1,6 +1,6 @@
 // Pure logic of Settings › External Authentication on the new interface: provider and rule forms, their requests, and the words of each change. No React, no I/O.
 import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule, ProviderTestForm } from '../adminApi';
-import { savingClearsTheSecret, splitSettings, withNetworkPolicy } from '../providerSecret';
+import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy } from '../providerSecret';
 import { v } from '../validation';
 import { fieldSentence } from './usersView';
 import { formatDate } from '../dateTime';
@@ -14,7 +14,8 @@ export function providerLabel(p: Pick<AuthProvider, 'name' | 'display_name'>): s
 
 export function providerSubtitle(p: AuthProvider): string {
   const parts = [p.provider_type.toUpperCase(), p.name, p.enabled ? 'Enabled' : 'Disabled'];
-  if (p.extra_config_refused) parts.push('Settings refused');
+  const problem = signInProblem(p);
+  if (problem) parts.push(problem);
   return parts.join(' · ');
 }
 

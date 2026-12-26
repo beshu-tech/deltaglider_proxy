@@ -1082,3 +1082,153 @@ async fn an_unmapped_login_is_refused_and_audited_as_traffic() {
     assert_eq!(refused[0]["target"], "corp");
     assert_eq!(refused[0]["class"], "traffic");
 }
+
+/// Run one SQL statement on the running server's config DB, as a write that
+/// skips the admin API would (a peer's sync, a row of an older release).
+fn write_config_db_row(server: &TestServer, sql: &str, value: &str) {
+    let dir = server.config_path().parent().unwrap().to_path_buf();
+    let key = std::fs::read_to_string(dir.join("deltaglider_config.db.key")).unwrap();
+    let c = rusqlite::Connection::open(dir.join("deltaglider_config.db")).unwrap();
+    c.pragma_update(None, "key", key.trim()).unwrap();
+    c.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
+    assert_eq!(c.execute(sql, [value]).unwrap(), 1, "{sql}");
+}
+
+/// A sign-in uses a provider only if its CURRENT stored row can sign in: a
+/// row changed outside the admin API stops the next sign-in at once, and a
+/// provider that cannot sign in is not offered and answers a plain page.
+#[tokio::test]
+async fn a_sign_in_follows_the_current_stored_provider_row() {
+    let (issuer, ca_pem) = start_idp().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ca_path = dir.path().join("idp-ca.pem");
+    std::fs::write(&ca_path, &ca_pem).unwrap();
+    let server = TestServer::builder().build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let extra = json!({
+        "allow_local": true, "ca_cert_path": ca_path.display().to_string(),
+        "provision_unmapped": true,
+    });
+    let r = admin
+        .post(format!("{ep}/_/api/admin/ext-auth/providers"))
+        .json(&json!({
+            "name": "corp", "provider_type": "oidc", "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET, "issuer_url": issuer,
+            "scopes": "openid email profile", "extra_config": extra,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let browser = || {
+        reqwest::Client::builder()
+            .cookie_store(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .add_root_certificate(reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap())
+            .build()
+            .unwrap()
+    };
+    let signed_in = |cookies: &[String]| {
+        cookies
+            .iter()
+            .any(|c| is_session_cookie(c) && !c.contains("session=;"))
+    };
+    let offered = |who: Value| who["external_providers"].as_array().map_or(0, Vec::len);
+    let anon = reqwest::Client::new();
+    let whoami = || async {
+        let r = anon.get(format!("{ep}/_/api/whoami")).send().await.unwrap();
+        r.json::<Value>().await.unwrap()
+    };
+    let (_, cookies, body) = oauth_login(&browser(), &ep, &issuer).await;
+    assert!(signed_in(&cookies), "the valid row signs in: {body}");
+    assert_eq!(offered(whoami().await), 1, "the valid row is offered");
+
+    // The authorize redirect is taken with the valid row; the row changes
+    // before the callback: the callback refuses.
+    let b = browser();
+    let r = b
+        .get(format!("{ep}/_/api/admin/oauth/authorize/corp"))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_redirection(), "{}", r.status());
+    let to_idp = r.headers()["location"].to_str().unwrap().to_string();
+    let r = b.get(&to_idp).send().await.unwrap();
+    let callback = r.headers()["location"].to_str().unwrap().to_string();
+    let mut refused = extra.clone();
+    refused["allowed_domains"] = json!(["acme.example"]);
+    write_config_db_row(
+        &server,
+        "UPDATE auth_providers SET extra_config = ?1 WHERE name = 'corp'",
+        &refused.to_string(),
+    );
+    let r = b.get(&callback).send().await.unwrap();
+    let cookies: Vec<String> = r
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect();
+    let body = r.text().await.unwrap();
+    assert!(
+        !signed_in(&cookies),
+        "a refused row signs nobody in: {body}"
+    );
+    assert!(body.contains("not available"), "{body}");
+
+    // The next start through the refused row: a plain page, no redirect,
+    // no setting key for the visitor.
+    let r = browser()
+        .get(format!("{ep}/_/api/admin/oauth/authorize/corp"))
+        .send()
+        .await
+        .unwrap();
+    assert!(!r.status().is_redirection(), "{}", r.status());
+    let body = r.text().await.unwrap();
+    assert!(body.contains("not available"), "{body}");
+    assert!(!body.contains("allowed_domains"), "{body}");
+
+    // The admin list says why; the sign-in page does not offer it.
+    let list: Value = admin
+        .get(format!("{ep}/_/api/admin/ext-auth/providers"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let why = list[0]["sign_in_blocked"].as_str().unwrap_or_default();
+    assert!(why.contains("allowed_domains"), "{list}");
+    assert_eq!(offered(whoami().await), 0, "a refused row is not offered");
+
+    // A cleared client secret: not offered, a plain page (never JSON), and
+    // the admin list says why.
+    write_config_db_row(
+        &server,
+        "UPDATE auth_providers SET extra_config = ?1, client_secret = '' WHERE name = 'corp'",
+        &extra.to_string(),
+    );
+    assert_eq!(offered(whoami().await), 0, "no secret, not offered");
+    let r = browser()
+        .get(format!("{ep}/_/api/admin/oauth/authorize/corp"))
+        .send()
+        .await
+        .unwrap();
+    let html = r
+        .headers()
+        .get("content-type")
+        .is_some_and(|v| v.to_str().unwrap().starts_with("text/html"));
+    let body = r.text().await.unwrap();
+    assert!(html && body.contains("not available"), "{body}");
+    let list: Value = admin
+        .get(format!("{ep}/_/api/admin/ext-auth/providers"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let why = list[0]["sign_in_blocked"].as_str().unwrap_or_default();
+    assert!(why.contains("client secret"), "{list}");
+}
