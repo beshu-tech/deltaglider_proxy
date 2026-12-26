@@ -361,6 +361,10 @@ export interface LifecyclePreview {
   objects_excluded?: number;
   /** Of the skipped: not old enough yet. */
   objects_not_due?: number;
+  /** Retain-newest: kept out by `qualify` (too small or too young); absent when 0. */
+  objects_ignored?: number;
+  /** Retain-newest: spared by `protect_younger_than`; absent when 0. */
+  objects_protected?: number;
   /** Of the affected: deleted / moved (source deleted) / copied (source kept). */
   objects_deleted?: number;
   objects_moved?: number;

@@ -23,15 +23,28 @@ function n(v: number): string {
   return v.toLocaleString('en-US');
 }
 
-/** "12 are not old enough yet, 3 are kept out by a glob." or null. */
-export function lifecycleSkipText(p: { objects_not_due?: number; objects_excluded?: number }): string | null {
+/** The reasons an object is left alone: "12 are not old enough yet", "2 are spared by protect_younger_than". */
+export function lifecycleSkipParts(p: {
+  objects_not_due?: number;
+  objects_excluded?: number;
+  objects_ignored?: number;
+  objects_protected?: number;
+}): string[] {
   const parts: string[] = [];
-  const notDue = p.objects_not_due ?? 0;
-  const excluded = p.objects_excluded ?? 0;
-  if (notDue > 0) parts.push(`${n(notDue)} ${notDue === 1 ? 'is' : 'are'} not old enough yet`);
-  if (excluded > 0) parts.push(`${n(excluded)} ${excluded === 1 ? 'is' : 'are'} kept out by a glob`);
-  if (parts.length === 0) return null;
-  return `Of the other scanned objects, ${parts.join(', ')}.`;
+  const count = (v: number | undefined, one: string, many: string) => {
+    if (v && v > 0) parts.push(`${n(v)} ${v === 1 ? one : many}`);
+  };
+  count(p.objects_not_due, 'is not old enough yet', 'are not old enough yet');
+  count(p.objects_excluded, 'is kept out by a glob', 'are kept out by a glob');
+  count(p.objects_ignored, 'is ignored by qualify (too small or too young)', 'are ignored by qualify (too small or too young)');
+  count(p.objects_protected, 'is spared by protect_younger_than', 'are spared by protect_younger_than');
+  return parts;
+}
+
+/** "Of the other scanned objects, 12 are not old enough yet, 3 are kept out by a glob." or null. */
+export function lifecycleSkipText(p: Parameters<typeof lifecycleSkipParts>[0]): string | null {
+  const parts = lifecycleSkipParts(p);
+  return parts.length === 0 ? null : `Of the other scanned objects, ${parts.join(', ')}.`;
 }
 
 /** "delete 46, move 3" — what a preview or a run does, by kind of action. */

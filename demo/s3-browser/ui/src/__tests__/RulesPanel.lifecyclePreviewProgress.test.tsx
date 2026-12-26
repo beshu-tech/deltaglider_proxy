@@ -92,3 +92,9 @@ test('while the proxy walks, the tab shows how many objects it scanned so far', 
   await waitFor(() => expect(screen.queryByText(/^Scanning…/)).toBeNull());
   expect(screen.getByText('Nothing to do now: no scanned object matches the rule.')).toBeInTheDocument();
 });
+
+test('a retain-newest preview that deletes nothing says why: ignored and protected counts', async () => {
+  http.on('POST', PREVIEW, json({ ...nothingDue(), objects_scanned: 6, objects_skipped: 0, objects_ignored: 2, objects_protected: 2 }));
+  await openPreviewTab(userEvent.setup());
+  expect(await screen.findByText(/2 are ignored by qualify \(too small or too young\), 2 are spared by protect_younger_than/)).toBeInTheDocument();
+});

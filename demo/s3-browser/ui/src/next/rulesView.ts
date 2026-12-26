@@ -4,7 +4,7 @@ import type { LifecycleAction, LifecycleRuleConfig, ReplicationRuleConfig } from
 import { actionKind, buildLifecyclePayload, normalizeLifecycle } from '../components/lifecyclePayload';
 import { buildReplicationPayload, normalizeReplication } from '../components/replicationPayload';
 import { lifecycleRuleErrors, replicationRuleErrors } from '../components/jobs/ruleFieldErrors';
-import { ruleGlobError } from '../components/jobs/lifecycleText';
+import { lifecycleSkipParts, ruleGlobError } from '../components/jobs/lifecycleText';
 import { durationSeconds, LIMITS, limitText } from '../components/jobs/humanDuration';
 import type { LifecyclePreview } from '../adminApi';
 import { isActiveJobStatus, liveCopySummary, nextRunText, type JobRow } from '../jobsView';
@@ -564,6 +564,8 @@ export function previewEffect(p: LifecyclePreview): Effect & { shown: number; to
   const lines: string[] = [];
   if (acts.length === 0) lines.push(`No object is due: of ${plural(p.objects_scanned, 'object')} in scope, the run changes none now`);
   else lines.push(`The run ${acts.join(', ')}, ${formatBytes(p.bytes_affected)} in all, of ${plural(p.objects_scanned, 'object')} in scope`);
+  const others = lifecycleSkipParts(p);
+  if (others.length > 0) lines.push(`Of the other objects, ${others.join(', ')}`);
   const when = p.computed_at ? relativeTime(p.computed_at) : null;
   lines.push(`Counted ${when ?? 'now'}. The run counts again when it starts, so objects that become due before then are also in it`);
   const destructive = deleted + moved > 0 || (!split && p.objects_affected > 0);

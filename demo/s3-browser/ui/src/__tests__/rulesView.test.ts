@@ -360,6 +360,8 @@ describe('rulesView: actions on a saved rule', () => {
     const none = previewEffect({ objects_scanned: 3, objects_affected: 0, bytes_affected: 0, candidates: [] });
     expect(none.destructive).toBe(false);
     expect(none.lines[0]).toContain('No object is due');
+    const why = previewEffect({ objects_scanned: 6, objects_affected: 0, objects_ignored: 2, objects_protected: 2, bytes_affected: 0, candidates: [] });
+    expect(why.lines.join('. ')).toContain('2 are ignored by qualify (too small or too young), 2 are spared by protect_younger_than');
     const copy = previewEffect({ objects_scanned: 3, objects_affected: 2, objects_copied: 2, bytes_affected: 0, candidates: [] });
     expect(copy.destructive).toBe(false);
   });

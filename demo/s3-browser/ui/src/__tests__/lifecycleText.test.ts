@@ -32,6 +32,11 @@ describe('preview split (#9)', () => {
     );
     expect(lifecycleSkipText({})).toBeNull();
   });
+  test('names the retain-newest objects that qualify ignored and protect_younger_than spared', () => {
+    expect(lifecycleSkipText({ objects_ignored: 2, objects_protected: 1 })).toBe(
+      'Of the other scanned objects, 2 are ignored by qualify (too small or too young), 1 is spared by protect_younger_than.',
+    );
+  });
   test('counts by action', () => {
     expect(lifecycleActionCounts({ objects_deleted: 46, objects_moved: 0, objects_copied: 3 })).toBe('delete 46, copy 3');
   });

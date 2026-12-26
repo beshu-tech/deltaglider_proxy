@@ -51,7 +51,9 @@ export default function LifecyclePreviewList({ preview, loading, error, onRetry,
         <Text style={{ display: 'block', marginBottom: 8 }}>
           {preview.next_due_at
             ? `Nothing to do now. The first object becomes due ${dueText(preview.next_due_at)}.`
-            : 'Nothing to do now: no scanned object matches the rule.'}
+            : preview.objects_protected
+              ? 'Nothing to do now: the objects that match are protected.'
+              : 'Nothing to do now: no scanned object matches the rule.'}
         </Text>
         <Text type="secondary" style={secondary}>
           Scanned {preview.objects_scanned.toLocaleString()} objects{scanned}.
