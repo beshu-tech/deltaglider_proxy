@@ -2022,10 +2022,6 @@ async fn a_job_body_with_an_unknown_field_is_refused() {
 async fn a_partly_refused_delete_job_audits_the_refused_count() {
     let server = TestServer::builder()
         .auth("REFAUDIT", "REFAUDITSECRET")
-        .extra_yaml_section(
-            "admission",
-            "blocks:\n  - name: no-secret\n    match:\n      path_glob: \"dana/secret/**\"\n    action: deny\n",
-        )
         .build()
         .await;
     let ep = server.endpoint();
@@ -2041,6 +2037,23 @@ async fn a_partly_refused_delete_job_audits_the_refused_count() {
             .unwrap();
         assert!(r.status().is_success());
     }
+    // The block comes after the seed: it refuses the S3 write of the key too.
+    let resp = admin
+        .put(format!("{ep}/_/api/admin/config/section/admission"))
+        .json(&json!({ "blocks": [{
+            "name": "no-secret",
+            "match": { "path_glob": "dana/secret/**" },
+            "action": "deny"
+        }] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "{}",
+        resp.text().await.unwrap()
+    );
     let (dana, _) = browser_user(&admin, &ep, &bucket, "dana").await;
     let id = common::start_job_ok(
         &dana,
