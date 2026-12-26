@@ -1268,13 +1268,6 @@ mod readiness_tests {
             "the bridge: a proxy-owned upload vanished",
         ),
         (
-            "src/maintenance/backfill.rs",
-            "Err(crate::storage::StorageError::Throttled(_)) => Visit::Failed(",
-            1,
-            Reach::PerRequest,
-            "the dg-ref-key conversion lost its ETag condition: the JOB records the delta and the next run converts it, no client request is refused",
-        ),
-        (
             "src/capacity.rs",
             "uploads_paused",
             3,

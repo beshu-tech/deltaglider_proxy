@@ -104,6 +104,21 @@ pub(crate) trait WalkStep {
     /// `Some(why)`: the backend could not answer now (throttle, 5xx, timeout). The driver settles
     /// no item from it on, and ends the walk with [`Stop::FailedTransient`]; the cursor stays.
     fn unfinished(done: &Self::Done) -> Option<String>;
+    /// The name of `item` for [`ObjectWalk::tries`]; `None`: never given up (a migrate copy must
+    /// not skip an object).
+    fn tries_id(&self, _item: &Self::Item) -> Option<String> {
+        None
+    }
+    /// The item met an unanswered backend [`MAX_UNFINISHED_TRIES`] times: its outcome as its own
+    /// failure, so the walk goes on. `None`: it stays open.
+    fn give_up(_done: Self::Done, _why: &str) -> Option<Self::Done> {
+        None
+    }
+    /// An outcome after the item that ended the page: keep only what a redo cannot find again
+    /// (an adoption).
+    async fn settle_aside(&mut self, _item: &Self::Item, _done: Self::Done) -> Result<(), Stop> {
+        Ok(())
+    }
     /// Record one item's outcome, in page order. An `Err` stops the walk.
     async fn settle(&mut self, item: &Self::Item, done: Self::Done) -> Result<(), Stop>;
     /// After the last item of a page, before its save.
@@ -116,6 +131,33 @@ pub(crate) trait WalkStep {
     fn refused(&self) -> Option<String> {
         None
     }
+}
+
+/// How many times an item may end unfinished (an unanswered backend) before the walk gives up on it.
+pub(crate) const MAX_UNFINISHED_TRIES: u32 = 5;
+
+type TryMap = std::collections::HashMap<(String, String), u32>;
+
+/// The tries per (walk, item); in memory, so a restart starts them again.
+static TRIES: std::sync::LazyLock<parking_lot::Mutex<TryMap>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn count_try(scope: &str, id: &str) -> u32 {
+    let mut map = TRIES.lock();
+    let n = map.entry((scope.to_string(), id.to_string())).or_insert(0);
+    *n += 1;
+    *n
+}
+
+fn forget_try(scope: &str, id: &str) {
+    let mut map = TRIES.lock();
+    if !map.is_empty() {
+        map.remove(&(scope.to_string(), id.to_string()));
+    }
+}
+
+fn forget_tries(scope: &str) {
+    TRIES.lock().retain(|(s, _), _| s != scope);
 }
 
 /// One walk: how it stops, resumes and runs its items.
@@ -137,6 +179,9 @@ pub(crate) struct ObjectWalk<'a> {
     pub max_pages: u32,
     /// Test seam: each item waits this long before it starts.
     pub stall_ms: u64,
+    /// Names this walk's try counts; an item that met an unanswered backend
+    /// [`MAX_UNFINISHED_TRIES`] times (in any runs) is given up ([`WalkStep::give_up`]).
+    pub tries: Option<String>,
 }
 
 impl<'a> ObjectWalk<'a> {
@@ -152,6 +197,7 @@ impl<'a> ObjectWalk<'a> {
             on_budget,
             max_pages: MAX_JOB_PAGES,
             stall_ms: 0,
+            tries: None,
         }
     }
 
@@ -207,6 +253,9 @@ impl<'a> ObjectWalk<'a> {
             if !more {
                 break;
             }
+        }
+        if let Some(scope) = &self.tries {
+            forget_tries(scope);
         }
         if pager.truncated_by_page_budget() {
             return match self.on_budget {
@@ -314,16 +363,28 @@ impl<'a> ObjectWalk<'a> {
                 let Some(done) = in_flight.next().await else {
                     break;
                 };
-                stopped |= S::stops(&done);
+                stopped |= S::stops(&done) || S::unfinished(&done).is_some();
                 outcomes.push(done);
             }
         }
         let started = outcomes.len();
+        // After the first outcome that ends the page, the others only keep what a redo cannot find.
+        let mut ended: Option<Stop> = None;
         for (item, done) in items.iter().zip(outcomes) {
-            if let Some(why) = S::unfinished(&done) {
-                return Err(Stop::FailedTransient(why));
+            if ended.is_some() {
+                if let Err(e) = step.settle_aside(item, done).await {
+                    warn!("{}: an outcome after the stop was not kept: {e}", self.name);
+                }
+                continue;
             }
-            step.settle(item, done).await?;
+            let settled = match self.after_try(&*step, item, done) {
+                Ok(done) => step.settle(item, done).await,
+                Err(stop) => Err(stop),
+            };
+            ended = settled.err();
+        }
+        if let Some(stop) = ended {
+            return Err(stop);
         }
         if started < items.len() {
             stop_if_shutting_down()?;
@@ -336,6 +397,36 @@ impl<'a> ObjectWalk<'a> {
             }));
         }
         Ok(())
+    }
+
+    /// The outcome of one try of `item`: an unfinished one ends the walk transient, until the
+    /// item's tries are used up and the step turns it into the item's own failure.
+    fn after_try<S: WalkStep>(
+        &self,
+        step: &S,
+        item: &S::Item,
+        done: S::Done,
+    ) -> Result<S::Done, Stop> {
+        let (scope, id) = (self.tries.as_deref(), step.tries_id(item));
+        let Some(why) = S::unfinished(&done) else {
+            if let (Some(scope), Some(id)) = (scope, id) {
+                forget_try(scope, &id);
+            }
+            return Ok(done);
+        };
+        if let (Some(scope), Some(id)) = (scope, id) {
+            if count_try(scope, &id) >= MAX_UNFINISHED_TRIES {
+                forget_try(scope, &id);
+                if let Some(failed) = S::give_up(done, &why) {
+                    warn!(
+                        "{}: gave up on '{id}' after {MAX_UNFINISHED_TRIES} tries: {why}",
+                        self.name
+                    );
+                    return Ok(failed);
+                }
+            }
+        }
+        Err(Stop::FailedTransient(why))
     }
 
     /// One item at a time: each item settles before the next one starts,
@@ -358,9 +449,7 @@ impl<'a> ObjectWalk<'a> {
                 tokio::time::sleep(std::time::Duration::from_millis(self.stall_ms)).await;
             }
             let done = step.object(item).await;
-            if let Some(why) = S::unfinished(&done) {
-                return Err(Stop::FailedTransient(why));
-            }
+            let done = self.after_try(&*step, item, done)?;
             let stops = S::stops(&done);
             step.settle(item, done).await?;
             if stops && i + 1 < items.len() {

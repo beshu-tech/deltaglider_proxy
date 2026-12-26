@@ -410,3 +410,87 @@ async fn a_preview_names_when_the_next_object_becomes_due() {
         "{next} is not about 30 days from now"
     );
 }
+
+/// A transition whose copy of one key always meets a throttling backend: the run stops at the key
+/// and keeps its cursor for its tries, then the key fails alone, named, and the run goes on.
+#[tokio::test]
+async fn a_key_that_stays_throttled_fails_alone_after_its_tries() {
+    use crate::config_sections::{BucketPrefix, LifecycleAction, LifecycleTransitionAction};
+    let (engine, fake) = engine().await;
+    engine.create_bucket("t").await.unwrap();
+    let keys = ["x/1.bin", "x/2.bin", "x/3.bin", "x/4.bin", "x/5.bin"];
+    for k in keys {
+        engine
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                k,
+                b"payload",
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let mut r = rule("stays-throttled", "1ms");
+    r.batch_size = 2;
+    r.action = LifecycleAction::Transition(LifecycleTransitionAction {
+        destination: BucketPrefix {
+            bucket: "t".into(),
+            prefix: "cold/".into(),
+        },
+        delete_source_after_success: false,
+    });
+    let db = Arc::new(Mutex::new(JobsDb::in_memory("k").unwrap()));
+    db.lock()
+        .await
+        .jobs()
+        .rule_ensure(RuleKind::Lifecycle, "stays-throttled", 0)
+        .unwrap();
+    for op in ["PUT", "COPY"] {
+        fake.fail(op, "t/cold/x/3", 503, "SlowDown", u32::MAX);
+    }
+    let tries = crate::jobs::MAX_UNFINISHED_TRIES;
+    for run in 1..=tries {
+        let out = crate::lifecycle::run_rule(db.clone(), &engine, &r, 10, "test", 60, None, None)
+            .await
+            .unwrap();
+        if run < tries {
+            assert_eq!(
+                (out.status.as_str(), out.errors),
+                ("failed", 1),
+                "{run}: {out:?}"
+            );
+            assert!(
+                engine.head("t", "cold/x/4.bin").await.is_err(),
+                "{run}: stopped at the key"
+            );
+        } else {
+            assert_eq!(out.errors, 1, "{out:?}");
+            assert_eq!(out.objects_scanned, 3, "{out:?}");
+        }
+    }
+    for k in [
+        "cold/x/1.bin",
+        "cold/x/2.bin",
+        "cold/x/4.bin",
+        "cold/x/5.bin",
+    ] {
+        assert!(engine.head("t", k).await.is_ok(), "{k} is copied");
+    }
+    let failures = db
+        .lock()
+        .await
+        .jobs()
+        .rule_failures(RuleKind::Lifecycle, "stays-throttled", None, 10)
+        .unwrap();
+    assert_eq!(
+        failures
+            .iter()
+            .filter(|f| f.object_key == "x/3.bin")
+            .count(),
+        1,
+        "{failures:?}"
+    );
+}

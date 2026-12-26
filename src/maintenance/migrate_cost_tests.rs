@@ -823,15 +823,21 @@ fn the_message_of_refused_copies_does_not_invent_keys() {
     );
 }
 
-/// A resumed run names the refused keys that the job recorded.
+/// A resumed run names the keys that the destination refused, and no other failed key.
 #[tokio::test]
-async fn a_resumed_run_names_the_recorded_refused_keys() {
+async fn a_resumed_run_names_only_the_refused_keys() {
     let e = env_with("copy", 3, false).await;
-    for key in ["run/k-001.txt", "run/k-000.txt", "run/k-001.txt"] {
+    let refused = |key: &str| format!("{KEY_REFUSED_PREFIX}{key}");
+    for (key, error) in [
+        ("run/k-001.txt", refused("a")),
+        ("run/k-002.txt", "source changed during copy".to_string()),
+        ("run/k-000.txt", refused("b")),
+        ("run/k-001.txt", refused("c")),
+    ] {
         e.db.lock()
             .await
             .jobs()
-            .oneoff_record_failure(e.job.id, key, None, "refused", 200)
+            .oneoff_record_failure(e.job.id, key, None, &error, 200)
             .unwrap();
     }
     let keys = e.run().refused_keys(Vec::new()).await;

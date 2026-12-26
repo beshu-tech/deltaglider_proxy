@@ -29,6 +29,8 @@ struct Fake {
     refuse_after: Option<usize>,
     disk_critical: AtomicBool,
     in_flight: AtomicUsize,
+    /// How many items started.
+    started: AtomicUsize,
     peak: AtomicUsize,
     /// The lease that the first save loses (a refused renewal).
     lose_on_save: Option<tokio::sync::watch::Sender<bool>>,
@@ -43,6 +45,8 @@ enum Done {
     /// The outcome stops the walk.
     Stop,
     Throttled,
+    /// A throttled item that the walk gave up on: it settles as the item's failure.
+    GaveUp,
 }
 
 impl Fake {
@@ -115,6 +119,7 @@ impl WalkStep for Fake {
             .then(|| "the disk is critical".to_string())
     }
     async fn object(&self, key: &String) -> Done {
+        self.started.fetch_add(1, Ordering::SeqCst);
         let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
         if self.object_ms > 0 {
@@ -144,6 +149,16 @@ impl WalkStep for Fake {
     }
     fn unfinished(done: &Done) -> Option<String> {
         (*done == Done::Throttled).then(|| "SlowDown".to_string())
+    }
+    fn tries_id(&self, key: &String) -> Option<String> {
+        Some(key.clone())
+    }
+    fn give_up(done: Done, _why: &str) -> Option<Done> {
+        (done == Done::Throttled).then_some(Done::GaveUp)
+    }
+    async fn settle_aside(&mut self, key: &String, _done: Done) -> Result<(), Stop> {
+        self.push(format!("aside {key}"));
+        Ok(())
     }
     async fn settle(&mut self, key: &String, done: Done) -> Result<(), Stop> {
         self.push(format!("obj {key}"));
@@ -402,13 +417,101 @@ async fn a_throttled_item_is_never_settled_and_the_cursor_stays() {
             Stop::FailedTransient("SlowDown".into()),
             "{concurrency}"
         );
-        assert_eq!(
-            settled(&f),
-            ["list None", "obj k0", "obj k1", "mid None"],
-            "{concurrency}: {:?}",
-            f.log()
-        );
+        // The item that ran beside it (k3) is kept aside, never settled.
+        let want: &[&str] = if concurrency == 1 {
+            &["list None", "obj k0", "obj k1", "mid None"]
+        } else {
+            &["list None", "obj k0", "obj k1", "aside k3", "mid None"]
+        };
+        assert_eq!(settled(&f), want, "{concurrency}: {:?}", f.log());
     }
+}
+
+/// No item starts once an item ended unanswered: at most the items in flight run.
+#[tokio::test]
+async fn no_item_starts_after_an_unanswered_one() {
+    let d = db();
+    let mut f = Fake {
+        throttle_at: Some("k0"),
+        object_ms: 20,
+        ..Fake::default()
+    };
+    let keys: Vec<String> = (0..12).map(|i| format!("k{i}")).collect();
+    let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    f.pages.insert(None, page(&refs, None));
+    let w = ObjectWalk {
+        concurrency: 4,
+        ..d.walk(None, None)
+    };
+    let err = w.run(&mut f).await.unwrap_err();
+    assert_eq!(err, Stop::FailedTransient("SlowDown".into()));
+    assert_eq!(f.started.load(Ordering::SeqCst), 4, "{:?}", f.log());
+}
+
+/// The outcomes that ended after the stopping item are not settled, but the step keeps what a redo
+/// cannot find again (an adoption).
+#[tokio::test]
+async fn the_outcomes_after_an_unanswered_item_are_kept_aside() {
+    let d = db();
+    let mut f = Fake {
+        throttle_at: Some("k1"),
+        object_ms: 20,
+        ..Fake::default()
+    };
+    f.pages
+        .insert(None, page(&["k0", "k1", "k2", "k3", "k4"], None));
+    let w = ObjectWalk {
+        concurrency: 4,
+        ..d.walk(None, None)
+    };
+    w.run(&mut f).await.unwrap_err();
+    assert_eq!(
+        settled(&f),
+        [
+            "list None",
+            "obj k0",
+            "aside k2",
+            "aside k3",
+            "aside k4",
+            "mid None"
+        ]
+    );
+}
+
+/// An item that stays unanswered is kept open for its tries, then settles as its own failure and
+/// the walk goes on.
+#[tokio::test]
+async fn an_item_that_stays_unanswered_is_given_up_after_its_tries() {
+    let scope = format!("give-up-{:?}", std::thread::current().id());
+    let mut f = Fake {
+        throttle_at: Some("k1"),
+        ..Fake::default()
+    };
+    f.pages.insert(None, page(&["k0", "k1", "k2"], None));
+    for run in 1..=MAX_UNFINISHED_TRIES {
+        let d = db();
+        let w = ObjectWalk {
+            concurrency: 2,
+            tries: Some(scope.clone()),
+            ..d.walk(None, None)
+        };
+        let result = w.run(&mut f).await;
+        if run < MAX_UNFINISHED_TRIES {
+            assert_eq!(
+                result,
+                Err(Stop::FailedTransient("SlowDown".into())),
+                "{run}"
+            );
+        } else {
+            result.unwrap();
+        }
+    }
+    let log = settled(&f);
+    assert_eq!(
+        log.iter().filter(|l| *l == "obj k2").count(),
+        1,
+        "the walk went on after the give-up: {log:?}"
+    );
 }
 
 #[tokio::test]

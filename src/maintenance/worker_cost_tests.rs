@@ -590,6 +590,7 @@ async fn a_rewrite_is_fenced_on_the_jobs_read() {
         matches!(err, crate::storage::StorageError::Throttled(_)),
         "{err:?}"
     );
+    assert!(crate::storage::is_lost_race(&err), "{err:?}");
     // The read is the rewrite's: the copy is sent without a HEAD before
     // it (a lost copy HEADs once after, to tell its own write from a
     // peer's).
@@ -1774,5 +1775,44 @@ async fn a_deferral_stops_the_objects_after_it() {
         *visitor.0.lock().unwrap(),
         ["k-000.txt", "k-001.txt"],
         "nothing starts after the deferred object"
+    );
+}
+
+/// A key whose HEAD always answers 503 does not stop the objects after it: its tries run out, it
+/// settles as its own failure that names the key, and the job visits every other object.
+#[tokio::test]
+async fn a_persistent_503_key_fails_alone_and_the_rest_is_visited() {
+    let e = env(8).await;
+    e.fake.fail("HEAD", "b/k-003", 503, "SlowDown", u32::MAX);
+    let mut id = 0;
+    for run in 0..=TRANSIENT_RETRIES {
+        let later = current_unix_seconds() + 100_000 * (run as i64 + 1);
+        let job =
+            e.db.lock()
+                .await
+                .jobs()
+                .oneoff_claim_next(None, "inst", later, 60)
+                .unwrap()
+                .expect("claimable once the wait is over");
+        id = job.id;
+        e.run(job).await;
+        let status = e.db.lock().await.jobs().run(id).unwrap().unwrap().status;
+        if status != "queued" {
+            break;
+        }
+    }
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
+    assert_ne!(row.status, "queued", "{row:?}");
+    let failures = e.db.lock().await.jobs().oneoff_failures(id, 10).unwrap();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].object_key, "k-003.txt", "{failures:?}");
+    assert_eq!(
+        (
+            row.counters.skipped,
+            row.counters.failed,
+            row.counters.total
+        ),
+        (7, 1, Some(8)),
+        "{row:?}"
     );
 }

@@ -1347,11 +1347,15 @@ impl MigrateRun<'_> {
             .lock()
             .await
             .jobs()
-            .oneoff_failures(self.job.id, REFUSED_KEYS_NAMED * 4)
+            .oneoff_failures(
+                self.job.id,
+                crate::maintenance::worker::MAX_FAILURES_RETAINED,
+            )
             .unwrap_or_default();
         let mut keys: Vec<String> = Vec::new();
         for row in rows.into_iter().rev() {
-            if keys.len() < REFUSED_KEYS_NAMED && !keys.contains(&row.object_key) {
+            let refused = row.error.starts_with(KEY_REFUSED_PREFIX);
+            if refused && keys.len() < REFUSED_KEYS_NAMED && !keys.contains(&row.object_key) {
                 keys.push(row.object_key);
             }
         }
@@ -1658,6 +1662,9 @@ struct CopyStep<'a, 'r> {
 /// How many refused keys the stop message names; the job's failures list all.
 const REFUSED_KEYS_NAMED: usize = 10;
 
+/// The start of the failure text of a key that the destination refuses: it tells those rows apart.
+const KEY_REFUSED_PREFIX: &str = "the destination backend refuses this key name: ";
+
 /// Pure: why a migration stops before the verify when the destination refused
 /// `count` keys. Names the first `keys` (none: a resumed run, whose failures
 /// list them).
@@ -1911,7 +1918,13 @@ impl WalkStep for CopyStep<'_, '_> {
             CopyDone::Deferred(why) => return Err(Stop::Deferred(why)),
             CopyDone::Unanswered(why) => return Err(Stop::FailedTransient(why)),
             CopyDone::Refused { message } => {
-                record_failure(m.db, m.job.id, key, &message).await?;
+                record_failure(
+                    m.db,
+                    m.job.id,
+                    key,
+                    &format!("{KEY_REFUSED_PREFIX}{message}"),
+                )
+                .await?;
                 self.c.failed += 1;
                 if self.refused.len() < REFUSED_KEYS_NAMED {
                     self.refused.push(key.to_string());

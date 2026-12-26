@@ -676,6 +676,7 @@ async fn run_or_preview(
         } else {
             0
         },
+        tries: execute.then(|| format!("lifecycle:{}", rule.name)),
         ..ObjectWalk::new(&name, OnBudget::Report)
     };
     let walked = erased(walk.run(&mut step)).await;
@@ -937,6 +938,21 @@ impl WalkStep for AgeStep<'_, '_> {
 
     fn stops(done: &AgeDone) -> bool {
         matches!(done.acted, Some(Acted::Deferred(_)))
+    }
+
+    fn tries_id(&self, (key, _): &Self::Item) -> Option<String> {
+        Some(key.clone())
+    }
+
+    fn give_up(mut done: AgeDone, why: &str) -> Option<AgeDone> {
+        let Some(Acted::Unanswered(_)) = done.acted else {
+            return None;
+        };
+        done.acted = Some(Acted::Failed(format!(
+            "{why} (the backend did not answer in {} tries)",
+            crate::jobs::MAX_UNFINISHED_TRIES
+        )));
+        Some(done)
     }
 
     fn unfinished(done: &AgeDone) -> Option<String> {

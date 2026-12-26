@@ -1900,6 +1900,7 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
     let name = format!("maintenance: job #{} objects", job.id);
     crate::jobs::ObjectWalk {
         concurrency: V::CONCURRENCY,
+        tries: Some(format!("{}:{}", job.id, job.created_at)),
         ..phase_walk(&holder, &name, resume, &budget)
     }
     .run(&mut step)
@@ -1962,6 +1963,26 @@ struct ObjectsStep<'a, V> {
 }
 
 impl<V: ObjectVisitor> ObjectsStep<'_, V> {
+    /// The audit row and the row count of an adopted object (a redo does not find it again).
+    async fn keep_adoption(&self, key: &str) -> Result<(), Stop> {
+        record_adoption(self.db, self.job, key, "converted").await
+    }
+
+    async fn keep_relocation(&self) {
+        if let Err(e) = self
+            .db
+            .lock()
+            .await
+            .jobs()
+            .oneoff_count_relocated(self.job.id)
+        {
+            warn!(
+                "maintenance: relocated count failed for job #{}: {e}",
+                self.job.id
+            );
+        }
+    }
+
     /// Save the counters with `token`, the total from the count once known.
     async fn save_at(&mut self, token: Option<&str>) {
         if self.c.total.is_none() {
@@ -2014,6 +2035,30 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
         match done {
             Visit::Unanswered(why) => Some(why.clone()),
             _ => None,
+        }
+    }
+
+    fn tries_id(&self, key: &String) -> Option<String> {
+        Some(key.clone())
+    }
+
+    fn give_up(done: Visit, why: &str) -> Option<Visit> {
+        matches!(done, Visit::Unanswered(_)).then(|| {
+            Visit::Failed(format!(
+                "{why} (the backend did not answer in {} tries)",
+                crate::jobs::MAX_UNFINISHED_TRIES
+            ))
+        })
+    }
+
+    async fn settle_aside(&mut self, key: &String, done: Visit) -> Result<(), Stop> {
+        match done {
+            Visit::Adopted { .. } => self.keep_adoption(key).await,
+            Visit::Relocated { .. } => {
+                self.keep_relocation().await;
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -2083,23 +2128,12 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
             Visit::Adopted { bytes } => {
                 self.c.done += 1;
                 self.c.bytes += bytes;
-                record_adoption(self.db, self.job, key, "converted").await?;
+                self.keep_adoption(key).await?;
             }
             Visit::Relocated { bytes } => {
                 self.c.done += 1;
                 self.c.bytes += bytes;
-                if let Err(e) = self
-                    .db
-                    .lock()
-                    .await
-                    .jobs()
-                    .oneoff_count_relocated(self.job.id)
-                {
-                    warn!(
-                        "maintenance: relocated count failed for job #{}: {e}",
-                        self.job.id
-                    );
-                }
+                self.keep_relocation().await;
             }
             Visit::Skipped => self.c.skipped += 1,
             Visit::Changed => {

@@ -530,8 +530,17 @@ pub fn same_stored_version(first: &FileMetadata, again: &FileMetadata) -> bool {
 /// the object: 503 SlowDown, which clients retry.
 pub fn object_changed_while_read(bucket: &str, key: &str) -> StorageError {
     StorageError::Throttled(format!(
-        "{bucket}/{key} changed while it was read; retry the request"
+        "{bucket}/{key} changed while it was read{LOST_RACE_END}"
     ))
+}
+
+/// The end of the text of a [`StorageError::Throttled`] that is a lost race (a condition failed),
+/// not a busy backend.
+const LOST_RACE_END: &str = "; retry the request";
+
+/// Is `e` a lost race (another write changed the object) and not a throttling backend?
+pub fn is_lost_race(e: &StorageError) -> bool {
+    matches!(e, StorageError::Throttled(m) if m.ends_with(LOST_RACE_END))
 }
 
 /// One write to `reference.bin` ([`StorageBackend::write_reference`],
@@ -827,7 +836,7 @@ impl PutBody<'_> {
 pub fn reference_fence_lost(bucket: &str, prefix: &str) -> StorageError {
     StorageError::Throttled(format!(
         "reference.bin of {bucket}/{prefix} changed after this request took the \
-         deltaspace lock (another instance wrote it); retry the request"
+         deltaspace lock (another instance wrote it){LOST_RACE_END}"
     ))
 }
 

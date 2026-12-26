@@ -26,7 +26,9 @@ pub(crate) use control::Control;
 pub use live_rules::{LiveRules, Rename, RuleDefinition, RuleSet};
 pub use run_ctx::RuleLease;
 pub(crate) use run_ctx::{OneoffLease, RunCtx};
-pub(crate) use walk::{Gate, ListError, ObjectWalk, OnBudget, Page, WalkEnd, WalkStep};
+pub(crate) use walk::{
+    Gate, ListError, ObjectWalk, OnBudget, Page, WalkEnd, WalkStep, MAX_UNFINISHED_TRIES,
+};
 
 use crate::config_db::job_store::RuleKind;
 

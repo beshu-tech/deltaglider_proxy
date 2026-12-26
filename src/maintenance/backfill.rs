@@ -348,6 +348,18 @@ impl Backfill<'_> {
     }
 }
 
+/// A write that failed: a lost race (the object changed under the job) is a failure that the next
+/// run converts; a backend that did not answer leaves the object unsettled.
+fn changed_or_unanswered(e: &crate::storage::StorageError, what: &str) -> super::worker::Visit {
+    use super::worker::Visit;
+    if crate::storage::is_lost_race(e) {
+        return Visit::Failed(format!(
+            "{what}: the object changed while the job read it; the next run converts it"
+        ));
+    }
+    Visit::of_storage_error(e, what)
+}
+
 impl Backfill<'_> {
     /// Convert a delta that names its reference only in `dg-ref-key` (the
     /// caller holds the object's write lock); a current delta is skipped.
@@ -372,14 +384,7 @@ impl Backfill<'_> {
             Ok(None) => Visit::Skipped,
             // A delta that a delete or an overwrite removed since the listing.
             Err(crate::storage::StorageError::NotFound(_)) => Visit::Skipped,
-            // A lost precondition (the delta changed under the job) also reads
-            // as a throttle: it is a lost race, not a busy backend.
-            Err(crate::storage::StorageError::Throttled(_)) => Visit::Failed(
-                "dg-ref-key conversion failed: the delta changed while the job read it; \
-                 the next run converts it"
-                    .to_string(),
-            ),
-            Err(e) => Visit::of_storage_error(&e, "dg-ref-key conversion failed"),
+            Err(e) => changed_or_unanswered(&e, "dg-ref-key conversion failed"),
         }
     }
 }
@@ -440,7 +445,7 @@ impl super::worker::ObjectVisitor for Backfill<'_> {
             .stamp_passthrough_metadata(&_lock, (self.bucket, prefix, filename), &new_meta, &basis)
             .await
         {
-            return Visit::of_storage_error(&e, "metadata write failed");
+            return changed_or_unanswered(&e, "metadata write failed");
         }
         // The 10-minute metadata cache would otherwise keep serving the
         // pre-backfill fallback shape on LIST.
@@ -452,6 +457,25 @@ impl super::worker::ObjectVisitor for Backfill<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lost race is the item's own failure for the next run; a throttling backend leaves it open.
+    #[test]
+    fn a_lost_race_and_a_throttle_are_told_apart() {
+        use super::super::worker::Visit;
+        use crate::storage::StorageError;
+        let race = crate::storage::reference_fence_lost("b", "p");
+        let busy = StorageError::Throttled("put_object throttled (status=503): SlowDown".into());
+        for what in ["dg-ref-key conversion failed", "metadata write failed"] {
+            assert!(
+                matches!(changed_or_unanswered(&race, what), Visit::Failed(m) if m.contains("changed while the job read it")),
+                "{what}"
+            );
+            assert!(
+                matches!(changed_or_unanswered(&busy, what), Visit::Unanswered(_)),
+                "{what}"
+            );
+        }
+    }
     use std::collections::HashMap;
 
     #[test]

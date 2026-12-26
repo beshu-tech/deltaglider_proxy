@@ -248,7 +248,7 @@ pub(crate) async fn execute_transfer_phases(
         moving,
         actor: None,
         permit: None,
-        resumed: job.cursor.clone(),
+        resumed: job.counters_written.then(|| job.cursor.clone()),
         at: job.cursor.clone(),
         c: job.counters,
     };
@@ -260,6 +260,7 @@ pub(crate) async fn execute_transfer_phases(
         gate: Some(&gate),
         resume: job.cursor.clone(),
         max_pages: u32::MAX,
+        tries: Some(format!("{}:{}", job.id, job.created_at)),
         ..ObjectWalk::new(&name, OnBudget::Report)
     }
     .run(&mut step)
@@ -316,8 +317,9 @@ struct TransferStep<'a> {
     actor: Option<BulkActor>,
     /// The page's admission.
     permit: Option<Admitted>,
-    /// The cursor the job resumed at: that page may find its own work done.
-    resumed: Option<String>,
+    /// `Some(cursor)`: the job ran before and resumed at `cursor`, where the first page may find
+    /// its own work done. `None`: a first run.
+    resumed: Option<Option<String>>,
     /// The cursor of the page in progress.
     at: Option<String>,
     c: RunCounters,
@@ -336,6 +338,12 @@ impl TransferStep<'_> {
             );
         }
     }
+}
+
+/// Pure: does the page at `at` redo work of an earlier run? The first page of a job that ran
+/// before, whatever its cursor (page 0 has none).
+fn page_is_resumed(resumed: Option<&Option<String>>, at: Option<&String>) -> bool {
+    resumed.is_some_and(|cursor| cursor.as_ref() == at)
 }
 
 fn page_start(token: Option<&str>) -> usize {
@@ -407,7 +415,7 @@ impl WalkStep for TransferStep<'_> {
     async fn object(&self, range: &Self::Item) -> Self::Done {
         let actor = self.actor.as_ref().expect("begin_page built the actor");
         let permit = self.permit.as_ref().expect("begin_page admitted the page");
-        let resumed = self.resumed.as_deref() == self.at.as_deref() && self.resumed.is_some();
+        let resumed = page_is_resumed(self.resumed.as_ref(), self.at.as_ref());
         run_page(
             self.state,
             permit,
@@ -418,6 +426,23 @@ impl WalkStep for TransferStep<'_> {
             resumed,
         )
         .await
+    }
+
+    fn tries_id(&self, range: &Self::Item) -> Option<String> {
+        Some(format!("{}..{}", range.start, range.end))
+    }
+
+    fn give_up(mut done: PageDone, why: &str) -> Option<PageDone> {
+        let failure = format!(
+            "{why} (the backend did not answer in {} tries)",
+            crate::jobs::MAX_UNFINISHED_TRIES
+        );
+        for o in &mut done.outcomes {
+            if matches!(o, ItemOutcome::Unanswered(_)) {
+                *o = ItemOutcome::Failed(failure.clone());
+            }
+        }
+        Some(done)
     }
 
     fn unfinished(done: &PageDone) -> Option<String> {
@@ -1292,6 +1317,109 @@ mod tests {
                 assert!(engine.head("b", key).await.is_ok(), "{key} stays");
                 assert!(engine.head("b", &format!("moved/{key}")).await.is_ok());
             }
+        }
+
+        /// A move whose first page met a throttle runs that page again as a resumed page: its
+        /// own copies from the first try are not "exists", and the sources go.
+        #[tokio::test]
+        async fn a_move_redoes_its_first_page_after_a_throttle_as_resumed() {
+            use crate::config_db::job_store::current_unix_seconds;
+            use crate::config_db::JobsDb;
+            use crate::jobs::Control;
+            use crate::maintenance::delete::DeleteDeps;
+            let (engine, fake) = s3_engine().await;
+            for k in ["src/a.txt", "src/b.txt"] {
+                engine
+                    .store(Admitted::for_test(), "b", k, b"x", None, Default::default())
+                    .await
+                    .unwrap();
+            }
+            let mut p = transfer(
+                "moved/",
+                vec![item("src/a.txt", "a.txt"), item("src/b.txt", "b.txt")],
+            );
+            p.no_overwrite = true;
+            let state = AppState::for_tests(engine);
+            let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
+            let id = {
+                let db = db.lock().await;
+                let id = db
+                    .jobs()
+                    .oneoff_create(
+                        MOVE,
+                        "b",
+                        PHASE,
+                        Some(&serde_json::to_string(&p).unwrap()),
+                        "admin",
+                        1,
+                    )
+                    .unwrap()
+                    .unwrap();
+                db.jobs()
+                    .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
+                    .unwrap()
+                    .unwrap();
+                id
+            };
+            let deps = DeleteDeps {
+                iam: Arc::new(arc_swap::ArcSwap::from_pointee(
+                    crate::iam::IamState::Disabled,
+                )),
+                admission: crate::admission::build_shared_chain_from_parts(
+                    &Default::default(),
+                    &[],
+                ),
+            };
+            let run = |job: JobRun| {
+                let (db, state, deps) = (db.clone(), state.clone(), deps.clone());
+                async move {
+                    let control = Control::of_run(
+                        db.clone(),
+                        job.id,
+                        crate::background::LeaseAlive::always(),
+                    );
+                    let holder = Holder {
+                        control: Some(&control),
+                        deletes: Some(&deps),
+                        ..Holder::test("inst")
+                    };
+                    execute_transfer_phases(&db, &state, holder, &job).await
+                }
+            };
+            let row = |db: &Arc<Mutex<JobsDb>>| {
+                let db = db.clone();
+                async move { db.lock().await.jobs().run(id).unwrap().unwrap() }
+            };
+            for op in ["PUT", "COPY"] {
+                fake.fail(op, "moved/b.txt", 503, "SlowDown", u32::MAX);
+            }
+            let first = run(row(&db).await).await;
+            assert!(matches!(first, Err(Stop::FailedTransient(_))), "{first:?}");
+            fake.clear_faults();
+            run(row(&db).await).await.unwrap();
+            let engine = state.engine.load();
+            for k in ["src/a.txt", "src/b.txt"] {
+                assert!(engine.head("b", k).await.is_err(), "{k} is moved");
+            }
+            for k in ["moved/a.txt", "moved/b.txt"] {
+                assert!(engine.head("b", k).await.is_ok(), "{k} is there");
+            }
+        }
+
+        #[test]
+        fn only_the_first_page_of_a_job_that_ran_before_is_resumed() {
+            let at = |s: &str| Some(s.to_string());
+            let (page0, page5) = (None, at("5"));
+            assert!(
+                page_is_resumed(Some(&None), page0.as_ref()),
+                "page 0 of a job that ran"
+            );
+            assert!(page_is_resumed(Some(&at("5")), page5.as_ref()));
+            assert!(
+                !page_is_resumed(Some(&at("5")), at("9").as_ref()),
+                "a later page"
+            );
+            assert!(!page_is_resumed(None, page0.as_ref()), "a first run");
         }
 
         /// A page done again after a restart: with `no_overwrite`, a
