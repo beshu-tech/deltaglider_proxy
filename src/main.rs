@@ -780,6 +780,10 @@ async fn async_main(
     );
     // The node-local job state, in its own unsynced file next to the config DB.
     let jobs_db = init_jobs_db(&db_keys, &config_db, config_db_mismatch, &config);
+    // Both DBs now open with the primary key: a staged recovery key is spent.
+    if !config_db_mismatch && config_db.is_some() {
+        startup::clear_staged_recovery_key();
+    }
     // The bucket census: a table of the jobs DB, on its own connection. No
     // jobs DB, no census (the quota is not enforced then).
     let census: Option<Arc<deltaglider_proxy::census::Census>> = jobs_db.as_ref().and_then(|_| {

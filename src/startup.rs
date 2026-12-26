@@ -426,104 +426,96 @@ pub fn startup_declarative_action(
     StartupReconcileAction::Reconcile
 }
 
-/// On a config-DB-mismatch boot: should we rename the current `.db` to `.db.bak`?
-/// ONLY when the db exists AND no `.db.bak` already does — an existing `.db.bak`
-/// holds the GOOD DB from an earlier mismatch boot, and the current `.db` is the
-/// empty one that boot created, so renaming would clobber the real IAM data
-/// (the C1 data-loss bug). Pure so the invariant is unit-tested.
-fn should_preserve_as_backup(db_exists: bool, bak_exists: bool) -> bool {
-    db_exists && !bak_exists
+/// The live config DB as the boot found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LiveDb {
+    /// A key of the keyring opens it (or the boot created it).
+    Opens { iam_rows: usize },
+    /// No key of the keyring opens it.
+    NoKeyOpens,
 }
 
-/// What to do about a lingering `.db.bak` when the live config DB OPENED fine.
-/// A lingering backup means an earlier mismatch incident MAY be unresolved.
-/// An Ok-open node promotes only a POPULATED backup over an EMPTY live DB
-/// (the recovery shape: no users, groups, providers or mapping rules); a
-/// live DB with any IAM state is never swapped out.
-#[derive(Debug, PartialEq, Eq)]
-enum BakDisposition {
-    /// No `.db.bak` on disk — the normal healthy boot.
-    NoBak,
-    /// Backup undecryptable + live DB EMPTY: the wrong-hash incident shape —
-    /// stay mismatched/locked (the good DB is parked in `.db.bak`).
-    Sticky,
-    /// Backup decrypts with a key this boot has, holds users, and the live DB
-    /// is EMPTY: the operator restored the right key after an incident —
-    /// promote the backup (the live file is kept as `.db.discarded`).
+/// The `.db.bak` that a key-mismatch boot parks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backup {
+    Absent,
+    /// A zero-byte file: no DB under any key.
+    Empty,
+    /// No key opens it, or it does not read (fail closed).
+    NoKeyOpens,
+    /// A key of the keyring (a staged recovery key included) opens it.
+    Opens,
+}
+
+/// What the boot does about the config DB files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    /// No incident: use the live DB.
+    Normal,
+    /// Move the backup into place; the live file is kept as `.db.discarded*`.
     Promote,
-    /// Anything else (bak decrypts, or the live DB has users): a stray backup
-    /// on a working node — warn loudly, never lock, never touch either file.
-    AmbiguousWarn,
+    /// Park the live DB as `.db.bak`, start on a fresh DB, lock the S3 API.
+    ParkAndLock,
+    /// Lock the S3 API and touch neither file.
+    StayLocked,
+    /// A stray backup next to a working DB: warn, touch neither file.
+    WarnStray,
 }
 
-/// Pure classifier for a lingering `.db.bak` on an Ok-open boot. When
-/// `bak_exists` is false the other inputs are don't-cares. `bak_users` is
-/// `None` when the backup does not decrypt with the current hash.
-fn classify_lingering_bak(
-    bak_exists: bool,
-    bak_users: Option<usize>,
-    live_iam_rows: usize,
-) -> BakDisposition {
-    match (bak_exists, bak_users, live_iam_rows) {
-        (false, _, _) => BakDisposition::NoBak,
-        // Undecryptable bak + EMPTY live DB = the boot-2 incident shape.
-        (true, None, 0) => BakDisposition::Sticky,
-        // A populated live DB that opens is NOT the incident DB — a stray
-        // undecryptable bak must not lock a healthy node.
-        (true, None, _) => BakDisposition::AmbiguousWarn,
-        // S8: the key no longer changes with the bootstrap password, so a
-        // recovery boot (right key restored) can open the fresh live DB: the
-        // promotion that used to happen only in the Err branch happens here.
-        (true, Some(n), 0) if n > 0 => BakDisposition::Promote,
-        (true, Some(_), _) => BakDisposition::AmbiguousWarn,
+/// THE recovery rule. A readable backup wins over a live DB that no key
+/// opens or that holds no IAM rows (the placeholder a mismatch boot makes).
+/// A live DB with IAM rows always wins. Nothing renames over a backup.
+fn decide_recovery(live: LiveDb, bak: Backup) -> Recovery {
+    use {Backup as B, LiveDb as L, Recovery as R};
+    match (live, bak) {
+        (L::Opens { .. }, B::Absent) => R::Normal,
+        (L::NoKeyOpens, B::Absent) => R::ParkAndLock,
+        (L::NoKeyOpens | L::Opens { iam_rows: 0 }, B::Opens) => R::Promote,
+        (L::Opens { iam_rows: 0 }, B::NoKeyOpens) => R::StayLocked,
+        (L::Opens { .. }, B::Opens | B::NoKeyOpens | B::Empty) => R::WarnStray,
+        (L::NoKeyOpens, B::NoKeyOpens | B::Empty) => R::StayLocked,
     }
 }
 
-/// Classify a lingering `.db.bak` next to the live DB that opened.
-fn bak_disposition(
+/// Probe `.db.bak` with every key of the keyring. Read-only.
+fn probe_backup(
     bak_path: &std::path::Path,
     keys: &deltaglider_proxy::config_db::ConfigDbKeys,
-    live: &deltaglider_proxy::config_db::ConfigDb,
-) -> BakDisposition {
-    if !bak_path.exists() {
-        return BakDisposition::NoBak;
+) -> Backup {
+    use deltaglider_proxy::config_db::probe_key;
+    match std::fs::metadata(bak_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Backup::Absent,
+        Err(_) => Backup::NoKeyOpens,
+        Ok(m) if m.len() == 0 => Backup::Empty,
+        Ok(_) => {
+            let opens = std::iter::once(&keys.primary)
+                .chain(keys.fallbacks.iter().map(|(_, k)| k))
+                .any(|k| probe_key(bak_path, k.expose()).unwrap_or(false));
+            if opens {
+                Backup::Opens
+            } else {
+                Backup::NoKeyOpens
+            }
+        }
     }
-    let bak_users = probe_bak_users(bak_path, keys);
-    // Any IAM row counts, not only users: a live DB with an OIDC provider or
-    // groups (before the first login) is not the incident-empty DB. On a
-    // load error err on the side of "populated".
-    let live_rows = live.iam_row_count().unwrap_or(usize::MAX);
-    classify_lingering_bak(true, bak_users, live_rows)
 }
 
-/// Probe `.db.bak` with the config DB keys (primary, then fallbacks):
-/// `Some(user_count)` when one opens it, `None` when none does. A zero-byte
-/// file is `Some(0)` (junk, not an incident) — the user count is what
-/// distinguishes a real parked IAM DB from junk, so promotion requires
-/// `Some(n) with n > 0`. Read-only apart from schema migration: a bak that
-/// opens with a fallback is re-encrypted only when it is promoted.
-fn probe_bak_users(
-    bak_path: &std::path::Path,
-    keys: &deltaglider_proxy::config_db::ConfigDbKeys,
-) -> Option<usize> {
-    use deltaglider_proxy::config_db::{probe_key, ConfigDb};
-    // A zero-byte file holds no DB under any key: junk with no users, not an
-    // undecryptable incident DB (which would lock the node as Sticky).
-    if std::fs::metadata(bak_path).is_ok_and(|m| m.len() == 0) {
-        return Some(0);
+/// A free name for the swapped-out live file: `.db.discarded`, else
+/// `.db.discarded-<n>`, so an earlier one is never overwritten.
+fn discarded_path(db_file: &std::path::Path) -> std::path::PathBuf {
+    let first = db_file.with_extension("db.discarded");
+    if !first.exists() {
+        return first;
     }
-    std::iter::once(&keys.primary)
-        .chain(keys.fallbacks.iter().map(|(_, k)| k))
-        .find(|k| probe_key(bak_path, k.expose()).unwrap_or(false))
-        .and_then(|k| ConfigDb::open_or_create(bak_path, k.expose()).ok())
-        .and_then(|db| db.load_users().ok())
-        .map(|u| u.len())
+    (1u32..)
+        .map(|n| db_file.with_extension(format!("db.discarded-{n}")))
+        .find(|p| !p.exists())
+        .expect("a free name")
 }
 
-/// Promote `.db.bak` over the live DB: park the live file as `.db.discarded`,
-/// move the backup into place, verify it opens. The parked file is KEPT — the
-/// Err-branch live DB is unverifiable (it merely failed to open with the
-/// current hash), so deleting it could destroy real data under another hash.
+/// Promote `.db.bak` over the live DB: park the live file under a free
+/// `.db.discarded*` name, move the backup into place, verify it opens. The
+/// parked file is KEPT: a live DB that no key opens may hold real data.
 fn promote_backup_db(
     db_file: &std::path::Path,
     bak_path: &std::path::Path,
@@ -531,7 +523,7 @@ fn promote_backup_db(
     has_sync: bool,
     lock: &deltaglider_proxy::data_dir_lock::DataDirLock,
 ) -> Result<deltaglider_proxy::config_db::ConfigDb, String> {
-    let discarded = db_file.with_extension("db.discarded");
+    let discarded = discarded_path(db_file);
     std::fs::rename(db_file, &discarded).map_err(|e| {
         format!(
             "rename {} -> {}: {e}",
@@ -576,14 +568,53 @@ pub fn resolve_config_db_keys_or_exit(
     {
         exit_with_boot_error(&e);
     }
-    match resolve_config_db_keys(&config_db_path(), deltaglider_proxy::config::process_env) {
+    let db_path = config_db_path();
+    match resolve_config_db_keys(&db_path, deltaglider_proxy::config::process_env) {
         Ok(keys) => {
             info!("  Config DB key: {}", keys.source.describe());
-            keys
+            with_staged_recovery_key(keys, &db_path, config.config_sync_bucket.as_deref())
         }
         Err(e) => {
             exit_with_boot_error(&e);
         }
+    }
+}
+
+/// Add the key that the recovery wizard staged as a fallback. Never with a
+/// sync bucket: a promote would move the shared DB to this node's key.
+fn with_staged_recovery_key(
+    keys: deltaglider_proxy::config_db::ConfigDbKeys,
+    db_path: &std::path::Path,
+    sync_bucket: Option<&str>,
+) -> deltaglider_proxy::config_db::ConfigDbKeys {
+    use deltaglider_proxy::config_db::{key::read_staged_recovery_key, FallbackKind};
+    let Some(staged) = read_staged_recovery_key(db_path) else {
+        return keys;
+    };
+    if sync_bucket.is_some_and(|b| !b.trim().is_empty()) {
+        warn!(
+            "{} is ignored: config_sync_bucket is set. Set DGP_CONFIG_DB_KEY instead.",
+            deltaglider_proxy::config_db::key::recovery_key_path(db_path).display()
+        );
+        return keys;
+    }
+    info!("  Config DB key: the key staged by the recovery wizard is a fallback");
+    keys.with_fallback(FallbackKind::RecoveryKey, staged.expose())
+}
+
+/// After a boot that ends unlocked, the staged recovery key has done its job.
+pub fn clear_staged_recovery_key() {
+    let db_path = config_db_path();
+    let path = deltaglider_proxy::config_db::key::recovery_key_path(&db_path);
+    if !path.exists() {
+        return;
+    }
+    match deltaglider_proxy::config_db::key::remove_staged_recovery_key(&db_path) {
+        Ok(()) => info!("Removed the staged recovery key {}", path.display()),
+        Err(e) => warn!(
+            "Could not remove the staged recovery key {}: {e}",
+            path.display()
+        ),
     }
 }
 
@@ -602,6 +633,38 @@ pub fn init_config_db(
     bool,
 ) {
     init_config_db_attempt(keys, iam_state, config, true, lock)
+}
+
+/// Promote `.db.bak`, then run the normal open once more (no second promote).
+fn promote_and_retry(
+    db_file: &std::path::Path,
+    bak_path: &std::path::Path,
+    keys: &deltaglider_proxy::config_db::ConfigDbKeys,
+    iam_state: &SharedIamState,
+    config: &Config,
+    lock: &deltaglider_proxy::data_dir_lock::DataDirLock,
+) -> (
+    Option<Arc<tokio::sync::Mutex<deltaglider_proxy::config_db::ConfigDb>>>,
+    bool,
+) {
+    let has_sync = config
+        .config_sync_bucket
+        .as_deref()
+        .is_some_and(|b| !b.trim().is_empty());
+    match promote_backup_db(db_file, bak_path, keys, has_sync, lock) {
+        Ok(db) => {
+            drop(db);
+            init_config_db_attempt(keys, iam_state, config, false, lock)
+        }
+        Err(err) => {
+            error!(
+                "Failed to promote {} during recovery: {err} — S3 API stays \
+                 locked; both files remain on disk for manual recovery.",
+                bak_path.display()
+            );
+            (None, true)
+        }
+    }
 }
 
 /// One boot attempt. `allow_promote` bounds the recover-then-retry to a
@@ -626,15 +689,29 @@ fn init_config_db_attempt(
         .is_some_and(|b| !b.trim().is_empty());
     match deltaglider_proxy::config_db_sync::open_live_db(&db_file, keys, has_sync, lock) {
         Ok((db, _opened)) => {
-            // Classify a lingering .db.bak BEFORE any boot-time mutation: a
-            // node with an unresolved mismatch incident must stay locked.
+            // Decide about a lingering .db.bak BEFORE any boot-time mutation.
             let bak_path = db_file.with_extension("db.bak");
-            let disposition = bak_disposition(&bak_path, keys, &db);
-            match disposition {
-                BakDisposition::NoBak => {}
-                BakDisposition::Sticky => {
+            // On a load error count the live DB as populated: never swap it.
+            let live = LiveDb::Opens {
+                iam_rows: db.iam_row_count().unwrap_or(usize::MAX),
+            };
+            match decide_recovery(live, probe_backup(&bak_path, keys)) {
+                Recovery::Normal => {}
+                Recovery::Promote if allow_promote => {
+                    drop(db);
+                    return promote_and_retry(&db_file, &bak_path, keys, iam_state, config, lock);
+                }
+                Recovery::WarnStray => {
+                    warn!(
+                        "Stale {} sits next to a working live config DB — refusing to touch \
+                         either file. Remove the stale backup manually.",
+                        bak_path.display()
+                    );
+                }
+                // StayLocked, or a second promote in one boot: fail closed.
+                Recovery::StayLocked | Recovery::Promote | Recovery::ParkAndLock => {
                     error!(
-                        "Lingering {} does not decrypt with the config DB key ({}) and the \
+                        "Lingering {} does not open with the config DB key ({}) and the \
                          live DB is empty — an earlier mismatch incident is unresolved. S3 API \
                          stays locked; restart with the original DGP_CONFIG_DB_KEY (or key \
                          file) or use the admin GUI recovery wizard.",
@@ -642,40 +719,6 @@ fn init_config_db_attempt(
                         keys.source.describe()
                     );
                     return (Some(Arc::new(tokio::sync::Mutex::new(db))), true);
-                }
-                // The parked DB opens with a key this boot has, and the live DB
-                // is empty: the operator restored the key. The empty DB is kept
-                // as `.db.discarded`.
-                BakDisposition::Promote if allow_promote => {
-                    drop(db);
-                    return match promote_backup_db(&db_file, &bak_path, keys, has_sync, lock) {
-                        Ok(db) => {
-                            drop(db);
-                            init_config_db_attempt(keys, iam_state, config, false, lock)
-                        }
-                        Err(err) => {
-                            error!(
-                                "Failed to promote {} during recovery: {err} — S3 API stays \
-                                 locked; both files remain on disk for manual recovery.",
-                                bak_path.display()
-                            );
-                            (None, true)
-                        }
-                    };
-                }
-                BakDisposition::Promote => {
-                    warn!(
-                        "Stale {} sits next to a working live config DB — refusing to touch \
-                         either file. Remove the stale backup manually.",
-                        bak_path.display()
-                    );
-                }
-                BakDisposition::AmbiguousWarn => {
-                    warn!(
-                        "Stale {} sits next to a working live config DB — refusing to touch \
-                         either file. Remove the stale backup manually.",
-                        bak_path.display()
-                    );
                 }
             };
             // Declarative IAM: the YAML is the source of truth, so reconcile it
@@ -852,85 +895,50 @@ fn init_config_db_attempt(
         }
         Err(e) => {
             let bak_path = db_file.with_extension("db.bak");
-            // Recovery boot: the live DB won't open but .db.bak opens with the
-            // current hash AND contains users — the operator restarted with the
-            // GOOD password. Promote and retry once instead of wedging forever.
-            // The user-count gate is the safety anchor: a junk/zero-byte bak
-            // opens under ANY hash, and promoting it would destroy the live DB.
-            if allow_promote
-                && db_file.exists()
-                && bak_path.exists()
-                && probe_bak_users(&bak_path, keys).is_some_and(|n| n > 0)
-            {
-                match promote_backup_db(&db_file, &bak_path, keys, has_sync, lock) {
-                    Ok(db) => {
-                        drop(db);
-                        return init_config_db_attempt(keys, iam_state, config, false, lock);
-                    }
-                    Err(err) => {
-                        error!(
-                            "Failed to promote {} during recovery: {err} — S3 API stays \
-                             locked; both files remain on disk for manual recovery.",
-                            bak_path.display()
-                        );
-                        return (None, true);
-                    }
+            match decide_recovery(LiveDb::NoKeyOpens, probe_backup(&bak_path, keys)) {
+                // The operator restored the key, or the wizard staged it.
+                Recovery::Promote if allow_promote => {
+                    return promote_and_retry(&db_file, &bak_path, keys, iam_state, config, lock);
                 }
-            }
-            // Preserve the existing DB as .bak instead of deleting — recovery needs it.
-            // CLOBBER-GUARD: if a .bak already exists it holds the GOOD DB from an
-            // EARLIER mismatch boot; the current db_file is the empty DB that boot
-            // created. `rename` would overwrite the good backup with the empty one
-            // and destroy the real IAM data — so never rename over an existing .bak.
-            if should_preserve_as_backup(db_file.exists(), bak_path.exists()) {
-                if let Err(rename_err) = std::fs::rename(&db_file, &bak_path) {
-                    warn!(
+                // Only rename when no backup exists: never over a good one.
+                Recovery::ParkAndLock => match std::fs::rename(&db_file, &bak_path) {
+                    Err(rename_err) => warn!(
                         "Failed to backup config DB to {}: {}",
                         bak_path.display(),
                         rename_err
-                    );
-                } else {
-                    error!(
+                    ),
+                    Ok(()) => error!(
                         "The config DB key ({}) does not open the config DB ({e}) — original \
                          preserved as {}. Restore the DGP_CONFIG_DB_KEY or key file that \
                          encrypted it and restart, or use the admin GUI recovery wizard.",
                         keys.source.describe(),
                         bak_path.display()
-                    );
-                }
-            } else if db_file.exists() {
-                // .bak already holds the good DB — leave it untouched.
-                error!(
-                    "The config DB key ({}) does not open the config DB — good backup \
-                     already preserved at {}. Restore the original key and restart, or use \
-                     the admin GUI recovery wizard.",
+                    ),
+                },
+                _ => error!(
+                    "The config DB key ({}) does not open the config DB, and no key opens \
+                     the backup {}. Both files stay as they are. Restore the original key and \
+                     restart, or use the admin GUI recovery wizard.",
                     keys.source.describe(),
                     bak_path.display()
-                );
-            } else {
-                warn!(
-                    "Config DB file does not exist: {} (error: {})",
-                    db_file.display(),
-                    e
-                );
+                ),
             }
 
-            // Create a fresh DB so the proxy can start (in bootstrap/legacy mode)
-            let mismatch = bak_path.exists() || db_file.exists();
+            // A fresh DB lets the proxy start locked (fails when the live file stays).
             match deltaglider_proxy::config_db::ConfigDb::open_or_create(
                 &db_file,
                 keys.primary.expose(),
             ) {
                 Ok(db) => {
                     info!("Created fresh IAM config database: {}", db_file.display());
-                    (Some(Arc::new(tokio::sync::Mutex::new(db))), mismatch)
+                    (Some(Arc::new(tokio::sync::Mutex::new(db))), true)
                 }
                 Err(e2) => {
                     error!(
                         "Failed to create fresh config database: {} — IAM disabled",
                         e2
                     );
-                    (None, mismatch)
+                    (None, true)
                 }
             }
         }
@@ -2422,42 +2430,113 @@ mod tests {
         assert_eq!(spec(Some("debug"), Some("error"), "warn", true), "debug");
     }
 
+    /// THE recovery rule, every pair of states.
     #[test]
-    fn backup_clobber_guard() {
-        // Fresh mismatch: db present, no bak yet → preserve (rename db → bak).
-        assert!(should_preserve_as_backup(true, false));
-        // SECOND mismatch boot: db (the empty one) present AND a good bak
-        // already exists → do NOT rename (would clobber the good backup). This
-        // is the C1 data-loss guard.
-        assert!(!should_preserve_as_backup(true, true));
-        // No db at all → nothing to preserve.
-        assert!(!should_preserve_as_backup(false, false));
-        assert!(!should_preserve_as_backup(false, true));
+    fn decide_recovery_truth_table() {
+        use Backup as B;
+        use LiveDb as L;
+        use Recovery as R;
+        let empty = L::Opens { iam_rows: 0 };
+        let populated = L::Opens { iam_rows: 3 };
+        let unknown = L::Opens {
+            iam_rows: usize::MAX,
+        };
+        let table = [
+            (empty, B::Absent, R::Normal),
+            (populated, B::Absent, R::Normal),
+            // First wrong-key boot: park, never delete.
+            (L::NoKeyOpens, B::Absent, R::ParkAndLock),
+            // S31-1: the original key is back, whatever the backup holds.
+            (L::NoKeyOpens, B::Opens, R::Promote),
+            // The wizard staged the key while the wrong key stays primary.
+            (empty, B::Opens, R::Promote),
+            // A live DB with IAM rows always wins.
+            (populated, B::Opens, R::WarnStray),
+            (unknown, B::Opens, R::WarnStray),
+            // Same wrong key again: stay locked, keep the backup.
+            (empty, B::NoKeyOpens, R::StayLocked),
+            (populated, B::NoKeyOpens, R::WarnStray),
+            (L::NoKeyOpens, B::NoKeyOpens, R::StayLocked),
+            // A zero-byte backup is junk: never promoted, never renamed over.
+            (empty, B::Empty, R::WarnStray),
+            (L::NoKeyOpens, B::Empty, R::StayLocked),
+        ];
+        for (live, bak, want) in table {
+            assert_eq!(decide_recovery(live, bak), want, "{live:?} + {bak:?}");
+        }
     }
 
-    /// Full truth table for the lingering-.db.bak disposition on an Ok-open boot.
+    /// Only a missing file is `Absent`; a zero-byte file is `Empty`.
     #[test]
-    fn lingering_bak_disposition_truth_table() {
-        use BakDisposition::*;
-        // No bak → healthy boot regardless of the other (don't-care) inputs.
-        assert_eq!(classify_lingering_bak(false, None, 0), NoBak);
-        assert_eq!(classify_lingering_bak(false, None, 3), NoBak);
-        assert_eq!(classify_lingering_bak(false, Some(2), 0), NoBak);
-        // Undecryptable bak + EMPTY live DB = the boot-2 incident shape.
-        assert_eq!(classify_lingering_bak(true, None, 0), Sticky);
-        // Undecryptable bak next to a POPULATED live DB is a stray file on a
-        // healthy node — never lock it (includes the load-error sentinel).
-        assert_eq!(classify_lingering_bak(true, None, 7), AmbiguousWarn);
+    fn probe_backup_reads_each_state() {
+        use deltaglider_proxy::config_db::{ConfigDb, ConfigDbKeys, FallbackKind};
+        let dir = tempfile::tempdir().unwrap();
+        let bak = dir.path().join("deltaglider_config.db.bak");
+        let good = "good-config-db-key-0123456789abcdef0123456789";
+        let other = "other-config-db-key-0123456789abcdef012345678";
+        let keys = ConfigDbKeys::primary_only(other);
+        assert_eq!(probe_backup(&bak, &keys), Backup::Absent);
+        std::fs::write(&bak, b"").unwrap();
+        assert_eq!(probe_backup(&bak, &keys), Backup::Empty);
+        std::fs::remove_file(&bak).unwrap();
+        // A DB with no IAM rows still opens: rows play no part in the probe.
+        drop(ConfigDb::open_or_create(&bak, good).unwrap());
+        assert_eq!(probe_backup(&bak, &keys), Backup::NoKeyOpens);
+        let staged = keys.with_fallback(FallbackKind::RecoveryKey, good);
+        assert_eq!(probe_backup(&bak, &staged), Backup::Opens);
         assert_eq!(
-            classify_lingering_bak(true, None, usize::MAX),
-            AmbiguousWarn
+            probe_backup(&bak, &ConfigDbKeys::primary_only(good)),
+            Backup::Opens
         );
-        // A decryptable, populated bak next to an EMPTY live DB is the
-        // recovery shape (right key restored): promote. A junk bak (0 users)
-        // or a populated live DB never swaps.
-        assert_eq!(classify_lingering_bak(true, Some(0), 0), AmbiguousWarn);
-        assert_eq!(classify_lingering_bak(true, Some(3), 0), Promote);
-        assert_eq!(classify_lingering_bak(true, Some(3), 5), AmbiguousWarn);
+    }
+
+    /// An earlier `.db.discarded` is never overwritten.
+    #[test]
+    fn discarded_path_never_reuses_a_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("deltaglider_config.db");
+        assert_eq!(
+            discarded_path(&db_file),
+            db_file.with_extension("db.discarded")
+        );
+        std::fs::write(db_file.with_extension("db.discarded"), b"x").unwrap();
+        std::fs::write(db_file.with_extension("db.discarded-1"), b"x").unwrap();
+        assert_eq!(
+            discarded_path(&db_file),
+            db_file.with_extension("db.discarded-2")
+        );
+    }
+
+    /// The staged recovery key joins the keyring only without a sync bucket.
+    #[test]
+    fn a_staged_recovery_key_is_a_fallback_only_without_sync() {
+        use deltaglider_proxy::config_db::{key::stage_recovery_key, ConfigDbKeys, FallbackKind};
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("deltaglider_config.db");
+        let keys = || ConfigDbKeys::primary_only("primary-key-0123456789abcdef0123456789");
+        assert!(with_staged_recovery_key(keys(), &db_file, None)
+            .fallbacks
+            .is_empty());
+        stage_recovery_key(&db_file, "staged-key-0123456789abcdef0123456789\n").unwrap();
+        let with = with_staged_recovery_key(keys(), &db_file, None);
+        assert_eq!(with.fallbacks.len(), 1);
+        assert_eq!(with.fallbacks[0].0, FallbackKind::RecoveryKey);
+        assert_eq!(
+            with.fallbacks[0].1.expose(),
+            "staged-key-0123456789abcdef0123456789"
+        );
+        assert!(
+            with_staged_recovery_key(keys(), &db_file, Some("sync-bucket"))
+                .fallbacks
+                .is_empty()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = deltaglider_proxy::config_db::key::recovery_key_path(&db_file);
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     /// The promote rename dance: park live as .discarded, move .bak into
@@ -2491,25 +2570,6 @@ mod tests {
         );
     }
 
-    /// The junk-bak guard: a zero-byte `.db.bak` opens under ANY hash
-    /// (SQLCipher treats it as fresh) but reports zero users — the promote
-    /// gate must treat it as non-promotable so it can never destroy the
-    /// real live DB.
-    #[test]
-    fn probe_bak_users_zero_byte_bak_is_not_promotable() {
-        let dir = tempfile::tempdir().unwrap();
-        let bak = dir.path().join("deltaglider_config.db.bak");
-        std::fs::write(&bak, b"").unwrap();
-        let keys = deltaglider_proxy::config_db::ConfigDbKeys::primary_only("$2b$04$whatever");
-        let users = probe_bak_users(&bak, &keys);
-        assert_eq!(users, Some(0), "junk bak opens but has no users");
-        let promotable = users.is_some_and(|n| n > 0);
-        assert!(
-            !promotable,
-            "the Err-branch promote gate must refuse a junk bak"
-        );
-    }
-
     /// A bak under the previous key is found through the
     /// fallback, and promotion re-encrypts it with the primary key.
     #[test]
@@ -2534,14 +2594,14 @@ mod tests {
             FallbackKind::PreviousKey,
             "old-config-db-key-0123456789abcdef0123456789",
         );
-        assert_eq!(probe_bak_users(&bak, &keys), Some(1));
+        assert_eq!(probe_backup(&bak, &keys), Backup::Opens);
         drop(promote_backup_db(&db_file, &bak, &keys, false, lock_of(&db_file)).unwrap());
         assert!(probe_key(&db_file, primary).unwrap());
     }
 
     /// A live DB that holds IAM state other than users (an OIDC provider, a
     /// group, a mapping rule: a setup before the first login) is not the
-    /// empty incident DB: a stale backup with users must not replace it.
+    /// empty incident DB: a stale backup must not replace it.
     #[test]
     fn a_stale_backup_never_replaces_a_live_db_with_iam_state() {
         use deltaglider_proxy::config_db::{ConfigDb, ConfigDbKeys};
@@ -2549,15 +2609,7 @@ mod tests {
         let db_file = dir.path().join("deltaglider_config.db");
         let bak = db_file.with_extension("db.bak");
         let key = "primary-key-0123456789abcdef0123456789";
-        let old = ConfigDb::open_or_create(&bak, key).unwrap();
-        old.iam_write(
-            &deltaglider_proxy::config_db::WriteActor::unattended(
-                deltaglider_proxy::config_db::Unattended::Boot,
-            ),
-            |tx| tx.create_user("stale", "AKSTALE1", "s", true, &[]),
-        )
-        .unwrap();
-        drop(old);
+        drop(ConfigDb::open_or_create(&bak, key).unwrap());
         let live = ConfigDb::open_or_create(&db_file, key).unwrap();
         live.iam_write(
             &deltaglider_proxy::config_db::WriteActor::unattended(
@@ -2567,17 +2619,11 @@ mod tests {
         )
         .unwrap();
         let keys = ConfigDbKeys::primary_only(key);
+        let rows = live.iam_row_count().unwrap();
         assert_eq!(
-            bak_disposition(&bak, &keys, &live),
-            BakDisposition::AmbiguousWarn,
+            decide_recovery(LiveDb::Opens { iam_rows: rows }, probe_backup(&bak, &keys)),
+            Recovery::WarnStray,
             "a stale backup would replace a live DB that holds IAM state"
-        );
-        // The incident shape (nothing in the live DB) still promotes.
-        let empty = dir.path().join("empty.db");
-        let empty_db = ConfigDb::open_or_create(&empty, key).unwrap();
-        assert_eq!(
-            bak_disposition(&bak, &keys, &empty_db),
-            BakDisposition::Promote
         );
     }
 

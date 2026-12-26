@@ -236,15 +236,25 @@ pub struct RecoverDbRequest {
 #[derive(Serialize, Default)]
 pub struct RecoverDbResponse {
     success: bool,
+    /// The staged key takes effect at the next start.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    restart_required: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
+/// The answer when the key opens the parked DB but a sync bucket is set.
+const RECOVER_DB_SYNC_REFUSAL: &str = "This key opens the preserved config database. \
+     config_sync_bucket is set, so the server does not keep the key: set DGP_CONFIG_DB_KEY \
+     to this key on this node and restart.";
+
 /// POST /api/admin/recover-db — try a candidate key against the parked config DB.
 ///
 /// Only available when `config_db_mismatch` is true. The candidate is a config
-/// DB key (an earlier `DGP_CONFIG_DB_KEY` or key-file value). Read-only: the
-/// operator sets it and restarts, and the boot promotes the parked DB.
+/// DB key (an earlier `DGP_CONFIG_DB_KEY` or key-file value). A key that opens
+/// `.db.bak` is staged in `<db>.recovery-key`; the next boot promotes the
+/// parked DB with it (`startup::decide_recovery`). With a sync bucket set,
+/// nothing is staged and the answer is 409.
 pub async fn recover_db(
     State(state): State<Arc<AdminState>>,
     crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
@@ -366,11 +376,52 @@ pub async fn recover_db(
 
     // The recovery temp file (from the S3 download) goes now, whatever
     // the outcome.
+    let from_backup = recovery_temp.is_none();
     drop(recovery_temp);
 
+    let sync_set = state.config_sync.is_some()
+        || state
+            .config
+            .read()
+            .await
+            .config_sync_bucket
+            .as_deref()
+            .is_some_and(|b| !b.trim().is_empty());
+
     match matched {
+        true if sync_set || !from_backup => {
+            guard.record_proven();
+            (
+                StatusCode::CONFLICT,
+                [(
+                    "cache-control",
+                    "no-store, no-cache, must-revalidate, private",
+                )],
+                Json(RecoverDbResponse {
+                    error: Some(RECOVER_DB_SYNC_REFUSAL.into()),
+                    ..Default::default()
+                }),
+            )
+                .into_response()
+        }
         true => {
             guard.record_proven();
+            // Success only when the staged key is on disk and opens the backup.
+            if let Err(e) = stage_and_verify(&guard, &db_file, &db_path, &candidate) {
+                tracing::error!("recover-db: could not stage the recovery key: {e}");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(RecoverDbResponse {
+                        error: Some(
+                            "The key opens the preserved database, but the server could not \
+                             keep it. See the server log."
+                                .into(),
+                        ),
+                        ..Default::default()
+                    }),
+                )
+                    .into_response();
+            }
             audit_log("recover_db_success", "admin", "", &headers);
             // `no-store` keeps intermediaries and the browser's bfcache from
             // retaining the answer.
@@ -385,6 +436,7 @@ pub async fn recover_db(
                 ],
                 Json(RecoverDbResponse {
                     success: true,
+                    restart_required: true,
                     error: None,
                 }),
             )
@@ -401,6 +453,24 @@ pub async fn recover_db(
             )
                 .into_response()
         }
+    }
+}
+
+/// Stage `key` for the next boot, then read it back and probe `bak` with it.
+/// The caller entered `_attempt` before its own probe.
+fn stage_and_verify(
+    _attempt: &crate::rate_limiter::RateLimitGuard<'_>,
+    db_file: &std::path::Path,
+    bak: &std::path::Path,
+    key: &str,
+) -> Result<(), String> {
+    use crate::config_db::key::{read_staged_recovery_key, stage_recovery_key};
+    stage_recovery_key(db_file, key).map_err(|e| e.to_string())?;
+    let staged = read_staged_recovery_key(db_file).ok_or("the staged key does not read back")?;
+    match crate::config_db::probe_key(bak, staged.expose()) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("the staged key does not open the backup".into()),
+        Err(e) => Err(e.to_string()),
     }
 }
 

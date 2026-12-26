@@ -13,7 +13,7 @@ export const SIGN_IN_TEXT = {
   withCredentials: 'Sign in with credentials instead',
   orCredentials: 'or use credentials',
   recoveryFoundTitle: 'Database key found',
-  recoveryFoundText: 'This key opens the preserved config database (deltaglider_config.db.bak). Set DGP_CONFIG_DB_KEY to this key on the server, or write it to the key file deltaglider_config.db.key next to the database, and restart. At startup the server moves the preserved database back into place.',
+  recoveryFoundText: 'This key opens the preserved config database (deltaglider_config.db.bak). The server keeps the key in deltaglider_config.db.recovery-key until the next start. Restart the server: at startup it moves the preserved database back into place and encrypts it with the current config DB key.',
   recoveryTitle: 'Config database locked',
   recoveryText: 'The IAM database is encrypted with the config DB key, and no key loaded at startup opens it. The key comes from DGP_CONFIG_DB_KEY or from the key file deltaglider_config.db.key next to the database.',
   recoveryAsk: 'Paste the key that encrypted the database: an earlier value of DGP_CONFIG_DB_KEY, or the content of a backup of the key file.',

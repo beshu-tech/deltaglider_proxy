@@ -1025,6 +1025,7 @@ async fn recover_db_answers_only_under_a_mismatch() {
     let (code, v) = json_of(resp).await;
     assert_eq!(code, StatusCode::OK, "{v}");
     assert_eq!(v["success"], true);
+    assert_eq!(v["restart_required"], true, "{v}");
     assert!(
         !v.to_string().contains(KEY_GOOD),
         "a typed key is never echoed: {v}"

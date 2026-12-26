@@ -56,6 +56,8 @@ pub enum FallbackKind {
     PreviousKey,
     /// The key file, when `DGP_CONFIG_DB_KEY` replaces it.
     KeyFile,
+    /// The key that the recovery wizard staged in `<db>.recovery-key`.
+    RecoveryKey,
 }
 
 impl FallbackKind {
@@ -63,6 +65,7 @@ impl FallbackKind {
         match self {
             FallbackKind::PreviousKey => "DGP_CONFIG_DB_KEY_PREVIOUS",
             FallbackKind::KeyFile => "the key file",
+            FallbackKind::RecoveryKey => "the key staged by the recovery wizard",
         }
     }
 }
@@ -349,6 +352,45 @@ fn repair_key_file_mode(_path: &Path) {}
 
 /// Write a new random key (32 bytes, hex) with mode 0600. `create_new` makes
 /// sure that a concurrent writer never replaces a key file.
+/// The file where the recovery wizard stages a key that opens `.db.bak`.
+pub fn recovery_key_path(db_path: &Path) -> PathBuf {
+    db_path.with_extension("db.recovery-key")
+}
+
+/// Write `key` to [`recovery_key_path`]: a new 0600 temp file in the same
+/// directory, then a rename (a planted link is replaced, never followed).
+pub fn stage_recovery_key(db_path: &Path, key: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = recovery_key_path(db_path);
+    let dir = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    // tempfile creates the file exclusively with mode 0600.
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".dgp-recovery-key-")
+        .tempfile_in(dir)?;
+    tmp.write_all(key.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&target).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// The staged recovery key, when the file exists and holds one.
+pub fn read_staged_recovery_key(db_path: &Path) -> Option<DbSecret> {
+    let raw = Zeroizing::new(std::fs::read_to_string(recovery_key_path(db_path)).ok()?);
+    let key = raw.trim();
+    (!key.is_empty()).then(|| DbSecret::new(key))
+}
+
+/// Remove the staged recovery key (a missing file is fine).
+pub fn remove_staged_recovery_key(db_path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(recovery_key_path(db_path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 fn generate_key_file(path: &Path) -> Result<DbSecret, String> {
     use rand::Rng;
     use std::io::Write;

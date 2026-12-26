@@ -501,3 +501,213 @@ async fn a_boot_on_a_v28_config_db_exits_and_leaves_the_file() {
     assert!(!dir.join("deltaglider_config.db.bak").exists());
     assert!(!dir.join("deltaglider_config.db.discarded").exists());
 }
+
+/// Ready status and its body.
+async fn ready(endpoint: &str) -> (u16, serde_json::Value) {
+    let r = reqwest::Client::new()
+        .get(format!("{endpoint}/_/ready"))
+        .send()
+        .await
+        .expect("ready request");
+    (r.status().as_u16(), r.json().await.expect("ready JSON"))
+}
+
+/// Boot 1 with the key file, alice and a group; boot 2 with a different
+/// key in the key file (the good DB goes to `.db.bak`). Returns the
+/// original key.
+async fn park_with_a_wrong_key_file(server: &mut TestServer) -> String {
+    let endpoint = server.endpoint();
+    create_alice(&endpoint).await;
+    let admin = admin_http_client(&endpoint).await;
+    let resp = admin
+        .post(format!("{endpoint}/_/api/admin/groups"))
+        .json(&json!({ "name": "team", "permissions": [] }))
+        .send()
+        .await
+        .expect("create group");
+    assert!(
+        resp.status().is_success(),
+        "create group: {}",
+        resp.status()
+    );
+    let dir = data_dir(server);
+    let key_path = dir.join("deltaglider_config.db.key");
+    server.kill();
+    let original = std::fs::read_to_string(&key_path).expect("first boot writes the key file");
+    std::fs::write(&key_path, KEY_WRONG).unwrap();
+    server.respawn_with_env(&[]).await;
+    assert_locked(&whoami(&endpoint).await, "boot 2 (wrong key file)");
+    assert!(dir.join("deltaglider_config.db.bak").exists());
+    original
+}
+
+async fn assert_recovered(server: &TestServer, ctx: &str) {
+    let endpoint = server.endpoint();
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(code, 200, "{ctx}: ready must answer 200: {body}");
+    let who = whoami(&endpoint).await;
+    assert_ne!(who["config_db_mismatch"], true, "{ctx}: {who}");
+    let names = user_names(&admin_http_client(&endpoint).await, &endpoint).await;
+    assert!(names.iter().any(|n| n == "alice"), "{ctx}: got {names:?}");
+    assert!(
+        !data_dir(server).join("deltaglider_config.db.bak").exists(),
+        "{ctx}: the promote must consume .db.bak"
+    );
+}
+
+/// `POST /recover-db` with `key`: status and body.
+async fn recover_db(endpoint: &str, key: &str) -> (u16, serde_json::Value) {
+    let resp = reqwest::Client::new()
+        .post(format!("{endpoint}/_/api/admin/recover-db"))
+        .json(&json!({ "config_db_key": key }))
+        .send()
+        .await
+        .expect("recover-db");
+    (
+        resp.status().as_u16(),
+        resp.json().await.expect("recover-db JSON"),
+    )
+}
+
+fn staged_key_path(server: &TestServer) -> std::path::PathBuf {
+    data_dir(server).join("deltaglider_config.db.recovery-key")
+}
+
+/// S31-1: the operator puts the original key back in the key file and
+/// restarts, as the log line says. The boot must promote `.db.bak`.
+#[tokio::test]
+async fn restoring_the_original_key_file_promotes_the_backup() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let original = park_with_a_wrong_key_file(&mut server).await;
+    let key_path = data_dir(&server).join("deltaglider_config.db.key");
+    server.kill();
+    std::fs::write(&key_path, &original).unwrap();
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "restart with the original key file").await;
+}
+
+/// The wizard with the original key while the wrong key stays in the key
+/// file: its success must bring the DB back on the next start.
+#[tokio::test]
+async fn the_wizard_with_the_original_key_recovers_with_the_wrong_key_file() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let original = park_with_a_wrong_key_file(&mut server).await;
+    let endpoint = server.endpoint();
+    let (code, body) = recover_db(&endpoint, original.trim()).await;
+    assert_eq!(
+        (code, body["success"].as_bool()),
+        (200, Some(true)),
+        "{body}"
+    );
+    assert_eq!(body["restart_required"], true, "{body}");
+    assert!(
+        staged_key_path(&server).exists(),
+        "success without an effect"
+    );
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "wizard, wrong key file kept").await;
+    assert!(
+        !staged_key_path(&server).exists(),
+        "an unlocked boot removes the staged key"
+    );
+    // The DB moved to the key in the key file: the next start needs nothing else.
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "second start after the wizard").await;
+}
+
+/// The wizard with the original key, then the original key back in the key
+/// file: the next start recovers too.
+#[tokio::test]
+async fn the_wizard_then_the_original_key_file_recovers() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let original = park_with_a_wrong_key_file(&mut server).await;
+    let (code, body) = recover_db(&server.endpoint(), original.trim()).await;
+    assert_eq!(code, 200, "{body}");
+    let key_path = data_dir(&server).join("deltaglider_config.db.key");
+    server.kill();
+    std::fs::write(&key_path, &original).unwrap();
+    server.respawn_with_env(&[]).await;
+    assert_recovered(&server, "wizard, then the original key file").await;
+    assert!(!staged_key_path(&server).exists());
+}
+
+/// A node with no IAM rows (legacy credentials only), as in S31-1: the
+/// original key back in the key file must promote the backup.
+#[tokio::test]
+async fn a_backup_without_iam_rows_is_promoted_by_the_original_key() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let dir = data_dir(&server);
+    let key_path = dir.join("deltaglider_config.db.key");
+    server.kill();
+    let original = std::fs::read_to_string(&key_path).expect("first boot writes the key file");
+    std::fs::write(&key_path, KEY_WRONG).unwrap();
+    server.respawn_with_env(&[]).await;
+    assert_locked(&whoami(&endpoint).await, "wrong key file");
+    assert!(dir.join("deltaglider_config.db.bak").exists());
+    server.kill();
+    std::fs::write(&key_path, &original).unwrap();
+    server.respawn_with_env(&[]).await;
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(code, 200, "the original key must unlock the node: {body}");
+    assert!(!dir.join("deltaglider_config.db.bak").exists());
+    let client = server.s3_client().await;
+    client
+        .put_object()
+        .bucket(server.bucket())
+        .key("recovered.bin")
+        .body(aws_sdk_s3::primitives::ByteStream::from(b"ok".to_vec()))
+        .send()
+        .await
+        .expect("S3 PUT after recovery");
+}
+
+/// With a sync bucket the wizard keeps no key (a promote would move the
+/// shared DB to this node's key): 409, no file. The right env key recovers.
+#[tokio::test]
+async fn with_a_sync_bucket_the_wizard_stages_nothing() {
+    skip_unless_minio!();
+    let sync_key = format!("mismatch-sync/{}.db", uuid::Uuid::new_v4());
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .s3_endpoint(&common::minio_endpoint_url())
+        .bucket(common::MINIO_BUCKET)
+        .config_sync_bucket(common::MINIO_BUCKET)
+        .config_sync_object_key(&sync_key)
+        .env("DGP_CONFIG_DB_KEY", KEY_GOOD)
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    create_alice(&endpoint).await;
+    server
+        .respawn_with_env(&[("DGP_CONFIG_DB_KEY", KEY_WRONG)])
+        .await;
+    assert_locked(&whoami(&endpoint).await, "wrong env key with sync");
+    let (code, body) = recover_db(&endpoint, KEY_GOOD).await;
+    assert_eq!(code, 409, "{body}");
+    assert_eq!(body["success"], false, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("DGP_CONFIG_DB_KEY"),
+        "{body}"
+    );
+    assert!(!staged_key_path(&server).exists(), "nothing is staged");
+    server
+        .respawn_with_env(&[("DGP_CONFIG_DB_KEY", KEY_GOOD)])
+        .await;
+    assert_recovered(&server, "right env key with sync").await;
+}
