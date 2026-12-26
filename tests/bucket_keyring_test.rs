@@ -502,6 +502,23 @@ impl Env {
             .is_err()
     }
 
+    /// Wait until the proxy has written the listing facts of `n` stored objects of `bucket`
+    /// (MinIO only). A facts PUT that races a raw DeleteBucket lists the bucket again.
+    async fn wait_facts_written(&self, bucket: &str, n: usize) {
+        if !matches!(self.store, Store::Minio) {
+            return;
+        }
+        let raw = common::minio_client().await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while facts_keys(&raw, bucket, "").await.len() < n {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the facts of {bucket} were not written"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
     /// Move the files of bucket `old` to bucket `new` on the raw backend
     /// (what a restore under another name does).
     async fn move_bucket_files(&self, old: &str, new: &str) {
@@ -557,6 +574,7 @@ async fn restore_under_another_name(env: Env, old: &str, new: &str) {
     env.put(old, "photo.jpg", b"old passthrough body").await;
     env.put(old, "app.zip", &v1).await;
     env.put(old, "app2.zip", &v2).await;
+    env.wait_facts_written(old, 3).await;
     // A roster listed now stays fresh for 5 s and still names `old`: the gate must ask again.
     env.server
         .s3_client()
