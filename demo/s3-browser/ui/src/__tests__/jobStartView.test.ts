@@ -8,7 +8,7 @@ import { citeProblems, fact } from '../test/serverFacts';
 const FACTS = {
   gate: fact('a heal job holds its bucket like a re-encrypt and a migrate, so writes to it wait', ['jobs/mod.rs', 'matches!(self, Self::Reencrypt | Self::Migrate | Self::Backfill)'], ['maintenance/gate.rs', '"backfill-metadata" => "a metadata backfill",']),
   refresh: fact('a heal keeps the served Last-Modified unless refresh_last_modified is sent', ['maintenance/backfill.rs', 'pub refresh_last_modified: bool,']),
-  refKey: fact('a heal converts a delta that names its reference only as dg-ref-key', ['maintenance/backfill.rs', 'dg-ref-key conversion failed: {e}']),
+  refKey: fact('a heal converts a delta that names its reference only as dg-ref-key', ['maintenance/backfill.rs', '"dg-ref-key conversion failed"']),
 };
 
 test('the facts of the texts hold', () => {
