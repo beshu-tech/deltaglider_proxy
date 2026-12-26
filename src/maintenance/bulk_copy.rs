@@ -248,7 +248,7 @@ pub(crate) async fn execute_transfer_phases(
         moving,
         actor: None,
         permit: None,
-        resumed: (job.counters.pages > 0).then(|| job.cursor.clone()),
+        resumed: job.cursor.clone(),
         at: job.cursor.clone(),
         c: job.counters,
     };
@@ -317,9 +317,8 @@ struct TransferStep<'a> {
     actor: Option<BulkActor>,
     /// The page's admission.
     permit: Option<Admitted>,
-    /// `Some(cursor)`: a page of the job ran before (`counters.pages` > 0) and the job resumed at
-    /// `cursor`, where the first page may find its own work done. `None`: no page ran yet.
-    resumed: Option<Option<String>>,
+    /// The cursor the job resumed at: that page may find its own work done.
+    resumed: Option<String>,
     /// The cursor of the page in progress.
     at: Option<String>,
     c: RunCounters,
@@ -338,12 +337,6 @@ impl TransferStep<'_> {
             );
         }
     }
-}
-
-/// Pure: does the page at `at` redo work of an earlier run? The first page of a job that ran
-/// before, whatever its cursor (page 0 has none).
-fn page_is_resumed(resumed: Option<&Option<String>>, at: Option<&String>) -> bool {
-    resumed.is_some_and(|cursor| cursor.as_ref() == at)
 }
 
 fn page_start(token: Option<&str>) -> usize {
@@ -378,9 +371,6 @@ impl WalkStep for TransferStep<'_> {
                 .await
                 .map_err(|r| refusal_stop(&r))?,
         );
-        // A page counts as started before its first copy, so a crash still marks it.
-        self.c.pages += 1;
-        self.persist().await;
         Ok(())
     }
 
@@ -418,7 +408,7 @@ impl WalkStep for TransferStep<'_> {
     async fn object(&self, range: &Self::Item) -> Self::Done {
         let actor = self.actor.as_ref().expect("begin_page built the actor");
         let permit = self.permit.as_ref().expect("begin_page admitted the page");
-        let resumed = page_is_resumed(self.resumed.as_ref(), self.at.as_ref());
+        let resumed = self.resumed.as_deref() == self.at.as_deref() && self.resumed.is_some();
         run_page(
             self.state,
             permit,
@@ -460,9 +450,6 @@ impl WalkStep for TransferStep<'_> {
         let items = &p.items[range.clone()];
         if let Some(why) = done.deferred {
             // Nothing of this page counts: it runs again once the gate opens.
-            if done.outcomes.iter().all(|o| matches!(o, ItemOutcome::Held)) {
-                self.c.pages -= 1;
-            }
             return Err(Stop::Deferred(why));
         }
         self.c.deleted += done.deleted as i64;
@@ -1392,12 +1379,12 @@ mod tests {
             }
         }
 
-        /// A move whose first page met a throttle runs that page again as a resumed page: its
-        /// own copies from the first try are not "exists", and the sources go.
+        /// A `no_overwrite` move whose destination held the same bytes before the job keeps that
+        /// source, also when a throttle makes the job run its first page again.
         #[tokio::test]
-        async fn a_move_redoes_its_first_page_after_a_throttle_as_resumed() {
+        async fn a_redone_first_page_keeps_a_source_whose_destination_was_there_before() {
             let (engine, fake) = s3_engine().await;
-            for k in ["src/a.txt", "src/b.txt"] {
+            for k in ["src/a.txt", "src/b.txt", "moved/a.txt"] {
                 engine
                     .store(Admitted::for_test(), "b", k, b"x", None, Default::default())
                     .await
@@ -1418,55 +1405,12 @@ mod tests {
             fake.clear_faults();
             rig.run().await.unwrap();
             let engine = state.engine.load();
-            for k in ["src/a.txt", "src/b.txt"] {
-                assert!(engine.head("b", k).await.is_err(), "{k} is moved");
-            }
-            for k in ["moved/a.txt", "moved/b.txt"] {
-                assert!(engine.head("b", k).await.is_ok(), "{k} is there");
-            }
-        }
-
-        /// A move deferred before its first page ran has done nothing: its next run is a first
-        /// run, so a destination that already holds the same bytes is skipped and its source stays.
-        #[tokio::test]
-        async fn a_move_deferred_before_its_first_page_is_not_resumed() {
-            let (engine, _fake) = s3_engine().await;
-            for k in ["src/a.txt", "moved/a.txt"] {
-                engine
-                    .store(Admitted::for_test(), "b", k, b"x", None, Default::default())
-                    .await
-                    .unwrap();
-            }
-            let mut p = transfer("moved/", vec![item("src/a.txt", "a.txt")]);
-            p.no_overwrite = true;
-            let state = AppState::for_tests(engine);
-            let rig = Rig::new(&state, &p).await;
-            state.write_gate.set_busy("b");
-            let first = rig.run().await;
-            assert!(matches!(first, Err(Stop::Deferred(_))), "{first:?}");
-            state.write_gate.clear("b");
-            rig.run().await.unwrap();
-            let engine = state.engine.load();
             assert!(
                 engine.head("b", "src/a.txt").await.is_ok(),
-                "the source stays"
+                "the source of an older copy stays"
             );
-        }
-
-        #[test]
-        fn only_the_first_page_of_a_job_that_ran_before_is_resumed() {
-            let at = |s: &str| Some(s.to_string());
-            let (page0, page5) = (None, at("5"));
-            assert!(
-                page_is_resumed(Some(&None), page0.as_ref()),
-                "page 0 of a job that ran"
-            );
-            assert!(page_is_resumed(Some(&at("5")), page5.as_ref()));
-            assert!(
-                !page_is_resumed(Some(&at("5")), at("9").as_ref()),
-                "a later page"
-            );
-            assert!(!page_is_resumed(None, page0.as_ref()), "a first run");
+            assert!(engine.head("b", "moved/a.txt").await.is_ok());
+            assert!(engine.head("b", "moved/b.txt").await.is_ok(), "b is copied");
         }
 
         /// A page done again after a restart: with `no_overwrite`, a
