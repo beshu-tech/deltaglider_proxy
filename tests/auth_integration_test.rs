@@ -4084,11 +4084,13 @@ async fn failed_logins_never_store_an_unknown_access_key_verbatim() {
     let http = reqwest::Client::new();
     for path in ["login-as", "session/browser-connect"] {
         for akid in [pasted, known.access_key_id.as_str()] {
+            let mut body = json!({ "access_key_id": akid, "secret_access_key": "nope" });
+            if path != "login-as" {
+                body["endpoint"] = json!("");
+            }
             let r = http
                 .post(format!("{endpoint}/_/api/admin/{path}"))
-                .json(
-                    &json!({ "access_key_id": akid, "secret_access_key": "nope", "endpoint": "" }),
-                )
+                .json(&body)
                 .send()
                 .await
                 .unwrap();
@@ -4132,7 +4134,7 @@ async fn failed_admin_logins_never_push_out_a_record() {
     for i in 0..6 {
         let r = http
             .post(format!("{endpoint}/_/api/admin/login-as"))
-            .json(&json!({ "access_key_id": format!("AKNOSUCH{i}"), "secret_access_key": "x", "endpoint": "" }))
+            .json(&json!({ "access_key_id": format!("AKNOSUCH{i}"), "secret_access_key": "x" }))
             .send()
             .await
             .unwrap();
