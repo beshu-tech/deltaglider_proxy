@@ -40,7 +40,7 @@ test('no scan yet: "Scan all buckets", no "Rescan all"', () => {
 test('some scanned: "Scan 2 more buckets" and "Rescan all"', () => {
   renderWithQuery(<Banner cached={2} total={4} />);
   expect(screen.getByRole('button', { name: /Scan 2 more buckets/ })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Rescan all' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Rescan all$/ })).toBeInTheDocument();
 });
 
 test('all scanned: only "Rescan all"', () => {
