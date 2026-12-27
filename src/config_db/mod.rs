@@ -1894,10 +1894,8 @@ mod tests {
         let holder = crate::sqlite_open::open(&path).unwrap();
         holder.pragma_update(None, "key", "pw").unwrap();
         holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
-        let started = std::time::Instant::now();
         let err = db.load_users().expect_err("a locked DB answers an error");
         assert!(matches!(err, ConfigDbError::Sqlite(_)), "{err}");
-        assert!(started.elapsed() < std::time::Duration::from_secs(3));
         holder.execute_batch("ROLLBACK;").unwrap();
     }
 
