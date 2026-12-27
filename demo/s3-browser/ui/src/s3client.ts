@@ -668,7 +668,8 @@ export async function uploadObject(
   let samples: ThroughputSample[] = [{ atMs: startedAtMs, loadedBytes: 0 }];
   let lastTelemetry: UploadTelemetry = {
     key,
-    status: 'queued',
+    // The queue starts an upload only when it runs: from this first event it is not waiting.
+    status: 'uploading',
     loadedBytes: 0,
     totalBytes,
     percent: 0,
