@@ -37,6 +37,24 @@ async function admin(): Promise<APIRequestContext> {
   return ctx;
 }
 
+/** The context, where a write that the proxy holds for a storage confirmation is sent again with that confirmation. */
+function confirming(ctx: APIRequestContext): APIRequestContext {
+  const resend = (method: 'post' | 'put') => async (url: string, options?: Parameters<APIRequestContext['post']>[1]) => {
+    const first = await ctx[method](url, options);
+    if (first.status() !== 409 && first.status() !== 422) return first;
+    const all = ((await first.json().catch(() => null)) as { storage_confirm_all?: string } | null)?.storage_confirm_all;
+    if (!all) return first;
+    return ctx[method](url, { ...options, headers: { ...options?.headers, 'x-dgp-confirm-storage-change': all } });
+  };
+  return new Proxy(ctx, {
+    get: (target, prop) => {
+      if (prop === 'post' || prop === 'put') return resend(prop);
+      const value = Reflect.get(target, prop);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 async function ok(p: ReturnType<APIRequestContext['get']>, what: string): Promise<unknown> {
   const r = await p;
   if (!r.ok()) throw new Error(`seed: ${what}: HTTP ${r.status()} ${await r.text()}`);
@@ -200,7 +218,7 @@ export async function seed(): Promise<void> {
   for (const b of ['releases', 'releases-dr']) await minio.send(new CreateBucketCommand({ Bucket: b }));
   minio.destroy();
 
-  const ctx = await admin();
+  const ctx = confirming(await admin());
   const s3Backend = (name: string, region: string, setDefault: boolean) =>
     ok(
       ctx.post('/_/api/admin/backends', {

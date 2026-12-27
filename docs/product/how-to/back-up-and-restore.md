@@ -64,12 +64,12 @@ In the admin UI:
 3. When the choice includes users and groups, select what happens to the users, groups and OIDC providers that exist now:
    - **Replace (point in time)**: after the restore, the instance holds exactly the entries of the backup. Entries that the backup does not hold are deleted.
    - **Merge (keep existing)**: entries that the backup does not hold are kept, and entries that exist now are not overwritten. Only the missing entries are added.
-4. When the choice includes the config, select whose listen address and TLS settings apply:
-   - **Keep this node's listen address and TLS settings**: the listen address, the TLS settings, the blocking thread count and the config sync bucket of this node stay as they are. This is the default. A backup from another node holds the listen address of that node, and a node that restarts with a listen address that another process uses does not start.
-   - **Take the listen address and TLS settings of the backup**: this node uses these settings after the next restart.
+4. When the choice includes the config, select whose listen address, TLS settings, blocking thread count and config sync bucket apply:
+   - **Keep this node's listen address, TLS, thread count and config sync bucket**: these four settings of this node stay as they are. This is the default. A backup from another node holds the listen address of that node, and a node that restarts with a listen address that another process uses does not start.
+   - **Take the listen address, TLS, thread count and config sync bucket of the backup**: this node uses these four settings of the backup after the next restart.
 5. Click **Restore**. After a successful restore, the page reloads and lists what the restore did. When the restore kept a setting of this node, the list names the setting, the value that this node keeps and the value that the backup had. When the restore replaced the admin password, the list says "The admin password is now the password of the backup."
 
-   ![The Restore backup dialog lists what to restore; callout 1 marks the four restore modes, callout 2 marks Replace and Merge for the users and groups that exist now, and callout 3 marks the Restore button.](/_/screenshots/backup-restore-modes.webp)
+   ![The Restore backup dialog lists what to restore; callout 1 marks the four restore modes, callout 2 marks the settings of this node (listen address, TLS, thread count and config sync bucket), callout 3 marks Replace and Merge for the users and groups that exist now, and callout 4 marks the Restore button.](/_/screenshots/backup-restore-modes.webp)
 
 When the backup changes where stored objects are served, the restore does not start at once. This happens, for example, when the backup routes a bucket to another backend, gives a backend another access key ID, or holds another data directory for a filesystem backend, which is the usual case when you restore onto a fresh instance. A dialog lists each change under **Stored Objects Not Served**, with a tick box for each one. The objects are not deleted, but the proxy looks for them in the new place and serves none of those that are not there. Tick every box and click **Apply** to restore. The proxy can ask a second time, when the configuration changed while the dialog was open. When you click **Cancel**, nothing is restored, and the page says so.
 

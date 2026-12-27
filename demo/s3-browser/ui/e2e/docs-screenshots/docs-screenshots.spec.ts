@@ -96,7 +96,8 @@ async function capture(browser: Browser, shot: Shot, theme: (typeof THEMES)[numb
       const res = await route.fetch();
       const body = await res.json().catch(() => null);
       if (body && typeof body === 'object') {
-        delete body.version;
+        // Empty, not removed: the app reads a missing `version` as "no live session".
+        body.version = '';
         delete body.build_time;
       }
       await route.fulfill({ response: res, json: body });

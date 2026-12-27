@@ -212,8 +212,10 @@ export const SYSTEM_SHOTS: Shot[] = [
   {
     id: 'backup-restore-modes',
     route: '/_/admin/system',
-    alt: 'The Restore backup dialog lists what to restore; callout 1 marks the four restore modes, callout 2 marks Replace and Merge for the users and groups that exist now, and callout 3 marks the Restore button.',
+    alt: 'The Restore backup dialog lists what to restore; callout 1 marks the four restore modes, callout 2 marks the settings of this node (listen address, TLS, thread count and config sync bucket), callout 3 marks Replace and Merge for the users and groups that exist now, and callout 4 marks the Restore button.',
     setup: openRestore,
+    // Three choice groups: the dialog is taller than the default viewport.
+    viewport: { width: 1040, height: 1100 },
     clip: modal,
     clipPadding: 48,
     annotations: [
@@ -223,8 +225,9 @@ export const SYSTEM_SHOTS: Shot[] = [
         label: '1',
         side: 'right',
       },
-      { target: { role: 'radiogroup', name: 'Users, groups and OIDC providers that exist now' }, kind: 'box', label: '2', side: 'right' },
-      { target: { role: 'button', name: 'Restore', exact: true }, kind: 'box', label: '3', side: 'right' },
+      { target: { role: 'radiogroup', name: 'Settings of this node' }, kind: 'box', label: '2', side: 'right' },
+      { target: { role: 'radiogroup', name: 'Users, groups and OIDC providers that exist now' }, kind: 'box', label: '3', side: 'right' },
+      { target: { role: 'button', name: 'Restore', exact: true }, kind: 'box', label: '4', side: 'right' },
     ],
   },
 ];
