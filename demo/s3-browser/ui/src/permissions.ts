@@ -16,6 +16,11 @@ function actionMatches(permissionActions: string[], action: UiAction): boolean {
   });
 }
 
+/** An Allow of `read` also lets the account list (as the server does); a Deny of `read` hides no name. */
+function allowGrants(permissionActions: string[], action: UiAction): boolean {
+  return actionMatches(permissionActions, action) || (action === 'list' && actionMatches(permissionActions, 'read'));
+}
+
 function resourceMatches(resource: string, bucket: string, key = ''): boolean {
   if (resource === '*') return true;
   if (!bucket) return resource === '*';
@@ -99,7 +104,7 @@ export function canUse(identity: WhoamiResponse | null, action: UiAction, bucket
   return permissions.some(p =>
     (p.effect ?? 'Allow').toLowerCase() !== 'deny' &&
     conditionsMatchForUi(p.conditions, action, key, false) &&
-    actionMatches(p.actions, action) &&
+    allowGrants(p.actions, action) &&
     p.resources.some(r => resourceMatches(r, bucket, key))
   );
 }

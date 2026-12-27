@@ -121,3 +121,34 @@ test('knowsNoAccess: only an IAM user with known rules and no Allow rule that re
   assert.equal(knowsNoAccess(null, 'releases'), false);
   assert.equal(knowsNoAccess(user([]), ''), false);
 });
+
+// R39-1: `read` implies listing (the server lists for it); a Deny of `read` hides no name; write does not list.
+test('canUse: an Allow of read lets the account list, nothing else follows from it', () => {
+  const who = (permissions: NonNullable<NonNullable<WhoamiResponse['user']>['permissions']>): WhoamiResponse => ({
+    mode: 'iam',
+    version: 'test',
+    user: { name: 'rd-b', access_key_id: 'AKIATEST', is_admin: false, permissions },
+  });
+  const reader = who([{ id: 1, effect: 'Allow', actions: ['read'], resources: ['r39-b/*'] }]);
+  assert.equal(canUse(reader, 'list', 'r39-b', ''), true);
+  assert.equal(canUse(reader, 'list', 'r39-b', 'nothing-here/'), true);
+  assert.equal(canUse(reader, 'list', 'other', ''), false);
+  assert.equal(canUse(reader, 'write', 'r39-b', 'a/'), false);
+  assert.equal(canUse(reader, 'delete', 'r39-b', 'a'), false);
+
+  const denyRead = who([
+    { id: 1, effect: 'Allow', actions: ['read'], resources: ['r39-b/*'] },
+    { id: 2, effect: 'Deny', actions: ['read'], resources: ['r39-b/secret/*'] },
+  ]);
+  assert.equal(canUse(denyRead, 'list', 'r39-b', 'secret/'), true);
+  assert.equal(canUse(denyRead, 'read', 'r39-b', 'secret/x'), false);
+
+  const denyList = who([
+    { id: 1, effect: 'Allow', actions: ['read'], resources: ['r39-b/*'] },
+    { id: 2, effect: 'Deny', actions: ['list'], resources: ['r39-b/secret/*'] },
+  ]);
+  assert.equal(canUse(denyList, 'list', 'r39-b', 'secret/'), false);
+
+  const writer = who([{ id: 1, effect: 'Allow', actions: ['write'], resources: ['r39-b/*'] }]);
+  assert.equal(canUse(writer, 'list', 'r39-b', ''), false);
+});

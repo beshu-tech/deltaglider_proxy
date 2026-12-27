@@ -145,11 +145,13 @@ describe('the inspected object', () => {
 });
 
 // R1-12: a folder the user may not list is not an empty folder.
-test('canListFolder: the list permission of the folder, not the read permission', () => {
-  const blind = iam([{ actions: ['read'], resources: ['releases/*'] }]);
+test('canListFolder: read lists, a write-only account does not', () => {
+  const blind = iam([{ actions: ['write'], resources: ['releases/*'] }]);
+  const readOnly = iam([{ actions: ['read'], resources: ['releases/*'] }]);
   const scoped = iam([{ actions: ['list', 'read'], resources: ['releases/*'], conditions: { StringLike: { 's3:prefix': ['ci/*'] } } }]);
   expect(deriveBrowserCapabilities(input({ identity: READER, prefix: 'a/' })).canListFolder).toBe(true);
   expect(deriveBrowserCapabilities(input({ identity: blind, prefix: 'a/' })).canListFolder).toBe(false);
+  expect(deriveBrowserCapabilities(input({ identity: readOnly, prefix: 'a/' })).canListFolder).toBe(true);
   expect(deriveBrowserCapabilities(input({ identity: scoped, prefix: 'ci/x/' })).canListFolder).toBe(true);
   expect(deriveBrowserCapabilities(input({ identity: scoped, prefix: 'many-folders/' })).canListFolder).toBe(false);
   expect(deriveBrowserCapabilities(input({ identity: BOOTSTRAP, prefix: 'a/' })).canListFolder).toBe(true);
@@ -166,7 +168,7 @@ test('Upload is offered in the browser only for a writable folder, and on the up
 
 test('canListObject: a Deny of list or a missing list permission makes a listing of one name no proof', () => {
   const denied = iam([{ actions: ['read', 'write'], resources: ['releases/*'] }, { effect: 'Deny', actions: ['list'], resources: ['releases/*'] }]);
-  const blind = iam([{ actions: ['read', 'write'], resources: ['releases/*'] }]);
+  const blind = iam([{ actions: ['write'], resources: ['releases/*'] }]);
   expect(deriveBrowserCapabilities(input({ identity: READER })).canListObject('a/b.zip')).toBe(true);
   expect(deriveBrowserCapabilities(input({ identity: denied })).canListObject('a/b.zip')).toBe(false);
   expect(deriveBrowserCapabilities(input({ identity: blind })).canListObject('a/b.zip')).toBe(false);
@@ -195,7 +197,7 @@ describe('canWriteAt: the upload dialog\'s destination', () => {
 describe('why: the reason of every action that is off', () => {
   test('Search Bucket… needs the right to list the folder, and says so', () => {
     expect(deriveBrowserCapabilities(input({ identity: READER })).why.search).toBeNull();
-    const noList = iam([{ actions: ['read', 'write'], resources: ['releases/*'] }]);
+    const noList = iam([{ actions: ['write'], resources: ['releases/*'] }]);
     expect(deriveBrowserCapabilities(input({ identity: noList })).why.search).toBe('This account cannot list here');
     expect(deriveBrowserCapabilities(input({ identity: READER, bucket: '' })).why.search).toBe('Open a bucket first');
   });
