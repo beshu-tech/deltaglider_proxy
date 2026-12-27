@@ -23,7 +23,7 @@
 //! may carry the ETag the browser saw: an object written again during the
 //! wait is kept and counted as changed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -182,6 +182,29 @@ pub struct Cursor {
     pub after: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub skip: usize,
+    /// Stage 0 only: the keys of the page (by offset from `skip`, as hex bits) that an earlier try
+    /// of the page answered. A redo sends none of them: a client may have written one again.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answered: String,
+}
+
+/// The offsets that the hex bits of [`Cursor::answered`] name.
+fn answered_offsets(hex: &str) -> HashSet<usize> {
+    let bytes: Vec<u8> = (0..hex.len() / 2)
+        .filter_map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok())
+        .collect();
+    (0..bytes.len() * 8)
+        .filter(|o| (bytes[o / 8] >> (o % 8)) & 1 == 1)
+        .collect()
+}
+
+/// The hex bits of a set of offsets: the inverse of [`answered_offsets`].
+fn answered_hex(offsets: &HashSet<usize>) -> String {
+    let mut bytes = vec![0u8; offsets.iter().max().map_or(0, |m| m / 8 + 1)];
+    for o in offsets {
+        bytes[o / 8] |= 1 << (o % 8);
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -268,7 +291,7 @@ async fn next_page(
         Some(last) if truncated => Cursor {
             stage: cursor.stage,
             after: Some(last.clone()),
-            skip: 0,
+            ..Cursor::default()
         },
         _ => Cursor {
             stage: cursor.stage + 1,
@@ -331,8 +354,6 @@ pub(crate) async fn execute_delete_phases(
     }
     .run(&mut step)
     .await?;
-    let scope = format!("{}:{}", job.id, job.created_at);
-    CARRIED.lock().retain(|(s, _), _| *s != scope);
     Ok(())
 }
 
@@ -358,36 +379,6 @@ impl DeleteGate<'_> {
 impl Gate for DeleteGate<'_> {
     fn check(&self) -> Result<(), Stop> {
         self.admit().map(drop)
-    }
-}
-
-/// The final answers of the selected keys of a page that stopped unfinished, by (job, page
-/// token); in memory, like the tries. The redo sends none of these keys again: a client may have
-/// written one of them since, and the new object must stay.
-static CARRIED: std::sync::LazyLock<parking_lot::Mutex<CarriedMap>> =
-    std::sync::LazyLock::new(Default::default);
-
-/// The answers of a page by (job, page token): each key with its final answer.
-type CarriedMap = HashMap<(String, String), Vec<(String, Answered)>>;
-
-/// Adds the carried answers of earlier tries to the answer of this try.
-fn absorb(res: &mut DeleteResponse, carried: Vec<(String, Answered)>) {
-    for (key, answer) in carried {
-        match &answer {
-            Answered::Deleted => res.deleted += 1,
-            Answered::Failed(error) => {
-                res.failed += 1;
-                if res.failures.len() < crate::api::admin::objects::MAX_FAILURE_ENTRIES {
-                    res.failures
-                        .push(crate::api::admin::objects::DeleteFailure {
-                            key: key.clone(),
-                            error: error.clone(),
-                        });
-                }
-            }
-            Answered::Changed => res.changed.push(key.clone()),
-        }
-        res.answered.push((key, answer));
     }
 }
 
@@ -417,7 +408,7 @@ impl WalkStep for DeleteStep<'_> {
 
     /// The page's token, which names it for the tries of an unanswered backend.
     fn tries_id(&self, _paths: &Self::Item) -> Option<String> {
-        Some(self.at.token())
+        Some(self.page_id())
     }
 
     /// The keys that the backend did not answer for fail now, each with its text.
@@ -527,24 +518,21 @@ impl WalkStep for DeleteStep<'_> {
         let bucket = &self.job.bucket;
         let permit = self.permit.as_ref().expect("begin_page admitted the page");
         let seen = self.params.seen();
-        let carried = CARRIED
-            .lock()
-            .get(&self.page_id())
-            .cloned()
-            .unwrap_or_default();
-        if carried.is_empty() {
+        let answered = answered_offsets(&self.at.answered);
+        if answered.is_empty() {
             return run_bulk_delete(self.state, permit, bucket, paths, seen, actor, &|_| {}).await;
         }
-        let answered: HashSet<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
+        let sent: HashSet<&str> = answered
+            .iter()
+            .filter_map(|o| self.params.keys.get(self.at.skip + o))
+            .map(String::as_str)
+            .collect();
         let open: Vec<AdminObjectPath> = paths
             .iter()
-            .filter(|p| !answered.contains(p.as_str()))
+            .filter(|p| !sent.contains(p.as_str()))
             .cloned()
             .collect();
-        let mut res =
-            run_bulk_delete(self.state, permit, bucket, &open, seen, actor, &|_| {}).await;
-        absorb(&mut res, carried);
-        res
+        run_bulk_delete(self.state, permit, bucket, &open, seen, actor, &|_| {}).await
     }
 
     fn unfinished(done: &Self::Done) -> Option<String> {
@@ -561,7 +549,6 @@ impl WalkStep for DeleteStep<'_> {
             self.keep(answer).await;
             return Err(stop);
         }
-        CARRIED.lock().remove(&self.page_id());
         self.c.done += answer.deleted as i64;
         self.c.skipped += answer.changed.len() as i64;
         self.c.failed += answer.failed as i64;
@@ -569,41 +556,74 @@ impl WalkStep for DeleteStep<'_> {
             record_failure(self.db, self.job.id, &f.key, &f.error).await?;
         }
         for key in &answer.changed {
-            // The changed count is saved at once, so a key that a redone page meets again counts once.
-            if !record_failure(self.db, self.job.id, key, CHANGED_ERROR).await? {
-                continue;
-            }
-            if let Err(e) = self
-                .db
-                .lock()
-                .await
-                .jobs()
-                .oneoff_count_changed(self.job.id)
-            {
-                tracing::warn!("delete job #{}: changed count failed: {e}", self.job.id);
-            }
+            self.note_changed(key).await?;
         }
         Ok(())
     }
 }
 
 impl DeleteStep<'_> {
-    /// The job and the page, which name the carried answers.
-    fn page_id(&self) -> (String, String) {
-        (
-            format!("{}:{}", self.job.id, self.job.created_at),
-            self.at.token(),
-        )
+    /// The page, which names its tries: its cursor without the answered keys.
+    fn page_id(&self) -> String {
+        Cursor {
+            answered: String::new(),
+            ..self.at.clone()
+        }
+        .token()
     }
 
-    /// Keeps the answers of a page that the job does again.
+    /// A key kept because its object changed: its failure row, and the changed count, which is
+    /// saved at once, so a key that a page meets again counts once.
+    async fn note_changed(&self, key: &str) -> Result<(), Stop> {
+        if !record_failure(self.db, self.job.id, key, CHANGED_ERROR).await? {
+            return Ok(());
+        }
+        if let Err(e) = self
+            .db
+            .lock()
+            .await
+            .jobs()
+            .oneoff_count_changed(self.job.id)
+        {
+            tracing::warn!("delete job #{}: changed count failed: {e}", self.job.id);
+        }
+        Ok(())
+    }
+
+    /// Keeps what a page that the job does again cannot find again. A folder stage lists again
+    /// without the deleted keys, so they count now. A selected key that was answered counts now
+    /// too, and the cursor names it, so the redo does not send it again: the cursor is saved with
+    /// the counts, and a restart keeps both.
     async fn keep(&mut self, done: DeleteResponse) {
         if self.at.stage >= 1 {
             self.c.done += done.deleted as i64;
             persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
-        } else {
-            CARRIED.lock().insert(self.page_id(), done.answered);
+            return;
         }
+        let end = (self.at.skip + PAGE_KEYS).min(self.params.keys.len());
+        let page = self.params.keys.get(self.at.skip..end).unwrap_or_default();
+        let mut offsets = answered_offsets(&self.at.answered);
+        for (key, answer) in &done.answered {
+            offsets.extend(
+                page.iter()
+                    .enumerate()
+                    .filter(|(_, k)| *k == key)
+                    .map(|(o, _)| o),
+            );
+            match answer {
+                Answered::Deleted => self.c.done += 1,
+                Answered::Failed(error) => {
+                    self.c.failed += 1;
+                    let _ = record_failure(self.db, self.job.id, key, error).await;
+                }
+                Answered::Changed => {
+                    self.c.skipped += 1;
+                    let _ = self.note_changed(key).await;
+                }
+            }
+        }
+        self.at.answered = answered_hex(&offsets);
+        persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
     }
 }
 
@@ -675,13 +695,30 @@ mod tests {
     }
 
     #[test]
+    fn the_answered_keys_of_a_page_round_trip_through_the_cursor() {
+        let offsets: HashSet<usize> = [0, 7, 8, 999].into();
+        let c = Cursor {
+            stage: 0,
+            skip: 1000,
+            answered: answered_hex(&offsets),
+            ..Cursor::default()
+        };
+        assert_eq!(
+            answered_offsets(&Cursor::parse(Some(&c.token())).answered),
+            offsets
+        );
+        assert!(answered_offsets("").is_empty());
+        assert_eq!(answered_hex(&HashSet::new()), "");
+    }
+
+    #[test]
     fn a_missing_or_broken_cursor_starts_at_the_top() {
         assert_eq!(Cursor::parse(None), Cursor::default());
         assert_eq!(Cursor::parse(Some("not json")), Cursor::default());
         let c = Cursor {
             stage: 2,
             after: Some("a/x".into()),
-            skip: 0,
+            ..Cursor::default()
         };
         assert_eq!(Cursor::parse(Some(&c.token())), c);
     }

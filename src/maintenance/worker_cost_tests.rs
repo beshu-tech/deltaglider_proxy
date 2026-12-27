@@ -1852,10 +1852,12 @@ async fn a_key_given_up_in_a_later_run_is_recorded_and_counted_once() {
     assert_eq!(row.failure_rows(), 1, "{row:?}");
 }
 
-/// One version that never answers fails alone after its tries: what its page deleted counts, a
-/// failure row names the key and the version, and the later page is purged.
-#[tokio::test]
-async fn a_version_that_never_answers_fails_alone_and_the_purge_goes_on() {
+/// One version that never answers fails alone after 5 tries, one try per run: the 5 listings
+/// of a run (a throttle of 2 s) are one try. What its page deleted counts, a failure row names
+/// the key and the version, the given-up version counts once, and the later page is purged.
+/// Each run is a new step that starts from the saved cursor.
+#[tokio::test(start_paused = true)]
+async fn a_version_that_never_answers_fails_alone_after_five_runs() {
     use crate::storage::{StorageError, UnansweredVersion, VersionPurgePage};
     let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
     let id = db
@@ -1866,64 +1868,69 @@ async fn a_version_that_never_answers_fails_alone_and_the_purge_goes_on() {
         .unwrap()
         .unwrap();
     let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let page = |at: Option<String>| {
-        let first = first.clone();
-        async move {
-            Ok::<_, StorageError>(match at.as_deref() {
-                None => VersionPurgePage {
-                    // The first try deletes two versions; they are gone when the page is listed again.
-                    deleted: if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                        2
-                    } else {
-                        0
-                    },
-                    next: Some("p2".into()),
-                    unanswered: vec![UnansweredVersion {
-                        key: "stuck.bin".into(),
-                        version: "v9".into(),
-                        code: "SlowDown".into(),
-                    }],
-                },
-                _ => VersionPurgePage {
-                    deleted: 3,
-                    next: None,
-                    unanswered: Vec::new(),
-                },
-            })
-        }
-    };
-    let saved = std::sync::Mutex::new(Vec::new());
-    let mut step = Purge {
-        page,
-        deleted: 0,
-        given_up: 0,
-        gave_up: Default::default(),
-        save: |cursor: super::super::conversion::PurgeCursor| {
-            saved.lock().unwrap().push(cursor);
-            async {}
-        },
-        db: &db,
-        scope: "purge:test:77001".into(),
-        job_id: id,
-        bucket: "b",
-    };
-    // The page that does not settle ends a run; the next run resumes from the saved cursor.
+    let saved = std::sync::Mutex::new(Vec::<super::super::conversion::PurgeCursor>::new());
     let mut runs = 0;
-    loop {
+    let (deleted, given_up) = loop {
         runs += 1;
-        let resume = saved.lock().unwrap().last().and_then(|c| c.at.clone());
+        let cursor = saved
+            .lock()
+            .unwrap()
+            .last()
+            .map(|c| (c.at.clone(), c.deleted, c.given_up));
+        let (at, deleted, given_up) = cursor.unwrap_or_default();
+        let first = first.clone();
+        let mut step = Purge {
+            page: move |at: Option<String>| {
+                let first = first.clone();
+                async move {
+                    Ok::<_, StorageError>(match at.as_deref() {
+                        None => VersionPurgePage {
+                            // The two versions of the first try are gone when the page is listed again.
+                            deleted: if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                                2
+                            } else {
+                                0
+                            },
+                            next: Some("p2".into()),
+                            unanswered: vec![UnansweredVersion {
+                                key: "stuck.bin".into(),
+                                version: "v9".into(),
+                                code: "SlowDown".into(),
+                            }],
+                        },
+                        _ => VersionPurgePage {
+                            deleted: 3,
+                            next: None,
+                            unanswered: Vec::new(),
+                        },
+                    })
+                }
+            },
+            deleted,
+            given_up,
+            counted: Default::default(),
+            save: |cursor: super::super::conversion::PurgeCursor| {
+                saved.lock().unwrap().push(cursor);
+                async {}
+            },
+            db: &db,
+            scope: "purge:test:77001".into(),
+            job_id: id,
+            bucket: "b",
+        };
         let walk = ObjectWalk {
-            resume,
+            resume: at,
             max_pages: u32::MAX,
             ..ObjectWalk::new("test purge", OnBudget::Report)
         };
         match walk.run(&mut step).await {
-            Ok(_) => break,
-            Err(Stop::FailedTransient(_)) if runs < 5 => {}
+            Ok(_) => break (step.deleted, step.given_up),
+            Err(Stop::FailedTransient(_)) if runs < 9 => {}
             Err(stop) => panic!("{stop:?} after {runs} runs"),
         }
-    }
-    assert_eq!((step.deleted, step.given_up), (5, 1));
+    };
+    assert_eq!(runs, 5, "one try per run");
+    assert_eq!((deleted, given_up), (5, 1));
     let failures = db.lock().await.jobs().oneoff_failures(id, 10).unwrap();
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert_eq!(failures[0].object_key, "stuck.bin");

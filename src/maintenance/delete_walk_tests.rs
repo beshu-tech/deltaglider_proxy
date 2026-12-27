@@ -197,7 +197,7 @@ async fn a_delete_job_resumes_at_its_cursor() {
     let at = Cursor {
         stage: 1,
         after: Some("f/1.txt".into()),
-        skip: 0,
+        ..Cursor::default()
     };
     let job = e
         .job(&["f/", "g/"], &["a.txt".to_string()], Some(&at))
@@ -243,8 +243,9 @@ async fn a_delete_job_stops_before_its_first_page() {
 }
 
 /// A DELETE that the backend throttles leaves its key unsettled: no failure, no count, the job
-/// stops transient, and the next run deletes it. A key of a folder that went is counted when it
-/// went (a redo does not list it); a selected key is counted when a redo finds it gone.
+/// stops transient, and the next run deletes it. A key that went is counted when it went, in a
+/// folder (a redo does not list it) and in the selection (the cursor names it, so a redo does not
+/// send it again).
 #[tokio::test]
 async fn a_throttled_delete_stays_unsettled_and_is_done_again() {
     let (e, fake) = env_on_s3(&["a.txt", "b.txt", "f/1.txt", "f/2.txt", "f/3.txt"]).await;
@@ -257,7 +258,7 @@ async fn a_throttled_delete_stays_unsettled_and_is_done_again() {
     assert!(matches!(stop, Stop::FailedTransient(_)), "{stop:?}");
     let row = e.row(job.id).await;
     assert_eq!(row.counters.failed, 0, "{row:?}");
-    assert_eq!(row.counters.processed, 0, "{row:?}");
+    assert_eq!(row.counters.processed, 1, "{row:?}");
     assert!(e
         .db
         .lock()
@@ -331,8 +332,9 @@ async fn a_delete_that_never_answers_fails_its_key_alone() {
     assert_eq!(keys, ["f/2.txt"], "{failures:?}");
 }
 
-/// A selected key that the first try deleted is not sent again: a client that wrote it again
-/// between the tries keeps the new object, and the key counts once.
+/// A selected key that the first try deleted is not sent again, also after a restart (the answer
+/// is in the job row): a client that wrote it again between the tries keeps the new object, and
+/// the key counts once.
 #[tokio::test]
 async fn a_redo_sends_only_the_keys_that_were_not_answered() {
     let (e, fake) = env_on_s3(&["a.txt", "b.txt"]).await;
@@ -343,6 +345,13 @@ async fn a_redo_sends_only_the_keys_that_were_not_answered() {
     let stop = e.run(&job, LeaseAlive::always()).await.unwrap_err();
     assert!(matches!(stop, Stop::FailedTransient(_)), "{stop:?}");
     assert!(e.present(&["a.txt"]).await.is_empty());
+    // The answer is in the saved cursor, not in memory: a restart between the tries keeps it.
+    let row = e.row(job.id).await;
+    assert!(
+        row.cursor.as_deref().unwrap_or("").contains("answered"),
+        "{row:?}"
+    );
+    assert_eq!(row.counters.processed, 1, "{row:?}");
     e.put("a.txt").await;
     fake.clear_faults();
     e.run(&e.row(job.id).await, LeaseAlive::always())

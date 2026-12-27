@@ -1401,7 +1401,7 @@ async fn purge_plaintext_versions(
         },
         deleted: cursor.deleted,
         given_up: cursor.given_up,
-        gave_up: Default::default(),
+        counted: Default::default(),
         save: |cursor: PurgeCursor| async move {
             persist(db, job, PURGE_PHASE, c, Some(&cursor.token())).await;
         },
@@ -1433,8 +1433,9 @@ struct Purge<'a, P, S> {
     deleted: u64,
     /// The versions given up so far (a resumed phase included).
     given_up: u64,
-    /// The versions given up in this run, so a page listed again counts them once.
-    gave_up: std::collections::HashSet<String>,
+    /// The tries of each version as this run first counted them: the walk lists a page up to 5
+    /// times in one run, and that is one try, so the tries spread over the job's runs.
+    counted: std::collections::HashMap<String, u32>,
     /// Saves the cursor.
     save: S,
     db: &'a Arc<Mutex<JobsDb>>,
@@ -1478,24 +1479,27 @@ where
         // A version that the backend did not answer for stays: the page is listed again (what it
         // deleted is gone then), and after 5 tries that version fails alone.
         let mut open = None;
+        let mut given = Vec::new();
         for u in &page.unanswered {
             let id = format!("{}\0{}", u.key, u.version);
             let text = format!(
                 "version '{}' of '{}' was not deleted: {}",
                 u.version, u.key, u.code
             );
-            if crate::jobs::count_try(&self.scope, &id) < crate::jobs::MAX_UNFINISHED_TRIES {
+            let tries = *self
+                .counted
+                .entry(id.clone())
+                .or_insert_with(|| crate::jobs::count_try(&self.scope, &id));
+            if tries < crate::jobs::MAX_UNFINISHED_TRIES {
                 open.get_or_insert(text);
                 continue;
-            }
-            if self.gave_up.insert(id) {
-                self.given_up += 1;
             }
             let why = format!(
                 "{text} (the backend did not answer in {} tries)",
                 crate::jobs::MAX_UNFINISHED_TRIES
             );
             let _ = record_failure(self.db, self.job_id, &u.key, &why).await;
+            given.push(why);
         }
         if let Some(message) = open {
             // What this page deleted counts although the page is listed again.
@@ -1509,6 +1513,16 @@ where
                 failure: crate::job_loop::ListFailure::Transient,
                 message,
             });
+        }
+        // The page passes: its given-up versions count once, here.
+        self.given_up += given.len() as u64;
+        for why in given {
+            super::conversion::audit(
+                "encryption_conversion_version_not_purged",
+                "system",
+                &format!("job:{}: {why}", self.job_id),
+                self.bucket,
+            );
         }
         Ok(Page {
             items: Vec::new(),
