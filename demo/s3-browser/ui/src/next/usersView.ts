@@ -40,8 +40,12 @@ export function accessSummary(user: Pick<IamUser, 'permissions' | 'group_ids' | 
   }
   if (accessState(user.permissions) === 'denied') return DENIED_LABEL;
   if (grantsFullAdmin(user.permissions)) return FULL_ACCESS_PRESET;
-  const preset = presets.find((p) => sameRules(user.permissions, normalizeRules(p.permissions)));
-  return preset ? preset.name : plural(user.permissions.length, 'rule');
+  return presetNameOf(user.permissions, presets) ?? plural(user.permissions.length, 'rule');
+}
+
+/** The name of the preset whose rules the user has, or null. Both IAM interfaces label a user through it. */
+export function presetNameOf(permissions: IamPermission[], presets: CannedPolicy[]): string | null {
+  return presets.find((p) => sameRules(permissions, normalizeRules(p.permissions)))?.name ?? null;
 }
 
 /** The groups the user is a member of, by name. */

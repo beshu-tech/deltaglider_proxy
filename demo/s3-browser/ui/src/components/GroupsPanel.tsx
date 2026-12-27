@@ -34,6 +34,7 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { IAM_DIRTY_KEYS, confirmDiscardEdits, useDirtyFlag, useFormBaseline } from '../useDirtyFlag';
 import { useApplyHandler } from '../useDirtySection';
 import { confirmDialog } from '../confirmDialog';
+import { deleteGroupText } from '../next/groupsView';
 import { numericCompare } from '../utils';
 import IconButton from './IconButton';
 
@@ -546,7 +547,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
           <div>
             {isEdit && (
               <Button danger loading={deleting} disabled={deleting} onClick={async () => {
-                if (!(await confirmDialog({ title: `Delete group "${group?.name}"?`, content: 'This cannot be undone.', okText: 'Delete', danger: true }))) return;
+                if (!(await confirmDialog({ title: `Delete group "${group?.name}"?`, content: `${deleteGroupText(group ?? { member_ids: [] })}.`, okText: 'Delete', danger: true }))) return;
                 await handleDelete();
               }}>Delete group</Button>
             )}

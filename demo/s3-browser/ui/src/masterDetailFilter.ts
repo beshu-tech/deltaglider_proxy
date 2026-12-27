@@ -35,9 +35,9 @@ export const DENIED_LABEL = 'Everything denied';
  * Returns `null` for SSO users with no direct rules — the SSO badge + detail
  * panel already convey context, and a "No access" label there is misleading
  * (Wave 11 UX-5). A user with group memberships but no direct rules surfaces
- * the inheritance instead of "No access".
+ * the inheritance instead of "No access". `presetName` (from `presetNameOf`) replaces "N rules".
  */
-export function userPermissionSummary(user: UserSummaryInput, inherited: PermissionRule[] = []): string | null {
+export function userPermissionSummary(user: UserSummaryInput, inherited: PermissionRule[] = [], presetName: string | null = null): string | null {
   const groupCount = user.group_ids?.length ?? 0;
   if (accessState([...user.permissions, ...inherited]) === 'denied') return DENIED_LABEL;
   if (user.permissions.length === 0) {
@@ -48,7 +48,7 @@ export function userPermissionSummary(user: UserSummaryInput, inherited: Permiss
     return 'No access';
   }
   if (accessState(user.permissions) === 'full') return 'Full admin';
-  const rulePart = `${user.permissions.length} rule${user.permissions.length !== 1 ? 's' : ''}`;
+  const rulePart = presetName ?? `${user.permissions.length} rule${user.permissions.length !== 1 ? 's' : ''}`;
   if (groupCount > 0) {
     return `${rulePart} · ${groupCount} group${groupCount !== 1 ? 's' : ''}`;
   }

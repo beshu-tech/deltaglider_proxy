@@ -140,6 +140,11 @@ describe('counts use the words of the kind', () => {
     expect(runCountsText(run())).toBe('No object counted');
   });
 
+  test('a running job with nothing done says only how far it is', () => {
+    const progress = { processed: 0, total: 40, bytes: 0, failed: 0, skipped: 0 };
+    expect(runObjectsText(run({ kind: 'copy', status: 'running', progress, total: 40 }))).toBe('0 of 40 objects so far');
+  });
+
   test('lifecycle splits skipped when the run stored the split', () => {
     const t = runCountsText(run({ kind: 'lifecycle', progress: { processed: 3, deleted: 3, bytes: 0, failed: 0, skipped: 9, not_due: 7, excluded: 2 } }));
     expect(t).toBe('3 acted on, 3 deleted, 7 not old enough yet, 2 kept out by a filter');

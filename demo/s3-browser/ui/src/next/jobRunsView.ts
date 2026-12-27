@@ -116,6 +116,8 @@ function inPlace(run: Pick<RunEntry, 'detail'>): number {
   return typeof v === 'number' ? v : 0;
 }
 
+const NO_OBJECT_COUNTED = 'No object counted';
+
 /** The counts of a run with the words of its kind; only counts that the server stored. */
 export function runCountsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail'>, opts?: { withoutFailed?: boolean }): string {
   const p = run.progress;
@@ -173,14 +175,17 @@ export function runCountsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress'
       add(p.skipped, 'skipped');
   }
   if (!opts?.withoutFailed) add(p.failed, 'failed');
-  return parts.length > 0 ? parts.join(', ') : 'No object counted';
+  return parts.length > 0 ? parts.join(', ') : NO_OBJECT_COUNTED;
 }
 
 /** The Objects line of a run: the progress of an active run, then the counts that mean something at this status. */
 export function runObjectsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail' | 'total' | 'started_at'>): string {
   if (run.status === 'queued' && !waitsToRetry(run)) return 'Not started';
   const progress = runProgressText(run);
-  return progress ? `${progress}: ${runCountsText(run)}` : runCountsText(run);
+  const counts = runCountsText(run);
+  if (!progress) return counts;
+  // "0 of 40 objects so far" already says that nothing is counted.
+  return counts === NO_OBJECT_COUNTED ? progress : `${progress}: ${counts}`;
 }
 
 /** What the list says of a run's objects: why a job has not started, else how far it is or what it did. */

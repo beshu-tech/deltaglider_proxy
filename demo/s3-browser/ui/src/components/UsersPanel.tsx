@@ -9,6 +9,9 @@ import { useColors } from '../ThemeContext';
 import CloneNameModal from './CloneNameModal';
 import { useUsers, useCloneUser } from '../queries/users';
 import { useGroups } from '../queries/groups';
+import { useCannedPolicies } from '../queries/cannedPolicies';
+import { presetNameOf } from '../next/usersView';
+import { userPresets } from '../userPresets';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { qk } from '../queries/keys';
 import { userPermissionSummary, filterItems, DENIED_LABEL } from '../masterDetailFilter';
@@ -72,6 +75,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
   // so we never have to manually call a refresh callback.
   const usersQuery = useUsers();
   const groupsQuery = useGroups();
+  const presets = userPresets(useCannedPolicies().data);
   const users = usersQuery.data ?? [];
   const loading = usersQuery.isLoading;
   const rawError = usersQuery.error;
@@ -268,12 +272,12 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
       renderRowBody={user => {
         const isExternal = user.auth_source === 'external';
         const inherited = (groupsQuery.data ?? []).filter(g => (user.group_ids ?? []).includes(g.id) || g.member_ids.includes(user.id)).flatMap(g => g.permissions);
-        const summary = userPermissionSummary(user, inherited);
+        const summary = userPermissionSummary(user, inherited, presetNameOf(user.permissions, presets));
         return (
           <>
             {/* Row 1: status dot + name + badges + actions */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div style={{
+              <div aria-hidden="true" style={{
                 width: 8, height: 8, borderRadius: '50%',
                 background: user.enabled ? colors.ACCENT_GREEN : colors.TEXT_MUTED,
                 flexShrink: 0,
@@ -281,6 +285,14 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
               <div style={{ flex: 1, minWidth: 0 }}>
                 <TruncatedName text={user.name} style={{ fontSize: 14, fontWeight: 600, fontFamily: 'var(--font-ui)', color: colors.TEXT_PRIMARY }} />
               </div>
+              {!user.enabled && !user.needs_new_secret && (
+                <span style={{
+                  fontSize: 11, fontWeight: 600,
+                  color: colors.TEXT_MUTED, background: tint(colors.TEXT_MUTED, 9),
+                  padding: '0 4px', borderRadius: 4, fontFamily: 'var(--font-ui)',
+                  flexShrink: 0,
+                }}>Disabled</span>
+              )}
               {user.needs_new_secret && (
                 <span title="This user has no usable secret access key. Set a new secret, then enable the user." style={{
                   fontSize: 11, fontWeight: 600,
