@@ -666,6 +666,9 @@ async fn run_or_preview(
         page: 0,
         next_page: 0,
         halt: None,
+        page_len: 0,
+        page_settled: 0,
+        throttled_left: None,
     };
     let name = format!("lifecycle rule '{}'", rule.name);
     let walk = ObjectWalk {
@@ -700,6 +703,13 @@ async fn run_or_preview(
             }
             // The cursor stays: a transient error was retried with the same
             // token, and a refused resume token restarted the walk.
+            let err = match step.throttled_left {
+                Some(left) => format!(
+                    "{}. Last error: {err}",
+                    crate::jobs::throttle_abort_note(1, Some(left))
+                ),
+                None => err,
+            };
             step.out.errors += 1;
             push_failure(
                 &mut step.out.failures,
@@ -774,7 +784,10 @@ enum Acted {
     Failed(String),
     /// The backend could not answer now: no failure of the object, never settled
     /// ([`WalkStep::unfinished`]).
-    Unanswered(String),
+    Unanswered {
+        why: String,
+        throttled: bool,
+    },
     /// A write bucket is gated: the run defers before the next object.
     Deferred(String),
 }
@@ -808,6 +821,11 @@ struct AgeStep<'a, 'c> {
     page: u32,
     next_page: u32,
     halt: Option<Halt>,
+    /// Items of the page in progress, and how many of them settled.
+    page_len: usize,
+    page_settled: usize,
+    /// The run stopped on a throttled copy: the objects after it on its page.
+    throttled_left: Option<usize>,
 }
 
 impl AgeStep<'_, '_> {
@@ -866,6 +884,8 @@ impl WalkStep for AgeStep<'_, '_> {
             .map_err(|err| {
                 ListError::engine(&format!("list lifecycle page {} failed", self.page), &err)
             })?;
+        self.page_len = page.objects.len();
+        self.page_settled = 0;
         Ok(Page {
             items: page.objects,
             is_truncated: page.is_truncated,
@@ -922,9 +942,12 @@ impl WalkStep for AgeStep<'_, '_> {
                                 Err(err) if err.is::<CutByJob>() => {
                                     Acted::Deferred(err.to_string())
                                 }
-                                Err(err) if err.is::<BackendUnanswered>() => {
-                                    Acted::Unanswered(err.to_string())
-                                }
+                                Err(err) if err.is::<BackendUnanswered>() => Acted::Unanswered {
+                                    throttled: err
+                                        .downcast_ref::<BackendUnanswered>()
+                                        .is_some_and(|u| u.throttled),
+                                    why: err.to_string(),
+                                },
                                 Err(err) => Acted::Failed(err.to_string()),
                             }
                         }
@@ -945,7 +968,7 @@ impl WalkStep for AgeStep<'_, '_> {
     }
 
     fn give_up(mut done: AgeDone, why: &str) -> Result<AgeDone, AgeDone> {
-        let Some(Acted::Unanswered(_)) = done.acted else {
+        let Some(Acted::Unanswered { .. }) = done.acted else {
             return Err(done);
         };
         done.acted = Some(Acted::Failed(format!(
@@ -957,12 +980,24 @@ impl WalkStep for AgeStep<'_, '_> {
 
     fn unfinished(done: &AgeDone) -> Option<String> {
         match &done.acted {
-            Some(Acted::Unanswered(why)) => Some(why.clone()),
+            Some(Acted::Unanswered { why, .. }) => Some(why.clone()),
             _ => None,
         }
     }
 
+    async fn keep_unfinished(&mut self, _item: &Self::Item, done: AgeDone) -> Result<(), Stop> {
+        if let Some(Acted::Unanswered {
+            throttled: true, ..
+        }) = done.acted
+        {
+            // The walk runs one object at a time: the rest of the page never started.
+            self.throttled_left = Some(self.page_len.saturating_sub(self.page_settled + 1));
+        }
+        Ok(())
+    }
+
     async fn settle(&mut self, (key, meta): &Self::Item, done: AgeDone) -> Result<(), Stop> {
+        self.page_settled += 1;
         self.out.objects_scanned += 1;
         if let Ok(decision) = &done.decision {
             self.next_due =
@@ -1024,7 +1059,7 @@ impl WalkStep for AgeStep<'_, '_> {
                         }
                         Planned::Skipped => out.objects_skipped += 1,
                     },
-                    Some(Acted::Unanswered(why)) => return Err(Stop::FailedTransient(why)),
+                    Some(Acted::Unanswered { why, .. }) => return Err(Stop::FailedTransient(why)),
                     Some(Acted::Failed(msg)) => {
                         out.write_attempts += 1;
                         out.write_failures += 1;
@@ -1939,7 +1974,10 @@ async fn plan_action(
                 if err.class == crate::transfer::CopyClass::Cut {
                     Box::new(CutByJob(message))
                 } else if err.class.backend_unanswered() {
-                    Box::new(BackendUnanswered(message))
+                    Box::new(BackendUnanswered {
+                        message,
+                        throttled: err.class == crate::transfer::CopyClass::Throttled,
+                    })
                 } else {
                     message.into()
                 }
@@ -1971,11 +2009,15 @@ async fn plan_action(
 
 /// A transition copy that the backend could not answer now: the object is not failed.
 #[derive(Debug)]
-struct BackendUnanswered(String);
+struct BackendUnanswered {
+    message: String,
+    /// The backend answered 503 SlowDown or 429 (not a 5xx or a timeout).
+    throttled: bool,
+}
 
 impl std::fmt::Display for BackendUnanswered {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -2407,7 +2449,10 @@ mod tests {
         };
         let unfinished = |acted| <super::AgeStep<'_, '_> as WalkStep>::unfinished(&done(acted));
         assert_eq!(
-            unfinished(super::Acted::Unanswered("SlowDown".into())),
+            unfinished(super::Acted::Unanswered {
+                why: "SlowDown".into(),
+                throttled: true
+            }),
             Some("SlowDown".to_string())
         );
         assert_eq!(unfinished(super::Acted::Failed("denied".into())), None);

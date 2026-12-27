@@ -411,6 +411,76 @@ async fn a_preview_names_when_the_next_object_becomes_due() {
     );
 }
 
+/// R38-2: a run that stops on a throttled backend says so like replication does: the note names the
+/// throttle, the objects it did not try and what happens next, not only the one failed copy.
+#[tokio::test]
+async fn a_run_that_stops_on_a_throttle_says_so_and_counts_what_it_did_not_try() {
+    use crate::config_sections::{BucketPrefix, LifecycleAction, LifecycleTransitionAction};
+    let (engine, fake) = engine().await;
+    engine.create_bucket("t").await.unwrap();
+    for k in ["x/1.bin", "x/2.bin", "x/3.bin", "x/4.bin", "x/5.bin"] {
+        engine
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                k,
+                b"payload",
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let mut r = rule("throttle-note", "1ms");
+    r.batch_size = 10;
+    r.action = LifecycleAction::Transition(LifecycleTransitionAction {
+        destination: BucketPrefix {
+            bucket: "t".into(),
+            prefix: "cold/".into(),
+        },
+        delete_source_after_success: false,
+    });
+    let db = Arc::new(Mutex::new(JobsDb::in_memory("n").unwrap()));
+    db.lock()
+        .await
+        .jobs()
+        .rule_ensure(RuleKind::Lifecycle, "throttle-note", 0)
+        .unwrap();
+    for op in ["PUT", "COPY"] {
+        fake.fail(op, "t/cold/x/3", 503, "SlowDown", u32::MAX);
+    }
+    let out = crate::lifecycle::run_rule(db.clone(), &engine, &r, 10, "test", 60, None, None)
+        .await
+        .unwrap();
+    assert_eq!((out.status.as_str(), out.errors), ("failed", 1), "{out:?}");
+    let note = out
+        .failures
+        .iter()
+        .find(|f| f.key.is_empty())
+        .unwrap_or_else(|| panic!("no whole-run note: {out:?}"))
+        .error
+        .clone();
+    for want in [
+        "run aborted: backend throttled (1 SlowDown rejection);",
+        "the 2 objects after it on this page",
+        "the rule tries again at its next run",
+        "x/3.bin",
+    ] {
+        assert!(note.contains(want), "{want:?} missing: {note}");
+    }
+    let ring = db
+        .lock()
+        .await
+        .jobs()
+        .rule_failures(RuleKind::Lifecycle, "throttle-note", None, 10)
+        .unwrap();
+    assert!(
+        ring.iter().any(|f| f.error == note),
+        "the ring keeps the same note: {ring:?}"
+    );
+}
+
 /// A transition whose copy of one key always meets a throttling backend: the run stops at the key
 /// and keeps its cursor for its tries, then the key fails alone, named, and the run goes on.
 #[tokio::test]
