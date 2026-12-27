@@ -3,7 +3,8 @@
 // ─────────────────────────────────────────────────────────────
 import { adminJson } from './core';
 
-export type EventOutboxStatus = 'pending' | 'in_progress' | 'delivered' | 'failed';
+/** `not_sent`: the dispatcher settled the event and no destination selected it. */
+export type EventOutboxStatus = 'pending' | 'in_progress' | 'delivered' | 'failed' | 'not_sent';
 
 export interface EventOutboxRecord {
   id: number;
@@ -40,6 +41,7 @@ interface EventOutboxCounts {
   in_progress: number;
   delivered: number;
   failed: number;
+  not_sent: number;
 }
 
 interface EventOutboxResponse {

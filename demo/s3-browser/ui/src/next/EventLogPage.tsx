@@ -46,7 +46,7 @@ interface PageProps {
 
 const LIST_HREF = settingsHref({ page: 'events' });
 const POLL_MS = 3000;
-const NO_COUNTS = { pending: 0, in_progress: 0, delivered: 0, failed: 0 };
+const NO_COUNTS = { pending: 0, in_progress: 0, delivered: 0, failed: 0, not_sent: 0 };
 
 /** Settings › Event Log: the object events the proxy queued for delivery, a server page at a time; failed ones can be requeued or deleted. */
 export function EventLogList({ search, navigate, onSessionExpired }: PageProps) {

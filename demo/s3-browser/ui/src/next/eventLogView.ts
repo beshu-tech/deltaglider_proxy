@@ -14,7 +14,7 @@ const DEFAULT_SORT: TableSort<EventColumn> = { column: 'occurred_at', order: 'de
 const COLUMNS: readonly EventColumn[] = ['occurred_at', 'status', 'key'];
 
 export type StatusFilter = EventOutboxStatus | 'all';
-const STATUSES: readonly StatusFilter[] = ['all', 'pending', 'in_progress', 'failed', 'delivered'];
+const STATUSES: readonly StatusFilter[] = ['all', 'pending', 'in_progress', 'failed', 'delivered', 'not_sent'];
 
 export interface EventLogQuery {
   q: string;
@@ -47,11 +47,11 @@ export function filterEvents(rows: EventOutboxRecord[], q: string): EventOutboxR
   return filterItems(rows, q.trim(), (r) => [r.kind, r.bucket, r.key, r.source, r.status, r.last_error ?? '']);
 }
 
-const STATUS_TEXT: Record<EventOutboxStatus, string> = { pending: 'Pending', in_progress: 'In progress', failed: 'Failed', delivered: 'Delivered' };
+const STATUS_TEXT: Record<EventOutboxStatus, string> = { pending: 'Pending', in_progress: 'In progress', failed: 'Failed', delivered: 'Delivered', not_sent: 'Not sent' };
 
 /** The status filter choices (sentence case, as options), with the server counts. */
 export function statusChoices(counts: Record<EventOutboxStatus, number>): Array<{ value: StatusFilter; label: string }> {
-  return [{ value: 'all', label: 'All statuses' }, ...(['pending', 'in_progress', 'failed', 'delivered'] as const).map((s) => ({ value: s, label: `${STATUS_TEXT[s]} (${counts[s]})` }))];
+  return [{ value: 'all', label: 'All statuses' }, ...(['pending', 'in_progress', 'failed', 'delivered', 'not_sent'] as const).map((s) => ({ value: s, label: `${STATUS_TEXT[s]} (${counts[s]})` }))];
 }
 
 /** The status of an event in words, with its tone: a pending event that failed once is retrying (warn). */
@@ -61,8 +61,9 @@ export function eventStatus(r: Pick<EventOutboxRecord, 'status' | 'attempts'>): 
 }
 
 
-/** The second line of the status: attempts, and how many endpoints took the event. */
-export function attemptsText(r: Pick<EventOutboxRecord, 'attempts' | 'deliveries'>): string {
+/** The second line of the status: attempts and how many endpoints took the event; for a not-sent event, why. */
+export function attemptsText(r: Pick<EventOutboxRecord, 'attempts' | 'deliveries'> & Partial<Pick<EventOutboxRecord, 'status'>>): string {
+  if (r.status === 'not_sent') return 'No destination matches';
   const ds = r.deliveries ?? [];
   const ok = ds.filter((d) => d.status === 'delivered').length;
   return ds.length === 0 ? plural(r.attempts, 'attempt') : `${plural(r.attempts, 'attempt')} · ${ok} of ${plural(ds.length, 'endpoint')}`;
@@ -72,7 +73,7 @@ const at = (secs: number | null | undefined, now: number) => relativeTime(secs ?
 
 /** What happens next to the event. */
 export function nextStep(r: EventOutboxRecord, now: number): string {
-  if (r.delivered_at) return `Delivered ${at(r.delivered_at, now)}`;
+  if (r.delivered_at) return `${r.status === 'not_sent' ? 'Checked' : 'Delivered'} ${at(r.delivered_at, now)}`;
   if (r.status === 'failed') return 'Retries used up';
   if (r.next_attempt_at) return r.next_attempt_at * 1000 <= now ? 'Next try due now' : `Next try ${at(r.next_attempt_at, now)}`;
   return `Queued ${at(r.created_at, now)}`;

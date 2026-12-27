@@ -2367,6 +2367,47 @@ async fn object_events_are_recorded_only_while_something_reads_them() {
 /// Two webhook endpoints that fail at once (one refused by the SSRF guard,
 /// one unresolvable), one attempt each: every event ends `failed` with a
 /// per-endpoint view, is requeued, fails again, and is purged.
+/// An event that no destination selects is consumed, not sent: its own status, not `delivered`.
+#[tokio::test]
+async fn an_event_no_destination_selects_is_not_sent() {
+    let server = TestServer::builder()
+        .extra_yaml_section(
+            "advanced",
+            "event_delivery:\n  enabled: true\n  destinations:\n    - name: hook\n      type: webhook\n      url: \"https://hooks.dgp-test.invalid/in\"\n      select:\n        exclude: [\"**/*.zip\"]\n  tick_interval: 1s\n",
+        )
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let http = server.http();
+    common::put_object(
+        &http,
+        &ep,
+        server.bucket(),
+        "ev/b.zip",
+        b"x".to_vec(),
+        "application/zip",
+    )
+    .await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let v = loop {
+        let (_, v) = outbox(&admin, &ep, "limit=100").await;
+        if v["counts"]["not_sent"].as_i64() == Some(1) {
+            break v;
+        }
+        assert!(std::time::Instant::now() < deadline, "never settled: {v}");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    };
+    assert_eq!(v["counts"]["delivered"], 0, "{v}");
+    assert_eq!(v["rows"][0]["status"], "not_sent", "{v}");
+    assert!(v["rows"][0]["deliveries"].as_array().unwrap().is_empty());
+    let (code, only) = outbox(&admin, &ep, "status=not_sent").await;
+    assert_eq!(code, StatusCode::OK, "{only}");
+    assert_eq!(only["total"], 1, "{only}");
+    let (_, delivered) = outbox(&admin, &ep, "status=delivered").await;
+    assert_eq!(delivered["total"], 0, "{delivered}");
+}
+
 #[tokio::test]
 async fn event_outbox_list_filters_requeue_and_purge() {
     let server = TestServer::builder()

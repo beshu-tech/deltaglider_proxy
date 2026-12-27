@@ -37,14 +37,14 @@ import {
   useRequeueEvents,
 } from '../queries/eventOutbox';
 import { RelativeSeconds } from './RelativeTime';
-import { countTone, endpointDeliverySummary, eventStatusTone } from '../statusTone';
+import { countTone, endpointDeliverySummary, eventStatusTone, eventStatusWord } from '../statusTone';
 import { tint } from '../themeVars';
 import { PAGER_LOCALE } from './pagerLocale';
 
 const { Text } = Typography;
 const DEFAULT_PAGE_SIZE = 50;
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250];
-const EMPTY_COUNTS = { pending: 0, in_progress: 0, delivered: 0, failed: 0 };
+const EMPTY_COUNTS = { pending: 0, in_progress: 0, delivered: 0, failed: 0, not_sent: 0 };
 
 interface Props {
   onSessionExpired?: () => void;
@@ -66,7 +66,7 @@ function fmtRelative(ts: number | null | undefined) {
 
 /** Second line of the Timing cell: what happens next to this event. */
 function nextStep(row: EventOutboxRecord): ReactNode {
-  if (row.delivered_at) return <>delivered {fmtRelative(row.delivered_at)}</>;
+  if (row.delivered_at) return <>{row.status === 'not_sent' ? 'checked' : 'delivered'} {fmtRelative(row.delivered_at)}</>;
   if (row.status === 'failed') return FAILED_STEP;
   if (row.next_attempt_at) {
     return row.next_attempt_at * 1000 <= Date.now()
@@ -173,9 +173,9 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
         const summary = endpointDeliverySummary(row.deliveries ?? []);
         return (
           <div title={`Attempts: ${row.attempts}${row.claimed_by ? ` · claimed by ${row.claimed_by}` : ''}`}>
-            <Tag color={eventStatusTone(value, row.attempts)}>{value}</Tag>
+            <Tag color={eventStatusTone(value, row.attempts)}>{eventStatusWord(value)}</Tag>
             <Text type="secondary" style={{ display: 'block', fontSize: 11, marginTop: 2 }}>
-              {row.attempts} attempt{row.attempts === 1 ? '' : 's'}
+              {row.status === 'not_sent' ? 'no destination matches' : `${row.attempts} attempt${row.attempts === 1 ? '' : 's'}`}
               {summary && (
                 <>
                   {' · '}
@@ -295,7 +295,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
       render: (_: number, row) => (
         <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.xxs, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs, flexWrap: 'wrap' }}>
-            <Tag color={eventStatusTone(row.status, row.attempts)} style={{ marginInlineEnd: 0 }}>{row.status}</Tag>
+            <Tag color={eventStatusTone(row.status, row.attempts)} style={{ marginInlineEnd: 0 }}>{eventStatusWord(row.status)}</Tag>
             <Text type="secondary" style={{ fontSize: 11 }}>
               {fmtRelative(row.occurred_at)} · {nextStep(row)}
             </Text>
@@ -402,6 +402,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
             { value: 'in_progress', label: `In progress (${counts.in_progress})` },
             { value: 'failed', label: `Failed (${counts.failed})` },
             { value: 'delivered', label: `Delivered (${counts.delivered})` },
+            { value: 'not_sent', label: `Not sent (${counts.not_sent})` },
           ]}
         />
         <Button icon={<ReloadOutlined />} onClick={() => void refresh()} loading={loading && !autoRefresh} style={{ flex: narrow ? '1 1 140px' : undefined }}>
@@ -451,6 +452,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
         <CountPill label="In progress" value={counts.in_progress} colour={countTone(counts.in_progress, 'processing')} active={status === 'in_progress'} onClick={() => { setStatus('in_progress'); setPage(1); }} />
         <CountPill label="Failed" value={counts.failed} colour={countTone(counts.failed, 'error')} active={status === 'failed'} onClick={() => { setStatus('failed'); setPage(1); }} />
         <CountPill label="Delivered" value={counts.delivered} colour={countTone(counts.delivered, 'success')} active={status === 'delivered'} onClick={() => { setStatus('delivered'); setPage(1); }} />
+        <CountPill label="Not sent" value={counts.not_sent} colour="default" active={status === 'not_sent'} onClick={() => { setStatus('not_sent'); setPage(1); }} />
         {status !== 'all' && (
           <Button size="small" onClick={() => { setStatus('all'); setPage(1); }}>
             Clear status filter

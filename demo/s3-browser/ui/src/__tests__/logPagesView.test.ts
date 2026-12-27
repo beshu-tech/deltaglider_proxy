@@ -178,6 +178,13 @@ describe('Event log', () => {
     expect(attemptsText({ attempts: 3, deliveries: [{ ...d, status: 'delivered' }, { ...d, status: 'failed' }] })).toBe('3 attempts · 1 of 2 endpoints');
   });
 
+  test('an event that no destination selected is Not sent, never Delivered', () => {
+    expect(eventStatus({ status: 'not_sent', attempts: 1 })).toEqual({ text: 'Not sent', tone: 'neutral' });
+    expect(attemptsText({ status: 'not_sent', attempts: 1, deliveries: [] })).toBe('No destination matches');
+    expect(nextStep(event(1, { status: 'not_sent', delivered_at: 1_990 }), 2_000_000)).toBe('Checked 10s ago');
+    expect(parseEventLogQuery('?status=not_sent').status).toBe('not_sent');
+  });
+
   test('what happens next, at any hour: the time is relative to the now it gets', () => {
     const now = 2_000_000;
     expect(nextStep(event(1, { delivered_at: 1_990 }), now)).toBe('Delivered 10s ago');
@@ -195,7 +202,7 @@ describe('Event log', () => {
     expect(pageCaption(1, 0, 0)).toBe('No events');
     expect(lastPage(230)).toBe(5);
     expect(lastPage(0)).toBe(1);
-    expect(statusChoices({ pending: 1, in_progress: 0, failed: 2, delivered: 3 }).map((c) => c.label)).toEqual(['All statuses', 'Pending (1)', 'In progress (0)', 'Failed (2)', 'Delivered (3)']);
+    expect(statusChoices({ pending: 1, in_progress: 0, failed: 2, delivered: 3, not_sent: 4 }).map((c) => c.label)).toEqual(['All statuses', 'Pending (1)', 'In progress (0)', 'Failed (2)', 'Delivered (3)', 'Not sent (4)']);
     expect(purgeText(1).title).toBe('Delete the Failed Event?');
     expect(purgeText(4).title).toBe('Delete 4 Failed Events?');
   });

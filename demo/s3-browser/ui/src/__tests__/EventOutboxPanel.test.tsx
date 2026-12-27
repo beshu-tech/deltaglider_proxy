@@ -63,8 +63,8 @@ const removedEndpoint: EndpointDelivery = {
   updated_at: NOW_S - 10,
 };
 
-function page(rows: EventOutboxRecord[], counts = { pending: 0, in_progress: 0, delivered: 1, failed: 1 }) {
-  return json({ rows, counts, total: rows.length, delivery_enabled: true, delivery_active: true });
+function page(rows: EventOutboxRecord[], counts: Record<string, number> = { pending: 0, in_progress: 0, delivered: 1, failed: 1 }) {
+  return json({ rows, counts: { not_sent: 0, ...counts }, total: rows.length, delivery_enabled: true, delivery_active: true });
 }
 
 let http: ReturnType<typeof mockFetch>;
@@ -103,7 +103,7 @@ test('a failing delivery says Failing, not active', async () => {
     LIST,
     json({
       rows: [record(1)],
-      counts: { pending: 0, in_progress: 0, delivered: 0, failed: 1 },
+      counts: { pending: 0, in_progress: 0, delivered: 0, failed: 1, not_sent: 0 },
       total: 1,
       delivery_enabled: true,
       delivery_active: true,
@@ -296,4 +296,16 @@ test('below 1320 px the rows stack: no column scrolls sideways (R1-47)', async (
   await waitFor(() => expect(document.querySelector('.ant-table-tbody tr.ant-table-row')).not.toBeNull());
   expect(document.querySelector('.ant-table-content')).not.toHaveStyle({ overflowX: 'auto' });
   expect(document.querySelectorAll('.ant-table-thead th').length).toBeLessThan(6);
+});
+
+test('an event that no destination selected reads "not sent", and the Delivered count leaves it out', async () => {
+  const skipped = record(5, { key: 'b.zip', status: 'not_sent', deliveries: [] });
+  http.on('GET', LIST, page([skipped], { pending: 0, in_progress: 0, delivered: 0, failed: 0, not_sent: 1 }));
+  renderWithQuery(<EventOutboxPanel />);
+  const tr = await rowWith('b.zip');
+  expect(within(tr).getByText('not sent')).toBeInTheDocument();
+  expect(within(tr).getByText('no destination matches')).toBeInTheDocument();
+  expect(within(tr).queryByText(/delivered/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Not sent\s*1/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Delivered\s*0/ })).toBeInTheDocument();
 });

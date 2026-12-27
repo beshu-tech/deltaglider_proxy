@@ -14,7 +14,7 @@ use crate::config_sections::ranges;
 use crate::config_sections::{DestinationTarget, EventDeliveryConfig, EventDestination};
 use crate::event_outbox::{
     current_unix_seconds, EndpointOutcome, EventOutboxRecord, Settlement, STATUS_DELIVERED,
-    STATUS_FAILED, STATUS_IN_PROGRESS, STATUS_PENDING,
+    STATUS_FAILED, STATUS_IN_PROGRESS, STATUS_NOT_SENT, STATUS_PENDING,
 };
 use crate::security::{validate_outbound_url, UrlKind};
 use reqwest::header::{HeaderName, HeaderValue};
@@ -1371,7 +1371,7 @@ fn truncate_error(error: &str) -> String {
 pub fn known_status(status: &str) -> bool {
     matches!(
         status,
-        STATUS_PENDING | STATUS_IN_PROGRESS | STATUS_DELIVERED | STATUS_FAILED
+        STATUS_PENDING | STATUS_IN_PROGRESS | STATUS_DELIVERED | STATUS_FAILED | STATUS_NOT_SENT
     )
 }
 

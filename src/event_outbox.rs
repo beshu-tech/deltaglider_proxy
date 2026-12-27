@@ -15,6 +15,8 @@ pub const STATUS_PENDING: &str = "pending";
 pub const STATUS_IN_PROGRESS: &str = "in_progress";
 pub const STATUS_DELIVERED: &str = "delivered";
 pub const STATUS_FAILED: &str = "failed";
+/// A delivered row that no endpoint took: no destination selected the event.
+pub const STATUS_NOT_SENT: &str = "not_sent";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventOutboxSort {
@@ -208,6 +210,7 @@ pub struct EventOutboxStatusCounts {
     pub in_progress: i64,
     pub delivered: i64,
     pub failed: i64,
+    pub not_sent: i64,
 }
 
 /// One endpoint's outcome in a delivery batch (`error = None`: success).
@@ -451,19 +454,17 @@ impl JobsDb {
                 total: self.event_outbox_count(query.status)?,
             });
         }
-        if let Some(status) = query.status {
-            validate_status(status)?;
-        }
+        let filter = query.status.map(status_filter).transpose()?;
 
         let column = query.sort.column();
         let order = query.order.sql();
-        let sql = match query.status {
-            Some(_) => format!(
+        let sql = match filter {
+            Some((ref clause, _)) => format!(
                 "SELECT id, kind, bucket, object_key, source, occurred_at,
                         payload_json, status, attempts, next_attempt_at,
                         claimed_by, claimed_at, delivered_at, last_error, created_at
                    FROM event_outbox
-                  WHERE status = ?
+                  WHERE {clause}
                   ORDER BY {column} {order}, id {order}
                   LIMIT ? OFFSET ?"
             ),
@@ -478,10 +479,10 @@ impl JobsDb {
         };
 
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = match query.status {
-            Some(status) => stmt
+        let rows = match filter {
+            Some((_, stored)) => stmt
                 .query_map(
-                    params![status, query.limit as i64, query.offset as i64],
+                    params![stored, query.limit as i64, query.offset as i64],
                     event_from_row,
                 )?
                 .collect::<Result<Vec<_>, _>>()?,
@@ -525,10 +526,10 @@ impl JobsDb {
 
     pub fn event_outbox_count(&self, status: Option<&str>) -> Result<i64, ConfigDbError> {
         if let Some(status) = status {
-            validate_status(status)?;
+            let (clause, stored) = status_filter(status)?;
             return Ok(self.conn.query_row(
-                "SELECT count(*) FROM event_outbox WHERE status = ?",
-                params![status],
+                &format!("SELECT count(*) FROM event_outbox WHERE {clause}"),
+                params![stored],
                 |row| row.get(0),
             )?);
         }
@@ -552,6 +553,7 @@ impl JobsDb {
             in_progress: 0,
             delivered: 0,
             failed: 0,
+            not_sent: 0,
         };
         let mut stmt = self
             .conn
@@ -568,6 +570,12 @@ impl JobsDb {
                 _ => {}
             }
         }
+        counts.not_sent = self.conn.query_row(
+            &format!("SELECT count(*) FROM event_outbox WHERE {NOT_SENT_CLAUSE}"),
+            params![STATUS_DELIVERED],
+            |row| row.get(0),
+        )?;
+        counts.delivered -= counts.not_sent;
         Ok(counts)
     }
 
@@ -1219,6 +1227,31 @@ fn event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EventOutboxRecord
     })
 }
 
+/// A delivered row that no endpoint took (no destination selected the event).
+const NOT_SENT_CLAUSE: &str = "status = ? AND NOT EXISTS (
+    SELECT 1 FROM event_deliveries d WHERE d.outbox_id = event_outbox.id)";
+
+/// The WHERE clause of a status filter and the one stored status it binds.
+/// `delivered` means an endpoint took the row; `not_sent` is the rest of the stored `delivered`.
+fn status_filter(status: &str) -> Result<(String, &'static str), ConfigDbError> {
+    let delivered_with = |not: &str| {
+        format!(
+            "status = ? AND {not}EXISTS (
+    SELECT 1 FROM event_deliveries d WHERE d.outbox_id = event_outbox.id)"
+        )
+    };
+    match status {
+        STATUS_DELIVERED => Ok((delivered_with(""), STATUS_DELIVERED)),
+        STATUS_NOT_SENT => Ok((NOT_SENT_CLAUSE.to_string(), STATUS_DELIVERED)),
+        STATUS_PENDING => Ok(("status = ?".to_string(), STATUS_PENDING)),
+        STATUS_IN_PROGRESS => Ok(("status = ?".to_string(), STATUS_IN_PROGRESS)),
+        STATUS_FAILED => Ok(("status = ?".to_string(), STATUS_FAILED)),
+        _ => Err(ConfigDbError::Other(format!(
+            "invalid event_outbox status: {status}"
+        ))),
+    }
+}
+
 fn validate_status(status: &str) -> Result<(), ConfigDbError> {
     if matches!(
         status,
@@ -1753,6 +1786,39 @@ mod tests {
             .unwrap();
         assert_eq!(failed.total, 1);
         assert_eq!(failed.rows[0].id, second);
+    }
+
+    #[test]
+    fn a_delivered_row_with_no_delivery_is_not_sent_in_counts_and_filters() {
+        let db = JobsDb::in_memory("test-pass").unwrap();
+        let sent = db.event_outbox_insert(&event_at(10, "sent")).unwrap();
+        let skipped = db.event_outbox_insert(&event_at(20, "skipped")).unwrap();
+        let pending = db.event_outbox_insert(&event_at(30, "pending")).unwrap();
+        db.event_delivery_record(sent, "ep", None, 100).unwrap();
+        db.event_outbox_mark_delivered(sent, 100).unwrap();
+        db.event_outbox_mark_delivered(skipped, 100).unwrap();
+
+        let counts = db.event_outbox_status_counts().unwrap();
+        assert_eq!(
+            (counts.delivered, counts.not_sent, counts.pending),
+            (1, 1, 1)
+        );
+        let ids = |status: &str| -> Vec<i64> {
+            let page = db
+                .event_outbox_list(EventOutboxListQuery {
+                    status: Some(status),
+                    limit: 10,
+                    offset: 0,
+                    sort: EventOutboxSort::Id,
+                    order: EventOutboxSortOrder::Asc,
+                })
+                .unwrap();
+            assert_eq!(page.total, page.rows.len() as i64, "{status}");
+            page.rows.iter().map(|r| r.id).collect()
+        };
+        assert_eq!(ids(STATUS_DELIVERED), vec![sent]);
+        assert_eq!(ids(STATUS_NOT_SENT), vec![skipped]);
+        assert_eq!(ids(STATUS_PENDING), vec![pending]);
     }
 
     #[test]

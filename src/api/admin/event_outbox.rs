@@ -8,7 +8,8 @@ use crate::api::admin::extract::{AdminJson, AdminQuery};
 use crate::event_delivery::known_status;
 use crate::event_outbox::{
     current_unix_seconds, EventOutboxListQuery as DbEventOutboxListQuery, EventOutboxRecord,
-    EventOutboxSort, EventOutboxSortOrder, EventOutboxStatusCounts,
+    EventOutboxSort, EventOutboxSortOrder, EventOutboxStatusCounts, STATUS_DELIVERED,
+    STATUS_NOT_SENT,
 };
 use axum::extract::State;
 use axum::Json;
@@ -131,8 +132,8 @@ pub async fn list(
     let rows = page
         .rows
         .into_iter()
-        .map(|record| {
-            let deliveries = deliveries
+        .map(|mut record| {
+            let deliveries: Vec<EndpointDeliveryView> = deliveries
                 .remove(&record.id)
                 .unwrap_or_default()
                 .into_iter()
@@ -145,6 +146,9 @@ pub async fn list(
                     updated_at: d.updated_at,
                 })
                 .collect();
+            if record.status == STATUS_DELIVERED && deliveries.is_empty() {
+                record.status = STATUS_NOT_SENT.to_string();
+            }
             EventOutboxRowView { record, deliveries }
         })
         .collect();

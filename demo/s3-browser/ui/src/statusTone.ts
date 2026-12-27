@@ -15,6 +15,9 @@ export function countTone(value: number, tone: Tone): Tone {
   return value > 0 ? tone : 'default';
 }
 
+/** The status as shown: the one stored word with an underscore reads "not sent". */
+export const eventStatusWord = (status: string): string => (status === 'not_sent' ? 'not sent' : status);
+
 /**
  * Tone for one event-log row. `pending` is the normal state of a new event,
  * so it is neutral until a delivery attempt fails (then it is retrying: amber).
@@ -23,6 +26,8 @@ export function eventStatusTone(status: string, attempts: number): Tone {
   switch (status) {
     case 'delivered':
       return 'success';
+    case 'not_sent':
+      return 'default';
     case 'failed':
       return 'error';
     case 'in_progress':
