@@ -6,7 +6,7 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useEventOutboxPage, usePurgeFailedEvents, useRequeueEvent, useRequeueEvents } from '../queries/eventOutbox';
 import { useIsNarrow } from '../useIsNarrow';
-import { ActionRow, BoxedGroup, SelectRow, SwitchRow } from '../kit/BoxedList';
+import { ActionRow, BoxedGroup, EmptyRow, PropertyRow, SelectRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
@@ -20,6 +20,7 @@ import { usePageWrites } from './useSettingWrite';
 import {
   attemptsText,
   deliveryText,
+  eventDestinationLines,
   eventLogParams,
   eventLogRequest,
   eventStatus,
@@ -64,12 +65,15 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
   const compact = useIsNarrow(BREAKPOINT.shell);
   const [running, setRunning] = useState<number | 'page' | null>(null);
   const [purging, setPurging] = useState(false);
+  const [detail, setDetail] = useState<number | null>(null);
   const loaded = useMemo(() => outbox.data?.rows ?? [], [outbox.data]);
   const rows = useMemo(() => filterEvents(loaded, view.q), [loaded, view.q]);
   const counts = outbox.data?.counts ?? NO_COUNTS;
   const total = outbox.data?.total ?? 0;
   const failedHere = rows.filter((r) => r.status === 'failed').map((r) => r.id);
   const now = outbox.dataUpdatedAt || Date.now();
+  const detailRow = detail === null ? undefined : loaded.find((r) => r.id === detail);
+  const destinations = detailRow ? eventDestinationLines(detailRow, now) : [];
 
   const go = (next: Partial<EventLogQuery>) => navigate(withParams(LIST_HREF, eventLogParams({ ...view, ...next })), { replace: true });
 
@@ -113,6 +117,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
     return (
       <span className="next-lines" title={r.claimed_by ? `${attemptsText(r)} · claimed by ${r.claimed_by}` : attemptsText(r)}>
         <StatusText tone={s.tone}>{s.text}</StatusText>
+        {compact && <span className="next-quiet">{nextStep(r, now)}</span>}
         {r.last_error ? (
           <span className={phone ? 'next-quiet next-wrap' : 'next-quiet kit-truncate next-cell-text'} data-truncate="" title={r.last_error}>{r.last_error}</span>
         ) : (
@@ -151,7 +156,12 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
       label: 'Actions',
       labelHidden: true,
       control: true,
-      render: (r) => (r.status === 'failed' ? <Button onPress={() => void requeue(r)} isPending={running === r.id}>{running === r.id ? 'Requeueing…' : 'Requeue'}</Button> : null),
+      render: (r) => (
+        <span className="next-cell-buttons">
+          {r.deliveries.length > 0 && <Button onPress={() => setDetail(r.id)}>Destinations</Button>}
+          {r.status === 'failed' && <Button onPress={() => void requeue(r)} isPending={running === r.id}>{running === r.id ? 'Requeueing…' : 'Requeue'}</Button>}
+        </span>
+      ),
     },
   ];
 
@@ -208,6 +218,17 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
           </BoxedGroup>
         )}
       </div>
+      {detailRow && (
+        <Dialog isOpen title={`Destinations of Event ${detailRow.id}`} onCancel={() => setDetail(null)}>
+          <p className="next-caption">{`${detailRow.bucket}/${detailRow.key}`}</p>
+          <BoxedGroup>
+            {destinations.map((d) => (
+              <PropertyRow key={d.id} label={d.name} value={<StatusText tone={d.tone}>{d.status}</StatusText>} below={d.text} />
+            ))}
+            {destinations.length === 0 && <EmptyRow>No destination has tried this event</EmptyRow>}
+          </BoxedGroup>
+        </Dialog>
+      )}
       <Dialog
         isOpen={purging}
         title={purgeText(counts.failed).title}

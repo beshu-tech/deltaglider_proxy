@@ -283,6 +283,71 @@ describe('Event log', () => {
     expect(http.callsTo('POST', '/_/api/admin/event-outbox/purge-failed')).toHaveLength(1);
   });
 
+  // R38-3: below the shell width the Occurred column is gone; the time of the next step moves under the status.
+  test('at 360 px a retrying row and a delivered row still show their next-try and delivered time', async () => {
+    const soon = Math.floor(Date.now() / 1000) + 40;
+    const done = Math.floor(Date.now() / 1000) - 20;
+    http.on(
+      'GET',
+      '/_/api/admin/event-outbox',
+      json(
+        answer(
+          [
+            event(1, 'pending', { attempts: 2, next_attempt_at: soon, last_error: 'webhook deadhook: Connection refused.' }),
+            event(2, 'delivered', { attempts: 1, delivered_at: done }),
+          ],
+          2,
+          0,
+        ),
+      ),
+    );
+    const width = window.innerWidth;
+    window.innerWidth = 360;
+    try {
+      screenOf(page());
+      const table = await screen.findByRole('table', { name: 'Events' });
+      const retrying = within(table).getByText('Retrying').closest('.next-lines') as HTMLElement;
+      expect(retrying).toHaveTextContent(/Next try in (39|40)s/);
+      expect(retrying).toHaveTextContent('Connection refused');
+      const delivered = within(table).getByText('Delivered').closest('.next-lines') as HTMLElement;
+      expect(delivered).toHaveTextContent(/Delivered (19|2\d)s ago/);
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  // R38-4: the per-destination state of an event, as the classic page shows it.
+  test('a row with deliveries opens a dialog of its destinations: who took it, who failed, with error and next try', async () => {
+    const soon = Math.floor(Date.now() / 1000) + 40;
+    const now = Math.floor(Date.now() / 1000);
+    const deliveries = [
+      { endpoint_id: 'a', label: 'webhook rcv', status: 'delivered', attempts: 1, last_error: null, updated_at: now - 30 },
+      { endpoint_id: 'b', label: 'slack slackdead', status: 'failed', attempts: 3, last_error: 'The host name was not found.', updated_at: now - 5 },
+      { endpoint_id: 'c', label: null, status: 'failed', attempts: 3, last_error: 'Connection refused', updated_at: now - 5 },
+    ];
+    http.on('GET', '/_/api/admin/event-outbox', json(answer([event(7, 'pending', { attempts: 3, next_attempt_at: soon, deliveries }), event(8, 'pending')], 2, 0)));
+    const user = userEvent.setup();
+    screenOf(page());
+    const table = await screen.findByRole('table', { name: 'Events' });
+    // Only an event with deliveries has a destination view.
+    expect(within(table).getAllByRole('button', { name: 'Destinations' })).toHaveLength(1);
+    await user.click(within(table).getByRole('button', { name: 'Destinations' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Destinations of Event 7' });
+    expect(within(dialog).queryByRole('button', { name: /^close$/i, description: undefined })).not.toBeNull();
+    const took = within(dialog).getByText('webhook rcv').closest('.kit-row') as HTMLElement;
+    expect(took).toHaveTextContent('Delivered');
+    expect(took).toHaveTextContent('1 attempt');
+    const failed = within(dialog).getByText('slack slackdead').closest('.kit-row') as HTMLElement;
+    expect(failed).toHaveTextContent('Failed');
+    expect(failed).toHaveTextContent('3 attempts');
+    expect(failed).toHaveTextContent(/Next try in (39|40)s/);
+    expect(failed).toHaveTextContent('The host name was not found');
+    const removed = within(dialog).getByText('A destination that is no longer configured').closest('.kit-row') as HTMLElement;
+    expect(removed).toHaveTextContent('Connection refused');
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Destinations of Event 7' })).toBeNull();
+  });
+
   test('no events at all: only Refresh Automatically remains', async () => {
     http.on('GET', '/_/api/admin/event-outbox', json(answer([], 0, 0)));
     screenOf(page());

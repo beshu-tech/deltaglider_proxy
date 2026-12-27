@@ -1,5 +1,5 @@
 // Pure logic of Settings › Event Log on the new interface: no React, no I/O.
-import type { DeliveryState, EventOutboxRecord, EventOutboxStatus } from '../adminApi';
+import type { DeliveryState, EndpointDelivery, EventOutboxRecord, EventOutboxStatus } from '../adminApi';
 import type { TableSort } from '../kit/logic';
 import type { StatusTone } from '../kit/Status';
 import { filterItems } from '../masterDetailFilter';
@@ -77,6 +77,35 @@ export function nextStep(r: EventOutboxRecord, now: number): string {
   if (r.status === 'failed') return 'Retries used up';
   if (r.next_attempt_at) return r.next_attempt_at * 1000 <= now ? 'Next try due now' : `Next try ${at(r.next_attempt_at, now)}`;
   return `Queued ${at(r.created_at, now)}`;
+}
+
+/** One destination of an event, for its detail dialog: who took the event, who failed, with the attempts, the next try and the error. */
+export interface DestinationLine {
+  id: string;
+  name: string;
+  status: 'Delivered' | 'Failed';
+  tone: StatusTone;
+  text: string;
+}
+
+/** The destinations of an event in the order the server sent them; a failed one of a retrying event shows the event's next try. */
+export function eventDestinationLines(r: EventOutboxRecord, now: number): DestinationLine[] {
+  return (r.deliveries ?? []).map((d: EndpointDelivery) => {
+    const facts = [plural(d.attempts, 'attempt')];
+    if (d.status === 'delivered') facts.push(at(d.updated_at, now));
+    else {
+      facts.push(`last try ${at(d.updated_at, now)}`);
+      if (r.status === 'pending' && r.next_attempt_at) facts.push(nextStep(r, now));
+    }
+    const error = d.last_error?.trim().replace(/\.$/, '');
+    return {
+      id: d.endpoint_id,
+      name: d.label ?? 'A destination that is no longer configured',
+      status: d.status === 'delivered' ? 'Delivered' : 'Failed',
+      tone: d.status === 'delivered' ? 'ok' : 'bad',
+      text: error ? `${facts.join(' · ')}. ${error}` : facts.join(' · '),
+    };
+  });
 }
 
 /** When the event happened. */
