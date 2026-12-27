@@ -11,10 +11,11 @@ import {
   type ImportBackupMode,
   type ImportBackupResult,
   type ImportIamMode,
+  type ImportNodeSettings,
   type SectionName,
 } from '../adminApi';
 import { isZipFile } from '../components/admin/backupFile';
-import { RESTORE_IAM_MODES, RESTORE_MODES, restoreSummaryLines } from '../components/admin/backupRestore';
+import { RESTORE_IAM_MODES, RESTORE_MODES, RESTORE_NODE_SETTINGS, restoreSummaryLines } from '../components/admin/backupRestore';
 import { YAML_SECTIONS } from '../configSections';
 import { iamChangeCount, iamChangeLines } from '../iamImportSummary';
 import { downgradeSentence, keepText } from '../encryptionDowngrade';
@@ -299,19 +300,21 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
   const modes = RESTORE_MODES.filter((m) => (zip ? !m.iam || !iamWritesOff : m.mode === 'iam-only' && !iamWritesOff));
   const [pick, setPick] = useState<ImportBackupMode | null>(null);
   const [iamPick, setIamPick] = useState<ImportIamMode>('replace');
+  const [nodePick, setNodePick] = useState<ImportNodeSettings>('keep');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A cancelled tick dialog is the user's choice, not a failure: a plain notice.
   const [notice, setNotice] = useState<string | null>(null);
   const mode = modes.find((m) => m.mode === pick)?.mode ?? modes[0]?.mode;
   const writesIam = RESTORE_MODES.find((m) => m.mode === mode)?.iam ?? false;
+  const writesConfig = zip && mode !== 'iam-only';
   const run = async () => {
     if (!mode || busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const result = zip ? await withStorageConfirm((c) => importBackup(file, mode, iamPick, c)) : await importBackup(await legacyBackupBody(file), 'iam-only', iamPick);
+      const result = zip ? await withStorageConfirm((c) => importBackup(file, mode, iamPick, nodePick, c)) : await importBackup(await legacyBackupBody(file), 'iam-only', iamPick);
       onDone(result, zip ? mode : 'iam-only');
       return;
     } catch (e) {
@@ -338,6 +341,9 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
           <RadioRows label="What to Restore" value={mode} options={modes.map((m) => ({ value: m.mode, label: m.label, subtitle: m.help }))} onChange={setPick} autoFocus />
           {writesIam && (
             <RadioRows label="Users, Groups and Providers That Exist Now" value={iamPick} options={RESTORE_IAM_MODES.map((m) => ({ value: m.iam, label: m.label, subtitle: m.help }))} onChange={setIamPick} />
+          )}
+          {writesConfig && (
+            <RadioRows label="Listen Address and TLS" value={nodePick} options={RESTORE_NODE_SETTINGS.map((m) => ({ value: m.node, label: m.label, subtitle: m.help }))} onChange={setNodePick} />
           )}
         </>
       ) : (

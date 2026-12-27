@@ -50,8 +50,10 @@ export interface ImportBackupResult {
   /** Policy rules kept with a condition the proxy cannot evaluate (contained: an
    *  Allow grants nothing, a Deny applies without its condition). Absent when none. */
   contained_rules?: string[];
-  /** Set when the restore kept the running bootstrap password although the backup holds another one: the reason. */
+  /** What a full restore said of the admin password: kept (with the reason) or now the password of the backup. */
   bootstrap_password?: string;
+  /** The bind settings of this node that the restore kept, one sentence each, with the value of the backup. Absent when none. */
+  node_settings?: string[];
   /** A restore that applied its config: the re-encrypt jobs it queued, then its config warnings. Absent when none. */
   warnings?: string[];
 }
@@ -64,6 +66,9 @@ export type ImportBackupMode = 'full' | 'preserve-bootstrap' | 'iam-only' | 'con
  * (what the backup lacks is kept; existing entries are not overwritten).
  */
 export type ImportIamMode = 'replace' | 'merge';
+
+/** Whether a restore keeps the listen address, TLS and thread settings of this node (`keep`) or takes those of the backup. */
+export type ImportNodeSettings = 'keep' | 'backup';
 
 interface ImportBackupErrorBody {
   error?: string;
@@ -163,12 +168,13 @@ export async function importBackup(
   data: Blob | File | Record<string, unknown>,
   mode: ImportBackupMode = 'full',
   iam: ImportIamMode = 'replace',
+  node: ImportNodeSettings = 'keep',
   confirm?: ConfirmHeaders
 ): Promise<ImportBackupResult> {
   const isBlob = data instanceof Blob;
   const body = isBlob ? data : JSON.stringify(data);
   const contentType = isBlob ? 'application/zip' : 'application/json';
-  const qs = new URLSearchParams({ mode, iam });
+  const qs = new URLSearchParams({ mode, iam, node_settings: node });
   const res = await adminFetch(
     `/api/admin/backup?${qs.toString()}`,
     'POST',

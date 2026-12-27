@@ -3360,6 +3360,138 @@ async fn backup_restore_of_another_password_ends_the_other_sessions() {
     assert!(session_valid(&admin, &ep).await);
 }
 
+/// The running `listen_addr` and the pending-restart list of the admin config view.
+async fn bind_view(admin: &reqwest::Client, ep: &str) -> (String, Value) {
+    let v: Value = admin
+        .get(format!("{ep}/_/api/admin/config"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    (
+        v["listen_addr"].as_str().unwrap().to_string(),
+        v["restart_pending"].clone(),
+    )
+}
+
+/// A backup of this node with another `listen_addr`, as another node would make it.
+async fn backup_with_other_listen_addr(
+    admin: &reqwest::Client,
+    ep: &str,
+    other: &str,
+) -> (Vec<u8>, String) {
+    let (own, _) = bind_view(admin, ep).await;
+    let zip = admin
+        .get(format!("{ep}/_/api/admin/backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let edited = common::edited_backup(&zip, |name, bytes| {
+        if name != "config.yaml" {
+            return bytes;
+        }
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains(&own), "the backup names {own}: {text}");
+        text.replace(&own, other).into_bytes()
+    });
+    (edited, own)
+}
+
+/// R35-1: a restore keeps the bind settings of this node. The listen address of
+/// the backup would stop the node at its next start ("Address already in use").
+#[tokio::test]
+async fn restore_keeps_the_listen_address_of_this_node() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let (zip, own) = backup_with_other_listen_addr(&admin, &ep, "127.0.0.1:59981").await;
+    let resp =
+        common::restore_confirmed(&admin, &format!("{ep}/_/api/admin/backup?mode=full"), zip).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    let (after, pending) = bind_view(&admin, &ep).await;
+    assert_eq!(after, own, "the node keeps its own listen address");
+    assert_eq!(pending, json!([]), "nothing waits for a restart");
+    let kept = body["node_settings"].to_string();
+    assert!(
+        kept.contains("listen address") && kept.contains(&own) && kept.contains("127.0.0.1:59981"),
+        "the result says what was kept and what the backup had: {body}"
+    );
+    assert!(
+        !body["warnings"].to_string().contains("restart required"),
+        "{body}"
+    );
+}
+
+/// R35-1 + R35-7: the admin asks for the settings of the backup; the result says
+/// so in plain words ("The listen address", never the setting name).
+#[tokio::test]
+async fn restore_can_take_the_listen_address_of_the_backup() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let (zip, own) = backup_with_other_listen_addr(&admin, &ep, "127.0.0.1:59982").await;
+    let resp = common::restore_confirmed(
+        &admin,
+        &format!("{ep}/_/api/admin/backup?mode=full&node_settings=backup"),
+        zip,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    let (after, pending) = bind_view(&admin, &ep).await;
+    assert_eq!(after, "127.0.0.1:59982");
+    assert_ne!(after, own);
+    assert_eq!(pending, json!(["listen_addr"]));
+    let warnings = body["warnings"].to_string();
+    assert!(
+        warnings.contains("listen address changed to 127.0.0.1:59982")
+            && !warnings.contains("listen_addr"),
+        "{body}"
+    );
+}
+
+/// R35-2: a restore that takes the admin password of the backup says so.
+#[tokio::test]
+async fn restore_says_when_the_admin_password_changed() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let zip = admin
+        .get(format!("{ep}/_/api/admin/backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let r = admin
+        .put(format!("{ep}/_/api/admin/password"))
+        .json(&json!({ "current_password": common::TEST_BOOTSTRAP_PASSWORD, "new_password": "a-new-strong-password-1" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/backup?mode=full"))
+        .header("content-type", "application/zip")
+        .body(zip)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(
+        body["bootstrap_password"], "The admin password is now the password of the backup.",
+        "{body}"
+    );
+}
+
 async fn set_enabled(
     client: &reqwest::Client,
     ep: &str,

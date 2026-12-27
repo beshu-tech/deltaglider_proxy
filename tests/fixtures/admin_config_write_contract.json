@@ -249,7 +249,7 @@
       "ok": true,
       "requires_restart": true,
       "restart_reasons": [
-        "blocking_threads changed — restart required"
+        "blocking thread count changed — restart required"
       ]
     },
     "etag": false,

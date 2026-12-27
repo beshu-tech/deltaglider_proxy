@@ -15,6 +15,7 @@ import {
   legacyBackupBody,
   type ImportBackupMode,
   type ImportIamMode,
+  type ImportNodeSettings,
 } from '../adminApi';
 import { withStorageConfirm } from '../confirmBroker';
 import { ConfirmableRefusal } from '../errorHandling';
@@ -36,10 +37,10 @@ export function useBackupImportExport() {
   }, []);
 
   const runBackupImport = useCallback(
-    async (file: File, mode: ImportBackupMode, iam: ImportIamMode = 'replace') => {
+    async (file: File, mode: ImportBackupMode, iam: ImportIamMode = 'replace', node: ImportNodeSettings = 'keep') => {
     try {
       const result = isZipFile(file)
-        ? await withStorageConfirm((c) => importBackup(file, mode, iam, c))
+        ? await withStorageConfirm((c) => importBackup(file, mode, iam, node, c))
         : await importBackup(await legacyBackupBody(file), 'iam-only', iam);
       // The page reloads to pick up the restored state; a toast followed by
       // an immediate reload was never seen, so the outcome waits for an OK.

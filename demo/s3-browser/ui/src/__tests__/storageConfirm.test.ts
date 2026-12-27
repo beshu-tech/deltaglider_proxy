@@ -201,8 +201,8 @@ const WRITERS: Array<[string, string, RegExp]> = [
   ['hooks/useSetupWizard.ts', 'useSetupWizard', /withStorageConfirm\(\(c\) => applySetup\(/],
   ['applySection.ts', 'dryRunSection', /confirmLoop\(\(c\) => validateSection</],
   ['next/settingWrite.ts', 'sectionListTarget', /put: \(value, version\) => applySection\(/],
-  ['hooks/useBackupImportExport.ts', 'useBackupImportExport', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iam, c\)\)/],
-  ['next/SystemYamlDialogs.tsx', 'RestoreBackupDialog', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iamPick, c\)\)/],
+  ['hooks/useBackupImportExport.ts', 'useBackupImportExport', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iam, node, c\)\)/],
+  ['next/SystemYamlDialogs.tsx', 'RestoreBackupDialog', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iamPick, nodePick, c\)\)/],
 ];
 test.each(WRITERS)('%s %s answers storage refusals through the confirm loop', (file, fn, pattern) => {
   expect(body(file, fn)).toMatch(pattern);

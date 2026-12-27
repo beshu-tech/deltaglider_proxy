@@ -1258,6 +1258,8 @@ pub(crate) struct RestoreWrite<'a> {
     pub env_refs_seen: &'a crate::config::EnvRefs,
     /// The IAM mode the restore's IAM snapshot saw; the live one must still be it.
     pub iam_mode_seen: crate::config_sections::IamMode,
+    /// Whether the restore keeps the bind settings of this node over those of the backup.
+    pub keep_node_settings: bool,
 }
 
 /// Which step of [`run_restore`] refused.
@@ -1315,6 +1317,8 @@ pub(crate) struct RestoreCommitted {
     /// The document version the commit left.
     pub version_after: String,
     pub warnings: Vec<String>,
+    /// The bind settings of this node that the restore kept, one sentence each.
+    pub kept_node_settings: Vec<String>,
     /// The conversions the commit opened (not queued: the caller decides).
     pub conversions: Vec<ConversionStarted>,
     /// The engine that opened them.
@@ -1426,7 +1430,7 @@ fn refused_restore_write(step: RestoreStep, r: Rejection, refs: &ScrubMap) -> Re
 /// is final; this function runs only the OIDC discoveries after the guard.
 pub(crate) async fn run_restore(
     state: &Arc<AdminState>,
-    write: RestoreWrite<'_>,
+    mut write: RestoreWrite<'_>,
     edit: Option<impl FnOnce(&mut Config)>,
 ) -> Result<RestoreCommitted, RestoreWriteError> {
     let headers = write.headers;
@@ -1458,6 +1462,12 @@ pub(crate) async fn run_restore(
         ));
     }
     let old = cfg.clone();
+    let kept_node_settings = match write.doc.as_mut() {
+        Some(doc) if write.keep_node_settings => {
+            crate::config::StartupBinding::keep_own(&old, &mut doc.incoming)
+        }
+        _ => Vec::new(),
+    };
     let current = super::version::config_version(&cfg, None);
     if write.doc.is_some() && super::version::if_match_conflicts(headers, &current, &None) {
         return Err(moved(
@@ -1562,6 +1572,7 @@ pub(crate) async fn run_restore(
         old,
         new_iam_mode,
         version_after,
+        kept_node_settings,
         warnings: all
             .into_iter()
             .map(|w| crate::config::scrub_env_values(&w, &refs))
@@ -1985,7 +1996,10 @@ mod tests {
             Mode::DryRun,
         );
         let p = prepare(&old, built(new), &w).unwrap();
-        assert_eq!(p.restart, ["blocking_threads changed — restart required"]);
+        assert_eq!(
+            p.restart,
+            ["blocking thread count changed — restart required"]
+        );
         let diff = p.diff.unwrap();
         assert!(diff["advanced"]["blocking_threads"].is_object(), "{diff}");
     }

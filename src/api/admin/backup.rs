@@ -118,6 +118,19 @@ pub struct ImportQuery {
     /// `replace` (default: point-in-time) or `merge` (keep existing rows).
     #[serde(default)]
     iam: IamRestoreMode,
+    /// `keep` (default) or `backup`: which bind settings (listen address, TLS, threads, sync bucket) apply.
+    #[serde(default)]
+    node_settings: NodeSettings,
+}
+
+/// Whose bind settings a config restore applies. A node keeps its own by default: the listen
+/// address of a backup from another node can fail the next start with "Address already in use".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+enum NodeSettings {
+    #[default]
+    Keep,
+    Backup,
 }
 
 /// Explicit restore scope for zip imports.
@@ -757,8 +770,14 @@ pub async fn import_backup(
             connect_info.as_ref().map(|ci| ci.0.ip()),
         );
         let authority = BootstrapAuthority::of_request(&state, &headers, client_ip);
-        return import_zip_full_backup(state, headers, body, query.mode, query.iam, authority)
-            .await;
+        return import_zip_full_backup(
+            state,
+            headers,
+            body,
+            (query.mode, query.iam, query.node_settings),
+            authority,
+        )
+        .await;
     }
 
     if query.mode == ImportMode::ConfigOnly {
@@ -1294,10 +1313,13 @@ enum BootstrapRestore {
 }
 
 impl BootstrapRestore {
-    /// The sentence for the import answer when the backup's hash was kept.
+    /// The sentence for the import answer when the admin password changed or the backup's hash was kept.
     fn note(&self) -> Option<String> {
         match self {
-            BootstrapRestore::Keep | BootstrapRestore::Adopt(_) => None,
+            BootstrapRestore::Keep => None,
+            BootstrapRestore::Adopt(_) => {
+                Some("The admin password is now the password of the backup.".to_string())
+            }
             BootstrapRestore::EnvPinned(var) => Some(format!(
                 "The bootstrap password was kept: {var} sets it at every start."
             )),
@@ -1586,8 +1608,7 @@ async fn import_zip_full_backup(
     state: Arc<AdminState>,
     headers: HeaderMap,
     body: Bytes,
-    mode: ImportMode,
-    iam_mode: IamRestoreMode,
+    (mode, iam_mode, node_settings): (ImportMode, IamRestoreMode, NodeSettings),
     authority: Option<BootstrapAuthority>,
 ) -> Result<Json<ImportResult>, BackupImportError> {
     tracing::info!(
@@ -1664,6 +1685,7 @@ async fn import_zip_full_backup(
         &state,
         &headers,
         mode,
+        node_settings,
         parts.yaml,
         parts.secrets.as_ref(),
         authority.as_ref(),
@@ -1749,6 +1771,7 @@ async fn import_zip_full_backup(
             tracing::info!("Full-backup import: {w}");
         }
         iam_result.0.warnings = restored_warnings(&c.conversions, c.warnings);
+        iam_result.0.node_settings = c.kept_node_settings;
     }
 
     audit_log(
@@ -1932,6 +1955,7 @@ async fn restore_config(
     state: &Arc<AdminState>,
     headers: &HeaderMap,
     mode: ImportMode,
+    node_settings: NodeSettings,
     yaml: Option<String>,
     secrets: Option<&BackupSecrets>,
     authority: Option<&BootstrapAuthority>,
@@ -2008,6 +2032,7 @@ async fn restore_config(
         doc,
         env_refs_seen: &running,
         iam_mode_seen,
+        keep_node_settings: node_settings == NodeSettings::Keep,
     };
     match crate::api::admin::config::run_restore(state, write, edit).await {
         Ok(c) => {
@@ -3022,7 +3047,11 @@ storage:
         assert_eq!(f(Some("$2b$a"), Some("$2b$a"), None), Keep);
         assert_eq!(f(Some("$2b$a"), None, None), Keep);
         assert!(NotAuthorised.note().unwrap().contains("bootstrap password"));
-        assert!(Keep.note().is_none() && Adopt("x".into()).note().is_none());
+        assert!(Keep.note().is_none());
+        assert_eq!(
+            Adopt("x".into()).note().as_deref(),
+            Some("The admin password is now the password of the backup.")
+        );
     }
 
     #[test]

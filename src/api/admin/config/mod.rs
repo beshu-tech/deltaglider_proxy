@@ -1279,7 +1279,7 @@ mod preserve_tests {
         assert!(
             requires_restart_warnings(&base, &tls)
                 .iter()
-                .any(|w| w.contains("tls")),
+                .any(|w| w.contains("TLS settings")),
             "a TLS change must emit a restart-required warning"
         );
 
@@ -1288,7 +1288,7 @@ mod preserve_tests {
         assert!(
             requires_restart_warnings(&base, &sync)
                 .iter()
-                .any(|w| w.contains("config_sync_bucket")),
+                .any(|w| w.contains("config sync bucket")),
             "a config_sync_bucket change must emit a restart-required warning"
         );
 
@@ -1306,7 +1306,7 @@ mod preserve_tests {
         assert!(
             requires_restart_warnings(&base, &bt)
                 .iter()
-                .any(|w| w.contains("blocking_threads")),
+                .any(|w| w.contains("blocking thread count")),
             "a blocking_threads change must emit a restart-required warning"
         );
         let mut live = base.clone();

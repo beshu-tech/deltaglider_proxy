@@ -1,5 +1,5 @@
 /** The restore choices of a full backup and the words of its result. Pure. */
-import type { ImportBackupMode, ImportBackupResult, ImportIamMode } from '../../adminApi';
+import type { ImportBackupMode, ImportBackupResult, ImportIamMode, ImportNodeSettings } from '../../adminApi';
 
 const n = (x: number) => x.toLocaleString('en-US');
 
@@ -42,6 +42,20 @@ export const RESTORE_IAM_MODES: { iam: ImportIamMode; label: string; help: strin
     iam: 'merge',
     label: 'Merge (keep existing)',
     help: 'Entries that the backup does not hold are kept. Entries that exist now are not overwritten; only missing ones are added.',
+  },
+];
+
+/** Whether a restore that writes the config keeps the bind settings of this node. */
+export const RESTORE_NODE_SETTINGS: { node: ImportNodeSettings; label: string; help: string }[] = [
+  {
+    node: 'keep',
+    label: "Keep this node's listen address and TLS settings",
+    help: 'The listen address, TLS and thread settings of this node stay as they are. A backup from another node cannot make this node fail to start.',
+  },
+  {
+    node: 'backup',
+    label: 'Take the listen address and TLS settings of the backup',
+    help: 'This node uses the settings of the backup after the next restart.',
   },
 ];
 
@@ -109,6 +123,7 @@ export function restoreSummaryLines(result: ImportBackupResult, mode: ImportBack
   if (result.bootstrap_password) {
     lines.push(result.bootstrap_password);
   }
+  lines.push(...(result.node_settings ?? []));
   // The restored config's jobs and warnings, each as a sentence.
   for (const w of result.warnings ?? []) lines.push(`${w.charAt(0).toUpperCase()}${w.slice(1)}${/[.!?]$/.test(w) ? '' : '.'}`);
   // A config-only result is one sentence: its Reload button is the next step.

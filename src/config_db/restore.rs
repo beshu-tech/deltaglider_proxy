@@ -130,10 +130,14 @@ pub struct ImportResult {
     /// another user). The caller ends the OAuth sessions bound to them.
     #[serde(skip)]
     pub stale_user_ids: Vec<i64>,
-    /// Set when a full restore kept the running bootstrap password although
-    /// the backup holds another one, with the reason.
+    /// Set when a full restore replaced the admin password with the one of the
+    /// backup, or kept the running one although the backup holds another (with the reason).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bootstrap_password: Option<String>,
+    /// The bind settings of this node (listen address, TLS, threads, sync bucket) that a
+    /// config restore kept, one sentence each with the value of the backup.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub node_settings: Vec<String>,
     /// What a full restore that applied its config asks the admin to know:
     /// the re-encrypt jobs it queued, then its config warnings.
     #[serde(skip_serializing_if = "Vec::is_empty")]

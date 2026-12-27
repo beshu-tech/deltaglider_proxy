@@ -22,11 +22,27 @@ describe('RestoreBackupModal', () => {
     renderWithQuery(<RestoreBackupModal file={file} onCancel={() => {}} onRestore={onRestore} />);
     expect(screen.getByText(/Entries that the backup does not hold are deleted/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Restore' }));
-    expect(onRestore).toHaveBeenLastCalledWith(file, 'preserve-bootstrap', 'replace');
+    expect(onRestore).toHaveBeenLastCalledWith(file, 'preserve-bootstrap', 'replace', 'keep');
 
     await user.click(screen.getByRole('radio', { name: /Merge \(keep existing\)/ }));
     await user.click(screen.getByRole('button', { name: 'Restore' }));
-    expect(onRestore).toHaveBeenLastCalledWith(file, 'preserve-bootstrap', 'merge');
+    expect(onRestore).toHaveBeenLastCalledWith(file, 'preserve-bootstrap', 'merge', 'keep');
+  });
+
+  test('the settings of this node are kept by default, and the backup\'s can be picked', async () => {
+    const user = userEvent.setup();
+    const onRestore = vi.fn();
+    renderWithQuery(<RestoreBackupModal file={file} onCancel={() => {}} onRestore={onRestore} />);
+    await user.click(screen.getByRole('radio', { name: /Take the listen address and TLS settings of the backup/ }));
+    await user.click(screen.getByRole('button', { name: 'Restore' }));
+    expect(onRestore).toHaveBeenLastCalledWith(file, 'preserve-bootstrap', 'replace', 'backup');
+  });
+
+  test('users and groups only never offers the node settings', async () => {
+    const user = userEvent.setup();
+    renderWithQuery(<RestoreBackupModal file={file} onCancel={() => {}} onRestore={() => {}} />);
+    await user.click(screen.getByRole('radio', { name: /Users and groups only/ }));
+    expect(screen.queryByRole('radio', { name: /listen address/ })).not.toBeInTheDocument();
   });
 
   test('config only does not offer the IAM choice', async () => {

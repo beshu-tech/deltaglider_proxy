@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { Button, Radio, Space, Typography } from 'antd';
 import { Alert } from '../Alert';
 import { GuardedModal, GuardedCancel } from '../GuardedModal';
-import type { ImportBackupMode, ImportIamMode } from '../../adminApi';
+import type { ImportBackupMode, ImportIamMode, ImportNodeSettings } from '../../adminApi';
 import { useIamMode } from '../../queries/config';
-import { RESTORE_IAM_MODES, RESTORE_MODES } from './backupRestore';
+import { RESTORE_IAM_MODES, RESTORE_MODES, RESTORE_NODE_SETTINGS } from './backupRestore';
 
 const { Text } = Typography;
 
@@ -12,7 +12,7 @@ interface Props {
   /** The picked zip; the modal is open while it is set. */
   file: File | null;
   onCancel: () => void;
-  onRestore: (file: File, mode: ImportBackupMode, iam: ImportIamMode) => void;
+  onRestore: (file: File, mode: ImportBackupMode, iam: ImportIamMode, node: ImportNodeSettings) => void;
 }
 
 /**
@@ -36,6 +36,8 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
     pick && pick.file === file && modes.some((m) => m.mode === pick.mode) ? pick.mode : modes[0].mode;
   const [iamPick, setIamPick] = useState<{ file: File | null; iam: ImportIamMode } | null>(null);
   const iam: ImportIamMode = iamPick && iamPick.file === file ? iamPick.iam : 'replace';
+  const [nodePick, setNodePick] = useState<{ file: File | null; node: ImportNodeSettings } | null>(null);
+  const node: ImportNodeSettings = nodePick && nodePick.file === file ? nodePick.node : 'keep';
   const writesIam = RESTORE_MODES.find((m) => m.mode === mode)?.iam ?? false;
 
   return (
@@ -49,7 +51,7 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
           key="restore"
           type="primary"
           danger={mode === 'full' || (writesIam && iam === 'replace')}
-          onClick={() => file && onRestore(file, mode, iam)}
+          onClick={() => file && onRestore(file, mode, iam, node)}
         >
           Restore
         </Button>,
@@ -90,6 +92,29 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
             ))}
           </Space>
         </Radio.Group>
+        {mode !== 'iam-only' && (
+          <>
+            <Text strong>Listen address and TLS</Text>
+            <Radio.Group
+              value={node}
+              onChange={(e) => setNodePick({ file, node: e.target.value })}
+              style={{ width: '100%' }}
+              aria-label="Listen address and TLS"
+            >
+              <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+                {RESTORE_NODE_SETTINGS.map((m) => (
+                  <Radio key={m.node} value={m.node}>
+                    <Text strong>{m.label}</Text>
+                    <br />
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {m.help}
+                    </Text>
+                  </Radio>
+                ))}
+              </Space>
+            </Radio.Group>
+          </>
+        )}
         {writesIam && (
           <>
             <Text strong>Users, groups and OIDC providers that exist now</Text>
