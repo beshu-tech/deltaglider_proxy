@@ -349,7 +349,7 @@ pub(crate) async fn execute_delete_phases(
         resume: job.cursor.clone(),
         // The cursor only moves forward: no page budget.
         max_pages: u32::MAX,
-        tries: Some(format!("{}:{}", job.id, job.created_at)),
+        tries: Some(super::walk_scope(job.id, job.created_at)),
         ..ObjectWalk::new(&name, OnBudget::Report)
     }
     .run(&mut step)

@@ -174,8 +174,8 @@ pub(crate) enum ItemOutcome {
     Copied(Box<FileMetadata>),
     /// Its destination is its own source: nothing to write.
     InPlace,
-    /// A move resumed after its delete: the source is gone and the
-    /// destination holds the object.
+    /// A move whose source is gone and whose destination holds the object: this job deleted it
+    /// in an earlier try, or a client did before the job. Counted as moved; deletes nothing.
     AlreadyMoved,
     /// Not copied: `no_overwrite`, and the destination holds another object.
     Exists,
@@ -268,10 +268,6 @@ pub(crate) async fn execute_transfer_phases(
     }
     .run(&mut step)
     .await;
-    // A transient stop keeps the set: the next run of this process needs it.
-    if !matches!(&ended, Err(Stop::FailedTransient(_) | Stop::Deferred(_))) {
-        Landed::forget(&scope);
-    }
     ended.map(|_| ())
 }
 
@@ -752,7 +748,7 @@ async fn copy_one(
 
 /// The name of a job's walk in the process-wide try and landing tables.
 fn tries_scope(job: &JobRun) -> String {
-    format!("{}:{}", job.id, job.created_at)
+    super::walk_scope(job.id, job.created_at)
 }
 
 type LandedSet = std::collections::HashSet<(String, String)>;
@@ -778,7 +774,7 @@ impl Landed<'_> {
             .insert((self.0.to_string(), dest_key.to_string()));
     }
 
-    fn forget(scope: &str) {
+    pub(crate) fn forget(scope: &str) {
         LANDED.lock().retain(|(s, _)| s != scope);
     }
 }
@@ -1464,6 +1460,81 @@ mod tests {
             }
         }
 
+        fn unique_created_at() -> i64 {
+            static N: std::sync::atomic::AtomicI64 =
+                std::sync::atomic::AtomicI64::new(4_000_000_000);
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        }
+
+        /// A job that ends leaves no try count and no landed copy in the process: settled as
+        /// failed (the last transient stop), cancelled while it waits, or cancelled with a
+        /// runner that died.
+        #[tokio::test]
+        async fn an_ended_job_leaves_no_try_or_landing_behind() {
+            use crate::config_db::job_store::RunStatus;
+            use crate::jobs::{count_try, forget_tries};
+            for how in [
+                "failed",
+                "cancelled in the queue",
+                "cancelled after the runner died",
+            ] {
+                let db = crate::config_db::JobsDb::in_memory("t").unwrap();
+                let p = transfer("moved/", vec![item("src/a.txt", "a.txt")]);
+                let id = db
+                    .jobs()
+                    .oneoff_create(
+                        MOVE,
+                        "b",
+                        PHASE,
+                        Some(&serde_json::to_string(&p).unwrap()),
+                        "admin",
+                        1,
+                    )
+                    .unwrap()
+                    .unwrap();
+                db.conn
+                    .execute(
+                        "UPDATE job_runs SET created_at = ?1 WHERE id = ?2",
+                        rusqlite::params![unique_created_at(), id],
+                    )
+                    .unwrap();
+                let created = db.jobs().run(id).unwrap().unwrap().created_at;
+                let scope = crate::maintenance::walk_scope(id, created);
+                let purge = format!("purge:{scope}");
+                count_try(&scope, "item:src/a.txt");
+                count_try(&purge, "v");
+                Landed(&scope).add("moved/a.txt");
+                let now = crate::config_db::job_store::current_unix_seconds();
+                match how {
+                    "failed" => {
+                        db.jobs()
+                            .oneoff_claim_next(None, "w", now, 60)
+                            .unwrap()
+                            .unwrap();
+                        db.jobs()
+                            .oneoff_finish(id, RunStatus::Failed, None)
+                            .unwrap();
+                    }
+                    "cancelled in the queue" => {
+                        db.jobs().oneoff_request_cancel(id).unwrap();
+                    }
+                    _ => {
+                        db.jobs()
+                            .oneoff_claim_next(None, "w", now - 1000, 60)
+                            .unwrap()
+                            .unwrap();
+                        db.jobs().oneoff_request_cancel(id).unwrap();
+                        db.jobs().oneoff_requeue_abandoned().unwrap();
+                    }
+                }
+                assert!(!Landed(&scope).has("moved/a.txt"), "{how}");
+                assert_eq!(count_try(&scope, "item:src/a.txt"), 1, "{how}");
+                assert_eq!(count_try(&purge, "v"), 1, "{how}");
+                forget_tries(&scope);
+                forget_tries(&purge);
+            }
+        }
+
         /// The try counts of a walk are process-wide and named by job id: one rig at a time.
         static ONE_RIG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -1500,6 +1571,13 @@ mod tests {
                             1,
                         )
                         .unwrap()
+                        .unwrap();
+                    // A scope of its own: a job that ends in another test forgets only its own.
+                    db.conn
+                        .execute(
+                            "UPDATE job_runs SET created_at = ?1 WHERE id = ?2",
+                            rusqlite::params![unique_created_at(), id],
+                        )
                         .unwrap();
                     db.jobs()
                         .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)

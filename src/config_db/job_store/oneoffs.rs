@@ -576,7 +576,7 @@ impl JobStore<'_> {
         note: Option<&str>,
     ) -> Result<(), ConfigDbError> {
         let now = current_unix_seconds();
-        self.conn().execute(
+        let n = self.conn().execute(
             &format!(
                 "UPDATE job_runs
                     SET status = ?1, note = ?2, finished_at = ?3, updated_at = ?3,
@@ -586,6 +586,9 @@ impl JobStore<'_> {
             ),
             params![status, note, now, id],
         )?;
+        if n > 0 {
+            forget_ended(self.conn(), id);
+        }
         Ok(())
     }
 
@@ -773,6 +776,11 @@ impl JobStore<'_> {
         let now = current_unix_seconds();
         let lapsed = "(lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at < ?1)";
         let ev = RunEvent::Abandoned;
+        let cancelling = ended_ids(
+            self.conn(),
+            &format!("{ONEOFF} AND status = 'cancelling' AND kind != 'migrate' AND {lapsed}"),
+            now,
+        );
         self.conn().execute(
             &format!(
                 "UPDATE job_runs
@@ -783,6 +791,9 @@ impl JobStore<'_> {
             ),
             params![now],
         )?;
+        for id in cancelling {
+            forget_ended(self.conn(), id);
+        }
         let n = self.conn().execute(
             &format!(
                 "UPDATE job_runs
@@ -865,6 +876,26 @@ fn update_progress(
     Ok(())
 }
 
+/// The ids of the rows that `condition` selects (`?1` = now).
+fn ended_ids(conn: &rusqlite::Connection, condition: &str, now: i64) -> Vec<i64> {
+    let Ok(mut stmt) = conn.prepare(&format!("SELECT id FROM job_runs WHERE {condition}")) else {
+        return Vec::new();
+    };
+    stmt.query_map(params![now], |r| r.get(0))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+}
+
+/// A one-off ended: the process forgets what it kept of its walks.
+fn forget_ended(conn: &rusqlite::Connection, id: i64) {
+    let created = conn.query_row("SELECT created_at FROM job_runs WHERE id = ?", [id], |r| {
+        r.get::<_, i64>(0)
+    });
+    if let Ok(created_at) = created {
+        crate::maintenance::forget_ended_job(id, created_at);
+    }
+}
+
 /// The statements of [`JobStore::oneoff_request_cancel`].
 fn request_cancel(conn: &rusqlite::Connection, id: i64) -> Result<CancelOutcome, ConfigDbError> {
     let now = current_unix_seconds();
@@ -878,6 +909,7 @@ fn request_cancel(conn: &rusqlite::Connection, id: i64) -> Result<CancelOutcome,
         params![now, id],
     )?;
     if n > 0 {
+        forget_ended(conn, id);
         return Ok(CancelOutcome::CancelledImmediately);
     }
     let n = conn.execute(

@@ -1406,7 +1406,7 @@ async fn purge_plaintext_versions(
             persist(db, job, PURGE_PHASE, c, Some(&cursor.token())).await;
         },
         db,
-        scope: format!("purge:{}:{}", job.id, job.created_at),
+        scope: format!("purge:{}", super::walk_scope(job.id, job.created_at)),
         job_id: job.id,
         bucket: &job.bucket,
     };
@@ -2018,7 +2018,7 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
     let name = format!("maintenance: job #{} objects", job.id);
     crate::jobs::ObjectWalk {
         concurrency: V::CONCURRENCY,
-        tries: Some(format!("{}:{}", job.id, job.created_at)),
+        tries: Some(super::walk_scope(job.id, job.created_at)),
         ..phase_walk(&holder, &name, resume, &budget)
     }
     .run(&mut step)

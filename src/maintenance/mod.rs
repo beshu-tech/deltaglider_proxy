@@ -40,6 +40,20 @@
 //! already have. The leader lease prevents double-running on one
 //! instance's DB, nothing more.
 
+/// The name of a one-off job's walk in the process-wide try and landing tables.
+pub(crate) fn walk_scope(id: i64, created_at: i64) -> String {
+    format!("{id}:{created_at}")
+}
+
+/// A one-off job ended: drop what this process remembers of its walks (item tries, landed
+/// copies). The job store calls it at every move to an ended status, so no end path leaks.
+pub(crate) fn forget_ended_job(id: i64, created_at: i64) {
+    let scope = walk_scope(id, created_at);
+    crate::jobs::forget_tries(&format!("purge:{scope}"));
+    crate::jobs::forget_tries(&scope);
+    bulk_copy::Landed::forget(&scope);
+}
+
 pub mod backfill;
 pub mod bulk_copy;
 pub mod conversion;
