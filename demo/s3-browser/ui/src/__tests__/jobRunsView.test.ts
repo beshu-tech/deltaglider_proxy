@@ -248,6 +248,14 @@ describe('notes', () => {
     expect(runNote(run())).toBeNull();
   });
 
+  test('a rule run in progress shows its latest failed object, so a throttled destination is visible', () => {
+    const rule = { kind: 'replication', rule: 'r37-thr', trigger: 'continuous', last_error: 'destination store failed: the backend was busy' };
+    expect(runNote(run({ ...rule, status: 'running' }))).toEqual({ text: 'Latest failure: Destination store failed: the backend was busy.', tone: 'warn' });
+    expect(runNote(run({ ...rule, status: 'running', last_error: null }))).toBeNull();
+    // A one-off that works again keeps its status words only.
+    expect(runNote(run({ status: 'running', last_error: 'The backend is busy. Retry 1 of 5' }))).toBeNull();
+  });
+
   test('R33-6: a note of several sentences keeps its final full stop, one sentence loses it', () => {
     const two = 'The migration stopped. Start it again with the option on, or empty the destination bucket first.';
     expect(runNote(run({ status: 'failed', last_error: two }))?.text).toBe(two);

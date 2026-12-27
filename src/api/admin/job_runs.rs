@@ -235,7 +235,7 @@ pub async fn list_runs(
         limit: limit + 1,
     };
 
-    let (rows, blockers) = {
+    let (rows, blockers, failures) = {
         let db = state
             .jobs_db
             .as_ref()
@@ -244,7 +244,8 @@ pub async fn list_runs(
             .await;
         let rows = db.jobs().runs_page(&filter)?;
         let blockers = blockers_of(&db, &rows)?;
-        (rows, blockers)
+        let failures = active_run_failures(&db, &rows)?;
+        (rows, blockers, failures)
     };
     let more = rows.len() > limit;
     let next = if more {
@@ -255,12 +256,34 @@ pub async fn list_runs(
     let runs = rows
         .into_iter()
         .take(limit)
-        .filter_map(|r| run_view(r, &repl_rules, &lc_rules, &blockers))
+        .filter_map(|r| {
+            let id = r.id;
+            let mut view = run_view(r, &repl_rules, &lc_rules, &blockers)?;
+            view.job.last_error = failures.get(&id).cloned();
+            Some(view)
+        })
         .collect();
     Ok(Json(RunsPage {
         runs,
         next_cursor: next.map(Cursor::format),
     }))
+}
+
+/// The newest failure of each active rule run, by run id: a run in progress shows why its objects fail.
+fn active_run_failures(
+    db: &crate::config_db::JobsDb,
+    rows: &[JobRun],
+) -> Result<std::collections::HashMap<i64, String>, AdminError> {
+    let mut out = std::collections::HashMap::new();
+    for r in rows.iter().filter(|r| r.status.is_active()) {
+        let (Some(rule), Some(kind)) = (r.rule.as_deref(), RuleKind::parse(&r.kind)) else {
+            continue;
+        };
+        if let (_, Some(last)) = db.jobs().rule_run_failure_summary(kind, rule, r.id)? {
+            out.insert(r.id, last);
+        }
+    }
+    Ok(out)
 }
 
 /// The list entry of one run; `None` for a rule run whose rule is gone.
@@ -401,6 +424,46 @@ mod tests {
             r.rule = Some("nightly".into());
             assert_eq!(run_origin(&r), (want, None));
         }
+    }
+
+    /// A run in progress carries its newest failure; a settled run and a one-off carry none.
+    #[test]
+    fn an_active_rule_run_carries_its_newest_failure() {
+        use crate::config_db::job_store::FailureInsert;
+        let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+        let jobs = db.jobs();
+        jobs.rule_ensure(RuleKind::Replication, "r", 100).unwrap();
+        let run = jobs
+            .rule_run_begin(RuleKind::Replication, "r", 100, "scheduler")
+            .unwrap();
+        let fail = |at: i64, error: &'static str| FailureInsert {
+            run_id: Some(run),
+            at,
+            object_key: "k",
+            detail: None,
+            error,
+        };
+        jobs.rule_record_failure(RuleKind::Replication, "r", fail(101, "first"), 50)
+            .unwrap();
+        jobs.rule_record_failure(RuleKind::Replication, "r", fail(102, "second"), 50)
+            .unwrap();
+        let rows = jobs
+            .rule_recent_runs(RuleKind::Replication, "r", 5)
+            .unwrap();
+        let got = active_run_failures(&db, &rows).unwrap();
+        assert_eq!(got.get(&run).map(String::as_str), Some("second"));
+        jobs.rule_run_finish(
+            run,
+            crate::config_db::job_store::RunStatus::Completed,
+            200,
+            Default::default(),
+            300,
+        )
+        .unwrap();
+        let rows = jobs
+            .rule_recent_runs(RuleKind::Replication, "r", 5)
+            .unwrap();
+        assert!(active_run_failures(&db, &rows).unwrap().is_empty());
     }
 
     #[test]

@@ -24,6 +24,7 @@ import {
   deleteRuleText,
   duplicateOf,
   effectiveTick,
+  failureText,
   lastRunText,
   lifecycleSummary,
   liveCopiesText,
@@ -411,6 +412,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
     const lines = [
       kind === 'replication' ? replicationSummary(rule as ReplicationRuleConfig) : lifecycleSummary(rule as LifecycleRuleConfig),
       lastRunText(kind, row, now),
+      failureText(row),
       nextRunLine(row, on, now),
       kind === 'replication' ? liveCopiesText(row) : null,
       peerRunsText(row),

@@ -7,6 +7,7 @@ import {
   endedWord,
   duplicateOf,
   effectiveTick,
+  failureText,
   lastRunText,
   lifecycleEffect,
   lifecycleErrors,
@@ -320,6 +321,9 @@ describe('rulesView: rows', () => {
   test('last and next run lines', () => {
     expect(lastRunText('replication', { status: 'idle' }, NOW)).toBe('Never ran');
     expect(lastRunText('replication', { status: 'running' }, NOW)).toBeNull();
+    expect(failureText({ last_error: 'destination store failed: the backend was busy' })).toBe('Latest failure: Destination store failed: the backend was busy.');
+    expect(failureText({ last_error: null })).toBeNull();
+    expect(failureText(undefined)).toBeNull();
     expect(lastRunText('replication', { status: 'paused', last_run_at: NOW / 1000 - 120 }, NOW)).toBe('Last run 2m ago: Stopped by Pause');
     expect(nextRunLine({ trigger: 'scheduled', enabled: true, status: 'completed', next_due_at: NOW / 1000 + 600 }, true, NOW)).toBe('Next run in ~10 min');
     // With the switch off no rule runs on schedule.

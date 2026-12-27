@@ -1,7 +1,7 @@
 // Pure words and rules of the Jobs page on the new interface: the runs list, a run's detail, Stop and Remove.
 // Server: api/admin/job_runs.rs (list), api/admin/jobs.rs (actions), config_db/job_store (status, retention). Facts: jobRunsView.test.ts.
 import type { RunEntry, RunFilters } from '../adminApi';
-import { failureCause, failureReason } from '../failureReason';
+import { failureCause, failureLine, failureReason } from '../failureReason';
 import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText, shownNote, waitingForText, waitsToRetry } from '../jobsView';
 import { NO_VALUE } from '../kit/logic';
 import { isRuleRun, runFiltersFromQuery, runFiltersToQuery, runOriginLabel, runSubject, runTitle, RUN_KIND_OPTIONS } from '../runsView';
@@ -281,7 +281,9 @@ function closeNote(text: string): string {
  * The note the proxy stored on a one-off (`last_error` is the row's note, jobs.rs maintenance_job_view): the error of
  * a failed job, why a waiting job waits, or how a migrate's clean-up ended. Its tone follows the status.
  */
-export function runNote(run: Pick<RunEntry, 'status' | 'started_at' | 'last_error'>): { text: string; tone: Tone } | null {
+export function runNote(run: Pick<RunEntry, 'kind' | 'status' | 'started_at' | 'last_error'>): { text: string; tone: Tone } | null {
+  // A rule run in progress: the newest failed object says why it is slow (a throttled destination).
+  if (run.status === 'running' && isRuleRun(run) && run.last_error) return { text: `Latest failure: ${failureLine(run.last_error)}`, tone: 'warn' };
   const note = shownNote(run);
   // A run that waits to try again has its cause in the Status row.
   if (!note || waitsToRetry(run)) return null;

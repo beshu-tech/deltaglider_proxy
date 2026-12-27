@@ -311,6 +311,12 @@ test('a paused rule takes a new name alone; with another change the dialog refus
   expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
 });
 
+test('a running rule row shows the latest failed object, as the classic row does', async () => {
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { status: 'running', failed_total: 2, last_error: 'destination store failed: the backend was busy' })] }));
+  view('replication');
+  expect(await screen.findByText('Latest failure: Destination store failed: the backend was busy.')).toBeInTheDocument();
+});
+
 test('Stop Run names the run of the row, and a run on another instance names that instance', async () => {
   const peer_runs = [{ instance: 'i-2', node: 'node-b', run_id: 3, status: 'running' }];
   http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { status: 'running', run_id: 9, peer_runs } as Partial<JobRow>)] }));

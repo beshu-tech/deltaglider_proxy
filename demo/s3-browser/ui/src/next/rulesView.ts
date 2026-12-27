@@ -13,6 +13,7 @@ import { copyRuleName } from '../components/ruleClone';
 import { missingBucketsText } from '../ruleBuckets';
 import { normalizePrefix } from '../storagePath';
 import { filterItems } from '../masterDetailFilter';
+import { failureLine } from '../failureReason';
 import { fieldSentence } from './usersView';
 
 export type RuleKind = 'replication' | 'lifecycle';
@@ -461,6 +462,11 @@ export function ruleState(row: RowFacts | undefined, on: boolean): { text: strin
   const held = row.detail?.deferred;
   if (typeof held === 'string' && held) return { text: `Held: ${fieldSentence(held)}`, tone: 'warn' };
   return { text: 'On', tone: 'ok' };
+}
+
+/** The newest failed object of the rule's latest run (a throttled destination shows here while the run goes on), or null. */
+export function failureText(row: Pick<JobRow, 'last_error'> | undefined): string | null {
+  return row?.last_error ? `Latest failure: ${failureLine(row.last_error)}` : null;
 }
 
 /** The runs of the rule on other proxy instances, or null. */

@@ -77,6 +77,7 @@ The routes of a job of the file browser (`POST /_/api/admin/jobs` with the kind 
   - `boot` and `config`: a re-encrypt job that the start of the proxy or a configuration change started.
   - `unknown`: a run from a release that did not record its origin.
 - `started_by`: who started a one-off (`admin`, or the IAM user name).
+- `last_error`: for a rule run that is queued, running or stopping, the error of the newest object that failed in the run (for example `destination store failed: the backend was busy`). A run with no failed object has none.
 
 | Query | Effect |
 |---|---|
