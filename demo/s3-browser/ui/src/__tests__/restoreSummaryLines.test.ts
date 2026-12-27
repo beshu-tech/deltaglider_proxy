@@ -48,3 +48,9 @@ test('R36-5: users only, and the zip has no users section: the result says nothi
   expect(lines.join(' ')).toContain('The backup has no users section');
   expect(lines.join(' ')).not.toMatch(/imported|config/);
 });
+
+test('R38-9: a result that restored nothing does not say the page reloads to show the restored state', () => {
+  const nothing = { ...none, restored: { config: false, secrets: false, users: false } };
+  for (const mode of ['iam-only', 'full'] as const) expect(restoreSummaryLines(nothing, mode).join(' '), mode).not.toMatch(/reload/);
+  expect(restoreSummaryLines(none, 'full').join(' ')).toContain('The page reloads to show the restored state.');
+});
