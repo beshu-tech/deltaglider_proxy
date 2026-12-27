@@ -365,3 +365,49 @@ async fn a_redo_sends_only_the_keys_that_were_not_answered() {
         "{row:?}"
     );
 }
+
+/// A failure that the store refuses (a shutdown) is not counted and its key is not marked as
+/// answered: the cursor keeps the bit of the deleted key only, and the redo sends the failed key
+/// again, records it and counts it once.
+#[tokio::test]
+async fn a_refused_failure_record_leaves_its_key_unanswered() {
+    let (e, fake) = env_on_s3(&["a.txt", "b.txt", "c.txt"]).await;
+    fake.fail("DELETE", "b/b.txt", 403, "AccessDenied", u32::MAX);
+    fake.fail("DELETE", "b/c.txt", 503, "SlowDown", u32::MAX);
+    let keys: Vec<String> = ["a.txt", "b.txt", "c.txt"].map(String::from).into();
+    let job = e.job(&[], &keys, None).await;
+    crate::maintenance::worker::REFUSE_FAILURES.with(|r| r.set(true));
+    let stop = e.run(&job, LeaseAlive::always()).await.unwrap_err();
+    crate::maintenance::worker::REFUSE_FAILURES.with(|r| r.set(false));
+    assert!(matches!(stop, Stop::FailedTransient(_)), "{stop:?}");
+    let row = e.row(job.id).await;
+    assert_eq!(
+        Cursor::parse(row.cursor.as_deref()).answered,
+        "01",
+        "{row:?}"
+    );
+    assert_eq!(
+        (row.counters.processed, row.counters.failed),
+        (1, 0),
+        "{row:?}"
+    );
+    fake.clear_faults();
+    fake.fail("DELETE", "b/b.txt", 403, "AccessDenied", u32::MAX);
+    e.run(&e.row(job.id).await, LeaseAlive::always())
+        .await
+        .unwrap();
+    let row = e.row(job.id).await;
+    assert_eq!(
+        (row.counters.processed, row.counters.failed),
+        (2, 1),
+        "{row:?}"
+    );
+    let failures =
+        e.db.lock()
+            .await
+            .jobs()
+            .oneoff_failures(job.id, 10)
+            .unwrap();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].object_key, "b.txt");
+}

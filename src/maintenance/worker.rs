@@ -1498,7 +1498,14 @@ where
                 "{text} (the backend did not answer in {} tries)",
                 crate::jobs::MAX_UNFINISHED_TRIES
             );
-            let _ = record_failure(self.db, self.job_id, &u.key, &why).await;
+            // A refused record (a shutdown) leaves the version open: it is not counted or audited.
+            if record_failure(self.db, self.job_id, &u.key, &why)
+                .await
+                .is_err()
+            {
+                open.get_or_insert(text);
+                continue;
+            }
             given.push(why);
         }
         if let Some(message) = open {
@@ -2578,6 +2585,12 @@ pub(crate) fn settled_status(computed: RunStatus, row_status: Option<RunStatus>)
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test makes [`record_failure_detail`] refuse on its thread, as a shutdown does.
+    pub(crate) static REFUSE_FAILURES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Record a per-object failure. Refuses with `Err(ShuttingDown)` once the
 /// process shuts down: a failure then is most likely the runtime teardown,
 /// not the object, and counting it would settle a healthy job with errors.
@@ -2601,6 +2614,10 @@ pub(crate) async fn record_failure_detail(
     error: &str,
 ) -> Result<bool, Stop> {
     stop_if_shutting_down()?;
+    #[cfg(test)]
+    if REFUSE_FAILURES.with(std::cell::Cell::get) {
+        return Err(Stop::ShuttingDown);
+    }
     let db = db.lock().await;
     match db
         .jobs()

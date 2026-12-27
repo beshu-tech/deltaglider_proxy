@@ -604,23 +604,31 @@ impl DeleteStep<'_> {
         let page = self.params.keys.get(self.at.skip..end).unwrap_or_default();
         let mut offsets = answered_offsets(&self.at.answered);
         for (key, answer) in &done.answered {
+            // A refused record (a shutdown) leaves the key unanswered: the redo sends it again.
+            match answer {
+                Answered::Deleted => self.c.done += 1,
+                Answered::Failed(error) => {
+                    if record_failure(self.db, self.job.id, key, error)
+                        .await
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    self.c.failed += 1;
+                }
+                Answered::Changed => {
+                    if self.note_changed(key).await.is_err() {
+                        continue;
+                    }
+                    self.c.skipped += 1;
+                }
+            }
             offsets.extend(
                 page.iter()
                     .enumerate()
                     .filter(|(_, k)| *k == key)
                     .map(|(o, _)| o),
             );
-            match answer {
-                Answered::Deleted => self.c.done += 1,
-                Answered::Failed(error) => {
-                    self.c.failed += 1;
-                    let _ = record_failure(self.db, self.job.id, key, error).await;
-                }
-                Answered::Changed => {
-                    self.c.skipped += 1;
-                    let _ = self.note_changed(key).await;
-                }
-            }
         }
         self.at.answered = answered_hex(&offsets);
         persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
