@@ -2042,13 +2042,14 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
         Some(key.clone())
     }
 
-    fn give_up(done: Visit, why: &str) -> Option<Visit> {
-        matches!(done, Visit::Unanswered(_)).then(|| {
-            Visit::Failed(format!(
+    fn give_up(done: Visit, why: &str) -> Result<Visit, Visit> {
+        match done {
+            Visit::Unanswered(_) => Ok(Visit::Failed(format!(
                 "{why} (the backend did not answer in {} tries)",
                 crate::jobs::MAX_UNFINISHED_TRIES
-            ))
-        })
+            ))),
+            other => Err(other),
+        }
     }
 
     async fn settle_aside(&mut self, key: &String, done: Visit) -> Result<(), Stop> {
@@ -2505,30 +2506,34 @@ pub(crate) async fn record_failure(
     job_id: i64,
     key: &str,
     error: &str,
-) -> Result<(), Stop> {
+) -> Result<bool, Stop> {
     record_failure_detail(db, job_id, key, None, error).await
 }
 
-/// [`record_failure`] with a detail (a copy's destination key).
+/// [`record_failure`] with a detail (a copy's destination key). `true`: the job had no row of
+/// the key yet. A counter that is saved with the cursor counts every call: a redone page restarts it.
 pub(crate) async fn record_failure_detail(
     db: &Arc<Mutex<JobsDb>>,
     job_id: i64,
     key: &str,
     detail: Option<&str>,
     error: &str,
-) -> Result<(), Stop> {
+) -> Result<bool, Stop> {
     stop_if_shutting_down()?;
     let db = db.lock().await;
-    if let Err(e) =
-        db.jobs()
-            .oneoff_record_failure(job_id, key, detail, error, MAX_FAILURES_RETAINED)
+    match db
+        .jobs()
+        .oneoff_record_failure(job_id, key, detail, error, MAX_FAILURES_RETAINED)
     {
-        warn!(
-            "maintenance: failure record failed for job #{}: {}",
-            job_id, e
-        );
+        Ok(fresh) => Ok(fresh),
+        Err(e) => {
+            warn!(
+                "maintenance: failure record failed for job #{}: {}",
+                job_id, e
+            );
+            Ok(true)
+        }
     }
-    Ok(())
 }
 
 /// Report one object (or reference) `key` that the conversion job

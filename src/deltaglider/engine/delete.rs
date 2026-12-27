@@ -81,6 +81,14 @@ pub enum DeleteOutcome {
     Failed(EngineError),
 }
 
+impl DeleteOutcome {
+    /// Did the backend not answer now (throttle, 5xx, timeout)? Then the delete is not done and
+    /// not failed for good: a job keeps the key unsettled ([`crate::jobs::WalkStep::unfinished`]).
+    pub(crate) fn unanswered(&self) -> bool {
+        matches!(self, Self::Failed(e) if crate::transfer::CopyClass::of_engine(e).backend_unanswered())
+    }
+}
+
 /// The [`DeleteHooks::on_outcome`] hook: the key, its outcome, and a
 /// future that the batch awaits before the folder's next key.
 pub type OnDeleteOutcome<'a> =

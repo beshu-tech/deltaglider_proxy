@@ -86,6 +86,10 @@ pub struct DeleteResponse {
     /// ETag changed): neither deleted nor failed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
+    /// Keys whose backend did not answer (throttle, 5xx, timeout): not deleted, not failed for
+    /// good. A job keeps them unsettled and tries again.
+    #[serde(skip)]
+    pub unanswered: Vec<DeleteFailure>,
 }
 
 #[derive(Debug, Serialize)]
@@ -115,7 +119,7 @@ pub struct ZipQuery {
 // ---------------------------------------------------------------------------
 
 const MAX_BULK_OBJECTS: usize = 10_000;
-const MAX_FAILURE_ENTRIES: usize = 100;
+pub(crate) const MAX_FAILURE_ENTRIES: usize = 100;
 
 // ---------------------------------------------------------------------------
 // Per-key authorization
@@ -1110,6 +1114,8 @@ enum KeyOutcome {
     /// Deleted, or already absent.
     Deleted,
     Failed(String),
+    /// The backend did not answer now: the object may still exist.
+    Unanswered(String),
     /// Not tried: a maintenance job armed on the bucket first.
     Skipped,
     /// Kept: the object's ETag is not the one the caller saw.
@@ -1119,7 +1125,8 @@ enum KeyOutcome {
 /// Whether the response counts a key with this outcome as deleted (a key
 /// already gone is deleted: the delete is idempotent). Every other
 /// outcome counts as failed. The progress totals use it; the streaming
-/// tests check that the last totals equal the response's counts.
+/// tests check that the last totals equal the response's counts (an unanswered key is in
+/// `failed` of the totals and in `unanswered` of the response).
 fn counts_as_deleted(outcome: &crate::deltaglider::DeleteOutcome) -> bool {
     use crate::deltaglider::DeleteOutcome;
     matches!(outcome, DeleteOutcome::Deleted(_) | DeleteOutcome::NotFound)
@@ -1231,7 +1238,13 @@ pub(crate) async fn run_bulk_delete(
                 DeleteOutcome::Deleted(_) | DeleteOutcome::NotFound => KeyOutcome::Deleted,
                 DeleteOutcome::Skipped => KeyOutcome::Skipped,
                 DeleteOutcome::Failed(e) => {
-                    KeyOutcome::Failed(crate::api::S3Error::from(e).to_string())
+                    let unanswered = crate::transfer::CopyClass::of_engine(&e).backend_unanswered();
+                    let text = crate::api::S3Error::from(e).to_string();
+                    if unanswered {
+                        KeyOutcome::Unanswered(text)
+                    } else {
+                        KeyOutcome::Failed(text)
+                    }
                 }
                 DeleteOutcome::Changed => KeyOutcome::Changed,
             },
@@ -1257,6 +1270,7 @@ fn delete_response(
         failed: 0,
         failures: Vec::new(),
         changed: Vec::new(),
+        unanswered: Vec::new(),
     };
     let mut skip_reported = false;
     for (i, outcome) in outcomes {
@@ -1266,6 +1280,13 @@ fn delete_response(
                 continue;
             }
             KeyOutcome::Failed(error) => error,
+            KeyOutcome::Unanswered(error) => {
+                res.unanswered.push(DeleteFailure {
+                    key: keys[i].to_string(),
+                    error,
+                });
+                continue;
+            }
             KeyOutcome::Changed => {
                 res.changed.push(keys[i].to_string());
                 continue;

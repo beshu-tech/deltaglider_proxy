@@ -425,7 +425,7 @@ impl WalkStep for TransferStep<'_> {
         Some(format!("{}..{}", range.start, range.end))
     }
 
-    fn give_up(mut done: PageDone, why: &str) -> Option<PageDone> {
+    fn give_up(mut done: PageDone, why: &str) -> Result<PageDone, PageDone> {
         let failure = format!(
             "{why} (the backend did not answer in {} tries)",
             crate::jobs::MAX_UNFINISHED_TRIES
@@ -435,7 +435,7 @@ impl WalkStep for TransferStep<'_> {
                 *o = ItemOutcome::Failed(failure.clone());
             }
         }
-        Some(done)
+        Ok(done)
     }
 
     fn unfinished(done: &PageDone) -> Option<String> {

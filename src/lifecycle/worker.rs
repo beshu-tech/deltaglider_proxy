@@ -944,15 +944,15 @@ impl WalkStep for AgeStep<'_, '_> {
         Some(key.clone())
     }
 
-    fn give_up(mut done: AgeDone, why: &str) -> Option<AgeDone> {
+    fn give_up(mut done: AgeDone, why: &str) -> Result<AgeDone, AgeDone> {
         let Some(Acted::Unanswered(_)) = done.acted else {
-            return None;
+            return Err(done);
         };
         done.acted = Some(Acted::Failed(format!(
             "{why} (the backend did not answer in {} tries)",
             crate::jobs::MAX_UNFINISHED_TRIES
         )));
-        Some(done)
+        Ok(done)
     }
 
     fn unfinished(done: &AgeDone) -> Option<String> {

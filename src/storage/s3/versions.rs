@@ -102,8 +102,31 @@ impl S3Backend {
             .send()
             .await
             .map_err(|e| self.classify(bucket, &e, S3Op::Other("delete_objects")))?;
-        // A version left behind makes DeleteBucket fail, as it must.
+        // A version that the backend did not answer for stays: the page fails, and a job lists
+        // it again. Another refusal leaves the version behind, as it must for DeleteBucket.
+        if let Some(e) = resp.errors().iter().find_map(|e| {
+            let code = e.code()?;
+            unanswered_code(code).map(|throttle| (throttle, code, e.key().unwrap_or_default()))
+        }) {
+            let (throttle, code, key) = e;
+            let text = format!("delete_objects of '{key}' in '{bucket}' failed: {code}");
+            return Err(if throttle {
+                StorageError::Throttled(text)
+            } else {
+                StorageError::Transient(text)
+            });
+        }
         Ok(count - resp.errors().len())
+    }
+}
+
+/// Pure: does the code of a failed `DeleteObjects` entry say that the backend did not answer now?
+/// `Some(true)`: a throttle; `Some(false)`: a fault or a timeout that a retry can clear.
+fn unanswered_code(code: &str) -> Option<bool> {
+    match code {
+        "SlowDown" | "ServiceUnavailable" | "Throttling" | "ThrottlingException" => Some(true),
+        "InternalError" | "RequestTimeout" | "OperationAborted" => Some(false),
+        _ => None,
     }
 }
 
@@ -301,6 +324,22 @@ fn decode_cursor(c: &str) -> Result<(Option<String>, Option<String>), StorageErr
 #[cfg(test)]
 mod purge_tests {
     use super::*;
+
+    /// A `DeleteObjects` answer with a throttled entry fails the page, so the purge lists it
+    /// again; a refusal of another kind leaves the version and counts it as not deleted.
+    #[tokio::test]
+    async fn a_throttled_version_delete_fails_the_page() {
+        let (s3, fake) = crate::storage::fake_s3_backend().await;
+        let ids = || vec![identifier(Some("k"), Some("v1")).unwrap()];
+        fake.set_delete_objects_error(Some("SlowDown"));
+        let err = s3.delete_versions("b", ids()).await.unwrap_err();
+        assert!(matches!(err, StorageError::Throttled(_)), "{err:?}");
+        fake.set_delete_objects_error(Some("InternalError"));
+        let err = s3.delete_versions("b", ids()).await.unwrap_err();
+        assert!(matches!(err, StorageError::Transient(_)), "{err:?}");
+        fake.set_delete_objects_error(Some("AccessDenied"));
+        assert_eq!(s3.delete_versions("b", ids()).await.unwrap(), 0);
+    }
 
     #[test]
     fn only_noncurrent_versions_outside_the_facts_are_candidates() {

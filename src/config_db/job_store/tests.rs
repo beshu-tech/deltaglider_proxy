@@ -1830,6 +1830,40 @@ fn the_runs_of_a_rule_page_by_id() {
     assert!(page(Some(ids[0])).is_empty());
 }
 
+/// A key that a job fails again (its page runs again after a transient stop) keeps ONE failure
+/// row, the newest; an adoption sample of the same key and a key-less failure are not folded
+/// into it.
+#[test]
+fn a_job_keeps_one_failure_row_per_key() {
+    let db = db();
+    let jobs = db.jobs();
+    let id = create(&db, "reencrypt", "b", "objects", None, 1).unwrap();
+    let adopted = crate::maintenance::conversion::ADOPTED_AFTER_CUTOFF;
+    jobs.oneoff_record_adoption(id, "k", adopted).unwrap();
+    for error in ["first", "second"] {
+        jobs.oneoff_record_failure(id, "k", None, error, 10)
+            .unwrap();
+        jobs.oneoff_record_failure(id, "", None, "list failed", 10)
+            .unwrap();
+    }
+    let rows: Vec<_> = jobs
+        .oneoff_failures(id, 10)
+        .unwrap()
+        .into_iter()
+        .map(|f| (f.object_key, f.error))
+        .collect();
+    let want = |k: &str, e: &str| (k.to_string(), e.to_string());
+    assert_eq!(
+        rows,
+        [
+            want("", "list failed"),
+            want("k", "second"),
+            want("k", adopted)
+        ],
+        "{rows:?}"
+    );
+}
+
 /// #219: the total is the number of recorded rows. A delete records a row per
 /// changed object, a re-encrypt only counts them.
 #[test]

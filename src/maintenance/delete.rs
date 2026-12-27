@@ -325,6 +325,7 @@ pub(crate) async fn execute_delete_phases(
         resume: job.cursor.clone(),
         // The cursor only moves forward: no page budget.
         max_pages: u32::MAX,
+        tries: Some(format!("{}:{}", job.id, job.created_at)),
         ..ObjectWalk::new(&name, OnBudget::Report)
     }
     .run(&mut step)
@@ -380,6 +381,37 @@ struct DeleteStep<'a> {
 impl WalkStep for DeleteStep<'_> {
     type Item = Vec<AdminObjectPath>;
     type Done = crate::api::admin::objects::DeleteResponse;
+
+    /// The page's token, which names it for the tries of an unanswered backend.
+    fn tries_id(&self, _paths: &Self::Item) -> Option<String> {
+        Some(self.at.token())
+    }
+
+    /// The keys that the backend did not answer for fail now, each with its text.
+    fn give_up(mut done: Self::Done, _why: &str) -> Result<Self::Done, Self::Done> {
+        for mut f in std::mem::take(&mut done.unanswered) {
+            f.error = format!(
+                "{} (the backend did not answer in {} tries)",
+                f.error,
+                crate::jobs::MAX_UNFINISHED_TRIES
+            );
+            done.failed += 1;
+            if done.failures.len() < crate::api::admin::objects::MAX_FAILURE_ENTRIES {
+                done.failures.push(f);
+            }
+        }
+        Ok(done)
+    }
+
+    /// Keys a redo cannot find again count now: in a folder stage a deleted key is gone from the
+    /// listing; a selected key is listed again and counts when the redo finds it gone.
+    async fn keep_unfinished(&mut self, _paths: &Self::Item, done: Self::Done) -> Result<(), Stop> {
+        if self.at.stage >= 1 {
+            self.c.done += done.deleted as i64;
+            persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
+        }
+        Ok(())
+    }
 
     /// The principal is checked again on every page.
     async fn begin_page(&mut self) -> Result<(), Stop> {
@@ -467,8 +499,10 @@ impl WalkStep for DeleteStep<'_> {
         run_bulk_delete(self.state, permit, bucket, paths, seen, actor, &|_| {}).await
     }
 
-    fn unfinished(_: &Self::Done) -> Option<String> {
-        None
+    fn unfinished(done: &Self::Done) -> Option<String> {
+        done.unanswered
+            .first()
+            .map(|f| format!("delete of '{}' was not answered: {}", f.key, f.error))
     }
 
     async fn settle(&mut self, _paths: &Self::Item, answer: Self::Done) -> Result<(), Stop> {
@@ -481,12 +515,16 @@ impl WalkStep for DeleteStep<'_> {
             return Err(stop);
         }
         self.c.done += answer.deleted as i64;
-        self.c.failed += answer.failed as i64;
         self.c.skipped += answer.changed.len() as i64;
+        self.c.failed += answer.failed as i64;
         for f in &answer.failures {
             record_failure(self.db, self.job.id, &f.key, &f.error).await?;
         }
         for key in &answer.changed {
+            // The changed count is saved at once, so a key that a redone page meets again counts once.
+            if !record_failure(self.db, self.job.id, key, CHANGED_ERROR).await? {
+                continue;
+            }
             if let Err(e) = self
                 .db
                 .lock()
@@ -496,7 +534,6 @@ impl WalkStep for DeleteStep<'_> {
             {
                 tracing::warn!("delete job #{}: changed count failed: {e}", self.job.id);
             }
-            record_failure(self.db, self.job.id, key, CHANGED_ERROR).await?;
         }
         Ok(())
     }

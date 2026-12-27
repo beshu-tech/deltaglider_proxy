@@ -814,6 +814,51 @@ async fn a_resumed_copy_counts_each_object_once() {
     );
 }
 
+/// The staged copies that a cancelled migrate removes: a throttled DELETE is no failure of the
+/// copy. The sweep asks again, and the copy goes.
+#[tokio::test(start_paused = true)]
+async fn a_throttled_unwind_delete_is_asked_again() {
+    let e = env("verify", 30).await;
+    e.fake.fail("DELETE", "t/run/k-010", 503, "SlowDown", 2);
+    remove_staged_copies(&e.mutator, &e.db, &e.state, &e.job, &e.params).await;
+    let engine = e.state.engine.load().clone();
+    let left = engine
+        .list_objects("t", "", None, 1000, None, false)
+        .await
+        .unwrap();
+    assert!(left.objects.is_empty(), "{:?}", left.objects);
+    let failures =
+        e.db.lock()
+            .await
+            .jobs()
+            .oneoff_failures(e.job.id, 10)
+            .unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// A copy whose DELETE never answers stays, and the failure says why.
+#[tokio::test(start_paused = true)]
+async fn an_unwind_delete_that_never_answers_is_a_failure_after_its_tries() {
+    let e = env("verify", 30).await;
+    e.fake
+        .fail("DELETE", "t/run/k-010", 503, "SlowDown", u32::MAX);
+    remove_staged_copies(&e.mutator, &e.db, &e.state, &e.job, &e.params).await;
+    let engine = e.state.engine.load().clone();
+    let left = engine
+        .list_objects("t", "", None, 1000, None, false)
+        .await
+        .unwrap();
+    let left: Vec<&str> = left.objects.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(left, ["run/k-010.txt"]);
+    let failures =
+        e.db.lock()
+            .await
+            .jobs()
+            .oneoff_failures(e.job.id, 10)
+            .unwrap();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+}
+
 #[test]
 fn the_message_of_refused_copies_does_not_invent_keys() {
     let msg = refused_copies_message(1, &[]);
@@ -823,7 +868,8 @@ fn the_message_of_refused_copies_does_not_invent_keys() {
     );
 }
 
-/// A resumed run names the keys that the destination refused, and no other failed key.
+/// A resumed run names the keys that the destination refused, and no other failed key. A key
+/// that failed twice has one row, the newest.
 #[tokio::test]
 async fn a_resumed_run_names_only_the_refused_keys() {
     let e = env_with("copy", 3, false).await;
@@ -841,7 +887,7 @@ async fn a_resumed_run_names_only_the_refused_keys() {
             .unwrap();
     }
     let keys = e.run().refused_keys(Vec::new()).await;
-    assert_eq!(keys, ["run/k-001.txt", "run/k-000.txt"]);
+    assert_eq!(keys, ["run/k-000.txt", "run/k-001.txt"]);
     let own = vec!["x".to_string()];
     assert_eq!(e.run().refused_keys(own.clone()).await, own);
 }

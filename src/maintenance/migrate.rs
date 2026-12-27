@@ -672,6 +672,31 @@ async fn delete_keys(
         .await
 }
 
+/// The pause before a delete sweep asks again after a backend that did not answer.
+fn sweep_pause(sweeps: u32) -> std::time::Duration {
+    std::time::Duration::from_millis(250 * u64::from(sweeps.min(4)))
+}
+
+/// What a cleanup sweep does with the keys that the backend did not answer for.
+#[derive(Debug, PartialEq, Eq)]
+enum OpenSweep {
+    /// Every key was answered.
+    Clear,
+    /// List the page again.
+    Again,
+    /// The tries are used up: each key fails with its own text.
+    GiveUp,
+}
+
+/// Pure: `unanswered` keys in this sweep, which is the `sweeps`-th in a row to leave one.
+fn open_sweep(unanswered: usize, sweeps: u32) -> OpenSweep {
+    match (unanswered, sweeps) {
+        (0, _) => OpenSweep::Clear,
+        (_, n) if n < crate::jobs::MAX_UNFINISHED_TRIES => OpenSweep::Again,
+        _ => OpenSweep::GiveUp,
+    }
+}
+
 /// Pure: how a post-flip cleanup settles, or `None` for a clean sweep (the
 /// worker then settles from the row counters). The migration already
 /// happened, so every outcome is a `completed*` status with a note: a failed
@@ -950,13 +975,23 @@ async fn remove_staged_copies(
         removed: 0,
     };
     let name = format!("migrate: job #{} staged-copy cleanup", job.id);
-    // No cursor: deletes shift the key tokens, and the sweep runs once.
-    match ObjectWalk::new(&name, OnBudget::Report)
-        .run(&mut step)
-        .await
-    {
-        Ok(_) | Err(Stop::ShuttingDown) => {}
-        Err(e) => fail(e.to_string()).await,
+    // No cursor: deletes shift the key tokens. A sweep that a throttle or a 5xx stopped runs
+    // again from the top (the copies already gone are not listed); other stops end it.
+    for attempt in 1..=crate::jobs::MAX_UNFINISHED_TRIES {
+        match ObjectWalk::new(&name, OnBudget::Report)
+            .run(&mut step)
+            .await
+        {
+            Ok(_) | Err(Stop::ShuttingDown) => break,
+            Err(Stop::FailedTransient(why)) if attempt < crate::jobs::MAX_UNFINISHED_TRIES => {
+                tracing::warn!("migrate: job #{} staged-copy cleanup: {why}; again", job.id);
+                tokio::time::sleep(sweep_pause(attempt)).await;
+            }
+            Err(e) => {
+                fail(e.to_string()).await;
+                break;
+            }
+        }
     }
     info!(
         "migrate: job #{} removed {} staged copy(ies) from the destination",
@@ -1029,8 +1064,24 @@ impl WalkStep for Unstage<'_> {
         .await
     }
 
-    fn unfinished(_: &Self::Done) -> Option<String> {
-        None
+    fn unfinished(done: &Self::Done) -> Option<String> {
+        done.iter().find(|o| o.unanswered()).map(|o| match o {
+            DeleteOutcome::Failed(e) => format!("delete of a staged copy was not answered: {e}"),
+            _ => String::new(),
+        })
+    }
+
+    /// The copies that went before the stop are gone: count them.
+    async fn keep_unfinished(
+        &mut self,
+        _keys: &Vec<String>,
+        outcomes: Vec<DeleteOutcome>,
+    ) -> Result<(), Stop> {
+        self.removed += outcomes
+            .iter()
+            .filter(|o| matches!(o, DeleteOutcome::Deleted(_)))
+            .count() as u64;
+        Ok(())
     }
 
     async fn settle(
@@ -1507,6 +1558,8 @@ impl MigrateRun<'_> {
             stopped = Some(format!("the source-cleanup route could not be staged: {e}"));
         }
         let mut cleanup_token: Option<String> = None;
+        // Sweeps in a row that left a key unanswered.
+        let mut open_sweeps = 0u32;
         'cleanup: for _ in 0..MAX_JOB_PAGES {
             if stopped.is_some() {
                 break 'cleanup;
@@ -1579,7 +1632,16 @@ impl MigrateRun<'_> {
             )
             .await;
             let mut deleted_this_sweep = 0u32;
+            // A key that the backend did not answer for is neither deleted nor failed: the page
+            // is listed again, and after `MAX_UNFINISHED_TRIES` sweeps in a row the key fails.
+            let mut unanswered: Vec<(&str, String)> = Vec::new();
             for (key, outcome) in keys.iter().zip(outcomes) {
+                if outcome.unanswered() {
+                    if let DeleteOutcome::Failed(e) = outcome {
+                        unanswered.push((key, e.to_string()));
+                    }
+                    continue;
+                }
                 match outcome {
                     DeleteOutcome::Deleted(_) | DeleteOutcome::NotFound => deleted_this_sweep += 1,
                     DeleteOutcome::Failed(e) => {
@@ -1590,12 +1652,42 @@ impl MigrateRun<'_> {
                     DeleteOutcome::Changed | DeleteOutcome::Skipped => {}
                 }
             }
+            open_sweeps = if unanswered.is_empty() {
+                0
+            } else {
+                open_sweeps + 1
+            };
+            let retry = match open_sweep(unanswered.len(), open_sweeps) {
+                OpenSweep::Again => true,
+                OpenSweep::Clear => false,
+                OpenSweep::GiveUp => {
+                    open_sweeps = 0;
+                    for (key, why) in &unanswered {
+                        let text = format!(
+                            "source delete failed: {why} (the backend did not answer in {} tries)",
+                            crate::jobs::MAX_UNFINISHED_TRIES
+                        );
+                        record_failure(db, job.id, key, &text).await?;
+                        delete_failures += 1;
+                    }
+                    false
+                }
+            };
             if crate::shutdown::is_shutting_down() {
                 return Err(Stop::ShuttingDown);
             }
             if holder.cancel_requested().await {
                 cancelled_mid_cleanup = true;
                 break 'cleanup;
+            }
+            if retry {
+                // Deleted keys left the listing: from the top. Else the same page again.
+                if deleted_this_sweep > 0 {
+                    cleanup_token = None;
+                }
+                tokio::time::sleep(sweep_pause(open_sweeps)).await;
+                holder.check().await?;
+                continue 'cleanup;
             }
             // No more pages → done.
             if page.next_continuation_token.is_none() {
@@ -1918,13 +2010,8 @@ impl WalkStep for CopyStep<'_, '_> {
             CopyDone::Deferred(why) => return Err(Stop::Deferred(why)),
             CopyDone::Unanswered(why) => return Err(Stop::FailedTransient(why)),
             CopyDone::Refused { message } => {
-                record_failure(
-                    m.db,
-                    m.job.id,
-                    key,
-                    &format!("{KEY_REFUSED_PREFIX}{message}"),
-                )
-                .await?;
+                let refused_text = format!("{KEY_REFUSED_PREFIX}{message}");
+                record_failure(m.db, m.job.id, key, &refused_text).await?;
                 self.c.failed += 1;
                 if self.refused.len() < REFUSED_KEYS_NAMED {
                     self.refused.push(key.to_string());
@@ -2125,6 +2212,8 @@ impl WalkStep for PruneStep<'_, '_> {
             !crate::shutdown::is_shutting_down()
         })
         .await;
+        // Every deleted key is counted and audited, then the first failure stops the walk.
+        let mut stop = None;
         for (key, outcome) in keys.iter().zip(outcomes) {
             match outcome {
                 DeleteOutcome::Deleted(_) => {
@@ -2139,11 +2228,13 @@ impl WalkStep for PruneStep<'_, '_> {
                     );
                 }
                 DeleteOutcome::NotFound | DeleteOutcome::Changed => {}
-                DeleteOutcome::Skipped => return Err(Stop::ShuttingDown),
+                DeleteOutcome::Skipped => {
+                    stop.get_or_insert(Stop::ShuttingDown);
+                }
                 DeleteOutcome::Failed(e) => {
                     let message =
                         format!("mirror: delete of destination extra '{key}' failed: {e}");
-                    return Err(if ListFailure::of(&e) == ListFailure::Transient {
+                    stop.get_or_insert(if ListFailure::of(&e) == ListFailure::Transient {
                         Stop::FailedTransient(message)
                     } else {
                         Stop::Failed(message)
@@ -2151,7 +2242,7 @@ impl WalkStep for PruneStep<'_, '_> {
                 }
             }
         }
-        Ok(())
+        stop.map_or(Ok(()), Err)
     }
 }
 
@@ -2177,6 +2268,21 @@ mod tests {
         let (s, n) = settle(false, 3, None).unwrap();
         assert_eq!(s, Completed);
         assert!(n.contains("3 failure(s)"), "{n}");
+    }
+
+    /// A key that the source backend does not answer for is listed again, and fails alone after
+    /// the walk's tries; it is never a failure at its first sweep.
+    #[test]
+    fn a_cleanup_sweep_asks_again_before_a_key_fails() {
+        use super::{open_sweep, OpenSweep};
+        assert_eq!(open_sweep(0, 0), OpenSweep::Clear);
+        for sweeps in 1..crate::jobs::MAX_UNFINISHED_TRIES {
+            assert_eq!(open_sweep(2, sweeps), OpenSweep::Again, "{sweeps}");
+        }
+        assert_eq!(
+            open_sweep(2, crate::jobs::MAX_UNFINISHED_TRIES),
+            OpenSweep::GiveUp
+        );
     }
 
     #[test]

@@ -1047,7 +1047,8 @@ mod tests {
         let row = db.jobs().run(id).unwrap().unwrap();
         assert_eq!(
             (failed, row.counters.adopted, samples),
-            (6, 250, crate::config_db::job_store::ADOPTED_SAMPLES),
+            // `bad.bin` and `flaky.bin`: a key that fails again keeps one row.
+            (2, 250, crate::config_db::job_store::ADOPTED_SAMPLES),
             "the failing objects stay visible, every adoption counts, the keys are a sample"
         );
         let failures = db.jobs().oneoff_failures(id, 1000).unwrap();

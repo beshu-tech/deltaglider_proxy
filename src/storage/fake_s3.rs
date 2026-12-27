@@ -109,9 +109,18 @@ pub(crate) struct FakeS3 {
     /// The `Date` header that every response carries, when set
     /// ([`FakeS3::set_clock`]); else the HTTP server's own.
     clock: parking_lot::Mutex<Option<i64>>,
+    /// The S3 error code that every entry of a bucket-level `DeleteObjects` answers with
+    /// ([`FakeS3::set_delete_objects_error`]).
+    delete_objects_error: parking_lot::Mutex<Option<String>>,
 }
 
 impl FakeS3 {
+    /// A `POST /bucket?delete` answers 200 with this error code for every key it names (`None`:
+    /// every key is deleted).
+    pub(crate) fn set_delete_objects_error(&self, code: Option<&str>) {
+        *self.delete_objects_error.lock() = code.map(String::from);
+    }
+
     /// Every response carries `Date` = `unix` from now on: the backend's
     /// clock, apart from the test process's.
     pub(crate) fn set_clock(&self, unix: i64) {
@@ -743,6 +752,22 @@ fn list_versions(
     )
 }
 
+/// A DeleteObjects answer with one error entry of `code` per key of the request `body`.
+fn delete_objects_answer(code: &str, body: &str) -> String {
+    let errors: String = body
+        .split("<Key>")
+        .skip(1)
+        .filter_map(|part| part.split("</Key>").next())
+        .map(|key| {
+            format!("<Error><Key>{key}</Key><Code>{code}</Code><Message>{code}</Message></Error>")
+        })
+        .collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">{errors}</DeleteResult>"
+    )
+}
+
 /// A ListMultipartUploads answer for `bucket` under the `prefix` query.
 fn list_uploads(f: &FakeS3, bucket: &str, query: &HashMap<String, String>) -> String {
     let prefix = query.get("prefix").map(String::as_str).unwrap_or("");
@@ -946,7 +971,8 @@ pub(crate) async fn start() -> (String, Arc<FakeS3>) {
     let on_bucket_handler =
         move |method: Method,
               uri: Uri,
-              axum::extract::Path(params): axum::extract::Path<HashMap<String, String>>| {
+              axum::extract::Path(params): axum::extract::Path<HashMap<String, String>>,
+              body: axum::body::Bytes| {
             let f = on_bucket.clone();
             async move {
                 f.record(&method, &uri);
@@ -967,6 +993,14 @@ pub(crate) async fn start() -> (String, Arc<FakeS3>) {
                 let full = uri.path_and_query().map(|p| p.as_str()).unwrap_or("");
                 if let Some((status, body)) = f.enter(op, full).await {
                     return (status, String::from_utf8(body).unwrap());
+                }
+                let error = f.delete_objects_error.lock().clone();
+                if let (true, Some(code)) = (
+                    method == Method::POST && query.contains_key("delete"),
+                    error.as_deref(),
+                ) {
+                    let answer = delete_objects_answer(code, &String::from_utf8_lossy(&body));
+                    return (StatusCode::OK, answer);
                 }
                 if is_list {
                     return (

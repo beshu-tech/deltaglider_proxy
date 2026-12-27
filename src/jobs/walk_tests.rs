@@ -155,8 +155,12 @@ impl WalkStep for Fake {
     fn tries_id(&self, key: &String) -> Option<String> {
         Some(key.clone())
     }
-    fn give_up(done: Done, _why: &str) -> Option<Done> {
-        (done == Done::Throttled).then_some(Done::GaveUp)
+    fn give_up(done: Done, _why: &str) -> Result<Done, Done> {
+        if done == Done::Throttled {
+            Ok(Done::GaveUp)
+        } else {
+            Err(done)
+        }
     }
     async fn settle_aside(&mut self, key: &String, _done: Done) -> Result<(), Stop> {
         self.push(format!("aside {key}"));

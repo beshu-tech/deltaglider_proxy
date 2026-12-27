@@ -271,8 +271,8 @@ async fn heal_references(
                     busy.push(prefix);
                 }
                 Err(e) => {
-                    record_failure(db, job.id, &key, &format!("reference heal failed: {e}"))
-                        .await?;
+                    let reason = format!("reference heal failed: {e}");
+                    record_failure(db, job.id, &key, &reason).await?;
                     c.failed += 1;
                 }
             }

@@ -665,7 +665,8 @@ impl JobStore<'_> {
 
     /// Record a per-object failure of a one-off, keeping its newest
     /// `max_retained` (the adoption samples are bounded on their own). One
-    /// commit.
+    /// commit. A job keeps one row per key (a key-less failure: per text): a later record of the
+    /// same key replaces the row. Returns `true` when the key had no row before.
     pub fn oneoff_record_failure(
         &self,
         id: i64,
@@ -673,9 +674,16 @@ impl JobStore<'_> {
         detail: Option<&str>,
         error: &str,
         max_retained: usize,
-    ) -> Result<(), ConfigDbError> {
+    ) -> Result<bool, ConfigDbError> {
         let adopted = crate::maintenance::conversion::ADOPTED_AFTER_CUTOFF;
         self.db.atomic(|db| {
+            let replaced = db.conn.execute(
+                "DELETE FROM job_failures
+                  WHERE run_id = ?1 AND object_key = ?2
+                    AND (object_key != '' OR error = ?3)
+                    AND substr(error, 1, length(?4)) != ?4",
+                params![id, object_key, error, adopted],
+            )?;
             insert_oneoff_failure(db, id, object_key, detail, error)?;
             let deleted = db.conn.execute(
                 "DELETE FROM job_failures
@@ -685,10 +693,10 @@ impl JobStore<'_> {
                                     ORDER BY id DESC LIMIT ?2)",
                 params![id, max_retained as i64, adopted],
             )?;
-            if deleted > 0 {
+            if deleted + replaced > 0 {
                 crate::config_db::reclaim_free_pages(&db.conn);
             }
-            Ok(())
+            Ok(replaced == 0)
         })
     }
 

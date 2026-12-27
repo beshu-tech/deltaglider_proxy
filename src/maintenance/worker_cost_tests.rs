@@ -1835,3 +1835,19 @@ async fn a_persistent_503_object_of_a_backfill_fails_alone() {
     let c = row.counters;
     assert_eq!((c.processed + c.skipped, c.failed), (29, 1), "{row:?}");
 }
+
+/// One key always answers 503, the next one five times: the first is given up in run 5 and the
+/// second stops that run. Run 6 does the page again and gives the first up again: one row and one
+/// count for it.
+#[tokio::test]
+async fn a_key_given_up_in_a_later_run_is_recorded_and_counted_once() {
+    let e = env(30).await;
+    e.fake.fail("HEAD", "b/k-003", 503, "SlowDown", u32::MAX);
+    e.fake
+        .fail("HEAD", "b/k-004", 503, "SlowDown", TRANSIENT_RETRIES);
+    let (row, failed_keys) = run_until_settled(&e).await;
+    assert_eq!(row.status, "completed", "{row:?}");
+    assert_eq!(failed_keys, ["k-003.txt"], "{row:?}");
+    assert_eq!(row.counters.failed, 1, "{row:?}");
+    assert_eq!(row.failure_rows(), 1, "{row:?}");
+}
