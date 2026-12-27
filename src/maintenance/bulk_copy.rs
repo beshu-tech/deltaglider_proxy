@@ -251,24 +251,28 @@ pub(crate) async fn execute_transfer_phases(
         moving,
         actor: None,
         permit: None,
-        resumed: job.cursor.clone(),
         at: job.cursor.clone(),
         c: job.counters,
     };
     step.c.total = Some(params.items.len() as i64);
     step.persist().await;
     let name = format!("maintenance: {} job #{}", job.kind, job.id);
-    ObjectWalk {
+    let scope = tries_scope(job);
+    let ended = ObjectWalk {
         control: holder.control,
         gate: Some(&gate),
         resume: job.cursor.clone(),
         max_pages: u32::MAX,
-        tries: Some(format!("{}:{}", job.id, job.created_at)),
+        tries: Some(scope.clone()),
         ..ObjectWalk::new(&name, OnBudget::Report)
     }
     .run(&mut step)
-    .await?;
-    Ok(())
+    .await;
+    // A transient stop keeps the set: the next run of this process needs it.
+    if !matches!(&ended, Err(Stop::FailedTransient(_) | Stop::Deferred(_))) {
+        Landed::forget(&scope);
+    }
+    ended.map(|_| ())
 }
 
 /// What defers a copy or move: a gated backend, or a job that rewrites the
@@ -320,8 +324,6 @@ struct TransferStep<'a> {
     actor: Option<BulkActor>,
     /// The page's admission.
     permit: Option<Admitted>,
-    /// The cursor the job resumed at: that page may find its own work done.
-    resumed: Option<String>,
     /// The cursor of the page in progress.
     at: Option<String>,
     c: RunCounters,
@@ -411,41 +413,18 @@ impl WalkStep for TransferStep<'_> {
     async fn object(&self, range: &Self::Item) -> Self::Done {
         let actor = self.actor.as_ref().expect("begin_page built the actor");
         let permit = self.permit.as_ref().expect("begin_page admitted the page");
-        let resumed = self.resumed.as_deref() == self.at.as_deref() && self.resumed.is_some();
-        run_page(
+        let scope = tries_scope(self.job);
+        let done = run_page(
             self.state,
             permit,
             self.params,
             range.clone(),
             actor,
             self.moving,
-            resumed,
+            &Landed(&scope),
         )
-        .await
-    }
-
-    fn tries_id(&self, range: &Self::Item) -> Option<String> {
-        Some(format!("{}..{}", range.start, range.end))
-    }
-
-    fn give_up(mut done: PageDone, why: &str) -> Result<PageDone, PageDone> {
-        let failure = format!(
-            "{why} (the backend did not answer in {} tries)",
-            crate::jobs::MAX_UNFINISHED_TRIES
-        );
-        for o in &mut done.outcomes {
-            if matches!(o, ItemOutcome::Unanswered(_)) {
-                *o = ItemOutcome::Failed(failure.clone());
-            }
-        }
-        // The copy landed, the source stays: the item is a failure, not a clean move.
-        for (i, why) in std::mem::take(&mut done.unanswered_deletes) {
-            done.outcomes[i] = ItemOutcome::Failed(format!(
-                "copied, but the source was not deleted: {why} (the backend did not answer in {} tries)",
-                crate::jobs::MAX_UNFINISHED_TRIES
-            ));
-        }
-        Ok(done)
+        .await;
+        bound_tries(&scope, self.params, range.start, done)
     }
 
     fn unfinished(done: &PageDone) -> Option<String> {
@@ -456,15 +435,6 @@ impl WalkStep for TransferStep<'_> {
                 _ => None,
             })
             .or_else(|| done.unanswered_deletes.first().map(|(_, why)| why.clone()))
-    }
-
-    // A deleted source is a copy only the destination remembers: the redo must run as a resume.
-    async fn keep_unfinished(&mut self, range: &Self::Item, done: Self::Done) -> Result<(), Stop> {
-        if done.deleted > 0 {
-            self.at = Some(range.start.to_string());
-            self.persist().await;
-        }
-        Ok(())
     }
 
     async fn settle(&mut self, range: &Self::Item, done: Self::Done) -> Result<(), Stop> {
@@ -514,7 +484,7 @@ pub(crate) async fn run_page(
     range: std::ops::Range<usize>,
     actor: &BulkActor,
     moving: bool,
-    resumed: bool,
+    landed: &Landed<'_>,
 ) -> PageDone {
     use futures::StreamExt;
     let engine = s3.engine.load_full();
@@ -577,7 +547,7 @@ pub(crate) async fn run_page(
                                 (&params.source_bucket, &it.source_key),
                                 &dk,
                                 no_overwrite,
-                                (moving, resumed),
+                                (moving, landed),
                             )
                             .await
                         }
@@ -650,7 +620,7 @@ async fn copy_one(
     (src_bucket, src_key): (&str, &str),
     dst_key: &str,
     no_overwrite: bool,
-    (moving, resumed): (bool, bool),
+    (moving, landed): (bool, &Landed<'_>),
 ) -> (ItemOutcome, u64) {
     let dst_bucket = write.bucket();
     let head = match engine.head(src_bucket, src_key).await {
@@ -662,7 +632,7 @@ async fn copy_one(
                     0,
                 );
             }
-            if moving && resumed && e.is_not_found() {
+            if moving && e.is_not_found() {
                 match engine.head(dst_bucket, dst_key).await {
                     Ok(_) => return (ItemOutcome::AlreadyMoved, 0),
                     // The source is gone: only the destination tells if the move was done.
@@ -704,7 +674,7 @@ async fn copy_one(
     let (db, dk) = (dst_bucket.to_string(), dst_key.to_string());
     let inner = commit.clone();
     let permit = permit.clone();
-    let landed = crate::transfer::detached_commit(commit.clone(), None, move |_ticket| {
+    let result = crate::transfer::detached_commit(commit.clone(), None, move |_ticket| {
         async move {
             let transfer = crate::transfer::ObjectTransferRequest {
                 permit: &permit,
@@ -753,18 +723,19 @@ async fn copy_one(
         .boxed()
     })
     .await;
-    match landed {
+    match result {
         Ok(()) => {
+            landed.add(dst_key);
             let size = head.file_size;
             (ItemOutcome::Copied(Box::new(head)), size)
         }
         Err(CopyFault::Exists) => match engine.head(dst_bucket, dst_key).await {
             // Only on the page a restart redoes: elsewhere an equal object is skipped.
-            Ok(dest) if resumed && same_bytes(&head, &dest) => {
+            Ok(dest) if landed.has(dst_key) && same_bytes(&head, &dest) => {
                 (ItemOutcome::Copied(Box::new(head)), 0)
             }
             // The page a restart redoes needs the answer: the copy may have landed.
-            Err(e) if resumed && unanswered(&e) => (
+            Err(e) if landed.has(dst_key) && unanswered(&e) => (
                 ItemOutcome::Unanswered(format!("could not read {dst_bucket}/{dst_key}: {e}")),
                 0,
             ),
@@ -777,6 +748,71 @@ async fn copy_one(
         Err(CopyFault::Failed(e)) => (ItemOutcome::Failed(e), 0),
         Err(CopyFault::Unanswered(e)) => (ItemOutcome::Unanswered(e), 0),
     }
+}
+
+/// The name of a job's walk in the process-wide try and landing tables.
+fn tries_scope(job: &JobRun) -> String {
+    format!("{}:{}", job.id, job.created_at)
+}
+
+type LandedSet = std::collections::HashSet<(String, String)>;
+
+/// The destinations that THIS job landed, by walk scope, in memory. A redone page may count a
+/// destination with the same bytes as its own copy (and delete its source) only when it is in
+/// the set; after a restart the set is empty and such an item is skipped, both copies kept.
+static LANDED: std::sync::LazyLock<parking_lot::Mutex<LandedSet>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(crate) struct Landed<'a>(&'a str);
+
+impl Landed<'_> {
+    fn has(&self, dest_key: &str) -> bool {
+        LANDED
+            .lock()
+            .contains(&(self.0.to_string(), dest_key.to_string()))
+    }
+
+    fn add(&self, dest_key: &str) {
+        LANDED
+            .lock()
+            .insert((self.0.to_string(), dest_key.to_string()));
+    }
+
+    fn forget(scope: &str) {
+        LANDED.lock().retain(|(s, _)| s != scope);
+    }
+}
+
+/// Count one more try for each item that the backend did not answer, and fail the items that met
+/// [`crate::jobs::MAX_UNFINISHED_TRIES`]: they fail alone, the page goes on with the others.
+fn bound_tries(scope: &str, params: &TransferParams, start: usize, mut done: PageDone) -> PageDone {
+    use crate::jobs::{count_try, MAX_UNFINISHED_TRIES as MAX};
+    let items = &params.items[start..start + done.outcomes.len()];
+    let spent = |what: &str, it: &TransferItem| {
+        count_try(scope, &format!("{what}:{}", it.source_key)) >= MAX
+    };
+    for (o, it) in done.outcomes.iter_mut().zip(items) {
+        if let ItemOutcome::Unanswered(why) = o {
+            if spent("item", it) {
+                *o = ItemOutcome::Failed(format!(
+                    "{why} (the backend did not answer in {MAX} tries)"
+                ));
+            }
+        }
+    }
+    let mut open = Vec::new();
+    for (i, why) in std::mem::take(&mut done.unanswered_deletes) {
+        if spent("delete", &items[i]) {
+            // The copy landed and the source stays: a failure, not a clean move.
+            done.outcomes[i] = ItemOutcome::Failed(format!(
+                "copied, but the source was not deleted: {why} (the backend did not answer in {MAX} tries)"
+            ));
+        } else {
+            open.push((i, why));
+        }
+    }
+    done.unanswered_deletes = open;
+    done
 }
 
 /// Did the backend not answer now (throttle, 5xx, timeout)? Then the item stays open.
@@ -912,6 +948,40 @@ mod tests {
 
     fn copied() -> ItemOutcome {
         ItemOutcome::Copied(Box::new(meta(1)))
+    }
+
+    /// An item that met the try limit fails alone: another throttled item of the page stays open.
+    #[test]
+    fn only_the_items_over_the_try_limit_fail() {
+        use crate::jobs::{count_try, forget_tries, MAX_UNFINISHED_TRIES};
+        let scope = "bound-tries-test";
+        let p = params(
+            "out/",
+            vec![item("src/a", "a"), item("src/b", "b"), item("src/c", "c")],
+        );
+        for _ in 1..MAX_UNFINISHED_TRIES {
+            count_try(scope, "item:src/b");
+        }
+        let throttled = || ItemOutcome::Unanswered("SlowDown".into());
+        let done = PageDone {
+            outcomes: vec![copied(), throttled(), throttled()],
+            deleted: 0,
+            bytes: 0,
+            deferred: None,
+            unanswered_deletes: Vec::new(),
+        };
+        let done = bound_tries(scope, &p, 0, done);
+        forget_tries(scope);
+        assert!(
+            matches!(done.outcomes[1], ItemOutcome::Failed(_)),
+            "{:?}",
+            done.outcomes
+        );
+        assert!(
+            matches!(done.outcomes[2], ItemOutcome::Unanswered(_)),
+            "{:?}",
+            done.outcomes
+        );
     }
 
     /// A move deletes only the sources of copies that landed, and none while
@@ -1085,6 +1155,15 @@ mod tests {
             }
         }
 
+        /// A walk scope of its own: the landing table is process-wide.
+        fn unique_scope() -> String {
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            format!(
+                "test-page-{}",
+                N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            )
+        }
+
         async fn page(state: &Arc<AppState>, p: &TransferParams, moving: bool) -> PageDone {
             run_page(
                 state,
@@ -1093,7 +1172,7 @@ mod tests {
                 0..p.items.len(),
                 &BulkActor::Unrestricted,
                 moving,
-                false,
+                &Landed(&unique_scope()),
             )
             .await
         }
@@ -1686,7 +1765,7 @@ mod tests {
             p.items.truncate(1);
             let first = page(&state, &p, true).await;
             assert_eq!(first.deleted, 1, "{:?}", first.outcomes);
-            let redo = |resumed| {
+            let redo = || {
                 let (state, p) = (state.clone(), p.clone());
                 async move {
                     run_page(
@@ -1696,20 +1775,20 @@ mod tests {
                         0..1,
                         &BulkActor::Unrestricted,
                         true,
-                        resumed,
+                        &Landed(&unique_scope()),
                     )
                     .await
                 }
             };
             fake.fail("HEAD", "moved/a.txt", 503, "SlowDown", u32::MAX);
-            let open = redo(true).await;
+            let open = redo().await;
             assert!(
                 matches!(open.outcomes[0], ItemOutcome::Unanswered(_)),
                 "{:?}",
                 open.outcomes
             );
             fake.clear_faults();
-            let done = redo(true).await;
+            let done = redo().await;
             assert!(
                 matches!(done.outcomes[0], ItemOutcome::AlreadyMoved),
                 "{:?}",
@@ -1764,6 +1843,18 @@ mod tests {
             let state = Arc::new(state);
             let p = transfer("copied/", vec![item("src/a.txt", "a.txt")]);
             fake.fail("HEAD", "copied/a.txt", 503, "SlowDown", u32::MAX);
+            // A client write meets the same throttle as the answer 503 SlowDown.
+            let stop = crate::api::handlers::object_helpers::check_quota_for_write(
+                &state,
+                "b",
+                "copied/a.txt",
+                10,
+            )
+            .await
+            .unwrap_err();
+            let client = crate::api::S3Error::from(stop);
+            assert_eq!(client.status_code(), http::StatusCode::SERVICE_UNAVAILABLE);
+            assert!(client.to_string().starts_with("SlowDown"), "{client}");
             let done = page(&state, &p, false).await;
             assert!(
                 matches!(done.outcomes[0], ItemOutcome::Unanswered(_)),
@@ -1777,6 +1868,102 @@ mod tests {
                 "an overwrite that adds nothing: {:?}",
                 done.outcomes
             );
+        }
+
+        /// A `no_overwrite` move keeps the source of an item whose destination was there before
+        /// the job, also when a throttled delete makes the page run again.
+        #[tokio::test]
+        async fn a_redone_page_keeps_a_source_whose_destination_was_there_before() {
+            let (engine, fake) = s3_engine().await;
+            for k in ["src/a.txt", "src/b.txt", "src/c.txt", "moved/a.txt"] {
+                engine
+                    .store(Admitted::for_test(), "b", k, b"x", None, Default::default())
+                    .await
+                    .unwrap();
+            }
+            let items = ["a", "b", "c"].map(|n| item(&format!("src/{n}.txt"), &format!("{n}.txt")));
+            let mut p = transfer("moved/", items.to_vec());
+            p.no_overwrite = true;
+            let state = AppState::for_tests(engine);
+            let rig = Rig::new(&state, &p).await;
+            fake.fail("DELETE", "src/c.txt", 503, "SlowDown", u32::MAX);
+            let first = rig.run().await;
+            assert!(matches!(first, Err(Stop::FailedTransient(_))), "{first:?}");
+            fake.clear_faults();
+            rig.run().await.unwrap();
+            assert_eq!(counts(&rig).await, (2, 1, 0, 2));
+            let engine = state.engine.load();
+            assert!(
+                engine.head("b", "src/a.txt").await.is_ok(),
+                "a keeps its source"
+            );
+            for n in ["b", "c"] {
+                assert!(
+                    engine.head("b", &format!("src/{n}.txt")).await.is_err(),
+                    "{n}"
+                );
+            }
+            for n in ["a", "b", "c"] {
+                assert!(
+                    engine.head("b", &format!("moved/{n}.txt")).await.is_ok(),
+                    "{n}"
+                );
+            }
+        }
+
+        /// The same on a page after the first: the redo starts at the saved cursor.
+        #[tokio::test]
+        async fn a_redone_second_page_keeps_a_source_whose_destination_was_there_before() {
+            let (engine, fake) = s3_engine().await;
+            let names: Vec<String> = (0..PAGE_ITEMS + 2).map(|i| format!("k{i:03}")).collect();
+            for n in &names {
+                engine
+                    .store(
+                        Admitted::for_test(),
+                        "b",
+                        &format!("src/{n}"),
+                        b"x",
+                        None,
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let (older, stuck) = (&names[PAGE_ITEMS], &names[PAGE_ITEMS + 1]);
+            engine
+                .store(
+                    Admitted::for_test(),
+                    "b",
+                    &format!("moved/{older}"),
+                    b"x",
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            let items = names.iter().map(|n| item(&format!("src/{n}"), n)).collect();
+            let mut p = transfer("moved/", items);
+            p.no_overwrite = true;
+            let state = AppState::for_tests(engine);
+            let rig = Rig::new(&state, &p).await;
+            for op in ["PUT", "COPY"] {
+                fake.fail(op, &format!("moved/{stuck}"), 503, "SlowDown", u32::MAX);
+            }
+            let first = rig.run().await;
+            assert!(matches!(first, Err(Stop::FailedTransient(_))), "{first:?}");
+            fake.clear_faults();
+            rig.run().await.unwrap();
+            assert_eq!(
+                counts(&rig).await,
+                (PAGE_ITEMS as i64 + 1, 1, 0, PAGE_ITEMS as i64 + 1)
+            );
+            let engine = state.engine.load();
+            assert!(
+                engine.head("b", &format!("src/{older}")).await.is_ok(),
+                "{older} keeps its source"
+            );
+            assert!(engine.head("b", &format!("src/{stuck}")).await.is_err());
+            assert!(engine.head("b", &format!("moved/{stuck}")).await.is_ok());
         }
 
         /// R33-7: the failure text of an unreadable source does not start with the verb of the request.
@@ -1805,7 +1992,18 @@ mod tests {
             let mut p = transfer("moved/", keys.iter().map(|k| item(k, k)).collect());
             p.no_overwrite = true;
             let state = AppState::for_tests(engine);
-            let first = page(&state, &p, false).await;
+            let scope = unique_scope();
+            let landed = Landed(&scope);
+            let first = run_page(
+                &state,
+                Admitted::for_test(),
+                &p,
+                0..2,
+                &BulkActor::Unrestricted,
+                false,
+                &landed,
+            )
+            .await;
             assert!(first
                 .outcomes
                 .iter()
@@ -1829,7 +2027,7 @@ mod tests {
                 0..2,
                 &BulkActor::Unrestricted,
                 true,
-                true,
+                &landed,
             )
             .await;
 
@@ -1932,7 +2130,7 @@ mod tests {
                 0..2,
                 &BulkActor::Unrestricted,
                 true,
-                true,
+                &Landed(&unique_scope()),
             )
             .await;
             assert_eq!(again.deleted, 0, "{:?}", again.outcomes);
@@ -2012,7 +2210,7 @@ mod tests {
             0..1,
             &BulkActor::Unrestricted,
             false,
-            false,
+            &Landed("quota-net"),
         )
         .await;
 
@@ -2069,7 +2267,7 @@ mod tests {
                 0..1,
                 &BulkActor::Unrestricted,
                 false,
-                false,
+                &Landed("dropped-page"),
             ),
         )
         .await;
