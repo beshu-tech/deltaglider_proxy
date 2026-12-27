@@ -243,7 +243,7 @@ async function stubDeleteJob(page: Page, startMs = 0) {
       starts += 1;
       // A slow start: the answer comes after `startMs`.
       await new Promise((r) => setTimeout(r, startMs));
-      return reply({ job_id: 999_999, id: 'maintenance:999999', not_before: Math.floor(Date.now() / 1000) + 10 }, 202);
+      return reply({ job_id: 999_999, id: 'maintenance:999999', not_before: Math.floor(Date.now() / 1000) + 30 }, 202);
     }
     if (req.method() === 'POST' && path === '/_/api/admin/objects/jobs/999999/cancel') {
       cancels += 1;
@@ -750,6 +750,8 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
     'Open a Folder or Show Details',
     'Go Up One Folder',
     'Filter This Folder',
+    'Select or Deselect the Row',
+    'Extend the Selection',
     'Select All Rows',
     'Undo a Delete',
     'Leave Selection, Close Details, or Go Up',
@@ -792,6 +794,31 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
   await page.keyboard.press('/');
   await expect(page.getByRole('searchbox', { name: 'Filter objects in this folder' })).toBeFocused();
   await page.keyboard.press('Escape');
+  // Space checks the row under the cursor, Shift+↓ extends the range, and ↓ keeps walking while rows are checked.
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('Home');
+  await expect.poll(cursor).toBe(keys[0]);
+  await page.keyboard.press('Space');
+  await expect(page.getByText('1 Selected')).toBeVisible();
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(page.getByText('2 Selected')).toBeVisible();
+  await expect.poll(cursor).toBe(keys[1]);
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(cursor).toBe(keys[2]);
+  await page.keyboard.press('Space');
+  await expect(page.getByText('3 Selected')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('3 Selected')).toBeHidden();
+  // Ctrl+Z undoes a delete while its toast shows (the job answers are stubbed, so no object goes).
+  const fakeJob = await stubDeleteJob(page);
+  await page.getByRole('button', { name: 'notes.txt Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await expect(page.getByRole('status').getByText('1 object deleted')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('status')).toContainText('Ctrl+Z');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('status').getByText('Delete undone')).toBeVisible({ timeout: 10_000 });
+  await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+  await fakeJob.stop();
   // Ctrl+A from the table selects all rows; Esc leaves selection mode.
   await table.getByRole('link', { name: 'notes.txt' }).focus();
   await page.keyboard.press('Control+a');

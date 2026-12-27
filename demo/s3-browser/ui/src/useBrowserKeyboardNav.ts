@@ -12,6 +12,8 @@
  *   Enter / →        open the cursor row (folder → enter it, object → inspector)
  *   ← / Backspace    go up one folder (to the parent prefix)
  *   Esc              go up one folder
+ *   Space            check or uncheck the cursor row (with `selection`, from the row or its name)
+ *   Shift + ↑ / ↓    extend the checked rows with the cursor (with `selection`)
  *
  * Returns the cursor key and a setter so ObjectTable can highlight + scroll the
  * active row and keep the cursor in sync with mouse selection, plus
@@ -24,11 +26,11 @@
  * (applied before every key, Esc included) is what keeps "close the preview"
  * from also navigating the folder underneath it.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDocumentEvent } from './useDocumentEvent';
 import { isTypingTarget, anyOverlayOpen, isActivatableTarget } from './keyboard';
 import { parentPrefix } from './utils';
-import { rowKeysFor, nextCursor, orderedRowKeys, sameKeyOrder } from './browserNav';
+import { rowKeysFor, nextCursor, orderedRowKeys, sameKeyOrder, extendRange } from './browserNav';
 import { type RowKey, parseRowKey } from './rowKey';
 import type { S3Object } from './types';
 
@@ -43,6 +45,11 @@ interface BrowserNavArgs {
   openInspector: (key: string) => void;
   /** Master gate — only the browser view enables this. */
   enabled: boolean;
+  /**
+   * The checked rows, when the keyboard may check them (the new screen). While any row is checked the keys
+   * that act on the rows stay on: ↑ ↓ (not inside a toolbar), Space and Shift+↑ ↓; the rest stands down.
+   */
+  selection?: { checked: ReadonlySet<RowKey>; toggle: (key: RowKey) => void };
 }
 
 interface BrowserNav {
@@ -61,6 +68,7 @@ export function useBrowserKeyboardNav({
   navigate,
   openInspector,
   enabled,
+  selection,
 }: BrowserNavArgs): BrowserNav {
   const [cursorKey, setCursorKey] = useState<RowKey | null>(null);
   const [rowOrder, setRowOrderState] = useState<RowKey[] | null>(null);
@@ -98,6 +106,24 @@ export function useBrowserKeyboardNav({
     else openInspector(id.key);
   }, [cursorKey, navigate, openInspector]);
 
+  // The rows where the last Shift+Arrow range started and ended.
+  const range = useRef<{ anchor: RowKey; extent: RowKey } | null>(null);
+  const extend = useCallback(
+    (delta: 1 | -1) => {
+      if (!selection) return;
+      const to = nextCursor(keys, cursorKey, delta);
+      if (to === null) return;
+      const live = range.current !== null && range.current.extent === cursorKey ? range.current : null;
+      const anchor = live?.anchor ?? cursorKey ?? to;
+      const { add, remove } = extendRange(keys, anchor, live?.extent ?? anchor, to, live === null);
+      for (const k of add) if (!selection.checked.has(k)) selection.toggle(k);
+      for (const k of remove) if (selection.checked.has(k)) selection.toggle(k);
+      range.current = { anchor, extent: to };
+      setCursorKey(to);
+    },
+    [keys, cursorKey, selection],
+  );
+
   const goUp = useCallback(() => {
     navigate(parentPrefix(prefix));
   }, [navigate, prefix]);
@@ -112,16 +138,34 @@ export function useBrowserKeyboardNav({
       // underneath it.
       if (isTypingTarget(e.target)) return;
       if (anyOverlayOpen()) return;
+      // A checked row: the arrows still walk the rows, but a toolbar keeps its own keys.
+      const inToolbar = e.target instanceof HTMLElement && e.target.closest('[role="toolbar"]') !== null;
+      if (selection && selection.checked.size > 0 && (inToolbar || !['ArrowUp', 'ArrowDown', ' '].includes(e.key))) return;
 
       switch (e.key) {
+        case ' ': {
+          // The cursor row itself or its name: a box or a menu button in it answers Space on its own.
+          const el = e.target instanceof HTMLElement ? e.target : null;
+          const own = el !== null && el.closest('button, input, select, textarea, [role="checkbox"], [role="menuitem"], [role="switch"]') === null;
+          const rowKey = el?.closest('[data-row-key]')?.getAttribute('data-row-key');
+          if (selection && own && cursorKey !== null && rowKey === cursorKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            range.current = null;
+            selection.toggle(cursorKey);
+          }
+          break;
+        }
         case 'ArrowDown':
+        case 'ArrowUp': {
           e.preventDefault();
-          move(1);
+          const delta = e.key === 'ArrowDown' ? 1 : -1;
+          if (e.shiftKey && selection) extend(delta);
+          else {
+            range.current = null;
+            move(delta);
+          }
           break;
-        case 'ArrowUp':
-          e.preventDefault();
-          move(-1);
-          break;
+        }
         case 'Home':
           e.preventDefault();
           move('first');

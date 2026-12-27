@@ -41,7 +41,9 @@ test('a non-admin sees no Settings entry in either shortcut list (R3-20)', async
   expect(document.body.textContent).toMatch(/Open Settings/);
 });
 
-test('the Objects list names the key that undoes a delete (R39-2)', () => {
+test('the Objects list names the keys that select and the key that undoes a delete (R39-2, R39-5)', () => {
   const rows = shortcutGroups('objects', 'Ctrl', true).find((g) => g.title === 'Objects')!.rows;
+  expect(rows).toContainEqual({ keys: ['Space'], what: 'Select or Deselect the Row' });
+  expect(rows).toContainEqual({ keys: ['Shift', '↑ ↓'], what: 'Extend the Selection' });
   expect(rows).toContainEqual({ keys: ['Ctrl', 'Z'], what: 'Undo a Delete' });
 });

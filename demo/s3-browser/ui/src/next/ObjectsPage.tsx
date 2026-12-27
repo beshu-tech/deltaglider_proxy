@@ -439,7 +439,8 @@ export default function ObjectsPage({
     prefix,
     navigate: s3.navigate,
     openInspector: s3.openInspector,
-    enabled: !selectionMode && !dialogOpen && !drawerOpen && !find.open,
+    enabled: !s3.bulkRunning && !dialogOpen && !drawerOpen && !find.open,
+    selection: { checked: s3.selectedKeys, toggle: s3.toggleKey },
   });
   const { setRowOrder, cursorKey } = nav;
   // A long folder draws a page of rows at a time; selection and keyboard still walk every row.
@@ -453,6 +454,11 @@ export default function ObjectsPage({
     const row = document.querySelector(`[data-row-key="${CSS.escape(cursorKey)}"]`);
     row?.querySelector<HTMLElement>('.next-name')?.focus();
   }, [cursorKey]);
+  // The link that held focus leaves when the first row is checked: the cursor row takes it back.
+  useEffect(() => {
+    if (!cursorKey || (document.activeElement && document.activeElement !== document.body)) return;
+    document.querySelector(`[data-row-key="${CSS.escape(cursorKey)}"]`)?.querySelector<HTMLElement>('.next-name')?.focus();
+  }, [selectionMode, cursorKey]);
   const { clearSelection, closeInspector } = s3;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -601,7 +607,7 @@ export default function ObjectsPage({
       render: (r) =>
         selectionMode ? (
           withStoredMarker(
-            <span className="next-name">
+            <span className="next-name" tabIndex={-1}>
               <Icon name={r._isFolder ? 'folder' : 'file'} />
               <TruncatedName text={nameOf(r)} />
             </span>,

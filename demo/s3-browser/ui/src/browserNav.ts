@@ -102,6 +102,28 @@ export function nextCursor(
 }
 
 /**
+ * Shift+Arrow: the rows of the range `anchor..to` are checked and the rows of the old range `anchor..from`
+ * that left it are not. `fresh` is true on the first step, when the anchor itself joins the selection.
+ */
+export function extendRange(
+  keys: RowKey[],
+  anchor: RowKey,
+  from: RowKey,
+  to: RowKey,
+  fresh: boolean,
+): { add: RowKey[]; remove: RowKey[] } {
+  const span = (a: RowKey, b: RowKey) => {
+    const i = keys.indexOf(a);
+    const j = keys.indexOf(b);
+    return i === -1 || j === -1 ? [] : keys.slice(Math.min(i, j), Math.max(i, j) + 1);
+  };
+  const before = new Set(fresh ? [] : span(anchor, from));
+  const after = span(anchor, to);
+  const inAfter = new Set(after);
+  return { add: after.filter((k) => !before.has(k)), remove: [...before].filter((k) => !inAfter.has(k)) };
+}
+
+/**
  * The keys keyboard navigation walks: the order ObjectTable last reported
  * (its sorted rows) when that is still a permutation of the current rows,
  * else the unsorted `baseKeys`. The fallback covers the render between a

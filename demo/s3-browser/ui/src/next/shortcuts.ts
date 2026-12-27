@@ -32,6 +32,8 @@ export function shortcutGroups(screen: NextScreenName, mod: string, canAdmin: bo
         { keys: ['Enter', '→'], what: 'Open a Folder or Show Details' },
         { keys: ['←', 'Backspace'], what: 'Go Up One Folder' },
         { keys: ['/'], what: 'Filter This Folder' },
+        { keys: ['Space'], what: 'Select or Deselect the Row' },
+        { keys: ['Shift', '↑ ↓'], what: 'Extend the Selection' },
         { keys: [mod, 'A'], what: 'Select All Rows' },
         { keys: [mod, 'Z'], what: 'Undo a Delete' },
         { keys: ['Esc'], what: 'Leave Selection, Close Details, or Go Up' },
