@@ -98,6 +98,8 @@ const NEWEST_RUN: &str =
 /// A rule run that changed and failed nothing: retention drops it first.
 pub(super) const RULE_RUN_NOOP: &str = "COALESCE(json_extract(counters, '$.processed'), 0) = 0 \
      AND COALESCE(json_extract(counters, '$.deleted'), 0) = 0 \
+     AND COALESCE(json_extract(counters, '$.moved'), 0) = 0 \
+     AND COALESCE(json_extract(counters, '$.copied'), 0) = 0 \
      AND COALESCE(json_extract(counters, '$.failed'), 0) = 0";
 
 /// Retention keeps a finished run that changed nothing this long.

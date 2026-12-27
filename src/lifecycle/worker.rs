@@ -2078,20 +2078,26 @@ async fn delete_planned(
                 out.stored_bytes_affected += d.stored_size as i64;
             }
             DeleteOutcome::Deleted(_) => {
-                // A move's source delete: the copy was counted already.
+                // A move's source delete. A copy of this run was counted already;
+                // a destination that held the object has no copy to count.
                 out.write_attempts += 1;
                 out.objects_moved += 1;
+                if d.dest_check.is_some() {
+                    out.objects_affected += 1;
+                    out.bytes_affected += d.size as i64;
+                    out.stored_bytes_affected += d.stored_size as i64;
+                }
             }
             DeleteOutcome::Skipped => {
                 // Not tried: the run stops (lease, gate, pause or kill),
                 // and the next run plans this key again.
                 stopped = true;
-                if !d.counted {
+                if !d.counted && d.dest_check.is_none() {
                     out.objects_copied += 1;
                 }
             }
             DeleteOutcome::Changed | DeleteOutcome::NotFound => {
-                if d.counted {
+                if d.counted || d.dest_check.is_some() {
                     out.objects_skipped += 1;
                 } else {
                     // The copy stands; the source changed, so it stays.
@@ -2105,7 +2111,7 @@ async fn delete_planned(
             DeleteOutcome::Failed(err) => {
                 out.write_attempts += 1;
                 out.write_failures += 1;
-                if !d.counted {
+                if !d.counted && d.dest_check.is_none() {
                     out.objects_copied += 1;
                 }
                 out.errors += 1;
@@ -3379,6 +3385,59 @@ mod tests {
             .unwrap();
         assert_eq!(out.objects_moved, 2, "{out:?}");
         assert!(engine.head("dst", "cold/x/1.bin").await.is_ok());
+    }
+
+    /// R34-3: a move whose objects are at the destination already (the state after a stopped
+    /// run) removes the sources and counts them: as moved AND as affected.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_move_that_found_its_objects_at_the_destination_counts_them() {
+        let dir = crate::storage::data_dir();
+        let engine = fs_engine(dir.path()).await;
+        store_all(&engine, &["x/1.bin", "x/2.bin"]).await;
+        for key in ["x/1.bin", "x/2.bin"] {
+            engine
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "dst",
+                    &format!("cold/{key}"),
+                    b"payload",
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let rule = transition_rule("move", true);
+        let db = jobs_db();
+        db.lock()
+            .await
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
+            .unwrap();
+        let out = super::run_rule(
+            db.clone(),
+            &engine,
+            &rule,
+            10,
+            "scheduler",
+            3600,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(
+            engine.head("b", "x/1.bin").await.is_err(),
+            "the source is gone"
+        );
+        assert_eq!(out.objects_moved, 2, "{out:?}");
+        assert_eq!(out.objects_affected, 2, "{out:?}");
+        assert!(out.bytes_affected > 0, "{out:?}");
+        assert!(
+            out.objects_moved <= out.objects_affected,
+            "moved is a part of affected"
+        );
     }
 
     /// A maintenance job that arms the destination while a transition copy

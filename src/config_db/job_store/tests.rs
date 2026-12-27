@@ -496,6 +496,61 @@ fn runs_page_filters_hides_noops_and_pages_by_keyset() {
     .is_empty());
 }
 
+/// R34-3: a lifecycle run that only moved or copied objects changed something: the no-op filter and retention keep it.
+#[test]
+fn a_lifecycle_run_that_moved_objects_is_not_a_no_op() {
+    let db = db();
+    let jobs = db.jobs();
+    jobs.rule_ensure(L, "r", 0).unwrap();
+    let run = |t: i64, c: RunCounters| {
+        let id = jobs.rule_run_begin(L, "r", t, "scheduler").unwrap();
+        jobs.rule_run_finish(id, RunStatus::Completed, t + 1, c, t + 100)
+            .unwrap();
+        id
+    };
+    let moved = run(
+        100,
+        RunCounters {
+            moved: 85,
+            ..Default::default()
+        },
+    );
+    let copied = run(
+        200,
+        RunCounters {
+            copied: 3,
+            ..Default::default()
+        },
+    );
+    let nothing = run(
+        300,
+        RunCounters {
+            not_due: 15,
+            ..Default::default()
+        },
+    );
+    let filter = RunPageFilter {
+        select: vec![RunSelector::Rules {
+            kind: L,
+            names: vec!["r".into()],
+        }],
+        hide_noop: true,
+        limit: 10,
+        ..Default::default()
+    };
+    let ids: Vec<i64> = jobs
+        .runs_page(&filter)
+        .unwrap()
+        .iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![copied, moved],
+        "the run of 15 not due is the only no-op ({nothing})"
+    );
+}
+
 /// A run that ended with failed objects is `completed`; the Failed filter
 /// still finds it.
 #[test]
