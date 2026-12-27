@@ -5,7 +5,7 @@
  * or Slack channel) with its own status, attempts, and error. Also pins the
  * requests the panel sends (list query, status filter, requeue).
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { EndpointDelivery, EventOutboxRecord } from '../adminApi';
@@ -308,4 +308,25 @@ test('an event that no destination selected reads "not sent", and the Delivered 
   expect(within(tr).queryByText(/delivered/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Not sent\s*1/ })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Delivered\s*0/ })).toBeInTheDocument();
+});
+
+test('a pending row whose next try passed reads "next try due now", never "ago" (R38-7)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  // The stacked row shows the next step in every environment (the Timing column needs matchMedia).
+  window.innerWidth = 1000;
+  try {
+    const due = Math.floor(Date.now() / 1000) + 3;
+    http.on('GET', LIST, page([record(5, { status: 'pending', attempts: 1, delivered_at: null, next_attempt_at: due })]));
+    renderWithQuery(<EventOutboxPanel />);
+    await waitFor(() => expect(screen.getAllByRole('row').length).toBeGreaterThan(1));
+    const row = screen.getAllByRole('row')[1];
+    expect(row).toHaveTextContent(/next try in/);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(row).toHaveTextContent('next try due now');
+    expect(row).not.toHaveTextContent(/next try.*ago/);
+  } finally {
+    vi.useRealTimers();
+  }
 });

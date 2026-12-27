@@ -37,6 +37,7 @@ import {
   useRequeueEvents,
 } from '../queries/eventOutbox';
 import { RelativeSeconds } from './RelativeTime';
+import { tickPeriodMs, useNow } from '../hooks/useNow';
 import { countTone, endpointDeliverySummary, eventStatusTone, eventStatusWord } from '../statusTone';
 import { tint } from '../themeVars';
 import { PAGER_LOCALE } from './pagerLocale';
@@ -64,15 +65,13 @@ function fmtRelative(ts: number | null | undefined) {
   return <RelativeSeconds ts={ts} future />;
 }
 
-/** Second line of the Timing cell: what happens next to this event. */
-function nextStep(row: EventOutboxRecord): ReactNode {
+/** Second line of the Timing cell: what happens next to this event. A due time is judged on the ticking clock, like the time text. */
+function NextStep({ row }: { row: EventOutboxRecord }): ReactNode {
+  const due = row.next_attempt_at ? row.next_attempt_at * 1000 : null;
+  const now = useNow(tickPeriodMs(due ? (Date.now() - due) / 1000 : 3600));
   if (row.delivered_at) return <>{row.status === 'not_sent' ? 'checked' : 'delivered'} {fmtRelative(row.delivered_at)}</>;
   if (row.status === 'failed') return FAILED_STEP;
-  if (row.next_attempt_at) {
-    return row.next_attempt_at * 1000 <= Date.now()
-      ? 'next try due now'
-      : <>next try {fmtRelative(row.next_attempt_at)}</>;
-  }
+  if (due) return due <= now ? 'next try due now' : <>next try {fmtRelative(row.next_attempt_at)}</>;
   return <>queued {fmtRelative(row.created_at)}</>;
 }
 
@@ -237,7 +236,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
         >
           <Text style={{ display: 'block', fontSize: 12 }}>{fmtRelative(value)}</Text>
           <Text type="secondary" style={{ display: 'block', fontSize: 11 }}>
-            {nextStep(row)}
+            <NextStep row={row} />
           </Text>
         </div>
       ),
@@ -297,7 +296,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
           <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs, flexWrap: 'wrap' }}>
             <Tag color={eventStatusTone(row.status, row.attempts)} style={{ marginInlineEnd: 0 }}>{eventStatusWord(row.status)}</Tag>
             <Text type="secondary" style={{ fontSize: 11 }}>
-              {fmtRelative(row.occurred_at)} · {nextStep(row)}
+              {fmtRelative(row.occurred_at)} · <NextStep row={row} />
             </Text>
           </div>
           <PathText text={`${row.bucket}/${row.key || ''}`} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} />
