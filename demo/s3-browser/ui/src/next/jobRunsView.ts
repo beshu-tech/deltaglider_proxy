@@ -2,7 +2,7 @@
 // Server: api/admin/job_runs.rs (list), api/admin/jobs.rs (actions), config_db/job_store (status, retention). Facts: jobRunsView.test.ts.
 import type { RunEntry, RunFilters } from '../adminApi';
 import { failureCause, failureReason } from '../failureReason';
-import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText, waitingForText, waitsToRetry } from '../jobsView';
+import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText, shownNote, waitingForText, waitsToRetry } from '../jobsView';
 import { NO_VALUE } from '../kit/logic';
 import { isRuleRun, runFiltersFromQuery, runFiltersToQuery, runOriginLabel, runSubject, runTitle, RUN_KIND_OPTIONS } from '../runsView';
 import { formatBytes, formatDuration, relativeTime } from '../utils';
@@ -194,7 +194,7 @@ export function runListCount(
 }
 
 /** "(retry 2 of 5)" at the end of the note that a worker stores when it sends a run back to the queue (maintenance/worker.rs). */
-const RETRY_TAIL = /\s*—?\s*(?:the job runs again from its cursor )?\(retry (\d+) of (\d+)\)\s*$/;
+const RETRY_TAIL = /\s*—?\s*(?:the job runs again where it stopped )?\(retry (\d+) of (\d+)\)\s*$/;
 
 /**
  * Why a run that began before waits again, and when it tries next, from the note the proxy stored:
@@ -276,10 +276,11 @@ function closeNote(text: string): string {
  * The note the proxy stored on a one-off (`last_error` is the row's note, jobs.rs maintenance_job_view): the error of
  * a failed job, why a waiting job waits, or how a migrate's clean-up ended. Its tone follows the status.
  */
-export function runNote(run: Pick<RunEntry, 'status' | 'last_error'>): { text: string; tone: Tone } | null {
-  // A run that works again shows no note of its last stop: its Status row says what it does now.
-  if (!run.last_error || run.status === 'running') return null;
-  const text = capital(closeNote(failureReason(run.last_error.trim())));
+export function runNote(run: Pick<RunEntry, 'status' | 'started_at' | 'last_error'>): { text: string; tone: Tone } | null {
+  const note = shownNote(run);
+  // A run that waits to try again has its cause in the Status row.
+  if (!note || waitsToRetry(run)) return null;
+  const text = capital(closeNote(failureReason(note.trim())));
   if (run.status === 'failed') return { text, tone: 'bad' };
   return { text: `Note from the proxy: ${text}`, tone: run.status === 'completed' ? 'warn' : 'neutral' };
 }

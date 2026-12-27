@@ -176,6 +176,11 @@ async fn a_job_that_a_timeout_stops_goes_back_to_the_queue() {
         row.note.as_deref().unwrap_or("").contains("retry 1 of"),
         "{row:?}"
     );
+    let note = row.note.as_deref().unwrap_or("");
+    assert!(
+        note.contains("runs again where it stopped") && !note.contains("cursor"),
+        "{note}"
+    );
     assert!(e.claim().await.is_none(), "claimed again at once");
 
     // The retries are used up: the next stop settles the job.

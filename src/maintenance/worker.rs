@@ -810,7 +810,7 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
                 (
                     TRANSIENT_RETRY_SECS << (n - 1).min(6),
                     format!(
-                        "{e} — the job runs again from its cursor (retry {n} of \
+                        "{e} — the job runs again where it stopped (retry {n} of \
                          {TRANSIENT_RETRIES})"
                     ),
                 )

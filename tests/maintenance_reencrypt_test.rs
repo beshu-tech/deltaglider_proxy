@@ -1318,11 +1318,8 @@ async fn test_job_with_failures_reports_them() {
     assert_eq!(job["progress"]["processed"], 1, "job: {job}");
     assert_eq!(job["status"], "completed", "job: {job}");
     assert!(
-        job["last_error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("1 object(s) failed"),
-        "job: {job}"
+        job["last_error"].is_null(),
+        "the counts and the failures list name the failure: {job}"
     );
 
     start_reencrypt(&admin, &endpoint, broken).await;

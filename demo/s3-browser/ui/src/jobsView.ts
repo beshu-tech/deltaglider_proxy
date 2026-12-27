@@ -405,6 +405,11 @@ export function kindLabel(kind: JobKind): string {
   }
 }
 
+/** The note a run shows: the proxy's last note, except on a run that works again (its Status says what it does now). */
+export function shownNote(run: { status: string; last_error?: string | null }): string | null {
+  return run.last_error && run.status !== 'running' ? run.last_error : null;
+}
+
 /** Why a queued job has not started: "Waiting for job #3 (re-encrypt) to finish."; null when the proxy names no blocker. */
 export function waitingForText(row: Pick<JobRow, 'status' | 'waiting_for'>): string | null {
   const blocker = row.status === 'queued' ? row.waiting_for : null;

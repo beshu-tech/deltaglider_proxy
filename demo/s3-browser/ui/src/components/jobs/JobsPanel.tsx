@@ -29,6 +29,7 @@ import {
   rowMeterInput,
   runDuration,
   scopeText,
+  shownNote,
 } from '../../jobsView';
 import { failureReason } from '../../failureReason';
 import {
@@ -315,9 +316,9 @@ export default function JobsPanel({ search }: Props) {
               Show failures
             </Button>
           )}
-          {r.last_error && (
-            <Text type={r.status === 'failed' || r.progress.failed > 0 ? 'danger' : 'secondary'} style={{ display: 'block', fontSize: 11, marginTop: 2 }} ellipsis title={failureReason(r.last_error)}>
-              {failureReason(r.last_error)}
+          {shownNote(r) && (
+            <Text type={r.status === 'failed' || r.progress.failed > 0 ? 'danger' : 'secondary'} style={{ display: 'block', fontSize: 11, marginTop: 2 }} ellipsis title={failureReason(shownNote(r) ?? '')}>
+              {failureReason(shownNote(r) ?? '')}
             </Text>
           )}
         </div>

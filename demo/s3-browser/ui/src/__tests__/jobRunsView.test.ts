@@ -16,6 +16,7 @@ import {
   runCountsText,
   runListCount,
   runObjectsText,
+  retryWaitText,
   runNote,
   runProgressText,
   runStatusWord,
@@ -38,7 +39,7 @@ const FACTS = {
   repeatCancel: fact('Cancel moves only queued and running; a cancel of a `cancelling` job is a 409', ['config_db/job_store/status.rs', '(S::Queued, E::Cancel) => Some(S::Cancelled),'], ['api/admin/maintenance.rs', 'AdminError::conflict("job is not active (already finished)")']),
   remove: fact('Remove deletes the row of an ended one-off and its failures; 409 while active, 404 unknown; it changes no object', ['config_db/job_store/oneoffs.rs', '"DELETE FROM job_runs WHERE id = ? AND {ONEOFF} AND status NOT IN {}",'], ['api/admin/maintenance.rs', '"the job is still active: cancel it first",'], ['api/admin/maintenance.rs', 'return Err(AdminError::gone(crate::admin_entity::AdminEntity::Job));']),
   killRepl: fact('Stop Run names the run id; 409 when that run does not run; a killed replication run is `cancelled` and its cursor is kept', ['api/admin/jobs.rs', 'is not running{on}'], ['replication/worker.rs', '!i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;'], ['replication/worker.rs', 'RunStatus::Cancelled\n    } else if i.stopped_paused {']),
-  retryWait: fact('a transient stop sends a one-off back to the queue with its first start kept, a note that ends "(retry n of m)" and a next time', ['maintenance/worker.rs', 'the job runs again from its cursor (retry {n} of'], ['config_db/job_store/oneoffs.rs', 'pub fn oneoff_defer(']),
+  retryWait: fact('a transient stop sends a one-off back to the queue with its first start kept, a note that ends "(retry n of m)" and a next time', ['maintenance/worker.rs', 'the job runs again where it stopped (retry {n} of'], ['config_db/job_store/oneoffs.rs', 'pub fn oneoff_defer(']),
   killLc: fact('a lifecycle kill stops at the next object (250 ms stop poll) and drops the cursor', ['lifecycle/worker.rs', 'const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(250);'], ['lifecycle/worker.rs', 'let _ = db.lock().await.jobs().rule_set_cursor(']),
   verifyCounts: fact('a finished verify stores total = the source objects compared, processed = the matches, skipped = the objects it could not read', ['replication/verify.rs', 'total: Some(o.source_objects as i64),'], ['replication/verify.rs', 'processed: o.matched as i64,'], ['replication/verify.rs', 'skipped: o.unresolved as i64,']),
   deletePage: fact('a delete job checks its stop between pages of 1000 keys', ['maintenance/delete.rs', 'const PAGE_KEYS: usize = 1000;'], ['jobs/walk.rs', 'Some(c) => c.check().await,']),
@@ -169,7 +170,7 @@ describe('a job that has not started', () => {
 
 describe('a run that waits to try again', () => {
   const NOTE =
-    "copy of 'data/e00.bin' failed — source remains authoritative: Storage error: Backend throttled: put_object throttled (status=503): service error — the job runs again from its cursor (retry 1 of 5)";
+    "copy of 'data/e00.bin' failed — source remains authoritative: Storage error: Backend throttled: put_object throttled (status=503): service error — the job runs again where it stopped (retry 1 of 5)";
   const again = (over: Partial<RunEntry> = {}) =>
     run({ status: 'queued', kind: 'migrate', started_at: NOW / 1000 - 52, not_before: NOW / 1000 + 30, last_error: NOTE, ...over });
 
@@ -234,7 +235,7 @@ describe('who started a run', () => {
 describe('notes', () => {
   test(`the row note is an error only on a failed job (${FACTS.note.says})`, () => {
     expect(runNote(run({ status: 'failed', last_error: 'listing failed.' }))).toEqual({ text: 'Listing failed', tone: 'bad' });
-    expect(runNote(run({ status: 'queued', last_error: 'a write bucket is under maintenance' }))).toEqual({
+    expect(runNote(run({ status: 'queued', started_at: null, last_error: 'a write bucket is under maintenance' }))).toEqual({
       text: 'Note from the proxy: A write bucket is under maintenance',
       tone: 'neutral',
     });
@@ -249,9 +250,16 @@ describe('notes', () => {
   });
 
   test('R33-4: a run that works again shows no note of its last stop', () => {
-    const last = "Copy of 'd/e005.bin' failed — the backend was busy — the job runs again from its cursor (retry 5 of 5)";
+    const last = "Copy of 'd/e005.bin' failed — the backend was busy — the job runs again where it stopped (retry 5 of 5)";
     expect(runNote(run({ status: 'running', last_error: last }))).toBeNull();
-    expect(runNote(run({ status: 'queued', last_error: last }))).not.toBeNull();
+  });
+
+  test('R34-9: a run that waits to try again says its cause once, in the Status row, and has no Note row', () => {
+    const last = "Copy of 'd/e005.bin' failed — the backend was busy — the job runs again where it stopped (retry 1 of 5)";
+    const waiting = run({ status: 'queued', started_at: NOW / 1000 - 5, last_error: last });
+    expect(runNote(waiting)).toBeNull();
+    expect(retryWaitText(waiting)).toBe("Copy of 'd/e005.bin' failed — the backend was busy. Retry 1 of 5");
+    expect(retryWaitText(waiting)).not.toMatch(/cursor|where it stopped/);
   });
 
   test('R33-8: the list row says how many failed once', () => {
@@ -266,7 +274,7 @@ describe('notes', () => {
 
   test('R33-2: the note of a waiting delete job and its failure row name the cause, for every job kind', () => {
     const chain = 'Storage error: Backend throttled: delete_object throttled (status=503): service error';
-    const waiting = run({ status: 'queued', started_at: NOW / 1000 - 5, last_error: `delete of 'data/e040.bin' was not answered: ${chain} — the job runs again from its cursor (retry 2 of 5)` });
+    const waiting = run({ status: 'queued', started_at: NOW / 1000 - 5, last_error: `delete of 'data/e040.bin' was not answered: ${chain} — the job runs again where it stopped (retry 2 of 5)` });
     expect(runListCount(waiting)).toBe('The backend is busy. Retry 2 of 5');
     for (const raw of [
       `${chain} (the backend did not answer in 5 tries)`,

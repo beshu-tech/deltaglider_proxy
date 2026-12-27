@@ -223,11 +223,6 @@ use crate::storage::encrypting::strip_encryption_markers;
 pub fn settle_status(c: &crate::config_db::job_store::RunCounters) -> (RunStatus, Option<String>) {
     let (done, skipped, failed, deferred) = (c.processed, c.skipped, c.failed, c.deferred);
     let mut notes = Vec::new();
-    if failed > 0 {
-        notes.push(format!(
-            "{failed} object(s) failed — the job's failures list names them"
-        ));
-    }
     if deferred > 0 {
         notes.push(format!(
             "done with {deferred} deferred: the spool or memory budget was busy for \
@@ -460,10 +455,13 @@ mod tests {
         assert_eq!(settle_status(&c(0, 0, 0, 0)), (RunStatus::Completed, None));
         let (s, e) = settle_status(&c(10, 0, 2, 0));
         assert_eq!(s, RunStatus::Completed);
-        assert!(e.unwrap().starts_with("2 object(s) failed"));
+        assert_eq!(
+            e, None,
+            "the counts and the failures list name the failures"
+        );
         let (s, e) = settle_status(&c(0, 3, 1, 0));
         assert_eq!(s, RunStatus::Completed);
-        assert!(e.is_some(), "a run with errors carries the summary");
+        assert_eq!(e, None, "a note would repeat the counts line");
         assert_eq!(
             settle_status(&c(0, 0, 4, 0)).0,
             RunStatus::Failed,
@@ -477,7 +475,9 @@ mod tests {
         );
         let (s, e) = settle_status(&c(0, 0, 1, 2));
         assert_eq!(s, RunStatus::Completed, "a deferred item is no failure");
-        assert!(e.unwrap().contains("1 object(s) failed"));
+        let note = e.unwrap();
+        assert!(note.starts_with("done with 2 deferred"), "{note}");
+        assert!(!note.contains("failed"), "{note}");
     }
 
     #[test]
