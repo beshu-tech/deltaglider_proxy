@@ -576,6 +576,9 @@ pub(crate) const KEY_PATH_CONFLICT_FS: &str = "This key cannot be stored on the 
      object 'a' and an object under 'a/' cannot both exist. Delete the other object, or \
      use an S3 backend";
 
+/// What a client reads when the backend throttles a request.
+const BACKEND_BUSY: &str = "The backend is busy. Try again later.";
+
 impl From<crate::storage::StorageError> for S3Error {
     fn from(err: crate::storage::StorageError) -> Self {
         match err {
@@ -641,9 +644,7 @@ impl From<crate::storage::StorageError> for S3Error {
             crate::storage::StorageError::WritesRefused(msg) => S3Error::SlowDown(msg),
             // Final: no retry changes a reserved name.
             crate::storage::StorageError::BucketReserved(msg) => S3Error::InvalidBucketState(msg),
-            crate::storage::StorageError::Throttled(_) => S3Error::SlowDown(
-                "Backend signalled transient pressure; please retry with backoff.".to_string(),
-            ),
+            crate::storage::StorageError::Throttled(_) => S3Error::SlowDown(BACKEND_BUSY.into()),
             // The message names the op and bucket (and the backend, when
             // S3Backend knows it), never credentials or endpoint URLs.
             crate::storage::StorageError::Unavailable(msg) => {
@@ -1643,6 +1644,10 @@ mod tests {
         assert_eq!(s3.status_code(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(s3.status_code().as_u16(), 503);
         assert_eq!(s3.code(), "SlowDown");
+        // R32-6: the text the client reads is plain, not the library wording.
+        let wire: s3s::S3Error = s3.into();
+        let text = wire.message().unwrap_or_default().to_string();
+        assert_eq!(text, BACKEND_BUSY);
     }
 
     /// #102: a transient backend fault (a 5xx, a response body that broke

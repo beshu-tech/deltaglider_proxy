@@ -189,7 +189,7 @@ pub fn kind_words(kind: &str) -> &'static str {
 /// Pure: the 503 SlowDown text for a write to a gated bucket.
 pub fn refusal_message(bucket: &str, kind: &str) -> String {
     format!(
-        "bucket '{bucket}' is temporarily read-only while {} finishes — please retry shortly",
+        "bucket '{bucket}' is read-only until {} ends, which can take hours for a large bucket. Reads still work. The progress is in the admin UI, under Storage > Jobs.",
         kind_words(kind)
     )
 }
@@ -2898,6 +2898,14 @@ mod tests {
         assert!(text("/m/k").contains("a migration"));
         assert!(text("/__dgmigrate_m_0/k").contains("a migration"));
         assert_eq!(kind_words("reencrypt"), "a re-encryption");
+        // The gate lasts the whole job: the text must not promise a short wait.
+        let m = refusal_message("m", "migrate");
+        assert!(
+            m.contains("read-only until a migration to another backend ends"),
+            "{m}"
+        );
+        assert!(m.contains("Storage > Jobs"), "{m}");
+        assert!(!m.contains("shortly") && !m.contains("temporarily"), "{m}");
         assert_eq!(kind_words("future-kind"), "a maintenance job");
     }
 

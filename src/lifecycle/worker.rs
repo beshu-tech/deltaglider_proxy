@@ -2316,6 +2316,11 @@ async fn record_failure(
         return Ok(());
     };
     let run_id = ctx.run_id;
+    // The UI shows a plain cause; the full chain stays here and in the failure row.
+    info!(
+        "lifecycle rule '{}': failure on '{key}': {error_message}",
+        rule.name
+    );
     let db = db.lock().await;
     db.jobs()
         .rule_record_failure(

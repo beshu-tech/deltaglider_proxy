@@ -261,6 +261,15 @@ pub fn destination_check(
     ))
 }
 
+/// Pure: the note of a migrate that a transient fault stopped after its copies began.
+pub fn copies_kept_note(cause: &str, target_backend: &str) -> String {
+    format!(
+        "{cause} — the copies made so far stay on backend '{target_backend}'. To reuse them, \
+         start the migration again with \"Make the destination an exact mirror of the \
+         source\" turned on: it copies only what differs. Or empty the destination bucket first."
+    )
+}
+
 /// Pure: the `dg-migration` provenance value. It carries the job id, so a
 /// pre-flip cancel removes exactly the copies THIS job made.
 pub fn provenance_value(params: &MigrateParams, job_id: i64) -> String {
@@ -1172,12 +1181,9 @@ pub(crate) async fn execute_migrate_phases(
         }
         if unwinds && transient && phase != "stage" {
             if let Err(Stop::FailedTransient(e)) = result {
-                return Err(Stop::FailedTransient(format!(
-                    "{e} — the copies made so far stay on backend '{}'. Start the move \
-                     again with \"Make the destination an exact mirror\" (API: \"target\": \
-                     \"mirror\") to reuse them (it copies only what differs), or empty the \
-                     destination bucket",
-                    params.target_backend
+                return Err(Stop::FailedTransient(copies_kept_note(
+                    &e,
+                    &params.target_backend,
                 )));
             }
         }
@@ -2578,6 +2584,23 @@ storage:
         assert_eq!(parse_params(old).unwrap().target, MigrateTarget::Empty);
         assert!(parse_params("nope").is_err());
         assert!(parse_params("{}").is_err(), "missing fields rejected");
+    }
+
+    #[test]
+    fn the_note_of_a_stopped_migrate_is_a_plain_sentence() {
+        let n = copies_kept_note("copy of 'k' failed", "slowb");
+        assert!(n.ends_with('.'), "{n}");
+        assert!(!n.contains("API"), "no API fragment in a GUI message: {n}");
+        assert!(!n.contains("\"target\""), "{n}");
+        assert!(
+            n.contains("\"Make the destination an exact mirror of the source\""),
+            "{n}"
+        );
+        assert!(
+            n.contains("migration"),
+            "a migrate is a migration, not a move: {n}"
+        );
+        assert!(n.contains("stay on backend 'slowb'"), "{n}");
     }
 
     #[test]

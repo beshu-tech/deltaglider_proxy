@@ -287,7 +287,7 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
     use Gate::*;
     use Path::*;
     type A = (u16, &'static str, &'static str, &'static str);
-    const READ: &str = "temporarily read-only while a re-encryption";
+    const READ: &str = "read-only until a re-encryption";
     const MAINT: A = (503, "SlowDown", READ, "maintenance");
     const MAINT_ADMIN: A = (409, "conflict", READ, "maintenance");
     const RESERVED: A = (

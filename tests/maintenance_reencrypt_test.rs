@@ -371,7 +371,7 @@ async fn test_reencrypt_full_cycle() {
         "the 503 body names its request: {put_body}"
     );
     assert!(
-        put_body.contains("temporarily read-only while a re-encryption finishes"),
+        put_body.contains("read-only until a re-encryption ends"),
         "the 503 says why the bucket refuses writes, naming the job kind: {put_body}"
     );
     let read_back = get_bytes(&http, &endpoint, bucket, "plain-00.json").await;

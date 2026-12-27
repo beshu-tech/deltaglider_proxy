@@ -2193,6 +2193,120 @@ mod tests {
         assert!(first_login_allowed(&[3], &none), "a matching rule admits");
     }
 
+    /// R32-3: what both Delete Rule dialogs say. A rule gates a first sign-in and adds groups;
+    /// deleting it removes no person and no group, and a new person is refused unless the provider opts in.
+    #[test]
+    fn deleting_a_rule_keeps_returning_people_and_their_groups() {
+        use crate::api::admin::row_version::CheckedRow;
+        use crate::config_db::auth_providers::{
+            CreateAuthProviderRequest, CreateMappingRuleRequest,
+        };
+        use crate::iam::external_auth::{
+            mapping, settings::ProviderSettings, types::ExternalIdentityInfo,
+        };
+        let db = crate::config_db::ConfigDb::in_memory("rule-delete").unwrap();
+        let eng = db.test_iam().create_group("Engineering", "", &[]).unwrap();
+        let req: CreateAuthProviderRequest = serde_json::from_value(serde_json::json!({
+            "name": "corp", "provider_type": "oidc", "client_id": "c",
+            "client_secret": "s", "issuer_url": "https://id.example.com",
+        }))
+        .unwrap();
+        let provider = db.create_auth_provider(&req).unwrap();
+        let rule = db
+            .test_iam()
+            .create_group_mapping_rule(&CreateMappingRuleRequest {
+                provider_id: None,
+                priority: 0,
+                match_type: "email_domain".into(),
+                match_field: "email".into(),
+                match_value: "x.io".into(),
+                group_id: eng.id,
+            })
+            .unwrap();
+        let person = |sub: &str, email: &str| ExternalIdentityInfo {
+            subject: sub.into(),
+            email: Some(email.into()),
+            email_verified: true,
+            name: None,
+            groups: vec![],
+            raw_claims: serde_json::json!({"email": email}),
+        };
+        let alice = person("sub-alice", "alice@x.io");
+
+        // First sign-in of alice: the rule admits her and gives the group.
+        let groups = mapping::evaluate_mappings(
+            &db.load_group_mapping_rules().unwrap(),
+            &alice,
+            provider.id,
+        );
+        assert_eq!(groups, vec![eng.id]);
+        assert!(first_login_allowed(&groups, &ProviderSettings::default()));
+        let (user, _) = db
+            .test_iam()
+            .provision_external_user(
+                "alice",
+                "AKA",
+                "sa",
+                provider.id,
+                "sub-alice",
+                Some("alice@x.io"),
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        let merged =
+            super::merge_group_memberships(db.get_user_group_ids(user.id).unwrap(), &groups);
+        db.test_iam()
+            .set_user_group_memberships(user.id, &merged)
+            .unwrap();
+
+        // The rule goes away: no membership and no identity changes.
+        db.test_iam()
+            .delete_group_mapping_rule(&CheckedRow::for_tests(rule.id))
+            .unwrap();
+        assert!(db.load_group_mapping_rules().unwrap().is_empty());
+        assert_eq!(
+            db.get_user_group_ids(user.id).unwrap(),
+            vec![eng.id],
+            "the group stays"
+        );
+
+        // Alice signs in again: her identity is found (no rule check), her user is enabled,
+        // no rule matches, and the merge keeps her group.
+        assert!(db
+            .find_external_identity(provider.id, "sub-alice")
+            .unwrap()
+            .is_some());
+        assert!(db.get_user_by_id(user.id).unwrap().enabled);
+        let none = mapping::evaluate_mappings(
+            &db.load_group_mapping_rules().unwrap(),
+            &alice,
+            provider.id,
+        );
+        assert!(none.is_empty());
+        assert_eq!(
+            super::merge_group_memberships(vec![eng.id], &none),
+            vec![eng.id]
+        );
+
+        // Bob is new and matched only that rule: refused, unless the provider lets in unmapped people, and he gets no group.
+        let bob = person("sub-bob", "bob@x.io");
+        assert!(db
+            .find_external_identity(provider.id, "sub-bob")
+            .unwrap()
+            .is_none());
+        let bob_groups =
+            mapping::evaluate_mappings(&db.load_group_mapping_rules().unwrap(), &bob, provider.id);
+        assert!(!first_login_allowed(
+            &bob_groups,
+            &ProviderSettings::default()
+        ));
+        let open = ProviderSettings::of(serde_json::json!({"provision_unmapped": true}));
+        assert!(first_login_allowed(&bob_groups, &open));
+        assert!(super::merge_group_memberships(vec![], &bob_groups).is_empty());
+    }
+
     #[test]
     fn validate_match_type_accepts_known_kinds() {
         for t in [

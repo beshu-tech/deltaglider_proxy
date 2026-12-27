@@ -2614,6 +2614,8 @@ pub(crate) async fn record_failure_detail(
     error: &str,
 ) -> Result<bool, Stop> {
     stop_if_shutting_down()?;
+    // The UI shows a plain cause; the full chain stays here and in the failure row.
+    info!("maintenance: job #{job_id} failed on '{key}': {error}");
     #[cfg(test)]
     if REFUSE_FAILURES.with(std::cell::Cell::get) {
         return Err(Stop::ShuttingDown);
@@ -2678,6 +2680,41 @@ pub(crate) mod cost_tests;
 
 #[cfg(test)]
 mod tests {
+    /// R32-7: the UI shows a plain cause, so the log keeps the whole chain.
+    #[tokio::test]
+    async fn a_recorded_failure_keeps_its_full_chain_in_the_log() {
+        let log = crate::test_log_capture::capture("info");
+        let db = Arc::new(Mutex::new(
+            JobsDb::in_memory("failure-log-test-key-0123456789abcdef").unwrap(),
+        ));
+        let chain = "rewrite_failed: could not read object metadata: Storage error: Backend \
+                     throttled: head_object throttled (status=503): service error";
+        record_failure(&db, 7, "data/e07.bin", chain).await.unwrap();
+        let text = log.text();
+        assert!(
+            text.contains(chain) && text.contains("data/e07.bin"),
+            "{text}"
+        );
+    }
+
+    /// A refused record (a shutdown) still logs the chain: the row is not written then.
+    #[tokio::test]
+    async fn a_refused_failure_record_still_logs_the_chain() {
+        let log = crate::test_log_capture::capture("info");
+        let db = Arc::new(Mutex::new(
+            JobsDb::in_memory("failure-log-test-key-0123456789abcdef").unwrap(),
+        ));
+        REFUSE_FAILURES.with(|r| r.set(true));
+        let refused = record_failure(&db, 8, "v/e08.bin", "delete failed: chain-08").await;
+        REFUSE_FAILURES.with(|r| r.set(false));
+        assert!(refused.is_err());
+        let text = log.text();
+        assert!(
+            text.contains("chain-08") && text.contains("v/e08.bin"),
+            "{text}"
+        );
+    }
+
     /// A failed durable save stops a job before the flip with a bounded
     /// transient failure, and after the flip with `Deferred`.
     #[test]
