@@ -298,7 +298,7 @@ fn sha_hex(b: &[u8]) -> String {
 }
 
 pub use crate::config_db::restore::{
-    BackupGroup, BackupUser, IamBackup, IamRestoreMode, ImportResult,
+    BackupGroup, BackupUser, IamBackup, IamRestoreMode, ImportResult, RestoredParts,
 };
 
 /// Query params for `GET /_/api/admin/backup`.
@@ -799,9 +799,15 @@ pub async fn import_backup(
             e,
         )
     })?;
-    import_backup_iam(state, headers, backup, query.iam, false)
+    let mut result = import_backup_iam(state, headers, backup, query.iam, false)
         .await
-        .map_err(|e| restore_iam_failure(e, "legacy JSON backup"))
+        .map_err(|e| restore_iam_failure(e, "legacy JSON backup"))?;
+    result.0.restored = RestoredParts {
+        config: false,
+        secrets: false,
+        users: true,
+    };
+    Ok(result)
 }
 
 /// Per-entry cap for zip unpack. 8 MiB is generous for the three
@@ -1262,8 +1268,8 @@ fn hydrate_restore_doc(
             .map_err(|e| format!("config.yaml: {e}"))?;
     let text = serde_yaml::to_string(&tree)
         .map_err(|e| format!("config.yaml could not be re-serialized: {e}"))?;
-    let mut cfg = Config::from_yaml_str(&text)
-        .map_err(|e| format!("config.yaml could not be parsed for secret hydration: {e}"))?;
+    let mut cfg =
+        Config::from_yaml_str(&text).map_err(|e| format!("config.yaml cannot be read: {e}"))?;
     cfg.env_refs = running.clone();
     cfg.env_refs.merge(added);
     if let Some(secrets) = secrets {
@@ -1289,9 +1295,36 @@ fn hydrate_restore_doc(
     // escapes every other `$`, so apply's pass returns the hydrated values
     // unchanged (only those references expand).
     let yaml = cfg.to_canonical_yaml_for_persist_with(env).map_err(|e| {
-        format!("config.yaml could not be re-serialized after secret hydration: {e}")
+        format!("config.yaml could not be written back after the secrets were put in: {e}")
     })?;
     Ok((yaml, restore))
+}
+
+/// The proxy version that made the backup (`manifest.json`), when it names one.
+fn manifest_server_version(files: &std::collections::HashMap<String, Vec<u8>>) -> Option<String> {
+    let manifest: serde_json::Value = serde_json::from_slice(files.get("manifest.json")?).ok()?;
+    Some(manifest.get("server_version")?.as_str()?.to_string())
+}
+
+/// `error` with the two versions when the backup comes from another proxy version. Pure.
+fn with_version_note(error: String, backup_version: Option<&str>, own_version: &str) -> String {
+    match backup_version {
+        Some(v) if v != own_version => format!(
+            "{}. The backup was made by proxy version {v}; this proxy is version {own_version}.",
+            error.trim_end_matches('.')
+        ),
+        _ => error,
+    }
+}
+
+/// What a zip restore applied: a part counts only when the zip holds it and the mode writes it. Pure.
+fn restored_parts(mode: ImportMode, parts: &BackupParts) -> RestoredParts {
+    let config = mode.restores_config();
+    RestoredParts {
+        config: config && parts.yaml.as_deref().is_some_and(|y| !y.trim().is_empty()),
+        secrets: config && parts.secrets.is_some(),
+        users: mode.restores_iam() && parts.iam.is_some(),
+    }
 }
 
 /// What a full/config-only restore does with the backup's bootstrap hash.
@@ -1627,7 +1660,9 @@ async fn import_zip_full_backup(
         "Full-backup import: zip unpacked"
     );
     verify_manifest(&files)?;
+    let backup_version = manifest_server_version(&files);
     let parts = parse_backup_parts(&files)?;
+    let restored = restored_parts(mode, &parts);
     // A config restore must be saved to the file, or it reverts at the
     // next restart: refuse it up front, before anything changes.
     if mode.restores_config() {
@@ -1661,7 +1696,8 @@ async fn import_zip_full_backup(
     if !mode.restores_config() {
         // IAM only: no config write, nothing to judge, nothing to roll back.
         tracing::info!("Full-backup import: skipping config.yaml and secrets.json (IAM-only)");
-        let result = apply_backup_iam(&state, &headers, mode, parts.iam, iam_mode).await?;
+        let mut result = apply_backup_iam(&state, &headers, mode, parts.iam, iam_mode).await?;
+        result.0.restored = restored;
         audit_log(
             "import_full_backup",
             "admin",
@@ -1691,6 +1727,7 @@ async fn import_zip_full_backup(
         authority.as_ref(),
         snapshot.mode,
         &mut hash_plan,
+        backup_version.as_deref(),
     )
     .await
     {
@@ -1732,6 +1769,7 @@ async fn import_zip_full_backup(
         .await?;
         let mut result = apply_backup_iam(&state, &headers, mode, parts.iam, iam_mode).await?;
         result.0.bootstrap_password = note;
+        result.0.restored = restored;
         Ok(result)
     }
     .await;
@@ -1961,6 +1999,7 @@ async fn restore_config(
     authority: Option<&BootstrapAuthority>,
     iam_mode_seen: crate::config_sections::IamMode,
     hash_plan: &mut BootstrapRestore,
+    backup_version: Option<&str>,
 ) -> Result<Option<crate::api::admin::config::RestoreCommitted>, RestoreFailure> {
     use crate::api::admin::config::{RestoreDocument, RestoreWrite, RestoreWriteError};
     // Exporters always emit at least `storage:`; an empty file is a deliberate-empty zip.
@@ -1978,7 +2017,7 @@ async fn restore_config(
                         StatusCode::BAD_REQUEST,
                         "parse_config_yaml",
                         "config.yaml",
-                        e,
+                        with_version_note(e, backup_version, env!("CARGO_PKG_VERSION")),
                     ))
                 },
             )?,
@@ -2398,6 +2437,51 @@ mod tests {
     use crate::config_db::auth_providers::{
         AuthProviderConfig, ExternalIdentity, GroupMappingRule,
     };
+
+    /// R36-4: the versions show only when the backup comes from another version.
+    #[test]
+    fn a_restore_error_names_both_versions_when_they_differ() {
+        use super::with_version_note;
+        let e = || "config.yaml cannot be read: unknown field `x`".to_string();
+        assert_eq!(
+            with_version_note(e(), Some("9.9.0"), "2.4.0"),
+            "config.yaml cannot be read: unknown field `x`. The backup was made by proxy version 9.9.0; this proxy is version 2.4.0."
+        );
+        assert_eq!(with_version_note(e(), Some("2.4.0"), "2.4.0"), e());
+        assert_eq!(with_version_note(e(), None, "2.4.0"), e());
+    }
+
+    /// R36-5: a part counts as restored only when the zip holds it and the mode writes it.
+    #[test]
+    fn restored_parts_follow_the_zip_and_the_mode() {
+        use super::{restored_parts, BackupParts, ImportMode, RestoredParts};
+        let none = BackupParts {
+            yaml: Some("storage: {}".into()),
+            secrets: None,
+            iam: None,
+        };
+        let parts = |config, secrets, users| RestoredParts {
+            config,
+            secrets,
+            users,
+        };
+        assert_eq!(
+            restored_parts(ImportMode::Full, &none),
+            parts(true, false, false)
+        );
+        assert_eq!(
+            restored_parts(ImportMode::IamOnly, &none),
+            parts(false, false, false)
+        );
+        let empty_yaml = BackupParts {
+            yaml: Some("  \n".into()),
+            ..none
+        };
+        assert_eq!(
+            restored_parts(ImportMode::ConfigOnly, &empty_yaml),
+            parts(false, false, false)
+        );
+    }
 
     /// A refused restore tells the operator why; a server error keeps its
     /// detail in the log.

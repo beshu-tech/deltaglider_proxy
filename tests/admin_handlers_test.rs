@@ -3428,6 +3428,100 @@ async fn restore_keeps_the_listen_address_of_this_node() {
     );
 }
 
+/// R36-4: a backup with a config section that this proxy does not know is refused in
+/// plain words that name both versions.
+#[tokio::test]
+async fn restore_of_a_backup_with_an_unknown_section_names_both_versions() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let zip = admin
+        .get(format!("{ep}/_/api/admin/backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let newer = common::edited_backup(&zip, |name, bytes| match name {
+        "config.yaml" => {
+            let mut text = String::from_utf8(bytes).unwrap();
+            text.push_str("\nfuture_section:\n  on: true\n");
+            text.into_bytes()
+        }
+        "manifest.json" => {
+            let mut m: Value = serde_json::from_slice(&bytes).unwrap();
+            m["server_version"] = json!("9.9.0");
+            serde_json::to_vec(&m).unwrap()
+        }
+        _ => bytes,
+    });
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/backup"))
+        .header("content-type", "application/zip")
+        .body(newer)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("future_section"), "{text}");
+    assert!(text.contains("9.9.0"), "the version of the backup: {text}");
+    assert!(
+        text.contains(env!("CARGO_PKG_VERSION")),
+        "the version of this proxy: {text}"
+    );
+    assert!(!text.contains("hydration"), "{text}");
+}
+
+/// R36-5: the result names only the parts that the restore applied.
+#[tokio::test]
+async fn restore_result_names_only_the_parts_that_it_applied() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let zip = admin
+        .get(format!("{ep}/_/api/admin/backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap()
+        .to_vec();
+    let restore = |query: &'static str, zip: Vec<u8>| {
+        let admin = admin.clone();
+        let ep = ep.clone();
+        async move {
+            let resp =
+                common::restore_confirmed(&admin, &format!("{ep}/_/api/admin/backup{query}"), zip)
+                    .await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            resp.json::<Value>().await.unwrap()["restored"].clone()
+        }
+    };
+    let all = json!({ "config": true, "secrets": true, "users": true });
+    assert_eq!(restore("?mode=full", zip.clone()).await, all);
+    assert_eq!(
+        restore("?mode=config-only", zip.clone()).await,
+        json!({ "config": true, "secrets": true, "users": false })
+    );
+    assert_eq!(
+        restore("?mode=iam-only", zip.clone()).await,
+        json!({ "config": false, "secrets": false, "users": true })
+    );
+    let older = common::backup_without(&common::backup_without(&zip, "secrets.json"), "iam.json");
+    assert_eq!(
+        restore("?mode=full", older.clone()).await,
+        json!({ "config": true, "secrets": false, "users": false })
+    );
+    assert_eq!(
+        restore("?mode=iam-only", older).await,
+        json!({ "config": false, "secrets": false, "users": false }),
+        "users only, and the zip has no users section: nothing is restored"
+    );
+}
+
 /// R35-1 + R35-7: the admin asks for the settings of the backup; the result says
 /// so in plain words ("The listen address", never the setting name).
 #[tokio::test]

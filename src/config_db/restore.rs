@@ -84,8 +84,18 @@ pub enum IamRestoreMode {
     Merge,
 }
 
+/// The parts of a backup that a restore applied (a part the zip lacks, or the mode skips, is false).
+#[derive(Serialize, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestoredParts {
+    pub config: bool,
+    pub secrets: bool,
+    pub users: bool,
+}
+
 #[derive(Serialize, Default, Debug)]
 pub struct ImportResult {
+    /// What this restore applied, so the result names only that.
+    pub restored: RestoredParts,
     pub users_created: u32,
     pub users_skipped: u32,
     /// Users imported under a new name because another user had theirs
