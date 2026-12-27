@@ -29,9 +29,10 @@ pub fn themed_error_html(title: &str, message: &str) -> String {
   :root.light {{ --bg:#f5f7fa; --card:#ffffff; --border:#e2e8f0; --text:#1e293b; --muted:#64748b;
                  --error:#e11d48; --accent:#0d9488; --accent-hover:#0f766e; --accent-text:#ffffff; }}
   body {{ font-family: 'Outfit',system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text);
-         display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; }}
+         display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; padding:16px; box-sizing:border-box; }}
   .card {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:40px;
-           max-width:420px; text-align:center; }}
+           max-width:420px; width:100%; box-sizing:border-box; text-align:center; }}
+  @media (max-width:479px) {{ .card {{ padding:24px; }} }}
   h1 {{ font-size:20px; margin:0 0 12px; color:var(--error); }}
   p {{ font-size:14px; color:var(--muted); line-height:1.6; margin:0 0 24px; overflow-wrap:anywhere; }}
   a {{ display:inline-block; padding:10px 24px; background:var(--accent); color:var(--accent-text);
@@ -63,6 +64,23 @@ mod tests {
         assert!(!html.contains("/_/<script>"));
         assert!(html.contains("localStorage.getItem('dg-theme')"));
         assert!(html.contains("prefers-color-scheme:light"));
+    }
+
+    // R34-8: at 360 px the card keeps a gutter to both screen edges.
+    #[test]
+    fn the_card_keeps_a_gutter_on_a_narrow_screen() {
+        let html = themed_error_html("Sign-In Failed", "x");
+        let rule = |sel: &str| {
+            let at = html.find(sel).unwrap_or_else(|| panic!("{sel}"));
+            html[at..at + html[at..].find('}').unwrap()].to_string()
+        };
+        assert!(
+            rule("body {").contains("padding:16px"),
+            "{}",
+            rule("body {")
+        );
+        assert!(rule(".card {").contains("box-sizing:border-box"));
+        assert!(html.contains("@media (max-width:479px)"));
     }
 
     // WCAG 2.5.3: a link that has an aria-label has its visible text in it.

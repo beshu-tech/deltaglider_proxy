@@ -551,12 +551,12 @@ fn storage_fault(e: &StorageError) -> Fault {
         S::NoSuchUpload(_) => {
             Fault::Retry("The backend lost an upload in progress. Try again.".to_string())
         }
-        S::Io(_)
-        | S::Serialization(_)
-        | S::S3(_)
-        | S::AccessDenied(_)
-        | S::Encryption(_)
-        | S::Other(_) => Fault::Server,
+        S::AccessDenied(_) => Fault::Retry(
+            "The backend of this bucket refuses the access of the proxy. Check the credentials \
+             or permissions of the backend."
+                .to_string(),
+        ),
+        S::Io(_) | S::Serialization(_) | S::S3(_) | S::Encryption(_) | S::Other(_) => Fault::Server,
     }
 }
 
@@ -1012,7 +1012,7 @@ mod tests {
             (
                 "AccessDenied",
                 StorageError::AccessDenied(st()),
-                C::INTERNAL_SERVER_ERROR,
+                C::SERVICE_UNAVAILABLE,
             ),
             (
                 "KeyNotHeld",
