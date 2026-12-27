@@ -20,7 +20,7 @@ import {
 import { withStorageConfirm } from '../confirmBroker';
 import { ConfirmableRefusal } from '../errorHandling';
 import { isZipFile } from '../components/admin/backupFile';
-import { restoreSummaryLines } from '../components/admin/backupRestore';
+import { restoredNothing, restoreSummaryLines } from '../components/admin/backupRestore';
 import { plainError } from '../plainError';
 import { downloadBlob } from '../utils';
 
@@ -45,7 +45,7 @@ export function useBackupImportExport() {
       // The page reloads to pick up the restored state; a toast followed by
       // an immediate reload was never seen, so the outcome waits for an OK.
       Modal.success({
-        title: 'Backup restored',
+        title: restoredNothing(result) ? 'Nothing restored' : 'Backup restored',
         content: createElement(
           'div',
           null,

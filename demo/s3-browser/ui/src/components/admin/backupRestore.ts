@@ -61,11 +61,14 @@ export const RESTORE_NODE_SETTINGS: { node: ImportNodeSettings; label: string; h
 
 const plural = (count: number, one: string, many: string) => `${n(count)} ${count === 1 ? one : many}`;
 
+/** True when the restore wrote no config, no secrets and no users: its result must not read as a restored backup. */
+export const restoredNothing = (result: ImportBackupResult): boolean => !result.restored.config && !result.restored.secrets && !result.restored.users;
+
 /** Pure: what a restore of `mode` did to the config and to the users, in one or two sentences; it names only what it restored. */
 function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): string[] {
   const { config, secrets, users } = result.restored;
   const lines: string[] = [];
-  if (!config && !secrets && !users) lines.push('Nothing was restored.');
+  if (restoredNothing(result)) lines.push('Nothing was restored.');
   if (mode !== 'iam-only') {
     if (config && secrets) lines.push('The config, backends, bucket policies and secrets of the backup are restored.');
     else if (config) lines.push('The config, backends and bucket policies of the backup are restored.');

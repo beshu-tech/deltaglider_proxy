@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { RESTORE_NODE_SETTINGS, restoreSummaryLines } from '../components/admin/backupRestore';
+import { RESTORE_NODE_SETTINGS, restoredNothing, restoreSummaryLines } from '../components/admin/backupRestore';
 
 const none = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
 
@@ -43,6 +43,8 @@ test('R36-5: a zip with no secrets file and no users section does not claim them
 test('R36-5: users only, and the zip has no users section: the result says nothing was restored', () => {
   const lines = restoreSummaryLines({ ...none, restored: { config: false, secrets: false, users: false } }, 'iam-only');
   expect(lines[0]).toBe('Nothing was restored.');
+  expect(restoredNothing({ ...none, restored: { config: false, secrets: false, users: false } })).toBe(true);
+  expect(restoredNothing(none)).toBe(false);
   expect(lines.join(' ')).toContain('The backup has no users section');
   expect(lines.join(' ')).not.toMatch(/imported|config/);
 });

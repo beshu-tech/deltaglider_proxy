@@ -15,7 +15,7 @@ import {
   type SectionName,
 } from '../adminApi';
 import { isZipFile } from '../components/admin/backupFile';
-import { RESTORE_IAM_MODES, RESTORE_MODES, RESTORE_NODE_SETTINGS, restoreSummaryLines } from '../components/admin/backupRestore';
+import { RESTORE_IAM_MODES, RESTORE_MODES, RESTORE_NODE_SETTINGS, restoredNothing, restoreSummaryLines } from '../components/admin/backupRestore';
 import { YAML_SECTIONS } from '../configSections';
 import { iamChangeCount, iamChangeLines } from '../iamImportSummary';
 import { downgradeSentence, keepText } from '../encryptionDowngrade';
@@ -358,7 +358,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
 export function RestoredDialog({ result, mode }: { result: ImportBackupResult; mode: ImportBackupMode }) {
   const reload = () => window.location.reload();
   return (
-    <Dialog isOpen title="Backup Restored" closeLabel="Reload" onCancel={reload}>
+    <Dialog isOpen title={restoredNothing(result) ? 'Nothing Restored' : 'Backup Restored'} closeLabel="Reload" onCancel={reload}>
       {restoreSummaryLines(result, mode).map((line) => <p key={line}>{line}</p>)}
     </Dialog>
   );
