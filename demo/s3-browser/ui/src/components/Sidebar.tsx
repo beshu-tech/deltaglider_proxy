@@ -364,7 +364,7 @@ export default function Sidebar({
 
   // Settings need the admin GUI; delete needs admin on the bucket, and an
   // unavailable bucket offers only its settings (where its backend is fixed).
-  const adminConfig = useAdminConfig({ enabled: canAdmin });
+  const adminConfig = useAdminConfig({ enabled: canAdmin && buckets.length > 0 });
   const canEditSettings = canAdmin;
   const canDeleteRow = (b: BucketInfo) => !b.unavailable && canDeleteBucket(b.name);
 

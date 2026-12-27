@@ -1,6 +1,6 @@
 import type { AdminConfig } from './adminApi';
 import { hasOwnEncryption, policyToRow } from './components/bucketPolicyPayload';
-import { formatBytes } from './utils';
+import { formatBytes, quantity } from './utils';
 
 type Policy = NonNullable<AdminConfig['bucket_policies']>[string];
 
@@ -35,5 +35,5 @@ export function leftoverSentence(p: Policy | undefined): string {
 
 /** The part of the classic Buckets summary on names that have settings and no bucket ('' when none). */
 export function leftoverCountText(n: number): string {
-  return n === 0 ? '' : ` · ${n} ${n === 1 ? 'name has' : 'names have'} settings and no bucket`;
+  return n === 0 ? '' : ` · ${quantity(n, 'name')} ${n === 1 ? 'has' : 'have'} settings and no bucket`;
 }
