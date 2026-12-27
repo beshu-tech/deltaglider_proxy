@@ -565,31 +565,43 @@ impl BackendHealthCache {
         self.health_loop.lock().every = Some(every);
     }
 
-    /// The verdicts of every backend that the health loop probes, when the
-    /// loop runs and each verdict is for the backend's current definition
-    /// and younger than 2 x the loop interval. `None` otherwise: the loop
-    /// is off, its first round has not run, or a verdict is missing or
-    /// old (a hung round) — `/_/ready` then probes live.
-    pub fn loop_verdicts(&self) -> Option<Vec<HealthVerdict>> {
+    /// The verdict of every backend that the health loop probes, by name, when the loop runs
+    /// (`None`: the loop is off or its first round has not started). A backend's verdict is
+    /// `Some` when it is for the backend's current definition and younger than 2 x the loop
+    /// interval, or when the recheck task of a gating backend renews it (that task is the
+    /// prober then, and a probe of a hung backend lasts longer than the age bound). A backend
+    /// with no such verdict is `None`: a missing, old or replaced verdict (a hung round).
+    pub fn loop_verdicts(&self) -> Option<Vec<(String, Option<HealthVerdict>)>> {
         self.loop_verdicts_at(std::time::Instant::now())
     }
 
-    fn loop_verdicts_at(&self, now: std::time::Instant) -> Option<Vec<HealthVerdict>> {
+    fn loop_verdicts_at(
+        &self,
+        now: std::time::Instant,
+    ) -> Option<Vec<(String, Option<HealthVerdict>)>> {
         let (every, targets) = {
             let view = self.health_loop.lock();
             (view.every?, view.targets.clone()?)
         };
         let max_age = max_verdict_age(every);
         let entries = self.entries.read();
-        targets
-            .iter()
-            .map(|(name, fp)| {
-                entries
-                    .get(name)
-                    .filter(|s| s.fp == *fp && now.saturating_duration_since(s.started) < max_age)
-                    .map(|s| s.entry.verdict.clone())
-            })
-            .collect()
+        let rechecking = self.rechecking.lock();
+        Some(
+            targets
+                .into_iter()
+                .map(|(name, fp)| {
+                    let verdict = entries
+                        .get(&name)
+                        .filter(|s| s.fp == fp)
+                        .filter(|s| {
+                            now.saturating_duration_since(s.started) < max_age
+                                || (s.entry.verdict.is_gating() && rechecking.contains(&name))
+                        })
+                        .map(|s| s.entry.verdict.clone());
+                    (name, verdict)
+                })
+                .collect(),
+        )
     }
 
     /// Test seam: a verdict whose probe started at `started`, and the
@@ -610,6 +622,35 @@ impl BackendHealthCache {
                 .map(|(n, c)| (n.to_string(), fingerprint(c)))
                 .collect(),
         );
+    }
+
+    /// Test seam: one verdict whose probe started at `started`.
+    #[cfg(test)]
+    pub(crate) fn set_verdict_for_test(
+        &self,
+        name: &str,
+        config: &BackendConfig,
+        verdict: HealthVerdict,
+        started: std::time::Instant,
+    ) {
+        self.record(name, fingerprint(config), verdict, started, false);
+    }
+
+    /// Test seam: the backends of the health loop's last round.
+    #[cfg(test)]
+    pub(crate) fn set_loop_targets_for_test(&self, targets: &[(&str, &BackendConfig)]) {
+        self.health_loop.lock().targets = Some(
+            targets
+                .iter()
+                .map(|(n, c)| (n.to_string(), fingerprint(c)))
+                .collect(),
+        );
+    }
+
+    /// Test seam: the recheck task of `name` runs.
+    #[cfg(test)]
+    pub(crate) fn mark_rechecking_for_test(&self, name: &str) {
+        self.rechecking.lock().insert(name.to_string());
     }
 
     /// Single-flight live readiness probe. It answers from the last result
@@ -2556,12 +2597,50 @@ mod ready_probe_tests {
             cache.set_loop_interval(every);
             let started = std::time::Instant::now();
             cache.set_for_test(&[("default", &backend)], HealthVerdict::Healthy, started);
-            let at = |age: Duration| cache.loop_verdicts_at(started + age);
-            assert!(at(every * 2 - s(1)).is_some(), "{every:?}: 2x - 1 s serves");
-            assert!(at(every + s(1)).is_some(), "{every:?}: 1x + 1 s serves");
-            assert!(at(every * 2).is_none(), "{every:?}: 2x probes live");
-            assert!(at(every * 3 - s(1)).is_none(), "{every:?}: 3x - 1 s too");
+            let at = |age: Duration| {
+                cache.loop_verdicts_at(started + age).unwrap()[0]
+                    .1
+                    .is_some()
+            };
+            assert!(at(every * 2 - s(1)), "{every:?}: 2x - 1 s serves");
+            assert!(at(every + s(1)), "{every:?}: 1x + 1 s serves");
+            assert!(!at(every * 2), "{every:?}: 2x has no verdict");
+            assert!(!at(every * 3 - s(1)), "{every:?}: 3x - 1 s too");
         }
+    }
+
+    /// R34-1: the recheck task renews the verdict of a gating backend, whose probe of a hang
+    /// outlasts the age bound; that verdict stands. A healthy verdict never outlives the bound.
+    #[test]
+    fn the_verdict_of_a_rechecked_backend_does_not_age_out() {
+        let s = Duration::from_secs;
+        let (hung, fine) = (
+            crate::config::BackendConfig::Filesystem {
+                path: "/tmp/dgp-r34-a".into(),
+            },
+            crate::config::BackendConfig::Filesystem {
+                path: "/tmp/dgp-r34-b".into(),
+            },
+        );
+        let cache = BackendHealthCache::default();
+        cache.set_loop_interval(s(30));
+        let started = std::time::Instant::now();
+        let down = HealthVerdict::Unreachable { detail: "x".into() };
+        cache.set_verdict_for_test("hung", &hung, down, started);
+        cache.set_verdict_for_test("fine", &fine, HealthVerdict::Healthy, started);
+        cache.set_loop_targets_for_test(&[("hung", &hung), ("fine", &fine)]);
+        let view = |age: Duration| {
+            let v = cache.loop_verdicts_at(started + age).unwrap();
+            v.into_iter()
+                .map(|(n, v)| (n, v.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            view(s(61)),
+            [("hung".into(), false), ("fine".into(), false)]
+        );
+        cache.mark_rechecking_for_test("hung");
+        assert_eq!(view(s(61)), [("hung".into(), true), ("fine".into(), false)]);
     }
 
     #[test]

@@ -184,8 +184,9 @@ pub struct ReadinessResponse {
     /// job state and event outbox.
     pub jobs_db: &'static str,
     /// Live health of each configured backend (name → `healthy` |
-    /// `unreachable` | `auth-rejected` | `erroring`), from the periodic
-    /// health probe and from requests that found a backend unavailable.
+    /// `unreachable` | `auth-rejected` | `erroring` | `checking` = its first
+    /// probe has not ended), from the periodic health probe and from requests
+    /// that found a backend unavailable. Each backend keeps its own word.
     /// Empty when no probe ran (`DGP_BOOT_BACKEND_PROBE=off`).
     pub backends: std::collections::BTreeMap<String, String>,
     /// Multi-instance only: the encryption witness verdict (`agree`,
@@ -325,9 +326,21 @@ fn readiness_from_health_loop(verdicts: &[crate::coordination::HealthVerdict]) -
     }
 }
 
-/// The live backend probe of `/_/ready`: ListBuckets with retries, then
-/// the cheap HEAD and the last-known-good window (#78). Bounded by short
-/// timeouts so a hung backend yields a fast "not ready".
+/// Pure: the backend half of readiness from the verdicts the health loop holds now, by backend.
+/// `None` = the live probe must answer: a backend has no fresh verdict AND no fresh verdict
+/// proves a serving backend. One serving backend makes the node ready (see
+/// [`live_backends_ready`]), whatever a hung one holds back.
+fn readiness_from_loop_view(
+    view: &[(String, Option<crate::coordination::HealthVerdict>)],
+) -> Option<&'static str> {
+    let fresh: Vec<_> = view.iter().filter_map(|(_, v)| v.clone()).collect();
+    (fresh.len() == view.len() || fresh.iter().any(|v| !v.is_gating()))
+        .then(|| readiness_from_health_loop(&fresh))
+}
+
+/// The live backend probe of `/_/ready`: ListBuckets of every backend, each under its own
+/// deadline, with retries while none answers, then the cheap HEAD and the last-known-good
+/// window (#78). One backend that answers makes the node ready.
 async fn live_backend_readiness(engine: Arc<crate::deltaglider::DynEngine>) -> &'static str {
     use std::time::Duration;
     // Cheapest real backend op: list buckets, capped so a dead/slow backend
@@ -357,14 +370,20 @@ async fn live_backend_readiness(engine: Arc<crate::deltaglider::DynEngine>) -> &
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        match tokio::time::timeout(per_attempt, engine.list_buckets_live()).await {
-            Ok(Ok(_)) => {
-                list_ok = true;
-                break;
-            }
-            Ok(Err(_)) => hard_failure = "unreachable",
-            Err(_) => hard_failure = "timeout",
+        // Each backend answers under its own deadline: one that hangs fails alone.
+        let answers = engine.probe_backends_live(per_attempt).await;
+        if answers.iter().any(|(_, answer)| answer.is_ok()) {
+            list_ok = true;
+            break;
         }
+        let all_timed_out = answers
+            .iter()
+            .all(|(_, answer)| *answer == Err(crate::storage::LiveFailure::Timeout));
+        hard_failure = if all_timed_out {
+            "timeout"
+        } else {
+            "unreachable"
+        };
     }
 
     // The list is the throttle-prone call (#78: Hetzner throttles LIST while the
@@ -518,9 +537,10 @@ pub async fn readiness_check(
     // The spool check makes and drops one temp file (and re-creates a
     // removed directory): off the async threads, single-flight, cached for
     // a few seconds and bounded (`BackendHealthCache::spool_probe`).
+    let loop_view = state.backend_health.loop_verdicts();
     let backend_check = async {
-        match state.backend_health.loop_verdicts() {
-            Some(verdicts) => readiness_from_health_loop(&verdicts),
+        match loop_view.as_deref().and_then(readiness_from_loop_view) {
+            Some(word) => word,
             None => {
                 // Detached: the probe runs to its end and stores its verdict
                 // (its retries and timeouts are tunable and can take longer
@@ -572,6 +592,14 @@ pub async fn readiness_check(
             (name, status)
         })
         .collect();
+    // A backend of the health loop that has no verdict yet (its first probe runs).
+    for (name, verdict) in loop_view.iter().flatten() {
+        if verdict.is_none() {
+            backends
+                .entry(name.clone())
+                .or_insert_with(|| "checking".to_string());
+        }
+    }
     let backends_ok = live_backends_ready(&verdicts);
     let backend = if backends_ok { backend } else { "unreachable" };
     agree_with_live_probe(backend, &mut backends);
@@ -1781,6 +1809,43 @@ mod readiness_tests {
             .set_for_test(&[("default", &backend)], HealthVerdict::Healthy, now);
         assert_eq!(ready(&state).await, (StatusCode::OK, "ready"));
         assert_eq!(fake.requests().len(), 1, "loop off: live probe");
+    }
+
+    /// R34-1: one hung backend of two (its recheck task holds an old gating verdict, the
+    /// round that probes the other backend is late) leaves the node ready, and each
+    /// backend keeps its own word, even when the live probe would fail.
+    #[tokio::test]
+    async fn one_hung_backend_of_two_leaves_the_node_ready_with_its_own_words() {
+        let (state, fake, _) = s3_state().await;
+        let dir = std::env::temp_dir();
+        let hang = crate::config::BackendConfig::Filesystem {
+            path: dir.join("dgp-r34-hang"),
+        };
+        let okb = crate::config::BackendConfig::Filesystem {
+            path: dir.join("dgp-r34-okb"),
+        };
+        let health = &state.backend_health;
+        health.set_loop_interval(EVERY);
+        let now = std::time::Instant::now();
+        let down = HealthVerdict::Unreachable {
+            detail: "no answer".into(),
+        };
+        health.set_verdict_for_test("hangb", &hang, down, now - EVERY * 2);
+        health.set_verdict_for_test("okb", &okb, HealthVerdict::Healthy, now);
+        health.set_loop_targets_for_test(&[("hangb", &hang), ("okb", &okb)]);
+        health.mark_rechecking_for_test("hangb");
+        fake.fail("LIST_BUCKETS", "/", 500, "InternalError", 100);
+        let (code, Json(body)) = readiness_check(State(state.clone())).await;
+        assert_eq!(code, StatusCode::OK, "{body:?}");
+        assert_eq!(
+            body.backends.get("okb").map(String::as_str),
+            Some("healthy")
+        );
+        assert_eq!(
+            body.backends.get("hangb").map(String::as_str),
+            Some("unreachable")
+        );
+        assert_eq!(fake.requests().len(), 0, "the fresh verdict answers");
     }
 
     /// N concurrent probes that find no fresh verdict send ONE request.

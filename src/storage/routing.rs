@@ -19,8 +19,8 @@ use super::list_size_cache::{ListedSize, ResolveListed};
 use crate::types::FileMetadata;
 
 use super::traits::{
-    BucketListing, BulkListing, DelegatedListResult, LiteScanResult, MultipartUpload,
-    StorageBackend, StorageError, UploadedPart,
+    live_answer, BucketListing, BulkListing, DelegatedListResult, LiteScanResult, LiveAnswer,
+    MultipartUpload, StorageBackend, StorageError, UploadedPart,
 };
 
 /// Route entry: maps a virtual bucket to a backend and optional real bucket name.
@@ -1081,14 +1081,16 @@ impl StorageBackend for RoutingBackend {
         Ok(result)
     }
 
-    /// Every backend asked now, past the rosters and the freshness window:
-    /// an error only when no backend answers.
-    async fn list_buckets_live(&self) -> Result<Vec<String>, StorageError> {
-        let listed = self.live_listings().await;
-        if let Some(e) = Self::total_failure_error(&listed) {
-            return Err(e);
-        }
-        Ok(self.listed_virtual_names(&listed))
+    /// Every backend asked now, past the rosters and the freshness window, each under its own
+    /// deadline and answering for itself.
+    async fn probe_backends_live(&self, per_backend: std::time::Duration) -> Vec<LiveAnswer> {
+        let mut names: Vec<&String> = self.backends.keys().collect();
+        names.sort();
+        futures::future::join_all(names.into_iter().map(|name| async move {
+            let answer = live_answer(per_backend, self.backends[name].list_buckets()).await;
+            (name.clone(), answer)
+        }))
+        .await
     }
 
     async fn list_buckets_complete(&self) -> Result<Vec<String>, StorageError> {
@@ -1940,6 +1942,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::storage::LiveFailure;
     use std::sync::Mutex as StdMutex;
 
     #[derive(Clone, Default)]
@@ -2837,9 +2840,44 @@ mod tests {
         assert_eq!(routing.list_buckets().await.unwrap(), ["releases"]);
         *only.fail_list.lock().unwrap() = true;
         assert_eq!(routing.list_buckets().await.unwrap(), ["releases"]);
-        assert!(routing.list_buckets_live().await.is_err());
+        let live = || routing.probe_backends_live(std::time::Duration::from_secs(5));
+        assert_eq!(
+            live().await,
+            [("only".to_string(), Err(LiveFailure::Unreachable))]
+        );
         *only.fail_list.lock().unwrap() = false;
-        assert_eq!(routing.list_buckets_live().await.unwrap(), ["releases"]);
+        assert_eq!(live().await, [("only".to_string(), Ok(()))]);
+    }
+
+    /// R34-1: a backend that never answers does not hold back the live listing of the others.
+    #[tokio::test]
+    async fn a_hung_backend_does_not_hold_the_live_probe_of_the_others() {
+        let hung = TestBackend::with_buckets(&["a"]);
+        *hung.list_gate.lock().unwrap() = Some(Arc::new(tokio::sync::Notify::new()));
+        let fine = TestBackend::with_buckets(&["b"]);
+        let mut backends = HashMap::new();
+        backends.insert(
+            "hung".to_string(),
+            Arc::new(DynStorageBackend::new_box(hung)),
+        );
+        backends.insert(
+            "fine".to_string(),
+            Arc::new(DynStorageBackend::new_box(fine)),
+        );
+        let routing = RoutingBackend::new(backends, HashMap::new(), "fine".to_string()).unwrap();
+        let live = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            routing.probe_backends_live(std::time::Duration::from_millis(100)),
+        )
+        .await
+        .expect("the live probe ends");
+        assert_eq!(
+            live,
+            [
+                ("fine".to_string(), Ok(())),
+                ("hung".to_string(), Err(LiveFailure::Timeout)),
+            ]
+        );
     }
 
     /// With one backend, an unrouted bucket lives there: no HeadBucket round,

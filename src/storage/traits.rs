@@ -1179,6 +1179,28 @@ pub fn io_error_is_path_type_conflict(e: &std::io::Error) -> bool {
         )
 }
 
+/// Why a backend did not answer a live ListBuckets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveFailure {
+    Timeout,
+    Unreachable,
+}
+
+/// A backend's name and its answer to a live ListBuckets.
+pub type LiveAnswer = (String, Result<(), LiveFailure>);
+
+/// `listing` under `limit`: the answer of one backend.
+pub async fn live_answer<T, E>(
+    limit: std::time::Duration,
+    listing: impl Future<Output = Result<T, E>>,
+) -> Result<(), LiveFailure> {
+    match tokio::time::timeout(limit, listing).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(_)) => Err(LiveFailure::Unreachable),
+        Err(_) => Err(LiveFailure::Timeout),
+    }
+}
+
 /// Abstract storage backend for S3-like object storage
 /// Uses per-file metadata following DeltaGlider schema (xattr on filesystem, S3 user metadata headers on S3)
 ///
@@ -1218,9 +1240,18 @@ pub trait StorageBackend: Send + Sync {
     /// List all buckets
     fn list_buckets(&self) -> impl Future<Output = Result<Vec<String>, StorageError>> + Send;
 
-    /// ListBuckets that asks the storage now: no cached roster (readiness).
-    fn list_buckets_live(&self) -> impl Future<Output = Result<Vec<String>, StorageError>> + Send {
-        self.list_buckets()
+    /// Each backend's own answer to a ListBuckets asked now (`/_/ready`): no cached roster, and
+    /// a deadline per backend, so one that hangs does not hold back the others.
+    fn probe_backends_live(
+        &self,
+        per_backend: std::time::Duration,
+    ) -> impl Future<Output = Vec<LiveAnswer>> + Send {
+        async move {
+            vec![(
+                "default".to_string(),
+                live_answer(per_backend, self.list_buckets()).await,
+            )]
+        }
     }
 
     /// [`Self::list_buckets_live`] that fails when any backend does not

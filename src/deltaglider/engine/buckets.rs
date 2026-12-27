@@ -55,9 +55,13 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         Ok(self.storage.list_buckets().await?)
     }
 
-    /// ListBuckets asked of every backend now (`/_/ready`), never from a cached roster.
-    pub async fn list_buckets_live(&self) -> Result<Vec<String>, EngineError> {
-        Ok(self.storage.list_buckets_live().await?)
+    /// ListBuckets asked of every backend now (`/_/ready`), never from a cached roster: each
+    /// backend answers for itself, under its own deadline.
+    pub async fn probe_backends_live(
+        &self,
+        per_backend: std::time::Duration,
+    ) -> Vec<crate::storage::LiveAnswer> {
+        self.storage.probe_backends_live(per_backend).await
     }
 
     /// ListBuckets asked of every backend now; an error when any one fails.
