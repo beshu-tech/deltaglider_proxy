@@ -338,7 +338,9 @@ describe('Event log', () => {
     expect(took).toHaveTextContent('Delivered');
     expect(took).toHaveTextContent('1 attempt');
     const failed = within(dialog).getByText('slack slackdead').closest('.kit-row') as HTMLElement;
-    expect(failed).toHaveTextContent('Failed');
+    // The event still has retries, so the destination is retrying, as the row says (R39-3).
+    expect(failed).toHaveTextContent('Retrying');
+    expect(failed).not.toHaveTextContent('Failed');
     expect(failed).toHaveTextContent('3 attempts');
     expect(failed).toHaveTextContent(/Next try in (39|40)s/);
     expect(failed).toHaveTextContent('The host name was not found');
@@ -346,6 +348,19 @@ describe('Event log', () => {
     expect(removed).toHaveTextContent('Connection refused');
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog', { name: 'Destinations of Event 7' })).toBeNull();
+  });
+
+  test('a destination of an event that used up its retries says Failed (R39-3)', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const deliveries = [{ endpoint_id: 'b', label: 'slack slackdead', status: 'failed', attempts: 8, last_error: 'The host name was not found.', updated_at: now - 5 }];
+    http.on('GET', '/_/api/admin/event-outbox', json(answer([event(9, 'failed', { attempts: 8, deliveries })], 1, 0)));
+    const user = userEvent.setup();
+    screenOf(page());
+    await user.click(await screen.findByRole('button', { name: 'Destinations' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Destinations of Event 9' });
+    const row = within(dialog).getByText('slack slackdead').closest('.kit-row') as HTMLElement;
+    expect(row).toHaveTextContent('Failed');
+    expect(row).not.toHaveTextContent('Retrying');
   });
 
   test('no events at all: only Refresh Automatically remains', async () => {

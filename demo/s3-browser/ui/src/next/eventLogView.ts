@@ -83,13 +83,14 @@ export function nextStep(r: EventOutboxRecord, now: number): string {
 export interface DestinationLine {
   id: string;
   name: string;
-  status: 'Delivered' | 'Failed';
+  status: 'Delivered' | 'Retrying' | 'Failed';
   tone: StatusTone;
   text: string;
 }
 
-/** The destinations of an event in the order the server sent them; a failed one of a retrying event shows the event's next try. */
+/** The destinations of an event in the order the server sent them; one that failed while the event still retries says "Retrying" and shows the event's next try. */
 export function eventDestinationLines(r: EventOutboxRecord, now: number): DestinationLine[] {
+  const retries = r.status === 'pending' || r.status === 'in_progress';
   return (r.deliveries ?? []).map((d: EndpointDelivery) => {
     const facts = [plural(d.attempts, 'attempt')];
     if (d.status === 'delivered') facts.push(at(d.updated_at, now));
@@ -101,8 +102,8 @@ export function eventDestinationLines(r: EventOutboxRecord, now: number): Destin
     return {
       id: d.endpoint_id,
       name: d.label ?? 'A destination that is no longer configured',
-      status: d.status === 'delivered' ? 'Delivered' : 'Failed',
-      tone: d.status === 'delivered' ? 'ok' : 'bad',
+      status: d.status === 'delivered' ? 'Delivered' : retries ? 'Retrying' : 'Failed',
+      tone: d.status === 'delivered' ? 'ok' : retries ? 'warn' : 'bad',
       text: error ? `${facts.join(' · ')}. ${error}` : facts.join(' · '),
     };
   });
