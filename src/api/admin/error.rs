@@ -392,6 +392,9 @@ impl From<ConfigDbError> for AdminError {
         if let ConfigDbError::Locked = e {
             return Self::unavailable_coded("config_db_locked", crate::config_db::LOCKED_TEXT);
         }
+        if config_db_is_busy(&e) {
+            return Self::unavailable_coded("config_db_busy", CONFIG_DB_BUSY_TEXT);
+        }
         if let ConfigDbError::OwnAdminRight(name) = &e {
             let text = crate::config_db::own_admin_right_text(name);
             return Self::coded("own_identity", StatusCode::CONFLICT, text);
@@ -602,6 +605,20 @@ fn engine_fault(e: &crate::deltaglider::EngineError) -> Fault {
             Fault::Server
         }
     }
+}
+
+/// The text of the 503 for a config DB that another process holds a lock on.
+const CONFIG_DB_BUSY_TEXT: &str =
+    "The config database is busy: another process holds a lock on it. Try again in a moment.";
+
+/// Pure: SQLite gave up waiting for a lock that another connection or process holds.
+fn config_db_is_busy(e: &ConfigDbError) -> bool {
+    use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+    matches!(
+        e,
+        ConfigDbError::Sqlite(rusqlite::Error::SqliteFailure(f, _))
+            if matches!(f.code, DatabaseBusy | DatabaseLocked)
+    )
 }
 
 /// Pure: the HTTP status of a config-DB error. A missing row is the
@@ -1260,6 +1277,27 @@ mod tests {
             e.message(),
             sentence(&StorageError::Other("k".into()).to_string())
         );
+    }
+
+    /// A lock that another process holds on the config DB is the operator's 503, never a 500.
+    #[test]
+    fn a_busy_config_db_is_a_503_with_a_plain_reason() {
+        for code in [
+            rusqlite::ErrorCode::DatabaseBusy,
+            rusqlite::ErrorCode::DatabaseLocked,
+        ] {
+            let busy = rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code,
+                    extended_code: rusqlite::ffi::SQLITE_BUSY,
+                },
+                Some("database is locked".into()),
+            );
+            let e: AdminError = ConfigDbError::Sqlite(busy).into();
+            assert_eq!(e.status_code(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(e.code(), "config_db_busy");
+            assert_eq!(e.message(), CONFIG_DB_BUSY_TEXT);
+        }
     }
 
     #[test]
