@@ -460,6 +460,23 @@ pub(crate) fn exact_quota_check_after_body(early: Option<QuotaVerdict>) -> bool 
     !matches!(early, Some(QuotaVerdict::Optimistic))
 }
 
+/// Why the quota gate stopped a write: its verdict, or a backend that did not answer
+/// (throttle, 5xx, timeout), which is no verdict.
+#[derive(Debug)]
+pub(crate) enum QuotaStop {
+    Refused(S3Error),
+    Unanswered(crate::deltaglider::EngineError),
+}
+
+impl From<QuotaStop> for S3Error {
+    fn from(stop: QuotaStop) -> Self {
+        match stop {
+            QuotaStop::Refused(e) => e,
+            QuotaStop::Unanswered(e) => e.into(),
+        }
+    }
+}
+
 /// Pre-write quota gate of a write of `key`. Returns `Err` when the write
 /// would push the bucket past its `quota_bytes` policy, or when quota is
 /// set to 0 (the "freeze the bucket" override). "Used" is [`quota_used`].
@@ -473,7 +490,7 @@ pub(crate) async fn check_quota_for_write(
     bucket: &str,
     key: &str,
     incoming_bytes: u64,
-) -> Result<QuotaVerdict, S3Error> {
+) -> Result<QuotaVerdict, QuotaStop> {
     let engine = state.engine.load();
     let Some(quota) = engine.bucket_policy_registry().quota_bytes(bucket) else {
         return Ok(QuotaVerdict::Unlimited);
@@ -487,10 +504,14 @@ pub(crate) async fn check_quota_for_write(
     };
     if quota == 0 {
         // Frozen: no overwrite gets through either.
-        return Err(S3Error::AccessDeniedReason(reason));
+        return Err(QuotaStop::Refused(S3Error::AccessDeniedReason(reason)));
     }
     let prior_stored = match engine.head(bucket, key).await {
         Ok(meta) => crate::census::usage_delta_for(&meta, 1).2.max(0) as u64,
+        // The backend did not answer: not a verdict on the quota.
+        Err(e) if crate::transfer::CopyClass::of_engine(&e).backend_unanswered() => {
+            return Err(QuotaStop::Unanswered(e));
+        }
         // Absent, or unknown: judged as a new object.
         Err(_) => 0,
     };
@@ -504,7 +525,7 @@ pub(crate) async fn check_quota_for_write(
     {
         return Ok(QuotaVerdict::Measured);
     }
-    Err(S3Error::AccessDeniedReason(reason))
+    Err(QuotaStop::Refused(S3Error::AccessDeniedReason(reason)))
 }
 
 /// The STORED bytes a quota check counts (delta baselines included; the

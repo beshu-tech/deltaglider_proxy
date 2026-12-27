@@ -26,6 +26,7 @@ use tracing::{debug, warn};
 use super::principal::Principal;
 use super::worker::{record_failure_detail, Holder};
 use crate::api::admin::objects::{deleted_event_emitter, emit_event, BulkActor};
+use crate::api::handlers::object_helpers::QuotaStop;
 use crate::api::handlers::AppState;
 use crate::config_db::job_store::{JobRun, RunCounters};
 use crate::config_db::JobsDb;
@@ -219,6 +220,8 @@ pub(crate) struct PageDone {
     bytes: u64,
     /// The page must run again later (a job armed a gate mid-page).
     deferred: Option<String>,
+    /// Move: the sources whose delete the backend did not answer (item index, why).
+    unanswered_deletes: Vec<(usize, String)>,
 }
 
 /// Run a copy or move job to its end, page by page.
@@ -435,14 +438,33 @@ impl WalkStep for TransferStep<'_> {
                 *o = ItemOutcome::Failed(failure.clone());
             }
         }
+        // The copy landed, the source stays: the item is a failure, not a clean move.
+        for (i, why) in std::mem::take(&mut done.unanswered_deletes) {
+            done.outcomes[i] = ItemOutcome::Failed(format!(
+                "copied, but the source was not deleted: {why} (the backend did not answer in {} tries)",
+                crate::jobs::MAX_UNFINISHED_TRIES
+            ));
+        }
         Ok(done)
     }
 
     fn unfinished(done: &PageDone) -> Option<String> {
-        done.outcomes.iter().find_map(|o| match o {
-            ItemOutcome::Unanswered(why) => Some(why.clone()),
-            _ => None,
-        })
+        done.outcomes
+            .iter()
+            .find_map(|o| match o {
+                ItemOutcome::Unanswered(why) => Some(why.clone()),
+                _ => None,
+            })
+            .or_else(|| done.unanswered_deletes.first().map(|(_, why)| why.clone()))
+    }
+
+    // A deleted source is a copy only the destination remembers: the redo must run as a resume.
+    async fn keep_unfinished(&mut self, range: &Self::Item, done: Self::Done) -> Result<(), Stop> {
+        if done.deleted > 0 {
+            self.at = Some(range.start.to_string());
+            self.persist().await;
+        }
+        Ok(())
     }
 
     async fn settle(&mut self, range: &Self::Item, done: Self::Done) -> Result<(), Stop> {
@@ -596,17 +618,22 @@ pub(crate) async fn run_page(
                 "a job started on bucket '{}': the page runs again when it ends",
                 params.dest_bucket
             )),
+            unanswered_deletes: Vec::new(),
         };
     }
-    let deleted = match moving.then(|| sources_to_delete(&outcomes)).flatten() {
+    let SourceDeletes {
+        deleted,
+        unanswered,
+    } = match moving.then(|| sources_to_delete(&outcomes)).flatten() {
         Some(doomed) => delete_moved_sources(s3, permit, params, items, &outcomes, &doomed).await,
-        None => 0,
+        None => SourceDeletes::default(),
     };
     PageDone {
         outcomes,
         deleted,
         bytes,
         deferred: None,
+        unanswered_deletes: unanswered,
     }
 }
 
@@ -629,12 +656,26 @@ async fn copy_one(
     let head = match engine.head(src_bucket, src_key).await {
         Ok(h) => h,
         Err(e) => {
-            if moving
-                && resumed
-                && e.is_not_found()
-                && engine.head(dst_bucket, dst_key).await.is_ok()
-            {
-                return (ItemOutcome::AlreadyMoved, 0);
+            if unanswered(&e) {
+                return (
+                    ItemOutcome::Unanswered(format!("could not read {src_bucket}/{src_key}: {e}")),
+                    0,
+                );
+            }
+            if moving && resumed && e.is_not_found() {
+                match engine.head(dst_bucket, dst_key).await {
+                    Ok(_) => return (ItemOutcome::AlreadyMoved, 0),
+                    // The source is gone: only the destination tells if the move was done.
+                    Err(d) if unanswered(&d) => {
+                        return (
+                            ItemOutcome::Unanswered(format!(
+                                "could not read {dst_bucket}/{dst_key}: {d}"
+                            )),
+                            0,
+                        )
+                    }
+                    Err(_) => {}
+                }
             }
             return (
                 ItemOutcome::Failed(format!("could not read {src_bucket}/{src_key}: {e}")),
@@ -647,7 +688,13 @@ async fn copy_one(
         .reserve_bytes(s3, dst_bucket, dst_key, head.file_size)
         .await
     {
-        return (ItemOutcome::Failed(e.to_string()), 0);
+        return match e {
+            QuotaStop::Unanswered(e) => (
+                ItemOutcome::Unanswered(format!("quota check of {dst_bucket}/{dst_key}: {e}")),
+                0,
+            ),
+            QuotaStop::Refused(e) => (ItemOutcome::Failed(e.to_string()), 0),
+        };
     }
     // The transfer takes the destination's object write lock itself. The
     // copy and its event are one detached unit: a dropped job cannot land
@@ -716,6 +763,11 @@ async fn copy_one(
             Ok(dest) if resumed && same_bytes(&head, &dest) => {
                 (ItemOutcome::Copied(Box::new(head)), 0)
             }
+            // The page a restart redoes needs the answer: the copy may have landed.
+            Err(e) if resumed && unanswered(&e) => (
+                ItemOutcome::Unanswered(format!("could not read {dst_bucket}/{dst_key}: {e}")),
+                0,
+            ),
             _ => (ItemOutcome::Exists, 0),
         },
         Err(CopyFault::Paused) => (
@@ -725,6 +777,11 @@ async fn copy_one(
         Err(CopyFault::Failed(e)) => (ItemOutcome::Failed(e), 0),
         Err(CopyFault::Unanswered(e)) => (ItemOutcome::Unanswered(e), 0),
     }
+}
+
+/// Did the backend not answer now (throttle, 5xx, timeout)? Then the item stays open.
+fn unanswered(e: &crate::deltaglider::EngineError) -> bool {
+    crate::transfer::CopyClass::of_engine(e).backend_unanswered()
 }
 
 /// Pure: two objects hold the same bytes (the logical hash, known on both).
@@ -751,7 +808,7 @@ async fn delete_moved_sources(
     items: &[TransferItem],
     outcomes: &[ItemOutcome],
     doomed: &[usize],
-) -> usize {
+) -> SourceDeletes {
     use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome};
     let source_bucket = params.source_bucket.as_str();
     let engine = s3.engine.load_full();
@@ -764,7 +821,7 @@ async fn delete_moved_sources(
         let ItemOutcome::Copied(source) = &outcomes[i] else {
             continue;
         };
-        keys.push(items[i].source_key.as_str());
+        keys.push((i, items[i].source_key.as_str()));
         let source = (**source).clone();
         batch.push(DeleteItem::only_if(
             items[i].source_key.clone(),
@@ -789,10 +846,10 @@ async fn delete_moved_sources(
         )
         .await;
     drop(write);
-    let mut deleted = 0usize;
-    for (key, outcome) in keys.into_iter().zip(done) {
+    let mut result = SourceDeletes::default();
+    for ((i, key), outcome) in keys.into_iter().zip(done) {
         match outcome {
-            DeleteOutcome::Deleted(_) => deleted += 1,
+            DeleteOutcome::Deleted(_) => result.deleted += 1,
             // The copies landed: a source left behind is not data loss.
             DeleteOutcome::Skipped => {
                 warn!("bulk move: a job started on '{source_bucket}'; source {key} left in place")
@@ -800,12 +857,23 @@ async fn delete_moved_sources(
             DeleteOutcome::NotFound | DeleteOutcome::Changed => debug!(
                 "bulk move: source {source_bucket}/{key} changed or gone since its copy; left in place"
             ),
+            // The backend did not answer: the page stays open and a redo finds the rest.
+            DeleteOutcome::Failed(e) if unanswered(&e) => result
+                .unanswered
+                .push((i, format!("delete {source_bucket}/{key}: {e}"))),
             DeleteOutcome::Failed(e) => {
                 warn!("bulk move: delete source {source_bucket}/{key} failed: {e}")
             }
         }
     }
-    deleted
+    result
+}
+
+/// What the source deletes of a move page came to.
+#[derive(Default)]
+struct SourceDeletes {
+    deleted: usize,
+    unanswered: Vec<(usize, String)>,
 }
 
 #[cfg(test)]
@@ -876,6 +944,7 @@ mod tests {
             deleted: 0,
             bytes: 0,
             deferred: None,
+            unanswered_deletes: Vec::new(),
         };
         assert_eq!(
             TransferStep::unfinished(&done(ItemOutcome::Unanswered("SlowDown".into()))),
@@ -1163,7 +1232,8 @@ mod tests {
                 &outcomes,
                 &doomed,
             )
-            .await;
+            .await
+            .deleted;
 
             assert_eq!(deleted, keys.len(), "a delete passes the wait");
         }
@@ -1187,7 +1257,8 @@ mod tests {
                 &outcomes,
                 &doomed,
             )
-            .await;
+            .await
+            .deleted;
 
             assert_eq!(deleted, 0, "a held bucket deletes no source");
             let engine = state.engine.load();
@@ -1214,7 +1285,8 @@ mod tests {
                 &outcomes,
                 &doomed,
             )
-            .await;
+            .await
+            .deleted;
 
             assert_eq!(deleted, keys.len());
             let lists = folder_lists(&fake);
@@ -1258,7 +1330,8 @@ mod tests {
                 &outcomes,
                 &[0, 1],
             )
-            .await;
+            .await
+            .deleted;
 
             assert_eq!(deleted, 1);
             let engine = state.engine.load();
@@ -1312,8 +1385,12 @@ mod tests {
             }
         }
 
+        /// The try counts of a walk are process-wide and named by job id: one rig at a time.
+        static ONE_RIG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
         /// A move job in a jobs DB, run again by hand.
         struct Rig {
+            _alone: tokio::sync::MutexGuard<'static, ()>,
             state: Arc<AppState>,
             db: Arc<Mutex<crate::config_db::JobsDb>>,
             deps: crate::maintenance::delete::DeleteDeps,
@@ -1322,7 +1399,12 @@ mod tests {
 
         impl Rig {
             async fn new(state: &Arc<AppState>, p: &TransferParams) -> Rig {
+                Rig::of(MOVE, state, p).await
+            }
+
+            async fn of(kind: &str, state: &Arc<AppState>, p: &TransferParams) -> Rig {
                 use crate::config_db::job_store::current_unix_seconds;
+                let alone = ONE_RIG.lock().await;
                 let db = Arc::new(Mutex::new(
                     crate::config_db::JobsDb::in_memory("t").unwrap(),
                 ));
@@ -1331,7 +1413,7 @@ mod tests {
                     let id = db
                         .jobs()
                         .oneoff_create(
-                            MOVE,
+                            kind,
                             "b",
                             PHASE,
                             Some(&serde_json::to_string(p).unwrap()),
@@ -1356,6 +1438,7 @@ mod tests {
                     ),
                 };
                 Rig {
+                    _alone: alone,
                     state: state.clone(),
                     db,
                     deps,
@@ -1447,6 +1530,252 @@ mod tests {
                 ),
                 (3, 0, 0),
                 "{row:?}"
+            );
+        }
+
+        async fn three_sources() -> (Arc<AppState>, Arc<FakeS3>, TransferParams) {
+            let (engine, fake) = s3_engine().await;
+            for k in ["src/a.txt", "src/b.txt", "src/c.txt"] {
+                engine
+                    .store(Admitted::for_test(), "b", k, b"x", None, Default::default())
+                    .await
+                    .unwrap();
+            }
+            let items = ["a", "b", "c"].map(|n| item(&format!("src/{n}.txt"), &format!("{n}.txt")));
+            let p = transfer("copied/", items.to_vec());
+            (AppState::for_tests(engine), fake, p)
+        }
+
+        async fn counts(rig: &Rig) -> (i64, i64, i64, i64) {
+            let c = rig
+                .db
+                .lock()
+                .await
+                .jobs()
+                .run(rig.id)
+                .unwrap()
+                .unwrap()
+                .counters;
+            (c.processed, c.skipped, c.failed, c.deleted)
+        }
+
+        /// A throttled source HEAD is no failure of the object: the job retries it and counts it once.
+        #[tokio::test]
+        async fn a_throttled_source_head_that_recovers_is_copied_once() {
+            let (state, fake, p) = three_sources().await;
+            let rig = Rig::of(COPY, &state, &p).await;
+            fake.fail("HEAD", "src/b.txt", 503, "SlowDown", u32::MAX);
+            let first = rig.run().await;
+            assert!(matches!(first, Err(Stop::FailedTransient(_))), "{first:?}");
+            fake.clear_faults();
+            rig.run().await.unwrap();
+            assert_eq!(counts(&rig).await, (3, 0, 0, 0));
+            let engine = state.engine.load();
+            for n in ["a", "b", "c"] {
+                assert!(
+                    engine.head("b", &format!("copied/{n}.txt")).await.is_ok(),
+                    "{n}"
+                );
+            }
+        }
+
+        /// A source HEAD that never answers fails its item alone after the tries; the rest is copied.
+        #[tokio::test]
+        async fn a_source_head_that_never_answers_fails_alone_after_five_tries() {
+            let (state, fake, p) = three_sources().await;
+            let rig = Rig::of(COPY, &state, &p).await;
+            fake.fail("HEAD", "src/b.txt", 503, "SlowDown", u32::MAX);
+            for _ in 1..crate::jobs::MAX_UNFINISHED_TRIES {
+                let r = rig.run().await;
+                assert!(matches!(r, Err(Stop::FailedTransient(_))), "{r:?}");
+            }
+            rig.run().await.unwrap();
+            assert_eq!(counts(&rig).await, (2, 0, 1, 0));
+            let engine = state.engine.load();
+            assert!(engine.head("b", "copied/a.txt").await.is_ok());
+            assert!(engine.head("b", "copied/c.txt").await.is_ok());
+            assert!(engine.head("b", "copied/b.txt").await.is_err());
+        }
+
+        /// A move whose source HEAD is throttled deletes no source, and finishes once the backend answers.
+        #[tokio::test]
+        async fn a_move_with_a_throttled_source_head_keeps_every_source_until_it_recovers() {
+            let (state, fake, mut p) = three_sources().await;
+            p.dest_prefix = "moved/".into();
+            let rig = Rig::new(&state, &p).await;
+            fake.fail("HEAD", "src/b.txt", 503, "SlowDown", u32::MAX);
+            let first = rig.run().await;
+            assert!(matches!(first, Err(Stop::FailedTransient(_))), "{first:?}");
+            fake.clear_faults();
+            {
+                let engine = state.engine.load();
+                for n in ["a", "b", "c"] {
+                    assert!(
+                        engine.head("b", &format!("src/{n}.txt")).await.is_ok(),
+                        "{n}"
+                    );
+                }
+            }
+            rig.run().await.unwrap();
+            assert_eq!(counts(&rig).await, (3, 0, 0, 3));
+            let engine = state.engine.load();
+            for n in ["a", "b", "c"] {
+                assert!(
+                    engine.head("b", &format!("src/{n}.txt")).await.is_err(),
+                    "{n}"
+                );
+                assert!(
+                    engine.head("b", &format!("moved/{n}.txt")).await.is_ok(),
+                    "{n}"
+                );
+            }
+        }
+
+        /// A throttled source delete of a move leaves the page open: the redo finds the copies
+        /// and deletes the rest, and every object counts once.
+        #[tokio::test]
+        async fn a_throttled_source_delete_of_a_move_is_retried() {
+            let (state, fake, mut p) = three_sources().await;
+            p.dest_prefix = "moved/".into();
+            let rig = Rig::new(&state, &p).await;
+            fake.fail("DELETE", "src/b.txt", 503, "SlowDown", u32::MAX);
+            let first = rig.run().await;
+            assert!(matches!(first, Err(Stop::FailedTransient(_))), "{first:?}");
+            fake.clear_faults();
+            rig.run().await.unwrap();
+            assert_eq!(counts(&rig).await, (3, 0, 0, 3));
+            let engine = state.engine.load();
+            for n in ["a", "b", "c"] {
+                assert!(
+                    engine.head("b", &format!("src/{n}.txt")).await.is_err(),
+                    "{n}"
+                );
+                assert!(
+                    engine.head("b", &format!("moved/{n}.txt")).await.is_ok(),
+                    "{n}"
+                );
+            }
+        }
+
+        /// A source delete that never answers: the item fails alone, its copy stays, the source stays.
+        #[tokio::test]
+        async fn a_source_delete_that_never_answers_fails_alone_after_five_tries() {
+            let (state, fake, mut p) = three_sources().await;
+            p.dest_prefix = "moved/".into();
+            let rig = Rig::new(&state, &p).await;
+            fake.fail("DELETE", "src/b.txt", 503, "SlowDown", u32::MAX);
+            for _ in 1..crate::jobs::MAX_UNFINISHED_TRIES {
+                let r = rig.run().await;
+                assert!(matches!(r, Err(Stop::FailedTransient(_))), "{r:?}");
+            }
+            rig.run().await.unwrap();
+            assert_eq!(counts(&rig).await, (2, 0, 1, 2));
+            let engine = state.engine.load();
+            assert!(
+                engine.head("b", "src/b.txt").await.is_ok(),
+                "the source stays"
+            );
+            assert!(engine.head("b", "moved/b.txt").await.is_ok());
+        }
+
+        /// A resumed move whose source is gone asks the destination: a throttled answer is no verdict.
+        #[tokio::test]
+        async fn a_resumed_move_with_a_throttled_destination_head_stays_open() {
+            let (state, fake, mut p) = three_sources().await;
+            p.dest_prefix = "moved/".into();
+            p.items.truncate(1);
+            let first = page(&state, &p, true).await;
+            assert_eq!(first.deleted, 1, "{:?}", first.outcomes);
+            let redo = |resumed| {
+                let (state, p) = (state.clone(), p.clone());
+                async move {
+                    run_page(
+                        &state,
+                        Admitted::for_test(),
+                        &p,
+                        0..1,
+                        &BulkActor::Unrestricted,
+                        true,
+                        resumed,
+                    )
+                    .await
+                }
+            };
+            fake.fail("HEAD", "moved/a.txt", 503, "SlowDown", u32::MAX);
+            let open = redo(true).await;
+            assert!(
+                matches!(open.outcomes[0], ItemOutcome::Unanswered(_)),
+                "{:?}",
+                open.outcomes
+            );
+            fake.clear_faults();
+            let done = redo(true).await;
+            assert!(
+                matches!(done.outcomes[0], ItemOutcome::AlreadyMoved),
+                "{:?}",
+                done.outcomes
+            );
+        }
+
+        /// The quota gate of an overwrite asks the destination: a throttled answer is no quota verdict.
+        #[tokio::test]
+        async fn a_throttled_destination_head_of_the_quota_gate_stays_open() {
+            use crate::census::Census;
+            use crate::deltaglider::savings::SavingsTotals;
+            use crate::storage::DynStorageBackend;
+            let (s3, fake) = crate::storage::fake_s3_backend().await;
+            let mut config = crate::config::Config::default();
+            config.buckets.insert(
+                "b".into(),
+                crate::bucket_policy::BucketPolicyConfig {
+                    quota_bytes: Some(100),
+                    ..Default::default()
+                },
+            );
+            let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(s3);
+            let usage = Arc::new(Census::in_memory().unwrap());
+            let engine = crate::deltaglider::DeltaGliderEngine::new_with_backend(
+                Arc::new(backend),
+                &config,
+                None,
+            )
+            .with_census(Some(usage.clone()));
+            engine.create_bucket("b").await.unwrap();
+            let mut totals = SavingsTotals::default();
+            for (key, size) in [("src/a.txt", 10), ("copied/a.txt", 10), ("big.txt", 80)] {
+                let stored = engine
+                    .store(
+                        Admitted::for_test(),
+                        "b",
+                        key,
+                        &vec![7u8; size],
+                        None,
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
+                totals.accumulate(&stored.metadata);
+            }
+            usage
+                .overwrite_from_scan(usage.begin_scan("b"), &totals, 1)
+                .unwrap();
+            let mut state = Arc::try_unwrap(AppState::for_tests(engine)).ok().unwrap();
+            state.census = Some(usage);
+            let state = Arc::new(state);
+            let p = transfer("copied/", vec![item("src/a.txt", "a.txt")]);
+            fake.fail("HEAD", "copied/a.txt", 503, "SlowDown", u32::MAX);
+            let done = page(&state, &p, false).await;
+            assert!(
+                matches!(done.outcomes[0], ItemOutcome::Unanswered(_)),
+                "{:?}",
+                done.outcomes
+            );
+            fake.clear_faults();
+            let done = page(&state, &p, false).await;
+            assert!(
+                matches!(done.outcomes[0], ItemOutcome::Copied(_)),
+                "an overwrite that adds nothing: {:?}",
+                done.outcomes
             );
         }
 

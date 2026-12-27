@@ -920,8 +920,10 @@ impl Admitted {
         bucket: &str,
         key: &str,
         incoming: u64,
-    ) -> Result<crate::api::handlers::object_helpers::QuotaVerdict, crate::api::errors::S3Error>
-    {
+    ) -> Result<
+        crate::api::handlers::object_helpers::QuotaVerdict,
+        crate::api::handlers::object_helpers::QuotaStop,
+    > {
         debug_assert!(self.covers(bucket), "a quota check outside the admission");
         crate::api::handlers::object_helpers::check_quota_for_write(state, bucket, key, incoming)
             .await
