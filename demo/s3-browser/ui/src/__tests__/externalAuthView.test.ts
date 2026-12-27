@@ -88,6 +88,17 @@ describe('provider form', () => {
     expect(testResultText({ success: true, issuer: 'https://i' })).toBe('Connected. Issuer: https://i');
     expect(testResultText({ success: false, error: 'discovery failed.' })).toBe('The test failed: discovery failed');
   });
+  test('a refused http:// or private issuer points to the switch in the same form', () => {
+    const hint = 'To use an http:// or private address, turn on Allow http:// and private addresses in this form';
+    for (const error of [
+      "Configuration error: issuer_url: URL scheme 'http' is not allowed (use https://)",
+      "issuer_url: URL host '127.0.0.1' is a literal IP in a forbidden range (loopback / link-local / private / cloud metadata)",
+      "issuer_url: URL host 'localhost' resolves to a name we won't trust (e.g. 'localhost', '*.internal')",
+    ]) {
+      expect(testResultText({ success: false, error })).toBe(`The test failed: ${error}. ${hint}`);
+    }
+    expect(testResultText({ success: false, error: 'discovery failed.' })).not.toContain('Allow http://');
+  });
   test('a moved issuer with no new secret clears the stored secret; a typed secret does not', () => {
     const moved = { ...providerFormOf(GOOGLE), issuerUrl: 'https://other.example' };
     expect(secretWillClear(moved, GOOGLE)).toBe(true);

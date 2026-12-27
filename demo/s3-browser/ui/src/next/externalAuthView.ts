@@ -115,8 +115,17 @@ export function secretWillClear(f: ProviderForm, saved: AuthProvider | null): bo
   return saved !== null && savingClearsTheSecret(saved, { issuerUrl: f.issuerUrl, allowLocal: f.allowLocal, caCertPath: f.caCertPath }, f.clientSecret);
 }
 
+/** The server refuses an http:// or private issuer (security.rs UrlValidationError); the provider form has the switch that allows it. */
+const NEEDS_LOCAL = /URL scheme '[^']*' is not allowed|forbidden range|a name we won't trust/;
+
+/** The reason of a failed test, with a pointer to the switch when the server refused the address itself. */
+export function testFailureReason(error: string): string {
+  const hint = 'To use an http:// or private address, turn on Allow http:// and private addresses in this form';
+  return `${fieldSentence(error)}${NEEDS_LOCAL.test(error) ? `. ${hint}` : ''}`;
+}
+
 export function testResultText(r: { success: boolean; issuer?: string; error?: string }): string {
-  return r.success ? `Connected. Issuer: ${r.issuer ?? 'not named'}` : `The test failed: ${fieldSentence(r.error ?? 'no reason given')}`;
+  return r.success ? `Connected. Issuer: ${r.issuer ?? 'not named'}` : `The test failed: ${testFailureReason(r.error ?? 'no reason given')}`;
 }
 
 /** No other provider is enabled: after this, no one can sign in with an external account. */

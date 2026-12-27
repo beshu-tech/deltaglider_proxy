@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { Button, Typography, Input, Divider } from 'antd';
 import { Alert } from './Alert';
+import { testFailureReason } from '../next/externalAuthView';
 import { message } from '../toast';
 import { PlusOutlined, SearchOutlined, CopyOutlined, SafetyOutlined, CheckCircleOutlined, CloseCircleOutlined, SyncOutlined, UserOutlined } from '@ant-design/icons';
 import {
@@ -851,7 +852,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
           type={testResult.success ? 'success' : 'error'}
           title={testResult.success
             ? `Connected. Issuer: ${testResult.issuer}`
-            : `Failed: ${testResult.error}`}
+            : `Failed: ${testFailureReason(testResult.error ?? '')}`}
           showIcon
           icon={testResult.success ? <CheckCircleOutlined /> : <CloseCircleOutlined />}
           style={{ marginBottom: SPACE.sm }}
