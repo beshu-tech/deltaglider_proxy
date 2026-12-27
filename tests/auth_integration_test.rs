@@ -4067,6 +4067,71 @@ async fn open_access_refuses_a_presigned_expiry_beyond_seven_days() {
     }
 }
 
+/// R38-1: a link used after its lifetime answers `AccessDenied: Request has
+/// expired` with `Expires` and `ServerTime`; its audit row says "expired", not
+/// "invalid link".
+#[tokio::test]
+async fn an_expired_presigned_link_says_expired_in_the_answer_and_the_audit() {
+    let server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let rows = |target: &'static str| {
+        let (admin, endpoint) = (admin.clone(), endpoint.clone());
+        async move {
+            let body: serde_json::Value = admin
+                .get(format!("{endpoint}/_/api/admin/audit?limit=500"))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            body["entries"]
+                .as_array()
+                .expect("entries")
+                .iter()
+                .filter(|e| e["action"] == "login_failed" && e["target"] == target)
+                .count()
+        }
+    };
+    let (expired_before, invalid_before) = (
+        rows("expired_presigned").await,
+        rows("invalid_presigned").await,
+    );
+    let client = server.s3_client_with_creds("testkey", "testsecret").await;
+    let url = client
+        .get_object()
+        .bucket(server.bucket())
+        .key("x.txt")
+        .presigned(
+            PresigningConfig::builder()
+                .expires_in(Duration::from_secs(1))
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("presign")
+        .uri()
+        .to_string();
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let resp = reqwest::get(&url).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let body = resp.text().await.unwrap();
+    for want in [
+        "<Code>AccessDenied</Code>",
+        "<Message>Request has expired</Message>",
+        "<Expires>",
+        "<ServerTime>",
+    ] {
+        assert!(body.contains(want), "{want} missing: {body}");
+    }
+    assert_eq!(rows("expired_presigned").await, expired_before + 1);
+    assert_eq!(rows("invalid_presigned").await, invalid_before);
+}
+
 /// A value typed into the access-key field of a login form may be a secret
 /// (a pasted secret key in the wrong field). A failed login with an access
 /// key that no user has must not put that value in the audit ring, which the

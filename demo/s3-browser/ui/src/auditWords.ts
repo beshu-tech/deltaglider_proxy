@@ -9,6 +9,7 @@ export const auditUser = (e: { user: string }): string => e.user || NOT_SIGNED_I
 const REASONS: Readonly<Record<string, string>> = {
   missing_header: 'No credentials sent',
   invalid_presigned: 'Invalid presigned link',
+  expired_presigned: 'Presigned link expired',
   invalid_access_key: 'Unknown access key',
   user_disabled: 'User is disabled',
   signature_rejected: 'Wrong signature',

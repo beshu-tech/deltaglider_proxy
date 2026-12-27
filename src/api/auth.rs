@@ -685,7 +685,14 @@ impl SigV4Params {
         headers: &axum::http::HeaderMap,
     ) -> Result<Self, (S3Error, &'static str)> {
         if has_presigned_query_params(uri.query().unwrap_or("")) {
-            Self::from_query(uri, headers).map_err(|e| (e, "invalid_presigned"))
+            Self::from_query(uri, headers).map_err(|e| {
+                let reason = if matches!(e, S3Error::RequestExpired { .. }) {
+                    "expired_presigned"
+                } else {
+                    "invalid_presigned"
+                };
+                (e, reason)
+            })
         } else {
             Self::from_headers(headers).map_err(|e| (e, "missing_header"))
         }
@@ -807,7 +814,13 @@ impl SigV4Params {
         };
         if now > expiry {
             debug!("SigV4 presigned: URL expired (expired at {})", expiry);
-            return Err(S3Error::AccessDenied);
+            let stamp = |t: chrono::DateTime<chrono::Utc>| {
+                t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            };
+            return Err(S3Error::RequestExpired {
+                expires: stamp(expiry),
+                server_time: stamp(now),
+            });
         }
 
         Ok(SigV4Params {
@@ -1594,6 +1607,39 @@ mod tests {
         );
         let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
         assert!(SigV4Params::from_query(request.uri(), request.headers()).is_ok());
+    }
+
+    /// An expired link answers as S3 does and the audit reason says "expired".
+    #[tokio::test]
+    async fn an_expired_presigned_link_is_labelled_and_worded_as_expired() {
+        let date = (chrono::Utc::now() - chrono::Duration::seconds(120))
+            .format("%Y%m%dT%H%M%SZ")
+            .to_string();
+        let uri = format!(
+            "/b/k?X-Amz-Algorithm=AWS4-HMAC-SHA256\
+             &X-Amz-Credential=AK%2F20260101%2Fus-east-1%2Fs3%2Faws4_request\
+             &X-Amz-Date={date}&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=ab"
+        );
+        let uri: axum::http::Uri = uri.parse().unwrap();
+        let Err((refusal, reason)) = SigV4Params::of_request(&uri, &axum::http::HeaderMap::new())
+        else {
+            panic!("an expired link was accepted");
+        };
+        assert_eq!(reason, "expired_presigned");
+        let response = refusal.into_response();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        for want in [
+            "<Code>AccessDenied</Code>",
+            "<Message>Request has expired</Message>",
+            "<Expires>",
+            "<ServerTime>",
+        ] {
+            assert!(body.contains(want), "{want} missing: {body}");
+        }
     }
 
     /// The expiry rule is one pure function: required, numeric, 1..=604800.

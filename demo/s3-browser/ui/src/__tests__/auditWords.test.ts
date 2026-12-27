@@ -12,6 +12,7 @@ describe('audit words', () => {
     const w = (action: string, target: string) => auditTargetWords({ action, target });
     expect(w('login_failed', 'missing_header')).toEqual({ text: 'No credentials sent', raw: 'missing_header' });
     expect(w('login_failed', 'invalid_presigned')?.text).toBe('Invalid presigned link');
+    expect(w('login_failed', 'expired_presigned')?.text).toBe('Presigned link expired');
     expect(w('login_failed', 'invalid_access_key')?.text).toBe('Unknown access key');
     expect(w('login_failed', 'user_disabled')?.text).toBe('User is disabled');
     expect(w('login_failed', 'signature_rejected')?.text).toBe('Wrong signature');

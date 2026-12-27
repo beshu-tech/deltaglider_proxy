@@ -207,6 +207,14 @@ pub enum S3Error {
     #[error("{0}")]
     AccessDeniedReason(String),
 
+    /// A presigned link used after its lifetime: S3's `AccessDenied` with the
+    /// message `Request has expired`, plus the `Expires` and `ServerTime` fields.
+    #[error("Request has expired")]
+    RequestExpired {
+        expires: String,
+        server_time: String,
+    },
+
     /// A resource that an admission `deny` / `reject` block refuses: the
     /// block's status (403 for `deny`) and message, as on the request line.
     #[error("{message}")]
@@ -276,7 +284,7 @@ impl S3Error {
             S3Error::MissingContentLength => "MissingContentLength",
             S3Error::NotImplemented(_) => "NotImplemented",
             S3Error::AccessDenied => "AccessDenied",
-            S3Error::AccessDeniedReason(_) => "AccessDenied",
+            S3Error::AccessDeniedReason(_) | S3Error::RequestExpired { .. } => "AccessDenied",
             S3Error::Refused { .. } => reject_error_code(self.status_code()),
             S3Error::SignatureDoesNotMatch => "SignatureDoesNotMatch",
             S3Error::SlowDown(_) => "SlowDown",
@@ -319,7 +327,9 @@ impl S3Error {
             S3Error::MissingContentLength => StatusCode::LENGTH_REQUIRED,
             S3Error::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
             S3Error::AccessDenied => StatusCode::FORBIDDEN,
-            S3Error::AccessDeniedReason(_) => StatusCode::FORBIDDEN,
+            S3Error::AccessDeniedReason(_) | S3Error::RequestExpired { .. } => {
+                StatusCode::FORBIDDEN
+            }
             S3Error::Refused { status, .. } => {
                 StatusCode::from_u16(*status).unwrap_or(StatusCode::FORBIDDEN)
             }
@@ -372,16 +382,29 @@ impl S3Error {
             _ => String::new(),
         };
 
+        let times = match self {
+            S3Error::RequestExpired {
+                expires,
+                server_time,
+            } => format!(
+                "\n    <Expires>{}</Expires>\n    <ServerTime>{}</ServerTime>",
+                escape_xml(expires),
+                escape_xml(server_time)
+            ),
+            _ => String::new(),
+        };
+
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <Error>
     <Code>{}</Code>
-    <Message>{}</Message>
+    <Message>{}</Message>{}
     <Resource>{}</Resource>
     <RequestId>{}</RequestId>
 </Error>"#,
             self.code(),
             escape_xml(&message),
+            times,
             resource,
             request_id
         )
@@ -475,6 +498,7 @@ fn wire_error(err: S3Error) -> s3s::S3Error {
         S3Error::InvalidBucketName(msg) => s3s::s3_error!(InvalidBucketName, "{}", msg),
         S3Error::AccessDenied => s3s::s3_error!(AccessDenied),
         S3Error::AccessDeniedReason(msg) => s3s::s3_error!(AccessDenied, "{}", msg),
+        S3Error::RequestExpired { .. } => s3s::s3_error!(AccessDenied, "Request has expired"),
         S3Error::Refused { status, message } => {
             use s3s::S3ErrorCode as Code;
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::FORBIDDEN);
@@ -1442,6 +1466,10 @@ mod tests {
             S3Error::NotImplemented("x".into()),
             S3Error::AccessDenied,
             S3Error::AccessDeniedReason("x".into()),
+            S3Error::RequestExpired {
+                expires: "e".into(),
+                server_time: "t".into(),
+            },
             S3Error::Refused {
                 status: 503,
                 message: "x".into(),
