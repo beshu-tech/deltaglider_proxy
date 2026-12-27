@@ -13,3 +13,11 @@ test('the spinner is shown within one second, not before the flicker guard', () 
   act(() => { vi.advanceTimersByTime(800); });
   expect(screen.getByRole('progressbar', { name: 'Listing objects' })).toBeTruthy();
 });
+
+test('R36-6: a wait of about 2 s also shows a line of text, not only the spinner', () => {
+  render(<LoadingState label="Checking your session" heading="DeltaGlider Proxy" />);
+  act(() => { vi.advanceTimersByTime(1500); });
+  expect(screen.queryByText(/Still waiting for the proxy/)).toBeNull();
+  act(() => { vi.advanceTimersByTime(700); });
+  expect(screen.getByRole('status')).toHaveTextContent('Still waiting for the proxy…');
+});

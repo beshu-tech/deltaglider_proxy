@@ -1,21 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { showNode, showText } from '../displayText';
 import { ProgressBar } from 'react-aria-components';
 import { Icon, type IconName } from './Icon';
+import { SLOW_WAIT_MS, SLOW_WAIT_TEXT, useAfter } from './slowWait';
 
 /** No indicator for a wait under 600 ms (no flicker); a spinner only after it. */
 const SPINNER_DELAY_MS = 600;
-
-/** True once `ms` have passed since mount. */
-function useAfter(ms: number): boolean {
-  const [due, setDue] = useState(ms <= 0);
-  useEffect(() => {
-    if (ms <= 0) return;
-    const t = window.setTimeout(() => setDue(true), ms);
-    return () => window.clearTimeout(t);
-  }, [ms]);
-  return due;
-}
 
 /** An indeterminate spinner with a name. */
 function Spinner({ label }: { label: string }) {
@@ -29,10 +19,12 @@ function Spinner({ label }: { label: string }) {
 /** A region that is loading: busy at once, a spinner after the delay. `heading`: the page's h1 when the state is the whole page. */
 export function LoadingState({ label, heading, delayMs = SPINNER_DELAY_MS }: { label: string; heading?: string; delayMs?: number }) {
   const due = useAfter(delayMs);
+  const slow = useAfter(SLOW_WAIT_MS);
   return (
     <div className="kit-state" aria-busy="true">
       {heading !== undefined && <h1 className="kit-sr-only" tabIndex={-1}>{heading}</h1>}
       {due && <Spinner label={label} />}
+      {slow && <p className="kit-state__text" role="status">{SLOW_WAIT_TEXT}</p>}
     </div>
   );
 }
