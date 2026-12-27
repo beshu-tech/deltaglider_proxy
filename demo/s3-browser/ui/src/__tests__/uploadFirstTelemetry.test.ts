@@ -1,8 +1,7 @@
 /** R39-6: an upload that has started never reports "queued", also before its first part ends. */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { json, mockFetch } from '../test/fetchMock';
-import { initFromSession, uploadObject } from '../s3client';
-import type { UploadTelemetry } from '../uploadTelemetry';
+import { initFromSession, uploadObject, type UploadTelemetry } from '../s3client';
 
 beforeEach(async () => {
   const http = mockFetch();

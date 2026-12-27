@@ -2,10 +2,8 @@
  * What the details pane can preview: text (JSON indented) and images, under
  * a size cap each (a delta object is rebuilt in full to be read). Pure.
  */
-import { getPreviewMode, MAX_TEXT_PREVIEW } from '../components/filePreviewMode';
+import { getPreviewMode, MAX_IMAGE_PREVIEW, MAX_TEXT_PREVIEW } from '../components/filePreviewMode';
 
-/** Larger images cost the proxy a full rebuild and the page much memory. */
-const MAX_IMAGE_PREVIEW = 10 * 1024 * 1024;
 /** A preview link lives as long as a download link. */
 export const PREVIEW_LINK_SECONDS = 300;
 

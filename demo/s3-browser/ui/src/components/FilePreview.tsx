@@ -9,7 +9,7 @@ import type { S3Object } from '../types';
 import { downloadObject, getDownloadUrl, getPresignedUrl } from '../s3client';
 import { formatBytes, getFileName, downloadFromUrl } from '../utils';
 import { useColors } from '../ThemeContext';
-import { getPreviewMode, MAX_TEXT_PREVIEW } from './filePreviewMode';
+import { getPreviewMode, MAX_IMAGE_PREVIEW, MAX_TEXT_PREVIEW } from './filePreviewMode';
 import { plainError } from '../plainError';
 import { EmptyState, ErrorState, LoadingState } from './StatePlaceholders';
 import { SPACE } from './shared-styles';
@@ -53,8 +53,8 @@ export default function FilePreview({ open, object, bucket, onClose }: FilePrevi
 
   const filename = object ? getFileName(object.key) : '';
   const mode = object ? getPreviewMode(object.key) : null;
-  const previewLimit = mode === 'html' ? MAX_HTML_PREVIEW : MAX_TEXT_PREVIEW;
-  const tooLarge = (mode === 'text' || mode === 'html') && (object?.size ?? 0) > previewLimit;
+  const previewLimit = mode === 'html' ? MAX_HTML_PREVIEW : mode === 'image' ? MAX_IMAGE_PREVIEW : MAX_TEXT_PREVIEW;
+  const tooLarge = (mode === 'text' || mode === 'html' || mode === 'image') && (object?.size ?? 0) > previewLimit;
 
   useEffect(() => {
     if (!open || !object) return;
@@ -93,7 +93,7 @@ export default function FilePreview({ open, object, bucket, onClose }: FilePrevi
         })
         .catch(e => { if (!cancelled) setError(e ?? new Error("The file could not be read.")); })
         .finally(() => { if (!cancelled) setLoading(false); });
-    } else if (mode === 'image' || mode === 'video' || mode === 'audio') {
+    } else if ((mode === 'image' && !tooLarge) || mode === 'video' || mode === 'audio') {
       // Stream the bytes straight from a presigned URL — the browser's native
       // <img>/<video>/<audio> handles range requests and decoding, so large
       // media never has to be buffered through JS.

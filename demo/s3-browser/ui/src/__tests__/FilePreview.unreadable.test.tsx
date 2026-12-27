@@ -24,3 +24,20 @@ test('an unreadable image explains itself and offers Download', async () => {
   expect(screen.queryByAltText('logo.png')).toBeNull();
   expect(screen.getAllByRole('button', { name: /Download/ }).length).toBeGreaterThan(1);
 });
+
+// R39-7: one image limit for both interfaces (the shared MAX_IMAGE_PREVIEW).
+test('an image over the limit of the new interface (10 MiB) is too large for the modal too, and loads nothing', async () => {
+  renderWithQuery(
+    <FilePreview bucket="releases" open object={{ key: 'brand/big.png', size: 10 * 1024 * 1024 + 1, lastModified: '', etag: '', headers: {} }} onClose={() => {}} />,
+  );
+  expect(await screen.findByText(/File too large for preview/)).toBeInTheDocument();
+  expect(screen.getByText(/The preview is limited to 10(\.0)? MiB/)).toBeInTheDocument();
+  expect(screen.queryByAltText('big.png')).toBeNull();
+});
+
+test('an image at the limit still previews', async () => {
+  renderWithQuery(
+    <FilePreview bucket="releases" open object={{ key: 'brand/ok.png', size: 10 * 1024 * 1024, lastModified: '', etag: '', headers: {} }} onClose={() => {}} />,
+  );
+  expect(await screen.findByAltText('ok.png')).toBeInTheDocument();
+});

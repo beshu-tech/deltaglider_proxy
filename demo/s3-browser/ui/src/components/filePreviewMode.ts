@@ -2,6 +2,8 @@ import { isHtmlKey } from './htmlPreviewRules';
 
 /** The largest text file a preview reads (the classic modal and the details pane). */
 export const MAX_TEXT_PREVIEW = 512 * 1024;
+/** The largest image a preview shows, in both interfaces: the proxy rebuilds a delta object in full to serve it. */
+export const MAX_IMAGE_PREVIEW = 10 * 1024 * 1024;
 
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'json', 'yaml', 'yml', 'xml', 'csv', 'log',
