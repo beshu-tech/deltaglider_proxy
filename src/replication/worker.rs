@@ -2058,6 +2058,47 @@ mod request_count_tests {
         .1
     }
 
+    /// R38-8: the abort note of a throttled run counts in correct plurals and
+    /// says what happens next, not "resuming" (the run ends Failed).
+    #[tokio::test]
+    async fn a_throttled_run_says_what_happens_next() {
+        let (engine, fake) = s3_engine().await;
+        engine
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "a.bin",
+                b"x",
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        for op in ["PUT", "COPY"] {
+            fake.fail(op, "dst/", 503, "SlowDown", u32::MAX);
+        }
+        let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
+        let outcome = run(&db, &engine, &rule(false)).await;
+        assert_eq!(outcome.status, RunStatus::Failed);
+        let notes = db
+            .lock()
+            .await
+            .jobs()
+            .rule_failures(RuleKind::Replication, "r", None, 10)
+            .unwrap();
+        let note = notes
+            .iter()
+            .find(|n| n.error.contains("backend throttled"))
+            .unwrap_or_else(|| panic!("no throttle note: {notes:?}"));
+        assert!(
+            note.error.contains("(1 SlowDown rejection);")
+                && note.error.contains("tries again at its next run")
+                && !note.error.contains("resuming"),
+            "{}",
+            note.error
+        );
+    }
+
     /// One run of `rule` with `gate`, while every `op` request to `dst`
     /// stalls: true when the gate counted an in-flight write of `dst`
     /// during the stall.

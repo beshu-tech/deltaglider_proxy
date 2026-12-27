@@ -1565,13 +1565,14 @@ mod readiness_tests {
 
     /// Production code that cannot refuse a client request: the backends
     /// RAISE these errors on every fault (the bridges decide the answer),
-    /// the config registry and the tunables table hold help text, and the replication workers run
-    /// in the background (they log a throttled backend and stop a run).
+    /// the config registry and the tunables table hold help text, the replication workers run
+    /// in the background (they log a throttled backend and stop a run), and the throttle note of a job run is a text.
     const NOT_SCANNED: &[&str] = &[
         "src/storage/",
         "src/config/registry.rs",
         "src/config/tuning.rs",
         "src/replication/",
+        "src/jobs/throttle_note.rs",
     ];
 
     /// `(file, trimmed line)` of every site in the production code of

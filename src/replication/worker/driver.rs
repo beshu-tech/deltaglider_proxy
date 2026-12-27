@@ -573,10 +573,7 @@ impl<'a> WalkDriver<'a> {
                         s.run_id,
                         "",
                         "",
-                        &format!(
-                            "run aborted: backend throttled ({throttled} SlowDown rejections); \
-                             resuming from cursor after backoff"
-                        ),
+                        &crate::jobs::throttle_abort_note(throttled, None),
                         s.max_failures_retained,
                     )
                     .await;

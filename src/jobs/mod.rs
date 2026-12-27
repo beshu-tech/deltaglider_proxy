@@ -20,12 +20,14 @@ pub(crate) mod control;
 pub mod deferral;
 mod live_rules;
 mod run_ctx;
+mod throttle_note;
 pub(crate) mod walk;
 
 pub(crate) use control::Control;
 pub use live_rules::{LiveRules, Rename, RuleDefinition, RuleSet};
 pub use run_ctx::RuleLease;
 pub(crate) use run_ctx::{OneoffLease, RunCtx};
+pub(crate) use throttle_note::throttle_abort_note;
 pub(crate) use walk::{
     count_try, forget_tries, Gate, ListError, ObjectWalk, OnBudget, Page, WalkEnd, WalkStep,
     MAX_UNFINISHED_TRIES,
