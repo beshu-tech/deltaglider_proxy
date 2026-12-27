@@ -354,11 +354,11 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
   );
 }
 
-/** The result of a restore: what was imported and what to check. The page reloads to show the restored state. */
-export function RestoredDialog({ result, mode }: { result: ImportBackupResult; mode: ImportBackupMode }) {
-  const reload = () => window.location.reload();
+/** The result of a restore: what was imported and what to check. The page reloads to show the restored state; a restore of nothing only closes. */
+export function RestoredDialog({ result, mode, onClose }: { result: ImportBackupResult; mode: ImportBackupMode; onClose: () => void }) {
+  const nothing = restoredNothing(result);
   return (
-    <Dialog isOpen title={restoredNothing(result) ? 'Nothing Restored' : 'Backup Restored'} closeLabel="Reload" onCancel={reload}>
+    <Dialog isOpen title={nothing ? 'Nothing Restored' : 'Backup Restored'} closeLabel={nothing ? 'Close' : 'Reload'} onCancel={nothing ? onClose : () => window.location.reload()}>
       {restoreSummaryLines(result, mode).map((line) => <p key={line}>{line}</p>)}
     </Dialog>
   );

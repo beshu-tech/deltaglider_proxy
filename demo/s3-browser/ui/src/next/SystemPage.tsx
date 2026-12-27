@@ -359,7 +359,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
           }}
         />
       )}
-      {restored && <RestoredDialog result={restored.result} mode={restored.mode} />}
+      {restored && <RestoredDialog result={restored.result} mode={restored.mode} onClose={() => setRestored(null)} />}
       <Dialog
         isOpen={downgrade !== null}
         title="Publish Plaintext for the Cluster?"
