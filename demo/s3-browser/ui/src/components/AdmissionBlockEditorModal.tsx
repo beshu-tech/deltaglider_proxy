@@ -34,6 +34,8 @@ import {
   actionKind,
   admissionBlockSchema,
   METHODS,
+  REFUSES_EVERY_REQUEST,
+  refusesWithoutCondition,
   type AdmissionBlockForm,
 } from '../schemas/admissionSchema';
 import { useColors } from '../ThemeContext';
@@ -150,6 +152,11 @@ export default function AdmissionBlockEditorModal({
     v.all(v.required('a status code'), v.integer({ min: 400, max: 599 })),
   );
 
+  // The conditions and action that a save refused for having no condition: the text shows until one changes.
+  const conditionKey = JSON.stringify([watch('match'), currentAction]);
+  const [refusedKey, setRefusedKey] = useState<string | null>(null);
+  const noCondition = refusedKey === conditionKey;
+
   const onSubmit = (data: AdmissionBlockForm) => {
     if (ipProblem) return;
     if (kind === 'reject' && !fields.submit()) return;
@@ -182,6 +189,12 @@ export default function AdmissionBlockEditorModal({
     if (m.authenticated !== undefined)
       compact.authenticated = m.authenticated;
 
+    // A rule that already refuses every request stays editable: its owner chose that.
+    const heldRefusesAll = initial ? refusesWithoutCondition(initial.match, initial.action) : false;
+    if (!heldRefusesAll && refusesWithoutCondition(compact, data.action)) {
+      setRefusedKey(conditionKey);
+      return;
+    }
     onSave({ name: data.name, match: compact, action: data.action });
   };
 
@@ -246,6 +259,11 @@ export default function AdmissionBlockEditorModal({
         <div style={{ color: TEXT_MUTED, fontSize: 13, marginTop: -SPACE.xxs, marginBottom: SPACE.sm }}>
           An empty condition matches any value.
         </div>
+        {noCondition && (
+          <Text type="danger" role="alert" style={{ display: 'block', fontSize: 13, marginBottom: SPACE.sm }}>
+            {REFUSES_EVERY_REQUEST}
+          </Text>
+        )}
         <FormField label="HTTP methods" yamlPath="match.method" style={FIELD_GAP}>
           <Controller
             control={control}

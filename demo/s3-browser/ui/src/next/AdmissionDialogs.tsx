@@ -36,7 +36,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
   const { touch, shown } = useTouched<RuleField>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const errors = ruleErrors(form, list.filter((b) => b.name !== held?.name).map((b) => b.name));
+  const errors = ruleErrors(form, list.filter((b) => b.name !== held?.name).map((b) => b.name), held);
   const valid = Object.keys(errors).length === 0;
   const block = blockOf(form);
   const effect = valid ? ruleChange(list, held, block, setting) : null;
@@ -62,6 +62,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
   const ipError = shown('ips', errors.ips);
   const statusError = shown('status', errors.status);
   const signedError = errors.signed;
+  const matchError = errors.match;
   const signedOptions: Array<{ value: Signed; label: string; subtitle?: string }> = [
     { value: 'any', label: 'Signed or unsigned', subtitle: form.action === 'allow-anonymous' ? 'With this action: unsigned only' : undefined },
     { value: 'signed', label: 'Signed only', subtitle: 'Any Authorization header or presigned URL' },
@@ -80,7 +81,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
         <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name')} onBlur={() => touch('name')} describedBy={note} isInvalid={Boolean(nameError)} placeholder="deny-known-bad-ips" />
       </BoxedGroup>
 
-      <BoxedGroup title="When a Request Matches">
+      <BoxedGroup title="When a Request Matches" intro={matchError ? <StatusText tone="bad">{matchError}</StatusText> : undefined}>
         <EntryRow label="Bucket" help="Every condition must match. An empty condition matches any value. The bucket is an exact name: * is a bucket named *" mono value={form.bucket} onChange={set('bucket')} placeholder="Any bucket" />
         <EntryRow label="Key Pattern" mono value={form.glob} onChange={set('glob')} placeholder="Any key, or a pattern: builds/**" />
       </BoxedGroup>

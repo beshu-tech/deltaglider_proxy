@@ -57,3 +57,18 @@ test('an out-of-range reject status shows an error and nothing is saved', async 
   await user.click(screen.getByRole('button', { name: 'Save' }));
   expect(onSave).not.toHaveBeenCalled();
 });
+
+// R34-4: a name alone must not save a rule that denies every request.
+test('a deny rule with no condition says so and is not saved; a key pattern makes it explicit', async () => {
+  const onSave = vi.fn();
+  const user = userEvent.setup();
+  renderWithQuery(<AdmissionBlockEditorModal open initial={null} otherNames={[]} onCancel={() => {}} onSave={onSave} />);
+  await user.type(screen.getByRole('textbox', { name: 'Name' }), 'only-a-name');
+  await user.click(screen.getByRole('button', { name: 'Add rule' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('refuses every S3 request');
+  expect(onSave).not.toHaveBeenCalled();
+  await user.type(screen.getByPlaceholderText('any key'), '**');
+  await user.click(screen.getByRole('button', { name: 'Add rule' }));
+  await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  expect(onSave.mock.calls[0][0]).toMatchObject({ name: 'only-a-name', match: { path_glob: '**' }, action: 'deny' });
+});

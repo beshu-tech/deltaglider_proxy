@@ -1,7 +1,7 @@
 // Pure logic of Settings › Request Rules on the new interface: rows, the rule form, list edits and the words of each change. No React, no I/O.
 // Server facts: src/admission/{evaluator,mod,grant,spec}.rs; each effect text names its source in its test.
 import type { AdmissionBlock, AdminConfig } from '../adminApi';
-import { METHODS } from '../schemas/admissionSchema';
+import { METHODS, REFUSES_EVERY_REQUEST, refusesWithoutCondition } from '../schemas/admissionSchema';
 import { sourceIpMatch, sourceIpProblem, sourceIpText } from '../sourceIpField';
 import { compare, effectKey, exposureLines, fateLines, has, matchesAllKeys, matchesEveryAddress, UNCERTAIN, type PublicGrant } from './admissionEffect';
 import { fieldSentence } from './usersView';
@@ -104,13 +104,13 @@ export function ruleFormOf(b: AdmissionBlock | null): RuleForm {
   };
 }
 
-export type RuleField = 'name' | 'ips' | 'status' | 'signed';
+export type RuleField = 'name' | 'ips' | 'status' | 'signed' | 'match';
 
 /** The rules run before the signature check, so an allow rule for signed requests would admit any Authorization header. */
 export const SIGNED_ALLOW = 'Allow without authentication cannot be for signed requests only: the proxy does not check the signature of a request that this action admits. Choose Unsigned only, or Signed or unsigned';
 
 /** The field errors of the form, as the server validates a rule (spec.rs AdmissionSpec::validate). */
-export function ruleErrors(f: RuleForm, otherNames: string[]): Partial<Record<RuleField, string>> {
+export function ruleErrors(f: RuleForm, otherNames: string[], held?: AdmissionBlock | null): Partial<Record<RuleField, string>> {
   const out: Partial<Record<RuleField, string>> = {};
   const name = f.name.trim();
   if (name === '') out.name = 'Enter a name';
@@ -122,6 +122,9 @@ export function ruleErrors(f: RuleForm, otherNames: string[]): Partial<Record<Ru
   if (ips) out.ips = fieldSentence(ips);
   if (f.action === 'reject' && !/^[45]\d\d$/.test(f.status.trim())) out.status = 'Enter a status from 400 to 599';
   if (f.action === 'allow-anonymous' && f.signed === 'signed') out.signed = SIGNED_ALLOW;
+  // A rule that already refuses every request stays editable (its owner chose that).
+  const heldRefusesAll = held ? refusesWithoutCondition(held.match, held.action) : false;
+  if (!heldRefusesAll && refusesWithoutCondition(blockOf(f).match, f.action)) out.match = REFUSES_EVERY_REQUEST;
   return out;
 }
 

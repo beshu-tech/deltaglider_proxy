@@ -1338,6 +1338,7 @@
   color: var(--kit-text-secondary);
 }
 .kit-group__caption .kit-status,
+.kit-group__intro .kit-status,
 .kit-row__below .kit-status {
   align-items: flex-start;
   white-space: normal;

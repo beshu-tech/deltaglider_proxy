@@ -18,6 +18,7 @@ import {
   withoutRule,
   withRule,
 } from '../next/admissionView';
+import { REFUSES_EVERY_REQUEST } from '../schemas/admissionSchema';
 
 const block = (name: string, match: AdmissionBlock['match'], action: AdmissionBlock['action']): AdmissionBlock => ({ name, match, action });
 const BAD_IPS = block('deny-bad-ips', { source_ip_list: ['203.0.113.5', '198.51.100.0/24'] }, 'deny');
@@ -61,10 +62,29 @@ describe('the rule form', () => {
     expect(ruleErrors({ ...f, name: 'Maint' }, ['maint']).name).toBeUndefined();
     expect(ruleErrors({ ...f, name: 'r', ips: '10.0.0.0/33' }, []).ips).toMatch(/^Line 1: "10.0.0.0\/33" has a network size/);
     expect(ruleErrors({ ...f, name: 'r', action: 'reject', status: '302' }, []).status).toBe('Enter a status from 400 to 599');
-    expect(ruleErrors({ ...f, name: 'r', action: 'reject', status: '599' }, [])).toEqual({});
+    expect(ruleErrors({ ...f, name: 'r', action: 'reject', status: '599', glob: '**' }, [])).toEqual({});
     expect(ruleErrors({ ...f, name: 'r', action: 'allow-anonymous', signed: 'signed' }, []).signed).toBe(SIGNED_ALLOW);
     for (const signed of ['any', 'unsigned'] as const) expect(ruleErrors({ ...f, name: 'r', action: 'allow-anonymous', signed }, [])).toEqual({});
     expect(ruleErrors({ ...f, name: 'r', action: 'deny', signed: 'signed' }, [])).toEqual({});
+  });
+
+  // R34-4: a name alone saved "Deny · every request" and refused all S3 traffic.
+  test('a rule that refuses requests needs a condition; every request is chosen with the key pattern **', () => {
+    const f = { ...ruleFormOf(null), name: 'r' };
+    expect(ruleErrors(f, []).match).toBe(REFUSES_EVERY_REQUEST);
+    expect(REFUSES_EVERY_REQUEST).toMatch(/refuses every S3 request/);
+    expect(ruleErrors({ ...f, action: 'reject', status: '503' }, []).match).toBe(REFUSES_EVERY_REQUEST);
+    for (const one of [{ bucket: 'b' }, { glob: '**' }, { methods: ['PUT' as const] }, { ips: '10.0.0.1' }, { signed: 'unsigned' as const }]) {
+      expect(ruleErrors({ ...f, ...one }, []).match, JSON.stringify(one)).toBeUndefined();
+    }
+    for (const action of ['allow-anonymous', 'continue'] as const) expect(ruleErrors({ ...f, action }, []).match).toBeUndefined();
+  });
+
+  test('a rule that already refuses every request can be edited without a condition', () => {
+    const held = block('maint-all', {}, { type: 'reject', status: 503, message: 'Back soon' });
+    const f = { ...ruleFormOf(held), message: 'Back at noon' };
+    expect(ruleErrors(f, [], held).match).toBeUndefined();
+    expect(ruleErrors(f, [])).toHaveProperty('match');
   });
 });
 

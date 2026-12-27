@@ -156,9 +156,14 @@ test('Add Rule: a rule that matches every request says so in the dialog, its but
   const add = within(dialog).getByRole('button', { name: 'Add Rule' });
   expect(add).toBeDisabled();
   await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'stop');
+  expect(within(dialog).getByText(/^A rule that denies or rejects requests needs a condition/)).toBeInTheDocument();
+  expect(add).toBeDisabled();
+  await user.type(within(dialog).getByRole('textbox', { name: 'Key Pattern' }), '**');
+  expect(within(dialog).queryByText(/^A rule that denies or rejects requests needs a condition/)).toBeNull();
   expect(within(dialog).getByText(/^Every S3 request gets a 403 Access Denied answer/)).toBeInTheDocument();
   expect(dialog).toHaveTextContent('These rules never match: 1 public-access rule');
   expect(add).toHaveClass('kit-btn--destructive');
+  await user.clear(within(dialog).getByRole('textbox', { name: 'Key Pattern' }));
   await user.type(within(dialog).getByRole('textbox', { name: 'Bucket' }), 'scratch');
   expect(within(dialog).queryByText(/^Every S3 request/)).toBeNull();
   await user.click(add);

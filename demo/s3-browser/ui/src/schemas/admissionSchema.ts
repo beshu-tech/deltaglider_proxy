@@ -127,3 +127,17 @@ export function actionKind(
   }
   return 'reject';
 }
+
+/** The text of a deny or reject rule that has no condition. */
+export const REFUSES_EVERY_REQUEST =
+  'A rule that denies or rejects requests needs a condition. With none, it refuses every S3 request. To refuse every request on purpose, set the key pattern to **';
+
+/** True for a deny or reject rule with no condition: it would refuse every S3 request. */
+export function refusesWithoutCondition(
+  match: { method?: unknown[]; source_ip_list?: unknown[]; bucket?: string; path_glob?: string; authenticated?: boolean },
+  action: unknown,
+): boolean {
+  const kind = actionKind(action);
+  if (kind !== 'deny' && kind !== 'reject') return false;
+  return !(match.method?.length || match.source_ip_list?.length || match.bucket?.trim() || match.path_glob?.trim() || match.authenticated !== undefined);
+}

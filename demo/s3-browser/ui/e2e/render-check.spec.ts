@@ -2352,12 +2352,16 @@ test.describe('Request Rules', () => {
         await check(page, testInfo, `request-rules-${tag}`);
         expect.soft(await keyboardDefects(page), `${tag}: request rules tab stops`).toEqual([]);
 
-        // Add Rule, then the same form with no condition: the warning and the destructive verb.
+        // Add Rule, then the same form with no condition (refused), then the key pattern ** (the warning and the destructive verb).
         await page.getByRole('button', { name: 'Add Rule…' }).click();
         const add = page.getByRole('dialog', { name: 'Add Rule' });
         await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
         await check(page, testInfo, `add-request-rule-${tag}`);
         await add.getByRole('textbox', { name: 'Name' }).fill('rc-everything');
+        await expect(add.getByText(/^A rule that denies or rejects requests needs a condition/)).toBeVisible();
+        await expect(add.getByRole('button', { name: 'Add Rule' })).toBeDisabled();
+        await check(page, testInfo, `add-request-rule-no-condition-${tag}`);
+        await add.getByRole('textbox', { name: 'Key Pattern' }).fill('**');
         await expect(add.getByText(/^Every S3 request gets a 403 Access Denied answer/)).toBeVisible();
         await check(page, testInfo, `add-request-rule-catch-all-${tag}`);
         await escapeDiscarding(page);
