@@ -320,10 +320,6 @@ fn convert_to_incremental_vacuum(conn: &Connection, path: &Path) {
     }
 }
 
-/// How long the handle that serves requests waits for a lock that another process holds; open and
-/// maintenance connections wait 5 s. A page that reads the DB shows its "busy" line after this wait.
-const SERVING_BUSY_TIMEOUT_MS: &str = "1000";
-
 /// Open the SQLCipher file at `local_path` with `passphrase` and check
 /// the key. Returns the connection (foreign keys on, 5 s busy timeout) and
 /// the number of schema objects (0 = a new, empty file). A key that does not
@@ -453,7 +449,6 @@ impl ConfigDb {
             convert_to_incremental_vacuum(&conn, local_path);
         }
 
-        conn.pragma_update(None, "busy_timeout", SERVING_BUSY_TIMEOUT_MS)?;
         info!("Config database opened: {}", local_path.display());
 
         Ok(Self {
@@ -690,7 +685,7 @@ impl ConfigDb {
         .map_err(|e| key_check_error(e, "Cannot decrypt after re-download"))?;
         // Per-connection settings (not persisted in DB)
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.pragma_update(None, "busy_timeout", SERVING_BUSY_TIMEOUT_MS)?;
+        conn.pragma_update(None, "busy_timeout", "5000")?;
         if self.read_only {
             conn.pragma_update(None, "query_only", true)?;
         }
@@ -1874,29 +1869,6 @@ mod tests {
             .unwrap();
         assert_eq!(free, 0, "the conversion VACUUM keeps no free page");
         assert_eq!(db.load_users().unwrap().len(), 1, "rows survive");
-    }
-
-    /// The handle that serves requests gives up on a lock another process holds after
-    /// `SERVING_BUSY_TIMEOUT_MS`, so an admin page shows the "config database is busy" line in seconds.
-    #[test]
-    fn the_serving_handle_waits_one_second_for_a_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("serving.db");
-        let mut db = ConfigDb::open_or_create(&path, "pw").unwrap();
-        let wait = |db: &ConfigDb| -> i64 {
-            db.conn
-                .pragma_query_value(None, "busy_timeout", |r| r.get(0))
-                .unwrap()
-        };
-        assert_eq!(wait(&db), 1000, "after open");
-        db.reopen("pw").unwrap();
-        assert_eq!(wait(&db), 1000, "after a reopen");
-        let holder = crate::sqlite_open::open(&path).unwrap();
-        holder.pragma_update(None, "key", "pw").unwrap();
-        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
-        let err = db.load_users().expect_err("a locked DB answers an error");
-        assert!(matches!(err, ConfigDbError::Sqlite(_)), "{err}");
-        holder.execute_batch("ROLLBACK;").unwrap();
     }
 
     /// D14: only "not a database" (wrong key / not SQLCipher) is a passphrase
