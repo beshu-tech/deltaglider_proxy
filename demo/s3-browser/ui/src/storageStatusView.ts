@@ -59,6 +59,15 @@ export function storageCardCopy(s: AdminStorageStatus): StorageCardCopy {
         changeLimit: false,
         paths: s.disk ? [s.disk.path] : [],
       };
+    case 'spool_unusable':
+      return {
+        title: 'The spool directory cannot be written',
+        tone: 'ACCENT_RED',
+        lines: [`The proxy cannot write to ${s.path}. Large uploads fail. Small files may still upload. Downloads still work.`],
+        hint: 'Fix the permissions or the disk of that directory. The proxy checks again by itself.',
+        changeLimit: false,
+        paths: [s.path],
+      };
     case 'backend_paused': {
       const lines = s.backends.map((b) => `The disk ${b.path} is full. Uploads to its buckets are paused. Downloads still work.`);
       return { title: 'Uploads are paused', tone: 'ACCENT_RED', lines, hint: RESUME, changeLimit: false, paths: s.backends.map((b) => b.path) };
@@ -77,7 +86,7 @@ export interface CleanupButtons {
 
 /** The cleanup buttons of a state that is not healthy; each is hidden when its count is 0. */
 export function cleanupButtons(s: AdminStorageStatus): CleanupButtons {
-  if (s.state === 'healthy' || s.state === 'checking') return {};
+  if (s.state === 'healthy' || s.state === 'checking' || s.state === 'spool_unusable') return {};
   const { unfinished_uploads: u, cached_bytes } = s.cleanup;
   return {
     uploads:
@@ -107,6 +116,8 @@ export function storageBannerCopy(s: AdminStorageStatus): { text: string; tone: 
       return { text: 'Large uploads are paused: the disk is full.', tone: 'ACCENT_RED' };
     case 'backend_paused':
       return { text: 'Uploads are paused: the disk is full.', tone: 'ACCENT_RED' };
+    case 'spool_unusable':
+      return { text: 'Large uploads fail: the proxy cannot write to its spool directory.', tone: 'ACCENT_RED' };
     default:
       return null;
   }

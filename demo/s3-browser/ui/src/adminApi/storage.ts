@@ -26,6 +26,7 @@ type AdminStorageState =
   | { state: 'checking' | 'healthy'; largest_file: number }
   | { state: 'filling_up'; largest_file: number; disk: DiskSpot; measured_secs_ago: number | null }
   | { state: 'large_paused'; largest_file: number; disk: DiskSpot | null; measured_secs_ago: number | null }
+  | { state: 'spool_unusable'; largest_file: number; path: string }
   | {
       state: 'backend_paused';
       largest_file: number;

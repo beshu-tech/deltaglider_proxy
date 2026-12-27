@@ -29,6 +29,7 @@ import {
   stopVerb,
   waitText,
 } from '../next/jobRunsView';
+import { failureLine } from '../failureReason';
 import { citeProblems, fact } from '../test/serverFacts';
 
 /** The server facts every text of the Jobs page comes from. Each one names the Rust code that holds it (file under src/ + token); each test names the facts it holds to. */
@@ -239,6 +240,42 @@ describe('notes', () => {
     });
     expect(runNote(run({ status: 'completed', last_error: 'source cleanup stopped by cancel' }))?.tone).toBe('warn');
     expect(runNote(run())).toBeNull();
+  });
+
+  test('R33-6: a note of several sentences keeps its final full stop, one sentence loses it', () => {
+    const two = 'The migration stopped. Start it again with the option on, or empty the destination bucket first.';
+    expect(runNote(run({ status: 'failed', last_error: two }))?.text).toBe(two);
+    expect(runNote(run({ status: 'failed', last_error: 'Listing failed.' }))?.text).toBe('Listing failed');
+  });
+
+  test('R33-4: a run that works again shows no note of its last stop', () => {
+    const last = "Copy of 'd/e005.bin' failed — the backend was busy — the job runs again from its cursor (retry 5 of 5)";
+    expect(runNote(run({ status: 'running', last_error: last }))).toBeNull();
+    expect(runNote(run({ status: 'queued', last_error: last }))).not.toBeNull();
+  });
+
+  test('R33-8: the list row says how many failed once', () => {
+    const done = run({ status: 'completed', kind: 'copy', progress: { processed: 9, bytes: 0, failed: 1, skipped: 0 } });
+    const word = runStatusWord(done).text;
+    const text = `${word} · ${runListCount(done)}`;
+    expect(text).toBe('Completed, 1 failed · 9 copied');
+    expect(text.match(/1 failed/g)).toHaveLength(1);
+    // The detail still counts them on its Objects line.
+    expect(runObjectsText(done)).toBe('9 copied, 1 failed');
+  });
+
+  test('R33-2: the note of a waiting delete job and its failure row name the cause, for every job kind', () => {
+    const chain = 'Storage error: Backend throttled: delete_object throttled (status=503): service error';
+    const waiting = run({ status: 'queued', started_at: NOW / 1000 - 5, last_error: `delete of 'data/e040.bin' was not answered: ${chain} — the job runs again from its cursor (retry 2 of 5)` });
+    expect(runListCount(waiting)).toBe('The backend is busy. Retry 2 of 5');
+    for (const raw of [
+      `${chain} (the backend did not answer in 5 tries)`,
+      `copy a/k -> b/k: ${chain} (the backend did not answer in 5 tries)`,
+      `rewrite_failed: could not read object metadata: ${chain} (the backend did not answer in 5 tries)`,
+    ]) {
+      expect(failureLine(raw)).toMatch(/he backend was busy and did not answer in 5 tries\.$/);
+      expect(failureLine(raw)).not.toMatch(/SlowDown|Storage error|throttled/);
+    }
   });
 
   test(`a paused or deferred rule run: only replication promises the next run goes on (${FACTS.ruleStops.says})`, () => {

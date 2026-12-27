@@ -52,6 +52,15 @@ const cases: [string, object, string[]][] = [
     ['Large uploads are paused', 'The disk is full. Small files may still upload. Downloads still work.', 'Uploads resume by themselves when space is free.'],
   ],
   [
+    'spool_unusable',
+    { state: 'spool_unusable', largest_file: 37 * GB, path: '/var/lib/dgp/spool', cleanup: NOTHING },
+    [
+      'The spool directory cannot be written',
+      'The proxy cannot write to /var/lib/dgp/spool. Large uploads fail. Small files may still upload. Downloads still work.',
+      'Fix the permissions or the disk of that directory. The proxy checks again by itself.',
+    ],
+  ],
+  [
     'backend_paused',
     {
       state: 'backend_paused',
@@ -200,6 +209,7 @@ describe('the admin banner', () => {
     ['filling_up', 'The disk is filling up. Uploads will pause when it is full.'],
     ['large_paused', 'Large uploads are paused: the disk is full.'],
     ['backend_paused', 'Uploads are paused: the disk is full.'],
+    ['spool_unusable', 'Large uploads fail: the proxy cannot write to its spool directory.'],
   ])('%s says its line and links to the fix', async (state, text) => {
     const body = cases.find(([n]) => n === state)![1];
     withBackends().on('GET', STATUS, json(body));

@@ -117,7 +117,7 @@ function inPlace(run: Pick<RunEntry, 'detail'>): number {
 }
 
 /** The counts of a run with the words of its kind; only counts that the server stored. */
-export function runCountsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail'>): string {
+export function runCountsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail'>, opts?: { withoutFailed?: boolean }): string {
   const p = run.progress;
   const parts: string[] = [];
   const add = (v: number | null | undefined, words: string) => {
@@ -172,7 +172,7 @@ export function runCountsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress'
       add(p.processed, 'processed');
       add(p.skipped, 'skipped');
   }
-  add(p.failed, 'failed');
+  if (!opts?.withoutFailed) add(p.failed, 'failed');
   return parts.length > 0 ? parts.join(', ') : 'No object counted';
 }
 
@@ -189,7 +189,8 @@ export function runListCount(
   when?: { nowMs: number; time: (ms: number) => string },
 ): string {
   if (run.status === 'queued') return waitingForText(run) ?? retryWaitText(run, when) ?? 'Not started';
-  return runProgressText(run) ?? runCountsText(run);
+  // A completed run's status word already says how many failed.
+  return runProgressText(run) ?? runCountsText(run, { withoutFailed: run.status === 'completed' });
 }
 
 /** "(retry 2 of 5)" at the end of the note that a worker stores when it sends a run back to the queue (maintenance/worker.rs). */
@@ -266,13 +267,19 @@ export function dataText(run: Pick<RunEntry, 'progress'>): string {
   return formatBytes(run.progress.bytes);
 }
 
+/** One sentence loses its final full stop, as the rows do; a note of several sentences keeps it. */
+function closeNote(text: string): string {
+  return /\.\s+\S/.test(text) ? text : text.replace(/\.$/, '');
+}
+
 /**
  * The note the proxy stored on a one-off (`last_error` is the row's note, jobs.rs maintenance_job_view): the error of
  * a failed job, why a waiting job waits, or how a migrate's clean-up ended. Its tone follows the status.
  */
 export function runNote(run: Pick<RunEntry, 'status' | 'last_error'>): { text: string; tone: Tone } | null {
-  if (!run.last_error) return null;
-  const text = capital(failureReason(run.last_error.trim()).replace(/\.$/, ''));
+  // A run that works again shows no note of its last stop: its Status row says what it does now.
+  if (!run.last_error || run.status === 'running') return null;
+  const text = capital(closeNote(failureReason(run.last_error.trim())));
   if (run.status === 'failed') return { text, tone: 'bad' };
   return { text: `Note from the proxy: ${text}`, tone: run.status === 'completed' ? 'warn' : 'neutral' };
 }

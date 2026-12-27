@@ -60,7 +60,7 @@ test('the list shows each run with its status and counts; a run opens its detail
   const navigate = view();
   const rows = await screen.findAllByRole('button', { name: /Delete · old\// });
   expect(rows[0]).toHaveTextContent('Running · 1,200 of 5,000 objects so far');
-  expect(rows[1]).toHaveTextContent('Completed, 2 failed · 10 deleted, 1 kept because they changed after the request, 2 failed');
+  expect(rows[1]).toHaveTextContent('Completed, 2 failed · 10 deleted, 1 kept because they changed after the request');
   await userEvent.setup().click(rows[0]);
   expect(navigate).toHaveBeenCalledWith('/_/admin/jobs?ui=next&job=maintenance%3A7', { replace: false });
 });
