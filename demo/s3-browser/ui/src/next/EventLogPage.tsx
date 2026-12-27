@@ -225,7 +225,7 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
             {destinations.map((d) => (
               <PropertyRow key={d.id} label={d.name} value={<StatusText tone={d.tone}>{d.status}</StatusText>} below={d.text} />
             ))}
-            {destinations.length === 0 && <EmptyRow>No destination has tried this event</EmptyRow>}
+            {destinations.length === 0 && <EmptyRow>No destination received this event</EmptyRow>}
           </BoxedGroup>
         </Dialog>
       )}
