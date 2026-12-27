@@ -12,7 +12,9 @@ import { isSessionExpired } from '../errorHandling';
 import { goneText, isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
+import { busyJobForBucket, type JobRow } from '../jobsView';
 import { useAllUsage } from '../queries/bucketScans';
+import { useJobs } from '../queries/jobs';
 import { useAdminConfig } from '../queries/config';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import { useEncryptionWitness } from '../queries/encryptionWitness';
@@ -157,8 +159,8 @@ function prefixTarget(qc: QueryClient, name: string): ListTarget<PublicState> {
 }
 
 /** The marks of a row in words, joined quietly. */
-function Marks({ row }: { row: BucketRow }) {
-  const marks = bucketMarks(row);
+function Marks({ row, job }: { row: BucketRow; job: JobRow | null }) {
+  const marks = bucketMarks(row, job);
   if (marks.length === 0) return <span className="next-quiet">{NO_VALUE}</span>;
   return (
     <span className="next-marks">
@@ -222,6 +224,8 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
   const [deleting, setDeleting] = useState<string | null>(null);
   const remove = useDeleteBucket(() => setDeleting(null));
   const { q, backend, sort, open } = parseBucketsQuery(search);
+  // Active jobs hold their buckets: the list shows the busy state and the progress, as the classic list does.
+  const jobs = useJobs().data?.jobs ?? [];
   const rows = useMemo(() => visibleBuckets(all ?? [], q, backend, sort), [all, q, backend, sort]);
   // An old link to a bucket's settings (`?bucket=`) opens its page.
   useEffect(() => {
@@ -244,7 +248,10 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
           </Link>
         );
         if (!phone) return name;
-        const line = [r.backend, ...bucketMarks(r).map((m) => m.label)].filter(Boolean).join(' · ') || NO_VALUE;
+        const job = busyJobForBucket(jobs, r.name);
+        const labels = bucketMarks(r, job).map((m) => m.label);
+        // The busy mark comes first: the line is cut at 360 px.
+        const line = (job ? [labels[0], r.backend, ...labels.slice(1)] : [r.backend, ...labels]).filter(Boolean).join(' · ') || NO_VALUE;
         return (
           <span className="next-lines">
             {name}
@@ -257,7 +264,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
       ? []
       : [
           { id: 'backend' as const, label: 'Backend', sortable: true, render: (r: BucketRow) => <span className="next-quiet kit-mono">{r.backend ?? NO_VALUE}</span> },
-          { id: 'marks' as const, label: 'Status', render: (r: BucketRow) => <Marks row={r} /> },
+          { id: 'marks' as const, label: 'Status', render: (r: BucketRow) => <Marks row={r} job={busyJobForBucket(jobs, r.name)} /> },
         ]),
     { id: 'size', label: 'Size', sortable: true, align: 'end', render: (r) => (r.missing ? NO_VALUE : sizeText(r.usage)) },
     ...(phone ? [] : [{ id: 'saved' as const, label: 'Saved', align: 'end' as const, render: (r: BucketRow) => savingsOf(r) ?? NO_VALUE }]),

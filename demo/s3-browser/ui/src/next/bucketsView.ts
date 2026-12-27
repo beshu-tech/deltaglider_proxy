@@ -3,6 +3,7 @@ import type { AdminConfig, BucketUsage, EffectiveEncryption } from '../adminApi'
 import { buildBucketPayload, DEFAULT_ROW_FIELDS, parseDeltaRatio, parseQuotaGib, policyMustSurvive, policyToRow, type BucketPolicyRow } from '../components/bucketPolicyPayload';
 import type { TableSort } from '../kit/logic';
 import type { StatusTone } from '../kit/Status';
+import type { JobRow } from '../jobsView';
 import { filterItems } from '../masterDetailFilter';
 import { about, counterOf, NOT_SCANNED, type Counter } from '../usageCounter';
 import { formatBytes, quantity as plural } from '../utils';
@@ -71,9 +72,21 @@ export function publicPrefixes(s: Pick<BucketPolicyRow, 'publicMode' | 'public_p
 }
 
 
-/** The marks of a bucket in words (colour is never the only signal), most important first. */
-export function bucketMarks(row: Pick<BucketRow, 'unavailable' | 'readOnly' | 'effective' | 'settings' | 'missing'>): Array<{ tone: StatusTone; label: string }> {
+/** The mark of a bucket that a one-off job holds, as the classic list says it: "Busy 3%". A migrate that only deletes its old copies lets writes work. */
+export function jobMark(job: Pick<JobRow, 'kind' | 'phase' | 'percent'> | null | undefined): { tone: StatusTone; label: string } | null {
+  if (!job) return null;
+  if (job.kind === 'migrate' && job.phase === 'cleanup') return { tone: 'neutral', label: 'Job finishing' };
+  return { tone: 'warn', label: job.percent != null ? `Busy ${job.percent}%` : 'Busy' };
+}
+
+/** The marks of a bucket in words (colour is never the only signal), most important first; `job` is the one that holds the bucket now. */
+export function bucketMarks(
+  row: Pick<BucketRow, 'unavailable' | 'readOnly' | 'effective' | 'settings' | 'missing'>,
+  job?: Pick<JobRow, 'kind' | 'phase' | 'percent'> | null,
+): Array<{ tone: StatusTone; label: string }> {
   const out: Array<{ tone: StatusTone; label: string }> = [];
+  const busy = jobMark(job);
+  if (busy) out.push(busy);
   if (row.missing) out.push({ tone: 'warn', label: 'No bucket' });
   if (row.unavailable) out.push({ tone: 'bad', label: 'Unavailable' });
   if (row.readOnly) out.push({ tone: 'bad', label: 'Read-only' });

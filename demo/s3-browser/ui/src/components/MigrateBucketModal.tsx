@@ -32,6 +32,7 @@ import { MIRROR_OPTION_LABEL, healthWord, isGated, migrateErrorInModalWords } fr
 import { describeBucketEncryption } from '../bucketEncryption';
 import { migrateCanStart, migrateDropsEncryption, migrateStartArgs, migrateTargetLabel, migrateTargets } from '../migratePlan';
 import { LinkifiedText } from './LinkifiedText';
+import { MIGRATE_PROGRESS_HINT } from '../maintenanceStatus';
 
 const { Text } = Typography;
 
@@ -143,12 +144,12 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
             {readOnly ? (
               <>
                 <LinkifiedText text={readOnly} /> Reads keep working; <strong>uploads and deletes stay refused</strong>{' '}
-                until the switch-over. After it, writes go to the target backend.
+                until the switch-over. After it, writes go to the target backend. {MIGRATE_PROGRESS_HINT}.
               </>
             ) : (
               <>
-                Reads keep working; <strong>uploads and deletes get a temporary 503</strong> until
-                the switch-over (S3 clients retry automatically).
+                Reads keep working; <strong>uploads and deletes get a 503</strong> until the
+                migration ends, and a large bucket can take hours. {MIGRATE_PROGRESS_HINT}.
               </>
             )}
           </span>

@@ -90,6 +90,8 @@ test('status helpers', () => {
   assert.equal(jobStatusLabel(row({ enabled: false, status: 'running' })), 'running', 'a run-once of a disabled rule');
   // queued and cancelling are not "running".
   assert.equal(jobStatusLabel(row({ status: 'queued' })), 'waiting to start');
+  // R32-2: a run that began before and went back to the queue is not new.
+  assert.equal(jobStatusLabel(row({ status: 'queued', started_at: 1_700_000_000 })), 'waiting to try again');
   assert.equal(jobStatusLabel(row({ status: 'cancelling' })), 'cancelling');
   assert.notEqual(jobStatusTone(row({ status: 'queued' })), 'processing');
   // A run that the proxy stopped is not "cancelled" and not an operator pause.

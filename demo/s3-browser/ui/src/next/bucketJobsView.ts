@@ -4,6 +4,7 @@ import { describeBucketEncryption, type ReencryptTransition } from '../bucketEnc
 import { REENCRYPT_CHANGE } from '../reencryptWords';
 import { MIRROR_OPTION_LABEL, migrateErrorInModalWords } from '../backendFacts';
 import { failureReason } from '../failureReason';
+import { MIGRATE_PROGRESS_HINT } from '../maintenanceStatus';
 import { busyJobForBucket, isActiveJobStatus, jobStatusLabel, kindLabel, phaseWord, progressLabel, type JobRow } from '../jobsView';
 import type { MigrateTarget } from '../migratePlan';
 import { about } from '../usageCounter';
@@ -33,8 +34,8 @@ export function migrateEncryptionText(source: EffectiveEncryption | null, target
 
 /** What clients see while the job runs; a read-only bucket keeps its reason. Pure. */
 export function whileMigratingText(readOnly: string | null): string {
-  if (readOnly) return `${fieldSentence(readOnly)}. Reads keep working; uploads and deletes stay refused until the switch-over. After it, writes go to the target backend`;
-  return 'Reads keep working. Uploads and deletes get a temporary 503 until the switch-over, and S3 clients retry them';
+  if (readOnly) return `${fieldSentence(readOnly)}. Reads keep working; uploads and deletes stay refused until the switch-over. After it, writes go to the target backend. ${MIGRATE_PROGRESS_HINT}`;
+  return `Reads keep working. Uploads and deletes get a 503 until the migration ends, and a large bucket can take hours. ${MIGRATE_PROGRESS_HINT}`;
 }
 
 /** The one-off jobs of one bucket: the active one (the classic rule, busyJobForBucket), else the newest that ended. */
@@ -80,8 +81,8 @@ export function jobTone(row: Pick<JobRow, 'status'>): 'ok' | 'warn' | 'bad' | 'n
 export function jobWritesText(row: Pick<JobRow, 'kind'>, writesBlocked: boolean): string {
   if (!writesBlocked) return 'The job is finishing. Reads, uploads and deletes work';
   return row.kind === 'migrate'
-    ? 'Reads work. Uploads and deletes are refused for a short time until the switch-over'
-    : 'Reads work. Uploads and deletes are refused for a short time while the job rewrites the bucket';
+    ? 'Reads work. Uploads and deletes are refused until the migration ends, and a large bucket can take hours. The progress is below'
+    : 'Reads work. Uploads and deletes are refused until the job ends. The progress is below';
 }
 
 /** What a re-encrypt does after a setting change: the classic dialog's words (reencryptWords.ts). */

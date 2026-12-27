@@ -47,8 +47,11 @@ test('a read-only bucket: the dialog says writes stay refused (403) until the sw
   expect(note).toHaveTextContent(/refused.*until the switch-over/);
 });
 
-test('a writable bucket keeps the temporary 503 note', async () => {
+test('a writable bucket: the 503 lasts until the migration ends, and the note says where the progress is', async () => {
   origins(null);
   renderWithQuery(<MigrateBucketModal open bucket="releases" onClose={() => {}} />);
-  expect(await screen.findByTestId('migrate-while-running')).toHaveTextContent('temporary 503');
+  const note = await screen.findByTestId('migrate-while-running');
+  expect(note).toHaveTextContent(/503.*until the migration ends/);
+  expect(note).toHaveTextContent('Storage > Jobs');
+  expect(note).not.toHaveTextContent(/temporary|short time|retry automatically/);
 });

@@ -42,6 +42,7 @@ import {
   runActions,
   runObjectsText,
   runHeading,
+  retryWaitText,
   runNote,
   runListCount,
   runStatusWord,
@@ -87,7 +88,7 @@ function RunSummary({ run, now }: { run: RunEntry; now: number }) {
       <span>
         <StatusText tone={status.tone}>{status.text}</StatusText>
         {' · '}
-        {runListCount(run)}
+        {runListCount(run, { nowMs: now, time: clock })}
       </span>
       <span className="next-quiet" title={runStartedAtText(run) ?? undefined}>{`${startedByText(run)} · ${runTimeText(run, now)}`}</span>
     </span>
@@ -384,7 +385,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
       {head}
       <div className="next-stack">
         <BoxedGroup level={2} title="Run">
-          <PropertyRow label="Status" value={<StatusText tone={status.tone}>{status.text}</StatusText>} below={wait ?? waitingForText(record) ?? stopped ?? undefined} />
+          <PropertyRow label="Status" value={<StatusText tone={status.tone}>{status.text}</StatusText>} below={retryWaitText(record, { nowMs: now, time: clock }) ?? wait ?? waitingForText(record) ?? stopped ?? undefined} />
           {note && <PropertyRow label="Note" below={<StatusText tone={note.tone}>{note.text}</StatusText>} />}
           <PropertyRow label="Objects" below={runObjectsText(record)} />
           <PropertyRow label="Data" value={dataText(record)} />

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { JobRow } from '../jobsView';
 import { busyJobForBucket } from '../jobsView';
-import { bucketJobs, downgradeAckText, lastJobNote, lastJobTone, jobStateText, jobTitle, jobTone, migrateEncryptionText, migrateRefusalText, migrateStopText, movesText, staleJobText, targetSubtitle, whileMigratingText } from '../next/bucketJobsView';
+import { bucketJobs, downgradeAckText, jobWritesText, lastJobNote, lastJobTone, jobStateText, jobTitle, jobTone, migrateEncryptionText, migrateRefusalText, migrateStopText, movesText, staleJobText, targetSubtitle, whileMigratingText } from '../next/bucketJobsView';
 import { bucketKeyEff, eff, inheritedAesEff } from '../test/encryption';
 
 const target = { name: 'local-disk', backendType: 'filesystem', encryptionText: 'plaintext', health: 'healthy', gated: false };
@@ -55,8 +55,20 @@ describe('the dialog words', () => {
   });
 
   test('while it runs: a read-only bucket keeps its reason', () => {
-    expect(whileMigratingText(null)).toMatch(/temporary 503/);
+    const text = whileMigratingText(null);
+    expect(text).toMatch(/503 until the migration ends/);
+    expect(text).toMatch(/Storage > Jobs/);
+    expect(text).not.toMatch(/temporary|short time/);
     expect(whileMigratingText('Read-only: no atomic writes.')).toMatch(/^Read-only: no atomic writes\. Reads keep working; uploads and deletes stay refused/);
+  });
+});
+
+describe('what a running job means for writes', () => {
+  test('a migrate refuses writes until it ends, never "a short time"', () => {
+    const text = jobWritesText({ kind: 'migrate' }, true);
+    expect(text).toMatch(/refused until the migration ends/);
+    expect(text).not.toMatch(/short time/);
+    expect(jobWritesText({ kind: 'reencrypt' }, true)).toMatch(/refused until the job ends/);
   });
 });
 

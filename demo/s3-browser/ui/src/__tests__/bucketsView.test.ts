@@ -3,6 +3,7 @@ import type { BucketUsage, EffectiveEncryption } from '../adminApi';
 import {
   bucketChangeBody,
   bucketMarks,
+  jobMark,
   bucketRows,
   bucketSortValue,
   deleteBucketText,
@@ -52,6 +53,12 @@ test('marks: in words, the problems first; a plain private bucket has none', () 
   expect(bucketMarks(downloads)).toEqual([{ tone: 'warn', label: '2 public prefixes' }]);
   expect(bucketMarks(future).map((m) => m.label)).toEqual(['No bucket', 'Public']);
   expect(bucketMarks(bucketRows([{ name: 'plain' }], {}, [])[0])).toEqual([]);
+  // R32-4: a bucket that a job holds says so, with the progress, first.
+  const plain = bucketRows([{ name: 'plain' }], {}, [])[0];
+  expect(bucketMarks(plain, { kind: 'migrate', phase: 'copy', percent: 3 })).toEqual([{ tone: 'warn', label: 'Busy 3%' }]);
+  expect(jobMark({ kind: 'reencrypt', phase: 'objects', percent: null })).toEqual({ tone: 'warn', label: 'Busy' });
+  expect(jobMark({ kind: 'migrate', phase: 'cleanup', percent: 99 })).toEqual({ tone: 'neutral', label: 'Job finishing' });
+  expect(jobMark(null)).toBeNull();
 });
 
 test('the URL state: filter, backend and sort; an unknown sort is the default', () => {

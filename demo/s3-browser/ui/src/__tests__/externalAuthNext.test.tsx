@@ -167,6 +167,9 @@ test('rules: Add Rule waits for a group and a value; Edit Rule changes the rule 
   await user.click(within(await menu('Email pattern *@co.com')).getByRole('menuitem', { name: 'Delete Rule…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule?' });
   expect(ask).toHaveTextContent('People who signed in before keep signing in and keep the group engineering');
+  // R32-8: the subject is a readable phrase, not the raw field, match type and value.
+  expect(ask).toHaveTextContent('Rule "email matches *@co.com"');
+  expect(ask).not.toHaveTextContent('email email_glob');
   await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
   await waitFor(() => expect(http.callsTo('DELETE', `${API}/mappings/7`)).toHaveLength(1));
 });

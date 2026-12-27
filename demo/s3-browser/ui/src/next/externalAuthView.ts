@@ -165,6 +165,25 @@ const providerName = (id: number | null, providers: AuthProvider[]) => {
   return p ? providerLabel(p) : `provider #${id}`;
 };
 
+/** What a rule matches, in words, for a dialog subject: email domain is x.io. */
+export function ruleSubject(r: Pick<MappingRule, 'match_type' | 'match_field' | 'match_value'>): string {
+  const value = r.match_value;
+  switch (r.match_type) {
+    case 'email_domain':
+      return `email domain is ${value}`;
+    case 'email_exact':
+      return `email is ${value}`;
+    case 'email_glob':
+      return `email matches ${value}`;
+    case 'email_regex':
+      return `email matches the expression ${value}`;
+    case 'claim_value':
+      return `claim ${r.match_field} is ${value}`;
+    default:
+      return `${r.match_type} ${value}`;
+  }
+}
+
 /** A rule as a row: what it matches, then the group it gives and the providers it is for. */
 export function ruleRow(r: MappingRule, groups: IamGroup[], providers: AuthProvider[]): { title: string; subtitle: string } {
   const field = r.match_type === 'claim_value' ? ` ${r.match_field} =` : '';

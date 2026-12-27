@@ -1,8 +1,8 @@
 // Pure words and rules of the Jobs page on the new interface: the runs list, a run's detail, Stop and Remove.
 // Server: api/admin/job_runs.rs (list), api/admin/jobs.rs (actions), config_db/job_store (status, retention). Facts: jobRunsView.test.ts.
 import type { RunEntry, RunFilters } from '../adminApi';
-import { failureReason } from '../failureReason';
-import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText, waitingForText } from '../jobsView';
+import { failureCause, failureReason } from '../failureReason';
+import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText, waitingForText, waitsToRetry } from '../jobsView';
 import { NO_VALUE } from '../kit/logic';
 import { isRuleRun, runFiltersFromQuery, runFiltersToQuery, runOriginLabel, runSubject, runTitle, RUN_KIND_OPTIONS } from '../runsView';
 import { formatBytes, formatDuration, relativeTime } from '../utils';
@@ -75,10 +75,11 @@ export function ruleFilterText(rule: string): string {
 // ── One run in words ──
 
 /** The status of a run, from the server's word only (status.rs RunStatus). */
-export function runStatusWord(run: Pick<RunEntry, 'status' | 'kind' | 'phase' | 'progress'>): { text: string; tone: Tone } {
+export function runStatusWord(run: Pick<RunEntry, 'status' | 'kind' | 'phase' | 'progress' | 'started_at'>): { text: string; tone: Tone } {
   switch (run.status) {
     case 'queued':
-      return { text: 'Waiting to start', tone: 'neutral' };
+      // A run that began before and went back to the queue is not new: it waits to try again.
+      return { text: waitsToRetry(run) ? 'Waiting to try again' : 'Waiting to start', tone: 'neutral' };
     case 'running': {
       const phase = phaseWord(run.kind, run.phase);
       return { text: phase ? `Running: ${phase}` : 'Running', tone: 'neutral' };
@@ -176,16 +177,41 @@ export function runCountsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress'
 }
 
 /** The Objects line of a run: the progress of an active run, then the counts that mean something at this status. */
-export function runObjectsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail' | 'total'>): string {
-  if (run.status === 'queued') return 'Not started';
+export function runObjectsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail' | 'total' | 'started_at'>): string {
+  if (run.status === 'queued' && !waitsToRetry(run)) return 'Not started';
   const progress = runProgressText(run);
   return progress ? `${progress}: ${runCountsText(run)}` : runCountsText(run);
 }
 
 /** What the list says of a run's objects: why a job has not started, else how far it is or what it did. */
-export function runListCount(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail' | 'total' | 'waiting_for'>): string {
-  if (run.status === 'queued') return waitingForText(run) ?? 'Not started';
+export function runListCount(
+  run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail' | 'total' | 'waiting_for' | 'started_at' | 'last_error' | 'not_before'>,
+  when?: { nowMs: number; time: (ms: number) => string },
+): string {
+  if (run.status === 'queued') return waitingForText(run) ?? retryWaitText(run, when) ?? 'Not started';
   return runProgressText(run) ?? runCountsText(run);
+}
+
+/** "(retry 2 of 5)" at the end of the note that a worker stores when it sends a run back to the queue (maintenance/worker.rs). */
+const RETRY_TAIL = /\s*—?\s*(?:the job runs again from its cursor )?\(retry (\d+) of (\d+)\)\s*$/;
+
+/**
+ * Why a run that began before waits again, and when it tries next, from the note the proxy stored:
+ * "The backend is busy. Retry 1 of 5, next try at 3:04 AM". Null when the run is new (it waits for a blocker or for nothing).
+ */
+export function retryWaitText(
+  run: Pick<RunEntry, 'status' | 'started_at' | 'last_error' | 'not_before'>,
+  when?: { nowMs: number; time: (ms: number) => string },
+): string | null {
+  if (!waitsToRetry(run)) return null;
+  const note = run.last_error?.trim() ?? '';
+  const cause = failureCause(note);
+  const retry = RETRY_TAIL.exec(note);
+  const why = cause === 'busy' ? 'The backend is busy' : cause === 'silent' ? 'The backend does not answer' : note ? capital(failureReason(note.replace(RETRY_TAIL, '')).replace(/\.$/, '')) : 'The proxy sent it back to the queue';
+  const tail: string[] = [];
+  if (retry) tail.push(`Retry ${retry[1]} of ${retry[2]}`);
+  if (when && run.not_before && run.not_before * 1000 > when.nowMs) tail.push(`${tail.length ? 'next try' : 'Next try'} at ${when.time(run.not_before * 1000)}`);
+  return tail.length ? `${why}. ${tail.join(', ')}` : why;
 }
 
 /** How far an active run is: done of total when the server knows the total; a job that has not started has no count. */
@@ -202,6 +228,8 @@ export function runProgressText(run: Pick<RunEntry, 'status' | 'progress' | 'tot
 /** When the run started and how long it took or takes. */
 export function runTimeText(run: Pick<RunEntry, 'status' | 'started_at' | 'finished_at' | 'created_at'>, nowMs: number): string {
   if (!run.started_at) return run.created_at ? `Created ${relativeTime(run.created_at * 1000, { now: nowMs })}` : 'Not started';
+  // A queued run is not running: its first start is all that is true of its time.
+  if (run.status === 'queued') return `First started ${relativeTime(run.started_at * 1000, { now: nowMs })}`;
   const started = `Started ${relativeTime(run.started_at * 1000, { now: nowMs })}`;
   const end = run.finished_at ?? (isActiveJobStatus(run.status) ? nowMs / 1000 : null);
   if (end === null) return started;

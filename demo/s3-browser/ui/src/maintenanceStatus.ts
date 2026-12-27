@@ -10,6 +10,9 @@
  * the browser banner.
  */
 
+/** Where a person sees how far a migration is (both UIs, one sentence). */
+export const MIGRATE_PROGRESS_HINT = 'The progress is under Storage > Jobs';
+
 export interface MaintenanceJobView {
   id: number;
   kind: string;
@@ -139,7 +142,7 @@ export function browserBannerText(job: MaintenanceJobView, writesBlocked: boolea
         ? 'Healing the metadata of this bucket'
         : 'Re-encrypting this bucket';
   const tail = writesBlocked
-    ? 'Files stay readable; uploads and deletes are temporarily unavailable.'
+    ? 'Files stay readable; uploads and deletes are unavailable until the job ends.'
     : 'Files stay readable, and uploads and deletes work.';
   return `${verb}${pctPart}. ${tail}`;
 }

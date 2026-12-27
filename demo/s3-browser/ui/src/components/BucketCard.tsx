@@ -345,8 +345,8 @@ export default function BucketCard({
         title={
           writesBlocked
             ? maintenanceJob.kind === 'migrate'
-              ? 'Migrating this bucket to another backend. Reads work; uploads and deletes are temporarily rejected.'
-              : 'A job is rewriting this bucket. Reads work; uploads and deletes are temporarily rejected.'
+              ? 'Migrating this bucket to another backend. Reads work; uploads and deletes are refused until the migration ends.'
+              : 'A job is rewriting this bucket. Reads work; uploads and deletes are refused until the job ends.'
             : 'A job is still finishing on this bucket. Reads, uploads and deletes work.'
         }
       >

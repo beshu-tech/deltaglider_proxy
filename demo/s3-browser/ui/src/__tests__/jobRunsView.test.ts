@@ -37,6 +37,7 @@ const FACTS = {
   repeatCancel: fact('Cancel moves only queued and running; a cancel of a `cancelling` job is a 409', ['config_db/job_store/status.rs', '(S::Queued, E::Cancel) => Some(S::Cancelled),'], ['api/admin/maintenance.rs', 'AdminError::conflict("job is not active (already finished)")']),
   remove: fact('Remove deletes the row of an ended one-off and its failures; 409 while active, 404 unknown; it changes no object', ['config_db/job_store/oneoffs.rs', '"DELETE FROM job_runs WHERE id = ? AND {ONEOFF} AND status NOT IN {}",'], ['api/admin/maintenance.rs', '"the job is still active: cancel it first",'], ['api/admin/maintenance.rs', 'return Err(AdminError::gone(crate::admin_entity::AdminEntity::Job));']),
   killRepl: fact('Stop Run names the run id; 409 when that run does not run; a killed replication run is `cancelled` and its cursor is kept', ['api/admin/jobs.rs', 'is not running{on}'], ['replication/worker.rs', '!i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;'], ['replication/worker.rs', 'RunStatus::Cancelled\n    } else if i.stopped_paused {']),
+  retryWait: fact('a transient stop sends a one-off back to the queue with its first start kept, a note that ends "(retry n of m)" and a next time', ['maintenance/worker.rs', 'the job runs again from its cursor (retry {n} of'], ['config_db/job_store/oneoffs.rs', 'pub fn oneoff_defer(']),
   killLc: fact('a lifecycle kill stops at the next object (250 ms stop poll) and drops the cursor', ['lifecycle/worker.rs', 'const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(250);'], ['lifecycle/worker.rs', 'let _ = db.lock().await.jobs().rule_set_cursor(']),
   verifyCounts: fact('a finished verify stores total = the source objects compared, processed = the matches, skipped = the objects it could not read', ['replication/verify.rs', 'total: Some(o.source_objects as i64),'], ['replication/verify.rs', 'processed: o.matched as i64,'], ['replication/verify.rs', 'skipped: o.unresolved as i64,']),
   deletePage: fact('a delete job checks its stop between pages of 1000 keys', ['maintenance/delete.rs', 'const PAGE_KEYS: usize = 1000;'], ['jobs/walk.rs', 'Some(c) => c.check().await,']),
@@ -162,6 +163,31 @@ describe('a job that has not started', () => {
     expect(runListCount(queued())).toBe('Not started');
     expect(runListCount(queued({ waiting_for: { id: 'maintenance:3', kind: 'reencrypt' } }))).toBe('Waiting for job #3 (re-encrypt) to finish.');
     expect(runListCount(run({ status: 'running', progress: { processed: 3, total: 10, bytes: 0, failed: 0, skipped: 0 } }))).toBe('3 of 10 objects so far');
+  });
+});
+
+describe('a run that waits to try again', () => {
+  const NOTE =
+    "copy of 'data/e00.bin' failed — source remains authoritative: Storage error: Backend throttled: put_object throttled (status=503): service error — the job runs again from its cursor (retry 1 of 5)";
+  const again = (over: Partial<RunEntry> = {}) =>
+    run({ status: 'queued', kind: 'migrate', started_at: NOW / 1000 - 52, not_before: NOW / 1000 + 30, last_error: NOTE, ...over });
+
+  test(`it is not new: the status says it waits to try again (${FACTS.retryWait.says})`, () => {
+    expect(runStatusWord(again()).text).toBe('Waiting to try again');
+    expect(runStatusWord(run({ status: 'queued', started_at: null })).text).toBe('Waiting to start');
+  });
+
+  test('the list line names the cause, the retry count and the next try, never "Not started"', () => {
+    const text = runListCount(again(), { nowMs: NOW, time });
+    expect(text).toBe(`The backend is busy. Retry 1 of 5, next try at ${time(NOW + 30_000)}`);
+    expect(runListCount(again({ not_before: null }), { nowMs: NOW, time })).toBe('The backend is busy. Retry 1 of 5');
+    expect(runObjectsText(again())).not.toBe('Not started');
+  });
+
+  test('its time is not "running for": it is queued', () => {
+    const text = runTimeText(again(), NOW);
+    expect(text).toMatch(/^First started /);
+    expect(text).not.toMatch(/running for/);
   });
 });
 

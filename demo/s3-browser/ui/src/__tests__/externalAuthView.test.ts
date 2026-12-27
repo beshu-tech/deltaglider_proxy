@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { citeProblems, fact } from '../test/serverFacts';
 import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule } from '../adminApi';
 import {
   createProviderRequest,
@@ -16,11 +17,22 @@ import {
   ruleFormOf,
   ruleRequest,
   ruleRow,
+  ruleSubject,
   secretWillClear,
   syncText,
   testResultText,
   updateProviderPatch,
 } from '../next/externalAuthView';
+
+/** What the Delete Rule dialogs of both interfaces claim about sign-in (R32-3); the server code is the proof. */
+const SIGN_IN_FACTS = {
+  returning: fact('a person with a linked identity signs in with no rule check, and rules only add groups, so a deleted rule removes no person and no group', ['api/admin/external_auth.rs', 'Ok(Some(ext_id)) => {'], ['api/admin/external_auth.rs', 'fn merge_group_memberships('], ['config_db/auth_providers.rs', '"DELETE FROM group_mapping_rules WHERE id = ?1"']),
+  first: fact('a first sign-in creates a user only when a rule matches or the provider sets provision_unmapped', ['api/admin/external_auth.rs', 'fn first_login_allowed(']),
+};
+
+test('the server facts that the Delete Rule dialogs state hold', () => {
+  expect(citeProblems(SIGN_IN_FACTS)).toEqual([]);
+});
 
 const provider = (over: Partial<AuthProvider> = {}): AuthProvider => ({
   id: 1, name: 'google', provider_type: 'oidc', enabled: true, priority: 0, display_name: 'Google', client_id: 'cid',
@@ -101,6 +113,13 @@ describe('mapping rules', () => {
   test('a row names what it matches, the group and the providers', () => {
     expect(ruleRow(rule(), [ENG], [GOOGLE])).toEqual({ title: 'Email pattern *@co.com', subtitle: 'Group engineering · All providers' });
     expect(ruleRow(rule({ match_type: 'claim_value', match_field: 'hd', match_value: 'co.com', provider_id: 1 }), [], [GOOGLE])).toEqual({ title: 'Claim value hd = co.com', subtitle: 'Group group #3 · Google' });
+  });
+  test('R32-8: the subject of a rule dialog is a readable phrase for every match type', () => {
+    expect(ruleSubject(rule({ match_type: 'email_domain', match_value: 'x.io' }))).toBe('email domain is x.io');
+    expect(ruleSubject(rule({ match_type: 'email_exact', match_value: 'a@x.io' }))).toBe('email is a@x.io');
+    expect(ruleSubject(rule({ match_type: 'email_glob', match_value: '*@x.io' }))).toBe('email matches *@x.io');
+    expect(ruleSubject(rule({ match_type: 'email_regex', match_value: '.*@x\\.io' }))).toBe('email matches the expression .*@x\\.io');
+    expect(ruleSubject(rule({ match_type: 'claim_value', match_field: 'hd', match_value: 'x.io' }))).toBe('claim hd is x.io');
   });
   test('delete: the rule gates only a first sign-in, so people who signed in before keep access and the group', () => {
     const text = deleteRuleText(rule(), [ENG], [GOOGLE, OKTA]);

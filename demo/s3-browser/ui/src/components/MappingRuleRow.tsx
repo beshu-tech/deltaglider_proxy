@@ -3,6 +3,8 @@ import { DeleteOutlined } from '@ant-design/icons';
 import type { AuthProvider, MappingRule, IamGroup } from '../adminApi';
 import { useColors } from '../ThemeContext';
 import RowActionsMenu from './RowActionsMenu';
+import { sentenceText } from '../next/errorText';
+import { deleteRuleText } from '../next/externalAuthView';
 
 const { Text } = Typography;
 
@@ -109,10 +111,10 @@ export default function MappingRuleRow({ rule, providers, groups, colors, onUpda
             label: 'Delete rule…',
             icon: <DeleteOutlined />,
             danger: true,
-            // The rule decides who may sign in and which group they get.
+            // The same words as the new interface: they follow the sign-in code (api/admin/external_auth.rs).
             confirm: {
               title: `Delete mapping rule ${what}?`,
-              content: 'Users who match only this rule can no longer sign in or get this group.',
+              content: sentenceText(deleteRuleText(rule, groups, providers)),
               okText: 'Delete rule',
             },
             onSelect: onDelete,

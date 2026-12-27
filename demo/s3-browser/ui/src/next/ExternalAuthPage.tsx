@@ -38,6 +38,7 @@ import {
   createProviderRequest,
   deleteProviderText,
   deleteRuleText,
+  ruleSubject,
   disableProviderText,
   identityRow,
   previewText,
@@ -233,7 +234,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const askTitle =
     ask === null ? '' : ask.kind === 'deleteRule' ? 'Delete Rule?' : ask.kind === 'disable' ? `Disable ${providerLabel(ask.p)}?` : `Delete Provider ${providerLabel(ask.p)}?`;
   const askTarget: DialogTarget =
-    ask === null ? { kind: 'Provider', name: '' } : ask.kind === 'deleteRule' ? { kind: 'Rule', name: `${ask.r.match_field} ${ask.r.match_type} ${ask.r.match_value}` } : { kind: 'Provider', name: providerLabel(ask.p) };
+    ask === null ? { kind: 'Provider', name: '' } : ask.kind === 'deleteRule' ? { kind: 'Rule', name: `"${ruleSubject(ask.r)}"` } : { kind: 'Provider', name: providerLabel(ask.p) };
   const askVerb = ask?.kind === 'disable' ? 'Disable Provider' : ask?.kind === 'delete' ? 'Delete Provider' : 'Delete Rule';
 
   return (

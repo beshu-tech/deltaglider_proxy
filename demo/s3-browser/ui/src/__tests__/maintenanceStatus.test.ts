@@ -69,6 +69,8 @@ test('bucketWritesBlocked follows the server, not the kind or phase', () => {
   assert.equal(bucketWritesBlocked({ active: job({ writes_blocked: false }) }), false);
   // A server without the field gated every active job.
   assert.equal(bucketWritesBlocked({ active: cancelling }), true);
+  assert.doesNotMatch(browserBannerText(job(), true), /temporarily/);
+  assert.match(browserBannerText(job(), true), /unavailable until the job ends/);
   assert.match(browserBannerText(cancelling, false), /Uploads and deletes work again/);
   assert.doesNotMatch(browserBannerText(cancelling, false), /unavailable/);
   assert.match(browserBannerText(cancelling, true), /work again when it stops/);

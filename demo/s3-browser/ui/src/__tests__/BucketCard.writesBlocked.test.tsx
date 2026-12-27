@@ -60,6 +60,13 @@ test('gate armed: busy', async () => {
   expect(await screen.findByText(/Busy/)).toBeInTheDocument();
 });
 
+test('gate armed: the chip says writes are refused until the job ends', async () => {
+  renderCard(true);
+  const chip = (await screen.findByText(/Busy/)).closest('[title]');
+  expect(chip?.getAttribute('title')).toMatch(/refused until the migration ends/);
+  expect(chip?.getAttribute('title')).not.toMatch(/temporarily/);
+});
+
 test('gate open while the job row is active: not busy', async () => {
   renderCard(false);
   expect(await screen.findByText(/Job finishing/)).toBeInTheDocument();

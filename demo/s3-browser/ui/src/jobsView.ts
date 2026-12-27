@@ -321,7 +321,12 @@ export function jobStrategyMix(
  * disable (the run continues); otherwise pause/disable win over the last
  * status.
  */
-type StatusInput = Pick<JobRow, 'status' | 'paused' | 'pause_waived' | 'enabled'> & { progress?: { failed: number } };
+type StatusInput = Pick<JobRow, 'status' | 'paused' | 'pause_waived' | 'enabled'> & { progress?: { failed: number }; started_at?: number | null };
+
+/** A queued run that began before and went back to the queue (a busy backend, a gated bucket, a restart): it waits to try again, it is not new. */
+export function waitsToRetry(row: Pick<JobRow, 'status' | 'started_at'>): boolean {
+  return row.status === 'queued' && Boolean(row.started_at);
+}
 
 /** A completed run whose objects partly failed. */
 function completedWithFailures(row: StatusInput): boolean {
@@ -358,7 +363,7 @@ export function jobStatusLabel(row: StatusInput): string {
   if (row.status === 'cancelling') return 'cancelling';
   if (row.enabled === false) return 'disabled';
   if (row.paused) return 'paused';
-  if (row.status === 'queued') return 'waiting to start';
+  if (row.status === 'queued') return waitsToRetry(row) ? 'waiting to try again' : 'waiting to start';
   // A run that a pause stopped; it kept its position, so it is not
   // "cancelled": the next run goes on from there.
   if (row.status === 'paused') return 'stopped · resumes where it left off';
@@ -652,7 +657,7 @@ export function runsPollInterval(runs: Pick<JobRunEntry, 'status'>[]): number | 
 /** Compact progress label for the table row. */
 export function progressLabel(row: JobRow): string {
   if (row.trigger === 'oneoff') {
-    if (row.status === 'queued') return 'waiting to start…';
+    if (row.status === 'queued') return waitsToRetry(row) ? 'waiting to try again…' : 'waiting to start…';
     const done = row.progress.processed + row.progress.skipped;
     const total = row.progress.total;
     if (row.phase === 'counting') return 'counting objects…';

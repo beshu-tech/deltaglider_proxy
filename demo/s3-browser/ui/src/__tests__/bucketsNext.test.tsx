@@ -68,6 +68,18 @@ const list = (search = '', creating = false, onCreatingChange = vi.fn()) => (
 const detail = (name = 'releases') => <BucketDetail name={name} navigate={navigate} onSessionExpired={vi.fn()} />;
 const puts = () => http.callsTo('PUT', SECTION);
 
+test('R32-4: a bucket with a running migrate shows Busy and its progress in the list', async () => {
+  http.on('GET', '/_/api/admin/jobs', json({ jobs: [{
+    id: 'maintenance:4', job_id: 'maintenance:4', kind: 'migrate', name: 'releases', trigger: 'oneoff', status: 'running', phase: 'copy', percent: 3,
+    scope: { bucket: 'releases' }, progress: { processed: 20, bytes: 0, failed: 0, skipped: 0, total: 750 }, detail: {},
+  }] }));
+  screenOf(list());
+  const row = (await screen.findByRole('link', { name: 'releases' })).closest('tr') as HTMLElement;
+  await waitFor(() => expect(row).toHaveTextContent('Busy 3%'));
+  const other = (await screen.findByRole('link', { name: 'scratch' })).closest('tr') as HTMLElement;
+  expect(other).not.toHaveTextContent('Busy');
+});
+
 const NEVER_SCANNED_ZEROS = { bucket: 'releases', logical_bytes: 0, stored_bytes: 0, object_count: 0, savings_percentage: null, last_scan_at: null, never_scanned: true, scan: null, running: null };
 
 test('a counter that no scan reconciled and reads zero says Not scanned, never "0 B", and Scan Bucket starts the scan', async () => {
