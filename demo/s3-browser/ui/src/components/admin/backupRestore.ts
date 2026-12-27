@@ -49,26 +49,38 @@ export const RESTORE_IAM_MODES: { iam: ImportIamMode; label: string; help: strin
 export const RESTORE_NODE_SETTINGS: { node: ImportNodeSettings; label: string; help: string }[] = [
   {
     node: 'keep',
-    label: "Keep this node's listen address and TLS settings",
-    help: 'The listen address, TLS and thread settings of this node stay as they are. A backup from another node cannot make this node fail to start.',
+    label: "Keep this node's listen address, TLS, thread count and config sync bucket",
+    help: 'These four settings of this node stay as they are. A backup from another node cannot make this node fail to start.',
   },
   {
     node: 'backup',
-    label: 'Take the listen address and TLS settings of the backup',
-    help: 'This node uses the settings of the backup after the next restart.',
+    label: 'Take the listen address, TLS, thread count and config sync bucket of the backup',
+    help: 'This node uses these four settings of the backup after the next restart.',
   },
 ];
 
 const plural = (count: number, one: string, many: string) => `${n(count)} ${count === 1 ? one : many}`;
 
-/** Pure: what a restore of `mode` did to the config and to the users, in one or two sentences. */
+/** Pure: what a restore of `mode` did to the config and to the users, in one or two sentences; it names only what it restored. */
 function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): string[] {
+  const { config, secrets, users } = result.restored;
   const lines: string[] = [];
-  if (mode === 'config-only') {
-    return ['The config, backends, bucket policies and secrets of the backup are restored, and the users, groups, OIDC providers and admin password stay as they were.'];
-  }
+  if (!config && !secrets && !users) lines.push('Nothing was restored.');
   if (mode !== 'iam-only') {
-    lines.push('The config, backends, bucket policies and secrets of the backup are restored.');
+    if (config && secrets) lines.push('The config, backends, bucket policies and secrets of the backup are restored.');
+    else if (config) lines.push('The config, backends and bucket policies of the backup are restored.');
+    else if (secrets) lines.push('The secrets of the backup are restored.');
+    if (!config) lines.push('The backup has no config.yaml, so the config stays as it was.');
+    if (!secrets) lines.push('The backup has no secrets file, so no secrets were restored.');
+  }
+  if (mode === 'config-only') {
+    if (config && secrets) return ['The config, backends, bucket policies and secrets of the backup are restored, and the users, groups, OIDC providers and admin password stay as they were.'];
+    lines.push('The users, groups, OIDC providers and admin password stay as they were.');
+    return lines;
+  }
+  if (!users) {
+    lines.push('The backup has no users section, so the users, groups and OIDC providers stay as they were.');
+    return lines;
   }
   const ext = result.external_identities_created ?? 0;
   const deletedUsers = result.users_deleted ?? 0;

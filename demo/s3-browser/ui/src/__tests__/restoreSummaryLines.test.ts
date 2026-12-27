@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { restoreSummaryLines } from '../components/admin/backupRestore';
+import { RESTORE_NODE_SETTINGS, restoreSummaryLines } from '../components/admin/backupRestore';
 
-const none = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+const none = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
 
 test('a restore says which settings of this node it kept', () => {
   const kept = 'This node keeps its own listen address 127.0.0.1:9000. The backup has 127.0.0.1:9001.';
@@ -18,4 +18,31 @@ test('a restart sentence shows in plain words', () => {
   const lines = restoreSummaryLines({ ...none, warnings: ['listen address changed to 127.0.0.1:9001 — restart required'] }, 'full');
   expect(lines.join(' ')).toContain('Listen address changed to 127.0.0.1:9001 — restart required.');
   expect(lines.join(' ')).not.toMatch(/listen_addr/i);
+});
+
+test('R36-3: both node-settings choices name all four settings', () => {
+  for (const m of RESTORE_NODE_SETTINGS) {
+    for (const word of ['listen address', 'TLS', 'thread count', 'config sync bucket']) {
+      expect(m.label, `${m.node}: ${word}`).toContain(word);
+    }
+  }
+});
+
+test('R36-5: a zip with no secrets file and no users section does not claim them', () => {
+  const older = { ...none, restored: { config: true, secrets: false, users: false } };
+  for (const mode of ['full', 'preserve-bootstrap'] as const) {
+    const text = restoreSummaryLines(older, mode).join(' ');
+    expect(text, mode).toContain('The config, backends and bucket policies of the backup are restored.');
+    expect(text, mode).toContain('The backup has no secrets file, so no secrets were restored.');
+    expect(text, mode).toContain('The backup has no users section');
+    expect(text, mode).not.toMatch(/0 users|imported|and secrets of the backup/);
+    expect(text, mode).not.toContain('Nothing was restored');
+  }
+});
+
+test('R36-5: users only, and the zip has no users section: the result says nothing was restored', () => {
+  const lines = restoreSummaryLines({ ...none, restored: { config: false, secrets: false, users: false } }, 'iam-only');
+  expect(lines[0]).toBe('Nothing was restored.');
+  expect(lines.join(' ')).toContain('The backup has no users section');
+  expect(lines.join(' ')).not.toMatch(/imported|config/);
 });

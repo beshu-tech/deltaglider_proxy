@@ -94,12 +94,12 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
         </Radio.Group>
         {mode !== 'iam-only' && (
           <>
-            <Text strong>Listen address and TLS</Text>
+            <Text strong>Settings of this node</Text>
             <Radio.Group
               value={node}
               onChange={(e) => setNodePick({ file, node: e.target.value })}
               style={{ width: '100%' }}
-              aria-label="Listen address and TLS"
+              aria-label="Settings of this node"
             >
               <Space orientation="vertical" size={10} style={{ width: '100%' }}>
                 {RESTORE_NODE_SETTINGS.map((m) => (

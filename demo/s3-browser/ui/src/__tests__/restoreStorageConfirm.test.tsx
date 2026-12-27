@@ -26,7 +26,7 @@ const MOVE_TEXT = /Bucket 'releases' now maps to backend 'local-disk'/;
 const GONE_TEXT = /Backend 'aws-dr' is removed/;
 const refused = (rows: StorageChange[], all: string) =>
   json({ error: 'apply_config_yaml: config.yaml: refused', stage: 'apply_config_yaml', upstream_status: 422, storage_changes: rows, storage_confirm_all: all }, 422);
-const RESULT = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+const RESULT = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
 const file = new File(['zip'], 'dgp-backup.zip', { type: 'application/zip' });
 
 /** The server: no header lists MOVE (all@d1); all@d1 lists GONE (the config changed: all@d2); all@d2 restores. */

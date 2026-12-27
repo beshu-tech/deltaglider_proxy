@@ -89,7 +89,7 @@ test('a wrong recovery key returns the server sentence, without a status prefix'
 });
 
 test('the restore summary names renamed users and contained rules', () => {
-  const base = { users_created: 2, users_skipped: 0, groups_created: 1, groups_skipped: 0, memberships_created: 1 };
+  const base = { users_created: 2, users_skipped: 0, groups_created: 1, groups_skipped: 0, memberships_created: 1, restored: { config: true, secrets: true, users: true } };
   expect(restoreSummaryLines(base, 'preserve-bootstrap')).toHaveLength(3);
   const lines = restoreSummaryLines({
     ...base,
@@ -101,7 +101,7 @@ test('the restore summary names renamed users and contained rules', () => {
 });
 
 test('the restore summary names the users imported disabled for want of a secret', () => {
-  const base = { users_created: 2, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+  const base = { users_created: 2, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
   expect(restoreSummaryLines(base, 'preserve-bootstrap').join('\n')).not.toContain('no usable secret');
   const one = restoreSummaryLines({ ...base, users_need_secret: ['backup-bot'] }, 'preserve-bootstrap').join('\n');
   expect(one).toContain('1 user was imported disabled');
@@ -116,14 +116,14 @@ test('the restore summary names the users imported disabled for want of a secret
 });
 
 test('the restore summary names the user that the bootstrap key became', () => {
-  const base = { users_created: 1, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+  const base = { users_created: 1, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
   expect(restoreSummaryLines(base, 'preserve-bootstrap').join('\n')).not.toContain('bootstrap access key');
   const lines = restoreSummaryLines({ ...base, bootstrap_user: 'legacy-admin-2' }, 'preserve-bootstrap').join('\n');
   expect(lines).toContain('The bootstrap access key is now the admin user legacy-admin-2');
 });
 
 test('the restore summary says when the bootstrap password was kept', () => {
-  const base = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+  const base = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
   const note = 'The bootstrap password was kept: only a session that logged in with the bootstrap password may replace it.';
   const lines = restoreSummaryLines({ ...base, bootstrap_password: note }, 'preserve-bootstrap');
   expect(lines).toContain(note);
@@ -132,13 +132,13 @@ test('the restore summary says when the bootstrap password was kept', () => {
 });
 
 test('the restore summary names the jobs and warnings of the restored config', () => {
-  const base = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+  const base = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
   const lines = restoreSummaryLines({ ...base, warnings: ["a re-encrypt job (job 7) runs for bucket 'releases'"] }, 'config-only');
   expect(lines).toContain("A re-encrypt job (job 7) runs for bucket 'releases'.");
 });
 
 test('a config-only restore is one plain sentence with no user counts', () => {
-  const none = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+  const none = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
   const lines = restoreSummaryLines(none, 'config-only');
   expect(lines).toEqual([
     'The config, backends, bucket policies and secrets of the backup are restored, and the users, groups, OIDC providers and admin password stay as they were.',
@@ -146,7 +146,7 @@ test('a config-only restore is one plain sentence with no user counts', () => {
 });
 
 test('an IAM restore names the deleted entries only when there are some', () => {
-  const base = { users_created: 2, users_skipped: 1, groups_created: 1, groups_skipped: 0, memberships_created: 0 };
+  const base = { users_created: 2, users_skipped: 1, groups_created: 1, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
   const quiet = restoreSummaryLines(base, 'iam-only').join('\n');
   expect(quiet).toContain('2 users, 1 group and 0 OIDC identities imported (1 skipped).');
   expect(quiet).not.toContain('deleted');

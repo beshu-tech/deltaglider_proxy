@@ -22,7 +22,7 @@ const HEADER = 'x-dgp-confirm-encryption-downgrade';
 const BACKUP = '/_/api/admin/backup';
 const DOWN: EncryptionDowngrade = { subject: 'releases', token: 'releases', kind: 'bucket', name: 'releases', before: 'aes256-gcm-proxy' };
 const DOWN_TEXT = /New objects in bucket releases will be stored without encryption/;
-const RESULT = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0 };
+const RESULT = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
 const file = new File(['zip'], 'dgp-backup.zip', { type: 'application/zip' });
 
 /** The server refuses until the request confirms the downgrade of `releases`. */

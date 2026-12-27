@@ -28,6 +28,8 @@ export async function exportBackup(): Promise<{ blob: Blob; filename: string }> 
 }
 
 export interface ImportBackupResult {
+  /** The parts of the backup that this restore applied: a part the zip lacks, or the mode skips, is false. */
+  restored: { config: boolean; secrets: boolean; users: boolean };
   users_created: number;
   users_skipped: number;
   users_deleted?: number;
@@ -67,7 +69,7 @@ export type ImportBackupMode = 'full' | 'preserve-bootstrap' | 'iam-only' | 'con
  */
 export type ImportIamMode = 'replace' | 'merge';
 
-/** Whether a restore keeps the listen address, TLS and thread settings of this node (`keep`) or takes those of the backup. */
+/** Whether a restore keeps the listen address, TLS, thread count and config sync bucket of this node (`keep`) or takes those of the backup. */
 export type ImportNodeSettings = 'keep' | 'backup';
 
 interface ImportBackupErrorBody {

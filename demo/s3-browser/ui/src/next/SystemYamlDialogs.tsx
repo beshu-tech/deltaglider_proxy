@@ -343,7 +343,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
             <RadioRows label="Users, Groups and Providers That Exist Now" value={iamPick} options={RESTORE_IAM_MODES.map((m) => ({ value: m.iam, label: m.label, subtitle: m.help }))} onChange={setIamPick} />
           )}
           {writesConfig && (
-            <RadioRows label="Listen Address and TLS" value={nodePick} options={RESTORE_NODE_SETTINGS.map((m) => ({ value: m.node, label: m.label, subtitle: m.help }))} onChange={setNodePick} />
+            <RadioRows label="Settings of This Node" value={nodePick} options={RESTORE_NODE_SETTINGS.map((m) => ({ value: m.node, label: m.label, subtitle: m.help }))} onChange={setNodePick} />
           )}
         </>
       ) : (

@@ -33,7 +33,7 @@ describe('RestoreBackupModal', () => {
     const user = userEvent.setup();
     const onRestore = vi.fn();
     renderWithQuery(<RestoreBackupModal file={file} onCancel={() => {}} onRestore={onRestore} />);
-    await user.click(screen.getByRole('radio', { name: /Take the listen address and TLS settings of the backup/ }));
+    await user.click(screen.getByRole('radio', { name: /Take the listen address, TLS, thread count and config sync bucket of the backup/ }));
     await user.click(screen.getByRole('button', { name: 'Restore' }));
     expect(onRestore).toHaveBeenLastCalledWith(file, 'preserve-bootstrap', 'replace', 'backup');
   });
