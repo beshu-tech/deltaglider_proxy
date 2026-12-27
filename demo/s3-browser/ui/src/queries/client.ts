@@ -1,4 +1,11 @@
 import { QueryClient } from '@tanstack/react-query';
+import { ApiError } from '../errorHandling';
+
+/** One more try for a failed read, except for a config database that is busy or locked: the proxy already waited for the lock. */
+export function shouldRetryQuery(failures: number, error: unknown): boolean {
+  if (error instanceof ApiError && (error.code === 'config_db_busy' || error.code === 'config_db_locked')) return false;
+  return failures < 1;
+}
 
 // Single process-wide query client. Defaults are tuned for an internal
 // admin tool: no refetch on window focus and no polling in a background
@@ -20,7 +27,7 @@ export const queryClient = new QueryClient({
       // parity, maintenance) — they resume on return. Explicit so it can't
       // silently flip; a hidden tab shouldn't hammer the admin API every 2s.
       refetchIntervalInBackground: false,
-      retry: 1, // one retry; bigger N hides real backend issues
+      retry: shouldRetryQuery, // one retry; bigger N hides real backend issues
     },
     mutations: {
       retry: 0, // mutations are not idempotent in general
