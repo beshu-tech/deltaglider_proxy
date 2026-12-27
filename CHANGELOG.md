@@ -4,6 +4,13 @@
 
 ### Changed
 
+- An account with only the `read` action can list in both interfaces (UX hunt r39). The proxy already listed for `read`; the file browser said "You cannot list this folder" and turned off Search Bucket. A Deny of `read` still hides no name, and `write` and `delete` do not follow from `read`.
+- The Undo of a delete in the new interface stays while the pointer is on the toast or the keyboard focus is in it (UX hunt r39). The delete job now waits 30 seconds (`delay_secs: 30`, before 10). The toast ends after 10 seconds, and hover or focus keeps it until the job runs. The Keyboard Shortcuts dialog lists Ctrl+Z (Cmd+Z) as Undo.
+- In the Event Log of the new interface, the Destinations dialog says "Retrying" for a destination that failed while the event still has retries, and "Failed" only after the retries are used up (UX hunt r39).
+- The "Nothing Restored" dialog of the new interface has a Close button and no longer reloads the page (UX hunt r39).
+- In the object list of the new interface, Space checks or unchecks the row under the cursor, and Shift with the Up or Down arrow extends the checked rows (UX hunt r39). The Up and Down arrows keep moving the cursor while rows are checked. The Keyboard Shortcuts dialog lists both keys.
+- An upload row shows "0%" from the start of the upload, in both interfaces (UX hunt r39). Before, a large file showed "Waiting" until its first part ended.
+- The classic file preview shows images up to 10 MiB, as the new interface does (UX hunt r39). A larger image says "File too large for preview" and offers Download. The limit stays because the proxy rebuilds a delta object in full to serve it.
 - The Event Log of the new interface now shows the next-try, delivered or checked time of a row below 900 px (UX hunt r38). Before, the time was only in the Occurred column, which a narrow window hides. A row with deliveries has a **Destinations** button: its dialog lists each destination with its status, its attempts, the next try and its error, as the classic interface does.
 - The classic Event Log shows "next try due now" when the time of the next try has passed (UX hunt r38). Before, it showed "next try 12s ago".
 - The help text of the Verify button in Compression Health now says what the chip shows (UX hunt r38). A minus sign (for example −79.8%) means that the folder is smaller with DeltaGlider. A plus sign means that it would be smaller without DeltaGlider. Before, the text called a saving "positive".
