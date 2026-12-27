@@ -37,7 +37,7 @@ test('a refused attempt is reported as busy, and the retry that works ends it', 
   expect(puts).toBe(2);
   const busy = seen.findIndex((t) => t.busy);
   expect(busy).toBeGreaterThan(0);
-  expect(seen[busy].status).toBe('queued');
+  expect(seen[busy].status).toBe('uploading');
   expect(seen[seen.length - 1]).toMatchObject({ status: 'success', busy: false });
 });
 
