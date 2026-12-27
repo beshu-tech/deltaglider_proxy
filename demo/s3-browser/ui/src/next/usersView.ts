@@ -1,5 +1,5 @@
 // Pure logic of Settings › Users on the new interface: no React, no I/O.
-import type { CreateUserRequest, IamGroup, IamPermission, IamUser } from '../adminApi';
+import type { CannedPolicy, CreateUserRequest, IamGroup, IamPermission, IamUser } from '../adminApi';
 import { effectiveActions } from '../components/permissionActions';
 import { getConditionArray, getConditionValue, otherConditions } from '../components/permissionConditions';
 import { permissionsToRows, rowsToPermissions } from '../components/permissionRows';
@@ -33,14 +33,15 @@ export function grantsFullAdmin(perms: IamPermission[]): boolean {
 }
 
 /** The Access column: the user's own rules in a few words (group rules are in the Groups column). */
-export function accessSummary(user: Pick<IamUser, 'permissions' | 'group_ids' | 'auth_source'>): string {
+export function accessSummary(user: Pick<IamUser, 'permissions' | 'group_ids' | 'auth_source'>, presets: CannedPolicy[] = []): string {
   if (user.permissions.length === 0) {
     if ((user.group_ids?.length ?? 0) > 0) return 'Group rules only';
     return user.auth_source === 'external' ? 'Set at sign-in' : 'No access';
   }
   if (accessState(user.permissions) === 'denied') return DENIED_LABEL;
   if (grantsFullAdmin(user.permissions)) return FULL_ACCESS_PRESET;
-  return plural(user.permissions.length, 'rule');
+  const preset = presets.find((p) => sameRules(user.permissions, normalizeRules(p.permissions)));
+  return preset ? preset.name : plural(user.permissions.length, 'rule');
 }
 
 /** The groups the user is a member of, by name. */

@@ -275,7 +275,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         return phone ? (
           <span className="next-lines">
             {name}
-            <span className="next-quiet kit-truncate" data-truncate="" title={showText(accessSummary(u))}>{showText(accessSummary(u))}</span>
+            <span className="next-quiet kit-truncate" data-truncate="" title={showText(accessSummary(u, presets))}>{showText(accessSummary(u, presets))}</span>
             {userStatus(u)}
           </span>
         ) : name;
@@ -284,7 +284,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     ...(phone
       ? []
       : [
-          { id: 'access' as const, label: 'Access', render: (u: IamUser) => <span className="next-quiet">{showText(accessSummary(u))}</span> },
+          { id: 'access' as const, label: 'Access', render: (u: IamUser) => <span className="next-quiet">{showText(accessSummary(u, presets))}</span> },
           { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{showText(groupsOf(u, groupList).map((g) => g.name).join(', ') || NO_VALUE)}</span> },
         ]),
     // On a phone the status goes under the name too: a third column left the name "D… …ak".

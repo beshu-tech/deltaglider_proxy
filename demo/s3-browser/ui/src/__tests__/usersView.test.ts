@@ -173,6 +173,16 @@ describe('the list', () => {
     expect(groupsOf(user('ana'), [engineering]).map((g) => g.name)).toEqual(['Engineering']);
   });
 
+  // R34-6: a user made with a preset is listed by the preset name, as "Full access (admin)" is.
+  test('rules that equal a preset read as its name; other rules are counted', () => {
+    const presets = userPresets(undefined);
+    const readOnly = [{ id: 7, actions: ['list', 'read'], resources: ['*'] }];
+    expect(accessSummary(user('a', { permissions: readOnly }), presets)).toBe('Read only');
+    expect(accessSummary(user('a', { permissions: [{ id: 7, actions: ['read', 'write', 'list'], resources: ['*'] }] }), presets)).toBe('Read/Write (no delete)');
+    expect(accessSummary(user('a', { permissions: [{ id: 7, actions: ['read', 'list'], resources: ['releases/*'] }] }), presets)).toBe('1 rule');
+    expect(accessSummary(user('a', { permissions: [...readOnly, { id: 8, actions: ['write'], resources: ['b/*'] }] }), presets)).toBe('2 rules');
+  });
+
   test('filter and sort come from the URL; the default sort is not written', () => {
     expect(parseUsersQuery('?q=ci&sort=status-desc&ui=next')).toEqual({ q: 'ci', sort: { column: 'status', order: 'descend' } });
     expect(parseUsersQuery('')).toEqual({ q: '', sort: { column: 'name', order: 'ascend' } });

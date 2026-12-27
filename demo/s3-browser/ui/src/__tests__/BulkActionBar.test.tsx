@@ -313,3 +313,12 @@ describe('copy / move destination', () => {
     expect(screen.queryByText(/unauthorized/)).toBeNull();
   });
 });
+
+// R34-7: a large selection reads "4,007 selected", as the dialogs say "Copy 4,007 items".
+describe('a large selection', () => {
+  test('the count has a thousands separator in the bar and in the button names', () => {
+    bar({ selectedCount: 4007, onCopy: async () => transferred('copy') });
+    expect(screen.getByText('4,007 selected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy 4,007 selected objects' })).toBeInTheDocument();
+  });
+});

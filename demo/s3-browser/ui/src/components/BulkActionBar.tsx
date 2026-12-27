@@ -176,7 +176,7 @@ export default function BulkActionBar({ selectedCount, onDelete, onCopy, onMove,
         ) : (
           <>
             <span style={{ ...statusStyle, marginRight: iconOnly ? 0 : SPACE.xs }}>
-              {selectedCount} selected
+              {selectedCount.toLocaleString()} selected
               {hint ? (
                 <span style={{ display: 'block', marginTop: SPACE.xxs, fontSize: 12, color: colors.TEXT_MUTED }}>
                   {hint}
