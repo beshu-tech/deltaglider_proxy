@@ -4,6 +4,14 @@
 
 ### Changed
 
+- An event that no destination selected now shows "Not sent", and no longer "Delivered" (UX hunt r37). The event outbox answer has the new status `not_sent`, the new count `not_sent` (the `delivered` count no longer includes these events), and the filter `status=not_sent`. Which events go to which destination does not change.
+- The Credentials page of the new interface says that the bootstrap key signs as the IAM user that carries its key ID, for example `legacy-admin`. Before, it said that the key signs nothing while IAM users exist (UX hunt r37).
+- A running rule run now shows its newest failed object in the Replication and Jobs pages of the new interface, as "Latest failure: …" (UX hunt r37). `GET /_/api/admin/jobs/runs` fills `last_error` of a running rule run with this text.
+- The result of a backup restore that restored nothing is titled "Nothing Restored", and no longer "Backup Restored" (UX hunt r37).
+- The error for an `http://` or private issuer address now points to the **Allow http:// and private addresses** switch of the same form (UX hunt r37).
+- The classic bucket row of a name with stored settings and no bucket shows no default backend, as the new interface does (UX hunt r37).
+- The handle that serves admin requests now waits 1 s for a lock that another process holds, and no longer 5 s. The admin pages do not retry a request that failed with `config_db_busy`. The line "The config database is busy" now shows in about 5 s, and no longer in about 33 s (UX hunt r37).
+- The SSO how-to now says that a first sign-in that no mapping rule matches is refused and creates no user, unless `provision_unmapped` is `true` (UX hunt r37).
 - The Delete Bucket dialog of both interfaces now says that the settings of the bucket stay, and lists the ones that matter: quota, route, alias, compression, replication target and own encryption (UX hunt r36). When the bucket allows public access, the dialog says that a new bucket with this name is public at once. The classic Buckets list says how many settings stay for a name with no bucket. The delete itself does not change.
 - A name with stored settings and no bucket no longer shows an Encryption group on the bucket page of the new interface (UX hunt r36). Before, it said that the proxy could not tell how the bucket is encrypted.
 - The restore choice for the settings of this node now names all four settings: listen address, TLS, thread count and config sync bucket (UX hunt r36). The restore dialogs and the how-to page use the same words.
