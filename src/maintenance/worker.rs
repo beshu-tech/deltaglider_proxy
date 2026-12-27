@@ -988,10 +988,16 @@ fn progress_mark(row: &JobRun) -> ProgressMark {
 /// A job, as the transient-stop count knows it: the id, and what makes a
 /// row with a reused id (a restored DB, the in-memory DBs of tests) another
 /// job.
-type JobIdentity = (i64, String, String, i64);
+type JobIdentity = (u64, i64, String, String, i64);
 
 fn identity(row: &JobRun) -> JobIdentity {
-    (row.id, row.kind.clone(), row.bucket.clone(), row.created_at)
+    (
+        row.db_uid,
+        row.id,
+        row.kind.clone(),
+        row.bucket.clone(),
+        row.created_at,
+    )
 }
 
 /// The transient stops of each job in this process: how many since the
@@ -1033,7 +1039,7 @@ fn note_transient_stop(row: &JobRun) -> u32 {
 fn forget_transient_stops(row: &JobRun) {
     transient_stops().remove(&identity(row));
     // The count of stops after a flip ends with the job as well.
-    post_flip_save_stops().lock().remove(&row.id);
+    post_flip_save_stops().lock().remove(&(row.db_uid, row.id));
 }
 
 /// Record `n` transient stops of `row` without progress (tests).
@@ -1406,7 +1412,7 @@ async fn purge_plaintext_versions(
             persist(db, job, PURGE_PHASE, c, Some(&cursor.token())).await;
         },
         db,
-        scope: format!("purge:{}", super::walk_scope(job.id, job.created_at)),
+        scope: format!("purge:{}", super::walk_scope(job)),
         job_id: job.id,
         bucket: &job.bucket,
     };
@@ -2018,7 +2024,7 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
     let name = format!("maintenance: job #{} objects", job.id);
     crate::jobs::ObjectWalk {
         concurrency: V::CONCURRENCY,
-        tries: Some(super::walk_scope(job.id, job.created_at)),
+        tries: Some(super::walk_scope(job)),
         ..phase_walk(&holder, &name, resume, &budget)
     }
     .run(&mut step)
@@ -2549,7 +2555,7 @@ pub(crate) async fn persist_flushed(
         .oneoff_update_progress_durable(job.id, phase, &c.run_counters(), token);
     match saved {
         Ok(()) => {
-            post_flip_save_stops().lock().remove(&job.id);
+            post_flip_save_stops().lock().remove(&(job.db_uid, job.id));
             Ok(Durable(()))
         }
         Err(e) => {
@@ -2558,7 +2564,7 @@ pub(crate) async fn persist_flushed(
             if save_failure_is_post_flip(phase) {
                 let n = {
                     let mut stops = post_flip_save_stops().lock();
-                    let n = stops.entry(job.id).or_insert(0);
+                    let n = stops.entry((job.db_uid, job.id)).or_insert(0);
                     *n += 1;
                     *n
                 };
@@ -2608,9 +2614,11 @@ pub(crate) fn post_flip_stop_is_error(n: u32) -> bool {
 }
 
 /// Consecutive post-flip save failures of each job (this process).
-fn post_flip_save_stops() -> &'static parking_lot::Mutex<std::collections::HashMap<i64, u32>> {
-    static STOPS: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<i64, u32>>> =
-        std::sync::OnceLock::new();
+fn post_flip_save_stops() -> &'static parking_lot::Mutex<std::collections::HashMap<(u64, i64), u32>>
+{
+    static STOPS: std::sync::OnceLock<
+        parking_lot::Mutex<std::collections::HashMap<(u64, i64), u32>>,
+    > = std::sync::OnceLock::new();
     STOPS.get_or_init(Default::default)
 }
 
@@ -2787,9 +2795,45 @@ mod tests {
             .unwrap()
             .unwrap();
         let job = db.jobs().run(id).unwrap().unwrap();
-        post_flip_save_stops().lock().insert(job.id, 3);
+        post_flip_save_stops()
+            .lock()
+            .insert((job.db_uid, job.id), 3);
         forget_transient_stops(&job);
-        assert!(!post_flip_save_stops().lock().contains_key(&job.id));
+        assert!(!post_flip_save_stops()
+            .lock()
+            .contains_key(&(job.db_uid, job.id)));
+    }
+
+    /// Two jobs DBs hold a job with the same id, kind, bucket and second: the stops of one never
+    /// count for the other, and the walk scope of one is not the scope of the other.
+    #[test]
+    fn two_dbs_never_share_a_jobs_stops_or_walk_scope() {
+        let row = |db: &JobsDb| {
+            let id = db
+                .jobs()
+                .oneoff_create("migrate", "b", "verify", Some("{}"), "admin", 1)
+                .unwrap()
+                .unwrap();
+            db.conn
+                .execute("UPDATE job_runs SET created_at = 4000000000", [])
+                .unwrap();
+            db.jobs().run(id).unwrap().unwrap()
+        };
+        let (da, db) = (
+            JobsDb::in_memory("two-dbs-test-key-0123456789abcdef-a").unwrap(),
+            JobsDb::in_memory("two-dbs-test-key-0123456789abcdef-b").unwrap(),
+        );
+        let (a, b) = (row(&da), row(&db));
+        assert_eq!((a.id, a.created_at), (b.id, b.created_at));
+        set_transient_stops(&a, TRANSIENT_RETRIES);
+        assert!(!transient_retry_left(&a));
+        assert!(
+            transient_retry_left(&b),
+            "a stop count crossed to another DB"
+        );
+        assert_ne!(super::super::walk_scope(&a), super::super::walk_scope(&b));
+        forget_transient_stops(&a);
+        forget_transient_stops(&b);
     }
 
     /// The start and end entries of a job name who started it, not the

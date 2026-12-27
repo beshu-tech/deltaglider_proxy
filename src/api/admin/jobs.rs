@@ -1708,6 +1708,7 @@ mod tests {
             finished_at: Some(3),
             updated_at: 3,
             note: None,
+            db_uid: 0,
         }
     }
 

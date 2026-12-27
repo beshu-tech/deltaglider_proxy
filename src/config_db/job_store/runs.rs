@@ -7,8 +7,8 @@ use rusqlite::{params, OptionalExtension};
 use super::rules::{RuleKind, RULE_RUN_NOOP};
 use super::status::active_sql;
 use super::{
-    row_to_failure, row_to_run, ConfigDbError, FailureInsert, JobFailure, JobRun, JobStore,
-    FAILURE_COLUMNS, RUN_COLUMNS,
+    row_to_failure, ConfigDbError, FailureInsert, JobFailure, JobRun, JobStore, FAILURE_COLUMNS,
+    RUN_COLUMNS,
 };
 
 /// Which statuses a page of the runs list keeps.
@@ -60,7 +60,7 @@ impl JobStore<'_> {
             .query_row(
                 &format!("SELECT {RUN_COLUMNS} FROM job_runs WHERE id = ?"),
                 params![id],
-                row_to_run,
+                self.run_row(),
             )
             .optional()?)
     }
@@ -135,7 +135,7 @@ impl JobStore<'_> {
             clauses.join(" AND ")
         ))?;
         let rows = stmt
-            .query_map(rusqlite::params_from_iter(args), row_to_run)?
+            .query_map(rusqlite::params_from_iter(args), self.run_row())?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }

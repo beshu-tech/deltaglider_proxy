@@ -14,8 +14,8 @@ use crate::jobs::Kind;
 
 use super::status::{active_sql, case_sql, from_sql, RunEvent, RunStatus};
 use super::{
-    current_unix_seconds, row_to_failure, row_to_run, ConfigDbError, JobFailure, JobRun, JobStore,
-    LeaseRow, RunCounters, FAILURE_COLUMNS, RUN_COLUMNS,
+    current_unix_seconds, row_to_failure, ConfigDbError, JobFailure, JobRun, JobStore, LeaseRow,
+    RunCounters, FAILURE_COLUMNS, RUN_COLUMNS,
 };
 
 /// The look-up of a repeated start ([`JobStore::oneoff_by_request`]).
@@ -199,7 +199,7 @@ impl JobStore<'_> {
             active = active_sql()
         ))?;
         let rows = stmt
-            .query_map(params![limit as i64], row_to_run)?
+            .query_map(params![limit as i64], self.run_row())?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -243,7 +243,7 @@ impl JobStore<'_> {
             active_sql()
         ))?;
         let rows = stmt
-            .query_map(params![bucket], row_to_run)?
+            .query_map(params![bucket], self.run_row())?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -262,7 +262,7 @@ impl JobStore<'_> {
             .query_row(
                 &by_request_sql(),
                 params![kind, bucket, owner, request_id],
-                row_to_run,
+                self.run_row(),
             )
             .optional()?)
     }
@@ -278,7 +278,7 @@ impl JobStore<'_> {
                     active_sql()
                 ),
                 params![bucket],
-                row_to_run,
+                self.run_row(),
             )
             .optional()?)
     }
@@ -303,7 +303,7 @@ impl JobStore<'_> {
                     deferred = super::DEFERRED_OWNER
                 ),
                 params![job.id],
-                row_to_run,
+                self.run_row(),
             )
             .optional()?)
     }
@@ -322,7 +322,7 @@ impl JobStore<'_> {
                       WHERE {ONEOFF} AND bucket = ? AND kind = ? ORDER BY id DESC LIMIT 1"
                 ),
                 params![bucket, kind],
-                row_to_run,
+                self.run_row(),
             )
             .optional()?)
     }
@@ -350,7 +350,7 @@ impl JobStore<'_> {
                     active_sql()
                 ),
                 params![kind.as_str(), field, key, active_only],
-                row_to_run,
+                self.run_row(),
             )
             .optional()?)
     }
@@ -363,7 +363,7 @@ impl JobStore<'_> {
             active_sql()
         ))?;
         let rows = stmt
-            .query_map(params![kind.as_str()], row_to_run)?
+            .query_map(params![kind.as_str()], self.run_row())?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -545,7 +545,8 @@ impl JobStore<'_> {
     /// remove its staging route and copies. One durable (FULL) commit:
     /// a lost cancel would let a delete run that its Undo stopped.
     pub fn oneoff_request_cancel(&self, id: i64) -> Result<CancelOutcome, ConfigDbError> {
-        self.db.durable(|conn| request_cancel(conn, id))
+        self.db
+            .durable(|conn| request_cancel(self.db.uid, conn, id))
     }
 
     /// Remove an ENDED one-off and its failures. False when it is active or
@@ -587,7 +588,7 @@ impl JobStore<'_> {
             params![status, note, now, id],
         )?;
         if n > 0 {
-            forget_ended(self.conn(), id);
+            forget_ended(self.db.uid, self.conn(), id);
         }
         Ok(())
     }
@@ -792,7 +793,7 @@ impl JobStore<'_> {
             params![now],
         )?;
         for id in cancelling {
-            forget_ended(self.conn(), id);
+            forget_ended(self.db.uid, self.conn(), id);
         }
         let n = self.conn().execute(
             &format!(
@@ -887,17 +888,21 @@ fn ended_ids(conn: &rusqlite::Connection, condition: &str, now: i64) -> Vec<i64>
 }
 
 /// A one-off ended: the process forgets what it kept of its walks.
-fn forget_ended(conn: &rusqlite::Connection, id: i64) {
+fn forget_ended(db_uid: u64, conn: &rusqlite::Connection, id: i64) {
     let created = conn.query_row("SELECT created_at FROM job_runs WHERE id = ?", [id], |r| {
         r.get::<_, i64>(0)
     });
     if let Ok(created_at) = created {
-        crate::maintenance::forget_ended_job(id, created_at);
+        crate::maintenance::forget_ended_job(db_uid, id, created_at);
     }
 }
 
 /// The statements of [`JobStore::oneoff_request_cancel`].
-fn request_cancel(conn: &rusqlite::Connection, id: i64) -> Result<CancelOutcome, ConfigDbError> {
+fn request_cancel(
+    db_uid: u64,
+    conn: &rusqlite::Connection,
+    id: i64,
+) -> Result<CancelOutcome, ConfigDbError> {
     let now = current_unix_seconds();
     let ran_migrate = "kind = 'migrate' AND started_at IS NOT NULL";
     let n = conn.execute(
@@ -909,7 +914,7 @@ fn request_cancel(conn: &rusqlite::Connection, id: i64) -> Result<CancelOutcome,
         params![now, id],
     )?;
     if n > 0 {
-        forget_ended(conn, id);
+        forget_ended(db_uid, conn, id);
         return Ok(CancelOutcome::CancelledImmediately);
     }
     let n = conn.execute(

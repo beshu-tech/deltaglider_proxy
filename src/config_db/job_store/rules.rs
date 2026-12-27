@@ -8,8 +8,8 @@ use crate::jobs::Rename;
 
 use super::status::{active_sql, case_sql, from_sql, RunEvent, RunStatus};
 use super::{
-    current_unix_seconds, row_to_run, ConfigDbError, FailureInsert, JobRun, JobStore, LeaseRow,
-    RunCounters, RUN_COLUMNS,
+    current_unix_seconds, ConfigDbError, FailureInsert, JobRun, JobStore, LeaseRow, RunCounters,
+    RUN_COLUMNS,
 };
 
 /// The kinds of job that a YAML rule defines.
@@ -863,7 +863,7 @@ impl JobStore<'_> {
         ))?;
         let before = before.unwrap_or(i64::MAX);
         let rows = stmt
-            .query_map(params![kind.as_str(), name, before, limit], row_to_run)?
+            .query_map(params![kind.as_str(), name, before, limit], self.run_row())?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }

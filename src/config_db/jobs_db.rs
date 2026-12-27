@@ -59,6 +59,8 @@ pub struct JobsDb {
     /// `event_outbox`, `replication::parity_store`, `lifecycle::scan_store`).
     pub(crate) conn: Connection,
     local_path: PathBuf,
+    /// Unique in this process for each opened handle (memory only).
+    pub(crate) uid: u64,
     /// The rules of the live config, published by
     /// `config_apply::reconcile_job_rules` (memory only): a run compares
     /// the rule it started with. `None` until the first publish.
@@ -74,6 +76,11 @@ pub struct JobsDb {
     /// that a save runs with `synchronous = FULL`).
     #[cfg(test)]
     pub(crate) durable_runs: std::sync::atomic::AtomicU64,
+}
+
+fn next_uid() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Count the commits of a connection (tests): SQLite calls the hook once
@@ -160,6 +167,7 @@ impl JobsDb {
         Ok(Self {
             conn,
             local_path: local_path.to_path_buf(),
+            uid: next_uid(),
             live_rules: Default::default(),
             rename_failed: Default::default(),
             rules_changed: Default::default(),
@@ -306,6 +314,7 @@ impl JobsDb {
         Ok(Self {
             conn,
             local_path: PathBuf::from(":memory:"),
+            uid: next_uid(),
             live_rules: Default::default(),
             rename_failed: Default::default(),
             rules_changed: Default::default(),

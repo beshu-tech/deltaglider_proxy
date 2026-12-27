@@ -77,6 +77,14 @@ pub struct JobStore<'a> {
     pub(crate) db: &'a JobsDb,
 }
 
+impl<'a> JobStore<'a> {
+    /// Reads a run row and stamps it with this DB's handle.
+    pub(crate) fn run_row(&self) -> impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<JobRun> {
+        let uid = self.db.uid;
+        move |r| row_to_run(r, uid)
+    }
+}
+
 impl JobsDb {
     /// The job store of this DB.
     pub fn jobs(&self) -> JobStore<'_> {
@@ -227,6 +235,8 @@ pub struct JobRun {
     pub updated_at: i64,
     /// Why the run ended as it did (a one-off's last error or summary).
     pub note: Option<String>,
+    /// The handle of the jobs DB that read the row (memory only): process-wide job tables include it, so two DBs never share a job.
+    pub db_uid: u64,
 }
 
 /// The lease owner of a queued one-off that waits for a time: no worker
@@ -303,6 +313,7 @@ impl JobRun {
             finished_at: None,
             updated_at: 0,
             note: None,
+            db_uid: 0,
         }
     }
 }
@@ -311,9 +322,10 @@ const RUN_COLUMNS: &str = "id, kind, rule, origin, COALESCE(bucket, ''), params,
      counters, cursor, cursor_scope, lease_owner, lease_expires_at, created_at, started_at, \
      finished_at, updated_at, note, json_extract(scope, '$.via'), json_extract(scope, '$.by')";
 
-fn row_to_run(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobRun> {
+fn row_to_run(r: &rusqlite::Row<'_>, db_uid: u64) -> rusqlite::Result<JobRun> {
     let counters: Option<String> = r.get(8)?;
     Ok(JobRun {
+        db_uid,
         id: r.get(0)?,
         kind: r.get(1)?,
         rule: r.get(2)?,

@@ -748,7 +748,7 @@ async fn copy_one(
 
 /// The name of a job's walk in the process-wide try and landing tables.
 fn tries_scope(job: &JobRun) -> String {
-    super::walk_scope(job.id, job.created_at)
+    super::walk_scope(job)
 }
 
 type LandedSet = std::collections::HashSet<(String, String)>;
@@ -1460,12 +1460,6 @@ mod tests {
             }
         }
 
-        fn unique_created_at() -> i64 {
-            static N: std::sync::atomic::AtomicI64 =
-                std::sync::atomic::AtomicI64::new(4_000_000_000);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-
         /// A job that ends leaves no try count and no landed copy in the process: settled as
         /// failed (the last transient stop), cancelled while it waits, or cancelled with a
         /// runner that died.
@@ -1492,14 +1486,7 @@ mod tests {
                     )
                     .unwrap()
                     .unwrap();
-                db.conn
-                    .execute(
-                        "UPDATE job_runs SET created_at = ?1 WHERE id = ?2",
-                        rusqlite::params![unique_created_at(), id],
-                    )
-                    .unwrap();
-                let created = db.jobs().run(id).unwrap().unwrap().created_at;
-                let scope = crate::maintenance::walk_scope(id, created);
+                let scope = crate::maintenance::walk_scope(&db.jobs().run(id).unwrap().unwrap());
                 let purge = format!("purge:{scope}");
                 count_try(&scope, "item:src/a.txt");
                 count_try(&purge, "v");
@@ -1571,13 +1558,6 @@ mod tests {
                             1,
                         )
                         .unwrap()
-                        .unwrap();
-                    // A scope of its own: a job that ends in another test forgets only its own.
-                    db.conn
-                        .execute(
-                            "UPDATE job_runs SET created_at = ?1 WHERE id = ?2",
-                            rusqlite::params![unique_created_at(), id],
-                        )
                         .unwrap();
                     db.jobs()
                         .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
