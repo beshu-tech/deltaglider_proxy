@@ -33,14 +33,19 @@ export function useDeltaEfficiency(
   minDeltas: number,
   opts: { enabled: boolean; progress: () => ScanProgress },
 ) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: qk.deltaEfficiency(bucket ?? '', minDeltas),
     queryFn: async () => {
+      const key = qk.deltaEfficiency(bucket ?? '', minDeltas);
+      // The last poll saw a scan: its report is fresh, whatever `cached` says.
+      const ranHere = (qc.getQueryData<Awaited<ReturnType<typeof fetchDeltaEfficiency>>>(key) as { scanning?: boolean } | undefined)?.scanning === true;
       let r = await fetchDeltaEfficiency(bucket ?? '', minDeltas);
       if ('scanning' in r && r.status === 'idle') {
         const started = await triggerDeltaEfficiencyScan(bucket ?? '');
         r = { ...r, scanning: true, status: 'scan_running', listed_keys: 0, job_id: started.job_id };
       }
+      if (!('scanning' in r) && ranHere) r = { ...r, cached: false };
       if ('scanning' in r && !r.scanning) throw new Error(r.error);
       if ('scanning' in r) {
         const seen = opts.progress();

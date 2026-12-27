@@ -166,3 +166,45 @@ test('an expired session sends the user to sign in', async () => {
   await clickScan(user);
   await waitFor(() => expect(onSessionExpired).toHaveBeenCalled());
 });
+
+// R38-6: the server answers cached:true for the report of the scan that the operator just ran; only a first answer from the cache is "cached".
+test('a scan that the operator started shows no "cached" chip when its report lands', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let polls = 0;
+  http.on('GET', GET, () => (++polls < 2
+    ? json(RUNNING, 202)
+    : json({ ...result('db-archive', [report('db-archive', 'nightly/', 'poor')]), cached: true })));
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  renderWithQuery(<DeltaEfficiencyPanel />);
+  await clickScan(user);
+  await act(() => vi.advanceTimersByTimeAsync(3100));
+  expect(await screen.findByText('1 of 1 folder needs a new reference')).toBeInTheDocument();
+  expect(screen.queryByText('cached')).toBeNull();
+});
+
+test('a report that the first answer took from the server cache shows the "cached" chip', async () => {
+  http.on('GET', GET, json({ ...result('db-archive', [report('db-archive', 'nightly/', 'poor')]), cached: true }));
+  const user = userEvent.setup();
+  renderWithQuery(<DeltaEfficiencyPanel />);
+  await clickScan(user);
+  expect(await screen.findByText('1 of 1 folder needs a new reference')).toBeInTheDocument();
+  expect(screen.getByText('cached')).toBeInTheDocument();
+});
+
+// R38-5: the help text names the sign that the Verify chip shows (a minus sign = smaller with DeltaGlider).
+test('the Verify help text describes the sign of the chip: minus = DeltaGlider helps', async () => {
+  http.on('GET', GET, json(result('db-archive', [report('db-archive', 'nightly/', 'poor')])));
+  http.on('POST', '/_/api/admin/diagnostics/delta-efficiency/verify', json({
+    bucket: 'db-archive', prefix: 'nightly/', reference_bytes: 1000, deltas: 5, passthrough_count: 0,
+    total_original_bytes: 5000, total_stored_bytes: 1000, true_savings_bytes: 4000, compression_ratio: 0.8, per_delta: [],
+  }));
+  const user = userEvent.setup();
+  renderWithQuery(<DeltaEfficiencyPanel />);
+  await clickScan(user);
+  await user.click(await screen.findByRole('button', { name: 'Verify true savings for nightly/' }));
+  expect(await screen.findByText('−80.0%')).toBeInTheDocument();
+  const help = screen.getByText(/This is a fast proxy metric/).parentElement as HTMLElement;
+  expect(help).toHaveTextContent(/A minus sign \(−\d+%\) means the prefix is smaller with DeltaGlider/);
+  expect(help).toHaveTextContent(/A plus sign \(\+\d+%\) means the prefix would be smaller without DeltaGlider/);
+  expect(help).not.toHaveTextContent(/positive/);
+});
