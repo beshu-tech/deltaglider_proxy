@@ -4,6 +4,14 @@
 
 ### Changed
 
+- The Event Log of the new interface now shows the next-try, delivered or checked time of a row below 900 px (UX hunt r38). Before, the time was only in the Occurred column, which a narrow window hides. A row with deliveries has a **Destinations** button: its dialog lists each destination with its status, its attempts, the next try and its error, as the classic interface does.
+- The classic Event Log shows "next try due now" when the time of the next try has passed (UX hunt r38). Before, it showed "next try 12s ago".
+- The help text of the Verify button in Compression Health now says what the chip shows (UX hunt r38). A minus sign (for example −79.8%) means that the folder is smaller with DeltaGlider. A plus sign means that it would be smaller without DeltaGlider. Before, the text called a saving "positive".
+- The classic Compression Health page no longer shows the "cached" chip on a scan that you started (UX hunt r38).
+- A restore that restored nothing no longer says that the page reloads to show the restored state (UX hunt r38). This holds for both interfaces.
+- The Add Destination dialog of the new interface changes the default name when you change the type, for example from `webhook` to `slack`, as long as you did not edit the name (UX hunt r38). The answer to Send Test Event now starts with "Destination <name>", so the name keeps its case.
+- The footer of the Buckets list in the new interface no longer counts a name with settings and no bucket as a bucket (UX hunt r38). It says, for example, "2 buckets · 1 name has settings and no bucket", as the classic interface does.
+- The classic Inspector says "Not supported" in its Tags section, as the new interface does (UX hunt r38). Before, it said "No tags available", which reads as "none set".
 - An event that no destination selected now shows "Not sent", and no longer "Delivered" (UX hunt r37). The event outbox answer has the new status `not_sent`, the new count `not_sent` (the `delivered` count no longer includes these events), and the filter `status=not_sent`. Which events go to which destination does not change.
 - The Credentials page of the new interface says that the bootstrap key signs as the IAM user that carries its key ID, for example `legacy-admin`. Before, it said that the key signs nothing while IAM users exist (UX hunt r37).
 - A running rule run now shows its newest failed object in the Replication and Jobs pages of the new interface, as "Latest failure: …" (UX hunt r37). `GET /_/api/admin/jobs/runs` fills `last_error` of a running rule run with this text.
