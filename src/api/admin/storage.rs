@@ -20,9 +20,19 @@ use crate::capacity::{capacity_status, CapacityInputs, CapacityStatus};
 use crate::multipart::Unfinished;
 
 /// Read the inputs of the decision from the running process. The spool is
-/// read with `would_refuse`: a poll never evicts cached files.
-fn status_now(state: &AdminState) -> CapacityStatus {
+/// read with `would_refuse`: a poll never evicts cached files. Whether it takes a file
+/// is the answer of `/_/ready` (one cached probe).
+async fn status_now(state: &AdminState) -> CapacityStatus {
     let engine = state.s3_state.engine.load();
+    let usable_engine = state.s3_state.engine.load_full();
+    let spool_usable = state
+        .s3_state
+        .backend_health
+        .spool_probe(
+            move || usable_engine.spool_usable(),
+            crate::api::handlers::SPOOL_READY_TIMEOUT,
+        )
+        .await;
     let watch = crate::disk_watch::installed();
     let reports = watch.as_ref().map(|w| w.last_reports()).unwrap_or_default();
     let spool_dir = engine.spool_dir().dir().display().to_string();
@@ -31,6 +41,7 @@ fn status_now(state: &AdminState) -> CapacityStatus {
         monitor_installed: watch.is_some(),
         reports_age_secs: watch.as_ref().and_then(|w| w.last_reports_age_secs()),
         spool_refusal: engine.spool_dir().would_refuse(),
+        spool_usable,
         spool_dir: &spool_dir,
         largest_file: engine.max_object_size(),
     })
@@ -65,7 +76,7 @@ pub async fn storage_status(
     crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: HeaderMap,
 ) -> Response {
-    let status = status_now(&state);
+    let status = status_now(&state).await;
     if super::auth::request_is_admin_gui(&state, &headers, connect_info.as_ref()) {
         Json(AdminView {
             status,

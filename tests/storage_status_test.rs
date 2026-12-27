@@ -415,3 +415,39 @@ async fn clear_cached_files_with_an_empty_cache_frees_nothing() {
         "{audit}"
     );
 }
+
+/// R33-5: a spool directory that cannot take a file is its own state, for the admin and the browser view.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unwritable_spool_directory_is_its_own_state() {
+    use std::os::unix::fs::PermissionsExt;
+    if common::running_as_root() {
+        common::root_skip("an_unwritable_spool_directory_is_its_own_state");
+        return;
+    }
+    let spool = tempfile::TempDir::new().unwrap();
+    let spool_path = spool.path().display().to_string();
+    let server = TestServer::builder()
+        .auth("SST5", "SST5SECRET")
+        .env("DGP_SPOOL_DIR", &spool_path)
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let (_, full) = settled(&admin, &ep).await;
+    assert_eq!(full["state"], "healthy", "{full}");
+    std::fs::set_permissions(spool.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+    // The probe answers for a few seconds from its last verdict.
+    let mut seen = Value::Null;
+    for _ in 0..60 {
+        let (_, v) = body(&admin, &ep).await;
+        seen = v;
+        if seen["state"] == "spool_unusable" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    std::fs::set_permissions(spool.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(seen["state"], "spool_unusable", "{seen}");
+    assert_eq!(seen["path"], spool_path, "{seen}");
+}

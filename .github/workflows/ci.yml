@@ -519,7 +519,8 @@ jobs:
                 sync_delete_keeps_remote_copies_of_unreadable_local_files \
                 rule_delete_that_cannot_persist_changes_nothing \
                 test_read_only_config_file_is_reported \
-                a_failed_rewrite_keeps_the_window'
+                a_failed_rewrite_keeps_the_window \
+                an_unwritable_spool_directory_is_its_own_state'
       - name: Stop MinIO
         if: always()
         run: docker rm -f minio-ci 2>/dev/null || true

@@ -40,7 +40,7 @@ pub use status::{
 };
 
 // Re-export for use by metrics module
-pub(crate) use status::get_peak_rss_bytes;
+pub(crate) use status::{get_peak_rss_bytes, SPOOL_READY_TIMEOUT};
 
 /// Application state shared across handlers
 #[cfg(test)]

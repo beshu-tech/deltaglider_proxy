@@ -295,6 +295,16 @@ pub fn resolve_backend_readiness(
 /// DB `locked`. Holders keep it for milliseconds; a wedged one for ever.
 const CONFIG_DB_READY_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Pure: an older health verdict of `healthy` does not stand beside a live probe that failed.
+fn agree_with_live_probe(backend: &str, backends: &mut std::collections::BTreeMap<String, String>) {
+    if backend_verdict_is_ready(backend) {
+        return;
+    }
+    for word in backends.values_mut().filter(|w| *w == "healthy") {
+        *word = backend.to_string();
+    }
+}
+
 /// Is this backend verdict good enough to serve traffic?
 fn backend_verdict_is_ready(verdict: &str) -> bool {
     matches!(verdict, "ready" | "degraded" | "cached")
@@ -456,7 +466,7 @@ fn config_db_word(mutex_word: &'static str, key_mismatch: bool) -> &'static str 
 
 /// How long `/_/ready` waits for the spool check before it calls the spool
 /// unusable.
-const SPOOL_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+pub(crate) const SPOOL_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The longest `/_/ready` takes: every check runs at the same time and a
 /// check that is not done by then counts as failed. A kubelet readiness
@@ -552,7 +562,7 @@ pub async fn readiness_check(
     let config_db = config_db_word(config_db_mutex, state.config_db_key_mismatch);
     let live = state.backend_health.snapshot();
     let verdicts: Vec<_> = live.values().map(|e| e.verdict.clone()).collect();
-    let backends = live
+    let mut backends: std::collections::BTreeMap<String, String> = live
         .into_iter()
         .map(|(name, e)| {
             let status = serde_json::to_value(&e.verdict)
@@ -564,6 +574,7 @@ pub async fn readiness_check(
         .collect();
     let backends_ok = live_backends_ready(&verdicts);
     let backend = if backends_ok { backend } else { "unreachable" };
+    agree_with_live_probe(backend, &mut backends);
     use crate::coordination::status::{readiness_word, IamSync};
     let coordination = state.coordination.bucket_proven();
     let iam_sync = match state.coordination.iam_sync() {
@@ -1792,6 +1803,35 @@ mod readiness_tests {
         fake.fail("LIST_BUCKETS", "/", 500, "InternalError", 100);
         let (code, _) = ready(&state).await;
         assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    /// R33-9: an old `healthy` verdict of the health loop does not stand next to a live probe that failed.
+    #[tokio::test]
+    async fn a_failed_live_probe_leaves_no_backend_healthy_in_the_same_answer() {
+        let (state, fake, backend) = s3_state().await;
+        state.backend_health.set_loop_interval(EVERY);
+        let old = std::time::Instant::now() - EVERY * 2;
+        state
+            .backend_health
+            .set_for_test(&[("default", &backend)], HealthVerdict::Healthy, old);
+        fake.fail("LIST_BUCKETS", "/", 500, "InternalError", 100);
+        let (code, Json(body)) = readiness_check(State(state.clone())).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body.backend, "unreachable");
+        assert_eq!(
+            body.backends.get("default").map(String::as_str),
+            Some("unreachable"),
+            "{:?}",
+            body.backends
+        );
+    }
+
+    #[test]
+    fn a_ready_probe_keeps_the_health_words() {
+        let mut backends =
+            std::collections::BTreeMap::from([("a".to_string(), "healthy".to_string())]);
+        agree_with_live_probe("degraded", &mut backends);
+        assert_eq!(backends["a"], "healthy");
     }
 
     #[test]

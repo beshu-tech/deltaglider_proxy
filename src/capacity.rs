@@ -28,7 +28,9 @@ pub struct CapacityInputs<'a> {
     /// Seconds since the reports were measured.
     pub reports_age_secs: Option<u64>,
     pub spool_refusal: Option<WouldRefuse>,
-    /// The spool directory, named when the refusal is by use.
+    /// The spool directory takes a new file (the check of `/_/ready`).
+    pub spool_usable: bool,
+    /// The spool directory, named when the refusal is by use or the directory is unusable.
     pub spool_dir: &'a str,
     /// The effective `max_object_size`.
     pub largest_file: u64,
@@ -72,6 +74,11 @@ pub enum CapacityStatus {
         disk: Option<DiskSpot>,
         measured_secs_ago: Option<u64>,
     },
+    /// The spool directory cannot take a file (permissions, a removed or read-only disk).
+    SpoolUnusable {
+        largest_file: u64,
+        path: String,
+    },
     BackendPaused {
         largest_file: u64,
         backends: Vec<PausedBackend>,
@@ -98,6 +105,7 @@ impl CapacityStatus {
             | Self::Healthy { largest_file }
             | Self::FillingUp { largest_file, .. }
             | Self::LargePaused { largest_file, .. }
+            | Self::SpoolUnusable { largest_file, .. }
             | Self::BackendPaused { largest_file, .. } => *largest_file,
         }
     }
@@ -107,6 +115,7 @@ impl CapacityStatus {
         let uploads_paused = matches!(
             self,
             Self::LargePaused { .. }
+                | Self::SpoolUnusable { .. }
                 | Self::BackendPaused {
                     large_uploads_paused: true,
                     ..
@@ -131,9 +140,15 @@ fn spot(r: &RoleReport) -> DiskSpot {
     }
 }
 
-/// Pure. Precedence: `BackendPaused`, `LargePaused`, `FillingUp`, `Healthy`.
+/// Pure. Precedence: `SpoolUnusable`, `BackendPaused`, `LargePaused`, `FillingUp`, `Healthy`.
 pub fn capacity_status(i: CapacityInputs<'_>) -> CapacityStatus {
     let largest_file = i.largest_file;
+    if !i.spool_usable {
+        return CapacityStatus::SpoolUnusable {
+            largest_file,
+            path: i.spool_dir.to_string(),
+        };
+    }
     let measured_secs_ago = i.reports_age_secs;
     let backends: Vec<PausedBackend> = i
         .reports
@@ -238,6 +253,7 @@ mod tests {
             monitor_installed: true,
             reports_age_secs: Some(7),
             spool_refusal: refused.then_some(WouldRefuse::Level),
+            spool_usable: true,
             spool_dir: "/live/spool",
             largest_file: 99,
         })
@@ -249,6 +265,7 @@ mod tests {
             CapacityStatus::Healthy { .. } => "healthy",
             CapacityStatus::FillingUp { .. } => "filling_up",
             CapacityStatus::LargePaused { .. } => "large_paused",
+            CapacityStatus::SpoolUnusable { .. } => "spool_unusable",
             CapacityStatus::BackendPaused { .. } => "backend_paused",
         }
     }
@@ -379,6 +396,7 @@ mod tests {
                 budget: 100,
                 used: 97,
             }),
+            spool_usable: true,
             spool_dir: "/live/spool",
             largest_file: 99,
         });
@@ -407,6 +425,32 @@ mod tests {
             panic!()
         };
         assert_eq!(measured_secs_ago, Some(7));
+    }
+
+    /// R33-5: a spool directory that cannot take a file is its own state, before any disk state.
+    #[test]
+    fn an_unusable_spool_is_its_own_state_and_pauses_the_browser_view() {
+        let r = [
+            report("spool", Level::Ok, 900),
+            report("backend:fs", Level::Critical, 1),
+        ];
+        let s = capacity_status(CapacityInputs {
+            reports: &r,
+            monitor_installed: true,
+            reports_age_secs: Some(7),
+            spool_refusal: None,
+            spool_usable: false,
+            spool_dir: "/live/spool",
+            largest_file: 99,
+        });
+        assert_eq!(
+            s,
+            CapacityStatus::SpoolUnusable {
+                largest_file: 99,
+                path: "/live/spool".into()
+            }
+        );
+        assert!(s.browser_view().uploads_paused);
     }
 
     #[test]
@@ -443,6 +487,7 @@ mod tests {
             monitor_installed: false,
             reports_age_secs: None,
             spool_refusal: refusal,
+            spool_usable: true,
             spool_dir: "/s",
             largest_file: 99,
         };
