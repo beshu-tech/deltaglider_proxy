@@ -176,10 +176,12 @@ const UploadRow = memo(function UploadRow({
         padding: `${SPACE.sm}px ${SPACE.md}px`,
         borderBottom: `1px solid ${borderColor}`,
         display: 'grid',
+        // One column that can shrink: a long name is cut inside the row, not widened past the card.
+        gridTemplateColumns: 'minmax(0, 1fr)',
         gap: SPACE.xs,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs, minWidth: 0 }}>
         {statusIcon(item.status, accentBlue, accentGreen, accentRed, borderColor, finalizingColor)}
         {/* Cut in the middle (no measuring: a queue can hold thousands of
             rows); keys of one batch differ at the end. */}
