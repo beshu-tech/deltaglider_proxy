@@ -1386,6 +1386,9 @@ async fn a_resume_after_a_busy_object_walks_no_page_twice() {
                 Visit::Busy("the budget is busy".into())
             } else if *key == self.stop_once && n == 1 {
                 Visit::Deferred("the spool disk is full".into())
+            } else if n > 1 && *key != self.stop_once {
+                // A second visit finds the object done.
+                Visit::Skipped
             } else {
                 Visit::Done { bytes: 1 }
             }
@@ -1434,6 +1437,121 @@ async fn a_resume_after_a_busy_object_walks_no_page_twice() {
     let c = walked.c;
     assert_eq!((c.done, c.failed, c.deferred), (1004, 0, 1), "{c:?}");
     assert_eq!(c.total, Some(1005));
+}
+
+/// R33-3: a re-encrypt or backfill that a throttle sent back to the queue counts the objects of
+/// every run. The redo of the stopped page meets the objects of the first run as already current:
+/// they stay counted as processed, and nothing counts twice.
+#[tokio::test]
+async fn a_resumed_walk_counts_the_objects_of_every_run() {
+    struct Idempotent {
+        stuck: &'static str,
+        seen: std::sync::Mutex<std::collections::HashSet<String>>,
+    }
+    impl ObjectVisitor for Idempotent {
+        async fn visit(
+            &self,
+            _engine: &Arc<crate::deltaglider::DynEngine>,
+            key: &str,
+            _listed: Option<crate::storage::ObjectVariant>,
+        ) -> Visit {
+            let mut seen = self.seen.lock().unwrap();
+            if key == self.stuck && !seen.contains("clear") {
+                return Visit::Unanswered(
+                    "Storage error: Backend throttled: head_object throttled (status=503)".into(),
+                );
+            }
+            if seen.insert(key.to_string()) {
+                Visit::Done { bytes: 10 }
+            } else {
+                Visit::Skipped
+            }
+        }
+    }
+    let e = env_own_spool(0).await;
+    store_foreign(&e.fake, 8);
+    let job = e.claim().await.unwrap();
+    let mut visitor = Idempotent {
+        stuck: "f-005.bin",
+        seen: Default::default(),
+    };
+    let stop = run_count_then_walk(
+        &e.db,
+        &e.state,
+        Holder::test("inst"),
+        &job,
+        "test job",
+        &mut visitor,
+    )
+    .await
+    .err()
+    .expect("the walk stops at the throttled object");
+    assert!(matches!(stop, Stop::FailedTransient(_)), "{stop:?}");
+    let row = e.db.lock().await.jobs().run(job.id).unwrap().unwrap();
+    // The five before the throttled object, and the two that ran next to it.
+    assert_eq!(row.counters.processed, 7, "{row:?}");
+    visitor.seen.lock().unwrap().insert("clear".into());
+    let walked = run_count_then_walk(
+        &e.db,
+        &e.state,
+        Holder::test("inst"),
+        &row,
+        "test job",
+        &mut visitor,
+    )
+    .await
+    .expect("the resumed walk ends");
+    let c = walked.c;
+    assert_eq!(
+        (c.done, c.skipped, c.failed, c.bytes),
+        (8, 0, 0, 80),
+        "{c:?}"
+    );
+    assert_eq!(c.total, Some(8));
+    let row = e.db.lock().await.jobs().run(job.id).unwrap().unwrap();
+    assert_eq!(
+        (row.counters.processed, row.counters.skipped),
+        (8, 0),
+        "{row:?}"
+    );
+}
+
+/// R33-3, a backfill on the job runner: the throttle sends it back to the queue, and the finished
+/// job counts all its objects as processed.
+#[tokio::test]
+async fn a_resumed_backfill_counts_all_its_objects_as_processed() {
+    let (engine, fake) = counted_engine().await;
+    store_foreign(&fake, 8);
+    let e = env_of(super::super::backfill::KIND, engine, fake);
+    e.fake.fail("GET", "b/f-005.bin", 503, "SlowDown", u32::MAX);
+    let job = e.claim().await.unwrap();
+    let id = job.id;
+    e.run(job).await;
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
+    assert_eq!(row.status, "queued", "{row:?}");
+    assert!(row.counters.processed >= 5, "{row:?}");
+    e.fake.clear_faults();
+    let later = current_unix_seconds() + 100_000;
+    let job =
+        e.db.lock()
+            .await
+            .jobs()
+            .oneoff_claim_next(None, "inst", later, 60)
+            .unwrap()
+            .expect("claimable once the wait is over");
+    e.run(job).await;
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
+    assert_eq!(row.status, "completed", "{row:?}");
+    assert_eq!(
+        (
+            row.counters.processed,
+            row.counters.skipped,
+            row.counters.failed,
+            row.counters.total
+        ),
+        (8, 0, 0, Some(8)),
+        "{row:?}"
+    );
 }
 
 /// A failed rewrite is the object's failure, except a retryable refusal of

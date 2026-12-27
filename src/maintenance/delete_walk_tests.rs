@@ -332,6 +332,63 @@ async fn a_delete_that_never_answers_fails_its_key_alone() {
     assert_eq!(keys, ["f/2.txt"], "{failures:?}");
 }
 
+/// R33-2: the note of a waiting delete job and the failure row of a key that never answers carry
+/// the storage chain, as the other job kinds do. The UI turns it into "the backend was busy"; the
+/// S3 code of the wire ("SlowDown: Please reduce your request rate.") says nothing of the cause.
+#[tokio::test]
+async fn a_throttled_delete_records_the_storage_chain_not_the_s3_code() {
+    let (e, fake) = env_on_s3(&["f/1.txt", "f/2.txt"]).await;
+    fake.fail("DELETE", "b/f/2.txt", 503, "SlowDown", u32::MAX);
+    let job = e.job(&["f/"], &[], None).await;
+    let stop = e.run(&job, LeaseAlive::always()).await.unwrap_err();
+    let note = stop.to_string();
+    assert!(
+        note.contains("Backend throttled") && !note.contains("Please reduce your request rate"),
+        "{note}"
+    );
+    for _ in 1..crate::jobs::MAX_UNFINISHED_TRIES {
+        let _ = e.run(&e.row(job.id).await, LeaseAlive::always()).await;
+    }
+    let failures =
+        e.db.lock()
+            .await
+            .jobs()
+            .oneoff_failures(job.id, 10)
+            .unwrap();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    let error = &failures[0].error;
+    assert!(
+        error.contains("Backend throttled") && !error.contains("Please reduce your request rate"),
+        "{error}"
+    );
+}
+
+/// R33-3: a delete job that a throttle sent back counts the keys of every run once.
+#[tokio::test]
+async fn a_resumed_delete_counts_the_keys_of_every_run() {
+    let (e, fake) = env_on_s3(&["f/1.txt", "f/2.txt", "f/3.txt", "f/4.txt"]).await;
+    fake.fail("DELETE", "b/f/3.txt", 503, "SlowDown", u32::MAX);
+    let job = e.job(&["f/"], &[], None).await;
+    let stop = e.run(&job, LeaseAlive::always()).await.unwrap_err();
+    assert!(matches!(stop, Stop::FailedTransient(_)), "{stop:?}");
+    let first = e.row(job.id).await.counters.processed;
+    assert!(first >= 2, "{first}");
+    fake.clear_faults();
+    e.run(&e.row(job.id).await, LeaseAlive::always())
+        .await
+        .unwrap();
+    let row = e.row(job.id).await;
+    assert_eq!(
+        (
+            row.counters.processed,
+            row.counters.skipped,
+            row.counters.failed
+        ),
+        (4, 0, 0),
+        "{row:?}"
+    );
+}
+
 /// A selected key that the first try deleted is not sent again, also after a restart (the answer
 /// is in the job row): a client that wrote it again between the tries keeps the new object, and
 /// the key counts once.

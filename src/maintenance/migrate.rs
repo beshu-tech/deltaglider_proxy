@@ -1996,10 +1996,9 @@ impl WalkStep for CopyStep<'_, '_> {
     async fn settle(&mut self, key: &String, done: CopyDone) -> Result<(), Stop> {
         let m = self.m;
         match done {
-            CopyDone::Skipped => self.c.skipped += 1,
+            CopyDone::Skipped => self.c.count_skipped(),
             CopyDone::Copied { bytes, adopted } => {
-                self.c.done += 1;
-                self.c.bytes += bytes;
+                self.c.count_done(bytes, self.recopy.recopies());
                 if adopted {
                     crate::storage::encrypting::conversion::ADOPTED_AFTER_CUTOFF.inc();
                     super::worker::record_adoption(

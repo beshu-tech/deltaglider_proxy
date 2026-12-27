@@ -1836,6 +1836,8 @@ pub(crate) struct Counters {
     pub deferred: i64,
     /// While a walk runs: the counts that its saved cursor covers.
     at_cursor: Option<CursorTally>,
+    /// Done and skipped outcomes that a resumed page meets again: they add nothing.
+    redo: i64,
 }
 
 impl Counters {
@@ -1857,22 +1859,49 @@ impl Counters {
         self.deferred = t.deferred;
     }
 
-    /// A walk starts or resumes: it redoes the page at its cursor, so counts go back to the cursor's.
+    /// A walk starts or resumes. It redoes the page at its cursor: the done and skipped counts that
+    /// the stopped run saved for that page stay, and the same number of outcomes of the redo add nothing.
     pub(crate) fn begin_walk(&mut self) {
-        if let Some(t) = self.at_cursor {
-            self.restore(t);
-        }
-        self.at_cursor = Some(self.tally());
+        self.redo = 0;
+        let Some(t) = self.at_cursor else {
+            self.at_cursor = Some(self.tally());
+            return;
+        };
+        self.redo = (self.done - t.processed).max(0) + (self.skipped - t.skipped).max(0);
+        self.failed = t.failed;
+        self.deferred = t.deferred;
     }
 
     /// The walk saved `token` as its cursor: the counts so far are covered.
     /// `None`: the walk is complete.
     pub(crate) fn pass_cursor(&mut self, token: Option<&str>) {
+        self.redo = 0;
         self.at_cursor = token.map(|_| self.tally());
+    }
+
+    /// One object done, with its bytes. `redone`: a redo meets an object that it did before as done
+    /// again (a migrate copies the page again), so it adds nothing while `redo` lasts.
+    pub(crate) fn count_done(&mut self, bytes: i64, redone: bool) {
+        if redone && self.redo > 0 {
+            self.redo -= 1;
+        } else {
+            self.done += 1;
+            self.bytes += bytes;
+        }
+    }
+
+    /// One object skipped (not counted again when a redo meets it).
+    pub(crate) fn count_skipped(&mut self) {
+        if self.redo > 0 {
+            self.redo -= 1;
+        } else {
+            self.skipped += 1;
+        }
     }
 
     /// The walk starts again at page 0: every object counts anew.
     pub(crate) fn restart_walk(&mut self) {
+        self.redo = 0;
         self.restore(CursorTally::default());
         self.at_cursor = Some(CursorTally::default());
     }
@@ -1901,6 +1930,7 @@ impl Counters {
             bytes: job.counters.bytes,
             deferred: job.counters.deferred,
             at_cursor: job.counters.at_cursor,
+            redo: 0,
         }
     }
 }
@@ -2141,10 +2171,23 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
     }
 
     async fn settle_aside(&mut self, key: &String, done: Visit) -> Result<(), Stop> {
+        // The redo meets these objects as skipped: they count now, and the redo adds nothing.
         match done {
-            Visit::Adopted { .. } => self.keep_adoption(key).await,
-            Visit::Relocated { .. } => {
+            Visit::Adopted { bytes } => {
+                self.c.count_done(bytes, false);
+                self.keep_adoption(key).await
+            }
+            Visit::Relocated { bytes } => {
+                self.c.count_done(bytes, false);
                 self.keep_relocation().await;
+                Ok(())
+            }
+            Visit::Done { bytes } => {
+                self.c.count_done(bytes, false);
+                Ok(())
+            }
+            Visit::Skipped => {
+                self.c.count_skipped();
                 Ok(())
             }
             _ => Ok(()),
@@ -2210,23 +2253,18 @@ impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
 
     async fn settle(&mut self, key: &String, visit: Visit) -> Result<(), Stop> {
         match visit {
-            Visit::Done { bytes } => {
-                self.c.done += 1;
-                self.c.bytes += bytes;
-            }
+            Visit::Done { bytes } => self.c.count_done(bytes, false),
             Visit::Adopted { bytes } => {
-                self.c.done += 1;
-                self.c.bytes += bytes;
+                self.c.count_done(bytes, false);
                 self.keep_adoption(key).await?;
             }
             Visit::Relocated { bytes } => {
-                self.c.done += 1;
-                self.c.bytes += bytes;
+                self.c.count_done(bytes, false);
                 self.keep_relocation().await;
             }
-            Visit::Skipped => self.c.skipped += 1,
+            Visit::Skipped => self.c.count_skipped(),
             Visit::Changed => {
-                self.c.skipped += 1;
+                self.c.count_skipped();
                 record_changed(self.db, self.job, key).await?;
             }
             Visit::Failed(reason) => {

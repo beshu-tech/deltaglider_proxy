@@ -814,6 +814,34 @@ async fn a_resumed_copy_counts_each_object_once() {
     );
 }
 
+/// R33-3: a resumed copy never counts fewer copies than the run before it saved. A second throttle
+/// early in the redone page, or a cancel there, leaves the copies of the first run counted.
+#[tokio::test]
+async fn a_resumed_copy_keeps_the_copies_of_the_run_before() {
+    let e = env_with("stage", 40, false).await;
+    throttled_copy_stop(&e).await;
+    let first = e.row().await.counters.processed;
+    assert!(first >= 20, "{first}");
+    e.fake.clear_faults();
+    e.fake
+        .fail("COPY", "t/run/k-002", 503, "SlowDown", u32::MAX);
+    let row = e.row().await;
+    let mut c = Counters::of(&row);
+    let err = e.run_of(&row).copy(&mut c).await.unwrap_err();
+    assert!(matches!(err, Stop::FailedTransient(_)), "{err:?}");
+    let second = e.row().await.counters;
+    assert_eq!(second.processed, first, "{second:?}");
+    e.fake.clear_faults();
+    let row = e.row().await;
+    let mut c = Counters::of(&row);
+    e.run_of(&row).copy(&mut c).await.unwrap();
+    assert_eq!(
+        (c.done, c.skipped, c.failed, c.total),
+        (40, 0, 0, Some(40)),
+        "{c:?}"
+    );
+}
+
 /// The staged copies that a cancelled migrate removes: a throttled DELETE is no failure of the
 /// copy. The sweep asks again, and the copy goes.
 #[tokio::test(start_paused = true)]

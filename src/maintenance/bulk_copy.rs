@@ -637,7 +637,7 @@ async fn copy_one(
                 return (ItemOutcome::AlreadyMoved, 0);
             }
             return (
-                ItemOutcome::Failed(format!("head {src_bucket}/{src_key}: {e}")),
+                ItemOutcome::Failed(format!("could not read {src_bucket}/{src_key}: {e}")),
                 0,
             );
         }
@@ -1411,6 +1411,59 @@ mod tests {
             );
             assert!(engine.head("b", "moved/a.txt").await.is_ok());
             assert!(engine.head("b", "moved/b.txt").await.is_ok(), "b is copied");
+        }
+
+        /// R33-3: a copy job that a throttle sent back counts the objects of every run once.
+        #[tokio::test]
+        async fn a_resumed_copy_job_counts_every_object_once() {
+            let (engine, fake) = s3_engine().await;
+            for k in ["src/a.txt", "src/b.txt", "src/c.txt"] {
+                engine
+                    .store(Admitted::for_test(), "b", k, b"x", None, Default::default())
+                    .await
+                    .unwrap();
+            }
+            let items = vec![
+                item("src/a.txt", "a.txt"),
+                item("src/b.txt", "b.txt"),
+                item("src/c.txt", "c.txt"),
+            ];
+            let p = transfer("copied/", items);
+            let state = AppState::for_tests(engine);
+            let rig = Rig::new(&state, &p).await;
+            for op in ["PUT", "COPY"] {
+                fake.fail(op, "copied/b.txt", 503, "SlowDown", u32::MAX);
+            }
+            let first = rig.run().await;
+            assert!(matches!(first, Err(Stop::FailedTransient(_))), "{first:?}");
+            fake.clear_faults();
+            rig.run().await.unwrap();
+            let row = rig.db.lock().await.jobs().run(rig.id).unwrap().unwrap();
+            assert_eq!(
+                (
+                    row.counters.processed,
+                    row.counters.skipped,
+                    row.counters.failed
+                ),
+                (3, 0, 0),
+                "{row:?}"
+            );
+        }
+
+        /// R33-7: the failure text of an unreadable source does not start with the verb of the request.
+        #[tokio::test]
+        async fn the_failure_of_an_unreadable_source_starts_with_plain_words() {
+            let (engine, _fake) = s3_engine().await;
+            let p = transfer("copied/", vec![item("src/gone.txt", "gone.txt")]);
+            let state = AppState::for_tests(engine);
+            let done = page(&state, &p, false).await;
+            let ItemOutcome::Failed(text) = &done.outcomes[0] else {
+                panic!("{:?}", done.outcomes)
+            };
+            assert!(
+                text.starts_with("could not read b/src/gone.txt: "),
+                "{text}"
+            );
         }
 
         /// A page done again after a restart: with `no_overwrite`, a

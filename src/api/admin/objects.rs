@@ -1250,12 +1250,11 @@ pub(crate) async fn run_bulk_delete(
                 DeleteOutcome::Deleted(_) | DeleteOutcome::NotFound => KeyOutcome::Deleted,
                 DeleteOutcome::Skipped => KeyOutcome::Skipped,
                 DeleteOutcome::Failed(e) => {
-                    let unanswered = crate::transfer::CopyClass::of_engine(&e).backend_unanswered();
-                    let text = crate::api::S3Error::from(e).to_string();
-                    if unanswered {
-                        KeyOutcome::Unanswered(text)
+                    if crate::transfer::CopyClass::of_engine(&e).backend_unanswered() {
+                        // The storage chain, as every other job kind records it: the UI turns it into a plain cause.
+                        KeyOutcome::Unanswered(e.to_string())
                     } else {
-                        KeyOutcome::Failed(text)
+                        KeyOutcome::Failed(crate::api::S3Error::from(e).to_string())
                     }
                 }
                 DeleteOutcome::Changed => KeyOutcome::Changed,
