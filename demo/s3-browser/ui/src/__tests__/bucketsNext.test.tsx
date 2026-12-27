@@ -120,14 +120,15 @@ test('the list: a row per bucket and per stored settings of a missing bucket, wi
   const orphan = screen.getByRole('link', { name: 'old-logs' }).closest('tr') as HTMLElement;
   expect(orphan).toHaveTextContent('No bucket');
   expect(within(orphan).queryByRole('button', { name: 'old-logs Menu' })).toBeNull();
-  expect(screen.getByText('3 buckets')).toBeInTheDocument();
+  // R38-12: the row of settings with no bucket is no bucket; the footer names it as the classic page does.
+  expect(screen.getByText('2 buckets · 1 name has settings and no bucket')).toBeInTheDocument();
 });
 
 test('the filter and the backend are the URL’s; an old ?bucket= link opens the page of the bucket', async () => {
   const { unmount } = screenOf(list('?q=scr'));
   await screen.findByRole('link', { name: 'scratch' });
   expect(screen.queryByRole('link', { name: 'releases' })).toBeNull();
-  expect(screen.getByText('1 of 3 buckets')).toBeInTheDocument();
+  expect(screen.getByText('1 of 2 buckets')).toBeInTheDocument();
   await userEvent.setup().clear(screen.getByRole('searchbox', { name: 'Filter buckets' }));
   expect(navigate).toHaveBeenLastCalledWith('/_/admin/storage/buckets?ui=next', { replace: true });
   unmount();

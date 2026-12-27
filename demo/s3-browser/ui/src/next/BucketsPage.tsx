@@ -22,7 +22,7 @@ import { qk } from '../queries/keys';
 import { createBucket, deleteBucket } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { about, ESTIMATE_NOTE, NOT_SCANNED } from '../usageCounter';
-import { formatBytes, listCount, quantity } from '../utils';
+import { formatBytes, quantity } from '../utils';
 import { ActionRow, BoxedGroup, EmptyRow, EntryRow, PropertyRow, RadioRows, SelectRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
@@ -60,6 +60,7 @@ import {
   quotaText,
   quotaUseText,
   ratioInput,
+  bucketsFooter,
   savingsOf,
   sizeText,
   visibleBuckets,
@@ -313,7 +314,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
         ) : (
           <>
             <DataTable label="Buckets" columns={columns} rows={rows} rowKey={(r) => r.name} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />
-            <p className="next-caption next-caption--list">{listCount(rows.length, all.length, 'bucket')}</p>
+            <p className="next-caption next-caption--list">{bucketsFooter(rows, all)}</p>
           </>
         )}
       </>

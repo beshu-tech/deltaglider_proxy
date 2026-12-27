@@ -6,8 +6,8 @@ import type { StatusTone } from '../kit/Status';
 import type { JobRow } from '../jobsView';
 import { filterItems } from '../masterDetailFilter';
 import { about, counterOf, NOT_SCANNED, type Counter } from '../usageCounter';
-import { formatBytes, quantity as plural } from '../utils';
-import { leftoverSentence } from '../bucketLeftovers';
+import { formatBytes, listCount, quantity as plural } from '../utils';
+import { leftoverCountText, leftoverSentence } from '../bucketLeftovers';
 import { listSort, listSortValue } from './listQuery';
 import { bucketSavingsText } from './objectsView';
 import { fieldSentence } from './usersView';
@@ -65,6 +65,12 @@ export function bucketRows(origins: readonly Origin[], policies: AdminConfig['bu
     if (!known.has(name) && p) rows.push({ ...bucketRow({ name, backend_name: p.backend ?? null }, p, undefined), missing: true });
   }
   return rows;
+}
+
+/** The line under the list: the buckets shown out of all (settings with no bucket are no bucket), then the names that have settings and no bucket. */
+export function bucketsFooter(shown: readonly BucketRow[], all: readonly BucketRow[]): string {
+  const real = (rows: readonly BucketRow[]) => rows.filter((r) => !r.missing).length;
+  return listCount(real(shown), real(all), 'bucket') + leftoverCountText(shown.length - real(shown));
 }
 
 /** The public prefixes of stored settings, as the wire spells them. */
