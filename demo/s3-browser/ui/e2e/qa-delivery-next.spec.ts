@@ -154,7 +154,7 @@ test('an upload reaches the receiver with its header; with delivery off nothing 
   // A test event goes out while delivery is off, with the stored header.
   await page.getByRole('button', { name: `${HOOK} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Send Test Event' }).click();
-  await expect(page.getByText(`${HOOK} took the test event`)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(`Destination ${HOOK} took the test event`)).toBeVisible({ timeout: 15_000 });
   const probe = received.find((r) => r.body.event?.kind === 'DeliveryTest');
   expect(probe?.auth).toBe(TOKEN);
 

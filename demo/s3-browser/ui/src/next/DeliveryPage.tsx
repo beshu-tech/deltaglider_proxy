@@ -233,8 +233,8 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
   const sendTest = async (d: Destination) => {
     const failed = await attempt(async () => {
       const answer = await testEventDestination(d.name);
-      if (!answer.ok) throw new Error(`${d.name} did not take the test event: ${shortError(answer.error ?? 'no reason given')}`);
-      toast({ title: `${d.name} took the test event` });
+      if (!answer.ok) throw new Error(`Destination ${d.name} did not take the test event: ${shortError(answer.error ?? 'no reason given')}`);
+      toast({ title: `Destination ${d.name} took the test event` });
     }, 'The proxy did not send the test event');
     if (failed) toast({ title: failed });
   };

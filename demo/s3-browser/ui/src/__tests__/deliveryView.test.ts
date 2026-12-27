@@ -8,6 +8,7 @@ import {
   destinationEffect,
   destinationErrors,
   destinationFormOf,
+  destinationFormOfType,
   destinationLines,
   destinationOf,
   effectiveTick,
@@ -183,6 +184,7 @@ describe('deliveryView: the destination form keeps stored secrets out of the for
 
   test('a new destination gets the first free name, and every selection field round-trips', () => {
     expect(destinationFormOf(null, ['webhook', 'webhook-2']).name).toBe('webhook-3');
+    expect(destinationFormOf(null, ['slack']).name).toBe('webhook');
     const d = hook({ events: ['ObjectDeleted', 'ObjectCreated'], select: { bucket: 'releases', prefix: 'app/', include: ['**/*.zip'], exclude: ['**/tmp/**'] } });
     expect(destinationOf(destinationFormOf(d))).toEqual({ ...d, events: ['ObjectCreated', 'ObjectDeleted'] });
   });
@@ -488,4 +490,19 @@ test('the local receivers subtitle stays short for many destinations', () => {
   expect(localReceiversSubtitle(true, ['a'])).toBe('a posts to http:// or a local address: change or remove it before you turn this off');
   expect(localReceiversSubtitle(false, many)).toBe('Only https:// URLs on public addresses');
   expect(localReceiversSubtitle(true, [])).toMatch(/^URLs on http:\/\/ and on private/);
+});
+
+describe('R38-10: the type of a new destination moves its default name', () => {
+  test('an untouched default name follows the type, with the first free number', () => {
+    const f = destinationFormOf(null, []);
+    expect(destinationFormOfType(f, 'slack', []).name).toBe('slack');
+    expect(destinationFormOfType(destinationFormOfType(f, 'slack', []), 'webhook', []).name).toBe('webhook');
+    expect(destinationFormOfType(f, 'slack', ['slack', 'slack-2']).name).toBe('slack-3');
+    expect(destinationFormOfType(destinationFormOf(null, ['webhook']), 'slack', ['webhook']).name).toBe('slack');
+  });
+  test('a name that the user wrote stays', () => {
+    const f = { ...destinationFormOf(null, []), name: 'release-alerts' };
+    expect(destinationFormOfType(f, 'slack', []).name).toBe('release-alerts');
+    expect(destinationFormOfType(f, 'slack', []).type).toBe('slack');
+  });
 });

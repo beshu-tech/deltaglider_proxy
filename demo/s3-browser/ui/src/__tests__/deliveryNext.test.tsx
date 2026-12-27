@@ -301,11 +301,22 @@ test('Send Test Event posts the saved name alone, and shows the answer', async (
   http.on('POST', TEST, json({ ok: true }));
   view();
   await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Send Test Event' }));
-  expect(await screen.findByText('ci-hook took the test event')).toBeInTheDocument();
+  expect(await screen.findByText('Destination ci-hook took the test event')).toBeInTheDocument();
   expect(http.callsTo('POST', TEST)[0].body).toEqual({ destination: 'ci-hook' });
   http.on('POST', TEST, json({ ok: false, error: 'webhook ci-hook: webhook returned HTTP 502 Bad Gateway' }));
   await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Send Test Event' }));
-  expect(await screen.findByText(/ci-hook did not take the test event: webhook ci-hook: webhook returned HTTP 502/)).toBeInTheDocument();
+  expect(await screen.findByText(/Destination ci-hook did not take the test event: webhook ci-hook: webhook returned HTTP 502/)).toBeInTheDocument();
+});
+
+// R38-11: the name of a destination is an identifier; a plain word must not get a capital in the toast.
+test('a destination named with a plain lower-case word keeps its case in the test-event answer', async () => {
+  const user = userEvent.setup();
+  stored = { body: { event_delivery: { enabled: true, destinations: [{ name: 'slackdead', type: 'slack', url: MASK }] } }, version: 1 };
+  http.on('POST', TEST, json({ ok: false, error: 'slack slackdead: The host name was not found.' }));
+  view();
+  await user.click(within(await openMenu('slackdead')).getByRole('menuitem', { name: 'Send Test Event' }));
+  expect(await screen.findByText(/Destination slackdead did not take the test event: slack slackdead: The host name was not found/)).toBeInTheDocument();
+  expect(screen.queryByText(/Slackdead/)).toBeNull();
 });
 
 test('Send Test Event of a destination that another admin removed says so and the row goes (R20 gone class)', async () => {
@@ -410,6 +421,23 @@ test('the Attempts and Slack URL captions say what the server does', async () =>
   await user.click(within(add).getByRole('radio', { name: /Slack/ }));
   expect(within(add).getByText(/the config file on the proxy holds it as typed/)).toBeInTheDocument();
   expect(add).not.toHaveTextContent(/stores it masked/);
+});
+
+test('Add Destination: the type moves an untouched default name; a typed name stays (R38-10)', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Add Destination…' }));
+  const add = await screen.findByRole('dialog', { name: 'Add Destination' });
+  const name = within(add).getByRole('textbox', { name: 'Name' });
+  expect(name).toHaveValue('webhook');
+  await user.click(within(add).getByRole('radio', { name: /Slack/ }));
+  expect(name).toHaveValue('slack');
+  await user.click(within(add).getByRole('radio', { name: /Webhook/ }));
+  expect(name).toHaveValue('webhook');
+  await user.clear(name);
+  await user.type(name, 'release-alerts');
+  await user.click(within(add).getByRole('radio', { name: /Slack/ }));
+  expect(name).toHaveValue('release-alerts');
 });
 
 test('an Add whose name another admin took in the meantime says so and keeps the dialog', async () => {

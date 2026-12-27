@@ -219,10 +219,22 @@ export interface DestinationForm {
 
 const stored = (v: string | undefined) => v === SECRET_MASK;
 
+/** The name that a new destination of `type` starts with: the type, or the type with the first free number. */
+const defaultDestinationName = (type: DestinationForm['type'], taken: readonly string[]) => {
+  let name: string = type;
+  for (let n = 2; taken.includes(name); n++) name = `${type}-${n}`;
+  return name;
+};
+
+/** The form of a new destination after its type changed: a name that is still the default of the old type becomes the default of the new one. */
+export function destinationFormOfType(f: DestinationForm, type: DestinationForm['type'], taken: readonly string[]): DestinationForm {
+  const untouched = f.name === defaultDestinationName(f.type, taken);
+  return { ...f, type, name: untouched ? defaultDestinationName(type, taken) : f.name };
+}
+
 /** The form of a stored destination (null: a new one, named `<type>`, `<type>-2`, …). A stored secret never enters the form. */
 export function destinationFormOf(d: Destination | null, taken: readonly string[] = []): DestinationForm {
-  let name = d?.name ?? 'webhook';
-  for (let n = 2; !d && taken.includes(name); n++) name = `webhook-${n}`;
+  const name = d?.name ?? defaultDestinationName('webhook', taken);
   const slack = d?.type === 'slack';
   const sel = d?.select ?? {};
   return {

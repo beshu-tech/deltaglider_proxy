@@ -13,6 +13,7 @@ import {
   destinationEffect,
   destinationErrors,
   destinationFormOf,
+  destinationFormOfType,
   destinationOf,
   headerErrors,
   tuningEffect,
@@ -127,7 +128,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
         <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} describedBy={ids.name} isInvalid={Boolean(err('name'))} />
       </BoxedGroup>
       <BoxedGroup title="Type">
-        <RadioRows label="Type" value={form.type} onChange={set('type')} options={TYPES} />
+        <RadioRows label="Type" value={form.type} onChange={held ? set('type') : (t) => { setForm((f) => destinationFormOfType(f, t, others)); s.setError(null); }} options={TYPES} />
       </BoxedGroup>
       {webhook ? (
         <>
