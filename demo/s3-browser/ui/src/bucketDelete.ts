@@ -4,6 +4,8 @@
  * label and the confirm text.
  */
 
+import { leftoverSentence } from './bucketLeftovers';
+
 /** Objects the probe lists at most: enough to say "not empty", cheap to ask. */
 export const BUCKET_PROBE_CAP = 100;
 /** A probe that has not answered by then counts as failed. */
@@ -24,9 +26,10 @@ export function deleteMenuEntry(probe: BucketObjectCount | undefined): { label: 
 }
 
 /** The confirm text. Only a probe that answered "0 objects" may say "empty". */
-export function deleteConfirmText(probe: BucketObjectCount | undefined): string {
-  if (probe?.state === 'known' && probe.count === 0) return 'The bucket is empty. Deleting it cannot be undone.';
-  return 'The contents of this bucket could not be checked. The proxy deletes only an empty bucket, and deleting it cannot be undone.';
+export function deleteConfirmText(probe: BucketObjectCount | undefined, policy?: Parameters<typeof leftoverSentence>[0]): string {
+  const kept = policy ? ` ${leftoverSentence(policy)}` : '';
+  if (probe?.state === 'known' && probe.count === 0) return `The bucket is empty.${kept} Deleting it cannot be undone.`;
+  return `The contents of this bucket could not be checked. The proxy deletes only an empty bucket.${kept} Deleting it cannot be undone.`;
 }
 
 /**

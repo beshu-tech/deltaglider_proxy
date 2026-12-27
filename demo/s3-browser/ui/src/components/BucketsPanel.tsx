@@ -67,6 +67,7 @@ import type { EffectiveEncryption } from '../adminApi';
 import { listCount, numericCompare } from '../utils';
 import { filterItems } from '../masterDetailFilter';
 import ListFilter from './ListFilter';
+import { leftoverCountText } from '../bucketLeftovers';
 import { BUCKET_SETTINGS_PARAM, parseAdminQuery } from '../urlState';
 import { focusWhenPresent } from '../kit/focus';
 
@@ -429,6 +430,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
         <Text type="secondary" style={{ display: 'block', fontSize: 13 }}>
           {listCount(shownReal.length, sortedReal.length, 'bucket') +
             (overrideCount > 0 ? ` · ${overrideCount} with custom settings` : ', all on defaults') +
+            leftoverCountText(orphanRows.filter((r) => r.name).length) +
             '. Click a bucket to edit its settings.'}
         </Text>
 

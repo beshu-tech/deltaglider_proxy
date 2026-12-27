@@ -288,6 +288,25 @@ test('a name with stored settings and no bucket: the page says so and offers no 
   expect(screen.queryByRole('button', { name: 'Delete Bucket…' })).toBeNull();
 });
 
+test('R36-2: a name with settings and no bucket makes no encryption claim', async () => {
+  screenOf(detail('old-logs'));
+  await screen.findByText('No bucket named old-logs exists. These settings apply when it is created');
+  expect(screen.queryByText('Encryption')).toBeNull();
+  expect(screen.queryByText(/Encryption unknown|backend that is not defined/)).toBeNull();
+});
+
+test('R36-1: Delete Bucket names the settings that stay, and a public bucket is public again at once', async () => {
+  const user = userEvent.setup();
+  http.on('GET', /^\/releases\/?\?/, () => xml('<ListBucketResult><KeyCount>0</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>'));
+  screenOf(list());
+  await user.click(await screen.findByRole('button', { name: 'releases Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete Bucket…' }));
+  const ask = screen.getByRole('alertdialog', { name: /Delete Bucket releases/ });
+  await waitFor(() => expect(ask).toHaveTextContent('The bucket is empty.'));
+  expect(ask).toHaveTextContent('Its settings stay (a quota of 10.0 GiB).');
+  expect(ask).toHaveTextContent('A new bucket with this name gets them and is public under builds/ at once');
+});
+
 test('an unknown name: the page says it does not exist', async () => {
   screenOf(detail('nope'));
   expect(await screen.findByRole('heading', { name: 'No Bucket Named “nope”' })).toBeInTheDocument();

@@ -53,7 +53,7 @@ import {
   compressionChoice,
   compressionValue,
   encryptionExtraRows,
-  hasStoredSettings,
+  storedSettings,
   parseBucketsQuery,
   publicPrefixes,
   quotaInput,
@@ -331,7 +331,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
       {creating && <NewBucketFlow navigate={navigate} onClose={() => onCreatingChange(false)} onSessionExpired={onSessionExpired} />}
       <DeleteBucketDialog
         bucket={deleting}
-        hasSettings={Boolean(deleting) && hasStoredSettings(config.data?.bucket_policies, deleting ?? '')}
+        settings={deleting ? storedSettings(config.data?.bucket_policies, deleting) : undefined}
         counted={exactCount(all?.find((r) => r.name === deleting)?.usage)}
         onCancel={() => setDeleting(null)}
         remove={remove}
@@ -643,17 +643,20 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
         <TextSettingRow label="Quota in GiB" stored={quotaText(s.quota_bytes)} setting={quota} check={(t) => (quotaInput(t).ok ? undefined : (quotaInput(t) as { error: string }).error)} placeholder="No quota" mono noteId={notes.quota} onProblem={report.quota} />
       </BoxedGroup>
 
-      <BoxedGroup level={2} title="Encryption" captionId={notes.enc} caption={encReason ?? (eff ? undefined : enc.tooltip)}>
-        <PropertyRow label="New Writes" value={enc.label} />
-        {encryptionExtraRows(row.effective).map((r) => (
-          <PropertyRow key={r.label} label={r.label} value={r.value} mono={r.label !== 'ETags'} />
-        ))}
-        {eff?.conversion?.run && <ConversionRow bucket={name} view={eff.conversion} backend={eff.backend} capability={capability} onSessionExpired={onSessionExpired} />}
-        {eff && !eff.key_env && <ActionRow label="Change Encryption…" onPress={() => setEncrypting('change')} />}
-        {eff && ownKey && !eff.key_env && (
-          <ActionRow label="Rotate Key…" onPress={() => setEncrypting('rotate')} isDisabled={rotateReason !== null} describedBy={rotateReason ? notes.rotate : undefined} />
-        )}
-      </BoxedGroup>
+      {/* A name with no bucket has no encryption state: the group makes no claim. */}
+      {!row.missing && (
+        <BoxedGroup level={2} title="Encryption" captionId={notes.enc} caption={encReason ?? (eff ? undefined : enc.tooltip)}>
+          <PropertyRow label="New Writes" value={enc.label} />
+          {encryptionExtraRows(row.effective).map((r) => (
+            <PropertyRow key={r.label} label={r.label} value={r.value} mono={r.label !== 'ETags'} />
+          ))}
+          {eff?.conversion?.run && <ConversionRow bucket={name} view={eff.conversion} backend={eff.backend} capability={capability} onSessionExpired={onSessionExpired} />}
+          {eff && !eff.key_env && <ActionRow label="Change Encryption…" onPress={() => setEncrypting('change')} />}
+          {eff && ownKey && !eff.key_env && (
+            <ActionRow label="Rotate Key…" onPress={() => setEncrypting('rotate')} isDisabled={rotateReason !== null} describedBy={rotateReason ? notes.rotate : undefined} />
+          )}
+        </BoxedGroup>
+      )}
       {eff && ownKey && !eff.key_env && rotateReason && <p id={notes.rotate} className="next-caption">{rotateReason}</p>}
       {eff && eff.source === 'bucket' && eff.legacy_key_id && (
         <LegacyKeyGroup owner={`bucket ${name}`} backend={eff.backend} bucket={name} legacyKeyId={eff.legacy_key_id} readOnly={Boolean(eff.key_env)} clear={clearLegacy} />
@@ -762,7 +765,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
       {adding && <AddPrefixDialog bucket={name} existing={prefixes} add={addPrefix} onClose={() => setAdding(false)} onSessionExpired={onSessionExpired} />}
       <DeleteBucketDialog
         bucket={deleting ? name : null}
-        hasSettings={hasStoredSettings(config.data?.bucket_policies, name)}
+        settings={storedSettings(config.data?.bucket_policies, name)}
         counted={exactCount(row.usage)}
         onCancel={() => setDeleting(false)}
         remove={remove}

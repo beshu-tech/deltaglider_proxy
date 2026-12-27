@@ -7,6 +7,7 @@ import type { JobRow } from '../jobsView';
 import { filterItems } from '../masterDetailFilter';
 import { about, counterOf, NOT_SCANNED, type Counter } from '../usageCounter';
 import { formatBytes, quantity as plural } from '../utils';
+import { leftoverSentence } from '../bucketLeftovers';
 import { listSort, listSortValue } from './listQuery';
 import { bucketSavingsText } from './objectsView';
 import { fieldSentence } from './usersView';
@@ -252,15 +253,15 @@ export function newBucketNameError(name: string, existing: readonly string[], ru
 
 /** The body of Delete Bucket, from the count of a small listing; `counted` is the running counter of the bucket, when known. */
 export type ContentCheck = { state: 'checking' } | { state: 'known'; count: number; truncated: boolean } | { state: 'error' };
-export function deleteBucketText(name: string, check: ContentCheck, hasSettings: boolean, counted?: number): { text: string; blocked: boolean } {
-  const kept = hasSettings ? '. Its settings stay: a new bucket with this name gets them' : '';
+export function deleteBucketText(name: string, check: ContentCheck, policy: Policy | undefined, counted?: number): { text: string; blocked: boolean } {
+  const kept = policy ? ` ${leftoverSentence(policy)}` : '';
   switch (check.state) {
     case 'checking':
       return { text: `Checking whether ${name} is empty…`, blocked: true };
     case 'error':
-      return { text: `The contents of the bucket could not be checked. The proxy deletes only an empty bucket${kept}. This cannot be undone`, blocked: false };
+      return { text: `The contents of the bucket could not be checked. The proxy deletes only an empty bucket.${kept} This cannot be undone`, blocked: false };
     case 'known':
-      if (check.count === 0) return { text: `The bucket is empty${kept}. This cannot be undone`, blocked: false };
+      if (check.count === 0) return { text: `The bucket is empty.${kept} This cannot be undone`, blocked: false };
       return {
         // The listing stops at a cap: the counter of the bucket page gives the number that page shows.
         text: `${name} holds ${check.truncated ? (counted !== undefined && counted >= check.count ? plural(counted, 'object') : `${check.count} or more objects`) : plural(check.count, 'object')}. The proxy deletes only an empty bucket: delete or move the objects first`,
@@ -269,9 +270,9 @@ export function deleteBucketText(name: string, check: ContentCheck, hasSettings:
   }
 }
 
-/** Whether stored settings exist for the bucket (a policy, even all defaults). */
-export function hasStoredSettings(policies: AdminConfig['bucket_policies'] | undefined, name: string): boolean {
-  return Boolean(policies && policies[name]);
+/** The stored settings of the bucket (a policy, even all defaults); undefined when none. */
+export function storedSettings(policies: AdminConfig['bucket_policies'] | undefined, name: string): Policy | undefined {
+  return policies?.[name];
 }
 
 /** What the Storage group says of an object's ETag in an `opaque_etag` bucket. */

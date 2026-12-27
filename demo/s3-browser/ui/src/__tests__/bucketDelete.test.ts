@@ -24,6 +24,15 @@ test('deleteConfirmText', () => {
   }
 });
 
+test('deleteConfirmText names the settings that stay, and a public bucket', () => {
+  const empty = { state: 'known' as const, count: 0, truncated: false };
+  assert.doesNotMatch(deleteConfirmText(empty), /settings stay/);
+  assert.match(deleteConfirmText(empty, { quota_bytes: 2 * 1024 ** 3 }), /Its settings stay \(a quota of 2\.0 GiB\)/);
+  assert.match(deleteConfirmText(empty, { public: true }), /is public at once/);
+  assert.match(deleteConfirmText({ state: 'error' }, { public: true }), /is public at once/);
+  assert.match(deleteConfirmText(empty, { public: true }), /cannot be undone/);
+});
+
 // The server's two BucketNotEmpty texts (src/s3_adapter_s3s/bucket.rs). The
 // sidebar once read `multipart_uploads=N` from the first one as "the bucket
 // looks empty but has pending uploads" and offered to abort every upload:

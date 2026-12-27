@@ -152,19 +152,22 @@ test('a new name: the bucket name rules and a free name', () => {
 });
 
 test('Delete Bucket says what it can do: only an empty bucket goes, and kept settings are named', () => {
-  expect(deleteBucketText('releases', { state: 'checking' }, false)).toEqual({ text: 'Checking whether releases is empty…', blocked: true });
-  expect(deleteBucketText('releases', { state: 'known', count: 0, truncated: false }, true)).toEqual({
-    text: 'The bucket is empty. Its settings stay: a new bucket with this name gets them. This cannot be undone',
+  expect(deleteBucketText('releases', { state: 'checking' }, undefined)).toEqual({ text: 'Checking whether releases is empty…', blocked: true });
+  expect(deleteBucketText('releases', { state: 'known', count: 0, truncated: false }, { quota_bytes: 2 * 1024 ** 3 })).toEqual({
+    text: 'The bucket is empty. Its settings stay (a quota of 2.0 GiB). A new bucket with this name gets them. This cannot be undone',
     blocked: false,
   });
-  expect(deleteBucketText('releases', { state: 'known', count: 1, truncated: false }, false).text).toBe(
+  // A public bucket: the dialog says a new bucket with this name is public at once.
+  expect(deleteBucketText('releases', { state: 'known', count: 0, truncated: false }, { public: true }).text).toContain('is public at once');
+  expect(deleteBucketText('releases', { state: 'error' }, { public: true }).text).toContain('is public at once');
+  expect(deleteBucketText('releases', { state: 'known', count: 1, truncated: false }, undefined).text).toBe(
     'releases holds 1 object. The proxy deletes only an empty bucket: delete or move the objects first',
   );
-  expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, false)).toMatchObject({ blocked: true });
-  expect(deleteBucketText('releases', { state: 'error' }, false)).toMatchObject({ blocked: false });
+  expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, undefined)).toMatchObject({ blocked: true });
+  expect(deleteBucketText('releases', { state: 'error' }, undefined)).toMatchObject({ blocked: false });
   // The cut listing says "100 or more"; the number of the bucket page wins when it is known (R2-33).
-  expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, false).text).toContain('releases holds 100 or more objects');
-  expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, false, 1514).text).toContain('releases holds 1,514 objects');
+  expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, undefined).text).toContain('releases holds 100 or more objects');
+  expect(deleteBucketText('releases', { state: 'known', count: 100, truncated: true }, undefined, 1514).text).toContain('releases holds 1,514 objects');
 });
 
 test('R2-10: a prefix with a space is allowed, with a note; a clean one has none', () => {

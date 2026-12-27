@@ -31,6 +31,8 @@ import { tint } from '../themeVars';
 import BucketEncryptionIcon from './BucketEncryptionIcon';
 import TruncatedName from './TruncatedName';
 import BucketPublicIcon from './BucketPublicIcon';
+import { useAdminConfig } from '../queries/config';
+import { bucketPolicyFor } from '../bucketPolicyLookup';
 import SidebarResizeHandle from './SidebarResizeHandle';
 import { describeBackend } from '../bucketBackend';
 import {
@@ -327,7 +329,7 @@ export default function Sidebar({
     Modal.confirm({
       title: `Delete bucket "${name}"?`,
       icon: <ExclamationCircleOutlined />,
-      content: deleteConfirmText(objectCounts[name]),
+      content: deleteConfirmText(objectCounts[name], canAdmin ? bucketPolicyFor(adminConfig.data, name) : undefined),
       okText: 'Delete',
       okButtonProps: { danger: true },
       autoFocusButton: 'cancel',
@@ -362,6 +364,7 @@ export default function Sidebar({
 
   // Settings need the admin GUI; delete needs admin on the bucket, and an
   // unavailable bucket offers only its settings (where its backend is fixed).
+  const adminConfig = useAdminConfig({ enabled: canAdmin });
   const canEditSettings = canAdmin;
   const canDeleteRow = (b: BucketInfo) => !b.unavailable && canDeleteBucket(b.name);
 
