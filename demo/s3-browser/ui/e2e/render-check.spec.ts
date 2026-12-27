@@ -1356,6 +1356,8 @@ test.describe('Objects states', () => {
   });
 
   test('Objects: upload, download, copy with Open Folder, and delete keeps focus on a row', async ({ page }) => {
+    // The delete job waits 30 s before it runs.
+    test.setTimeout(120_000);
     await page.setViewportSize({ width: 1280, height: 800 });
     const main = page.getByRole('main');
     await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
@@ -1421,7 +1423,7 @@ test.describe('Objects states', () => {
     await expect.poll(() => page.evaluate(() => document.activeElement?.closest('tr') !== null)).toBe(true);
     // No Undo: the server deletes the object after the wait, and the row stays away.
     expect(await head(), 'kept during the wait').toBe(200);
-    await expect.poll(head, { timeout: 30_000, message: 'deleted after the wait' }).toBe(404);
+    await expect.poll(head, { timeout: 50_000, message: 'deleted after the wait' }).toBe(404);
     await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toHaveCount(0);
     await s3.delete(`/${BUCKET}/copies/${encodeURIComponent('überblick 概要.txt')}`);
     await s3.dispose();
