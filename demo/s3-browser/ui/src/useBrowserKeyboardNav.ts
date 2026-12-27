@@ -140,21 +140,23 @@ export function useBrowserKeyboardNav({
       if (anyOverlayOpen()) return;
       // A checked row: the arrows still walk the rows, but a toolbar keeps its own keys.
       const inToolbar = e.target instanceof HTMLElement && e.target.closest('[role="toolbar"]') !== null;
-      if (selection && selection.checked.size > 0 && (inToolbar || !['ArrowUp', 'ArrowDown', ' '].includes(e.key))) return;
+      const isSpace = e.code === 'Space';
+      if (selection && selection.checked.size > 0 && (inToolbar || !(isSpace || ['ArrowUp', 'ArrowDown'].includes(e.key)))) return;
+
+      if (isSpace) {
+        // The cursor row itself or its name: a box or a menu button in it answers Space on its own.
+        const el = e.target instanceof HTMLElement ? e.target : null;
+        const own = el !== null && el.closest('button, input, select, textarea, [role="checkbox"], [role="menuitem"], [role="switch"]') === null;
+        const rowKey = el?.closest('[data-row-key]')?.getAttribute('data-row-key');
+        if (selection && own && cursorKey !== null && rowKey === cursorKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          range.current = null;
+          selection.toggle(cursorKey);
+        }
+        return;
+      }
 
       switch (e.key) {
-        case ' ': {
-          // The cursor row itself or its name: a box or a menu button in it answers Space on its own.
-          const el = e.target instanceof HTMLElement ? e.target : null;
-          const own = el !== null && el.closest('button, input, select, textarea, [role="checkbox"], [role="menuitem"], [role="switch"]') === null;
-          const rowKey = el?.closest('[data-row-key]')?.getAttribute('data-row-key');
-          if (selection && own && cursorKey !== null && rowKey === cursorKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-            e.preventDefault();
-            range.current = null;
-            selection.toggle(cursorKey);
-          }
-          break;
-        }
         case 'ArrowDown':
         case 'ArrowUp': {
           e.preventDefault();

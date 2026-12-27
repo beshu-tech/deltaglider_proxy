@@ -70,14 +70,14 @@ describe('extendRange', () => {
 describe('keys that check rows', () => {
   test('Space toggles the cursor row, and the arrows still walk the rows while a row is checked', async () => {
     await start();
-    await press({ key: ' ' });
+    await press({ key: ' ', code: 'Space' });
     expect(checked()).toBe('a.zip');
     await press({ key: 'ArrowDown' });
     await waitFor(() => expect(cursorRow()).toBe(K('b')));
     await waitFor(() => expect(document.activeElement?.getAttribute('data-row-key')).toBe(K('b')));
-    await press({ key: ' ' });
+    await press({ key: ' ', code: 'Space' });
     expect(checked()).toBe('a.zip,b.zip');
-    await press({ key: ' ' });
+    await press({ key: ' ', code: 'Space' });
     expect(checked()).toBe('a.zip');
   });
 
@@ -97,7 +97,7 @@ describe('keys that check rows', () => {
     await start();
     const box = screen.getByRole('checkbox', { name: 'Select a.zip' });
     box.focus();
-    await press({ key: ' ' });
+    await press({ key: ' ', code: 'Space' });
     expect(checked()).toBe('');
     const bar = document.createElement('div');
     bar.setAttribute('role', 'toolbar');
@@ -118,7 +118,7 @@ describe('keys that check rows', () => {
     await screen.findByText('a.zip');
     await press({ key: 'ArrowDown' });
     await waitFor(() => expect(cursorRow()).toBe(K('a')));
-    await press({ key: ' ' });
+    await press({ key: ' ', code: 'Space' });
     expect(checked()).toBe('');
   });
 });
