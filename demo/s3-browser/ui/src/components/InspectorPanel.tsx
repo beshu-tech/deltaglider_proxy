@@ -715,7 +715,7 @@ export default function InspectorPanel({
             {/* TAGS */}
             <InspectorSection title="Tags">
               <div style={{ fontSize: 12, color: TEXT_FAINT, display: 'flex', alignItems: 'center', gap: SPACE.xs, fontFamily: "var(--font-ui)" }}>
-                No tags available
+                Not supported
               </div>
             </InspectorSection>
               </>
