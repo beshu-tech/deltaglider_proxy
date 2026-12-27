@@ -751,6 +751,7 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
     'Go Up One Folder',
     'Filter This Folder',
     'Select All Rows',
+    'Undo a Delete',
     'Leave Selection, Close Details, or Go Up',
   ]);
   await page.keyboard.press('Escape');

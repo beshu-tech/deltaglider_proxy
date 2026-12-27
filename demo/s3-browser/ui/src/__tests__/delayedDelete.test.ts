@@ -7,7 +7,7 @@ import type { MaintenanceJobView } from '../maintenanceStatus';
 
 describe('delete with Undo', () => {
   test('only objects of one page go with Undo; a folder or a larger delete asks first', () => {
-    expect(UNDO_DELAY_SECS).toBe(10);
+    expect(UNDO_DELAY_SECS).toBe(30);
     expect(undoable(0, 1)).toBe(true);
     expect(undoable(0, UNDO_MAX_OBJECTS)).toBe(true);
     expect(undoable(0, UNDO_MAX_OBJECTS + 1)).toBe(false);

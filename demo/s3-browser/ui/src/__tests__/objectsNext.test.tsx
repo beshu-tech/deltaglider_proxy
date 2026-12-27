@@ -288,7 +288,7 @@ test('a row delete starts a delayed job with the ETag; the row goes at once and 
     kind: 'delete',
     via: 'file-browser',
     params: {
-      bucket: 'releases', prefixes: [], keys: ['a.txt'], expected: 1, delay_secs: 10,
+      bucket: 'releases', prefixes: [], keys: ['a.txt'], expected: 1, delay_secs: 30,
       etags: { 'a.txt': '"e-a"' }, modified: { 'a.txt': Date.parse('2026-12-01T10:00:00.000Z') },
       request_id: expect.stringMatching(/^[0-9a-f]{32}$/),
     },
@@ -483,7 +483,7 @@ test('a waiting row whose object the listing shows written again comes back', as
 });
 
 test('an empty listing of a bucket the account may not list says so, never "Nothing is stored" (R1-12)', async () => {
-  const blind = iam([{ effect: 'Allow', actions: ['read'], resources: ['releases/*'] }]);
+  const blind = iam([{ effect: 'Allow', actions: ['write'], resources: ['releases/*'] }]);
   show(blind, false, { objects: [], prefix: 'many-folders/' });
   expect(await screen.findByText('You Cannot List This Folder')).toBeInTheDocument();
   expect(screen.queryByText(/Nothing is stored/)).toBeNull();

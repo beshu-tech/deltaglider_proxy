@@ -7,7 +7,7 @@ import type { MaintenanceJobView } from '../maintenanceStatus';
 import { metaKeyLabel } from '../platform';
 import type { S3Object } from '../types';
 import {
-  UNDO_DELAY_SECS, deletedNothing, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
+  UNDO_DELAY_SECS, UNDO_TOAST_SECS, deletedNothing, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
   undoFailedTitle, undoOutcome, undoTitle, type UndoResult,
 } from './delayedDelete';
 import { formatClock } from '../dateTime';
@@ -216,7 +216,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       return {
         title,
         action: { label: 'Undo', onAction: () => void undo(jobId, ids, deadline), undo: true, hint: undoHint() },
-        until: deadline,
+        until: Math.min(deadline, Date.now() + UNDO_TOAST_SECS * 1000),
+        holdUntil: deadline,
         resume: () => void comeBack(),
       };
     },

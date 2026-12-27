@@ -227,6 +227,31 @@ describe('Toast', () => {
     vi.useRealTimers();
   });
 
+  test('a toast with room to hold (holdUntil) stays under the pointer past its end, and counts to the hold end', () => {
+    vi.useFakeTimers();
+    function Hold() {
+      const toast = useToast();
+      const now = Date.now();
+      return <button onClick={() => toast({ title: '1 object deleted', action: { label: 'Undo', onAction: () => {}, undo: true }, until: now + 3_000, holdUntil: now + 9_000 })}>show</button>;
+    }
+    render(
+      <ToastProvider>
+        <Hold />
+      </ToastProvider>,
+    );
+    const region = screen.getByRole('status');
+    fireEvent.click(screen.getByText('show'));
+    expect(region).toHaveTextContent('3 s');
+    fireEvent.mouseEnter(region.querySelector('.kit-toast')!);
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(region).toHaveTextContent('1 object deleted');
+    expect(region).toHaveTextContent('4 s');
+    fireEvent.mouseLeave(region.querySelector('.kit-toast')!);
+    act(() => vi.advanceTimersByTime(0));
+    expect(region).not.toHaveTextContent('1 object deleted');
+    vi.useRealTimers();
+  });
+
   test('a touch screen (coarse primary pointer) shows no keyboard hint; the Undo button stays', () => {
     const real = window.matchMedia;
     window.matchMedia = ((q: string) => ({ matches: q === '(pointer: coarse)', media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;

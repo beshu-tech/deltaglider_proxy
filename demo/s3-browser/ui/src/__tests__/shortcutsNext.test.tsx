@@ -40,3 +40,8 @@ test('a non-admin sees no Settings entry in either shortcut list (R3-20)', async
   render(<ShortcutsHelp open canAdmin onClose={vi.fn()} />);
   expect(document.body.textContent).toMatch(/Open Settings/);
 });
+
+test('the Objects list names the key that undoes a delete (R39-2)', () => {
+  const rows = shortcutGroups('objects', 'Ctrl', true).find((g) => g.title === 'Objects')!.rows;
+  expect(rows).toContainEqual({ keys: ['Ctrl', 'Z'], what: 'Undo a Delete' });
+});

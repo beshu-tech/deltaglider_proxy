@@ -86,9 +86,9 @@ test('a start that answers after the delay offers no Undo; the result comes when
   );
   await userEvent.setup().click(screen.getByText('delete'));
   await vi.waitFor(() => expect(http.calls.some((c: RecordedRequest) => c.method === 'POST')).toBe(true));
-  // The server got the start at once and runs the job 10 s later; its answer comes after 12 s.
-  vi.setSystemTime(pressed + 12_000);
-  answer(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10 }, 202));
+  // The server got the start at once and runs the job 30 s later; its answer comes after 32 s.
+  vi.setSystemTime(pressed + 32_000);
+  answer(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 30 }, 202));
   expect(await within(screen.getByRole('status')).findByText('1 object deleted')).toBeInTheDocument();
   expect(shown).toEqual(['1 object deleted']);
   vi.useRealTimers();
@@ -219,8 +219,8 @@ test('a Retry that the server answers with the first job keeps the first press\'
   await user.click(screen.getByText('delete'));
   const retry = await within(region).findByRole('button', { name: 'Retry' });
   // The first start did reach the server; the Retry comes after that job's delay.
-  vi.setSystemTime(pressed + 11_000);
-  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10, repeat: true }, 200));
+  vi.setSystemTime(pressed + 31_000);
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 30, repeat: true }, 200));
   await user.click(retry);
   expect(await within(region).findByText('1 object deleted')).toBeInTheDocument();
   expect(shown.filter((t) => t.endsWith('[Undo]'))).toEqual([]);
@@ -295,8 +295,8 @@ test('a job that ends cancelled with no Undo answer seen says the delete is undo
   const pressed = Date.now();
   // The start answers after the delay, so no Undo toast shows; the job read then says cancelled.
   http.on('POST', '/_/api/admin/jobs', (() => {
-    vi.setSystemTime(pressed + 11_000);
-    return Promise.resolve(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10 }, 202));
+    vi.setSystemTime(pressed + 31_000);
+    return Promise.resolve(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 30 }, 202));
   }) as unknown as Response);
   http.on('GET', '/_/api/admin/objects/jobs/7', jobRead({ status: 'cancelled', finished_at: nowSecs() }));
   try {
@@ -426,8 +426,8 @@ test('the end of a followed job that was cancelled after it deleted objects keep
   await userEvent.setup().click(screen.getByText('delete'));
   await vi.waitFor(() => expect(http.calls.some((c: RecordedRequest) => c.method === 'POST')).toBe(true));
   // The answer comes after the delay, so the follow looks at once (1 s later).
-  vi.setSystemTime(pressed + 12_000);
-  answer(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10 }, 202));
+  vi.setSystemTime(pressed + 32_000);
+  answer(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 30 }, 202));
   await vi.waitFor(() => expect(reads.n).toBe(1), { timeout: ASYNC_WAIT_MS });
   expect(screen.getByText('hidden')).toBeInTheDocument();
   vi.useRealTimers();
@@ -447,9 +447,9 @@ test('a late Retry whose first start never reached the server offers Undo for th
   const region = screen.getByRole('status');
   await user.click(screen.getByText('delete'));
   const retry = await within(region).findByRole('button', { name: 'Retry' });
-  // The Retry comes after the first press's delay; the server makes a new job that waits 10 s from now.
-  vi.setSystemTime(pressed + 15_000);
-  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 25 }, 202));
+  // The Retry comes after the first press's delay; the server makes a new job that waits 30 s from now.
+  vi.setSystemTime(pressed + 35_000);
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 65 }, 202));
   await user.click(retry);
   expect(await within(region).findByRole('button', { name: 'Undo' })).toBeInTheDocument();
   vi.useRealTimers();
@@ -475,4 +475,29 @@ test.each([
   await userEvent.setup().click(screen.getByText('delete'));
   expect(await within(screen.getByRole('status')).findByText(title)).toBeInTheDocument();
   expect(shown).toEqual([title]);
+});
+
+test('the Undo toast ends after 10 s, hover or focus keeps it to the job\'s end, and the job waits 30 s (R39-2)', async () => {
+  const shown: Array<{ until?: number; holdUntil?: number }> = [];
+  function Spy() {
+    const show = useToast();
+    const { start } = useDelayedDelete({ toast: (t) => { shown.push({ until: t.until, holdUntil: t.holdUntil }); show(t); }, refresh: () => {}, onSignIn: () => {} });
+    return <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete</button>;
+  }
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: nowSecs() + 30 }, 202));
+  render(
+    <ToastProvider>
+      <Spy />
+    </ToastProvider>,
+  );
+  const before = Date.now();
+  await userEvent.setup().click(screen.getByText('delete'));
+  await within(screen.getByRole('status')).findByRole('button', { name: 'Undo' });
+  const sent = http.calls.find((c: RecordedRequest) => c.method === 'POST')!.body as { params: { delay_secs: number } };
+  expect(sent.params.delay_secs).toBe(30);
+  const { until, holdUntil } = shown[0];
+  expect(until! - before).toBeGreaterThanOrEqual(9_000);
+  expect(until! - before).toBeLessThan(11_500);
+  expect(holdUntil! - before).toBeGreaterThanOrEqual(29_000);
+  expect(holdUntil! - before).toBeLessThan(31_500);
 });

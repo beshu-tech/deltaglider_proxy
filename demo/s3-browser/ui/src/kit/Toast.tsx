@@ -54,12 +54,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Focus inside always holds; hover holds a toast that has room to hold (`holdUntil`) or no deadline.
+  const held = focused || (hovered && (toast?.holdUntil !== undefined || toast?.until === undefined));
   useEffect(() => {
-    // A deadline holds through a hover; focus inside keeps the toast past it.
-    if (!toast || focused || (hovered && toast.until === undefined)) return;
+    if (!toast || held) return;
     const timer = window.setTimeout(close, toastTimeout(toast));
     return () => window.clearTimeout(timer);
-  }, [toast, hovered, focused, close]);
+  }, [toast, held, close]);
 
   // The seconds left of a deadline, once a second.
   const until = toast?.until;
@@ -69,7 +70,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const tick = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(tick);
   }, [until]);
-  const left = until === undefined ? 0 : secondsLeft(until, now);
+  // While held, the clock counts to the last moment of the Undo; else to the end of the toast.
+  const end = held ? (toast?.holdUntil ?? until) : until;
+  const left = end === undefined ? 0 : secondsLeft(end, now);
 
   const undo = useCallback((run: () => void) => {
     const back = removedBy.current;
