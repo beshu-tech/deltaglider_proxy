@@ -2,7 +2,7 @@
 import { signingState, type S3Facts } from '../next/credentialsView';
 
 /** Help of the bootstrap access key ID. */
-export const KEY_HELP = 'S3 clients sign with this key only while no IAM user exists.';
+export const KEY_HELP = 'While no IAM user exists, S3 clients sign with this key. After that, only an IAM user that carries this key ID signs with it.';
 
 /** The Alert above the mode: the signing rule of the server for these facts. */
 export function signingAlert(s: S3Facts): { type: 'success' | 'warning' | 'error'; title: string } {

@@ -13,7 +13,7 @@ test('the facts of the texts hold', () => {
 });
 
 test(`the key help and the Alert follow the rule (${FACTS.pairOnlyWhenEmpty.says})`, () => {
-  expect(KEY_HELP).toBe('S3 clients sign with this key only while no IAM user exists.');
+  expect(KEY_HELP).toBe('While no IAM user exists, S3 clients sign with this key. After that, only an IAM user that carries this key ID signs with it.');
   const none = signingAlert({ pair: null, authMode: 'auto', iamUsers: [] });
   expect(none.type).toBe('error');
   expect(none.title).toContain('refuses every S3 request');

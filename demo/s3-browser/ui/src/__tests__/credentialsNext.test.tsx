@@ -140,20 +140,20 @@ test('Remove Credentials under open access with no IAM user says the proxy then 
   expect(ask).toHaveTextContent('Open access is set and no IAM user exists, so after this the proxy checks no S3 request. Anyone who can reach it can read, write and delete every object');
 });
 
-test('with IAM users, the bootstrap texts say the pair signs nothing and name the IAM user that carries the old key ID', async () => {
+test('with IAM users, the bootstrap texts name the IAM user that carries the key ID and say it keeps signing', async () => {
   http.on('GET', '/_/api/admin/users', json([iamUser('legacy-admin', 'AKBOOT'), iamUser('alice', 'AKALICE')]));
   const user = userEvent.setup();
   view();
   await user.click(await screen.findByRole('button', { name: 'Remove Credentials…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Remove Bootstrap Credentials?' });
-  expect(ask).toHaveTextContent(/The bootstrap credentials sign nothing while IAM users exist, so no S3 client changes now\. The IAM user legacy-admin carries the key ID AKBOOT/);
+  expect(ask).toHaveTextContent(/The bootstrap key ID AKBOOT belongs to the IAM user legacy-admin, so no S3 client changes now\. The user keeps signing/);
   await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
   await user.click(screen.getByRole('button', { name: 'Change Credentials…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Change Bootstrap Credentials' });
   await user.type(within(dialog).getByLabelText('Secret Access Key'), 'n3w-s3cret');
   await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
   await within(dialog).findByRole('button', { name: 'Save Credentials' });
-  expect(dialog).toHaveAccessibleDescription(/This change does not update it: it keeps signing until someone deletes it or rotates its key on the Users page/);
+  expect(dialog).toHaveAccessibleDescription(/This change does not update that user: it keeps signing until someone deletes it or rotates its key on the Users page/);
   expect(dialog).not.toHaveAccessibleDescription(/refused/);
 });
 

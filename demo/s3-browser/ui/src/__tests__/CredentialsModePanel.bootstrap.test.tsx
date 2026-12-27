@@ -108,9 +108,9 @@ test('with an IAM user the removal says the pair signs nothing anyway, and the A
   expect(dialog).toHaveTextContent('sign nothing while IAM users exist');
 });
 
-test('the access key help says the key signs only while no IAM user exists, and the Alert never says "read and write"', async () => {
+test('the access key help says who signs with the key once IAM users exist, and the Alert never says "read and write"', async () => {
   renderWithQuery(<CredentialsModePanel />);
-  expect(await screen.findByText('S3 clients sign with this key only while no IAM user exists.')).toBeInTheDocument();
+  expect(await screen.findByText('While no IAM user exists, S3 clients sign with this key. After that, only an IAM user that carries this key ID signs with it.')).toBeInTheDocument();
   expect(screen.queryByText(/can read and write/)).toBeNull();
 });
 

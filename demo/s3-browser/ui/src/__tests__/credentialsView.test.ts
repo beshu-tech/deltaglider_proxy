@@ -86,6 +86,9 @@ describe('the Signing row follows the server rule (IAM users, else the pair, els
     expect(signingState(s3({ iamUsers: [ALICE] }))).toMatchObject({ value: 'Required', tone: 'ok' });
     expect(signingState(s3({ iamUsers: [ALICE], authMode: 'none' })).below).toMatch(/^1 IAM user exists, so every S3 request must be signed/);
     expect(signingState(s3({ iamUsers: [ALICE], pair: 'AKOLD' })).below).toMatch(/The bootstrap credentials sign nothing while IAM users exist/);
+    const carried = signingState(s3({ iamUsers: [ALICE, LEGACY], pair: 'AKOLD' })).below;
+    expect(carried).toMatch(/The bootstrap key ID AKOLD belongs to the IAM user legacy-admin, so it signs as that user$/);
+    expect(carried).not.toMatch(/sign nothing/);
     expect(signingState(s3({ pair: 'AKOLD', authMode: 'none' }))).toMatchObject({ value: 'Required', below: 'Every S3 request must be signed with the bootstrap credentials' });
     expect(signingState(s3({ authMode: 'none' }))).toMatchObject({ value: 'Off', below: 'Anyone who can reach the proxy can read, write and delete every object' });
     expect(signingState(s3())).toMatchObject({ value: 'Every request refused', tone: 'bad' });
@@ -111,16 +114,19 @@ describe('bootstrap credentials', () => {
     expect(bootstrapEffect({ accessKeyId: 'AKOLD', secret: 's' }, s3({ pair: 'AKOLD' }))).toBe('S3 clients that sign with AKOLD and the old secret are refused after the change');
     expect(removeBootstrapText(s3({ pair: 'AKOLD' }))).toMatch(/^No IAM user exists, so after this the proxy refuses every S3 request/);
   });
-  test('with IAM users the pair signs nothing, and an IAM user that carries the old key ID keeps signing', () => {
+  test('with IAM users the key signs as the IAM user that carries its key ID, else the pair signs nothing', () => {
     const f = s3({ pair: 'AKOLD', iamUsers: [ALICE, LEGACY] });
     const change = bootstrapEffect({ accessKeyId: 'AKNEW', secret: 's' }, f);
-    expect(change).toMatch(/^The bootstrap credentials sign nothing while IAM users exist, so this changes no S3 client now/);
-    expect(change).toMatch(/The IAM user legacy-admin carries the key ID AKOLD\. This change does not update it: it keeps signing until someone deletes it or rotates its key on the Users page/);
-    expect(change).not.toMatch(/refused/);
+    expect(change).toMatch(/^The bootstrap key ID AKOLD belongs to the IAM user legacy-admin, so this changes no S3 client now/);
+    expect(change).toMatch(/This change does not update that user: it keeps signing until someone deletes it or rotates its key on the Users page/);
+    expect(change).not.toMatch(/sign nothing|refused/);
     const remove = removeBootstrapText(f);
-    expect(remove).toMatch(/^The bootstrap credentials sign nothing while IAM users exist, so no S3 client changes now/);
-    expect(remove).toMatch(/legacy-admin carries the key ID AKOLD/);
-    expect(removeBootstrapText(s3({ pair: 'AKOLD', iamUsers: [ALICE] }))).not.toMatch(/carries/);
+    expect(remove).toMatch(/^The bootstrap key ID AKOLD belongs to the IAM user legacy-admin, so no S3 client changes now\. The user keeps signing until someone deletes it or rotates its key on the Users page/);
+    expect(remove).not.toMatch(/sign nothing/);
+    const none = s3({ pair: 'AKOLD', iamUsers: [ALICE] });
+    expect(removeBootstrapText(none)).toMatch(/^The bootstrap credentials sign nothing while IAM users exist, so no S3 client changes now/);
+    expect(removeBootstrapText(none)).not.toMatch(/belongs to/);
+    expect(bootstrapEffect({ accessKeyId: 'AKNEW', secret: 's' }, none)).toMatch(/^The bootstrap credentials sign nothing while IAM users exist, so this changes no S3 client now/);
   });
   test('remove with open access and no IAM user says the proxy opens to everyone', () => {
     expect(removeBootstrapText(s3({ pair: 'AKOLD', authMode: 'none' }))).toMatch(/^Open access is set and no IAM user exists, so after this the proxy checks no S3 request\. Anyone who can reach it can read, write and delete every object/);

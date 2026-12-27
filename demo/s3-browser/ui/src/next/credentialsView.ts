@@ -98,7 +98,9 @@ export function signingState(s: S3Facts): { value: string; tone: 'ok' | 'warn' |
   const n = s.iamUsers.length;
   if (n > 0) {
     const below = `${plural(n, 'IAM user')} ${n === 1 ? 'exists' : 'exist'}, so every S3 request must be signed with the key of an IAM user`;
-    return { value: 'Required', tone: 'ok', below: s.pair ? `${below}. The bootstrap credentials sign nothing while IAM users exist` : below };
+    const [name] = carriers(s, s.pair);
+    const pair = name !== undefined ? `The bootstrap key ID ${s.pair} belongs to the IAM user ${name}, so it signs as that user` : 'The bootstrap credentials sign nothing while IAM users exist';
+    return { value: 'Required', tone: 'ok', below: s.pair ? `${below}. ${pair}` : below };
   }
   if (s.pair) return { value: 'Required', tone: 'ok', below: 'Every S3 request must be signed with the bootstrap credentials' };
   if (s.authMode === 'none') return { value: 'Off', tone: 'warn', below: OPEN };
@@ -126,12 +128,13 @@ export function authModeDoneTitle(to: AuthMode, s: S3Facts): string {
 function carriers(s: S3Facts, key: string | null): string[] {
   return key === null ? [] : s.iamUsers.filter((u) => u.access_key_id === key).map((u) => u.name);
 }
-function carrierText(s: S3Facts, key: string | null, update: boolean): string[] {
-  return carriers(s, key).map((name) =>
-    update
-      ? `The IAM user ${name} carries the key ID ${key}. This change does not update it: it keeps signing until someone deletes it or rotates its key on the Users page`
-      : `The IAM user ${name} carries the key ID ${key}. It keeps signing until someone deletes it or rotates its key on the Users page`,
-  );
+
+/** With IAM users the pair signs only as the IAM user that carries its key ID (the server's `accepts_credentials`; a key ID is unique). */
+function pairWithUsers(s: S3Facts, change: boolean): string[] {
+  const [name] = carriers(s, s.pair);
+  if (name === undefined) return [`The bootstrap credentials sign nothing while IAM users exist, so ${change ? 'this changes no S3 client now' : 'no S3 client changes now'}`];
+  const head = `The bootstrap key ID ${s.pair} belongs to the IAM user ${name}, so ${change ? 'this changes no S3 client now' : 'no S3 client changes now'}`;
+  return [change ? `${head}. This change does not update that user: it keeps signing until someone deletes it or rotates its key on the Users page` : `${head}. The user keeps signing until someone deletes it or rotates its key on the Users page`];
 }
 
 export interface BootstrapForm {
@@ -163,10 +166,7 @@ export function bootstrapEffect(form: BootstrapForm, s: S3Facts): string {
   const key = form.accessKeyId.trim();
   const running = s.pair;
   if (s.iamUsers.length > 0) {
-    return [
-      'The bootstrap credentials sign nothing while IAM users exist, so this changes no S3 client now. The new pair signs only when no IAM user is left',
-      ...carrierText(s, running, true),
-    ].join('. ');
+    return [...pairWithUsers(s, true), 'The new pair signs only when no IAM user is left'].join('. ');
   }
   if (running === null) return `S3 clients can sign with ${key} and its secret from now on`;
   if (key !== running) return `S3 clients that sign with ${running} are refused after the change. They must sign with ${key} and its new secret`;
@@ -177,8 +177,7 @@ export function removeBootstrapText(s: S3Facts): string {
   const keep = 'The admin password does not change';
   if (s.iamUsers.length > 0) {
     return [
-      'The bootstrap credentials sign nothing while IAM users exist, so no S3 client changes now',
-      ...carrierText(s, s.pair, false),
+      ...pairWithUsers(s, false),
       ...(s.authMode === 'none' ? [`Open access is set: when the last IAM user is deleted, ${OPEN.charAt(0).toLowerCase()}${OPEN.slice(1)}`] : []),
       keep,
     ].join('. ');
