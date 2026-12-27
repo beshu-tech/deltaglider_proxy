@@ -1013,3 +1013,140 @@ async fn a_backup_whose_row_count_fails_keeps_the_node_locked() {
     assert_locked(&whoami(&endpoint).await, "a backup whose count fails");
     assert!(bak_path.exists(), "the backup is kept");
 }
+
+/// Create the user `name` with full rights.
+async fn create_named(endpoint: &str, name: &str) {
+    let admin = admin_http_client(endpoint).await;
+    let resp = admin
+        .post(format!("{endpoint}/_/api/admin/users"))
+        .json(&json!({
+            "name": name,
+            "permissions": [{ "effect": "Allow", "actions": ["*"], "resources": ["*"] }],
+        }))
+        .send()
+        .await
+        .expect("create user");
+    assert_eq!(resp.status().as_u16(), 201, "create {name}");
+}
+
+/// A park whose placeholder became the working DB (its backup was emptied)
+/// ends its incident: a copy of the original DB put back later as `.db.bak`
+/// matches both salts of the old record, but never rolls the working DB back.
+#[tokio::test]
+async fn a_placeholder_that_became_the_working_db_is_never_rolled_back() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let original = park_with_a_wrong_key_file(&mut server).await;
+    let endpoint = server.endpoint();
+    let dir = data_dir(&server);
+    let bak_path = dir.join("deltaglider_config.db.bak");
+    let copy = dir.join("original-copy.db");
+    server.kill();
+    std::fs::copy(&bak_path, &copy).unwrap();
+    std::fs::write(&bak_path, b"").unwrap();
+    // The jobs DB has the original key too: the operator gives up both.
+    std::fs::remove_file(dir.join("deltaglider_jobs.db")).unwrap();
+    server.respawn_with_env(&[]).await;
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(code, 200, "the placeholder is the working DB now: {body}");
+    create_named(&endpoint, "bob").await;
+    server.kill();
+    std::fs::remove_file(&bak_path).unwrap();
+    std::fs::rename(&copy, &bak_path).unwrap();
+    // The original key opens the copy; the key file opens the working DB.
+    server
+        .respawn_with_env(&[("DGP_CONFIG_DB_KEY", original.trim())])
+        .await;
+    let names = user_names(&admin_http_client(&endpoint).await, &endpoint).await;
+    assert!(
+        names.iter().any(|n| n == "bob") && !names.iter().any(|n| n == "alice"),
+        "an old copy rolled the working DB back: {names:?}"
+    );
+    assert!(bak_path.exists(), "the stray copy is kept");
+    let (code, body) = ready(&endpoint).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["config_db_backup"], "stray", "{body}");
+}
+
+/// The ETag of the synced copy at `key`.
+async fn sync_object_etag(key: &str) -> Option<String> {
+    common::minio_client()
+        .await
+        .head_object()
+        .bucket(common::MINIO_BUCKET)
+        .key(key)
+        .send()
+        .await
+        .ok()
+        .and_then(|h| h.e_tag().map(str::to_string))
+}
+
+/// With a sync bucket, a peer deletes a user while this node is locked. The
+/// locked starts keep the merge base, so the pull after the promote is a
+/// three-way merge and the user stays deleted here too.
+#[tokio::test]
+async fn a_delete_on_a_peer_during_the_lock_stays_after_the_recovery() {
+    skip_unless_minio!();
+    let sync_key = format!("mismatch-sync/{}.db", uuid::Uuid::new_v4());
+    let builder = || {
+        TestServer::builder()
+            .auth("testkey", "testsecret")
+            .s3_endpoint(&common::minio_endpoint_url())
+            .bucket(common::MINIO_BUCKET)
+            .config_sync_bucket(common::MINIO_BUCKET)
+            .config_sync_object_key(&sync_key)
+            .env("DGP_CONFIG_DB_KEY", KEY_GOOD)
+    };
+    let mut node = builder().build().await;
+    let endpoint = node.endpoint();
+    create_alice(&endpoint).await;
+    create_named(&endpoint, "bob").await;
+    let peer = builder().build().await;
+    let peer_endpoint = peer.endpoint();
+    let peer_admin = admin_http_client(&peer_endpoint).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !user_names(&peer_admin, &peer_endpoint)
+        .await
+        .iter()
+        .any(|n| n == "bob")
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the peer never saw bob"
+        );
+        let _ = peer_admin
+            .post(format!("{peer_endpoint}/_/api/admin/config/sync-now"))
+            .send()
+            .await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let base_path = data_dir(&node).join("deltaglider_config.db.sync-base");
+    assert!(base_path.exists(), "the node keeps a merge base");
+    node.respawn_with_env(&[("DGP_CONFIG_DB_KEY", KEY_WRONG)])
+        .await;
+    assert_locked(&whoami(&endpoint).await, "wrong env key with sync");
+    // A second locked start opens the placeholder, and the open heals companions.
+    node.respawn_with_env(&[("DGP_CONFIG_DB_KEY", KEY_WRONG)])
+        .await;
+    assert!(base_path.exists(), "a locked start keeps the merge base");
+    let before = sync_object_etag(&sync_key).await;
+    delete_user(&peer_endpoint, "bob").await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while sync_object_etag(&sync_key).await == before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the peer never uploaded"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    node.respawn_with_env(&[("DGP_CONFIG_DB_KEY", KEY_GOOD)])
+        .await;
+    assert_recovered(&node, "right env key with sync").await;
+    let names = user_names(&admin_http_client(&endpoint).await, &endpoint).await;
+    assert!(
+        !names.iter().any(|n| n == "bob"),
+        "a user that the peer deleted during the lock came back: {names:?}"
+    );
+}

@@ -516,6 +516,7 @@ fn promote_backup_db(
         ));
     }
     deltaglider_proxy::config_db::recovery::retire_park_record(db_file);
+    sync_dir_or_warn(db_file);
     let (db, _) = deltaglider_proxy::config_db_sync::open_live_db(db_file, keys, has_sync, lock)
         .map_err(|e| format!("reopen promoted {}: {e}", db_file.display()))?;
     deltaglider_proxy::audit::audit_log(
@@ -938,7 +939,16 @@ fn init_config_db_attempt(
                     }
                 },
                 // The live file stays in place: no DB handle, S3 API locked.
-                _ if !same && bak != Backup::Absent => (None, true),
+                _ if !same && bak != Backup::Absent => {
+                    error!(
+                        "The config DB key ({}) does not open the config DB, and {} is a stray \
+                         backup (see the warning above). Both files stay as they are; S3 API \
+                         stays locked.",
+                        keys.source.describe(),
+                        bak_path.display()
+                    );
+                    (None, true)
+                }
                 _ => {
                     error!(
                         "The config DB key ({}) does not open the config DB, and no key opens \
@@ -989,7 +999,18 @@ fn park_live_db(
         return Err(ConfigDbError::Io(e));
     }
     rename_db_files(&tmp, db_file).map_err(ConfigDbError::Io)?;
+    sync_dir_or_warn(db_file);
     ConfigDb::open_or_create(db_file, key)
+}
+
+/// fsync the directory of the config DB after its renames; a failure only warns.
+fn sync_dir_or_warn(db_file: &std::path::Path) {
+    if let Err(e) = deltaglider_proxy::config_db::recovery::sync_parent_dir(db_file) {
+        warn!(
+            "Could not fsync the directory of {}: {e}",
+            db_file.display()
+        );
+    }
 }
 
 /// A start that stopped between the two renames of [`park_live_db`]: no live
@@ -1001,10 +1022,13 @@ fn finish_interrupted_park(db_file: &std::path::Path) {
         return;
     }
     match rename_db_files(&tmp, db_file) {
-        Ok(()) => warn!(
-            "Finished an interrupted park: {} is the placeholder again",
-            db_file.display()
-        ),
+        Ok(()) => {
+            sync_dir_or_warn(db_file);
+            warn!(
+                "Finished an interrupted park: {} is the placeholder again",
+                db_file.display()
+            )
+        }
         Err(e) => error!(
             "Could not finish an interrupted park ({} -> {}): {e}",
             tmp.display(),
@@ -1025,7 +1049,8 @@ fn report_backup(db_file: &std::path::Path, bak: Backup, same: bool, decision: R
         _ if same => BackupReport::Parked,
         _ => BackupReport::Stray,
     };
-    if bak == Backup::Absent {
+    // A start that does not lock ends the incident: its record must not prove a later backup.
+    if bak == Backup::Absent || matches!(decision, Recovery::Normal | Recovery::WarnStray) {
         retire_park_record(db_file);
     }
     set_backup_report(report);

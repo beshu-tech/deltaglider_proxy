@@ -150,7 +150,17 @@ pub fn write_park_record(db_file: &Path, backup: &Path, placeholder: &Path) -> s
         f.write_all(&serde_json::to_vec(&record).map_err(std::io::Error::other)?)?;
         f.sync_all()?;
     }
-    std::fs::rename(&tmp, &path)
+    std::fs::rename(&tmp, &path)?;
+    sync_parent_dir(&path)
+}
+
+/// fsync the directory of `path`, so a rename or a new file in it survives a power loss.
+pub fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    std::fs::File::open(dir)?.sync_all()
 }
 
 fn read_park_record(db_file: &Path) -> Option<ParkRecord> {
@@ -174,11 +184,9 @@ pub fn same_park(db_file: &Path) -> bool {
     is_park_of(db_file, db_file)
 }
 
-/// Remove the park record once no `.db.bak` exists: it proves nothing then.
+/// Remove the park record. The start calls it whenever it does not lock: a
+/// record exists only while its placeholder is the locked live DB.
 pub fn retire_park_record(db_file: &Path) {
-    if db_file.with_extension("db.bak").exists() {
-        return;
-    }
     match std::fs::remove_file(park_record_path(db_file)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::warn!(
             "Could not remove the park record {}: {e}",
@@ -331,16 +339,13 @@ mod tests {
     }
 
     #[test]
-    fn a_record_is_retired_only_without_a_backup() {
+    fn retiring_a_record_removes_it_and_tolerates_none() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("x.db");
         std::fs::write(park_record_path(&db), b"{}").unwrap();
-        std::fs::write(db.with_extension("db.bak"), b"bak").unwrap();
-        retire_park_record(&db);
-        assert!(park_record_path(&db).exists());
-        std::fs::remove_file(db.with_extension("db.bak")).unwrap();
         retire_park_record(&db);
         assert!(!park_record_path(&db).exists());
+        retire_park_record(&db);
     }
 
     #[test]
