@@ -124,6 +124,9 @@ pub(crate) struct PurgeCursor {
     pub at: Option<String>,
     #[serde(default)]
     pub deleted: u64,
+    /// The versions that the job gave up (the backend never answered), a resume included.
+    #[serde(default)]
+    pub given_up: u64,
 }
 
 impl PurgeCursor {
@@ -996,6 +999,7 @@ mod tests {
         let c = PurgeCursor {
             at: Some("{\"k\":\"a\",\"v\":\"1\"}".into()),
             deleted: 7,
+            given_up: 2,
         };
         assert_eq!(PurgeCursor::parse(Some(&c.token())), c);
         assert_eq!(PurgeCursor::parse(None), PurgeCursor::default());

@@ -1273,6 +1273,7 @@ async fn execute_phases(
 
     // ── Phase: purge-versions (optional; before the close) ──
     let mut notes = Vec::new();
+    let mut purge_failed = 0u64;
     if params.purge_plaintext_versions {
         if phase == "references" {
             phase = super::conversion::PURGE_PHASE.to_string();
@@ -1286,9 +1287,19 @@ async fn execute_phases(
                  object(s) were not converted: a run that converts every object deletes them"
             ));
         } else {
-            let deleted =
+            let (deleted, given_up) =
                 purge_plaintext_versions(state, db, holder, job, &Counters::of(&row)).await?;
             notes.push(format!("{deleted} noncurrent plaintext version(s) deleted"));
+            if given_up > 0 {
+                // They are old history, not unconverted objects: the close below still runs.
+                purge_failed = given_up;
+                notes.push(format!(
+                    "{given_up} noncurrent plaintext version(s) were not deleted, because the \
+                     backend did not answer in {} tries (the job's failures name them): a run \
+                     that purges again deletes them",
+                    crate::jobs::MAX_UNFINISHED_TRIES
+                ));
+            }
         }
     }
 
@@ -1310,6 +1321,13 @@ async fn execute_phases(
         record_failure(db, job.id, super::conversion::MARKER_KEY, why).await?;
         let mut c = Counters::of(&row);
         c.failed += 1;
+        persist(db, job, &row.phase, &c, None).await;
+    }
+    if purge_failed > 0 {
+        // Counted after the close, which only unconverted objects block.
+        let row = current_row(db, job).await;
+        let mut c = Counters::of(&row);
+        c.failed += purge_failed as i64;
         persist(db, job, &row.phase, &c, None).await;
     }
     if adopted > 0 {
@@ -1349,14 +1367,15 @@ async fn execute_phases(
 /// bucket's encrypted keys, one backend page at a time (8 requests at once
 /// inside a page), the cursor and the count saved after each page. A
 /// bucket without versions is a no-op. Returns the versions deleted in
-/// this run, a resumed phase included.
+/// this run, a resumed phase included, and the versions that it gave up: a
+/// version that the backend does not answer for in 5 tries fails alone.
 async fn purge_plaintext_versions(
     state: &Arc<AppState>,
     db: &Arc<Mutex<JobsDb>>,
     holder: Holder<'_>,
     job: &JobRun,
     c: &Counters,
-) -> Result<u64, Stop> {
+) -> Result<(u64, u64), Stop> {
     use super::conversion::{PurgeCursor, PURGE_PHASE};
     let engine = state.engine.load().clone();
     let storage = engine.storage();
@@ -1367,7 +1386,7 @@ async fn purge_plaintext_versions(
         .await
         .map_err(|e| Stop::FailedTransient(format!("the purge could not start: {e}")))?;
     if !versioned {
-        return Ok(0);
+        return Ok((0, 0));
     }
     let cursor = PurgeCursor::parse(resumable_in(job, PURGE_PHASE).as_deref());
     let mut step = Purge {
@@ -1381,9 +1400,13 @@ async fn purge_plaintext_versions(
             }
         },
         deleted: cursor.deleted,
+        given_up: cursor.given_up,
+        gave_up: Default::default(),
         save: |cursor: PurgeCursor| async move {
             persist(db, job, PURGE_PHASE, c, Some(&cursor.token())).await;
         },
+        db,
+        scope: format!("purge:{}:{}", job.id, job.created_at),
         job_id: job.id,
         bucket: &job.bucket,
     };
@@ -1397,7 +1420,8 @@ async fn purge_plaintext_versions(
     }
     .run(&mut step)
     .await?;
-    Ok(step.deleted)
+    crate::jobs::forget_tries(&step.scope);
+    Ok((step.deleted, step.given_up))
 }
 
 /// The purge as a walk: one backend request lists AND deletes a page of
@@ -1407,8 +1431,15 @@ struct Purge<'a, P, S> {
     page: P,
     /// Versions deleted so far (a resumed phase included).
     deleted: u64,
+    /// The versions given up so far (a resumed phase included).
+    given_up: u64,
+    /// The versions given up in this run, so a page listed again counts them once.
+    gave_up: std::collections::HashSet<String>,
     /// Saves the cursor.
     save: S,
+    db: &'a Arc<Mutex<JobsDb>>,
+    /// Names the tries of the versions in [`crate::jobs::count_try`].
+    scope: String,
     job_id: i64,
     bucket: &'a str,
 }
@@ -1444,6 +1475,41 @@ where
                 self.bucket,
             );
         }
+        // A version that the backend did not answer for stays: the page is listed again (what it
+        // deleted is gone then), and after 5 tries that version fails alone.
+        let mut open = None;
+        for u in &page.unanswered {
+            let id = format!("{}\0{}", u.key, u.version);
+            let text = format!(
+                "version '{}' of '{}' was not deleted: {}",
+                u.version, u.key, u.code
+            );
+            if crate::jobs::count_try(&self.scope, &id) < crate::jobs::MAX_UNFINISHED_TRIES {
+                open.get_or_insert(text);
+                continue;
+            }
+            if self.gave_up.insert(id) {
+                self.given_up += 1;
+            }
+            let why = format!(
+                "{text} (the backend did not answer in {} tries)",
+                crate::jobs::MAX_UNFINISHED_TRIES
+            );
+            let _ = record_failure(self.db, self.job_id, &u.key, &why).await;
+        }
+        if let Some(message) = open {
+            // What this page deleted counts although the page is listed again.
+            (self.save)(super::conversion::PurgeCursor {
+                at: token.map(str::to_string),
+                deleted: self.deleted,
+                given_up: self.given_up,
+            })
+            .await;
+            return Err(ListError {
+                failure: crate::job_loop::ListFailure::Transient,
+                message,
+            });
+        }
         Ok(Page {
             items: Vec::new(),
             is_truncated: page.next.is_some(),
@@ -1458,6 +1524,7 @@ where
             (self.save)(super::conversion::PurgeCursor {
                 at: Some(at.to_string()),
                 deleted: self.deleted,
+                given_up: self.given_up,
             })
             .await;
         }

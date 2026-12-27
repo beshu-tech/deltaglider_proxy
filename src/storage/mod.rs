@@ -66,8 +66,8 @@ pub use traits::{
     DelegatedListResult, DynStorageBackend, KeyClaim, ListedForms, ListedToken, MarkerRead,
     MarkerWrite, MultipartUpload, ObjectAt, ObjectRead, ObjectVariant, PutBody, RangeRead,
     RefFence, RefWrite, ReferenceSource, RewriteBasis, RewriteTarget, SmallBody, SmallLimit,
-    StorageBackend, StorageBackendExt, StorageError, StoredObject, StoredWrite, UploadedPart,
-    VersionPurgePage, WriteIf, MAX_BUCKET_OBJECT_BYTES, UNAVAILABLE_TEXT,
+    StorageBackend, StorageBackendExt, StorageError, StoredObject, StoredWrite, UnansweredVersion,
+    UploadedPart, VersionPurgePage, WriteIf, MAX_BUCKET_OBJECT_BYTES, UNAVAILABLE_TEXT,
 };
 
 tokio::task_local! {

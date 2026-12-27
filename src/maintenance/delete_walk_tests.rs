@@ -135,6 +135,23 @@ impl Env {
         self.db.lock().await.jobs().run(id).unwrap().unwrap()
     }
 
+    /// A client writes `key` again.
+    async fn put(&self, key: &str) {
+        self.state
+            .engine
+            .load()
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                b"new",
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+    }
+
     async fn present(&self, keys: &[&str]) -> Vec<String> {
         let engine = self.state.engine.load();
         let mut out = Vec::new();
@@ -312,4 +329,30 @@ async fn a_delete_that_never_answers_fails_its_key_alone() {
             .unwrap();
     let keys: Vec<_> = failures.iter().map(|f| f.object_key.as_str()).collect();
     assert_eq!(keys, ["f/2.txt"], "{failures:?}");
+}
+
+/// A selected key that the first try deleted is not sent again: a client that wrote it again
+/// between the tries keeps the new object, and the key counts once.
+#[tokio::test]
+async fn a_redo_sends_only_the_keys_that_were_not_answered() {
+    let (e, fake) = env_on_s3(&["a.txt", "b.txt"]).await;
+    fake.fail("DELETE", "b/b.txt", 503, "SlowDown", u32::MAX);
+    let job = e
+        .job(&[], &["a.txt".to_string(), "b.txt".to_string()], None)
+        .await;
+    let stop = e.run(&job, LeaseAlive::always()).await.unwrap_err();
+    assert!(matches!(stop, Stop::FailedTransient(_)), "{stop:?}");
+    assert!(e.present(&["a.txt"]).await.is_empty());
+    e.put("a.txt").await;
+    fake.clear_faults();
+    e.run(&e.row(job.id).await, LeaseAlive::always())
+        .await
+        .unwrap();
+    assert_eq!(e.present(&["a.txt", "b.txt"]).await, ["a.txt"]);
+    let row = e.row(job.id).await;
+    assert_eq!(
+        (row.counters.processed, row.counters.failed),
+        (2, 0),
+        "{row:?}"
+    );
 }

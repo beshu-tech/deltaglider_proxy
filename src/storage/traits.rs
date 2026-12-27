@@ -304,6 +304,18 @@ pub struct VersionPurgePage {
     pub deleted: u64,
     /// Where the next page starts; `None`: this was the last page.
     pub next: Option<String>,
+    /// The versions whose delete the backend did not answer (throttle, 5xx, timeout): they
+    /// stay, and the page lists them again.
+    pub unanswered: Vec<UnansweredVersion>,
+}
+
+/// A noncurrent version whose delete the backend did not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnansweredVersion {
+    pub key: String,
+    pub version: String,
+    /// The S3 error code of the entry.
+    pub code: String,
 }
 
 /// A conditional write of a bucket's conversion marker.

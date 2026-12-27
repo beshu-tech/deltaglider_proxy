@@ -77,7 +77,7 @@ pub struct TransferItemRequest {
     pub replace: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct DeleteResponse {
     pub deleted: usize,
     pub failed: usize,
@@ -90,6 +90,18 @@ pub struct DeleteResponse {
     /// good. A job keeps them unsettled and tries again.
     #[serde(skip)]
     pub unanswered: Vec<DeleteFailure>,
+    /// The keys with a final answer, each with it: a job that tries the page again sends none
+    /// of them again.
+    #[serde(skip)]
+    pub answered: Vec<(String, Answered)>,
+}
+
+/// The final answer of the backend for one key.
+#[derive(Debug, Clone)]
+pub enum Answered {
+    Deleted,
+    Failed(String),
+    Changed,
 }
 
 #[derive(Debug, Serialize)]
@@ -1271,15 +1283,21 @@ fn delete_response(
         failures: Vec::new(),
         changed: Vec::new(),
         unanswered: Vec::new(),
+        answered: Vec::new(),
     };
     let mut skip_reported = false;
     for (i, outcome) in outcomes {
         let error = match outcome {
             KeyOutcome::Deleted => {
                 res.deleted += 1;
+                res.answered.push((keys[i].to_string(), Answered::Deleted));
                 continue;
             }
-            KeyOutcome::Failed(error) => error,
+            KeyOutcome::Failed(error) => {
+                res.answered
+                    .push((keys[i].to_string(), Answered::Failed(error.clone())));
+                error
+            }
             KeyOutcome::Unanswered(error) => {
                 res.unanswered.push(DeleteFailure {
                     key: keys[i].to_string(),
@@ -1289,6 +1307,7 @@ fn delete_response(
             }
             KeyOutcome::Changed => {
                 res.changed.push(keys[i].to_string());
+                res.answered.push((keys[i].to_string(), Answered::Changed));
                 continue;
             }
             KeyOutcome::Skipped if skip_reported => {

@@ -23,6 +23,7 @@
 //! may carry the ETag the browser saw: an object written again during the
 //! wait is kept and counted as changed.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,7 @@ use tokio::sync::Mutex;
 
 use super::principal::Principal;
 use super::worker::{persist, record_failure, Counters, Holder};
-use crate::api::admin::objects::{run_bulk_delete, BulkActor};
+use crate::api::admin::objects::{run_bulk_delete, Answered, BulkActor, DeleteResponse};
 use crate::api::admin::AdminObjectPath;
 use crate::api::handlers::AppState;
 use crate::config_db::job_store::JobRun;
@@ -330,6 +331,8 @@ pub(crate) async fn execute_delete_phases(
     }
     .run(&mut step)
     .await?;
+    let scope = format!("{}:{}", job.id, job.created_at);
+    CARRIED.lock().retain(|(s, _), _| *s != scope);
     Ok(())
 }
 
@@ -355,6 +358,36 @@ impl DeleteGate<'_> {
 impl Gate for DeleteGate<'_> {
     fn check(&self) -> Result<(), Stop> {
         self.admit().map(drop)
+    }
+}
+
+/// The final answers of the selected keys of a page that stopped unfinished, by (job, page
+/// token); in memory, like the tries. The redo sends none of these keys again: a client may have
+/// written one of them since, and the new object must stay.
+static CARRIED: std::sync::LazyLock<parking_lot::Mutex<CarriedMap>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The answers of a page by (job, page token): each key with its final answer.
+type CarriedMap = HashMap<(String, String), Vec<(String, Answered)>>;
+
+/// Adds the carried answers of earlier tries to the answer of this try.
+fn absorb(res: &mut DeleteResponse, carried: Vec<(String, Answered)>) {
+    for (key, answer) in carried {
+        match &answer {
+            Answered::Deleted => res.deleted += 1,
+            Answered::Failed(error) => {
+                res.failed += 1;
+                if res.failures.len() < crate::api::admin::objects::MAX_FAILURE_ENTRIES {
+                    res.failures
+                        .push(crate::api::admin::objects::DeleteFailure {
+                            key: key.clone(),
+                            error: error.clone(),
+                        });
+                }
+            }
+            Answered::Changed => res.changed.push(key.clone()),
+        }
+        res.answered.push((key, answer));
     }
 }
 
@@ -403,13 +436,11 @@ impl WalkStep for DeleteStep<'_> {
         Ok(done)
     }
 
-    /// Keys a redo cannot find again count now: in a folder stage a deleted key is gone from the
-    /// listing; a selected key is listed again and counts when the redo finds it gone.
+    /// What a redo cannot find again is kept: in a folder stage a deleted key is gone from the
+    /// listing, so it counts now; the answers of selected keys wait for the redo, which does not
+    /// send those keys again and counts them once, when the page settles.
     async fn keep_unfinished(&mut self, _paths: &Self::Item, done: Self::Done) -> Result<(), Stop> {
-        if self.at.stage >= 1 {
-            self.c.done += done.deleted as i64;
-            persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
-        }
+        self.keep(done).await;
         Ok(())
     }
 
@@ -496,7 +527,24 @@ impl WalkStep for DeleteStep<'_> {
         let bucket = &self.job.bucket;
         let permit = self.permit.as_ref().expect("begin_page admitted the page");
         let seen = self.params.seen();
-        run_bulk_delete(self.state, permit, bucket, paths, seen, actor, &|_| {}).await
+        let carried = CARRIED
+            .lock()
+            .get(&self.page_id())
+            .cloned()
+            .unwrap_or_default();
+        if carried.is_empty() {
+            return run_bulk_delete(self.state, permit, bucket, paths, seen, actor, &|_| {}).await;
+        }
+        let answered: HashSet<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
+        let open: Vec<AdminObjectPath> = paths
+            .iter()
+            .filter(|p| !answered.contains(p.as_str()))
+            .cloned()
+            .collect();
+        let mut res =
+            run_bulk_delete(self.state, permit, bucket, &open, seen, actor, &|_| {}).await;
+        absorb(&mut res, carried);
+        res
     }
 
     fn unfinished(done: &Self::Done) -> Option<String> {
@@ -510,10 +558,10 @@ impl WalkStep for DeleteStep<'_> {
         // again once it opens (deleted keys are gone, so the listing starts
         // at the skipped ones).
         if let Err(stop) = Gate::check(self.gate) {
-            self.c.done += answer.deleted as i64;
-            persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
+            self.keep(answer).await;
             return Err(stop);
         }
+        CARRIED.lock().remove(&self.page_id());
         self.c.done += answer.deleted as i64;
         self.c.skipped += answer.changed.len() as i64;
         self.c.failed += answer.failed as i64;
@@ -536,6 +584,26 @@ impl WalkStep for DeleteStep<'_> {
             }
         }
         Ok(())
+    }
+}
+
+impl DeleteStep<'_> {
+    /// The job and the page, which name the carried answers.
+    fn page_id(&self) -> (String, String) {
+        (
+            format!("{}:{}", self.job.id, self.job.created_at),
+            self.at.token(),
+        )
+    }
+
+    /// Keeps the answers of a page that the job does again.
+    async fn keep(&mut self, done: DeleteResponse) {
+        if self.at.stage >= 1 {
+            self.c.done += done.deleted as i64;
+            persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
+        } else {
+            CARRIED.lock().insert(self.page_id(), done.answered);
+        }
     }
 }
 

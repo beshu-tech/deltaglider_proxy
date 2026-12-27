@@ -147,7 +147,7 @@ type TryMap = std::collections::HashMap<(String, String), u32>;
 static TRIES: std::sync::LazyLock<parking_lot::Mutex<TryMap>> =
     std::sync::LazyLock::new(Default::default);
 
-fn count_try(scope: &str, id: &str) -> u32 {
+pub(crate) fn count_try(scope: &str, id: &str) -> u32 {
     let mut map = TRIES.lock();
     let n = map.entry((scope.to_string(), id.to_string())).or_insert(0);
     *n += 1;
@@ -161,7 +161,7 @@ fn forget_try(scope: &str, id: &str) {
     }
 }
 
-fn forget_tries(scope: &str) {
+pub(crate) fn forget_tries(scope: &str) {
     TRIES.lock().retain(|(s, _), _| s != scope);
 }
 

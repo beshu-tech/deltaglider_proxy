@@ -5,7 +5,7 @@
 //! deleted through the proxy.
 
 use super::*;
-use crate::storage::VersionPurgePage;
+use crate::storage::{UnansweredVersion, VersionPurgePage};
 use aws_sdk_s3::types::{Delete, ObjectIdentifier};
 use futures::{stream, StreamExt, TryStreamExt};
 use std::collections::{BTreeSet, HashMap};
@@ -80,13 +80,40 @@ impl S3Backend {
         Ok(deleted)
     }
 
+    /// [`Self::delete_versions_partial`] for a caller that stops at the first version that the
+    /// backend did not answer for.
     async fn delete_versions(
         &self,
         bucket: &str,
         ids: Vec<ObjectIdentifier>,
     ) -> Result<usize, StorageError> {
+        let r = self.delete_versions_partial(bucket, ids).await?;
+        match r.unanswered.first() {
+            None => Ok(r.deleted),
+            Some(u) => {
+                let text = format!(
+                    "delete_objects of '{}' in '{bucket}' failed: {}",
+                    u.key, u.code
+                );
+                Err(if unanswered_code(&u.code) == Some(true) {
+                    StorageError::Throttled(text)
+                } else {
+                    StorageError::Transient(text)
+                })
+            }
+        }
+    }
+
+    /// One `DeleteObjects` request. A version that the backend did not answer for stays and is
+    /// named in the result; another refusal leaves the version behind and counts it as not
+    /// deleted, as it must for DeleteBucket.
+    async fn delete_versions_partial(
+        &self,
+        bucket: &str,
+        ids: Vec<ObjectIdentifier>,
+    ) -> Result<VersionDeletes, StorageError> {
         if ids.is_empty() {
-            return Ok(0);
+            return Ok(VersionDeletes::default());
         }
         let count = ids.len();
         let delete = Delete::builder()
@@ -102,22 +129,32 @@ impl S3Backend {
             .send()
             .await
             .map_err(|e| self.classify(bucket, &e, S3Op::Other("delete_objects")))?;
-        // A version that the backend did not answer for stays: the page fails, and a job lists
-        // it again. Another refusal leaves the version behind, as it must for DeleteBucket.
-        if let Some(e) = resp.errors().iter().find_map(|e| {
-            let code = e.code()?;
-            unanswered_code(code).map(|throttle| (throttle, code, e.key().unwrap_or_default()))
-        }) {
-            let (throttle, code, key) = e;
-            let text = format!("delete_objects of '{key}' in '{bucket}' failed: {code}");
-            return Err(if throttle {
-                StorageError::Throttled(text)
-            } else {
-                StorageError::Transient(text)
-            });
-        }
-        Ok(count - resp.errors().len())
+        let unanswered = resp
+            .errors()
+            .iter()
+            .filter_map(|e| {
+                let code = e.code()?;
+                unanswered_code(code)?;
+                Some(UnansweredVersion {
+                    key: e.key()?.to_string(),
+                    version: e.version_id().unwrap_or_default().to_string(),
+                    code: code.to_string(),
+                })
+            })
+            .collect();
+        Ok(VersionDeletes {
+            deleted: count - resp.errors().len(),
+            unanswered,
+        })
     }
+}
+
+/// The answer of one `DeleteObjects` request of versions.
+#[derive(Debug, Default)]
+struct VersionDeletes {
+    /// The versions that are gone.
+    deleted: usize,
+    unanswered: Vec<UnansweredVersion>,
 }
 
 /// Pure: does the code of a failed `DeleteObjects` entry say that the backend did not answer now?
@@ -172,7 +209,11 @@ impl S3Backend {
                 .map(|v| (v.key(), v.version_id(), v.is_latest())),
         );
         if candidates.is_empty() {
-            return Ok(VersionPurgePage { deleted: 0, next });
+            return Ok(VersionPurgePage {
+                deleted: 0,
+                next,
+                unanswered: Vec::new(),
+            });
         }
 
         // The current object of every stored form of the candidates' keys,
@@ -211,11 +252,16 @@ impl S3Backend {
             })
             .filter_map(|(key, version, _)| identifier(Some(key), Some(version)))
             .collect();
-        let deleted = self.delete_versions(bucket, ids).await? as u64;
+        let r = self.delete_versions_partial(bucket, ids).await?;
+        let deleted = r.deleted as u64;
         if deleted > 0 {
             info!("bucket {bucket}: deleted {deleted} noncurrent plaintext versions");
         }
-        Ok(VersionPurgePage { deleted, next })
+        Ok(VersionPurgePage {
+            deleted,
+            next,
+            unanswered: r.unanswered,
+        })
     }
 
     /// Does the object at `key` (its version `version`, else the current
