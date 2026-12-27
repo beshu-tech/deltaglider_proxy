@@ -370,7 +370,8 @@ export default function BucketCard({
       </Chip>
     );
   }
-  chips.push(
+  // A name with no bucket and no route is held by no backend.
+  if (real || eff.backend) chips.push(
     eff.backend ? (
       <Chip key="backend" tone={colors.ACCENT_BLUE} title={`Explicitly routed to ${eff.backend}`}>
         → {eff.backend}

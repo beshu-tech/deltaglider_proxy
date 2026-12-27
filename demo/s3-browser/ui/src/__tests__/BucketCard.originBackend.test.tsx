@@ -21,12 +21,12 @@ const BACKENDS = [
   backend('hetzner-fsn1', { mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k1', shim_active: false }),
 ];
 
-function renderCard(originBackend: string | null, effectiveEncryption: EffectiveEncryption) {
+function renderCard(originBackend: string | null, effectiveEncryption: EffectiveEncryption, real = true) {
   renderWithQuery(
     <BucketCard
       name="releases"
       row={null}
-      real
+      real={real}
       expanded={false}
       onToggle={() => {}}
       backends={BACKENDS}
@@ -47,6 +47,13 @@ test('a bucket on a non-default backend without a route names that backend and i
   expect(screen.getByText('On hetzner-fsn1')).toBeInTheDocument();
   expect(screen.queryByText(/Default backend/)).toBeNull();
   expect(screen.getByText('Encrypted · from hetzner-fsn1')).toBeInTheDocument();
+});
+
+test('a leftover name with no bucket and no route names no backend, as the next list shows "—"', () => {
+  renderCard(null, eff({ backend: 'local-disk' }), false);
+  expect(screen.getByText('Bucket not found')).toBeInTheDocument();
+  expect(screen.queryByText(/Default backend/)).toBeNull();
+  expect(screen.queryByText(/^On /)).toBeNull();
 });
 
 test('a bucket on the default backend keeps the default label', () => {
