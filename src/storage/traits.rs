@@ -1254,8 +1254,8 @@ pub trait StorageBackend: Send + Sync {
         }
     }
 
-    /// [`Self::list_buckets_live`] that fails when any backend does not
-    /// answer: for a gate that must not read a silent backend as no buckets.
+    /// [`Self::list_buckets`] that fails when any backend does not answer: for a gate
+    /// that must not read a silent backend as no buckets.
     fn list_buckets_complete(
         &self,
     ) -> impl Future<Output = Result<Vec<String>, StorageError>> + Send {
