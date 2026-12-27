@@ -116,7 +116,7 @@ Common claim fields: Google `hd` (hosted domain); Okta `groups`; Azure AD `group
 
 Use the **Preview** box before you rely on a rule: type an email address and click **Check**, and the UI shows which groups that address would receive. Preview checks only the email: it cannot show the result of a claim-value rule. Group memberships are merged on each login, never replaced, so manual assignments survive SSO.
 
-A login needs no matching rule. The proxy creates the user on the first login in any case, and a user that no rule matches has no group memberships and no permissions.
+A first sign-in needs a matching rule. If no rule matches, the proxy refuses the sign-in and creates no user. To let such an account in with no permissions, set `provision_unmapped` to `true` in the `extra_config` of the provider (see the [provider settings table](../reference/authentication.md#oidc-provider-settings-extra_config)).
 
 ## The same change in YAML
 
