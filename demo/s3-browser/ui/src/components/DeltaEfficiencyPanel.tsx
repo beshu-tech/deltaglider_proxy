@@ -395,8 +395,9 @@ function VerifyExplainer() {
         <br />
         Click <b>▶ Verify</b> on any row to send those HEAD requests just for
         that prefix (~1 second for a few hundred files). You get the true
-        savings number: positive (DeltaGlider helps) or negative (the prefix is
-        smaller without DeltaGlider).
+        size change: the stored bytes against the original bytes. A minus
+        sign (−40%) means the prefix is smaller with DeltaGlider. A plus sign
+        (+10%) means the prefix would be smaller without DeltaGlider.
       </div>
     </div>
   );
