@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Button, Input, Segmented, Spin } from 'antd';
 import { Modal } from './Modal';
 import { CheckCircleFilled, CloseCircleFilled, EyeOutlined, MinusCircleFilled } from '@ant-design/icons';
@@ -140,6 +140,7 @@ function FilterEditors({
   preview,
   rows,
 }: Props & { draft: Draft; setDraft: (d: Draft) => void; preview: FilterPreview | undefined; rows: number }) {
+  const uid = useId();
   const lists = [
     {
       list: 'include' as const,
@@ -167,8 +168,9 @@ function FilterEditors({
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
       {lists.map((l) => (
-        <FormField key={l.list} label={l.label} yamlPath={`${yamlBase}.${globFields[l.list]}`} helpText={l.help}>
+        <FormField key={l.list} label={l.label} yamlPath={`${yamlBase}.${globFields[l.list]}`} helpText={l.help} controlId={`${uid}-${l.list}`}>
           <GlobListTextArea
+            id={`${uid}-${l.list}`}
             value={l.value}
             onChange={l.commit}
             onDraft={l.setDraft}

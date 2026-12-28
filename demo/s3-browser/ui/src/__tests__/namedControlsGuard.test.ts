@@ -64,3 +64,15 @@ test('every role="table" element has an aria-label', async () => {
   }
   expect(hits).toEqual([]);
 });
+
+// R46-3: a textarea has no visible text of its own; a placeholder is not a name.
+test('every textarea has an aria-label, an aria-labelledby or an id that a label points at', async () => {
+  const root = new URL('../', import.meta.url).pathname;
+  const hits: string[] = [];
+  for (const f of await sources(root)) {
+    const text = (await readFile(f, 'utf8')).replace(/^\s*(\*|\/\/).*$/gm, '');
+    for (const open of ['<Input.TextArea', '<textarea', '<GlobListTextArea'])
+      for (const tag of openingTags(text, open)) if (!NAMED.test(tag) && !/\bid=/.test(tag)) hits.push(`${f.replace(root, '')}: ${tag.slice(0, 60).replace(/\s+/g, ' ')}`);
+  }
+  expect(hits).toEqual([]);
+});

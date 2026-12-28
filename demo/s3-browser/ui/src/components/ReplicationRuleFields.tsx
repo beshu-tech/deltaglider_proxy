@@ -75,6 +75,7 @@ export default function ReplicationRuleFields({
         >
           <div onBlur={blur('source')}>
             <BucketPrefixInput
+              what="Source"
               value={rule.source}
               onChange={(source) => onChange({ source })}
               buckets={buckets}
@@ -91,6 +92,7 @@ export default function ReplicationRuleFields({
         >
           <div onBlur={blur('destination')}>
             <BucketPrefixInput
+              what="Destination"
               value={rule.destination}
               onChange={(destination) => onChange({ destination })}
               buckets={buckets}

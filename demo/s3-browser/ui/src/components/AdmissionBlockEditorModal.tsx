@@ -290,6 +290,7 @@ export default function AdmissionBlockEditorModal({
           style={FIELD_GAP}
         >
           <Input.TextArea
+            aria-label="Source IPs"
             rows={2}
             autoSize={{ minRows: 2, maxRows: 8 }}
             placeholder={'203.0.113.5\n198.51.100.0/24'}

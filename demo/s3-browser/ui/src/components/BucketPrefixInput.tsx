@@ -19,8 +19,8 @@ interface BucketPrefixInputProps {
   buckets?: string[];
   bucketPlaceholder?: string;
   prefixPlaceholder?: string;
-  bucketLabel?: string;
-  prefixLabel?: string;
+  /** What the pair is for: "Source" names the fields "Source bucket" and "Source prefix", so two pairs in one form never share a name. */
+  what: string;
   showHelp?: boolean;
   style?: React.CSSProperties;
 }
@@ -31,8 +31,7 @@ export default function BucketPrefixInput({
   buckets = [],
   bucketPlaceholder = 'prod-artifacts',
   prefixPlaceholder = 'releases/',
-  bucketLabel = 'Bucket',
-  prefixLabel = 'Prefix',
+  what,
   showHelp = true,
   style,
 }: BucketPrefixInputProps) {
@@ -75,7 +74,7 @@ export default function BucketPrefixInput({
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
       <div>
         <Text id={`${uid}-bucket`} type="secondary" style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
-          {bucketLabel}
+          {what} bucket
         </Text>
         <SimpleAutoComplete
           aria-labelledby={`${uid}-bucket`}
@@ -91,7 +90,7 @@ export default function BucketPrefixInput({
       </div>
       <div>
         <Text id={`${uid}-prefix`} type="secondary" style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
-          {prefixLabel}
+          {what} prefix
         </Text>
         <SimpleAutoComplete
           aria-labelledby={`${uid}-prefix`}

@@ -108,6 +108,7 @@ export default function RuleEditor({
         >
           <div onBlur={blur('bucket')}>
             <BucketPrefixInput
+              what="Scope"
               value={{ bucket: rule.bucket, prefix: rule.prefix }}
               onChange={(scope) => onChange({ bucket: scope.bucket, prefix: scope.prefix })}
               buckets={buckets}
@@ -255,6 +256,7 @@ export default function RuleEditor({
           >
             <div onBlur={blur('destination')}>
             <BucketPrefixInput
+              what="Destination"
               value={{
                 bucket: transitionAction.destination?.bucket || '',
                 prefix: transitionAction.destination?.prefix || '',
