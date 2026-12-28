@@ -530,7 +530,7 @@ test('the result of one delete never replaces the Undo toast of another that sti
   await user.click(screen.getByText('delete one'));
   await within(region).findByRole('button', { name: 'Undo' });
   // Job 7 ends about a second later: its result waits for the Undo of job 8.
-  await vi.waitFor(() => expect(http.calls.some((c: RecordedRequest) => c.path === '/_/api/admin/objects/jobs/7')).toBe(true), { timeout: 4000 });
+  await vi.waitFor(() => expect(http.calls.some((c: RecordedRequest) => c.path === '/_/api/admin/objects/jobs/7')).toBe(true), { timeout: ASYNC_WAIT_MS });
   await new Promise((r) => setTimeout(r, 100));
   expect(within(region).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
   expect(region).toHaveTextContent('1 object deleted');
