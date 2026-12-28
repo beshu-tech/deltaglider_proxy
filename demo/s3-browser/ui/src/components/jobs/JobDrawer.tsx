@@ -4,7 +4,8 @@
  */
 import { useEffect, useRef, useMemo, useState, type CSSProperties } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Button, Drawer, Tabs, Tag, Typography } from 'antd';
+import { Button, Drawer, Tag, Typography } from 'antd';
+import NamedTabs from '../NamedTabs';
 import { Modal } from '../Modal';
 import { Alert } from '../Alert';
 import { HistoryOutlined, QuestionCircleOutlined, StopOutlined } from '@ant-design/icons';
@@ -552,7 +553,8 @@ export default function JobDrawer({
           ))}
         </div>
       )}
-      <Tabs
+      <NamedTabs
+        label="Rule details"
         activeKey={clampedTab}
         onChange={onTabChange}
         items={[
