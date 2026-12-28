@@ -140,6 +140,17 @@ function sameList(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
+/** `order` plus each `mine` key that `keep` picks, placed after the key before it in `mine`. */
+function withMineOnly(order: string[], mine: string[], keep: (k: string) => boolean): string[] {
+  const out = [...order];
+  mine.forEach((k, i) => {
+    if (!keep(k)) return;
+    const after = i === 0 ? -1 : out.indexOf(mine[i - 1]);
+    out.splice(after + 1, 0, k);
+  });
+  return out;
+}
+
 function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'server', bl: Rec[], ml: Rec[], sl: Rec[]): { merged: Rec[]; base: Rec[] } {
   const keyOf = spec.key ?? nameOf;
   const B = keyed(bl, keyOf);
@@ -207,8 +218,14 @@ function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'serve
   if (spec.orderIsLeaf) {
     const [ob, om, os] = [[...B.keys()], [...M.keys()], [...S.keys()]];
     const orderConflict = presence || (!sameList(om, ob) && !sameList(os, ob) && !sameList(om, os));
-    if (orderConflict && !presence) mg.conflicts.push({ kind: 'order', record: null, text: `The list and order of ${spec.listLabel ?? 'the records'}: changed on the server and here` });
-    const chosen = orderConflict ? (prefer === 'mine' ? om : os) : sameList(om, ob) ? os : om;
+    let chosen = orderConflict ? (prefer === 'mine' ? om : os) : sameList(om, ob) ? os : om;
+    if (orderConflict) {
+      mg.conflicts.push({ kind: 'order', record: null, text: `The list and order of ${spec.listLabel ?? 'the records'}: changed on the server and here` });
+      // No record leaves the list unnamed: a server-only record that my order drops gets its own line.
+      if (prefer === 'mine') for (const k of os) if (!B.has(k) && !M.has(k)) mg.recordConflict(k, S.get(k)!, 'added on the server, and your apply removes it');
+      // The server order keeps the records that only I added, each after its neighbour in my order.
+      if (prefer === 'server') chosen = withMineOnly(os, om, (k) => !B.has(k) && !S.has(k));
+    }
     const baseOrder = orderConflict && prefer === 'mine' ? ob : os;
     const from = (k: string, primary: Map<string, Rec>) => primary.get(k) ?? merged.get(k) ?? M.get(k) ?? S.get(k) ?? B.get(k)!;
     return {

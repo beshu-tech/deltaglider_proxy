@@ -108,9 +108,30 @@ describe('an ordered set (first match wins)', () => {
   test('both changed the set: one conflict, and no server block takes a place in my order', () => {
     const out = threeWay([r('b'), r('a')], [r('a'), r('b')], [r('deny'), r('a'), r('b')], ordered);
     expect(out.merged).toEqual([r('b'), r('a')]);
-    expect(out.conflicts.map((c) => c.text)).toEqual(['The list and order of the rules: changed on the server and here']);
+    expect(out.conflicts.map((c) => c.text)).toEqual([
+      'The list and order of the rules: changed on the server and here',
+      'Item deny: added on the server, and your apply removes it',
+    ]);
     expect(out.base).toEqual([r('a'), r('b')]);
     expect(threeWay([r('b'), r('a')], [r('a'), r('b')], [r('deny'), r('a'), r('b')], ordered, 'server').merged).toEqual([r('deny'), r('a'), r('b')]);
+  });
+  test('review B1: the server removed x and added z, I edited x: z is named, never dropped silently', () => {
+    const base = [r('x'), r('y')];
+    const mine = [r('x', 2), r('y')];
+    const server = [r('z'), r('y')];
+    const out = threeWay(mine, base, server, ordered);
+    expect(out.conflicts.map((c) => c.text)).toEqual([
+      'Item x: removed on the server, and you changed it',
+      'The list and order of the rules: changed on the server and here',
+      'Item z: added on the server, and your apply removes it',
+    ]);
+    expect(out.merged).toEqual([r('x', 2), r('y')]);
+    expect(out.base).toEqual(base);
+    expect(threeWay(mine, base, server, ordered, 'server').merged).toEqual([r('z'), r('y')]);
+  });
+  test('the server values keep a record that only I added, after its neighbour in my order', () => {
+    const out = threeWay([r('a'), r('n')], [r('a')], [r('b'), r('a')], ordered, 'server');
+    expect(out.merged).toEqual([r('b'), r('a'), r('n')]);
   });
   test('a block added only on the server, with my set unchanged: the server set', () => {
     expect(threeWay([r('a', 2)], [r('a')], [r('deny'), r('a')], ordered).merged).toEqual([r('deny'), r('a', 2)]);

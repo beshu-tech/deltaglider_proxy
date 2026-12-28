@@ -50,3 +50,12 @@ test('the switch and the tick merge as flat fields', () => {
   expect(out.merged.enabled).toBe(false);
   expect(out.merged.tick_interval).toBe('2h');
 });
+
+test('review B1 for rules: the server removed x and added z, I edited x: z stays, x is a conflict', () => {
+  const b = cfg([withRuleUid(rule('x')), withRuleUid(rule('y'))]);
+  const mine = cfg([{ ...b.rules[0], prefix: 'logs/' }, b.rules[1]]);
+  const server = cfg([rule('z', 'z/'), rule('y')]);
+  const out = threeWay(mine, b, server, SPEC);
+  expect(out.merged.rules.map((r) => r.name)).toEqual(['x', 'y', 'z']);
+  expect(out.conflicts.map((c) => c.text)).toEqual(['Rule x: removed on the server, and you changed it']);
+});
