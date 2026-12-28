@@ -2,7 +2,7 @@
 // built on, and the config cache, for every caller.
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ConfigConflictError, SectionVersionMissingError } from '../adminApi';
+import { ConfigConflictError, SectionVersionMissingError, validateSection } from '../adminApi';
 import { applySection, dryRunSection, sectionApplyErrorText } from '../applySection';
 import { qk } from '../queries/keys';
 import { mockFetch } from '../test/fetchMock';
@@ -70,4 +70,13 @@ test('a 409 throws ConfigConflictError, and its text says a retry is safe', asyn
   expect(err).toBeInstanceOf(ConfigConflictError);
   expect(sectionApplyErrorText(err, 'Failed')).toMatch(/changed in another tab or by another admin.*Try again/);
   expect(sectionApplyErrorText(new Error('boom'), 'Failed')).not.toMatch(/another tab/);
+});
+
+test('review N4: the dry run has no form without a read (no write without an If-Match)', async () => {
+  http.on('POST', VALIDATE, () => reply(200, { ok: true, warnings: [] }));
+  // @ts-expect-error a dry run needs the read that its body came from
+  await dryRunSection('storage', {}, undefined).catch(() => undefined);
+  // @ts-expect-error the same for the one call below it
+  await validateSection('storage', {}, undefined).catch(() => undefined);
+  expect(http.callsTo('POST', VALIDATE).every((c) => c.headers['if-match'] !== undefined)).toBe(true);
 });

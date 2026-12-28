@@ -33,7 +33,7 @@ const refusal = {
 
 test('a 422 section validate refusal reaches the caller with its warnings and diff', async () => {
   http.on('POST', '/_/api/admin/config/section/storage/validate', json(refusal, 422));
-  await expect(validateSection('storage', {}, undefined)).resolves.toEqual(refusal);
+  await expect(validateSection('storage', {}, await sectionRead(http, 'storage', {}, '"v1"'))).resolves.toEqual(refusal);
 });
 
 test('a 400 section PUT refusal reaches the caller', async () => {
@@ -50,7 +50,7 @@ test('a 400 document validate and apply refusal reach the caller', async () => {
 
 test('a failure without a result body still throws', async () => {
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ error: 'internal' }, 500));
-  await expect(validateSection('storage', {}, undefined)).rejects.toBeInstanceOf(ApiError);
+  await expect(validateSection('storage', {}, await sectionRead(http, 'storage', {}, '"v1"'))).rejects.toBeInstanceOf(ApiError);
 });
 
 test('a refused password change returns the server sentence', async () => {

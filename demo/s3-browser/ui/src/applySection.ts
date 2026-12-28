@@ -42,7 +42,7 @@ export async function applySection<Wire>(
  * THE dry run of a section write: storage rows and downgrades go to the confirm host, and
  * `confirm` of the answer holds what the write must send. `cancelled`: the caller writes nothing.
  */
-export function dryRunSection<Wire>(section: SectionName, body: Wire, read: SectionRead<unknown> | undefined, confirm?: ConfirmHeaders): Promise<ConfirmLoopResult<SectionApplyResponse>> {
+export function dryRunSection<Wire>(section: SectionName, body: Wire, read: SectionRead<unknown>, confirm?: ConfirmHeaders): Promise<ConfirmLoopResult<SectionApplyResponse>> {
   return confirmLoop((c) => validateSection<Wire>(section, body, read, c), confirm);
 }
 

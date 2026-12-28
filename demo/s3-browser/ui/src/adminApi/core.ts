@@ -943,13 +943,13 @@ export async function validateSection<T = unknown>(
   section: SectionName,
   body: T,
   /** The read that `body` was built against: a write that landed after it gives a 409 here. */
-  read: SectionRead<unknown> | undefined,
+  read: SectionRead<unknown>,
   confirm?: ConfirmHeaders
 ): Promise<SectionApplyResponse> {
   const path = `/api/admin/config/section/${section}/validate`;
-  const headers = { ...confirmHeaderMap(confirm), ...(read ? { 'If-Match': ifMatchOf(section, read) } : {}) };
-  const res = await adminFetch(path, 'POST', body, undefined, Object.keys(headers).length > 0 ? headers : undefined);
-  if (res.status === 409 && read) {
+  const headers = { ...confirmHeaderMap(confirm), 'If-Match': ifMatchOf(section, read) };
+  const res = await adminFetch(path, 'POST', body, undefined, headers);
+  if (res.status === 409) {
     const atomic = await refusalBody<SectionApplyResponse>(res, (b) => b.ok === false && !!b.atomic_writes);
     if (atomic) return atomic;
     const data = (await res.json().catch(() => ({}))) as { error?: string };
