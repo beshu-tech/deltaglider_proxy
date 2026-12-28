@@ -7,7 +7,9 @@ import {
   type EventDeliveryWire,
   type EventDestinationWire,
   type WebhookFormState,
+  webhookMergeSpec,
 } from '../components/webhookDeliveryPayload';
+import { threeWay } from '../draftMerge';
 
 // REDACTED_SENTINEL of src/config.rs: the cross-language secret mask.
 const SENTINEL = '__redacted__';
@@ -189,4 +191,17 @@ test('enabled round-trips: absent is on, and only false is written', () => {
   expect(sent({ destinations: [HOOK] })[0]).not.toHaveProperty('enabled');
   expect(sent({ destinations: [{ ...HOOK, enabled: true }] })[0]).not.toHaveProperty('enabled');
   expect(sent({ destinations: [{ ...HOOK, enabled: false }] })[0].enabled).toBe(false);
+});
+
+test('review N2: after a merge that takes the server URL, the saved header goes with it (no false refusal)', () => {
+  const wire = (url: string): EventDeliveryWire => ({ enabled: true, destinations: [{ name: 'audit', type: 'webhook', url, headers: { 'x-auth': SENTINEL } }] });
+  const base = formFromWire(wire('https://hooks.example.com/a'), ids());
+  const server = formFromWire(wire('https://hooks.example.com/b'), ids());
+  const mine: WebhookFormState = { ...base, destinations: [{ ...base.destinations[0], events: ['ObjectDeleted'] }] };
+  const out = threeWay(mine, base, server, webhookMergeSpec);
+  expect(out.conflicts).toEqual([]);
+  expect(out.merged.destinations[0].url).toBe('https://hooks.example.com/b');
+  const res = buildPayloadFromForm(out.merged);
+  expect(res.errors).toEqual([]);
+  expect(res.body!.event_delivery!.destinations![0]).toMatchObject({ url: 'https://hooks.example.com/b', headers: { 'x-auth': SENTINEL } });
 });

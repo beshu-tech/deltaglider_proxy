@@ -421,7 +421,8 @@ export const webhookMergeSpec: MergeSpec<WebhookFormState> = {
   },
   join: (_mine, parts) => ({ ...(parts.top as unknown as Omit<WebhookFormState, 'destinations'>), destinations: (parts.list ?? []) as unknown as DestinationRow[] }),
   key: (r) => (typeof r.origName === 'string' && r.origName ? r.origName : `new:${String(r.id)}`),
-  ignore: ['id', 'origName', 'origUrl'],
+  // origName/origUrl are the server's loaded values, never edited here: as leaves they follow the server.
+  ignore: ['id'],
   canon: (field, v) =>
     field === 'headerRows' && Array.isArray(v) ? (v as WebhookHeaderRow[]).map(({ name, value, masked }) => ({ name, value, masked })) : v,
   recordLabel: (key, rec) => (key === null ? 'Event delivery' : `Destination ${typeof rec?.name === 'string' && rec.name ? rec.name : '(new)'}`),
