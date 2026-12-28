@@ -24,6 +24,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flatSpec } from '../draftMerge';
+import { SYSTEM_LABELS, TLS_LABELS } from '../fieldLabels';
 import { Input, Radio, Switch } from 'antd';
 import {
   CloudServerOutlined,
@@ -109,7 +110,7 @@ const SYNC_INITIAL: Pick<AdvancedSectionBody, 'config_sync_bucket'> = {
 
 /** The AdvancedSection wire shape — every field is optional (the
  *  server omits defaults on GET). */
-interface AdvancedSectionBody {
+export interface AdvancedSectionBody {
   listen_addr?: string;
   cache_size_mb?: number;
   metadata_cache_mb?: number;
@@ -193,7 +194,7 @@ function useAdvancedSubset<T extends Partial<AdvancedSectionBody>>(
     // and the clear is silently a no-op. Never-set fields are already
     // absent server-side, so null = delete = no-op there.
     toPayload: (v) => undefinedToNullSubset(v, keys) as AdvancedSectionBody,
-    merge: flatSpec<T>('System settings'),
+    merge: flatSpec<T>('System settings', SYSTEM_LABELS),
   });
 }
 
@@ -299,7 +300,7 @@ export function ListenerTlsPanel({ onSessionExpired }: PanelProps) {
           <FormField
             label={
               <>
-                Listen address
+                {SYSTEM_LABELS.listen_addr}
                 <RestartChip reason="Changing listen_addr requires the HTTP socket to re-bind — needs a server restart." />
               </>
             }
@@ -328,7 +329,7 @@ export function ListenerTlsPanel({ onSessionExpired }: PanelProps) {
           <FormField
             label={
               <>
-                Enable TLS
+                {TLS_LABELS.enabled}
                 <RestartChip reason="The listener binds TLS once, at startup." />
               </>
             }
@@ -345,7 +346,7 @@ export function ListenerTlsPanel({ onSessionExpired }: PanelProps) {
               <FormField
                 label={
                   <>
-                    Certificate path
+                    {TLS_LABELS.cert_path}
                     <RestartChip reason="TLS certs load at startup." />
                   </>
                 }
@@ -362,7 +363,7 @@ export function ListenerTlsPanel({ onSessionExpired }: PanelProps) {
               <FormField
                 label={
                   <>
-                    Private key path
+                    {TLS_LABELS.key_path}
                     <RestartChip reason="TLS keys load at startup." />
                   </>
                 }
@@ -417,7 +418,7 @@ export function CachesPanel({ onSessionExpired }: PanelProps) {
         />
         <div>
           <FormField
-            label="Reference cache size (MiB)"
+            label={SYSTEM_LABELS.cache_size_mb}
             yamlPath="advanced.cache_size_mb"
             helpText="LRU cache for delta-reconstruction reference files. Recommend ≥1024 MiB for production."
             defaultPlaceholder="100"
@@ -429,7 +430,7 @@ export function CachesPanel({ onSessionExpired }: PanelProps) {
           </FormField>
 
           <FormField
-            label="Metadata cache size (MiB)"
+            label={SYSTEM_LABELS.metadata_cache_mb}
             yamlPath="advanced.metadata_cache_mb"
             helpText="Object metadata cache for HEAD + LIST acceleration. Hot-reloadable."
             defaultPlaceholder="50"
@@ -441,7 +442,7 @@ export function CachesPanel({ onSessionExpired }: PanelProps) {
           </FormField>
 
           <FormField
-            label="Codec concurrency"
+            label={SYSTEM_LABELS.codec_concurrency}
             yamlPath="advanced.codec_concurrency"
             helpText="Maximum concurrent xdelta3 subprocesses. Leave empty to auto-detect from CPU count."
             examples={[16, 40]}
@@ -454,7 +455,7 @@ export function CachesPanel({ onSessionExpired }: PanelProps) {
           <FormField
             label={
               <>
-                Tokio blocking threads
+                {SYSTEM_LABELS.blocking_threads}
                 <RestartChip reason="The tokio runtime's blocking pool is sized at process start." />
               </>
             }
@@ -530,7 +531,7 @@ export function StorageLimitEditor({ onSessionExpired, onApplied }: PanelProps &
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.sm }}>
       <Radio.Group
-        aria-label="Largest file"
+        aria-label={SYSTEM_LABELS.max_object_size}
         disabled={Boolean(env)}
         value={mode}
         onChange={(e) => pick(e.target.value)}
@@ -588,7 +589,7 @@ export function DeltaDefaultEditor({ onSessionExpired }: PanelProps) {
       <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.md }}>
         <LabelledSwitch
           data-testid="delta-compression-switch"
-          label="Delta compression default"
+          label={SYSTEM_LABELS.max_delta_ratio}
           checked={on}
           disabled={env !== null}
           onChange={(next) => setValue({ ...value, max_delta_ratio: next ? DELTA_RATIO_ON : 0 })}
@@ -741,7 +742,7 @@ export function LoggingPanel({ onSessionExpired }: PanelProps) {
       <div style={cardStyle}>
         <SectionHeader
           icon={<ControlOutlined />}
-          title="Log level"
+          title={SYSTEM_LABELS.log_level}
           // An env-owned level is read-only (FormField says where to change
           // it), so the "after Apply" promise is only true without one.
           description={
@@ -750,7 +751,7 @@ export function LoggingPanel({ onSessionExpired }: PanelProps) {
               : 'A tracing-subscriber EnvFilter string. A change takes effect on the next request after Apply, with no restart.'
           }
         />
-        <FormField label="Level" yamlPath="advanced.log_level" style={{ marginBottom: 0 }}>
+        <FormField label={SYSTEM_LABELS.log_level} yamlPath="advanced.log_level" style={{ marginBottom: 0 }}>
           <Radio.Group
             value={radio.value}
             onChange={(e) => {
@@ -847,7 +848,7 @@ export function ConfigDbSyncPanel({ onSessionExpired }: PanelProps) {
         <FormField
           label={
             <>
-              Sync bucket
+              {SYSTEM_LABELS.config_sync_bucket}
               <RestartChip reason="The ConfigDbSync background task starts at process boot and is not rebuilt on hot-reload." />
             </>
           }

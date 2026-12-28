@@ -15,6 +15,7 @@ import { Button, Input, Radio } from 'antd';
 import { InfoCircleOutlined, QuestionCircleOutlined, SlackOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import FormField from './FormField';
+import { DESTINATION_LABELS, SLACK_URL_LABEL } from '../fieldLabels';
 import { SlackSetupGuideDrawer } from './SlackSetupGuide';
 import { SPACE } from './shared-styles';
 import MaskedSecretInput from './MaskedSecretInput';
@@ -52,7 +53,7 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
 
       <div style={{ marginTop: 16 }}>
         <FormField
-          label="How to connect"
+          label={DESTINATION_LABELS.slackConnect}
           helpText="An Incoming Webhook posts to the one channel that Slack bound it to. A bot token posts to the channel you name."
         >
           <Radio.Group
@@ -73,7 +74,7 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
       {mode === 'webhook' ? (
         <div style={{ marginTop: 8 }}>
           <FormField
-            label="Incoming Webhook URL"
+            label={SLACK_URL_LABEL}
             yamlPath={`${yamlBase}.url`}
             helpText="The hooks.slack.com/services/… URL that Slack generated. It is a secret: it is stored masked, and a masked value stays as it is."
           >
@@ -87,7 +88,7 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
             />
           </FormField>
           <FormField
-            label="Sender name (optional)"
+            label={`${DESTINATION_LABELS.username} (optional)`}
             yamlPath={`${yamlBase}.username`}
             helpText="Overrides the display name the message posts as."
           >
@@ -99,7 +100,7 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
             />
           </FormField>
           <FormField
-            label="Icon emoji (optional)"
+            label={`${DESTINATION_LABELS.iconEmoji} (optional)`}
             yamlPath={`${yamlBase}.icon_emoji`}
             helpText="A Slack emoji shortcode used as the avatar, for example :package:."
           >
@@ -114,7 +115,7 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
       ) : (
         <div style={{ marginTop: 8 }}>
           <FormField
-            label="Bot token"
+            label={DESTINATION_LABELS.botToken}
             yamlPath={`${yamlBase}.bot_token`}
             helpText="The xoxb-… token from OAuth & Permissions (scopes chat:write and chat:write.public). Stored masked; leave it untouched to keep the current one."
           >
@@ -128,7 +129,7 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
             />
           </FormField>
           <FormField
-            label="Channel"
+            label={DESTINATION_LABELS.channel}
             yamlPath={`${yamlBase}.channel`}
             helpText="Channel id (like C0123ABC) or #name. To post to more channels, add a destination for each."
           >

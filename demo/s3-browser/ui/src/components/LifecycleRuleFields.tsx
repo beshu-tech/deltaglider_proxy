@@ -1,6 +1,7 @@
 import { Input, Select, Switch, Typography } from 'antd';
 import { Alert } from './Alert';
 import type { LifecycleAction, LifecycleRuleConfig } from '../adminApi';
+import { LIFECYCLE_RULE_LABELS } from '../fieldLabels';
 import BucketPrefixInput from './BucketPrefixInput';
 import FormField from './FormField';
 import { AdvancedDisclosure, RuleNumberInput } from './ruleEditorFields';
@@ -80,7 +81,7 @@ export default function RuleEditor({
     <div>
       <div style={{ marginTop: SPACE.md, ...GRID(260) }}>
         <FormField
-          label="Rule name"
+          label={LIFECYCLE_RULE_LABELS.name}
           yamlPath="storage.lifecycle.rules[].name"
           helpText="A name that is unique on this page: letters, digits, dots, dashes and underscores, 64 characters at most."
           error={errors.name}
@@ -93,7 +94,7 @@ export default function RuleEditor({
           />
         </FormField>
         <FormField
-          label="Enabled"
+          label={LIFECYCLE_RULE_LABELS.enabled}
           yamlPath="storage.lifecycle.rules[].enabled"
           helpText="Per-rule switch. The rule runs only when “Run lifecycle rules on schedule”, at the top of this page, is also on."
         >
@@ -118,7 +119,7 @@ export default function RuleEditor({
         </FormField>
         {kind !== 'retain-newest' && (
           <FormField
-            label="Expire after"
+            label={LIFECYCLE_RULE_LABELS.expire_after}
             yamlPath="storage.lifecycle.rules[].expire_after"
             helpText="Objects whose creation time is older than this age become candidates. The proxy stamps the creation time when it stores an object. For an object that was written without the proxy (a restore, a copy straight to the disk or the backend), it uses the file's modification time instead. A duration such as 12h, 30d or 90d."
             error={errors.expire_after}
@@ -133,7 +134,7 @@ export default function RuleEditor({
           </FormField>
         )}
         <FormField
-          label="Action"
+          label={LIFECYCLE_RULE_LABELS.action}
           yamlPath="storage.lifecycle.rules[].action"
           helpText="What to do with candidates. Delete removes them. Keep newest N keeps the newest N objects and deletes the rest. Archive / move copies them to another bucket the same way replication does, and can then delete the source after the copy is verified. Request rules do not stop these deletes."
         >
@@ -296,7 +297,7 @@ export default function RuleEditor({
       <AdvancedDisclosure title="Batch size" hint="Objects per page of a run" hasError={!!errors.batch_size}>
         <div style={GRID(240)}>
           <FormField
-            label="Batch size"
+            label={LIFECYCLE_RULE_LABELS.batch_size}
             yamlPath="storage.lifecycle.rules[].batch_size"
             helpText="Objects per listing page and worker batch, from 1 to 10,000. The default is 100."
             error={errors.batch_size}

@@ -31,6 +31,7 @@
  */
 import { useState } from 'react';
 import { flatSpec } from '../draftMerge';
+import { ACCESS_LABELS } from '../fieldLabels';
 import { Button, Input, Radio, Typography } from 'antd';
 import { Modal } from './Modal';
 import { Alert } from './Alert';
@@ -138,7 +139,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
     onSessionExpired,
     noun: 'access',
     toPayload: accessPayload,
-    merge: flatSpec<AccessSectionBody>('Access'),
+    merge: flatSpec<AccessSectionBody>('Access', ACCESS_LABELS),
   });
   const qc = useQueryClient();
   const [removing, setRemoving] = useState(false);
@@ -302,7 +303,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
       <div style={cardStyle}>
         <SectionHeader
           icon={<TeamOutlined />}
-          title="IAM mode"
+          title={ACCESS_LABELS.iam_mode}
           description="Where users, groups and providers are managed."
         />
         <div>
@@ -379,7 +380,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
       <div style={cardStyle}>
         <SectionHeader
           icon={<SafetyOutlined />}
-          title="S3 authentication mode"
+          title={ACCESS_LABELS.authentication}
           description="Whether S3 clients must sign their requests."
         />
         {runtimeConfig && users.data && <SigningAlert facts={{ pair: runtimeConfig.access_key_id ?? null, authMode: savedAuthMode, iamUsers: users.data }} />}
@@ -427,7 +428,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
         />
         <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.sm }}>
           <FormField
-            label="Access key ID"
+            label={ACCESS_LABELS.access_key_id}
             yamlPath="access.access_key_id"
             helpText={KEY_HELP}
           >
@@ -439,7 +440,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
             />
           </FormField>
           <FormField
-            label="Secret access key"
+            label={ACCESS_LABELS.secret_access_key}
             yamlPath="access.secret_access_key"
             helpText={
               accessKeyShown

@@ -70,6 +70,7 @@ import {
 import { stopDoneText } from './stopTexts';
 import { carryRuleUids, ruleUid } from '../../ruleUid';
 import { rulesMerge } from './rulesMerge';
+import { LIFECYCLE_LABELS, LIFECYCLE_RULE_LABELS, REPLICATION_LABELS, REPLICATION_RULE_LABELS, type FieldLabels } from '../../fieldLabels';
 import { filterItems } from '../../masterDetailFilter';
 import ListFilter from '../ListFilter';
 import { listCount } from '../../utils';
@@ -156,6 +157,8 @@ interface RuleKindSpec<C extends RulesConfig<R>, R extends { name: string; enabl
   newLabel: string;
   /** The empty state of the list: what a rule of this kind does. */
   empty: { title: string; hint: string };
+  /** The labels of the page settings and of a rule: the page and the merge lines read the same words. */
+  labels: { settings: FieldLabels; rule: FieldLabels };
   /** The master switch and the tick, as page settings. */
   settings: {
     switchLabel: string;
@@ -182,16 +185,17 @@ const REPLICATION_SPEC: RuleKindSpec<ReplicationConfig, ReplicationRuleConfig> =
   applySummary: (value) => <ReplicationApplySummary replication={value} />,
   drawer: (editor) => ({ replication: editor }),
   newLabel: 'New replication rule',
+  labels: { settings: REPLICATION_LABELS, rule: REPLICATION_RULE_LABELS },
   empty: {
     title: 'No replication rules yet',
     hint: 'A replication rule copies a bucket, or a folder of it, to another bucket. Click New replication rule at the top right.',
   },
   settings: {
-    switchLabel: 'Run replication rules',
+    switchLabel: REPLICATION_LABELS.enabled,
     switchPath: 'storage.replication.enabled',
     switchHelp:
       'The switch for every replication rule. While it is off, no rule copies on schedule or on events. Each rule also has its own Enabled switch.',
-    tickLabel: 'Check for due rules every',
+    tickLabel: REPLICATION_LABELS.tick_interval,
     tickPath: 'storage.replication.tick_interval',
     tickHelp: `How often the scheduler looks for a rule whose interval is over. A duration such as 30s or 1m, from ${limitText(LIMITS.replicationTick.min)} to ${limitText(LIMITS.replicationTick.max)}.`,
     tickPlaceholder: '30s',
@@ -212,16 +216,17 @@ const LIFECYCLE_SPEC: RuleKindSpec<LifecycleConfig, LifecycleRuleConfig> = {
   applySummary: (value) => <LifecycleApplySummary lifecycle={value} />,
   drawer: (editor) => ({ lifecycle: editor }),
   newLabel: 'New lifecycle rule',
+  labels: { settings: LIFECYCLE_LABELS, rule: LIFECYCLE_RULE_LABELS },
   empty: {
     title: 'No lifecycle rules yet',
     hint: 'A lifecycle rule deletes or archives objects by age or by count. Click New lifecycle rule at the top right.',
   },
   settings: {
-    switchLabel: 'Run lifecycle rules on schedule',
+    switchLabel: LIFECYCLE_LABELS.enabled,
     switchPath: 'storage.lifecycle.enabled',
     switchHelp:
       'Off by default. While it is off, no lifecycle rule runs, and Run Now is refused. Each rule also has its own Enabled switch.',
-    tickLabel: 'Run each lifecycle rule every',
+    tickLabel: LIFECYCLE_LABELS.tick_interval,
     tickPath: 'storage.lifecycle.tick_interval',
     tickHelp: `A rule runs this long after its last run ended. A new rule first runs this long after you apply it, so you can preview it first. A duration such as 30m, 1h or 1d, from ${limitText(LIMITS.lifecycleTick.min)} to ${limitText(LIMITS.lifecycleTick.max)}.`,
     tickPlaceholder: '1h',
@@ -393,7 +398,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       const res = spec.build(v);
       return res.ok ? res.body : {};
     },
-    merge: rulesMerge<C, R>(kind),
+    merge: rulesMerge<C, R>(kind, spec.labels),
   });
   // Server rules take uids from the snapshot only: a server rule never takes the uid of a rule renamed here.
   known.current = [...ed.baseline.rules];

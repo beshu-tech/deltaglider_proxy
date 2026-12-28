@@ -10,6 +10,7 @@ import { Button, Checkbox, Input, Radio, Space, Typography } from 'antd';
 import { message } from '../toast';
 import { DeleteOutlined } from '@ant-design/icons';
 import { testEventDestination } from '../adminApi';
+import { DESTINATION_LABELS } from '../fieldLabels';
 import { plainError } from '../plainError';
 import { useColors } from '../ThemeContext';
 import FormField from './FormField';
@@ -75,7 +76,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
         <FormField
-          label="Name"
+          label={DESTINATION_LABELS.name}
           yamlPath={`${yamlBase}.name`}
           helpText="Unique; letters, digits, '.', '_' and '-'. The delivery log knows the destination by this name, so a rename makes it a new receiver."
         >
@@ -86,7 +87,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
             style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 14, maxWidth: 280 }}
           />
         </FormField>
-        <FormField label="Type" yamlPath={`${yamlBase}.type`} helpText="Webhook posts the deltaglider.event.v2 JSON envelope. Slack posts a chat message.">
+        <FormField label={DESTINATION_LABELS.type} yamlPath={`${yamlBase}.type`} helpText="Webhook posts the deltaglider.event.v2 JSON envelope. Slack posts a chat message.">
           <Radio.Group
             aria-label="Destination type"
             value={row.type}
@@ -98,7 +99,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
           </Radio.Group>
         </FormField>
         <FormField
-          label="Enabled"
+          label={DESTINATION_LABELS.enabled}
           yamlPath={`${yamlBase}.enabled`}
           helpText="Off: no event goes to this destination, and none is kept for it. A test event still goes to it."
         >
@@ -119,7 +120,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
       {row.type === 'webhook' ? (
         <>
           <FormField
-            label="URL"
+            label={DESTINATION_LABELS.url}
             yamlPath={`${yamlBase}.url`}
             helpText="The HTTPS URL that receives the payload. A URL on http:// or on a private or loopback address needs Allow local receivers. It is a secret: it is stored masked, and a masked value stays as it is."
             error={url.error}
@@ -137,7 +138,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
             />
           </FormField>
           <FormField
-            label="Headers"
+            label={DESTINATION_LABELS.headerRows}
             yamlPath={`${yamlBase}.headers`}
             helpText="Static headers of every request, for example an Authorization bearer token. Values are stored masked; leave a masked value untouched to keep it."
           >
@@ -178,7 +179,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
       )}
 
       <FormField
-        label="Which events"
+        label={DESTINATION_LABELS.events}
         yamlPath={`${yamlBase}.events`}
         helpText="The event kinds that this destination gets. With none checked, it gets every kind."
       >
@@ -192,7 +193,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
       </FormField>
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-        <FormField label="Bucket" yamlPath={`${yamlBase}.select.bucket`} helpText="Only this bucket. Empty = every bucket.">
+        <FormField label={DESTINATION_LABELS.bucket} yamlPath={`${yamlBase}.select.bucket`} helpText="Only this bucket. Empty = every bucket.">
           <Input
             aria-label="Bucket"
             value={row.bucket}
@@ -201,7 +202,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
             style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 14, maxWidth: 280 }}
           />
         </FormField>
-        <FormField label="Prefix" yamlPath={`${yamlBase}.select.prefix`} helpText="Only keys that start with this text. Empty = every key.">
+        <FormField label={DESTINATION_LABELS.prefix} yamlPath={`${yamlBase}.select.prefix`} helpText="Only keys that start with this text. Empty = every key.">
           <Input
             aria-label="Prefix"
             value={row.prefix}

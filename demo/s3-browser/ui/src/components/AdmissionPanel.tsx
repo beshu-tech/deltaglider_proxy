@@ -25,6 +25,7 @@
  */
 import { useState } from 'react';
 import type { MergeSpec, Rec } from '../draftMerge';
+import { ADMISSION_LABELS, labelsOf } from '../fieldLabels';
 import { Button, Typography } from 'antd';
 import { PlusOutlined, SafetyOutlined } from '@ant-design/icons';
 import type { AdmissionBlock } from '../adminApi';
@@ -61,7 +62,7 @@ const ADMISSION_MERGE: MergeSpec<AdmissionBlock[]> = {
   join: (_mine, parts) => (parts.list ?? []) as unknown as AdmissionBlock[],
   orderIsLeaf: true,
   recordLabel: (_key, rec) => `Request rule ${typeof rec?.name === 'string' ? rec.name : ''}`,
-  fieldLabel: (f) => ({ name: 'Name', match: 'Match', action: 'Action' })[f] ?? f,
+  fieldLabel: labelsOf(ADMISSION_LABELS),
 };
 
 export default function AdmissionPanel({

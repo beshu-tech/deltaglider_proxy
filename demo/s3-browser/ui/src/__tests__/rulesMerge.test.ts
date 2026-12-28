@@ -6,7 +6,7 @@ import { withRuleUid } from '../ruleUid';
 
 interface Rule { name: string; prefix: string; enabled: boolean }
 interface Cfg { enabled: boolean; tick_interval: string; rules: Rule[] }
-const SPEC = rulesMerge<Cfg, Rule>('lifecycle');
+const SPEC = rulesMerge<Cfg, Rule>('lifecycle', { settings: { enabled: 'Run it', tick_interval: 'Tick' }, rule: { prefix: 'Scope prefix', enabled: 'Enabled' } });
 const rule = (name: string, prefix = 'a/'): Rule => ({ name, prefix, enabled: true });
 const cfg = (rules: Rule[], over: Partial<Cfg> = {}): Cfg => ({ enabled: true, tick_interval: '1h', rules, ...over });
 const json = (v: unknown) => JSON.parse(JSON.stringify(v));

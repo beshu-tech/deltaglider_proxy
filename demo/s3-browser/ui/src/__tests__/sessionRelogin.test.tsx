@@ -122,7 +122,7 @@ test('a 401 on validate asks for the sign-in, then validates the same edits agai
   const user = userEvent.setup();
   renderWithQuery(<ReloginModal />);
   const { result } = renderHookWithQuery(() =>
-    useSectionEditor<{ cache_size_mb: number }>({ section: 'advanced', dirtyKey: 'advanced/caches', initial: { cache_size_mb: 100 }, merge: flatSpec('Caches') }),
+    useSectionEditor<{ cache_size_mb: number }>({ section: 'advanced', dirtyKey: 'advanced/caches', initial: { cache_size_mb: 100 }, merge: flatSpec('Caches', { cache_size_mb: 'Cache size' }) }),
   );
   await waitFor(() => expect(result.current.loading).toBe(false));
   act(() => result.current.setValue({ cache_size_mb: 512 }));

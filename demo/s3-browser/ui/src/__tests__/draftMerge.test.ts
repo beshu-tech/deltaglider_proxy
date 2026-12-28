@@ -5,7 +5,7 @@ import { bucketMergeSpec, policyToRow, type BucketPolicyRow } from '../component
 import { ruleUid, withRuleUid } from '../ruleUid';
 
 type Flat = { a?: number; b?: number };
-const flat = flatSpec<Flat>('Card');
+const flat = flatSpec<Flat>('Card', { a: 'A', b: 'B' });
 
 describe('one field: mine, base, server', () => {
   // [base, mine, server, merged, conflict]

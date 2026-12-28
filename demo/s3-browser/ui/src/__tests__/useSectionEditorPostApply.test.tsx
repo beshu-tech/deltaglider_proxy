@@ -12,7 +12,7 @@ interface Caches {
   cache_size_mb: number;
 }
 
-const MERGE = flatSpec<Caches>('Caches');
+const MERGE = flatSpec<Caches>('Caches', { cache_size_mb: 'Cache size' });
 function withEtag(body: unknown, etag: string): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', etag } });
 }

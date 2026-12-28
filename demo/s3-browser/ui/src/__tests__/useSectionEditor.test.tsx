@@ -15,7 +15,7 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery, testQueryClient } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/advanced';
-const MERGE = flatSpec<Caches>('Caches');
+const MERGE = flatSpec<Caches>('Caches', { cache_size_mb: 'Cache size' });
 
 interface Caches {
   cache_size_mb: number;
@@ -297,7 +297,7 @@ describe('optimistic concurrency (browser review #4)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Review my edits against the new version' }));
     await waitFor(() => expect(result.current.applyOpen).toBe(true));
     expect(result.current.value.cache_size_mb).toBe(256);
-    expect(result.current.conflicts.map((c) => c.text)).toEqual(['Caches · Cache size mb: on the server now 300, your value 256']);
+    expect(result.current.conflicts.map((c) => c.text)).toEqual(['Caches · Cache size: on the server now 300, your value 256']);
     await act(async () => {
       ok = await result.current.confirmApply();
     });

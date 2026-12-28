@@ -1,6 +1,7 @@
 import { Input, Radio, Switch, Typography } from 'antd';
 import { Modal } from './Modal';
 import type { ReplicationRuleConfig } from '../adminApi';
+import { REPLICATION_RULE_LABELS } from '../fieldLabels';
 import BucketPrefixInput from './BucketPrefixInput';
 import FormField from './FormField';
 import { AdvancedDisclosure, RuleNumberInput } from './ruleEditorFields';
@@ -47,7 +48,7 @@ export default function ReplicationRuleFields({
     <div>
       <div style={GRID(260)}>
         <FormField
-          label="Rule name"
+          label={REPLICATION_RULE_LABELS.name}
           yamlPath="storage.replication.rules[].name"
           helpText="A name that is unique on this page: letters, digits, dots, dashes and underscores, 64 characters at most."
           error={errors.name}
@@ -60,14 +61,14 @@ export default function ReplicationRuleFields({
           />
         </FormField>
         <FormField
-          label="Enabled"
+          label={REPLICATION_RULE_LABELS.enabled}
           yamlPath="storage.replication.rules[].enabled"
           helpText="Per-rule switch. The rule runs only when “Run replication rules”, at the top of this page, is also on."
         >
           <Switch checked={rule.enabled} onChange={(enabled) => onChange({ enabled })} />
         </FormField>
         <FormField
-          label="Source"
+          label={REPLICATION_RULE_LABELS.source}
           yamlPath="storage.replication.rules[].source"
           helpText="Bucket and optional prefix to copy objects from."
           error={errors.source}
@@ -83,7 +84,7 @@ export default function ReplicationRuleFields({
           </div>
         </FormField>
         <FormField
-          label="Destination"
+          label={REPLICATION_RULE_LABELS.destination}
           yamlPath="storage.replication.rules[].destination"
           helpText="Bucket and optional prefix to copy objects into. An empty prefix mirrors the source key path."
           error={errors.destination}
@@ -99,7 +100,7 @@ export default function ReplicationRuleFields({
           </div>
         </FormField>
         <FormField
-          label="Interval"
+          label={REPLICATION_RULE_LABELS.interval}
           yamlPath="storage.replication.rules[].interval"
           helpText={`How often the full sweep of this rule runs. Events copy changes as they happen; the sweep copies what an event missed. A duration such as 6h or 24h (the default), from ${limitText(LIMITS.ruleInterval.min)} to ${limitText(LIMITS.ruleInterval.max)}.`}
           error={errors.interval}
@@ -113,7 +114,7 @@ export default function ReplicationRuleFields({
           />
         </FormField>
         <FormField
-          label="Delete replication"
+          label={REPLICATION_RULE_LABELS.replicate_deletes}
           yamlPath="storage.replication.rules[].replicate_deletes"
           helpText="On makes the destination a mirror: a run deletes each destination object that is not on the source, also one that another tool wrote. Objects that the rule's filters exclude stay. Give the destination to this rule only, or exclude what it must keep."
         >
@@ -158,7 +159,7 @@ export default function ReplicationRuleFields({
       <AdvancedDisclosure title="Advanced" hint="Batch size and conflicts" hasError={!!errors.batch_size}>
         <div style={GRID(240)}>
           <FormField
-            label="Batch size"
+            label={REPLICATION_RULE_LABELS.batch_size}
             yamlPath="storage.replication.rules[].batch_size"
             helpText="Objects per listing page and copy batch, from 1 to 10,000. Larger values copy faster but use more memory. The default is 100."
             error={errors.batch_size}
@@ -172,7 +173,7 @@ export default function ReplicationRuleFields({
             />
           </FormField>
           <FormField
-            label="Conflict policy"
+            label={REPLICATION_RULE_LABELS.conflict}
             yamlPath="storage.replication.rules[].conflict"
             helpText="What the rule does when the destination object already exists."
           >

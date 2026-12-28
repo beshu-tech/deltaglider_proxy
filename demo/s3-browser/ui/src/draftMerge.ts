@@ -1,5 +1,6 @@
 // The 3-way merge of a staged draft onto a new server read, on two levels: records, then their flat fields. No React.
 import { formatDiffValue } from './applyDiff';
+import { labelsOf, type FieldLabels } from './fieldLabels';
 
 /** One record: flat fields; a nested value is one leaf. */
 export type Rec = Record<string, unknown>;
@@ -26,7 +27,8 @@ export interface MergeSpec<L> {
   canon?(field: string, value: unknown): unknown;
   /** "Bucket r44-b"; `key` null names the fields outside the list. */
   recordLabel(key: string | null, rec: Rec | undefined): string;
-  fieldLabel(field: string): string;
+  /** The label the page shows for a field; `key` null names the fields outside the list. */
+  fieldLabel(field: string, key: string | null, rec: Rec | undefined): string;
   format?(field: string, value: unknown): string;
 }
 
@@ -112,7 +114,7 @@ class Merger<L> {
       else if (this.same(f, sv, bv)) continue;
       else {
         const label = this.spec.recordLabel(key, m);
-        this.conflicts.push({ kind: 'field', record: key, field: f, text: `${label} · ${this.spec.fieldLabel(f)}: on the server now ${this.fmt(f, sv)}, your value ${this.fmt(f, mv)}` });
+        this.conflicts.push({ kind: 'field', record: key, field: f, text: `${label} · ${this.spec.fieldLabel(f, key, m)}: on the server now ${this.fmt(f, sv)}, your value ${this.fmt(f, mv)}` });
         if (this.prefer === 'mine') put(base, f, bv);
         else put(merged, f, sv);
       }
@@ -369,19 +371,13 @@ export function threeWay<L>(mine: L, base: L, server: L, spec: MergeSpec<L>, pre
   return { merged: spec.join(mine, mergedParts), base: spec.join(mine, baseParts), conflicts: mg.conflicts, notApplied: mg.notApplied };
 }
 
-/** A config key in words: `cache_size_mb` → "Cache size mb". */
-export function keyWords(field: string): string {
-  const t = field.replace(/_/g, ' ');
-  return t.charAt(0).toUpperCase() + t.slice(1);
-}
-
 /** The spec of a value that is one flat record (a settings card). */
-export function flatSpec<L extends object>(recordLabel: string, fieldLabel: (field: string) => string = keyWords, format?: (field: string, value: unknown) => string): MergeSpec<L> {
+export function flatSpec<L extends object>(recordLabel: string, labels: FieldLabels, format?: (field: string, value: unknown) => string): MergeSpec<L> {
   return {
     split: (v) => ({ top: v as unknown as Rec }),
     join: (_mine, parts) => (parts.top ?? {}) as unknown as L,
     recordLabel: () => recordLabel,
-    fieldLabel,
+    fieldLabel: labelsOf(labels),
     format,
   };
 }

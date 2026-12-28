@@ -4,6 +4,7 @@
 
 ### Changed
 
+- A conflict line of a classic settings page names the field as the page does (UX hunt r45). Before, the System page said "Cache size mb" where the page says "Reference cache size (MiB)". One label map now feeds both the page and the merge lines for System, Credentials, Event delivery, Replication and Lifecycle, so a field cannot have two names. The same holds for the "Not applied" lines.
 - The tab list of a classic Lifecycle or Replication rule drawer (Definition, Runs, Failures, Preview, Verify) has the accessible name "Rule details" (UX hunt r44). All classic tab lists now go through one component that sets the name, and a source guard fails when a screen uses the AntD Tabs directly.
 - In the classic Jobs and Rules lists on a phone, the text of a half-width card cell wraps inside its cell (UX hunt r44). Before, at 360 px the long "Started by" text of a run that the proxy started for a quota check ran under the "Started … took" text.
 - An administrator who signs in inside the Settings sign-in screen (no page reload) gets the whole admin session at once (UX hunt r44). Before, the new interface kept the answer of the open-access browser session, so "Save and Start" in the Setup Wizard opened no tick dialog and showed the raw refusal "Backend 'default' now points to another place" in red, until a reload. Every sign-in request now tells the app that an admin session exists, and the tick dialog is always mounted. The prompt "Session Expired" and every other part of the page that needs the admin session work at once too.

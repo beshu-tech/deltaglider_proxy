@@ -34,6 +34,7 @@ import type { AdminConfig } from '../adminApi';
 import { bytesFromGib } from '../savings';
 import { formatDiffValue } from '../applyDiff';
 import type { MergeSpec, Rec } from '../draftMerge';
+import { BUCKET_LABELS, labelsOf } from '../fieldLabels';
 
 /** A public-prefix entry carrying a stable synthetic id so the
  *  prefix list keys by identity, not array index. */
@@ -391,22 +392,6 @@ export function bucketRowEdited(cur: readonly BucketPolicyRow[], baseline: reado
   return !sameSettings(c, b);
 }
 
-const BUCKET_FIELDS: Record<string, string> = {
-  name: 'Name',
-  compression: 'Compression',
-  max_delta_ratio: 'Max delta ratio',
-  delta_add: 'File types tried as deltas',
-  delta_remove: 'File types stored whole',
-  backend: 'Backend',
-  alias: 'Alias',
-  publicMode: 'Public access',
-  public_prefixes: 'Public prefixes',
-  quota_bytes: 'Quota',
-  replication_target_only: 'Replication target only',
-  encryption: 'Encryption',
-  unmodeled: 'Other settings',
-};
-
 /** How staged bucket rows merge onto a new read: rows by bucket name, prefixes by value. */
 export const bucketMergeSpec: MergeSpec<BucketPolicyRow[]> = {
   split: (rows) => ({ list: rows as unknown as Rec[] }),
@@ -415,7 +400,7 @@ export const bucketMergeSpec: MergeSpec<BucketPolicyRow[]> = {
   ignore: ['_id'],
   canon: (field, v) => (field === 'public_prefixes' && Array.isArray(v) ? (v as PrefixEntry[]).map((p) => p.value) : v),
   recordLabel: (_key, rec) => `Bucket ${typeof rec?.name === 'string' && rec.name ? rec.name : '(new)'}`,
-  fieldLabel: (f) => BUCKET_FIELDS[f] ?? f,
+  fieldLabel: labelsOf(BUCKET_LABELS),
   format: (field, v) => {
     if (field === 'quota_bytes') return typeof v === 'number' ? `${Number((v / 2 ** 30).toFixed(2))} GiB` : 'no quota';
     if (field === 'public_prefixes' && Array.isArray(v)) return v.length === 0 ? 'none' : (v as PrefixEntry[]).map((p) => p.value).join(', ');

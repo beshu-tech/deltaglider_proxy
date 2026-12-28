@@ -15,6 +15,7 @@ import { Alert } from './Alert';
 import { ApiOutlined } from '@ant-design/icons';
 import type { SectionApplyResponse } from '../adminApi';
 import { deliveryStateOf } from '../adminApi';
+import { DELIVERY_LABELS } from '../fieldLabels';
 import { useEventOutboxSummary } from '../queries/eventOutbox';
 import { useCardStyles, contentColumn, CONTENT_WIDE, BREAKPOINT } from './shared-styles';
 import { ErrorState, LoadingState } from './StatePlaceholders';
@@ -223,7 +224,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
       <div style={cardStyle}>
         <div>
           <FormField
-            label="Enable delivery"
+            label={DELIVERY_LABELS.enabled}
             yamlPath="advanced.event_delivery.enabled"
             helpText={ENABLE_HELP}
           >
@@ -231,12 +232,12 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
           </FormField>
 
           <FormField
-            label="Allow local receivers"
+            label={DELIVERY_LABELS.allow_local}
             yamlPath="advanced.event_delivery.allow_local"
             helpText="Lets webhook URLs use http:// and private or loopback addresses (a receiver on this host or network). Cloud-metadata addresses stay refused. Without it, such a URL is refused when you apply."
           >
             <LabelledSwitch
-              label="Allow local receivers"
+              label={DELIVERY_LABELS.allow_local}
               checked={form.allow_local}
               onChange={(v) => setField({ allow_local: v })}
             />
@@ -248,7 +249,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
           <AdvancedDisclosure title="Delivery tuning" hint="Retry, retention, batching">
             <DurationField
               fv={inline}
-              label="Tick interval"
+              label={DELIVERY_LABELS.tick_interval}
               yamlPath="advanced.event_delivery.tick_interval"
               limit={LIMITS.eventTick}
               help="How often the dispatcher wakes to deliver due events."
@@ -258,7 +259,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               inputRadius={inputRadius}
             />
             {numberField(numbers, {
-              label: 'Batch size',
+              label: DELIVERY_LABELS.batch_size,
               yamlPath: 'advanced.event_delivery.batch_size',
               help: 'Most events claimed per batch, from 1 to 500. A tick claims more batches while they come back full.',
               value: form.batch_size,
@@ -268,7 +269,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
             })}
             <DurationField
               fv={inline}
-              label="Request timeout"
+              label={DELIVERY_LABELS.request_timeout}
               yamlPath="advanced.event_delivery.request_timeout"
               limit={LIMITS.eventRequestTimeout}
               help="HTTP timeout of each request to a destination."
@@ -278,7 +279,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               inputRadius={inputRadius}
             />
             {numberField(numbers, {
-              label: 'Max attempts',
+              label: DELIVERY_LABELS.max_attempts,
               yamlPath: 'advanced.event_delivery.max_attempts',
               help: 'Attempts before an event becomes permanently failed.',
               value: form.max_attempts,
@@ -287,7 +288,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
             })}
             <DurationField
               fv={inline}
-              label="Retry base"
+              label={DELIVERY_LABELS.retry_base}
               yamlPath="advanced.event_delivery.retry_base"
               limit={LIMITS.eventRetry}
               help="Initial retry delay; exponential backoff doubles it per attempt."
@@ -298,7 +299,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
             />
             <DurationField
               fv={inline}
-              label="Retry max"
+              label={DELIVERY_LABELS.retry_max}
               yamlPath="advanced.event_delivery.retry_max"
               limit={LIMITS.eventRetry}
               help="Ceiling for the backoff delay."
@@ -309,7 +310,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
             />
             <DurationField
               fv={inline}
-              label="Stale claim after"
+              label={DELIVERY_LABELS.stale_claim_after}
               yamlPath="advanced.event_delivery.stale_claim_after"
               limit={LIMITS.eventStaleClaim}
               help="In-progress claims older than this are reclaimable (crash recovery)."
@@ -320,7 +321,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
             />
             <DurationField
               fv={inline}
-              label="Delivered retention"
+              label={DELIVERY_LABELS.delivered_retention}
               yamlPath="advanced.event_delivery.delivered_retention"
               limit={LIMITS.eventRetention}
               help={RETENTION_HELP}
@@ -330,7 +331,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               inputRadius={inputRadius}
             />
             {numberField(numbers, {
-              label: 'Delivered max rows',
+              label: DELIVERY_LABELS.delivered_max_rows,
               yamlPath: 'advanced.event_delivery.delivered_max_rows',
               help: 'Cap on retained delivered rows (pending/failed never pruned by this).',
               value: form.delivered_max_rows,
@@ -338,7 +339,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               onChange: (n) => setField({ delivered_max_rows: n }),
             })}
             {numberField(numbers, {
-              label: 'Prune batch',
+              label: DELIVERY_LABELS.prune_batch,
               yamlPath: 'advanced.event_delivery.prune_batch',
               help: 'Most rows one prune round deletes. A tick repeats the round while it deletes this many.',
               value: form.prune_batch,

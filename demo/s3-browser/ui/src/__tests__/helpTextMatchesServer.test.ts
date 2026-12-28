@@ -35,7 +35,7 @@ test('replication Enabled help names the page switch by its label', () => {
   const s = src('components/ReplicationRuleFields.tsx');
   expect(s).not.toContain('The global scheduler must also be enabled');
   expect(s).toContain('Run replication rules');
-  expect(src('components/jobs/RulesPanel.tsx')).toContain('Run replication rules');
+  expect(src('fieldLabels.ts')).toContain("enabled: 'Run replication rules'");
 });
 
 // BackendsPanel opens ReencryptProposalModal after an encryption apply, and
