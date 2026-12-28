@@ -123,7 +123,31 @@ export const LIFECYCLE_RULE_LABELS = {
 } as const satisfies Record<keyof LifecycleRuleConfig, string>;
 
 /** Request rules page. */
-export const ADMISSION_LABELS = { name: 'Name', match: 'Match', action: 'Action' } as const;
+export const ADMISSION_LABELS = { name: 'Name', match: 'When a request matches', action: 'Action' } as const;
+
+/** The parts of an object value (a match, an action, a bucket and prefix, TLS) as the editors name them; a conflict line reads this map for every section. */
+export const NESTED_LABELS: FieldLabels = {
+  ...TLS_LABELS,
+  bucket: 'Bucket',
+  prefix: 'Prefix',
+  destination: 'Destination',
+  type: 'Type',
+  status: 'Status code',
+  message: 'Response message',
+  method: 'HTTP methods',
+  source_ip_list: 'Source IPs',
+  path_glob: 'Object key pattern',
+  authenticated: 'Signed request',
+  delete_source_after_success: 'Delete the source after success',
+  count: 'Newest to keep',
+  qualify: 'Only when',
+  min_size_bytes: 'Minimum size (bytes)',
+  min_age: 'Minimum age',
+  protect_younger_than: 'Protect younger than',
+  mode: 'Mode',
+  key_id: 'Key ID',
+  name: 'Name',
+};
 
 /** Buckets page. */
 export const BUCKET_LABELS = {

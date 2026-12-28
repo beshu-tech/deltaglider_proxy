@@ -1,6 +1,6 @@
 // The 3-way merge of a staged draft onto a new server read, on two levels: records, then their flat fields. No React.
 import { formatDiffValue } from './applyDiff';
-import { labelsOf, type FieldLabels } from './fieldLabels';
+import { labelsOf, NESTED_LABELS, type FieldLabels } from './fieldLabels';
 
 /** One record: flat fields; a nested value is one leaf. */
 export type Rec = Record<string, unknown>;
@@ -51,6 +51,25 @@ export interface MergeResult<L> {
   notApplied: string[];
 }
 
+/** A part of an object value, in words: a string bare, a flag as yes or no, a list joined, an object in brackets. */
+function nestedText(v: unknown): string {
+  if (v === undefined || v === null) return 'not set';
+  if (typeof v === 'boolean') return v ? 'yes' : 'no';
+  if (typeof v === 'string' || typeof v === 'number') return String(v);
+  if (Array.isArray(v)) return v.length === 0 ? 'none' : v.map(nestedText).join(', ');
+  return `(${objectText(v as Rec)})`;
+}
+
+function objectText(o: Rec): string {
+  const parts = Object.entries(o).filter(([, x]) => x !== undefined);
+  return parts.length === 0 ? 'none' : parts.map(([k, x]) => `${labelsOf(NESTED_LABELS)(k)}: ${nestedText(x)}`).join('; ');
+}
+
+/** THE text of a value in a conflict line, for every section editor: a scalar or a list of scalars as `formatDiffValue`, an object in words. */
+export function formatMergeValue(v: unknown): string {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) ? objectText(v as Rec) : Array.isArray(v) && v.some((x) => x !== null && typeof x === 'object') ? nestedText(v) : formatDiffValue(v);
+}
+
 /** JSON text with sorted keys; an undefined field is no field. */
 function canonical(v: unknown): string {
   if (v === undefined) return 'undefined';
@@ -93,7 +112,7 @@ class Merger<L> {
   }
 
   private fmt(f: string, v: unknown): string {
-    return this.spec.format?.(f, v) ?? formatDiffValue(v);
+    return this.spec.format?.(f, v) ?? formatMergeValue(v);
   }
 
   /** The server record, with my client identity (ignored fields, symbol keys). */

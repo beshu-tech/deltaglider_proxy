@@ -13,7 +13,7 @@
  * header rename, a type change or a new URL leaves a masked secret with no saved value to follow it: the form asks for
  * the value again.
  */
-import type { MergeSpec, Rec } from '../draftMerge';
+import { formatMergeValue, type MergeSpec, type Rec } from '../draftMerge';
 import { DELIVERY_LABELS, DESTINATION_LABELS, SLACK_URL_LABEL, labelsOf } from '../fieldLabels';
 import type { SlackMode } from '../slackView';
 import { durationError, LIMITS, type DurationLimit } from './jobs/humanDuration';
@@ -426,6 +426,8 @@ export const webhookMergeSpec: MergeSpec<WebhookFormState> = {
   ignore: ['id'],
   canon: (field, v) =>
     field === 'headerRows' && Array.isArray(v) ? (v as WebhookHeaderRow[]).map(({ name, value, masked }) => ({ name, value, masked })) : v,
+  // A header value may be a secret: a line names the headers only.
+  format: (field, v) => (field === 'headerRows' && Array.isArray(v) ? (v.length === 0 ? 'none' : (v as WebhookHeaderRow[]).map((h) => h.name || '(unnamed)').join(', ')) : formatMergeValue(v)),
   recordLabel: (key, rec) => (key === null ? 'Event delivery' : `Destination ${typeof rec?.name === 'string' && rec.name ? rec.name : '(new)'}`),
   fieldLabel: (field, key, rec) => (key !== null && field === 'url' && rec?.type === 'slack' ? SLACK_URL_LABEL : labelsOf(key === null ? DELIVERY_LABELS : DESTINATION_LABELS)(field)),
 };
