@@ -61,6 +61,9 @@ pub struct StorageRow {
     /// The objects stay at the same storage; only the keys that read them change.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub same_storage: bool,
+    /// The buckets of `covers` with a public prefix in the new config: keyless requests read the new place.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub public_buckets: Vec<String>,
     /// The configured buckets in `covers` (the notes rule reads them).
     #[serde(skip)]
     pub buckets: Vec<String>,
@@ -255,6 +258,10 @@ pub fn storage_digest(old_version: &str, new_version: &str, rows: &[StorageRow])
         for c in &r.covers {
             field(c);
         }
+        field(&r.public_buckets.len().to_string());
+        for b in &r.public_buckets {
+            field(b);
+        }
     }
     hex::encode(h.finalize())[..32].to_string()
 }
@@ -282,6 +289,7 @@ impl StorageRow {
             shadows: false,
             unreadable_key_ids: Vec::new(),
             same_storage: false,
+            public_buckets: Vec::new(),
             buckets: Vec::new(),
             aliased: false,
         }
@@ -309,6 +317,7 @@ impl StorageRow {
         } else {
             format!(" It covers: {}.", self.covers.join(", "))
         };
+        let covered = format!("{covered}{}", self.public_text());
         let ids = key_ids_text(&self.unreadable_key_ids);
         match self.class {
             StorageRowClass::Bucket if self.same_storage => format!(
@@ -372,6 +381,26 @@ impl StorageRow {
                 } else {
                     format!(" The new default has no key for {ids}.")
                 }
+            ),
+        }
+    }
+
+    /// Pure: the sentence for the public buckets of the row; empty for none.
+    fn public_text(&self) -> String {
+        let list: Vec<String> = self
+            .public_buckets
+            .iter()
+            .map(|b| format!("bucket '{b}'"))
+            .collect();
+        match list.len() {
+            0 => String::new(),
+            1 => format!(
+                " {} has a public prefix, so requests with no key then read the objects at the new place.",
+                list[0]
+            ),
+            _ => format!(
+                " {} have public prefixes, so requests with no key then read the objects at the new place.",
+                list.join(", ")
             ),
         }
     }
@@ -547,6 +576,19 @@ impl Config {
         rows.extend(self.bucket_rows(old));
         rows.extend(self.backend_rows(old));
         rows.extend(self.default_route_row(old));
+        let public = crate::bucket_policy::PublicPrefixSnapshot::from_config(&self.buckets);
+        for row in &mut rows {
+            row.public_buckets = row
+                .buckets
+                .iter()
+                .filter(|b| {
+                    !public
+                        .public_prefixes_for_bucket(&b.to_ascii_lowercase())
+                        .is_empty()
+                })
+                .cloned()
+                .collect();
+        }
         rows
     }
 

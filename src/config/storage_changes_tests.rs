@@ -30,6 +30,26 @@ fn a_re_route_gives_the_bucket_row() {
 }
 
 #[test]
+fn a_public_bucket_that_moves_says_that_keyless_requests_read_the_new_place() {
+    let old = abc("  buckets:\n    x: { backend: b, public: true }\n    y: { backend: b }\n");
+    let new = abc("  buckets:\n    x: { backend: c, public: true }\n    y: { backend: c }\n");
+    let rows = new.storage_changes(&old);
+    let row = |t: &str| rows.iter().find(|r| r.token == t).unwrap();
+    assert_eq!(row("bucket:x").public_buckets, ["x"]);
+    assert!(row("bucket:x")
+        .message()
+        .contains("bucket 'x' has a public prefix, so requests with no key then read the objects at the new place"));
+    assert!(row("bucket:y").public_buckets.is_empty());
+    assert!(!row("bucket:y").message().contains("no key"));
+    let private = abc("  buckets:\n    x: { backend: c }\n    y: { backend: c }\n");
+    assert_ne!(
+        storage_digest("1", "2", &new.storage_changes(&old)),
+        storage_digest("1", "2", &private.storage_changes(&old)),
+        "the digest binds what the row says about public buckets"
+    );
+}
+
+#[test]
 fn an_alias_counts_only_with_a_route() {
     let routed = abc("  buckets:\n    x: { backend: b }\n");
     let aliased = abc("  buckets:\n    x: { backend: b, alias: x-real }\n");
