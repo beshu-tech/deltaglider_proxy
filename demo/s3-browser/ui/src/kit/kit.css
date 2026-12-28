@@ -2064,6 +2064,11 @@ a.kit-chip:focus-visible {
   font-family: var(--kit-font-mono);
   font-size: 13px;
 }
+.kit-chip .kit-status {
+  flex: none;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
 @media (forced-colors: active) {
   .kit-meter__bar {
     border: 1px solid CanvasText;

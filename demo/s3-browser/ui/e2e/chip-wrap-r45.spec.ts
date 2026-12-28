@@ -61,3 +61,35 @@ for (const width of [360, 1280]) {
     await page.screenshot({ path: testInfo.outputPath(`review-${section}-${width}.png`) });
   });
 }
+
+// UX hunt r46, R46-5: a status chip of the next Dashboard keeps its state word whole, whatever the length of the backend name.
+test('R46-5: at 360 px a backend chip with a long name keeps "Reachable" whole inside the pill', async ({ page, baseURL }, testInfo) => {
+  const longName = 'backend-with-a-very-long-name-that-the-operator-picked-for-it';
+  await page.setViewportSize({ width: 360, height: 900 });
+  const login = await page.context().request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: baseURL ?? '' } });
+  expect(login.ok()).toBe(true);
+  await page.route('**/_/api/admin/backends', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const body = await res.json();
+    body.backends[0].name = longName;
+    body.backends[0].health = { status: 'healthy', probed_at: 1 };
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto('/_/admin/dashboard?ui=next');
+  const chip = page.locator('.kit-chip', { hasText: 'Reachable' }).first();
+  await expect(chip).toBeVisible({ timeout: 30_000 });
+  await expect(chip.locator('.kit-chip__name')).toHaveAttribute('title', longName);
+  const box = await chip.evaluate((el) => {
+    const status = el.querySelector('.kit-status > span:last-child')!;
+    const range = document.createRange();
+    range.selectNodeContents(status);
+    const c = el.getBoundingClientRect();
+    const s = status.getBoundingClientRect();
+    return { pieces: Array.from(range.getClientRects()).filter((x) => x.width > 0).length, statusRight: s.right, chipRight: c.right, chipLeft: c.left, viewport: window.innerWidth };
+  });
+  expect(box.pieces, 'the state word is one piece: no break inside the word').toBe(1);
+  expect(box.statusRight, 'the state word stays inside the pill').toBeLessThanOrEqual(box.chipRight + 1);
+  expect(box.chipRight, 'the pill stays inside the page').toBeLessThanOrEqual(box.viewport);
+  await page.screenshot({ path: testInfo.outputPath('dashboard-chip-360.png') });
+});
