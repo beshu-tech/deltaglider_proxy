@@ -238,6 +238,22 @@ describe('an ordered list: "use the server values" names my list changes that it
     expect(result.current.conflictProps.notApplied).toEqual(['Not applied: Item n (you added it)']);
   });
 
+  test('review N8: a review run again while it is open (the apply shortcut) keeps the lines', async () => {
+    const result = await listEditor();
+    act(() => result.current.setValue((l) => [{ name: 'deny', v: 2 }, l[1], { name: 'n', v: 1 }]));
+    http.on('GET', SECTION, at([{ name: 'deny', v: 1 }], '"v2"'));
+    await act(() => result.current.runApply());
+    await act(() => result.current.takeServerValues());
+    expect(result.current.conflictProps.notApplied).toEqual(['Not applied: Item n (you added it)']);
+    await act(() => result.current.runApply());
+    expect(result.current.applyOpen).toBe(true);
+    expect(result.current.conflictProps.notApplied).toEqual(['Not applied: Item n (you added it)']);
+    // Only an explicit end of the review clears them.
+    act(() => result.current.cancelApply());
+    await act(() => result.current.runApply());
+    expect(result.current.conflictProps.notApplied).toEqual([]);
+  });
+
   test('review N6: a second "use the server values" keeps the lines of the first', async () => {
     const result = await listEditor();
     act(() => result.current.setValue((l) => [{ name: 'deny', v: 2 }, l[1], { name: 'n', v: 1 }]));

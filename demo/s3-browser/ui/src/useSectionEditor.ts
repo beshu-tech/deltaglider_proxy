@@ -201,8 +201,16 @@ export function useSectionEditor<Wire, Local = Wire>(
   const [pendingBody, setPendingBody] = useState<Wire | null>(null);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [notApplied, setNotApplied] = useState<string[]>([]);
-  // Lines from "use the server values", for the review that it starts.
-  const carryNotApplied = useRef<string[]>([]);
+  // THE home of the not-applied lines: they add up, and only Cancel, a successful apply or a notice clears them.
+  const droppedRef = useRef<string[]>([]);
+  const addDropped = useCallback((lines: string[]) => {
+    droppedRef.current = [...new Set([...droppedRef.current, ...lines])];
+    setNotApplied(droppedRef.current);
+  }, []);
+  const endDropped = useCallback(() => {
+    droppedRef.current = [];
+    setNotApplied([]);
+  }, []);
   const [overwrite, setOverwrite] = useState(false);
   // The read that `pendingBody` was built against: the PUT sends its version.
   const pendingRead = useRef<SectionRead<Wire> | null>(null);
@@ -287,7 +295,6 @@ export function useSectionEditor<Wire, Local = Wire>(
     setPendingBody(null);
     pendingRead.current = null;
     setConflicts([]);
-    setNotApplied([]);
     setOverwrite(false);
   }, []);
 
@@ -297,11 +304,13 @@ export function useSectionEditor<Wire, Local = Wire>(
     // A clean editor has nothing to review. Without this guard a stray
     // trigger (a hidden bar's button, a sibling editor's shortcut) opened a
     // "0 changes" dialog for the wrong section.
-    const dropped = carryNotApplied.current;
-    carryNotApplied.current = [];
     // No review opens: the dropped list changes get a notice of their own.
     const noticeDropped = () => {
-      if (dropped.length > 0) Modal.warning({ title: 'Some of your list changes are not applied', content: createElement('ul', null, dropped.map((t) => createElement('li', { key: t }, t))) });
+      const dropped = droppedRef.current;
+      if (dropped.length === 0) return false;
+      Modal.warning({ title: 'Some of your list changes are not applied', content: createElement('ul', null, dropped.map((t) => createElement('li', { key: t }, t))) });
+      endDropped();
+      return true;
     };
     if (jsonEq(latest(), snapshot())) {
       noticeDropped();
@@ -314,8 +323,7 @@ export function useSectionEditor<Wire, Local = Wire>(
       const res = rebaseOnto(toLocal(read.body));
       if (jsonEq(res.merged, res.base)) {
         closeReview();
-        if (dropped.length > 0) noticeDropped();
-        else message.info('The server already holds these values: there is nothing to apply.');
+        if (!noticeDropped()) message.info('The server already holds these values: there is nothing to apply.');
         return;
       }
       const body = buildPayload(res.merged, read.body);
@@ -329,7 +337,6 @@ export function useSectionEditor<Wire, Local = Wire>(
       pendingRead.current = read;
       pendingLocalRef.current = res.merged;
       setConflicts(res.conflicts);
-      setNotApplied(dropped);
       setOverwrite(false);
       setApplyResponse(resp);
       setPendingBody(body);
@@ -343,14 +350,17 @@ export function useSectionEditor<Wire, Local = Wire>(
       }
       message.error(plainError(e, 'The proxy could not check the changes. Try again.').text);
     }
-  }, [section, buildPayload, rebaseOnto, toLocal, closeReview, latest, snapshot]);
+  }, [section, buildPayload, rebaseOnto, toLocal, closeReview, latest, snapshot, endDropped]);
 
   const runApplyRef = useRef(runApply);
   useEffect(() => {
     runApplyRef.current = runApply;
   });
 
-  const cancelApply = closeReview;
+  const cancelApply = useCallback(() => {
+    closeReview();
+    endDropped();
+  }, [closeReview, endDropped]);
 
   const takeServerValues = useCallback(async () => {
     const read = pendingRead.current;
@@ -358,9 +368,9 @@ export function useSectionEditor<Wire, Local = Wire>(
     const res = rebaseOnto(toLocal(read.body), 'server');
     closeReview();
     // A second answer adds to the lines of the first: those changes are gone from the draft too.
-    carryNotApplied.current = [...new Set([...notApplied, ...res.notApplied])];
+    addDropped(res.notApplied);
     await runApplyRef.current();
-  }, [rebaseOnto, toLocal, closeReview, notApplied]);
+  }, [rebaseOnto, toLocal, closeReview, addDropped]);
 
   // Another tab or admin changed the section: keep the edits, and let the
   // operator reload or review them again (the review reads and merges again).
@@ -420,6 +430,7 @@ export function useSectionEditor<Wire, Local = Wire>(
       else message.success(resp.persisted ? 'Applied and saved' : 'Applied');
       markApplied(pendingLocalRef.current ?? undefined);
       closeReview();
+      endDropped();
       void rebaseAfterApply();
       return true;
     } catch (e) {
@@ -438,7 +449,7 @@ export function useSectionEditor<Wire, Local = Wire>(
     } finally {
       setApplying(false);
     }
-  }, [section, pendingBody, conflicts, overwrite, markApplied, rebaseAfterApply, queryClient, openConflict, closeReview]);
+  }, [section, pendingBody, conflicts, overwrite, markApplied, rebaseAfterApply, queryClient, openConflict, closeReview, endDropped]);
 
   // ⌘S wiring: when dirty, ⌘S opens the read → merge → ApplyDialog sequence.
   // Registered under dirtyKey so ⌘S reaches the active panel, not all
