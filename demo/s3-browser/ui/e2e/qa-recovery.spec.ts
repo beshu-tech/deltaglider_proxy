@@ -8,16 +8,13 @@
  *
  * Needs docker and the proxy of mode qa-s3 (scripts/qa-e2e.sh starts it). Without QA_REGRESSION=1 the spec skips itself.
  */
-import { execFileSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { test, expect, proxy, type Page } from './fixtures';
+import { MINIO_PASSWORD, MINIO_USER, docker, startMinio, waitMinio as waitMinioAt } from './qa-minio';
 
 const PASSWORD = 'testpass';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
-// The image of the CI jobs (scripts/check-workflows.sh holds the one digest).
-const IMAGE = 'pgsty/silo@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46';
 const BACKEND = 'minio';
 const BUCKET = 'qa-recover';
 const RECOVERY_MS = 10_000;
@@ -26,42 +23,15 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'default', timeout: 180_000 });
 test.use({ actionTimeout: 15_000 });
 
-const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 let container = '';
 let endpoint = '';
 
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as { port: number };
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-const minioAnswers = async () => (await fetch(`${endpoint}/minio/health/live`).catch(() => null))?.ok === true;
-
-async function waitMinio(): Promise<number> {
-  const start = Date.now();
-  while (Date.now() - start < 60_000) {
-    if (await minioAnswers()) return Date.now();
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`MinIO did not answer at ${endpoint}`);
-}
+const waitMinio = () => waitMinioAt(endpoint);
 
 test.beforeAll(async () => {
-  const port = await freePort();
-  endpoint = `http://127.0.0.1:${port}`;
+  test.setTimeout(120_000);
   // No --rm: the container is stopped and started again with its data.
-  container = docker(
-    'run', '-d', '--name', `dgp-qa-recovery-${process.pid}`, '-p', `127.0.0.1:${port}:9000`,
-    '-e', 'MINIO_ROOT_USER=minioadmin', '-e', 'MINIO_ROOT_PASSWORD=minioadmin123',
-    IMAGE, 'server', '/data',
-  );
-  await waitMinio();
+  ({ container, endpoint } = await startMinio(`dgp-qa-recovery-${process.pid}`, false));
 });
 
 test.afterAll(() => {
@@ -80,7 +50,7 @@ async function prepare(page: Page) {
   if (prepared) return;
   const api = page.context().request;
   const add = await api.post('/_/api/admin/backends', {
-    data: { name: BACKEND, type: 's3', endpoint, region: 'us-east-1', force_path_style: true, access_key_id: 'minioadmin', secret_access_key: 'minioadmin123' },
+    data: { name: BACKEND, type: 's3', endpoint, region: 'us-east-1', force_path_style: true, access_key_id: MINIO_USER, secret_access_key: MINIO_PASSWORD },
     headers: { Origin: proxy.url },
   });
   expect(add.ok(), await add.text()).toBe(true);
