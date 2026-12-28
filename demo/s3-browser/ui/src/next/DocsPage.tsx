@@ -117,7 +117,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
     setDrawerOpen(false);
     navigate(docHref(id));
   }, [navigate]);
-  const v = useDocsViewer({ docId, onOpenDoc: openDoc });
+  const v = useDocsViewer({ docId, onOpenDoc: openDoc, hrefOf: docHref });
   const { bundle, selectedDoc, headings } = v;
   const groups = useMemo(() => docsTreeGroups(v.grouped), [v.grouped]);
   const current = v.showLanding || v.unknownDocId ? null : v.selectedId;
@@ -165,6 +165,7 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
       <DocsArticle
         doc={selectedDoc}
         onDocLink={v.handleDocLink}
+        docLinkHref={v.docLinkHref}
         onAnchor={v.scrollToHeading}
         copyCode={copyCode}
         inlineToc={!wide && headings.length > 2 ? <InlineToc headings={headings} onPick={v.scrollToHeading} /> : null}

@@ -12,7 +12,7 @@ const EMPTY_GROUPS: readonly string[] = [];
  * The state of the documentation viewer, for both interfaces: the bundle, the open doc, the
  * headings of its page and the scroll to them. `onOpenDoc` puts a doc in the URL (each interface keeps its own flag).
  */
-export function useDocsViewer({ docId, onOpenDoc }: { docId?: string; onOpenDoc: (id: string) => void }) {
+export function useDocsViewer({ docId, onOpenDoc, hrefOf }: { docId?: string; onOpenDoc: (id: string) => void; hrefOf: (id: string) => string }) {
   // Docs arrive at runtime from the session-gated /_/api/docs (see docsBundle.ts); until then the list is empty.
   const { data: bundle, error: docsError, refetch } = useDocs();
   const docs = bundle?.docs ?? EMPTY_DOCS;
@@ -120,6 +120,12 @@ export function useDocsViewer({ docId, onOpenDoc }: { docId?: string; onOpenDoc:
     return true;
   }, [docs, selectedDoc, selectedId, selectDoc, scrollToHeading]);
 
+  // The deep-link URL of a link to another doc; none when no doc matches.
+  const docLinkHref = useCallback((file: string, anchor: string) => {
+    const doc = findDocByFilename(docs, file, selectedDoc?.filename);
+    return doc ? hrefOf(doc.id) + (anchor ? `#${encodeURIComponent(anchor)}` : '') : undefined;
+  }, [docs, selectedDoc, hrefOf]);
+
   // Docs by group, in each group sorted by `order` (stable across title edits).
   const grouped = useMemo(() => {
     const map = new Map<string, DocEntry[]>();
@@ -131,6 +137,6 @@ export function useDocsViewer({ docId, onOpenDoc }: { docId?: string; onOpenDoc:
 
   return {
     bundle, docsError, refetch, docs, grouped, selectedId, selectedDoc, unknownDocId, showLanding,
-    headings, activeHeading, contentRef, selectDoc, scrollToHeading, handleDocLink,
+    headings, activeHeading, contentRef, selectDoc, scrollToHeading, handleDocLink, docLinkHref,
   };
 }

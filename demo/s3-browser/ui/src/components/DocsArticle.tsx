@@ -175,6 +175,8 @@ interface ArticleProps {
   doc: DocEntry;
   /** A link to another doc (at a heading): true when it names a doc. */
   onDocLink: (file: string, anchor: string) => boolean;
+  /** The real address of a link to another doc, so a new tab and Copy link work. */
+  docLinkHref?: (file: string, anchor: string) => string | undefined;
   /** A link to a heading of this doc. */
   onAnchor: (id: string) => void;
   /** Folds in under the title (a phone's "On this page"). */
@@ -186,7 +188,7 @@ interface ArticleProps {
 }
 
 /** One doc as an article: the markdown, its diagrams, tables, shots and links. Both interfaces render it. */
-export default function DocsArticle({ doc, onDocLink, onAnchor, inlineToc, copyCode, actions }: ArticleProps) {
+export default function DocsArticle({ doc, onDocLink, docLinkHref, onAnchor, inlineToc, copyCode, actions }: ArticleProps) {
   const { isDark } = useTheme();
   const { copy: classicCopy } = useCopyToClipboard();
   const copy = useMemo(() => copyCode ?? ((text: string) => classicCopy(text, { successMessage: 'Code copied' })), [copyCode, classicCopy]);
@@ -195,7 +197,16 @@ export default function DocsArticle({ doc, onDocLink, onAnchor, inlineToc, copyC
       const target = href ? classifyDocHref(href) : null;
       if (target?.kind === 'doc') {
         return (
-          <a {...props} href="#" onClick={(e) => { e.preventDefault(); onDocLink(target.file, target.anchor); }}>
+          <a
+            {...props}
+            href={docLinkHref?.(target.file, target.anchor) ?? '#'}
+            onClick={(e) => {
+              // A modified click (new tab, window) keeps the browser's own link behaviour.
+              if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onDocLink(target.file, target.anchor);
+            }}
+          >
             {children}
           </a>
         );
@@ -257,7 +268,7 @@ export default function DocsArticle({ doc, onDocLink, onAnchor, inlineToc, copyC
       }
       return <p {...props}>{children}</p>;
     },
-  }), [onDocLink, onAnchor, inlineToc, isDark, copy]);
+  }), [onDocLink, docLinkHref, onAnchor, inlineToc, isDark, copy]);
 
   return (
     <article className="docs-content" style={{ flex: 1, minWidth: 0 }}>

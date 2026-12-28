@@ -4,6 +4,7 @@
 
 ### Changed
 
+- A link to another doc in the docs viewer is a real link in both interfaces (UX hunt r42). Ctrl+click, middle-click and Copy link address now give the address of that doc, for example `/_/docs/reference-authentication#section`. Before, the link address was `#` and Ctrl+click opened no tab. A plain click still opens the doc in place.
 - In the object list of the new interface, the row that takes the keyboard focus (with Tab, or a click) is the row under the cursor (UX hunt r41). Before, after Tab to a row the Down arrow jumped to the first row, and Space did nothing.
 - The Uploads list of the new interface no longer counts an empty dropped folder as "refused" (UX hunt r41). The summary says, for example, "5 files uploaded, 1 empty folder not uploaded".
 - The Undo toast of a delete in the new interface now stays for the whole 30 seconds of the delete delay, so its countdown is true (UX hunt r41). Before, the toast ended after 10 seconds while it still showed the countdown. When you close the toast, Ctrl+Z (Cmd+Z on a Mac) still undoes the delete until the job runs, and the rows come back with no reload.

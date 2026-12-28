@@ -107,6 +107,8 @@ interface Props {
   onShowShortcuts?: () => void;
 }
 
+const classicDocHref = (id: string): string => buildViewUrl('docs', id);
+
 export default function DocsPage({ docId, onBack, accountMenu, onShowShortcuts }: Props) {
   const colors = useColors();
   const { navigate } = useNavigation();
@@ -120,8 +122,8 @@ export default function DocsPage({ docId, onBack, accountMenu, onShowShortcuts }
   }, [navigate]);
   const {
     bundle, docsError, refetch: refetchDocs, docs: DOCS, grouped, selectedId, selectedDoc, unknownDocId, showLanding,
-    headings, activeHeading, contentRef, selectDoc: setSelectedId, scrollToHeading, handleDocLink,
-  } = useDocsViewer({ docId, onOpenDoc: openDoc });
+    headings, activeHeading, contentRef, selectDoc: setSelectedId, scrollToHeading, handleDocLink, docLinkHref,
+  } = useDocsViewer({ docId, onOpenDoc: openDoc, hrefOf: classicDocHref });
 
   const inlineToc = useMemo(
     () => (narrow && headings.length > 2 ? <InlineToc headings={headings} onPick={scrollToHeading} /> : null),
@@ -211,6 +213,7 @@ export default function DocsPage({ docId, onBack, accountMenu, onShowShortcuts }
             <DocsArticle
               doc={selectedDoc}
               onDocLink={handleDocLink}
+              docLinkHref={docLinkHref}
               onAnchor={scrollToHeading}
               inlineToc={inlineToc}
               actions={narrow ? undefined : <CopyPageButton doc={selectedDoc} />}
