@@ -304,11 +304,19 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
             <Link className="kit-link" href={withParams(LIST_HREF, { q: q || null, sort: bucketSortValue(sort) || null })}>Show All Backends</Link>
           </p>
         )}
-        {rows.length === 0 ? (
+        {rows.length === 0 && !q ? (
+          // Only the backend narrows the list: the backend is empty, no filter hides a bucket.
+          <Placeholder
+            icon="empty"
+            title="No Buckets Yet"
+            description={`No bucket is stored on ${backend}`}
+            action={<Button variant="pill" onPress={() => onCreatingChange(true)}>New Bucket…</Button>}
+          />
+        ) : rows.length === 0 ? (
           <Placeholder
             icon="search"
             title="No Buckets Match"
-            description={q ? `No bucket name contains “${q}”` : `No bucket is stored on ${backend}`}
+            description={`No bucket name contains “${q}”`}
             action={<Button onPress={() => setQuery({ q: '', backend: '' })}>Clear Filter</Button>}
           />
         ) : (

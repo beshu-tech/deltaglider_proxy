@@ -136,6 +136,25 @@ test('the filter and the backend are the URL’s; an old ?bucket= link opens the
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/storage/buckets/releases?ui=next', { replace: true }));
 });
 
+test('R41-5: a backend that holds no bucket, with no text filter, says "No Buckets Yet" and offers New Bucket, not a filter to clear', async () => {
+  const onCreatingChange = vi.fn();
+  screenOf(list('?backend=spare', false, onCreatingChange));
+  expect(await screen.findByText('No Buckets Yet')).toBeInTheDocument();
+  expect(screen.getByText('No bucket is stored on spare')).toBeInTheDocument();
+  expect(screen.queryByText('No Buckets Match')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Clear Filter' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Show All Backends' })).toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'New Bucket…' }));
+  expect(onCreatingChange).toHaveBeenCalledWith(true);
+});
+
+test('a text filter that matches no bucket on a backend still says "No Buckets Match" with Clear Filter', async () => {
+  screenOf(list('?backend=local&q=zzz'));
+  expect(await screen.findByText('No Buckets Match')).toBeInTheDocument();
+  expect(screen.getByText('No bucket name contains “zzz”')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Clear Filter' })).toBeInTheDocument();
+});
+
 test('New Bucket: Create Bucket waits for a valid, free name; the bucket is created on the chosen backend and its page opens', async () => {
   const user = userEvent.setup();
   http.on('POST', '/_/api/admin/buckets', json({ name: 'media' }, 201));
