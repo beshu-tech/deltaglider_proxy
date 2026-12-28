@@ -2000,8 +2000,8 @@ test.describe('Settings', () => {
     const dialog = page.getByRole('dialog', { name: `Edit Connection of ${S3}` });
     await dialog.getByRole('textbox', { name: 'Endpoint' }).fill('http://127.0.0.1:9');
     await dialog.getByRole('button', { name: 'Save' }).click();
-    // The test fails or the save goes through: either way the user hears an outcome.
-    await expect(dialog.locator('.kit-status, [role="alert"]').or(page.locator('.kit-toast-region').getByText(/./))).toBeVisible({ timeout: 30_000 });
+    // The test fails, the save goes through, or the tick dialog asks first: either way the user hears an outcome.
+    await expect(dialog.locator('.kit-status, [role="alert"]').or(page.locator('.kit-toast-region').getByText(/./)).or(page.getByRole('alertdialog', { name: 'Apply the Change?' }))).toBeVisible({ timeout: 30_000 });
     await shoot(page, testInfo, 'edit-connection-outcome');
     await page.keyboard.press('Escape');
 

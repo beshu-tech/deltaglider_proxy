@@ -47,6 +47,7 @@ import { NavigationContext } from './NavigationContext';
 import { canRequestPrefixUsageScan, canSeeBucket, canUse, knowsNoAccess, writablePrefixesForBucket } from './permissions';
 import { askBeforeDroppingEdits, hasEditsToDrop, useUrlRouter } from './useUrlRouter';
 import { registerAccountLostHandler, requestRelogin } from './sessionRelogin';
+import { onAdminSignIn } from './sessionSignal';
 import { sessionEndKind } from './sessionEnd';
 import { ADMIN_FAILURE } from './adminFailure';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
@@ -288,6 +289,13 @@ export default function App() {
     void refreshSessionGate();
     focusPageTitle();
   }, [refreshSessionGate]);
+
+  // A sign-in inside a Settings gate (no reload) opens an admin session: every host and feature that waits for one follows at once.
+  useEffect(() => onAdminSignIn(() => {
+    setSessionValid(true);
+    setSessionCaps(deriveSessionCapabilities({ valid: true, admin_gui: true }));
+    void refreshSessionGate();
+  }), [refreshSessionGate]);
 
   // THE session poller (AdminPage no longer runs its own). checkSession
   // throws on a 5xx / network blip, so the catch keeps the last-known
@@ -672,7 +680,7 @@ export default function App() {
           )}
         </NextFrameScreen>
         {hasAdminSession && <NextRelogin />}
-        {hasAdminSession && <NextStorageConfirmHost />}
+        <NextStorageConfirmHost />
         {shortcutsOpen && <ShortcutsDialog screen={nextScreen} canAdmin={canAdmin} onClose={() => setShortcutsOpen(false)} />}
       </NavigationContext.Provider>
     );

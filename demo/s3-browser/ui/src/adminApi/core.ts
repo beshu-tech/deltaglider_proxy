@@ -10,6 +10,7 @@ export type { EncryptionDowngrade };
 import { BASE as APP_BASE } from '../urlState';
 import { isAccountLost } from '../adminFailure';
 import { noteAccountLost, requestRelogin } from '../sessionRelogin';
+import { announceAdminSignIn } from '../sessionSignal';
 
 /** API path prefix: the SPA base without its trailing slash (`/_`). One
  *  source — `urlState.BASE` — so the app routes and the API cannot drift. */
@@ -146,7 +147,10 @@ export { plainError, backendHealthSentence, type PlainError } from '../plainErro
  *  (see `loginFailureMessage`: a 429 reads as a lockout with the wait). */
 export async function adminLogin(password: string): Promise<{ ok: boolean; error?: string }> {
   const res = await adminFetch('/api/admin/login', 'POST', { password });
-  if (res.ok) return { ok: true };
+  if (res.ok) {
+    announceAdminSignIn();
+    return { ok: true };
+  }
   return { ok: false, error: await loginFailureFromResponse(res) };
 }
 
@@ -163,6 +167,7 @@ export async function signInRequest(
   const res = await adminFetch(path, 'POST', body);
   if (res.status === 429) return { ok: false, status: 429, error: await loginFailureFromResponse(res) };
   if (!res.ok) await throwApiError(res, context);
+  announceAdminSignIn();
   return null;
 }
 

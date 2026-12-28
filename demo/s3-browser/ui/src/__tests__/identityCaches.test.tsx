@@ -48,6 +48,7 @@ const NOT_IDENTITY: Record<string, string> = {
   'backendRecovery.ts epoch': 'a counter of the ends of outages, no data of a user',
   'backendRecovery.ts listeners': 'subscribers',
   'sectionVersionBus.ts listeners': 'subscribers',
+  'sessionSignal.ts listeners': 'subscribers',
   'hooks/useNow.ts listeners': 'subscribers',
   'hooks/useNow.ts timer': 'the timer of the subscribers',
   'ruleUid.ts untagged': 'ids of rule objects in memory, weakly held',
