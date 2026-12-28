@@ -14,7 +14,7 @@
  * stamped on every object, so it must never depend on a name. The
  * suggestion is `<bucket>-<yyyy>-<mm>`.
  */
-import { useEffect, useId, useState } from 'react';
+import { useId, useLayoutEffect, useState } from 'react';
 import { Button, Input, Radio, Space, Typography } from 'antd';
 import { Alert } from './Alert';
 import { message } from '../toast';
@@ -88,7 +88,8 @@ export default function BucketKeySetup({ bucket, backend, usedKeyIds = [], onCha
   const confirmed = source === 'paste' || keyTailMatches(key, tail);
   const ready = keyOk && idOk && confirmed && !staleFile;
 
-  useEffect(() => {
+  // A layout effect: the parent renders in the same commit, so its Apply never acts on a value one keystroke old.
+  useLayoutEffect(() => {
     onChange({ key, keyId, ready });
     // `onChange` is the parent's setter; the value is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
