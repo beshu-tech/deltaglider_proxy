@@ -1,11 +1,9 @@
-// review4 §3: BackendsPanel's one-shot storage PUTs (encryption change,
-// clear legacy key) go through applySection: sibling editors follow the
-// version they move, and a 409 reads as a conflict, not a generic failure.
+// BackendsPanel's one-shot storage PUTs (encryption change, clear legacy key)
+// go through applySection with the version of their read; a 409 reads as a conflict.
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BackendsPanel from '../components/BackendsPanel';
-import { onSectionVersionAdvanced } from '../sectionVersionBus';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -45,18 +43,14 @@ async function clearLegacy() {
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Clear' }));
 }
 
-test('clearing the legacy key moves sibling editors to the new version', async () => {
+test('clearing the legacy key sends the If-Match of its read', async () => {
   http.on('PUT', SECTION, () => new Response(JSON.stringify({ ok: true }), {
     status: 200, headers: { 'content-type': 'application/json', etag: '"v2"' },
   }));
-  const moves: Array<[string, string]> = [];
-  const off = onSectionVersionAdvanced('storage', (from, to) => moves.push([from, to]));
   await clearLegacy();
   expect(await screen.findByText(/Legacy key cleared on backend 'local-disk'/)).toBeInTheDocument();
-  off();
   expect(http.callsTo('PUT', SECTION)[0].headers['if-match']).toBe('"v1"');
   expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-key-removal']).toBe('k-2025');
-  expect(moves).toEqual([['"v1"', '"v2"']]);
 });
 
 test('a 409 on clear legacy key reads as a conflict', async () => {

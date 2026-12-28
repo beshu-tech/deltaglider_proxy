@@ -200,7 +200,7 @@ const WRITERS: Array<[string, string, RegExp]> = [
   ['adminApi/backends.ts', 'deleteBackend', /withStorageConfirm\(/],
   ['hooks/useSetupWizard.ts', 'useSetupWizard', /withStorageConfirm\(\(c\) => applySetup\(/],
   ['applySection.ts', 'dryRunSection', /confirmLoop\(\(c\) => validateSection</],
-  ['next/settingWrite.ts', 'sectionListTarget', /put: \(value, version\) => applySection\(/],
+  ['next/settingWrite.ts', 'sectionListTarget', /return applySection\(qc, section, wrap\(value\), version\)/],
   ['hooks/useBackupImportExport.ts', 'useBackupImportExport', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iam, node, c\)\)/],
   ['next/SystemYamlDialogs.tsx', 'RestoreBackupDialog', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iamPick, nodePick, c\)\)/],
 ];

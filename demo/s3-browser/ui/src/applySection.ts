@@ -2,22 +2,19 @@
  * applySection — the headless half of the section apply protocol.
  *
  * One section PUT with `If-Match`, then the bookkeeping every caller needs:
- * sibling editors of the section in this tab follow the version this PUT
- * moved (sectionVersionBus), and the cached full config is invalidated.
- * useSectionEditor's confirmApply and the one-shot storage PUTs in
- * BackendsPanel (encryption change, clear legacy key) both go through it,
- * so the 409/bus/cache rules live once.
+ * the cached full config is invalidated. Every section write goes through
+ * it (a source guard keeps `putSection` here), and it takes the read that
+ * the body was built against, so the write sends that read's version.
  *
  * A 409 throws `ConfigConflictError` (see `SECTION_CONFLICT_TITLE` for the
  * wording); other transport errors throw as usual.
  */
 import type { QueryClient } from '@tanstack/react-query';
-import type { ConfirmHeaders, SectionApplyResponse, SectionName } from './adminApi';
+import type { ConfirmHeaders, SectionApplyResponse, SectionName, SectionRead } from './adminApi';
 import { ConfigConflictError, putSection, validateSection } from './adminApi';
 import { confirmLoop, withStorageConfirm, type ConfirmLoopResult } from './confirmBroker';
 import { plainError } from './plainError';
 import { qk } from './queries/keys';
-import { sectionVersionAdvanced } from './sectionVersionBus';
 
 /** What an operator reads when a section PUT gets a 409. */
 export const SECTION_CONFLICT_TITLE = 'This section changed in another tab or by another admin';
@@ -26,13 +23,12 @@ export async function applySection<Wire>(
   queryClient: QueryClient,
   section: SectionName,
   body: Wire,
-  version: string | null,
+  read: SectionRead<unknown>,
   confirm?: ConfirmHeaders,
 ): Promise<SectionApplyResponse & { version?: string | null }> {
   // A refusal that names storage rows asks the mounted host, then sends the same body with them confirmed.
-  const resp = await withStorageConfirm((c) => putSection<Wire>(section, body, version, c), confirm);
+  const resp = await withStorageConfirm((c) => putSection<Wire>(section, body, read, c), confirm);
   if (!resp.ok) return resp;
-  if (version && resp.version) sectionVersionAdvanced(section, version, resp.version);
   // Other panels read the full config through the cached `qk.config()`
   // query; a section PUT changed server truth.
   void queryClient.invalidateQueries({ queryKey: qk.config() });
@@ -46,8 +42,8 @@ export async function applySection<Wire>(
  * THE dry run of a section write: storage rows and downgrades go to the confirm host, and
  * `confirm` of the answer holds what the write must send. `cancelled`: the caller writes nothing.
  */
-export function dryRunSection<Wire>(section: SectionName, body: Wire, confirm?: ConfirmHeaders): Promise<ConfirmLoopResult<SectionApplyResponse>> {
-  return confirmLoop((c) => validateSection<Wire>(section, body, c), confirm);
+export function dryRunSection<Wire>(section: SectionName, body: Wire, read: SectionRead<unknown> | undefined, confirm?: ConfirmHeaders): Promise<ConfirmLoopResult<SectionApplyResponse>> {
+  return confirmLoop((c) => validateSection<Wire>(section, body, read, c), confirm);
 }
 
 /**

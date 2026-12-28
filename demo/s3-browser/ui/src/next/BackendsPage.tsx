@@ -176,14 +176,14 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     page,
     async () => {
       const body = { default_backend: name };
-      const { version } = await getSectionVersioned('storage');
+      const read = await getSectionVersioned('storage');
       // Storage rows and downgrades (new writes stored as plaintext) are asked in the confirm host.
-      const dry = await dryRunSection('storage', body);
+      const dry = await dryRunSection('storage', body, read);
       // The ask was closed: nothing is written.
       if (dry.cancelled) return null;
       const confirm = dry.confirm;
       try {
-        const res = await applySection(qc, 'storage', body, version, confirm);
+        const res = await applySection(qc, 'storage', body, read, confirm);
         if (res.ok) await refresh();
         return res;
       } catch (e) {

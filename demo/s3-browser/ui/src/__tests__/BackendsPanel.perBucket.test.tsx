@@ -13,7 +13,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BackendsPanel from '../components/BackendsPanel';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { bucketKeyEff, eff, inheritedAesEff } from '../test/encryption';
 
@@ -30,7 +30,7 @@ beforeEach(() => {
   applied = false;
   http = mockFetch();
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
-  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
+  http.on('GET', '/_/api/admin/config/section/advanced', versioned({}));
   http.on('GET', '/_/api/admin/backends', json({ backends: [BACKEND], default_backend: 'hetzner-fsn1' }));
   // Before the apply: releases and downloads inherit AES; db-archive has its
   // own key. After it: the backend is plaintext, db-archive is unchanged.
@@ -55,7 +55,7 @@ beforeEach(() => {
       ],
     }),
   );
-  http.on('GET', SECTION, json({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
+  http.on('GET', SECTION, versioned({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
   http.on('PUT', SECTION, () => {
     applied = true;
     return json({ ok: true });

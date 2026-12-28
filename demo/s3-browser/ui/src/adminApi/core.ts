@@ -829,17 +829,54 @@ export async function getSectionYaml(section: SectionName): Promise<string> {
   return res.text();
 }
 
+/** A read whose answer had no version: no write can be checked against it, so none is built. */
+export class SectionVersionMissingError extends Error {
+  constructor(section: SectionName) {
+    super(`The proxy sent no version of the ${section} settings, so nothing is written. Reload the page and try again.`);
+    this.name = 'SectionVersionMissingError';
+  }
+}
+
+let makeRead!: <T>(section: SectionName, body: T, version: string | null) => SectionRead<T>;
+let versionOf!: (read: SectionRead<unknown>) => string | null;
+
 /**
- * A section GET plus its version (the `ETag`), for a later `putSection`
- * with `If-Match` (optimistic concurrency).
+ * One section read and its version (the `ETag`). Only `getSectionVersioned`
+ * makes one, and a section write takes one: the write sends the version of
+ * the read that its body was built against, never a version from elsewhere.
  */
-export async function getSectionVersioned<T = unknown>(
-  section: SectionName
-): Promise<{ body: T; version: string | null }> {
+export class SectionRead<T = unknown> {
+  readonly #version: string | null;
+  private constructor(
+    readonly section: SectionName,
+    readonly body: T,
+    version: string | null,
+  ) {
+    this.#version = version;
+  }
+  static {
+    makeRead = (section, body, version) => new SectionRead(section, body, version);
+    versionOf = (read) => read.#version;
+  }
+  /** Both reads have a version, and it is the same one. */
+  sameVersion(other: SectionRead<unknown>): boolean {
+    return this.#version !== null && this.#version === versionOf(other);
+  }
+}
+
+/** The `If-Match` of a write built against `read`; a read with no version refuses. */
+function ifMatchOf(section: SectionName, read: SectionRead<unknown>): string {
+  const version = versionOf(read);
+  if (read.section !== section || version === null) throw new SectionVersionMissingError(section);
+  return version;
+}
+
+/** A section GET plus its version, for a later section write (optimistic concurrency). */
+export async function getSectionVersioned<T = unknown>(section: SectionName): Promise<SectionRead<T>> {
   const res = await adminRequest(`/api/admin/config/section/${section}`, {
     context: `Section fetch (${section})`,
   });
-  return { body: await safeJson<T>(res), version: res.headers.get('etag') };
+  return makeRead(section, await safeJson<T>(res), res.headers.get('etag'));
 }
 
 /**
@@ -865,13 +902,14 @@ export class ConfigConflictError extends Error {
 export async function putSection<T = unknown>(
   section: SectionName,
   body: T,
-  ifMatch?: string | null,
+  /** The read that `body` was built against: its version goes out as `If-Match`. */
+  read: SectionRead<unknown>,
   /** Confirmation headers (see `ConfirmHeaders`). */
   confirm?: ConfirmHeaders
 ): Promise<SectionApplyResponse & { version?: string | null }> {
   const path = `/api/admin/config/section/${section}`;
-  const headers = { ...confirmHeaderMap(confirm), ...(ifMatch ? { 'If-Match': ifMatch } : {}) };
-  const res = await adminFetch(path, 'PUT', body, undefined, Object.keys(headers).length > 0 ? headers : undefined);
+  const headers = { ...confirmHeaderMap(confirm), 'If-Match': ifMatchOf(section, read) };
+  const res = await adminFetch(path, 'PUT', body, undefined, headers);
   // A 409 for lack of atomic writes is a refusal of the change, not a
   // stale version: the caller shows its `error`.
   const atomic = await refusalBody<SectionApplyResponse>(res, (b) => b.ok === false && !!b.atomic_writes);
@@ -904,11 +942,19 @@ export async function putSection<T = unknown>(
 export async function validateSection<T = unknown>(
   section: SectionName,
   body: T,
+  /** The read that `body` was built against: a write that landed after it gives a 409 here. */
+  read: SectionRead<unknown> | undefined,
   confirm?: ConfirmHeaders
 ): Promise<SectionApplyResponse> {
   const path = `/api/admin/config/section/${section}/validate`;
-  const headers = confirmHeaderMap(confirm);
+  const headers = { ...confirmHeaderMap(confirm), ...(read ? { 'If-Match': ifMatchOf(section, read) } : {}) };
   const res = await adminFetch(path, 'POST', body, undefined, Object.keys(headers).length > 0 ? headers : undefined);
+  if (res.status === 409 && read) {
+    const atomic = await refusalBody<SectionApplyResponse>(res, (b) => b.ok === false && !!b.atomic_writes);
+    if (atomic) return atomic;
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new ConfigConflictError(data.error ?? `The ${section} section changed after you loaded it.`, res.headers.get('etag'));
+  }
   // A refusal (400/422 with `ok: false`) goes to the ApplyDialog, which
   // shows its error, warnings and diff.
   const refused = await refusalBody<SectionApplyResponse>(res, (b) => b.ok === false);

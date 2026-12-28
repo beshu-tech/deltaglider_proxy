@@ -17,7 +17,7 @@
  * - Dialog is stateless — reopens with fresh data each time.
  */
 import { plainWarning } from '../next/settingWrite';
-import { Typography, Button, Space } from 'antd';
+import { Typography, Button, Checkbox, Space } from 'antd';
 import { Modal } from './Modal';
 import { Alert } from './Alert';
 import { LinkifiedText } from './LinkifiedText';
@@ -28,6 +28,7 @@ import { BORDER_RADIUS } from './overlayStyles';
 import { diffFields, expandDiff, formatDiffValue, type DiffLine } from '../applyDiff';
 import { publicAccessWarnings } from '../bucketPublic';
 import { SPACE } from './shared-styles';
+import type { Conflict } from '../draftMerge';
 import { plainError } from '../adminApi';
 
 const { Text } = Typography;
@@ -49,6 +50,12 @@ interface Props {
   isUnseenRemoval?: (line: DiffLine) => boolean;
   /** Part of a sequence of dialogs: "Step 1 of 2 · replication rules". */
   step?: { index: number; total: number; what: string };
+  /** Values that this tab and the server both changed: Apply waits for `overwrite`. */
+  conflicts?: Conflict[];
+  overwrite?: boolean;
+  onOverwrite?: (on: boolean) => void;
+  /** Take the server value of each conflict and review again. */
+  onUseServer?: () => void;
 }
 
 export default function ApplyDialog({
@@ -61,6 +68,10 @@ export default function ApplyDialog({
   summary,
   isUnseenRemoval,
   step,
+  conflicts = [],
+  overwrite = false,
+  onOverwrite,
+  onUseServer,
 }: Props) {
   const { TEXT_PRIMARY: TEXT, TEXT_MUTED, BORDER, BG_CARD } = useColors();
 
@@ -106,7 +117,7 @@ export default function ApplyDialog({
               aria-label="Apply and persist changes"
               type="primary"
               onClick={onApply}
-              disabled={loading || noChanges}
+              disabled={loading || noChanges || (conflicts.length > 0 && !overwrite)}
               loading={loading}
               icon={<CheckCircleOutlined />}
             >
@@ -142,6 +153,34 @@ export default function ApplyDialog({
 
       {!refused && (
         <>
+          {conflicts.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              data-testid="apply-dialog-conflicts"
+              title={conflicts.length === 1 ? '1 value changed on the server and here' : `${conflicts.length} values changed on the server and here`}
+              description={
+                <>
+                  <ul style={{ marginBottom: SPACE.xs, paddingLeft: SPACE.md }}>
+                    {conflicts.map((c) => (
+                      <li key={c.text}>{c.text}</li>
+                    ))}
+                  </ul>
+                  <Space wrap>
+                    <Checkbox data-testid="apply-dialog-overwrite" checked={overwrite} onChange={(e) => onOverwrite?.(e.target.checked)} disabled={loading}>
+                      {conflicts.length === 1 ? 'Overwrite 1 value that changed on the server' : `Overwrite ${conflicts.length} values that changed on the server`}
+                    </Checkbox>
+                    {onUseServer && (
+                      <Button size="small" onClick={onUseServer} disabled={loading}>
+                        Use the server values
+                      </Button>
+                    )}
+                  </Space>
+                </>
+              }
+              style={{ marginBottom: 12 }}
+            />
+          )}
 
           {openToAll.length > 0 && (
             <Alert

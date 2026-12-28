@@ -97,3 +97,8 @@ export function mockFetch() {
     },
   };
 }
+
+/** A section GET as the server sends it: JSON plus its ETag. */
+export function versioned(body: unknown, etag = '"v1"', status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', etag } });
+}

@@ -16,6 +16,7 @@ import {
   type IamImportSummary,
   type SectionApplyResponse,
   type SectionName,
+  type SectionRead,
 } from '../adminApi';
 import { applySection, dryRunSection } from '../applySection';
 import { isSessionExpired } from '../errorHandling';
@@ -29,8 +30,8 @@ import { storageRows, type StorageRefusal } from '../storageChange';
 export interface Reviewed<S> {
   plan: SectionApplyResponse;
   body: unknown;
-  /** The version of the read that `body` was built from: the write sends it as If-Match. */
-  version: string | null;
+  /** The read that `body` was built from: the write sends its version as If-Match. */
+  read: SectionRead<unknown>;
   confirm: ConfirmHeaders | undefined;
   /** What the review shows, taken when it started. */
   shown: S;
@@ -59,17 +60,17 @@ async function reviewSection<S, T, X>(
   build: (read: Read<T, X>) => Planned<S>,
   extra: (() => Promise<X>) | undefined,
 ): Promise<ReviewOutcome<Reviewed<S>>> {
-  const { body: current, version } = await getSectionVersioned<T>(section);
-  const planned = build({ section: current, extra: (await extra?.()) as X });
+  const read = await getSectionVersioned<T>(section);
+  const planned = build({ section: read.body, extra: (await extra?.()) as X });
   // Storage rows and downgrades are confirmed in the dry run; the write sends the same confirmations.
-  const { answer: plan, confirm, cancelled } = await dryRunSection(section, planned.body, planned.confirm);
+  const { answer: plan, confirm, cancelled } = await dryRunSection(section, planned.body, read, planned.confirm);
   if (cancelled) return { ok: false, cancelled: true, error: undefined };
-  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm, shown: planned.shown } } : { ok: false, error: plan.error, downgrades: plan.encryption_downgrades };
+  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, read, confirm, shown: planned.shown } } : { ok: false, error: plan.error, downgrades: plan.encryption_downgrades };
 }
 
 /** The write of a reviewed change. `purge` adds the option of the same write; it is no part of the review. */
 function applyReviewed<S>(qc: ReturnType<typeof useQueryClient>, section: SectionName, r: Reviewed<S>, purge: boolean) {
-  return applySection(qc, section, r.body, r.version, purge ? { ...r.confirm, purgePlaintextVersions: true } : r.confirm);
+  return applySection(qc, section, r.body, r.read, purge ? { ...r.confirm, purgePlaintextVersions: true } : r.confirm);
 }
 
 interface Words {

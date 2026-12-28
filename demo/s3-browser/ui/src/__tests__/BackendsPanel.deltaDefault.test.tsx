@@ -4,7 +4,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BackendsPanel from '../components/BackendsPanel';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const ADVANCED = '/_/api/admin/config/section/advanced';
@@ -15,8 +15,8 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
   http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: 'default' }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
-  http.on('GET', '/_/api/admin/config/section/storage', json({}));
-  http.on('GET', ADVANCED, json({}));
+  http.on('GET', '/_/api/admin/config/section/storage', versioned({}));
+  http.on('GET', ADVANCED, versioned({}));
   http.on('POST', `${ADVANCED}/validate`, json({ ok: true, diff: { advanced: { max_delta_ratio: { before: 0.75, after: 0 } } } }));
   http.on('PUT', ADVANCED, json({ ok: true }));
 });

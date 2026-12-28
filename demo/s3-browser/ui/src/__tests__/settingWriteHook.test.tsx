@@ -9,7 +9,9 @@ import { ToastProvider } from '../kit/Toast';
 import { sectionListTarget } from '../next/settingWrite';
 import { useInstantSetting, usePageWrites } from '../next/useSettingWrite';
 import { WriteBanner } from '../next/WriteBanner';
+import type { SectionRead } from '../adminApi';
 import { json, mockFetch } from '../test/fetchMock';
+import { sectionRead } from '../test/sectionRead';
 import { renderWithQuery } from '../test/render';
 
 let http: ReturnType<typeof mockFetch>;
@@ -81,10 +83,10 @@ test('an instant write shows the new value while it runs, and its server answer 
 });
 
 /** A list in a config section, edited through the hook with the section version. */
-function Tags() {
+function Tags({ read }: { read: SectionRead<unknown> }) {
   const qc = useQueryClient();
   const page = usePageWrites(vi.fn());
-  const [seen] = useState({ value: ['a'], version: '"v1"' });
+  const [seen] = useState({ value: ['a'], version: read as SectionRead<unknown> | null });
   const target = sectionListTarget<string[], { tags?: string[] }>(qc, 'storage', (b) => b.tags ?? [], (tags) => ({ tags }));
   return (
     <>
@@ -105,6 +107,7 @@ function Tags() {
 
 test('a list write sends the section version (If-Match); a 409 keeps the edit, and Reload and Apply applies it to the new list', async () => {
   const user = userEvent.setup();
+  const read = await sectionRead(http, 'storage', { tags: ['a'] }, '"v1"');
   http.on('GET', '/_/api/admin/config/section/storage', section(['a', 'b'], 'v2'));
   http.on('PUT', '/_/api/admin/config/section/storage', (req) =>
     req.headers['if-match'] === '"v1"'
@@ -113,7 +116,7 @@ test('a list write sends the section version (If-Match); a 409 keeps the edit, a
   );
   renderWithQuery(
     <ToastProvider>
-      <Tags />
+      <Tags read={read} />
     </ToastProvider>,
   );
   await user.click(screen.getByRole('button', { name: 'Add Tag' }));
@@ -132,10 +135,11 @@ test('a list write sends the section version (If-Match); a 409 keeps the edit, a
 
 test('Discard drops the waiting edit and sends nothing', async () => {
   const user = userEvent.setup();
+  const read = await sectionRead(http, 'storage', { tags: ['a'] }, '"v1"');
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: false, error: 'config_conflict' }, 409));
   renderWithQuery(
     <ToastProvider>
-      <Tags />
+      <Tags read={read} />
     </ToastProvider>,
   );
   await user.click(screen.getByRole('button', { name: 'Add Tag' }));

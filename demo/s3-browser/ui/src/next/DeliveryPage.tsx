@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ConfigConflictError, deliveryStateOf, getSectionVersioned, testEventDestination, type StorageSectionBody } from '../adminApi';
+import { ConfigConflictError, deliveryStateOf, getSectionVersioned, SectionVersionMissingError, testEventDestination, type SectionRead, type StorageSectionBody } from '../adminApi';
 import { applySection } from '../applySection';
 import type { EventDeliveryWire } from '../components/webhookDeliveryPayload';
 import { ApiError, isSessionExpired } from '../errorHandling';
@@ -97,7 +97,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
   const outbox = useEventOutboxSummary();
   const [edit, setEdit] = useState<{ held: Destination | null } | null>(null);
   // What Delivery Tuning started from: its save compares with these settings and sends this version.
-  const [tuning, setTuning] = useState<{ settings: DeliverySettings; version: string | null } | null>(null);
+  const [tuning, setTuning] = useState<{ settings: DeliverySettings; version: SectionRead<unknown> } | null>(null);
   const [ask, setAsk] = useState<Ask>(null);
 
   const expired = isSessionExpired(advanced.error);
@@ -112,8 +112,9 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
   const ctx: DeliveryContext = { settings, pending, replication: replicationFacts(storage.data?.body) };
 
   /** One part of the settings, sent alone with `version`; then the reads again, also after a failure. */
-  const applyPart = async (patch: EventDeliveryWire, version: string | null, changed = CHANGED) => {
+  const applyPart = async (patch: EventDeliveryWire, version: SectionRead<unknown> | undefined, changed = CHANGED) => {
     try {
+      if (!version) throw new SectionVersionMissingError('advanced');
       return await applySection(qc, 'advanced', { event_delivery: patch }, version);
     } catch (e) {
       throw shownError(e, changed);
@@ -122,7 +123,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
     }
   };
   // The version in the cache when the write starts: a toast Retry runs after a refetch and must send the new one.
-  const shownVersion = () => qc.getQueryData<{ version: string | null }>(ADVANCED_KEY)?.version ?? null;
+  const shownVersion = () => qc.getQueryData<SectionRead<AdvancedBody>>(ADVANCED_KEY);
   const enabledSetting = useInstantSetting(settings.enabled, page, (value: boolean) => applyPart({ enabled: value }, shownVersion()), `The proxy did not turn delivery ${settings.enabled ? 'off' : 'on'}`);
   const localSetting = useInstantSetting(
     settings.allowLocal,
@@ -164,7 +165,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
    */
   const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string, gone: () => string): Promise<void> => {
     try {
-      page.report(await writeList(target, { value: destinations, version: data.version }, change));
+      page.report(await writeList(target, { value: destinations, version: data }, change));
     } catch (e) {
       throw e instanceof EditGoneError ? new Error(gone()) : shownError(e, CHANGED);
     } finally {
@@ -285,7 +286,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
           status={localSetting.status}
           onChange={setLocal}
         />
-        <ButtonRow title="Delivery Tuning" subtitle={tuningSummary(settings)} isDisabled={switching} onPress={() => setTuning({ settings, version: data.version })} />
+        <ButtonRow title="Delivery Tuning" subtitle={tuningSummary(settings)} isDisabled={switching} onPress={() => setTuning({ settings, version: data })} />
       </BoxedGroup>
 
       {destinations.length > 0 && <FilterField label="Filter destinations" value={q} onChange={(v) => navigate(withParams(settingsHref({ page: 'delivery' }), { q: v || null }), { replace: true })} />}

@@ -38,7 +38,7 @@ export interface PageWrites {
   /** A dialog's write failed: true when the item is gone and the page left it (a toast says so); false: the dialog shows the failure itself. */
   settleGone: (e: unknown, failText: string) => boolean;
   /** One edit of a list, from the list the user saw; a change elsewhere keeps the edit and offers Reload and Apply. */
-  list: <V>(target: ListTarget<V>, base: Versioned<V>, edit: (current: V) => V | null, opts: ListWriteOptions) => Promise<boolean>;
+  list: <V, K>(target: ListTarget<V, K>, base: Versioned<V, K>, edit: (current: V) => V | null, opts: ListWriteOptions) => Promise<boolean>;
 }
 
 /** `onGone`: the page shows one entity (a user, a group) and a write found it deleted: the page leaves it. */
@@ -92,8 +92,8 @@ export function usePageWrites(onSessionExpired: () => void, onGone?: () => void)
   );
 
   const list = useCallback(
-    <V,>(target: ListTarget<V>, start: Versioned<V>, edit: (current: V) => V | null, opts: ListWriteOptions): Promise<boolean> => {
-      const attempt = async (base: Versioned<V>): Promise<boolean> => {
+    <V, K>(target: ListTarget<V, K>, start: Versioned<V, K>, edit: (current: V) => V | null, opts: ListWriteOptions): Promise<boolean> => {
+      const attempt = async (base: Versioned<V, K>): Promise<boolean> => {
         try {
           report(await writeList(target, base, edit));
           setConflict(null);

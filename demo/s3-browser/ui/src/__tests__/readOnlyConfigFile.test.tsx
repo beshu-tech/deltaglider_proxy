@@ -10,7 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import AdminPage from '../components/AdminPage';
 import { StorageLimitEditor } from '../components/advancedPanels';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/advanced';
@@ -18,7 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test('a PUT that applied but did not persist says the change is lost at restart', async () => {
   const http = mockFetch();
-  http.on('GET', SECTION, json({ max_object_size: 2 * 1024 * 1024 * 1024 }));
+  http.on('GET', SECTION, versioned({ max_object_size: 2 * 1024 * 1024 * 1024 }));
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], config_file_writable: false }));
   http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: { advanced: { max_object_size: { before: 104857600, after: 262144000 } } } }));
   http.on('PUT', SECTION, json({

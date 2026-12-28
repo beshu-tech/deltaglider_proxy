@@ -7,7 +7,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import WebhookDeliveryPanel from '../components/WebhookDeliveryPanel';
-import { gone, json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/advanced';
@@ -17,7 +17,7 @@ beforeEach(() => {
     .on(
       'GET',
       SECTION,
-      json({
+      versioned({
         event_delivery: {
           enabled: true,
           destinations: [
@@ -138,7 +138,7 @@ test('R17-L: an empty duration says so under the field, and the help of Allow lo
 });
 
 test('R18-2: the filter keeps the destinations that match and says when none does', async () => {
-  http.on('GET', SECTION, json({ event_delivery: { enabled: true, destinations: [
+  http.on('GET', SECTION, versioned({ event_delivery: { enabled: true, destinations: [
     { name: 'audit', type: 'webhook', url: '__redacted__' },
     { name: 'ops-chat', type: 'slack', channel: '#ops', bot_token: '__redacted__' },
   ] } }));

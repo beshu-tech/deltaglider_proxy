@@ -32,6 +32,8 @@
  */
 import type { AdminConfig } from '../adminApi';
 import { bytesFromGib } from '../savings';
+import { formatDiffValue } from '../applyDiff';
+import type { MergeSpec, Rec } from '../draftMerge';
 
 /** A public-prefix entry carrying a stable synthetic id so the
  *  prefix list keys by identity, not array index. */
@@ -389,38 +391,44 @@ export function bucketRowEdited(cur: readonly BucketPolicyRow[], baseline: reado
   return !sameSettings(c, b);
 }
 
-/**
- * Per-bucket 3-way rebase of the staged rows after another request changed
- * the section (an encryption change, which applies at once). A bucket the
- * user did not edit takes the server's new row; an edited bucket and a draft
- * keep the user's row. Without this, the stale copy of the changed bucket
- * stayed in the staged rows, and the next apply sent it back.
- */
-export function rebaseBucketRows(
-  cur: BucketPolicyRow[],
-  before: readonly BucketPolicyRow[],
-  next: BucketPolicyRow[],
-): BucketPolicyRow[] {
-  const byName = (rows: readonly BucketPolicyRow[], name: string) => rows.find((r) => r.name === name);
-  const out: BucketPolicyRow[] = [];
-  for (const n of next) {
-    const c = byName(cur, n.name);
-    const b = byName(before, n.name);
-    if (!c) {
-      // Absent from the staged rows: removed by the user if it was there
-      // before, else new on the server.
-      if (!b) out.push(n);
-      continue;
-    }
-    out.push(b && sameSettings(c, b) ? n : c);
-  }
-  for (const c of cur) {
-    if (c.name && byName(next, c.name)) continue;
-    const b = c.name ? byName(before, c.name) : undefined;
-    // Removed on the server and not edited here: follow the server.
-    if (b && sameSettings(c, b)) continue;
-    out.push(c);
-  }
-  return out;
-}
+const BUCKET_FIELDS: Record<string, string> = {
+  name: 'Name',
+  compression: 'Compression',
+  max_delta_ratio: 'Max delta ratio',
+  delta_add: 'File types tried as deltas',
+  delta_remove: 'File types stored whole',
+  backend: 'Backend',
+  alias: 'Alias',
+  publicMode: 'Public access',
+  public_prefixes: 'Public prefixes',
+  quota_bytes: 'Quota',
+  replication_target_only: 'Replication target only',
+  encryption: 'Encryption',
+  unmodeled: 'Other settings',
+};
 
+/** How staged bucket rows merge onto a new read: rows by bucket name, prefixes by value. */
+export const bucketMergeSpec: MergeSpec<BucketPolicyRow[]> = {
+  split: (rows) => ({ list: rows as unknown as Rec[] }),
+  join: (_mine, parts) => (parts.list ?? []) as unknown as BucketPolicyRow[],
+  key: (r) => (typeof r.name === 'string' && r.name ? r.name : `new:${String(r._id)}`),
+  ignore: ['_id'],
+  canon: (field, v) => (field === 'public_prefixes' && Array.isArray(v) ? (v as PrefixEntry[]).map((p) => p.value) : v),
+  recordLabel: (_key, rec) => `Bucket ${typeof rec?.name === 'string' && rec.name ? rec.name : '(new)'}`,
+  fieldLabel: (f) => BUCKET_FIELDS[f] ?? f,
+  format: (field, v) => {
+    if (field === 'quota_bytes') return typeof v === 'number' ? `${Number((v / 2 ** 30).toFixed(2))} GiB` : 'no quota';
+    if (field === 'public_prefixes' && Array.isArray(v)) return v.length === 0 ? 'none' : (v as PrefixEntry[]).map((p) => p.value).join(', ');
+    return formatDiffValue(v);
+  },
+};
+
+/** The storage-section body of `rows`, against the bucket policies of the read that the review made. */
+export function bucketPayloadFromRead(rows: BucketPolicyRow[], read: { buckets?: Record<string, unknown> | null }): BucketPayloadResult {
+  const policies = read.buckets ?? {};
+  const names = Object.keys(policies);
+  const unmodeled = Object.entries(policies)
+    .filter(([, p]) => p != null && policyMustSurvive(p as object))
+    .map(([name]) => name);
+  return buildBucketPayload(rows, names, unmodeled);
+}

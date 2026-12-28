@@ -16,7 +16,7 @@ import PurgeVersionsBox from '../components/PurgeVersionsBox';
 import { StorageConfirmHost } from '../components/StorageConfirmHost';
 import type { ConversionView, EffectiveEncryption } from '../adminApi';
 import { NavigationContext } from '../NavigationContext';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { bucketKeyEff, eff } from '../test/encryption';
 
@@ -40,7 +40,7 @@ function view(over: Partial<ConversionView> = {}): ConversionView {
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
-  http.on('GET', SECTION, json({ buckets: {} }));
+  http.on('GET', SECTION, versioned({ buckets: {} }));
   http.on('PUT', SECTION, json({ ok: true, warnings: [] }));
   http.on('POST', REENCRYPT, json({ started: [{ bucket: 'db-archive', job_id: 9 }], errors: [] }));
 });
@@ -244,12 +244,12 @@ test('turning on a backend key over objects names the count first; Cancel sends 
     encryption: { mode: 'none', has_key: false, shim_active: false },
   };
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
-  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
+  http.on('GET', '/_/api/admin/config/section/advanced', versioned({}));
   http.on('GET', '/_/api/admin/backends', json({ backends: [backend], default_backend: 'hetzner-fsn1' }));
   http.on('GET', '/_/api/admin/buckets', json({
     buckets: [{ name: 'releases', backend_name: 'hetzner-fsn1', effective_encryption: eff() }],
   }));
-  http.on('GET', SECTION, json({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
+  http.on('GET', SECTION, versioned({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
   http.on('POST', VALIDATE, json({
     ok: true,
@@ -283,12 +283,12 @@ test('a backend over a versioned bucket: the ticked purge box sends the purge he
     encryption: { mode: 'none', has_key: false, shim_active: false },
   };
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
-  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
+  http.on('GET', '/_/api/admin/config/section/advanced', versioned({}));
   http.on('GET', '/_/api/admin/backends', json({ backends: [backend], default_backend: 'hetzner-fsn1' }));
   http.on('GET', '/_/api/admin/buckets', json({
     buckets: [{ name: 'releases', backend_name: 'hetzner-fsn1', effective_encryption: eff() }],
   }));
-  http.on('GET', SECTION, json({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
+  http.on('GET', SECTION, versioned({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
   http.on('POST', VALIDATE, json({
     ok: true,
@@ -319,10 +319,10 @@ test('a backend encryption dry run refused for storage rows asks the host first;
     encryption: { mode: 'none', has_key: false, shim_active: false },
   };
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
-  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
+  http.on('GET', '/_/api/admin/config/section/advanced', versioned({}));
   http.on('GET', '/_/api/admin/backends', json({ backends: [backend], default_backend: 'hetzner-fsn1' }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', backend_name: 'hetzner-fsn1', effective_encryption: eff() }] }));
-  http.on('GET', SECTION, json({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
+  http.on('GET', SECTION, versioned({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
   http.on('POST', VALIDATE, (req) => () =>
     req.headers['x-dgp-confirm-storage-change'] === ALL
@@ -352,10 +352,10 @@ test('a backend encryption dry run refused for a downgrade: Cancel in the host w
     encryption: { mode: 'none', has_key: false, shim_active: false },
   };
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
-  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
+  http.on('GET', '/_/api/admin/config/section/advanced', versioned({}));
   http.on('GET', '/_/api/admin/backends', json({ backends: [backend], default_backend: 'hetzner-fsn1' }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', backend_name: 'hetzner-fsn1', effective_encryption: eff() }] }));
-  http.on('GET', SECTION, json({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
+  http.on('GET', SECTION, versioned({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }));
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
   http.on('POST', VALIDATE, json({ ok: false, error: 'config refused', encryption_downgrades: [DOWN] }, 422));
   http.on('PUT', SECTION, json({ ok: false, error: 'config refused', encryption_downgrades: [DOWN] }, 422));

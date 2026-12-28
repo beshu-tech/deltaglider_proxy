@@ -11,8 +11,8 @@ export type MakeBody = (storage: StorageSectionBackends) => unknown;
 
 /** One read and one write: If-Match with the version of this read, so another editor's change is never overwritten. */
 export async function applyChange(qc: QueryClient, make: MakeBody, confirm: ConfirmHeaders | undefined): Promise<SectionApplyResponse> {
-  const { body, version } = await getSectionVersioned<StorageSectionBackends>('storage');
-  return applySection(qc, 'storage', make(body), version, confirm);
+  const read = await getSectionVersioned<StorageSectionBackends>('storage');
+  return applySection(qc, 'storage', make(read.body), read, confirm);
 }
 
 /** A failed request in one sentence: a stale version names the retry; anything else is the plain failure. */

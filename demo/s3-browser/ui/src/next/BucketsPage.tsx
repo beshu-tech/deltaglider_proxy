@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { ConfigConflictError, getSectionVersioned, probeBackendCapability, type AdminConfig } from '../adminApi';
+import { ConfigConflictError, getSectionVersioned, probeBackendCapability, type AdminConfig, type SectionRead } from '../adminApi';
 import { applySection } from '../applySection';
 import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import { bucketEncryptionBody, bucketsWhoseEncryptionChanged, choiceBlocked, confirmFor, describeBucketEncryption, dominantTransition, type ReencryptTransition } from '../bucketEncryption';
@@ -125,11 +125,11 @@ const refetchBuckets = (qc: QueryClient) =>
  */
 async function writeBucket(qc: QueryClient, name: string, change: BucketChange): Promise<WriteAnswer> {
   for (let attempt = 0; ; attempt++) {
-    const { body, version } = await getSectionVersioned<StorageWire>('storage');
-    const patch = bucketChangeBody(name, body.buckets?.[name] ?? undefined, change);
+    const read = await getSectionVersioned<StorageWire>('storage');
+    const patch = bucketChangeBody(name, read.body.buckets?.[name] ?? undefined, change);
     if (!patch) return {};
     try {
-      return await applySection(qc, 'storage', patch, version);
+      return await applySection(qc, 'storage', patch, read);
     } catch (e) {
       if (!(e instanceof ConfigConflictError) || attempt > 0) throw e;
     }
@@ -140,20 +140,20 @@ type PublicState = { mode: PublicMode; prefixes: string[] };
 
 /** The public prefixes of a bucket as a list write: a fresh read must equal what the page showed, then If-Match. */
 function prefixTarget(qc: QueryClient, name: string): ListTarget<PublicState> {
-  let version: string | null = null;
+  let seen: SectionRead<unknown> | null = null;
   return {
     load: async () => {
       const read = await getSectionVersioned<StorageWire>('storage');
-      version = read.version;
+      seen = read;
       const p = read.body.buckets?.[name];
       const s = p ? policyToRow(name, p) : null;
       return { value: { mode: s?.publicMode ?? 'none', prefixes: s ? publicPrefixes(s) : [] }, version: null };
     },
     put: async (value) => {
       const read = await getSectionVersioned<StorageWire>('storage');
-      if (read.version !== version) throw new ConfigConflictError('The storage settings changed', read.version);
+      if (!seen || !read.sameVersion(seen)) throw new ConfigConflictError('The storage settings changed', null);
       const patch = bucketChangeBody(name, read.body.buckets?.[name] ?? undefined, value.mode === 'prefixes' ? { field: 'prefixes', prefixes: value.prefixes } : { field: 'public', mode: value.mode });
-      return patch ? applySection(qc, 'storage', patch, read.version) : undefined;
+      return patch ? applySection(qc, 'storage', patch, read) : undefined;
     },
     same: (a, b) => a.mode === b.mode && a.prefixes.join('\n') === b.prefixes.join('\n'),
   };

@@ -89,8 +89,8 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
     setBusy(true);
     setError(null);
     try {
-      const { body: storage, version } = await getSectionVersioned<{ backends?: Array<Record<string, unknown>> }>('storage');
-      const res = await applySection(qc, 'storage', connectionSectionBody(backend.name, storage, conn), version);
+      const read = await getSectionVersioned<{ backends?: Array<Record<string, unknown>> }>('storage');
+      const res = await applySection(qc, 'storage', connectionSectionBody(backend.name, read.body, conn), read);
       if (!res.ok) {
         setError(failureText(res.error ?? '', 'The proxy did not save the connection'));
         return;

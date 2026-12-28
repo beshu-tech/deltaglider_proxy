@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { bucketRowEdited, policyToRow, rebaseBucketRows, type BucketPolicyRow } from '../components/bucketPolicyPayload';
+import { bucketMergeSpec, bucketRowEdited, policyToRow, type BucketPolicyRow } from '../components/bucketPolicyPayload';
+import { threeWay } from '../draftMerge';
 
-// UX harvest B26: an encryption change applies at once while other buckets
-// have staged edits. The staged rows are rebased per bucket: an untouched
-// bucket takes the server's new row, an edited one keeps the user's row.
+// Staged bucket rows merge onto a new read per bucket and per field:
+// an untouched bucket takes the server's row, an edited field keeps the user's value.
 
 type PolicyGet = Parameters<typeof policyToRow>[1];
 const row = (name: string, p: PolicyGet): BucketPolicyRow => policyToRow(name, p);
+const GiB = 2 ** 30;
 
 const before = [row('releases', { quota_bytes: 10 }), row('media', { public: true } as PolicyGet)];
 const next = [
@@ -15,25 +16,46 @@ const next = [
   row('releases', { quota_bytes: 10 }),
   row('media', { public: true } as PolicyGet),
 ];
+const names = (rows: BucketPolicyRow[]) => rows.map((r) => r.name);
 
-test('with no staged edits the rebase is the server value', () => {
-  const cur = before.map((r) => ({ ...r, _id: `x-${r.name}` }));
-  assert.deepEqual(rebaseBucketRows(cur, before, next), next);
+test('with no staged edits the merge is the server value', () => {
+  const out = threeWay(before, before, next, bucketMergeSpec);
+  assert.deepEqual(names(out.merged), ['releases', 'media', 'db-archive']);
+  assert.deepEqual(out.conflicts, []);
 });
 
-test('an edited bucket keeps its staged row; the changed bucket takes the server row', () => {
-  const edited = { ...before[0], quota_bytes: 20 };
-  const out = rebaseBucketRows([edited, before[1]], before, next);
-  assert.deepEqual(out.map((r) => r.name), ['db-archive', 'releases', 'media']);
-  assert.equal(out[0], next[0]);
-  assert.equal(out[1], edited);
-  assert.equal(out[2], next[2]);
+test('an edited bucket keeps its edit; a bucket only the server added is kept', () => {
+  const mine = [{ ...before[0], quota_bytes: 20 }, before[1]];
+  const out = threeWay(mine, before, next, bucketMergeSpec);
+  assert.deepEqual(names(out.merged), ['releases', 'media', 'db-archive']);
+  assert.equal(out.merged[0].quota_bytes, 20);
+  assert.deepEqual(out.conflicts, []);
 });
 
 test('a row the user removed stays removed; a draft stays', () => {
   const draft = { ...before[0], _id: 'd', name: '' };
-  const out = rebaseBucketRows([before[0], draft], before, next);
-  assert.deepEqual(out.map((r) => r.name), ['db-archive', 'releases', '']);
+  const out = threeWay([before[0], draft], before, next, bucketMergeSpec);
+  assert.deepEqual(names(out.merged), ['releases', '', 'db-archive']);
+});
+
+test('bk9: a field the other tab changed survives an edit of another field', () => {
+  const base = [row('r44-b', { quota_bytes: 8 * GiB })];
+  const server = [row('r44-b', { quota_bytes: 9 * GiB })];
+  const mine = [{ ...base[0], compression: false }];
+  const out = threeWay(mine, base, server, bucketMergeSpec);
+  assert.equal(out.merged[0].quota_bytes, 9 * GiB);
+  assert.equal(out.merged[0].compression, false);
+  assert.deepEqual(out.conflicts, []);
+});
+
+test('bk9: a quota both tabs changed is a conflict that names both values', () => {
+  const base = [row('r44-b', { quota_bytes: 8 * GiB })];
+  const server = [row('r44-b', { quota_bytes: 9 * GiB })];
+  const mine = [{ ...base[0], quota_bytes: 7 * GiB }];
+  const out = threeWay(mine, base, server, bucketMergeSpec);
+  assert.equal(out.conflicts.length, 1);
+  assert.match(out.conflicts[0].text, /Bucket r44-b · .*: on the server now 9 GiB, your value 7 GiB/);
+  assert.equal(threeWay(mine, base, server, bucketMergeSpec, 'server').merged[0].quota_bytes, 9 * GiB);
 });
 
 test('bucketRowEdited compares settings, not the client id', () => {

@@ -7,7 +7,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LifecycleRulesPanel } from '../components/jobs/RulesPanel';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/storage';
@@ -19,7 +19,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
-  http.on('GET', SECTION, json({ lifecycle: { enabled: false, tick_interval: '1h', max_failures_retained: 100, rules: [] } }));
+  http.on('GET', SECTION, versioned({ lifecycle: { enabled: false, tick_interval: '1h', max_failures_retained: 100, rules: [] } }));
   http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: { storage: { 'lifecycle.enabled': { before: false, after: true } } } }));
   http.on('PUT', SECTION, json({ ok: true }));
 });
@@ -42,7 +42,7 @@ test('the lifecycle scheduler switch shows the saved value and applies storage.l
 });
 
 test('the switch reads on when the saved config has the scheduler on', async () => {
-  http.on('GET', SECTION, json({ lifecycle: { enabled: true, tick_interval: '1h', max_failures_retained: 100, rules: [] } }));
+  http.on('GET', SECTION, versioned({ lifecycle: { enabled: true, tick_interval: '1h', max_failures_retained: 100, rules: [] } }));
   renderWithQuery(<LifecycleRulesPanel />);
   const sw = await screen.findByRole('switch', { name: LABEL });
   await waitFor(() => expect(sw).toBeChecked());

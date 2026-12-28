@@ -30,6 +30,7 @@
  * sidebar-dot coordination all free from `useDirtySection`.
  */
 import { useState } from 'react';
+import { flatSpec } from '../draftMerge';
 import { Button, Input, Radio, Typography } from 'antd';
 import { Modal } from './Modal';
 import { Alert } from './Alert';
@@ -129,6 +130,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
     runApply,
     cancelApply,
     confirmApply,
+    conflictProps,
   } = useSectionEditor<AccessSectionBody>({
     section: 'access',
     dirtyKey: 'access/credentials',
@@ -136,6 +138,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
     onSessionExpired,
     noun: 'access',
     toPayload: accessPayload,
+    merge: flatSpec<AccessSectionBody>('Access'),
   });
   const qc = useQueryClient();
   const [removing, setRemoving] = useState(false);
@@ -500,6 +503,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
         onApply={confirmApply}
         onCancel={cancelApply}
         loading={applying}
+        {...conflictProps}
       />
     </div>
   );

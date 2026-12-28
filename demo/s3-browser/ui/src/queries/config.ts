@@ -83,8 +83,8 @@ export function useAdmissionRules(onSessionExpired?: () => void) {
   const query = useQuery({
     queryKey: ADMISSION_RULES_KEY,
     queryFn: async () => {
-      const { body, version } = await getSectionVersioned<{ blocks?: AdmissionBlock[] } | null>('admission');
-      return { value: body?.blocks ?? [], version };
+      const read = await getSectionVersioned<{ blocks?: AdmissionBlock[] } | null>('admission');
+      return { value: read.body?.blocks ?? [], version: read };
     },
   });
   useSessionExpiredOn(query.error, onSessionExpired);

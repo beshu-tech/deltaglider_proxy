@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { StorageLimitEditor } from '../components/advancedPanels';
 import { limitSizeError } from '../limitSize';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/advanced';
@@ -16,7 +16,7 @@ const GIB = 1024 * 1024 * 1024;
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
-  http.on('GET', SECTION, json({ max_object_size: 2 * GIB }));
+  http.on('GET', SECTION, versioned({ max_object_size: 2 * GIB }));
   http.on('GET', '/_/api/admin/config', json({}));
   http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: { advanced: { max_object_size: { before: 2 * GIB, after: 50 * GIB } } } }));
   http.on('PUT', SECTION, json({ ok: true }));
@@ -48,7 +48,7 @@ const LIMITS = {
 };
 
 test('auto is the default: it names the size, with no jargon', async () => {
-  http.on('GET', SECTION, json({}));
+  http.on('GET', SECTION, versioned({}));
   http.on('GET', '/_/api/admin/config', json(LIMITS));
   renderWithQuery(<StorageLimitEditor />);
   expect(await screen.findByRole('radio', { name: /^Automatic/ })).toBeChecked();
@@ -58,7 +58,7 @@ test('auto is the default: it names the size, with no jargon', async () => {
 });
 
 test('a literal "auto" in the section is Automatic, never NaN', async () => {
-  http.on('GET', SECTION, json({ max_object_size: 'auto' }));
+  http.on('GET', SECTION, versioned({ max_object_size: 'auto' }));
   http.on('GET', '/_/api/admin/config', json(LIMITS));
   renderWithQuery(<StorageLimitEditor />);
   expect(await screen.findByRole('radio', { name: /^Automatic/ })).toBeChecked();
@@ -74,7 +74,7 @@ test('picking Automatic sends null', async () => {
 });
 
 test('"Set a limit" with nothing typed changes nothing; a bad number says why', async () => {
-  http.on('GET', SECTION, json({}));
+  http.on('GET', SECTION, versioned({}));
   const user = userEvent.setup();
   renderWithQuery(<StorageLimitEditor />);
   await user.click(await screen.findByRole('radio', { name: /Set a limit/ }));

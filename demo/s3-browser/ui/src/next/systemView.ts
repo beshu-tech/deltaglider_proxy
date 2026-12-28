@@ -129,10 +129,13 @@ export function tlsError(f: TlsForm): string | undefined {
   return Boolean(f.cert.trim()) !== Boolean(f.key.trim()) ? 'Set both paths, or leave both empty for a self-signed certificate' : undefined;
 }
 
-/** Turning TLS off keeps the stored paths; on, both paths are written (empty removes). */
-export function tlsPatch(f: TlsForm): { tls: { enabled: boolean; cert_path?: string | null; key_path?: string | null } } {
-  if (!f.enabled) return { tls: { enabled: false } };
-  return { tls: { enabled: true, cert_path: f.cert.trim() || null, key_path: f.key.trim() || null } };
+/** Only the TLS fields that changed from `stored` (an empty path removes it); turning TLS off keeps the stored paths. Null: no change. */
+export function tlsPatch(f: TlsForm, stored: TlsForm): { tls: { enabled?: boolean; cert_path?: string | null; key_path?: string | null } } | null {
+  const tls: { enabled?: boolean; cert_path?: string | null; key_path?: string | null } = {};
+  if (f.enabled !== stored.enabled) tls.enabled = f.enabled;
+  if (f.enabled && f.cert.trim() !== stored.cert.trim()) tls.cert_path = f.cert.trim() || null;
+  if (f.enabled && f.key.trim() !== stored.key.trim()) tls.key_path = f.key.trim() || null;
+  return Object.keys(tls).length > 0 ? { tls } : null;
 }
 
 export function tlsEffect(f: TlsForm): string {

@@ -16,6 +16,7 @@ import { LifecycleRulesPanel } from '../components/jobs/RulesPanel';
 import { applySection } from '../applySection';
 import { qk } from '../queries/keys';
 import { json, mockFetch } from '../test/fetchMock';
+import { sectionRead } from '../test/sectionRead';
 import { formatClock } from '../dateTime';
 import { renderWithQuery } from '../test/render';
 
@@ -161,8 +162,9 @@ test('applying the storage section (the lifecycle rules live there) drops the ca
   const key = qk.jobs.preview('lifecycle:expire-nightlies');
   qc.setQueryData(key, { rule_name: 'expire-nightlies' });
   expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+  const read = await sectionRead(http, 'storage', {}, '"v1"');
   await act(async () => {
-    await applySection(qc, 'storage', { lifecycle: { enabled: true, rules: [] } }, '"v1"');
+    await applySection(qc, 'storage', { lifecycle: { enabled: true, rules: [] } }, read);
   });
   expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
   qc.clear();

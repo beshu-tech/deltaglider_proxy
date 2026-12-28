@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ConfigConflictError, getJob, getJobRuns, getSectionVersioned, killRun, runJobAction, type LifecycleRuleConfig, type ReplicationRuleConfig, type StorageSectionBody } from '../adminApi';
+import { ConfigConflictError, getJob, getJobRuns, getSectionVersioned, killRun, runJobAction, SectionVersionMissingError, type LifecycleRuleConfig, type ReplicationRuleConfig, type SectionRead, type StorageSectionBody } from '../adminApi';
 import { applySection } from '../applySection';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { isGone } from '../adminFailure';
@@ -173,8 +173,9 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   /** One part of the kind (the switch or the tick), sent alone; then the reads again. */
   const applyPart = async (patch: StorageSectionBody) => {
     // The version in the cache when the write starts: a toast Retry runs after a refetch and must send the new one.
-    const version = qc.getQueryData<{ version: string | null }>(STORAGE_SECTION_KEY)?.version ?? null;
-    const answer = await applySection(qc, 'storage', patch, version).catch((e: unknown) => {
+    const read = qc.getQueryData<SectionRead<StorageSectionBody | null>>(STORAGE_SECTION_KEY);
+    if (!read) throw new SectionVersionMissingError('storage');
+    const answer = await applySection(qc, 'storage', patch, read).catch((e: unknown) => {
       if (e instanceof ConfigConflictError) return null;
       throw e;
     });
@@ -229,7 +230,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   /** A dialog save: a change elsewhere keeps the dialog open, with its effect shown again on the fresh list; the user saves again. */
   const saveInDialog = async (change: (cur: Rule[]) => Rule[] | null, saved: string): Promise<void> => {
     const run = queue.current.then(async () => {
-      const answer = await writeList(target, { value: rules, version: data.version }, change).catch((e: unknown) => {
+      const answer = await writeList(target, { value: rules, version: data }, change).catch((e: unknown) => {
         if (e instanceof ListChangedError || e instanceof EditGoneError) return e;
         throw e;
       });

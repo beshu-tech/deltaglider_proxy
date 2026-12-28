@@ -190,10 +190,9 @@ interface UseDirtySectionResult<T> {
   markApplied: (applied?: T) => void;
   /** Replace the snapshot outright (e.g. when the server resends new state). */
   resetWith: (next: T) => void;
-  /** Replace the snapshot with fresh server state, but replace the value
-   *  only when it is still clean: an edit made meanwhile survives and reads
-   *  dirty against the new snapshot. */
-  rebase: (next: T) => void;
+  /** Move the snapshot to `base` and the value through `update` (a merge
+   *  onto a new server read): an edit made meanwhile goes through `update` too. */
+  adopt: (base: T, update: (cur: T) => T) => void;
 }
 
 /**
@@ -212,7 +211,7 @@ interface UseDirtySectionResult<T> {
  * Chokes on circular refs (we treat the throw as "different" so
  * the operator can't accidentally skip an Apply).
  */
-function jsonEq<T>(a: T, b: T): boolean {
+export function jsonEq<T>(a: T, b: T): boolean {
   try {
     return stableStringify(a) === stableStringify(b);
   } catch {
@@ -315,15 +314,14 @@ export function useDirtySection<T>(
     snapshotRef.current = next;
     setValueState(next);
   }, []);
-  const rebase = useCallback((next: T) => {
-    const before = snapshotRef.current;
-    snapshotRef.current = next;
-    setValueState((cur) => (jsonEq(cur, before) ? next : cur));
+  const adopt = useCallback((base: T, update: (cur: T) => T) => {
+    snapshotRef.current = base;
+    setValueState(update);
     forceRender(); // the value may stay put while the snapshot moved
   }, []);
 
   const baseline = snapshotRef.current;
-  return { value, isDirty, baseline, setValue, discard, markApplied, resetWith, rebase };
+  return { value, isDirty, baseline, setValue, discard, markApplied, resetWith, adopt };
 }
 
 /**

@@ -7,17 +7,19 @@
  *
  *   * fetch `getSection(section)` on mount → `resetWith()`
  *   * `useDirtySection` for snapshot/dirty/apply/discard
- *   * Apply flow: `validateSection` → open `ApplyDialog` → on confirm
- *     `putSection` → `markApplied` → re-read without clobbering new edits
+ *   * Apply flow: read → merge → dry run → open `ApplyDialog` → on confirm
+ *     the PUT → `markApplied` → re-read without clobbering new edits
  *   * Snapshot the body at validate time (§F5 fix) so the diff and
  *     the subsequent PUT refer to the same payload even if the user
  *     keeps editing under the dialog
  *   * Unwrap `session-expired` 401s via `onSessionExpired`
  *   * `useApplyHandler` for ⌘S → same action as clicking Apply
- *   * Optimistic concurrency: the version (ETag) of the loaded section goes
- *     out as `If-Match`; a 409 (another tab or admin changed the section)
- *     opens a conflict dialog — reload, or review my edits against the new
- *     version in the ApplyDialog diff — and never loses the edits silently
+ *   * Optimistic concurrency: every review reads the section first and
+ *     merges the staged edits onto that read (`draftMerge.threeWay`): a field
+ *     this tab did not edit takes the server value, a field that both sides
+ *     edited is a conflict that Apply refuses until the operator ticks it.
+ *     The dry run and the PUT send the version of that read (`If-Match`); a
+ *     409 opens a conflict dialog whose review reads and merges again
  *
  * Keeping three copies in sync was the failure mode — the §F5 fix
  * already had to land three times. This hook is the single place
@@ -43,12 +45,12 @@ import { Modal } from './components/Modal';
 import { message } from './toast';
 import { AnswerFooter } from './components/AnswerFooter';
 import { useQueryClient } from '@tanstack/react-query';
-import type { SectionApplyResponse, SectionName } from './adminApi';
+import type { SectionApplyResponse, SectionName, SectionRead } from './adminApi';
 import { ConfigConflictError, getSectionVersioned } from './adminApi';
 import { SECTION_CONFLICT_TITLE, applySection, dryRunSection, persistFailureText } from './applySection';
 import type { ConfirmHeaders } from './adminApi/core';
-import { onSectionVersionAdvanced } from './sectionVersionBus';
-import { useApplyHandler, useDirtySection } from './useDirtySection';
+import { threeWay, type Conflict, type MergeSpec } from './draftMerge';
+import { jsonEq, useApplyHandler, useDirtySection } from './useDirtySection';
 import { plainError } from './plainError';
 import { isSessionExpired } from './errorHandling';
 
@@ -77,25 +79,26 @@ interface UseSectionEditorOptions<Wire, Local = Wire> {
    */
   pick?: (body: Wire) => Local;
   /**
-   * When set, the apply-path calls `toPayload(localValue)` to produce
-   * the wire body for validate/PUT. Default: `value as unknown as Wire`
-   * (full-body editing).
+   * When set, the apply-path calls `toPayload(localValue, read)` to produce
+   * the wire body for validate/PUT; `read` is the server body that the
+   * review read. Default: `value as unknown as Wire` (full-body editing).
    */
-  toPayload?: (value: Local) => Wire;
+  toPayload?: (value: Local, read: Wire) => Wire;
   /**
    * Error noun for message.error: "Failed to load $noun section: ...".
    * Default: the section name.
    */
   noun?: string;
-  /**
-   * How `rebase` folds staged edits onto the new server value. Default:
-   * the edits stay as they are (the whole value), so a staged value that
-   * also holds the part another request just changed keeps the OLD copy of
-   * it. A panel whose value is a list of independent records (bucket
-   * settings) passes a per-record 3-way merge: records the user did not
-   * touch take the server's new copy.
-   */
-  rebaseMerge?: (cur: Local, before: Local, next: Local) => Local;
+  /** How the staged edits merge onto a new server read (records, fields, labels). */
+  merge: MergeSpec<Local>;
+}
+
+/** The conflicts of the open review, for `<ApplyDialog {...conflictProps}>`. */
+interface ConflictProps {
+  conflicts: Conflict[];
+  overwrite: boolean;
+  onOverwrite: (on: boolean) => void;
+  onUseServer: () => void;
 }
 
 export interface UseSectionEditorResult<Local, Wire = Local> {
@@ -130,26 +133,33 @@ export interface UseSectionEditorResult<Local, Wire = Local> {
    * validated payload, not later edits made under the dialog.
    */
   pendingBody: Wire | null;
-  /** Opens the validate → dialog flow. */
+  /** Leaves that both this tab and the server changed, in the open review. */
+  conflicts: Conflict[];
+  /** The operator ticked "overwrite the values that changed on the server". */
+  overwrite: boolean;
+  setOverwrite: (on: boolean) => void;
+  /** Take the server value of every conflicted leaf, then review again. */
+  takeServerValues: () => Promise<void>;
+  /** The conflict props of <ApplyDialog>. */
+  conflictProps: ConflictProps;
+  /** Opens the read → merge → validate → dialog flow. */
   runApply: () => Promise<void>;
   /** Close the dialog without persisting. */
   cancelApply: () => void;
   /**
    * PUT the snapshot the dialog was showing. Resolves `true` only when the
    * PUT succeeded and the snapshot was marked applied; `false` on a failed
-   * PUT or a network/server error (the edits stay dirty either way).
-   * Callers that sequence further work on success (e.g. the Jobs panel's
-   * sequential apply queue) must check the result; fire-and-forget call
-   * sites can ignore it.
+   * PUT, a network/server error, or a conflict that is not ticked (the edits
+   * stay dirty). Callers that sequence further work on success (e.g. the
+   * Jobs panel's sequential apply queue) must check the result.
    */
   confirmApply: () => Promise<boolean>;
   /** Manually re-fetch the section (rare — useful when external state changes). */
   refresh: () => Promise<void>;
   /**
    * Re-read server truth after a change that THIS tab applied through
-   * another request (a one-shot PUT of the same section): the snapshot
-   * moves to the server's value, and staged edits stay as dirty edits on
-   * top of it. `refresh` would drop them.
+   * another request (a one-shot PUT of the same section): the staged edits
+   * merge onto the new read. `refresh` would drop them.
    */
   rebase: () => Promise<void>;
 }
@@ -157,63 +167,50 @@ export interface UseSectionEditorResult<Local, Wire = Local> {
 export function useSectionEditor<Wire, Local = Wire>(
   opts: UseSectionEditorOptions<Wire, Local>
 ): UseSectionEditorResult<Local, Wire> {
-  const {
-    section,
-    dirtyKey = section,
-    initial,
-    onSessionExpired,
-    pick,
-    toPayload,
-    noun = section,
-    rebaseMerge,
-  } = opts;
+  const { section, dirtyKey = section, initial, onSessionExpired, pick, toPayload, noun = section, merge } = opts;
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const queryClient = useQueryClient();
-  const { value, isDirty, baseline, setValue, discard, markApplied, resetWith, rebase } =
-    useDirtySection<Local>(dirtyKey, initial);
+  const { value, isDirty, baseline, setValue, discard, markApplied, resetWith, adopt } = useDirtySection<Local>(dirtyKey, initial);
 
-  // `initial` / `pick` / `resetWith` are *expected* stable across renders, but
+  // `initial` / `pick` / `merge` are *expected* stable across renders, but
   // `refresh` must NOT carry them as deps: re-creating `refresh` re-fires the
   // mount effect and re-fetches the section, which would clobber a dirty form.
-  // Mirror them into refs so `refresh` reads the current versions without
-  // closing over the first-render values (the stale-closure bug if a parent
-  // ever swaps these props).
+  // Mirror them into refs so the callbacks read the current versions.
   const initialRef = useRef(initial);
   const pickRef = useRef(pick);
+  const toPayloadRef = useRef(toPayload);
+  const mergeRef = useRef(merge);
   const resetWithRef = useRef(resetWith);
-  const rebaseMergeRef = useRef(rebaseMerge);
   const baselineRef = useRef(baseline);
+  const valueRef = useRef(value);
   useEffect(() => {
     initialRef.current = initial;
     pickRef.current = pick;
+    toPayloadRef.current = toPayload;
+    mergeRef.current = merge;
     resetWithRef.current = resetWith;
-    rebaseMergeRef.current = rebaseMerge;
     baselineRef.current = baseline;
+    valueRef.current = value;
   });
 
-  // Apply-dialog state. `pendingBody` captures the exact body that
-  // went to /validate so confirmApply PUTs what the user saw (§F5).
+  // Apply-dialog state. `pendingBody` is the exact body that went to the
+  // dry run, so confirmApply PUTs what the user saw (§F5).
   const [applyOpen, setApplyOpen] = useState(false);
   const [applyResponse, setApplyResponse] = useState<SectionApplyResponse | null>(null);
   const [pendingBody, setPendingBody] = useState<Wire | null>(null);
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [overwrite, setOverwrite] = useState(false);
+  // The read that `pendingBody` was built against: the PUT sends its version.
+  const pendingRead = useRef<SectionRead<Wire> | null>(null);
   // The storage rows confirmed at the review: the PUT sends the same confirmations.
   const pendingConfirm = useRef<ConfirmHeaders | undefined>(undefined);
   // The local value `pendingBody` was built from: after the PUT it becomes
   // the snapshot, so an edit made under the dialog stays dirty.
   const pendingLocalRef = useRef<Local | null>(null);
   const [applying, setApplying] = useState(false);
-  // The version (ETag) of the section this editor's value is based on.
-  const versionRef = useRef<string | null>(null);
-  useEffect(
-    () =>
-      onSectionVersionAdvanced(section, (from, to) => {
-        if (versionRef.current === from) versionRef.current = to;
-      }),
-    [section]
-  );
 
   const toLocal = useCallback((body: Wire): Local => {
     const currentPick = pickRef.current;
@@ -231,9 +228,8 @@ export function useSectionEditor<Wire, Local = Wire>(
   const refresh = useCallback(async () => {
     try {
       setLoading(true);
-      const { body, version } = await getSectionVersioned<Wire>(section);
-      versionRef.current = version;
-      resetWithRef.current(toLocal(body));
+      const read = await getSectionVersioned<Wire>(section);
+      resetWithRef.current(toLocal(read.body));
       setError(null);
       setLoadError(null);
     } catch (e) {
@@ -251,72 +247,109 @@ export function useSectionEditor<Wire, Local = Wire>(
     // legitimately absent from the dep list.
   }, [section, onSessionExpired, noun, toLocal]);
 
-  // Re-read server truth after our own apply WITHOUT the refresh() reset:
-  // the form stays mounted (no `loading` flip) and an edit typed while the
-  // GET is in flight survives as dirty against the new snapshot.
-  const rebaseAfterApply = useCallback(async () => {
-    const expected = versionRef.current;
-    try {
-      const { body, version } = await getSectionVersioned<Wire>(section);
-      // A sibling editor applied during the GET: this body may predate it,
-      // so keep the snapshot and version we already have.
-      if (versionRef.current !== expected) return;
-      versionRef.current = version;
-      const next = toLocal(body);
+  /** Merge the staged edits onto `server`; an edit typed meanwhile merges too. */
+  const rebaseOnto = useCallback(
+    (server: Local, prefer: 'mine' | 'server' = 'mine') => {
       const before = baselineRef.current;
-      rebase(next);
-      const merge = rebaseMergeRef.current;
-      if (merge) setValue((cur) => merge(cur, before, next));
+      const mine = valueRef.current;
+      const spec = mergeRef.current;
+      const res = threeWay(mine, before, server, spec, prefer);
+      adopt(res.base, (cur) => (cur === mine ? res.merged : threeWay(cur, before, server, spec, prefer).merged));
+      baselineRef.current = res.base;
+      valueRef.current = res.merged;
+      return res;
+    },
+    [adopt]
+  );
+
+  // Re-read server truth after an apply WITHOUT the refresh() reset: the
+  // form stays mounted and staged edits merge onto the new read.
+  const rebaseAfterApply = useCallback(async () => {
+    try {
+      const read = await getSectionVersioned<Wire>(section);
+      rebaseOnto(toLocal(read.body));
     } catch (e) {
       // The apply itself succeeded; the snapshot is already the sent value.
       if (isSessionExpired(e)) onSessionExpired?.();
     }
-  }, [section, onSessionExpired, rebase, setValue, toLocal]);
+  }, [section, onSessionExpired, rebaseOnto, toLocal]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
   const buildPayload = useCallback(
-    (v: Local): Wire => (toPayload ? toPayload(v) : (v as unknown as Wire)),
-    [toPayload]
+    (v: Local, read: Wire): Wire => {
+      const make = toPayloadRef.current;
+      return make ? make(v, read) : (v as unknown as Wire);
+    },
+    []
   );
+
+  const closeReview = useCallback(() => {
+    setApplyOpen(false);
+    setPendingBody(null);
+    pendingRead.current = null;
+    setConflicts([]);
+    setOverwrite(false);
+  }, []);
+
+  const openConflictRef = useRef<() => void>(() => undefined);
 
   const runApply = useCallback(async () => {
     // A clean editor has nothing to review. Without this guard a stray
     // trigger (a hidden bar's button, a sibling editor's shortcut) opened a
     // "0 changes" dialog for the wrong section.
-    if (!isDirty) return;
-    const snapshot = buildPayload(value);
+    if (jsonEq(valueRef.current, baselineRef.current)) return;
     // An expired session is handled below us: adminFetch asks to sign in
-    // again and re-sends the same snapshot (sessionRelogin.ts).
+    // again and re-sends the same request (sessionRelogin.ts).
     try {
-      const { answer: resp, confirm, cancelled } = await dryRunSection<Wire>(section, snapshot);
+      const read = await getSectionVersioned<Wire>(section);
+      const res = rebaseOnto(toLocal(read.body));
+      if (jsonEq(res.merged, res.base)) {
+        closeReview();
+        message.info('The server already holds these values: there is nothing to apply.');
+        return;
+      }
+      const body = buildPayload(res.merged, read.body);
+      const { answer: resp, confirm, cancelled } = await dryRunSection<Wire>(section, body, read);
       // The confirm host was closed: no review dialog, nothing to apply.
       if (cancelled) return;
       pendingConfirm.current = confirm;
+      pendingRead.current = read;
+      pendingLocalRef.current = res.merged;
+      setConflicts(res.conflicts);
+      setOverwrite(false);
       setApplyResponse(resp);
-      pendingLocalRef.current = value;
-      setPendingBody(snapshot);
+      setPendingBody(body);
       setApplyOpen(true);
     } catch (e) {
+      if (e instanceof ConfigConflictError) {
+        closeReview();
+        openConflictRef.current();
+        return;
+      }
       message.error(plainError(e, 'The proxy could not check the changes. Try again.').text);
     }
-  }, [section, buildPayload, value, isDirty]);
-
-  const cancelApply = useCallback(() => {
-    setApplyOpen(false);
-    setPendingBody(null);
-  }, []);
+  }, [section, buildPayload, rebaseOnto, toLocal, closeReview]);
 
   const runApplyRef = useRef(runApply);
   useEffect(() => {
     runApplyRef.current = runApply;
   });
 
+  const cancelApply = closeReview;
+
+  const takeServerValues = useCallback(async () => {
+    const read = pendingRead.current;
+    if (!read) return;
+    rebaseOnto(toLocal(read.body), 'server');
+    closeReview();
+    await runApplyRef.current();
+  }, [rebaseOnto, toLocal, closeReview]);
+
   // Another tab or admin changed the section: keep the edits, and let the
-  // operator reload or review them against the new version (the review
-  // re-runs validate, so the ApplyDialog shows the diff from the new state).
+  // operator reload or review them again (the review reads and merges again).
   const openConflict = useCallback(() => {
     const dialog = Modal.confirm({
       title: SECTION_CONFLICT_TITLE,
@@ -346,43 +379,39 @@ export function useSectionEditor<Wire, Local = Wire>(
           createElement(OkBtn)
         ),
       onOk: async () => {
-        try {
-          versionRef.current = (await getSectionVersioned<Wire>(section)).version;
-        } catch (e) {
-          message.error(plainError(e, 'The proxy could not reload the section. Try again.').text);
-          return;
-        }
         await runApplyRef.current();
       },
     });
-  }, [section, refresh]);
+  }, [refresh]);
+  useEffect(() => {
+    openConflictRef.current = openConflict;
+  });
 
   const confirmApply = useCallback(async (): Promise<boolean> => {
-    if (!pendingBody) return false;
+    const read = pendingRead.current;
+    if (!pendingBody || !read) return false;
+    // A value that another admin changed is written only after the operator ticks it.
+    if (conflicts.length > 0 && !overwrite) return false;
     setApplying(true);
     try {
       // A 409 (stale version) goes to the conflict dialog below; a 401 is
       // handled (sign in again + retry) inside the admin fetch layer.
-      const sent = versionRef.current;
-      const resp = await applySection<Wire>(queryClient, section, pendingBody, sent, pendingConfirm.current);
+      const resp = await applySection<Wire>(queryClient, section, pendingBody, read, pendingConfirm.current);
       if (!resp.ok) {
         message.error(resp.error || 'Apply failed');
         return false;
       }
-      // This editor now stands on the version its own PUT produced.
-      if (resp.version) versionRef.current = resp.version;
       const lost = persistFailureText(resp);
       if (lost) message.warning(lost, 10);
       else message.success(resp.persisted ? 'Applied and saved' : 'Applied');
       markApplied(pendingLocalRef.current ?? undefined);
-      setApplyOpen(false);
-      setPendingBody(null);
+      if (pendingLocalRef.current) baselineRef.current = pendingLocalRef.current;
+      closeReview();
       void rebaseAfterApply();
       return true;
     } catch (e) {
+      closeReview();
       if (e instanceof ConfigConflictError) {
-        setApplyOpen(false);
-        setPendingBody(null);
         openConflict();
         return false;
       }
@@ -392,15 +421,13 @@ export function useSectionEditor<Wire, Local = Wire>(
       // save (including any made while the request was in-flight). Leave the
       // local edits intact so the operator can fix and retry.
       message.error(plainError(e, 'The proxy could not apply the changes. Your edits are still here; try again.').text);
-      setApplyOpen(false);
-      setPendingBody(null);
       return false;
     } finally {
       setApplying(false);
     }
-  }, [section, pendingBody, markApplied, rebaseAfterApply, queryClient, openConflict]);
+  }, [section, pendingBody, conflicts, overwrite, markApplied, rebaseAfterApply, queryClient, openConflict, closeReview]);
 
-  // ⌘S wiring: when dirty, ⌘S opens the validate → ApplyDialog sequence.
+  // ⌘S wiring: when dirty, ⌘S opens the read → merge → ApplyDialog sequence.
   // Registered under dirtyKey so ⌘S reaches the active panel, not all
   // siblings sharing the section.
   useApplyHandler(dirtyKey, runApply, isDirty);
@@ -418,6 +445,11 @@ export function useSectionEditor<Wire, Local = Wire>(
     applyResponse,
     applying,
     pendingBody,
+    conflicts,
+    overwrite,
+    setOverwrite,
+    takeServerValues,
+    conflictProps: { conflicts, overwrite, onOverwrite: setOverwrite, onUseServer: () => void takeServerValues() },
     runApply,
     cancelApply,
     confirmApply,

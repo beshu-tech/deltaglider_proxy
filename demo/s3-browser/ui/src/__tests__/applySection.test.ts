@@ -1,15 +1,15 @@
-// The headless section apply (review4 §3): one PUT with If-Match, the
-// sibling-version bus, and the config cache — for every caller, including
-// BackendsPanel's one-shot storage PUTs.
+// The headless section apply: one PUT with the If-Match of the read it was
+// built on, and the config cache, for every caller.
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ConfigConflictError } from '../adminApi';
-import { applySection, sectionApplyErrorText } from '../applySection';
+import { ConfigConflictError, SectionVersionMissingError } from '../adminApi';
+import { applySection, dryRunSection, sectionApplyErrorText } from '../applySection';
 import { qk } from '../queries/keys';
-import { onSectionVersionAdvanced } from '../sectionVersionBus';
 import { mockFetch } from '../test/fetchMock';
+import { sectionRead } from '../test/sectionRead';
 
 const SECTION = '/_/api/admin/config/section/storage';
+const VALIDATE = '/_/api/admin/config/section/storage/validate';
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
@@ -22,37 +22,51 @@ function reply(status: number, body: unknown, etag?: string): Response {
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-test('a PUT sends If-Match, moves sibling editors and invalidates the config cache', async () => {
+test('a PUT sends the If-Match of its read and invalidates the config cache', async () => {
   http.on('PUT', SECTION, () => reply(200, { ok: true }, '"v2"'));
   const qc = new QueryClient();
   const invalidate = vi.spyOn(qc, 'invalidateQueries');
-  const moves: Array<[string, string]> = [];
-  const off = onSectionVersionAdvanced('storage', (from, to) => moves.push([from, to]));
-  const resp = await applySection(qc, 'storage', { backends: [] }, '"v1"');
-  off();
+  const read = await sectionRead(http, 'storage', {}, '"v1"');
+  const resp = await applySection(qc, 'storage', { backends: [] }, read);
   expect(resp.ok).toBe(true);
   expect(resp.version).toBe('"v2"');
   expect(http.callsTo('PUT', SECTION)[0].headers['if-match']).toBe('"v1"');
-  expect(moves).toEqual([['"v1"', '"v2"']]);
   expect(invalidate).toHaveBeenCalledWith({ queryKey: qk.config() });
 });
 
-test('a refused PUT moves nothing', async () => {
+test('a refused PUT does not invalidate the cache', async () => {
   http.on('PUT', SECTION, () => reply(200, { ok: false, error: 'bad key' }, '"v2"'));
   const qc = new QueryClient();
   const invalidate = vi.spyOn(qc, 'invalidateQueries');
-  const moves: unknown[] = [];
-  const off = onSectionVersionAdvanced('storage', (...a) => moves.push(a));
-  const resp = await applySection(qc, 'storage', {}, '"v1"');
-  off();
+  const resp = await applySection(qc, 'storage', {}, await sectionRead(http, 'storage', {}, '"v1"'));
   expect(resp).toMatchObject({ ok: false, error: 'bad key' });
-  expect(moves).toEqual([]);
   expect(invalidate).not.toHaveBeenCalled();
+});
+
+test('a read with no version builds no write', async () => {
+  const read = await sectionRead(http, 'storage', {}, null);
+  await expect(applySection(new QueryClient(), 'storage', {}, read)).rejects.toBeInstanceOf(SectionVersionMissingError);
+  expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
+});
+
+test('a read of another section builds no write', async () => {
+  const read = await sectionRead(http, 'advanced', {}, '"v1"');
+  await expect(applySection(new QueryClient(), 'storage', {}, read)).rejects.toBeInstanceOf(SectionVersionMissingError);
+  expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
+});
+
+test('the dry run sends the If-Match of its read; a 409 is a conflict', async () => {
+  http.on('POST', VALIDATE, () => reply(409, { error: 'stale' }, '"v3"'));
+  const read = await sectionRead(http, 'storage', {}, '"v1"');
+  const err = await dryRunSection('storage', {}, read).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(ConfigConflictError);
+  expect(http.callsTo('POST', VALIDATE)[0].headers['if-match']).toBe('"v1"');
 });
 
 test('a 409 throws ConfigConflictError, and its text says a retry is safe', async () => {
   http.on('PUT', SECTION, () => reply(409, { error: 'stale' }, '"v3"'));
-  const err = await applySection(new QueryClient(), 'storage', {}, '"v1"').catch((e: unknown) => e);
+  const read = await sectionRead(http, 'storage', {}, '"v1"');
+  const err = await applySection(new QueryClient(), 'storage', {}, read).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(ConfigConflictError);
   expect(sectionApplyErrorText(err, 'Failed')).toMatch(/changed in another tab or by another admin.*Try again/);
   expect(sectionApplyErrorText(new Error('boom'), 'Failed')).not.toMatch(/another tab/);

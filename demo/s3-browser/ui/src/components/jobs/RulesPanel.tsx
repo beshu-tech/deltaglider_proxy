@@ -69,6 +69,7 @@ import {
 } from '../../jobsView';
 import { stopDoneText } from './stopTexts';
 import { carryRuleUids, ruleUid } from '../../ruleUid';
+import { rulesMerge } from './rulesMerge';
 import { filterItems } from '../../masterDetailFilter';
 import ListFilter from '../ListFilter';
 import { listCount } from '../../utils';
@@ -374,10 +375,9 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
   }, [jobsQuery.dataUpdatedAt]);
 
   // ── The rule-definition editor. ──
-  // Each re-read keeps the rule uids (by name) of the rules the editor holds,
-  // then of its last snapshot: after an apply, the rules the editor holds must
-  // still match their saved twins. The value comes first because the re-read
-  // after the PUT can resolve before React renders the new snapshot.
+  // Each re-read keeps the rule uids (by name) of the last snapshot. The
+  // merge matches my rules to the snapshot by uid, and the snapshot to the
+  // server by name, so a merged rule keeps the uid that the editor holds.
   const known = useRef<R[]>([]);
   const ed = useSectionEditor<StorageSectionBody, C>({
     section: 'storage',
@@ -393,8 +393,10 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       const res = spec.build(v);
       return res.ok ? res.body : {};
     },
+    merge: rulesMerge<C, R>(kind),
   });
-  known.current = [...ed.value.rules, ...ed.baseline.rules];
+  // Server rules take uids from the snapshot only: a server rule never takes the uid of a rule renamed here.
+  known.current = [...ed.baseline.rules];
 
   // What a lifecycle rule does to an object, from its saved definition.
   const ruleVerb = (row: JobRow) => {
@@ -1146,6 +1148,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
         onApply={() => void confirmApply()}
         onCancel={ed.cancelApply}
         loading={ed.applying}
+        {...ed.conflictProps}
         summary={spec.applySummary(spec.pending(ed.pendingBody) ?? ed.value)}
         isUnseenRemoval={(line) => removesUnseenRule(line, kind, ed.baseline.rules.map((r) => r.name))}
       />

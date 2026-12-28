@@ -13,6 +13,7 @@
  * header rename, a type change or a new URL leaves a masked secret with no saved value to follow it: the form asks for
  * the value again.
  */
+import { keyWords, type MergeSpec, type Rec } from '../draftMerge';
 import type { SlackMode } from '../slackView';
 import { durationError, LIMITS, type DurationLimit } from './jobs/humanDuration';
 
@@ -411,3 +412,18 @@ export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
     },
   };
 }
+
+/** How a staged delivery form merges onto a new read: flat settings, destinations by loaded name. */
+export const webhookMergeSpec: MergeSpec<WebhookFormState> = {
+  split: (f) => {
+    const { destinations, ...top } = f;
+    return { top: top as unknown as Rec, list: destinations as unknown as Rec[] };
+  },
+  join: (_mine, parts) => ({ ...(parts.top as unknown as Omit<WebhookFormState, 'destinations'>), destinations: (parts.list ?? []) as unknown as DestinationRow[] }),
+  key: (r) => (typeof r.origName === 'string' && r.origName ? r.origName : `new:${String(r.id)}`),
+  ignore: ['id', 'origName', 'origUrl'],
+  canon: (field, v) =>
+    field === 'headerRows' && Array.isArray(v) ? (v as WebhookHeaderRow[]).map(({ name, value, masked }) => ({ name, value, masked })) : v,
+  recordLabel: (key, rec) => (key === null ? 'Event delivery' : `Destination ${typeof rec?.name === 'string' && rec.name ? rec.name : '(new)'}`),
+  fieldLabel: keyWords,
+};

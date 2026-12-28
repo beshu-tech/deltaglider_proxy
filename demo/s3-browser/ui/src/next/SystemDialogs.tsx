@@ -118,7 +118,6 @@ export function TlsDialog({ initial, ...base }: Base & { initial: TlsForm }) {
   const [f, setF] = useState<TlsForm>(initial);
   const { touch, shown } = useTouched<'cert' | 'key'>();
   const error = tlsError(f);
-  const unchanged = f.enabled === initial.enabled && (!f.enabled || (f.cert.trim() === initial.cert.trim() && f.key.trim() === initial.key.trim()));
   const set = (k: 'cert' | 'key') => (value: string) => {
     setF((x) => ({ ...x, [k]: value }));
     touch(k);
@@ -130,7 +129,7 @@ export function TlsDialog({ initial, ...base }: Base & { initial: TlsForm }) {
       title="Change TLS"
       target={{ kind: 'Setting', name: 'TLS' }}
       verb="Save TLS"
-      patch={error || unchanged ? null : tlsPatch(f)}
+      patch={error ? null : tlsPatch(f, initial)}
       effect={`${RESTART_NOTE}. ${tlsEffect(f)}`}
     >
       <BoxedGroup>

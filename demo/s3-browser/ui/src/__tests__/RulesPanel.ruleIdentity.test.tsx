@@ -13,7 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { JobRow } from '../jobsView';
 import { ReplicationRulesPanel } from '../components/jobs/RulesPanel';
 import { mockRuleEditorRequests } from '../test/buckets';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { qk } from '../queries/keys';
 
@@ -28,7 +28,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [row] }));
   http.on('GET', /\/_\/api\/admin\/jobs\/.*\/runs/, json({ runs: [] }));
   http.on('GET', /\/_\/api\/admin\/jobs\/.*\/failures/, json({ failures: [] }));
-  http.on('GET', '/_/api/admin/config/section/storage', json({
+  http.on('GET', '/_/api/admin/config/section/storage', versioned({
     replication: { enabled: true, rules: [{ name: 'nightly', enabled: true,
       source: { bucket: 'releases', prefix: '' }, destination: { bucket: 'downloads', prefix: '' } }] },
   }));
@@ -119,7 +119,7 @@ test('a rename applies as the new name, with no client id in the body; the drawe
   // After the apply the server knows the rule by its new name only.
   const renamedRow = { ...row, id: 'replication:nightly-eu', name: 'nightly-eu' };
   http.on('GET', '/_/api/admin/jobs', () => json({ jobs: [applied ? renamedRow : row] }));
-  http.on('GET', SECTION, () => json({
+  http.on('GET', SECTION, () => versioned({
     replication: { enabled: true, rules: [{ name: applied ? 'nightly-eu' : 'nightly', enabled: true,
       source: { bucket: 'releases', prefix: '' }, destination: { bucket: 'downloads', prefix: '' } }] },
   }));

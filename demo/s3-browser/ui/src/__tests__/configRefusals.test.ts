@@ -15,6 +15,7 @@ import {
 } from '../adminApi';
 import { restoreSummaryLines } from '../components/admin/backupRestore';
 import { json, mockFetch } from '../test/fetchMock';
+import { sectionRead } from '../test/sectionRead';
 
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
@@ -32,12 +33,12 @@ const refusal = {
 
 test('a 422 section validate refusal reaches the caller with its warnings and diff', async () => {
   http.on('POST', '/_/api/admin/config/section/storage/validate', json(refusal, 422));
-  await expect(validateSection('storage', {})).resolves.toEqual(refusal);
+  await expect(validateSection('storage', {}, undefined)).resolves.toEqual(refusal);
 });
 
 test('a 400 section PUT refusal reaches the caller', async () => {
   http.on('PUT', '/_/api/admin/config/section/storage', json(refusal, 400));
-  await expect(putSection('storage', {})).resolves.toMatchObject({ ok: false, error: refusal.error });
+  await expect(putSection('storage', {}, await sectionRead(http, 'storage', {}, '"v1"'))).resolves.toMatchObject({ ok: false, error: refusal.error });
 });
 
 test('a 400 document validate and apply refusal reach the caller', async () => {
@@ -49,7 +50,7 @@ test('a 400 document validate and apply refusal reach the caller', async () => {
 
 test('a failure without a result body still throws', async () => {
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ error: 'internal' }, 500));
-  await expect(validateSection('storage', {})).rejects.toBeInstanceOf(ApiError);
+  await expect(validateSection('storage', {}, undefined)).rejects.toBeInstanceOf(ApiError);
 });
 
 test('a refused password change returns the server sentence', async () => {

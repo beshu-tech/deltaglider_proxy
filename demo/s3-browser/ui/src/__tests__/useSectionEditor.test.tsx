@@ -1,7 +1,7 @@
 /**
  * useSectionEditor: the one apply protocol every config panel uses.
- * fetch → dirty → validate → ApplyDialog → PUT → markApplied, plus the
- * failure paths that must keep the operator's edits.
+ * fetch → dirty → read + merge → validate → ApplyDialog → PUT → markApplied,
+ * plus the failure paths that must keep the operator's edits.
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,15 +9,21 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { qk } from '../queries/keys';
 import { getDirtySections, requestApplyFirst } from '../useDirtySection';
 import { useSectionEditor } from '../useSectionEditor';
+import { flatSpec } from '../draftMerge';
 import { registerStorageAsker } from '../confirmBroker';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery, testQueryClient } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/advanced';
+const MERGE = flatSpec<Caches>('Caches');
 
 interface Caches {
   cache_size_mb: number;
   log_level?: string;
+}
+
+function withEtag(body: unknown, etag: string, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', etag } });
 }
 
 let http: ReturnType<typeof mockFetch>;
@@ -34,6 +40,7 @@ function mountEditor(opts: Partial<Parameters<typeof useSectionEditor<Caches>>[0
       section: 'advanced',
       dirtyKey: 'advanced/caches',
       initial: { cache_size_mb: 100, log_level: 'info' },
+      merge: MERGE,
       ...opts,
     }),
   );
@@ -80,7 +87,7 @@ describe('fetch', () => {
 
 describe('dirty → validate → apply', () => {
   async function loaded(opts: Partial<Parameters<typeof useSectionEditor<Caches>>[0]> = {}) {
-    http.on('GET', SECTION, json({ cache_size_mb: 100, log_level: 'info' }));
+    http.on('GET', SECTION, withEtag({ cache_size_mb: 100, log_level: 'info' }, '"v1"'));
     const client = testQueryClient();
     const view = renderHookWithQuery(
       () =>
@@ -88,6 +95,7 @@ describe('dirty → validate → apply', () => {
           section: 'advanced',
           dirtyKey: 'advanced/caches',
           initial: { cache_size_mb: 100, log_level: 'info' },
+          merge: MERGE,
           ...opts,
         }),
       client,
@@ -129,8 +137,11 @@ describe('dirty → validate → apply', () => {
 
   test('the PUT sends the body that was validated, not later edits (§F5)', async () => {
     http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: {} }));
-    http.on('PUT', SECTION, json({ ok: true, persisted: true }));
     const { result, client } = await loaded();
+    http.on('PUT', SECTION, (req) => {
+      http.on('GET', SECTION, withEtag(req.body, '"v2"'));
+      return json({ ok: true, persisted: true });
+    });
     const invalidate = vi.spyOn(client, 'invalidateQueries');
 
     act(() => result.current.setValue((v) => ({ ...v, cache_size_mb: 256 })));
@@ -151,9 +162,9 @@ describe('dirty → validate → apply', () => {
     expect(result.current.pendingBody).toBeNull();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: qk.config() });
     expect(await screen.findByText('Applied and saved')).toBeInTheDocument();
-    // The section is re-read; the 999 typed under the dialog was not sent,
-    // so it stays in the form and reads dirty.
-    await waitFor(() => expect(http.callsTo('GET', SECTION)).toHaveLength(2));
+    // The section is re-read (load, review, after apply); the 999 typed
+    // under the dialog was not sent, so it stays in the form and reads dirty.
+    await waitFor(() => expect(http.callsTo('GET', SECTION)).toHaveLength(3));
     expect(result.current.value.cache_size_mb).toBe(999);
     expect(result.current.isDirty).toBe(true);
   });
@@ -211,7 +222,8 @@ describe('dirty → validate → apply', () => {
     expect(result.current.applyOpen).toBe(false);
     expect(result.current.value.cache_size_mb).toBe(256);
     expect(result.current.isDirty).toBe(true);
-    expect(http.callsTo('GET', SECTION)).toHaveLength(1);
+    // The load and the review read; no read after the failed PUT.
+    expect(http.callsTo('GET', SECTION)).toHaveLength(2);
     expect(await screen.findByText('Boom.')).toBeInTheDocument();
   });
 
@@ -247,13 +259,6 @@ describe('dirty → validate → apply', () => {
 });
 
 describe('optimistic concurrency (browser review #4)', () => {
-  function withEtag(body: unknown, etag: string, status = 200): Response {
-    return new Response(JSON.stringify(body), {
-      status,
-      headers: { 'content-type': 'application/json', etag },
-    });
-  }
-
   test('the PUT carries the loaded version as If-Match', async () => {
     http.on('GET', SECTION, withEtag({ cache_size_mb: 100 }, '"v1"'));
     http.on('POST', `${SECTION}/validate`, json({ ok: true }));
@@ -268,7 +273,7 @@ describe('optimistic concurrency (browser review #4)', () => {
     expect(http.callsTo('PUT', SECTION)[0].headers['if-match']).toBe('"v1"');
   });
 
-  test('a 409 keeps the edits and offers reload or review', async () => {
+  test('a 409 keeps the edits; the review reads again and lists the value both sides changed', async () => {
     http.on('GET', SECTION, withEtag({ cache_size_mb: 100 }, '"v1"'));
     http.on('POST', `${SECTION}/validate`, json({ ok: true }));
     http.on('PUT', SECTION, withEtag({ ok: false, error: 'config_conflict' }, '"v2"', 409));
@@ -286,23 +291,34 @@ describe('optimistic concurrency (browser review #4)', () => {
     expect(result.current.isDirty).toBe(true);
     expect(result.current.value.cache_size_mb).toBe(256);
 
-    // Review: the editor takes the new version, keeps the edits, and
-    // validates again (the ApplyDialog then shows the diff from v2).
+    // Another admin set 300; this tab set 256 from 100: the review lists it.
     http.on('GET', SECTION, withEtag({ cache_size_mb: 300 }, '"v2"'));
     http.on('PUT', SECTION, withEtag({ ok: true }, '"v3"'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Review my edits against the new version' }));
     await waitFor(() => expect(result.current.applyOpen).toBe(true));
     expect(result.current.value.cache_size_mb).toBe(256);
+    expect(result.current.conflicts.map((c) => c.text)).toEqual(['Caches · Cache size mb: on the server now 300, your value 256']);
     await act(async () => {
-      await result.current.confirmApply();
+      ok = await result.current.confirmApply();
     });
+    expect(ok).toBe(false);
+    expect(http.callsTo('PUT', SECTION)).toHaveLength(1);
+    act(() => result.current.setOverwrite(true));
+    await act(async () => {
+      ok = await result.current.confirmApply();
+    });
+    expect(ok).toBe(true);
     expect(http.callsTo('PUT', SECTION)[1].headers['if-match']).toBe('"v2"');
+    expect(http.callsTo('PUT', SECTION)[1].body).toEqual({ cache_size_mb: 256, log_level: 'info' });
   });
 
-  test('a sibling editor of the section follows this tab\'s own apply', async () => {
-    http.on('GET', SECTION, withEtag({ cache_size_mb: 100 }, '"v1"'));
+  test('a sibling editor of the section reads again before its review', async () => {
+    http.on('GET', SECTION, withEtag({ cache_size_mb: 100, log_level: 'info' }, '"v1"'));
     http.on('POST', `${SECTION}/validate`, json({ ok: true }));
-    http.on('PUT', SECTION, withEtag({ ok: true }, '"v2"'));
+    http.on('PUT', SECTION, (req) => {
+      http.on('GET', SECTION, withEtag(req.body, '"v2"'));
+      return withEtag({ ok: true }, '"v2"');
+    });
     const a = mountEditor();
     const b = mountEditor({ dirtyKey: 'advanced/logging' });
     await waitFor(() => expect(a.result.current.loading || b.result.current.loading).toBe(false));
@@ -313,11 +329,13 @@ describe('optimistic concurrency (browser review #4)', () => {
     });
     act(() => b.result.current.setValue((v) => ({ ...v, log_level: 'debug' })));
     await act(() => b.result.current.runApply());
+    expect(b.result.current.conflicts).toEqual([]);
     await act(async () => {
       await b.result.current.confirmApply();
     });
     const puts = http.callsTo('PUT', SECTION);
     expect(puts[puts.length - 1].headers['if-match']).toBe('"v2"');
+    expect(puts[puts.length - 1].body).toEqual({ cache_size_mb: 256, log_level: 'debug' });
   });
 
   test('reload discards the edits', async () => {

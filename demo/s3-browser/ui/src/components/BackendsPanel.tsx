@@ -10,7 +10,7 @@ import { Alert } from './Alert';
 import { message } from '../toast';
 import { ErrorState, LoadingState } from './StatePlaceholders';
 import { PlusOutlined, DeleteOutlined, DatabaseOutlined, CheckCircleOutlined, ApiOutlined } from '@ant-design/icons';
-import type { BackendEncryptionMode, BackendHealthEntry, BackendInfo, ConfirmHeaders, ConversionView, CreateBackendRequest } from '../adminApi';
+import type { BackendEncryptionMode, BackendHealthEntry, BackendInfo, ConfirmHeaders, ConversionView, CreateBackendRequest, SectionRead } from '../adminApi';
 import { conversionCountText, offersPurge, versionedWarnings } from '../conversionView';
 import PurgeVersionsBox from './PurgeVersionsBox';
 import { confirmDialog } from '../confirmDialog';
@@ -72,8 +72,9 @@ async function reviewConversions(
   okText: string,
   body: unknown,
   asked: ConfirmHeaders | undefined,
+  read: SectionRead<unknown>,
 ): Promise<ConfirmHeaders | undefined | null> {
-  const { answer: plan, confirm, cancelled } = await dryRunSection('storage', body, asked);
+  const { answer: plan, confirm, cancelled } = await dryRunSection('storage', body, read, asked);
   // The confirm host was closed: nothing is applied.
   if (cancelled) return null;
   const text = conversionCountText(plan.conversion_preview);
@@ -380,10 +381,10 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   const makeDefaultBackend = async (name: string) => {
     try {
       const body = { default_backend: name };
-      const { version } = await getSectionVersioned('storage');
-      const dry = await dryRunSection('storage', body);
+      const read = await getSectionVersioned('storage');
+      const dry = await dryRunSection('storage', body, read);
       if (dry.cancelled) return;
-      const result = await applySection(qc, 'storage', body, version, dry.confirm);
+      const result = await applySection(qc, 'storage', body, read, dry.confirm);
       if (!result.ok) {
         setSaveResult({ ok: false, message: result.error || 'The proxy did not change the default backend.' });
         return;
@@ -447,8 +448,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
       // the backend summaries: the PUT replaces the whole `backends` list, so
       // anything missing from it is removed. If-Match refuses the PUT when
       // another editor changed the section in between.
-      const { body: storage, version } = await getSectionVersioned<StorageSectionBackends>('storage');
-      const body = buildEncryptionSectionBody(backendName, patch, storage);
+      const read = await getSectionVersioned<StorageSectionBackends>('storage');
+      const body = buildEncryptionSectionBody(backendName, patch, read.body);
       // Turning a backend's encryption off confirms the downgrade for the
       // buckets that inherit from it (`backend:<name>`).
       let confirm: ConfirmHeaders | undefined =
@@ -456,14 +457,14 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
       // Turning on proxy AES over buckets that hold objects starts their
       // conversion on the server: say how many objects, and ask first.
       if (patch.mode === 'aes256-gcm-proxy') {
-        const reviewed = await reviewConversions(`Encrypt backend ${backendName}?`, 'Encrypt', body, confirm);
+        const reviewed = await reviewConversions(`Encrypt backend ${backendName}?`, 'Encrypt', body, confirm, read);
         if (reviewed === null) {
           resultSet = true;
           throw new Error('cancelled');
         }
         confirm = reviewed;
       }
-      const result = await applySection(qc, 'storage', body, version, confirm);
+      const result = await applySection(qc, 'storage', body, read, confirm);
       if (!result.ok) {
         setSaveResult({
           ok: false,
@@ -513,12 +514,12 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   /** Toggle `opaque_etag` on a proxy-AES S3 backend without touching its keys. */
   const handleToggleOpaqueEtag = async (backendName: string, opaqueEtag: boolean): Promise<void> => {
     try {
-      const { body: storage, version } = await getSectionVersioned<StorageSectionBackends>('storage');
+      const read = await getSectionVersioned<StorageSectionBackends>('storage');
       const result = await applySection(
         qc,
         'storage',
-        buildOpaqueEtagSectionBody(backendName, opaqueEtag, storage),
-        version,
+        buildOpaqueEtagSectionBody(backendName, opaqueEtag, read.body),
+        read,
       );
       if (!result.ok) {
         setSaveResult({ ok: false, message: result.error || 'Failed to update opaque ETag setting' });
@@ -542,8 +543,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   /** Drop a backend's decrypt-only legacy key (the shim banner's action). */
   const handleClearLegacy = async (backendName: string, legacyKeyId: string): Promise<void> => {
     try {
-      const { body: storage, version } = await getSectionVersioned<StorageSectionBackends>('storage');
-      const result = await applySection(qc, 'storage', buildClearLegacySectionBody(backendName, storage), version, { keyRemovals: [legacyKeyId] });
+      const read = await getSectionVersioned<StorageSectionBackends>('storage');
+      const result = await applySection(qc, 'storage', buildClearLegacySectionBody(backendName, read.body), read, { keyRemovals: [legacyKeyId] });
       if (!result.ok) {
         setSaveResult({ ok: false, message: result.error || 'Failed to clear the legacy key' });
         return;

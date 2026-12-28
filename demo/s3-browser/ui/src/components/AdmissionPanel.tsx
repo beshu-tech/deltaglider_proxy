@@ -24,6 +24,7 @@
  *   4. Discard: revert the dirty state to the last-applied snapshot.
  */
 import { useState } from 'react';
+import type { MergeSpec, Rec } from '../draftMerge';
 import { Button, Typography } from 'antd';
 import { PlusOutlined, SafetyOutlined } from '@ant-design/icons';
 import type { AdmissionBlock } from '../adminApi';
@@ -54,6 +55,16 @@ interface AdmissionSectionBody {
   blocks: AdmissionBlock[];
 }
 
+/** First match wins: the ordered set of blocks is one leaf, and the fields of a block merge. */
+const ADMISSION_MERGE: MergeSpec<AdmissionBlock[]> = {
+  split: (blocks) => ({ list: blocks as unknown as Rec[] }),
+  join: (_mine, parts) => (parts.list ?? []) as unknown as AdmissionBlock[],
+  orderIsLeaf: true,
+  listLabel: 'the request rules',
+  recordLabel: (_key, rec) => `Request rule ${typeof rec?.name === 'string' ? rec.name : ''}`,
+  fieldLabel: (f) => ({ name: 'Name', match: 'Match', action: 'Action' })[f] ?? f,
+};
+
 export default function AdmissionPanel({
   onSessionExpired,
   onNavigateToBucket,
@@ -81,6 +92,7 @@ export default function AdmissionPanel({
     runApply,
     cancelApply,
     confirmApply,
+    conflictProps,
   } = useSectionEditor<AdmissionSectionBody, AdmissionBlock[]>({
     section: 'admission',
     initial: [],
@@ -88,6 +100,7 @@ export default function AdmissionPanel({
     pick: (body) => body?.blocks ?? [],
     toPayload: (v) => ({ blocks: v }),
     noun: 'request rules',
+    merge: ADMISSION_MERGE,
   });
 
   // Modal state. The list passes us array indices, but indices go
@@ -271,6 +284,7 @@ export default function AdmissionPanel({
         onApply={confirmApply}
         onCancel={cancelApply}
         loading={applying}
+        {...conflictProps}
       />
     </div>
   );

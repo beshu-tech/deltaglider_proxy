@@ -36,6 +36,8 @@ function sources(dir: string): string[] {
 
 /** Module-level state that holds no data of a signed-in user, and why. */
 const NOT_IDENTITY: Record<string, string> = {
+  'adminApi/core.ts versionOf': 'the reader of the private version of a SectionRead, a function set once, no user data',
+  'adminApi/core.ts makeRead': 'the private constructor of SectionRead, a function set once, no user data',
   's3client.ts busyWatchers': 'callbacks of the uploads that run now, removed when each upload ends, no user data',
   'kit/focus.ts pageControl': 'the last focused page control, a DOM node with no user data',
   'kit/focus.ts layerWatcher': 'the one MutationObserver of open dialogs, no user data',
@@ -47,7 +49,6 @@ const NOT_IDENTITY: Record<string, string> = {
   'useDirtySection.ts applyHandlers': 'Apply callbacks of the mounted editors',
   'backendRecovery.ts epoch': 'a counter of the ends of outages, no data of a user',
   'backendRecovery.ts listeners': 'subscribers',
-  'sectionVersionBus.ts listeners': 'subscribers',
   'sessionSignal.ts listeners': 'subscribers',
   'hooks/useNow.ts listeners': 'subscribers',
   'hooks/useNow.ts timer': 'the timer of the subscribers',

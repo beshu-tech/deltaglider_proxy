@@ -23,6 +23,7 @@
  * ApplyDialog renders it as a blue banner.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flatSpec } from '../draftMerge';
 import { Input, Radio, Switch } from 'antd';
 import {
   CloudServerOutlined,
@@ -192,6 +193,7 @@ function useAdvancedSubset<T extends Partial<AdvancedSectionBody>>(
     // and the clear is silently a no-op. Never-set fields are already
     // absent server-side, so null = delete = no-op there.
     toPayload: (v) => undefinedToNullSubset(v, keys) as AdvancedSectionBody,
+    merge: flatSpec<T>('System settings'),
   });
 }
 
@@ -201,7 +203,7 @@ function useAdvancedSubset<T extends Partial<AdvancedSectionBody>>(
 // pins to the bottom regardless of where in the flow this rail sits.
 type ApplyRailEditor = Pick<
   UseSectionEditorResult<unknown, AdvancedSectionBody>,
-  'isDirty' | 'applying' | 'discard' | 'runApply' | 'applyOpen' | 'applyResponse' | 'cancelApply' | 'confirmApply'
+  'isDirty' | 'applying' | 'discard' | 'runApply' | 'applyOpen' | 'applyResponse' | 'cancelApply' | 'confirmApply' | 'conflictProps'
 >;
 
 /** `form`: the panel's field validation. Its "N issues to fix" disables
@@ -230,6 +232,7 @@ function AdvancedApplyRail({ editor, form }: { editor: ApplyRailEditor; form?: F
         onApply={editor.confirmApply}
         onCancel={editor.cancelApply}
         loading={editor.applying}
+        {...editor.conflictProps}
       />
     </>
   );

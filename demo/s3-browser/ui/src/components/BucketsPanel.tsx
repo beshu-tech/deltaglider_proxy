@@ -15,15 +15,15 @@
  * ## Merge-patch correctness
  *
  * The storage section PUT deep-merges (RFC 7396): absent keys PRESERVE
- * server values. `buildBucketPayload` therefore receives the BASELINE
- * bucket names (captured at fetch time in `pick`) and emits `name: null`
+ * server values. `buildBucketPayload` therefore receives the bucket
+ * names of the read that the review made, and emits `name: null`
  * for removed/reset policies, plus explicit per-field nulls — without
  * which un-publicking, un-routing, and policy deletion silently no-op.
  *
  * Uses the section-level storage Apply flow so dirty-state indicators,
  * beforeunload, and Cmd/Ctrl+S behave like the rest of Configuration.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Typography } from 'antd';
 import { message } from '../toast';
 import { PlusOutlined, SettingOutlined } from '@ant-design/icons';
@@ -55,10 +55,10 @@ import {
   isAllDefaultRow,
   hasOwnEncryption,
   ownEncryptionMode,
-  policyMustSurvive,
   policyToRow,
   bucketRowEdited,
-  rebaseBucketRows,
+  bucketMergeSpec,
+  bucketPayloadFromRead,
 } from './bucketPolicyPayload';
 import { getSectionVersioned } from '../adminApi';
 import { applySection, sectionApplyErrorText } from '../applySection';
@@ -86,15 +86,6 @@ const { Text } = Typography;
 export default function BucketsPanel({ onSessionExpired, search }: Props) {
   const { cardStyle, inputRadius } = useCardStyles();
 
-  // Bucket names that had a policy on the server at fetch time — the
-  // baseline `buildBucketPayload` diffs against to emit `name: null`
-  // deletions. Updated inside `pick`, which runs on mount and after every
-  // successful apply (the editor refreshes from server truth).
-  const baselineNamesRef = useRef<string[]>([]);
-  // Baseline buckets whose policy must survive every apply (the bucket's
-  // own `encryption` block, or fields this panel does not model).
-  const unmodeledNamesRef = useRef<string[]>([]);
-
   const {
     value: rows,
     setValue: setRows,
@@ -111,6 +102,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
     refresh,
     rebase,
     baseline,
+    conflictProps,
   } = useSectionEditor<BucketWire, BucketPolicyRow[]>({
     section: 'storage',
     dirtyKey: 'storage/buckets',
@@ -119,10 +111,6 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
     noun: 'bucket policies',
     pick: (body) => {
       const policies = body.buckets || {};
-      baselineNamesRef.current = Object.keys(policies);
-      unmodeledNamesRef.current = Object.entries(policies)
-        .filter(([, p]) => p != null && policyMustSurvive(p))
-        .map(([name]) => name);
       const nextRows = Object.entries(policies)
         .filter((e): e is [string, PolicyGet] => e[1] != null)
         .map(([name, p]) => policyToRow(name, p));
@@ -132,13 +120,12 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
     // The guarded `runApply` below blocks the apply on validation failure,
     // so this only runs for a valid set of rows; the `{}` fallback is
     // unreachable in practice but keeps the type non-null.
-    toPayload: (v) => {
-      const res = buildBucketPayload(v, baselineNamesRef.current, unmodeledNamesRef.current);
+    toPayload: (v, read) => {
+      const res = bucketPayloadFromRead(v, read);
       return res.ok ? res.body : { buckets: {} };
     },
-    // An encryption change applies at once; the staged rows of the other
-    // buckets survive it, and an untouched bucket takes the server's copy.
-    rebaseMerge: rebaseBucketRows,
+    // A field of a bucket that this tab did not edit takes the server value.
+    merge: bucketMergeSpec,
   });
 
   // Config (backends + default backend + global compression) from the cache.
@@ -236,7 +223,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
       message.error(`Fix the field marked in red first. ${firstFieldError[1]}`);
       return;
     }
-    const res = buildBucketPayload(rows, baselineNamesRef.current, unmodeledNamesRef.current);
+    const res = buildBucketPayload(rows);
     if (!res.ok) {
       message.error(res.error);
       return;
@@ -259,7 +246,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
     cur.filter(
       (r) =>
         !isAllDefaultRow(r) ||
-        baselineNamesRef.current.includes(r.name) ||
+        baseline.some((b) => b.name === r.name) ||
         !r.name ||
         !realBuckets.includes(r.name)
     );
@@ -342,12 +329,12 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
   const removeSettingsWithKey = async (row: BucketPolicyRow) => {
     const mode = ownEncryptionMode(row);
     try {
-      const { version } = await getSectionVersioned('storage');
+      const read = await getSectionVersioned('storage');
       const resp = await applySection(
         queryClient,
         'storage',
         { buckets: { [row.name]: null } },
-        version,
+        read,
         mode && mode !== 'none' ? { downgrades: [row.name] } : undefined
       );
       if (!resp.ok) {
@@ -458,7 +445,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
                 effectiveEncryption={effectiveByName.get(name) ?? null}
                 readOnly={readOnlyByName.get(name) ?? null}
                 // Only this bucket's own staged edits wait: the edits of
-                // other buckets survive the change (`rebaseBucketRows`).
+                // other buckets survive the change (`bucketMergeSpec`).
                 encryptionBlockedReason={
                   bucketRowEdited(rows, baseline, name)
                     ? `Apply or discard the unsaved changes of ${name} first: an encryption change applies at once.`
@@ -553,6 +540,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
         onApply={confirmApply}
         onCancel={cancelApply}
         loading={applying}
+        {...conflictProps}
       />
     </div>
   );

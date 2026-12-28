@@ -37,7 +37,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { BackendCapabilityVerdict, EffectiveEncryption, SectionApplyResponse } from '../adminApi';
 import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import AtomicWritesNotice from './AtomicWritesNotice';
-import { ConfigConflictError, getBucketOrigins, getSectionVersioned } from '../adminApi';
+import { ConfigConflictError, getBucketOrigins, getSectionVersioned, type SectionRead } from '../adminApi';
 import { applySection, dryRunSection, persistFailureText, sectionApplyErrorText } from '../applySection';
 import {
   bucketEncryptionBody,
@@ -103,7 +103,7 @@ interface ReviewedBucketChange {
   response: SectionApplyResponse;
   change: BucketEncryptionChange;
   body: ReturnType<typeof bucketEncryptionBody>;
-  version: string | null;
+  read: SectionRead<unknown>;
   confirm: ReturnType<typeof confirmFor>;
   eff: EffectiveEncryption;
 }
@@ -238,15 +238,15 @@ export default function BucketEncryptionGroup({
     }
     setBusy(true);
     try {
-      const { version } = await getSectionVersioned('storage');
+      const read = await getSectionVersioned('storage');
       const now = await readNow();
       const body = bucketEncryptionBody(bucket, now, change);
       // Storage rows and downgrades are confirmed in the dry run; the write sends the same confirmations.
-      const { answer: response, confirm, cancelled } = await dryRunSection('storage', body, confirmFor(bucket, now, change));
+      const { answer: response, confirm, cancelled } = await dryRunSection('storage', body, read, confirmFor(bucket, now, change));
       // The confirm host was closed: no review dialog, nothing to apply.
       if (cancelled) return;
       setPurge(false);
-      setDialog({ response, change, body, version, confirm: confirm ?? {}, eff: now });
+      setDialog({ response, change, body, read, confirm: confirm ?? {}, eff: now });
     } catch (e) {
       setError(plainError(e, 'The proxy refused the change.'));
     } finally {
@@ -256,7 +256,7 @@ export default function BucketEncryptionGroup({
 
   const sendEncryption = async (
     body: ReturnType<typeof bucketEncryptionBody>,
-    version: string | null,
+    read: SectionRead<unknown>,
     options: Parameters<typeof applySection>[4],
     before: EffectiveEncryption,
     conflictText: string,
@@ -264,7 +264,7 @@ export default function BucketEncryptionGroup({
     setBusy(true);
     setError(null);
     try {
-      const resp = await applySection(qc, 'storage', body, version, options);
+      const resp = await applySection(qc, 'storage', body, read, options);
       if (!resp.ok) {
         setError(plainError(resp.error || '', 'The proxy refused the change.'));
         return false;
@@ -296,17 +296,17 @@ export default function BucketEncryptionGroup({
       ...reviewed.confirm,
       purgePlaintextVersions: purge && offersPurge(reviewed.response.conversion_preview),
     };
-    return sendEncryption(reviewed.body, reviewed.version, options, reviewed.eff, CONFLICT_TEXT);
+    return sendEncryption(reviewed.body, reviewed.read, options, reviewed.eff, CONFLICT_TEXT);
   };
 
   /** One-step write (no review dialog): read the current version, then clear the legacy key. */
   const clearLegacy = async (): Promise<boolean> => {
-    let version: string | null;
+    let read: SectionRead<unknown>;
     let now: EffectiveEncryption;
     setBusy(true);
     setError(null);
     try {
-      ({ version } = await getSectionVersioned('storage'));
+      read = await getSectionVersioned('storage');
       now = await readNow();
     } catch (e) {
       setError(plainError(e, 'The proxy could not apply the encryption change. Try again.'));
@@ -316,7 +316,7 @@ export default function BucketEncryptionGroup({
     const legacyChange: BucketEncryptionChange = { kind: 'clear-legacy' };
     return sendEncryption(
       bucketEncryptionBody(bucket, now, legacyChange),
-      version,
+      read,
       confirmFor(bucket, now, legacyChange),
       now,
       sectionApplyErrorText(new ConfigConflictError('', null), ''),

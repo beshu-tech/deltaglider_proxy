@@ -9,6 +9,7 @@ import { ImportSettingsDialog } from '../next/SystemYamlDialogs';
 import { NextStorageConfirmHost } from '../next/StorageConfirmHost';
 import { StorageConfirmHost } from '../components/StorageConfirmHost';
 import { json, mockFetch } from '../test/fetchMock';
+import { sectionRead } from '../test/sectionRead';
 import { renderWithQuery } from '../test/render';
 
 const HEADER = 'x-dgp-confirm-encryption-downgrade';
@@ -36,8 +37,8 @@ test('the sentence of every kind of subject says what turns off, with no header 
 const SURFACES: Array<[string, () => Promise<{ error?: string; encryption_downgrades?: EncryptionDowngrade[] }>, string, string, number]> = [
   ['validateConfigYaml', () => validateConfigYaml('a: 1'), 'POST', '/_/api/admin/config/validate', 422],
   ['applyConfigYaml', () => applyConfigYaml('a: 1'), 'POST', '/_/api/admin/config/apply', 422],
-  ['validateSection', () => validateSection('storage', {}), 'POST', '/_/api/admin/config/section/storage/validate', 422],
-  ['putSection', () => putSection('storage', {}), 'PUT', '/_/api/admin/config/section/storage', 422],
+  ['validateSection', () => validateSection('storage', {}, undefined), 'POST', '/_/api/admin/config/section/storage/validate', 422],
+  ['putSection', async () => putSection('storage', {}, await sectionRead(http, 'storage', {}, '"v1"')), 'PUT', '/_/api/admin/config/section/storage', 422],
 ];
 test.each(SURFACES)('%s answers a refused downgrade as plain text and a list', async (_name, call, method, path, status) => {
   http.on(method, path, json({ ok: false, applied: false, error: RAW, encryption_downgrades: ALL }, status));

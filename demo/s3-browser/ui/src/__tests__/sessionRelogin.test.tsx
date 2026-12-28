@@ -15,6 +15,7 @@ import { getCredentials, setCredentials } from '../s3client';
 import { adminRequest } from '../adminApi/core';
 import { requestRelogin, type ReloginAnswer } from '../sessionRelogin';
 import { useSectionEditor } from '../useSectionEditor';
+import { flatSpec } from '../draftMerge';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery, renderWithQuery } from '../test/render';
 
@@ -113,7 +114,7 @@ test.each([
 });
 
 test('a 401 on validate asks for the sign-in, then validates the same edits again', async () => {
-  http.on('GET', SECTION, json({ cache_size_mb: 100 }));
+  http.on('GET', SECTION, () => new Response(JSON.stringify({ cache_size_mb: 100 }), { headers: { 'content-type': 'application/json', etag: '"v1"' } }));
   let validates = 0;
   http.on('POST', `${SECTION}/validate`, () => (++validates === 1 ? json({ error: 'unauthorized' }, 401) : json({ ok: true, diff: {} })));
   http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null }));
@@ -121,7 +122,7 @@ test('a 401 on validate asks for the sign-in, then validates the same edits agai
   const user = userEvent.setup();
   renderWithQuery(<ReloginModal />);
   const { result } = renderHookWithQuery(() =>
-    useSectionEditor<{ cache_size_mb: number }>({ section: 'advanced', dirtyKey: 'advanced/caches', initial: { cache_size_mb: 100 } }),
+    useSectionEditor<{ cache_size_mb: number }>({ section: 'advanced', dirtyKey: 'advanced/caches', initial: { cache_size_mb: 100 }, merge: flatSpec('Caches') }),
   );
   await waitFor(() => expect(result.current.loading).toBe(false));
   act(() => result.current.setValue({ cache_size_mb: 512 }));

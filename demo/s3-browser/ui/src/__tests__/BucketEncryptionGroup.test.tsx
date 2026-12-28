@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BucketEncryptionGroup from '../components/BucketEncryptionGroup';
 import { StorageConfirmHost } from '../components/StorageConfirmHost';
 import type { EffectiveEncryption } from '../adminApi';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { bucketKeyEff, eff } from '../test/encryption';
 import { registerStorageAsker } from '../confirmBroker';
@@ -26,7 +26,7 @@ let served: EffectiveEncryption;
 beforeEach(() => {
   http = mockFetch();
   http.on('GET', ORIGINS, () => json({ buckets: [{ name: 'db-archive', effective_encryption: served }] }));
-  http.on('GET', SECTION, json({ buckets: {} }));
+  http.on('GET', SECTION, versioned({ buckets: {} }));
   http.on('POST', VALIDATE, json({ ok: true, warnings: [], diff: { storage: { 'buckets.db-archive.encryption.mode': { before: 'x', after: 'y' } } } }));
   http.on('PUT', SECTION, json({ ok: true, warnings: [] }));
 });

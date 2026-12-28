@@ -11,7 +11,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LifecycleRulesPanel, ReplicationRulesPanel } from '../components/jobs/RulesPanel';
 import { mockRuleEditorRequests } from '../test/buckets';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/storage';
@@ -23,7 +23,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
   mockRuleEditorRequests(http);
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
-  http.on('GET', SECTION, json({}));
+  http.on('GET', SECTION, versioned({}));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -81,7 +81,7 @@ test('a rule name with spaces is kept as typed and refused under the field', asy
 
 test('one apply shows one toast, and the drawer closes', async () => {
   let saved: unknown[] = [];
-  http.on('GET', SECTION, () => json({ lifecycle: { enabled: false, tick_interval: '1h', max_failures_retained: 100, rules: saved } }));
+  http.on('GET', SECTION, () => versioned({ lifecycle: { enabled: false, tick_interval: '1h', max_failures_retained: 100, rules: saved } }));
   http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: { storage: { 'lifecycle.rules': { before: null, after: [{ name: 'expire-old', bucket: 'releases' }] } } } }));
   http.on('PUT', SECTION, (call) => {
     saved = (call.body as { lifecycle: { rules: unknown[] } }).lifecycle.rules;

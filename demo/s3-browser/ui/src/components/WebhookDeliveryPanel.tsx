@@ -40,6 +40,7 @@ import {
   type DestinationRow,
   type WebhookFormState,
   type AdvancedSectionWebhookBody,
+  webhookMergeSpec,
 } from './webhookDeliveryPayload';
 import LabelledSwitch from './LabelledSwitch';
 
@@ -92,6 +93,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
     runApply: editorRunApply,
     cancelApply,
     confirmApply,
+    conflictProps,
   } = useSectionEditor<AdvancedSectionWebhookBody, WebhookFormState>({
     section: 'advanced',
     dirtyKey: 'integrations/event-delivery',
@@ -105,6 +107,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
       const res = buildPayloadFromForm(v);
       return res.ok ? (res.body as AdvancedSectionWebhookBody) : {};
     },
+    merge: webhookMergeSpec,
   });
 
   // Live delivery status strip (best-effort, read-only: a failure hides it).
@@ -393,6 +396,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
         onApply={confirmApply}
         onCancel={cancelApply}
         loading={applying}
+        {...conflictProps}
       />
 
       {/* Slim floating action bar — pins to the bottom of the scroll viewport,

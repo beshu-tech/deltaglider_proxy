@@ -99,10 +99,14 @@ describe('listener and TLS', () => {
     expect(tlsError({ enabled: true, cert: '', key: '' })).toBeUndefined();
     expect(tlsError({ enabled: false, cert: '/c.pem', key: '' })).toBeUndefined();
   });
-  test('off keeps the stored paths; on writes both (empty removes)', () => {
-    expect(tlsPatch({ enabled: false, cert: '/c', key: '/k' })).toEqual({ tls: { enabled: false } });
-    expect(tlsPatch({ enabled: true, cert: '/c', key: '/k' })).toEqual({ tls: { enabled: true, cert_path: '/c', key_path: '/k' } });
-    expect(tlsPatch({ enabled: true, cert: '', key: '' })).toEqual({ tls: { enabled: true, cert_path: null, key_path: null } });
+  test('only the changed TLS fields are sent; off keeps the stored paths', () => {
+    const off = { enabled: false, cert: '', key: '' };
+    expect(tlsPatch({ enabled: false, cert: '/c', key: '/k' }, { enabled: true, cert: '/c', key: '/k' })).toEqual({ tls: { enabled: false } });
+    expect(tlsPatch({ enabled: true, cert: '/c', key: '/k' }, off)).toEqual({ tls: { enabled: true, cert_path: '/c', key_path: '/k' } });
+    expect(tlsPatch({ enabled: true, cert: '', key: '' }, off)).toEqual({ tls: { enabled: true } });
+    // A field this dialog did not change is not sent: another admin's value stays.
+    expect(tlsPatch({ enabled: true, cert: '/c2', key: '/k' }, { enabled: true, cert: '/c', key: '/k' })).toEqual({ tls: { cert_path: '/c2' } });
+    expect(tlsPatch({ enabled: true, cert: '/c', key: '/k' }, { enabled: true, cert: '/c', key: '/k' })).toBeNull();
   });
   test('the form and the summary read the stored shape', () => {
     expect(tlsForm(undefined)).toEqual({ enabled: false, cert: '', key: '' });

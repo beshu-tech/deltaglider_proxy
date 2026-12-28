@@ -9,7 +9,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BucketsPanel from '../components/BucketsPanel';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, versioned } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { bucketKeyEff, eff } from '../test/encryption';
 
@@ -37,7 +37,7 @@ beforeEach(() => {
     }),
   );
   http.on('GET', SECTION, () =>
-    json({
+    versioned({
       buckets: {
         ...(applied ? { 'db-archive': { backend: 'hetzner-fsn1', encryption: { mode: 'aes256-gcm-proxy', key_id: 'db-archive-2026-10' } } } : {}),
         // Settings with a key for a bucket that does not exist.
@@ -45,7 +45,7 @@ beforeEach(() => {
       },
     }),
   );
-  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
+  http.on('GET', '/_/api/admin/config/section/advanced', versioned({}));
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
   http.on('GET', '/_/api/admin/encryption-witness', json(null));
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, diff: { storage: { 'buckets.db-archive.encryption': { before: null, after: 'x' } } } }));

@@ -1,6 +1,6 @@
 // The write model of Settings on the new interface (#214): what an answer tells the page, and a list write that loses no edit. No React.
 import type { QueryClient } from '@tanstack/react-query';
-import { ConfigConflictError, getSectionVersioned, type SectionApplyResponse, type SectionName } from '../adminApi';
+import { ConfigConflictError, getSectionVersioned, SectionVersionMissingError, type SectionRead, type SectionApplyResponse, type SectionName } from '../adminApi';
 import { applySection, persistFailureText } from '../applySection';
 import { Refused } from './retryOffer';
 import { fieldSentence } from './usersView';
@@ -58,17 +58,17 @@ export function throwIfRefused(answer: WriteAnswer | void | null, fallback: stri
   if (answer && answer.ok === false) throw new Refused(answer.error || fallback);
 }
 
-/** A stored value and its version (null: the API has no version for it). */
-export interface Versioned<V> {
+/** A stored value and its version: an IAM row version, a section read, or null (the API has no version for it). */
+export interface Versioned<V, K = string | null> {
   value: V;
-  version: string | null;
+  version: K;
 }
 
-export interface ListTarget<V> {
+export interface ListTarget<V, K = string | null> {
   /** The stored list now, with its version. */
-  load: () => Promise<Versioned<V>>;
+  load: () => Promise<Versioned<V, K>>;
   /** Writes the list; a stale version throws ConfigConflictError (HTTP 409). */
-  put: (value: V, version: string | null) => Promise<WriteAnswer | void>;
+  put: (value: V, version: K) => Promise<WriteAnswer | void>;
   same: (a: V, b: V) => boolean;
 }
 
@@ -84,7 +84,7 @@ export class EditGoneError extends Error {}
  * equal `base`: that narrows the lost-update window to the read and the
  * write, but cannot close it.
  */
-export async function writeList<V>(target: ListTarget<V>, base: Versioned<V>, edit: (current: V) => V | null): Promise<WriteAnswer | void> {
+export async function writeList<V, K>(target: ListTarget<V, K>, base: Versioned<V, K>, edit: (current: V) => V | null): Promise<WriteAnswer | void> {
   let from = base;
   if (base.version === null) {
     const fresh = await target.load();
@@ -104,13 +104,16 @@ export async function writeList<V>(target: ListTarget<V>, base: Versioned<V>, ed
 }
 
 /** A list inside a config section: read with its version, written with If-Match. */
-export function sectionListTarget<V, Wire>(qc: QueryClient, section: SectionName, pick: (body: Wire) => V, wrap: (value: V) => Wire, same: (a: V, b: V) => boolean = (a, b) => JSON.stringify(a) === JSON.stringify(b)): ListTarget<V> {
+export function sectionListTarget<V, Wire>(qc: QueryClient, section: SectionName, pick: (body: Wire) => V, wrap: (value: V) => Wire, same: (a: V, b: V) => boolean = (a, b) => JSON.stringify(a) === JSON.stringify(b)): ListTarget<V, SectionRead<unknown> | null> {
   return {
     load: async () => {
-      const { body, version } = await getSectionVersioned<Wire>(section);
-      return { value: pick(body), version };
+      const read = await getSectionVersioned<Wire>(section);
+      return { value: pick(read.body), version: read };
     },
-    put: (value, version) => applySection(qc, section, wrap(value), version),
+    put: (value, version) => {
+      if (!version) throw new SectionVersionMissingError(section);
+      return applySection(qc, section, wrap(value), version);
+    },
     same,
   };
 }
