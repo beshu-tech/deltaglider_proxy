@@ -1,6 +1,7 @@
-// The explicit confirm of a refused downgrade or storage change: each subject needs its own tick, and only ticked subjects go in the request.
+// The explicit confirm of a refused downgrade, storage or open-access change: each subject needs its own tick, and only ticked subjects go in the request.
 import { useCallback, useState } from 'react';
 import type { EncryptionDowngrade } from './encryptionDowngrade';
+import type { OpenAccessChange } from './openAccess';
 import { storageRows, type StorageChange, type StorageRefusal } from './storageChange';
 
 export interface DowngradeConfirm {
@@ -22,6 +23,14 @@ export interface DowngradeConfirm {
   storageAll: string | undefined;
   /** True when there is no storage row or every one is ticked. */
   allStorageTicked: boolean;
+  /** The open-access change of the newest refusal of this text; null when it names none. */
+  openAccess: OpenAccessChange | null;
+  isOpenAccessTicked: boolean;
+  toggleOpenAccess: (on: boolean) => void;
+  /** The server refused with an open-access change: it replaces the old one, not ticked. */
+  openAccessListed: (change: OpenAccessChange) => void;
+  /** The token once the change is ticked, else undefined. */
+  openAccessToken: string | undefined;
   /** The text changed or the dialog stepped back: nothing stays ticked. */
   reset: () => void;
 }
@@ -32,6 +41,8 @@ export function useDowngradeConfirm(): DowngradeConfirm {
   const [ticked, setTicked] = useState<string[]>([]);
   const [storage, setStorage] = useState<{ rows: StorageChange[]; all: string | undefined }>({ rows: [], all: undefined });
   const [storageTicked, setStorageTicked] = useState<string[]>([]);
+  const [openAccess, setOpenAccess] = useState<OpenAccessChange | null>(null);
+  const [openTicked, setOpenTicked] = useState(false);
   // Stable: a caller may list them in an effect's dependencies.
   const toggle = useCallback((s: string, on: boolean) => setTicked((t) => flip(t, s, on)), []);
   const listed = useCallback((list: EncryptionDowngrade[]) => setRows((r) => [...r, ...list.filter((d) => !r.some((x) => x.subject === d.subject))]), []);
@@ -40,7 +51,13 @@ export function useDowngradeConfirm(): DowngradeConfirm {
     setStorage({ rows: storageRows(refusal), all: refusal.storage_confirm_all });
     setStorageTicked([]);
   }, []);
+  const openAccessListed = useCallback((change: OpenAccessChange) => {
+    setOpenAccess(change);
+    setOpenTicked(false);
+  }, []);
   const reset = useCallback(() => {
+    setOpenAccess(null);
+    setOpenTicked(false);
     setRows([]);
     setTicked([]);
     setStorage({ rows: [], all: undefined });
@@ -59,6 +76,11 @@ export function useDowngradeConfirm(): DowngradeConfirm {
     storageListed,
     storageAll: storage.rows.length > 0 && allStorageTicked ? storage.all : undefined,
     allStorageTicked,
+    openAccess,
+    isOpenAccessTicked: openTicked,
+    toggleOpenAccess: setOpenTicked,
+    openAccessListed,
+    openAccessToken: openAccess && openTicked ? openAccess.token : undefined,
     reset,
   };
 }

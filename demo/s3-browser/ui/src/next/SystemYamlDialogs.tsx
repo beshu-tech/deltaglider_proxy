@@ -29,6 +29,7 @@ import { useToast } from '../kit/toastContext';
 import { useIamMode } from '../queries/config';
 import { writeClipboard } from '../useCopyToClipboard';
 import { useDowngradeConfirm } from '../useDowngradeConfirm';
+import { OPEN_ACCESS_TITLE, openAccessSentence } from '../openAccess';
 import { storageChangeSentence, storageGroupCaption, storageGroupTitle, storageRows } from '../storageChange';
 import { useSaveText } from './useObjectActions';
 import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
@@ -162,19 +163,22 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
   const note = useId();
   const [yaml, setYaml] = useState('');
   const downgrades = useDowngradeConfirm();
-  const { listed, storageListed } = downgrades;
+  const { listed, storageListed, openAccessListed } = downgrades;
   const flow = useReviewedSettingsYaml(onSessionExpired, { ...YAML_WORDS, conflict: SETTINGS_CONFLICT }, () => qc.invalidateQueries(), (c) => {
     if (c.downgrades.length > 0) listed(c.downgrades);
     if (storageRows(c.storage).length > 0) storageListed(c.storage);
+    if (c.openAccess) openAccessListed(c.openAccess);
   });
   const staged = flow.reviewed;
   const warnings = staged?.plan ?? null;
-  const confirming = !staged && (downgrades.rows.length > 0 || downgrades.storage.length > 0);
-  const canConfirm = downgrades.allStorageTicked && (downgrades.storage.length > 0 || downgrades.ticked.length > 0);
+  const open = downgrades.openAccess;
+  const confirming = !staged && (downgrades.rows.length > 0 || downgrades.storage.length > 0 || open !== null);
+  const canConfirm = downgrades.allStorageTicked && (!open || downgrades.isOpenAccessTicked) && (downgrades.storage.length > 0 || downgrades.ticked.length > 0 || open !== null);
   const confirmed = staged ? downgrades.rows.filter((d) => staged.confirm.downgrades?.includes(d.subject)) : [];
   const confirmedStorage = staged?.confirm.storageAll ? downgrades.storage : [];
+  const confirmedOpen = staged?.confirm.openAccess && open ? open : null;
   const check = confirming
-    ? { label: 'Confirm and Check Again', onPress: () => void flow.review(yaml, null, { downgrades: downgrades.ticked, storageAll: downgrades.storageAll }), isDisabled: !canConfirm, isPending: flow.busy, variant: 'destructive' as const }
+    ? { label: 'Confirm and Check Again', onPress: () => void flow.review(yaml, null, { downgrades: downgrades.ticked, storageAll: downgrades.storageAll, openAccess: downgrades.openAccessToken }), isDisabled: !canConfirm, isPending: flow.busy, variant: 'destructive' as const }
     : { label: 'Check YAML', onPress: () => void flow.review(yaml, null), isDisabled: !yaml.trim(), isPending: flow.busy };
   return (
     <ActionDialog
@@ -195,12 +199,13 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
       {warnings ? (
         <>
           <Callout id={note}>The running configuration is replaced at once, and the file is written. Every setting that the YAML leaves out goes back to its default, except secrets: they stay as they are</Callout>
-          {confirmed.length + confirmedStorage.length > 0 && (
+          {confirmed.length + confirmedStorage.length > 0 || confirmedOpen ? (
             <BoxedGroup title="Confirmed">
+              {confirmedOpen && <PropertyRow label={openAccessSentence(confirmedOpen)} />}
               {confirmedStorage.map((c) => <PropertyRow key={c.token} label={noPeriod(storageChangeSentence(c))} />)}
               {confirmed.map((d) => <PropertyRow key={d.subject} label={noPeriod(downgradeSentence(d))} />)}
             </BoxedGroup>
-          )}
+          ) : null}
           {warnings.length === 0 ? (
             <Note><StatusText tone="ok">The YAML is valid</StatusText></Note>
           ) : (
@@ -225,17 +230,22 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
               placeholder={'storage:\n  filesystem: /var/dgp\nadvanced:\n  cache_size_mb: 2048'}
             />
           </BoxedGroup>
+          {confirming && open && (
+            <BoxedGroup title={OPEN_ACCESS_TITLE} caption="Tick to apply">
+              <CheckRow autoFocus title={openAccessSentence(open)} isSelected={downgrades.isOpenAccessTicked} onChange={downgrades.toggleOpenAccess} />
+            </BoxedGroup>
+          )}
           {confirming && downgrades.storage.length > 0 && (
             <BoxedGroup title={storageGroupTitle(downgrades.storage)} caption={storageGroupCaption(downgrades.storage)}>
               {downgrades.storage.map((c, i) => (
-                <CheckRow key={c.token} autoFocus={i === 0} title={noPeriod(storageChangeSentence(c))} isSelected={downgrades.isStorageTicked(c.token)} onChange={(on) => downgrades.toggleStorage(c.token, on)} />
+                <CheckRow key={c.token} autoFocus={i === 0 && !open} title={noPeriod(storageChangeSentence(c))} isSelected={downgrades.isStorageTicked(c.token)} onChange={(on) => downgrades.toggleStorage(c.token, on)} />
               ))}
             </BoxedGroup>
           )}
           {confirming && downgrades.rows.length > 0 && (
             <BoxedGroup title="Encryption Turns Off" caption={noPeriod(`Tick each change that you confirm. ${keepText(downgrades.rows, downgrades.storage)}`.trim())}>
               {downgrades.rows.map((d, i) => (
-                <CheckRow key={d.subject} autoFocus={i === 0 && downgrades.storage.length === 0} title={noPeriod(downgradeSentence(d))} isSelected={downgrades.isTicked(d.subject)} onChange={(on) => downgrades.toggle(d.subject, on)} />
+                <CheckRow key={d.subject} autoFocus={i === 0 && downgrades.storage.length === 0 && !open} title={noPeriod(downgradeSentence(d))} isSelected={downgrades.isTicked(d.subject)} onChange={(on) => downgrades.toggle(d.subject, on)} />
               ))}
             </BoxedGroup>
           )}
@@ -314,7 +324,7 @@ export function RestoreBackupDialog({ file, onClose, onDone, onSessionExpired }:
     setError(null);
     setNotice(null);
     try {
-      const result = zip ? await withStorageConfirm((c) => importBackup(file, mode, iamPick, nodePick, c)) : await importBackup(await legacyBackupBody(file), 'iam-only', iamPick);
+      const result = zip ? await withStorageConfirm((c) => importBackup(file, mode, iamPick, nodePick, c)) : await withStorageConfirm(async (c) => importBackup(await legacyBackupBody(file), 'iam-only', iamPick, 'keep', c));
       onDone(result, zip ? mode : 'iam-only');
       return;
     } catch (e) {

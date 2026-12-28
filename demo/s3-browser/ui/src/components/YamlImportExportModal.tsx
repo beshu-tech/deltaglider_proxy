@@ -45,6 +45,8 @@ import { persistFailureText } from '../applySection';
 import { warningSentence } from '../next/settingWrite';
 import { downgradeSentence, keepText } from '../encryptionDowngrade';
 import { useDowngradeConfirm } from '../useDowngradeConfirm';
+import { openAccessOf, openAccessSentence } from '../openAccess';
+import type { ConfirmableBody } from '../confirmLists';
 import { storageChangeSentence, storageGroupCaption, storageGroupTitle, storageRows } from '../storageChange';
 import CodeChip from './CodeChip';
 
@@ -74,7 +76,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
   // The confirmations that the validated text was checked with: the apply sends the same ones.
   const [checkedWith, setCheckedWith] = useState<ConfirmHeaders>({});
   const downgrades = useDowngradeConfirm();
-  const { reset: resetDowngrades, listed: listDowngrades, storageListed } = downgrades;
+  const { reset: resetDowngrades, listed: listDowngrades, storageListed, openAccessListed } = downgrades;
   const [applyResult, setApplyResult] = useState<ConfigApplyResponse | null>(null);
   const textAreaRef = useRef<TextAreaRef>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
@@ -123,6 +125,14 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     [copy, yaml]
   );
 
+  // Every list that a refusal names joins the ticks.
+  const listConfirmables = useCallback((resp: ConfirmableBody) => {
+    if (resp.encryption_downgrades?.length) listDowngrades(resp.encryption_downgrades);
+    if (storageRows(resp).length > 0) storageListed(resp);
+    const change = openAccessOf(resp);
+    if (change) openAccessListed(change);
+  }, [listDowngrades, storageListed, openAccessListed]);
+
   const handleValidate = useCallback(async (confirm: ConfirmHeaders = {}) => {
     setError(null);
     setWarnings([]);
@@ -140,9 +150,8 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
       if (resp.ok) {
         setCheckedWith(confirm);
         setValidated(true);
-      } else if (resp.encryption_downgrades?.length || storageRows(resp).length > 0) {
-        if (resp.encryption_downgrades?.length) listDowngrades(resp.encryption_downgrades);
-        if (storageRows(resp).length > 0) storageListed(resp);
+      } else if (resp.encryption_downgrades?.length || storageRows(resp).length > 0 || openAccessOf(resp)) {
+        listConfirmables(resp);
       } else if (resp.error) {
         setError({ text: resp.error });
       }
@@ -151,17 +160,16 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     } finally {
       setLoading(false);
     }
-  }, [yaml, listDowngrades, storageListed]);
+  }, [yaml, listConfirmables]);
 
   const handleApply = useCallback(async () => {
     setError(null);
     setLoading(true);
     try {
       const resp = await applyConfigYaml(yaml, version, checkedWith);
-      if (!resp.applied && (resp.encryption_downgrades?.length || storageRows(resp).length > 0)) {
+      if (!resp.applied && (resp.encryption_downgrades?.length || storageRows(resp).length > 0 || openAccessOf(resp))) {
         setValidated(false);
-        if (resp.encryption_downgrades?.length) listDowngrades(resp.encryption_downgrades);
-        if (storageRows(resp).length > 0) storageListed(resp);
+        listConfirmables(resp);
         return;
       }
       setApplyResult(resp);
@@ -181,10 +189,11 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     } finally {
       setLoading(false);
     }
-  }, [yaml, version, checkedWith, listDowngrades, storageListed]);
+  }, [yaml, version, checkedWith, listConfirmables]);
 
-  const confirming = !validated && (downgrades.rows.length > 0 || downgrades.storage.length > 0);
-  const canConfirm = downgrades.allStorageTicked && (downgrades.storage.length > 0 || downgrades.ticked.length > 0);
+  const openChange = downgrades.openAccess;
+  const confirming = !validated && (downgrades.rows.length > 0 || downgrades.storage.length > 0 || openChange !== null);
+  const canConfirm = downgrades.allStorageTicked && (!openChange || downgrades.isOpenAccessTicked) && (downgrades.storage.length > 0 || downgrades.ticked.length > 0 || openChange !== null);
   // The list sits below the long text: bring it into view when the refusal arrives.
   useEffect(() => {
     if (confirming) confirmRef.current?.scrollIntoView?.({ block: 'nearest' });
@@ -226,7 +235,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
       <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
         <Button onClick={onClose}>Close</Button>
         {confirming ? (
-          <Button danger onClick={() => void handleValidate({ downgrades: downgrades.ticked, storageAll: downgrades.storageAll })} loading={loading} disabled={!canConfirm}>
+          <Button danger onClick={() => void handleValidate({ downgrades: downgrades.ticked, storageAll: downgrades.storageAll, openAccess: downgrades.openAccessToken })} loading={loading} disabled={!canConfirm}>
             Confirm and Validate Again
           </Button>
         ) : (
@@ -342,6 +351,20 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
           )}
           {confirming && (
             <div ref={confirmRef}>
+            {openChange && (
+              <Alert
+                type="warning"
+                title="Access without a key"
+                description={
+                  <Space orientation="vertical" size={4}>
+                    <Text>Tick to apply.</Text>
+                    <Checkbox autoFocus checked={downgrades.isOpenAccessTicked} disabled={loading} onChange={(e) => downgrades.toggleOpenAccess(e.target.checked)}>
+                      {openAccessSentence(openChange)}.
+                    </Checkbox>
+                  </Space>
+                }
+              />
+            )}
             {downgrades.storage.length > 0 && (
               <Alert
                 type="warning"
@@ -350,7 +373,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
                   <Space orientation="vertical" size={4}>
                     <Text>{storageGroupCaption(downgrades.storage)}.</Text>
                     {downgrades.storage.map((c, i) => (
-                      <Checkbox key={c.token} autoFocus={i === 0} checked={downgrades.isStorageTicked(c.token)} disabled={loading} onChange={(e) => downgrades.toggleStorage(c.token, e.target.checked)}>
+                      <Checkbox key={c.token} autoFocus={i === 0 && !openChange} checked={downgrades.isStorageTicked(c.token)} disabled={loading} onChange={(e) => downgrades.toggleStorage(c.token, e.target.checked)}>
                         {storageChangeSentence(c)}
                       </Checkbox>
                     ))}
@@ -366,7 +389,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
                 <Space orientation="vertical" size={4}>
                   <Text>{`Tick each change that you confirm. ${keepText(downgrades.rows, downgrades.storage)}`.trim()}</Text>
                   {downgrades.rows.map((d, i) => (
-                    <Checkbox key={d.subject} autoFocus={i === 0 && downgrades.storage.length === 0} checked={downgrades.isTicked(d.subject)} disabled={loading} onChange={(e) => downgrades.toggle(d.subject, e.target.checked)}>
+                    <Checkbox key={d.subject} autoFocus={i === 0 && downgrades.storage.length === 0 && !openChange} checked={downgrades.isTicked(d.subject)} disabled={loading} onChange={(e) => downgrades.toggle(d.subject, e.target.checked)}>
                       {downgradeSentence(d)}
                     </Checkbox>
                   ))}
@@ -399,6 +422,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
               description={
                 <Space orientation="vertical" size={2}>
                   <Text>Click Apply to swap the running config.</Text>
+                  {checkedWith.openAccess && openChange && <Text strong>Confirmed: {openAccessSentence(openChange)}.</Text>}
                   {downgrades.rows.filter((d) => checkedWith.downgrades?.includes(d.subject)).map((d) => (
                     <Text key={d.subject} strong>Confirmed: {downgradeSentence(d)}</Text>
                   ))}

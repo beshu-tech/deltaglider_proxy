@@ -48,6 +48,7 @@ import { removeBootstrapText, type S3Facts } from '../next/credentialsView';
 import { useUsers } from '../queries/users';
 import { KEY_HELP, signingAlert } from './credentialsTexts';
 import { ApiError } from '../errorHandling';
+import { StorageAskCancelled, withStorageConfirm } from '../confirmBroker';
 import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
 import { ErrorState, LoadingState } from './StatePlaceholders';
@@ -250,13 +251,15 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
     setRemoveError(null);
     setRemoveWarnings([]);
     try {
-      const { warnings } = await removeBootstrapCredentials();
+      const { warnings } = await withStorageConfirm((c) => removeBootstrapCredentials(c));
       setRemoveWarnings(warnings);
       await qc.invalidateQueries({ queryKey: qk.config() });
       // The removal changed the `access` section on the server: take its new
       // version, or the next Apply sends the old one and gets a false 409.
       await rebase();
     } catch (e) {
+      // A closed tick dialog is the user's choice: nothing changed, nothing to report.
+      if (e instanceof StorageAskCancelled) return;
       setRemoveError(
         e instanceof ApiError && (e.status === 404 || e.status === 405)
           ? { text: 'This proxy cannot remove the bootstrap credentials from the GUI. Remove access.access_key_id and access.secret_access_key from the YAML config instead.' }

@@ -1,4 +1,4 @@
-// THE confirm loop of a config write that the server refuses until its storage rows or downgrades are confirmed. No React: a mounted host answers.
+// THE confirm loop of a config write that the server refuses until its storage rows, downgrades or open access are confirmed. No React: a mounted host answers.
 import type { ConfirmHeaders } from './adminApi/core';
 import { confirmListsOf, type ConfirmLists } from './confirmLists';
 import { ConfirmableRefusal } from './errorHandling';
@@ -6,8 +6,8 @@ import { ConfirmableRefusal } from './errorHandling';
 /** What the host shows: every row of one refusal (with their `all`) and every downgrade. */
 export type StorageAsk = ConfirmLists;
 
-/** The user's answer: `all@` of the rows (none without rows) and the downgrades ticked; null = cancelled. */
-export type StorageAnswer = { storageAll: string | undefined; downgrades: string[] } | null;
+/** The user's answer: `all@` of the rows (none without rows), the downgrades ticked and the open-access token ticked; null = cancelled. */
+export type StorageAnswer = { storageAll: string | undefined; downgrades: string[]; openAccess?: string } | null;
 
 type Asker = (ask: StorageAsk) => Promise<StorageAnswer>;
 
@@ -46,7 +46,7 @@ export interface ConfirmLoopResult<R> {
 }
 
 function confirmed(base: ConfirmHeaders | undefined, said: NonNullable<StorageAnswer>): ConfirmHeaders {
-  return { ...base, ...(said.storageAll ? { storageAll: said.storageAll } : {}), downgrades: [...(base?.downgrades ?? []), ...said.downgrades] };
+  return { ...base, ...(said.storageAll ? { storageAll: said.storageAll } : {}), ...(said.openAccess ? { openAccess: said.openAccess } : {}), downgrades: [...(base?.downgrades ?? []), ...said.downgrades] };
 }
 
 /**

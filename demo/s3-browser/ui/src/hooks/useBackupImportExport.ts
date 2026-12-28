@@ -41,7 +41,7 @@ export function useBackupImportExport() {
     try {
       const result = isZipFile(file)
         ? await withStorageConfirm((c) => importBackup(file, mode, iam, node, c))
-        : await importBackup(await legacyBackupBody(file), 'iam-only', iam);
+        : await withStorageConfirm(async (c) => importBackup(await legacyBackupBody(file), 'iam-only', iam, 'keep', c));
       // The page reloads to pick up the restored state; a toast followed by
       // an immediate reload was never seen, so the outcome waits for an OK.
       Modal.success({

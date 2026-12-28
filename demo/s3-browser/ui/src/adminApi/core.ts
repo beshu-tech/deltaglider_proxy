@@ -5,11 +5,13 @@ import { loginFailureMessage, passwordChangeLockoutMessage, retryAfterSeconds } 
 import type { EnvOverride } from '../envOverrides';
 import { withPlainDowngrades, type EncryptionDowngrade } from '../encryptionDowngrade';
 import { encodeToken, type StorageRefusal } from '../storageChange';
+import type { OpenAccessChange } from '../openAccess';
 
 export type { EncryptionDowngrade };
 import { BASE as APP_BASE } from '../urlState';
 import { isAccountLost } from '../adminFailure';
 import { noteAccountLost, requestRelogin } from '../sessionRelogin';
+import { confirmLoop, withStorageConfirm } from '../confirmBroker';
 import { announceAdminSignIn } from '../sessionSignal';
 
 /** API path prefix: the SPA base without its trailing slash (`/_`). One
@@ -447,10 +449,11 @@ export type BackendHealthEntry = {
  *         a warning names an IAM user that still holds the same key
  *     409 {"error": ...}  refused: no IAM users yet, or env variables set the pair
  */
-export async function removeBootstrapCredentials(): Promise<{ removed: boolean; warnings: string[] }> {
+/** A refusal that a tick lifts (more access without a key) throws `ConfirmableRefusal`: run it in `withStorageConfirm`. */
+export async function removeBootstrapCredentials(confirm?: ConfirmHeaders): Promise<{ removed: boolean; warnings: string[] }> {
   const res = await adminJson<{ removed?: boolean; warnings?: string[] }>(
     '/api/admin/config/bootstrap-credentials',
-    { method: 'DELETE', context: 'Remove bootstrap credentials' },
+    { method: 'DELETE', context: 'Remove bootstrap credentials', headers: confirmHeaderMap(confirm) },
   );
   return { removed: res.removed ?? false, warnings: res.warnings ?? [] };
 }
@@ -538,6 +541,8 @@ interface ConfigValidateResponse extends StorageRefusal {
   error?: string;
   /** Set on a refusal that only a confirmation lifts (see `EncryptionDowngrade`). */
   encryption_downgrades?: EncryptionDowngrade[];
+  /** More access for requests with no key that the write did not confirm. */
+  open_access?: OpenAccessChange;
 }
 
 /**
@@ -609,6 +614,8 @@ export interface ConfigApplyResponse extends StorageRefusal {
   persist_error?: string;
   /** Set on a refusal that only a confirmation lifts (see `EncryptionDowngrade`). */
   encryption_downgrades?: EncryptionDowngrade[];
+  /** More access for requests with no key that the write did not confirm. */
+  open_access?: OpenAccessChange;
 }
 
 /**
@@ -732,17 +739,23 @@ export interface IamImportSummary {
   version?: string;
 }
 
+/** A dry run of a full-IAM import, with what the user confirmed in it: the apply sends the same confirmations. */
+export type IamImportPlan = IamImportSummary & { confirm?: ConfirmHeaders };
+
 /**
  * Dry-run a full-IAM YAML import: parse + diff against the live DB,
  * returning the change summary WITHOUT mutating any state. Powers the
  * confirm-before-apply preview.
  */
-export async function validateFullIamYaml(yaml: string): Promise<IamImportSummary> {
-  return adminJson('/api/admin/config/declarative-iam-validate', {
+export async function validateFullIamYaml(yaml: string, confirm?: ConfirmHeaders): Promise<IamImportPlan> {
+  // An import that gives keyless requests access asks here; the apply sends the same confirmations.
+  const { answer, confirm: said } = await confirmLoop((c) => adminJson<IamImportSummary>('/api/admin/config/declarative-iam-validate', {
     method: 'POST',
     body: { yaml },
     context: 'Full IAM import validation',
-  });
+    headers: confirmHeaderMap(c),
+  }), confirm);
+  return said ? { ...answer, confirm: said } : answer;
 }
 
 /**
@@ -750,13 +763,13 @@ export async function validateFullIamYaml(yaml: string): Promise<IamImportSummar
  * atomically (single SQLite transaction), rebuild the index, sync to
  * peers, and audit each mutation. Returns the applied change summary.
  */
-export async function applyFullIamYaml(yaml: string, version?: string | null): Promise<IamImportSummary> {
-  return adminJson('/api/admin/config/declarative-iam-apply', {
+export async function applyFullIamYaml(yaml: string, version?: string | null, confirm?: ConfirmHeaders): Promise<IamImportSummary> {
+  return withStorageConfirm((c) => adminJson('/api/admin/config/declarative-iam-apply', {
     method: 'POST',
     body: { yaml },
     context: 'Full IAM import apply',
-    ...(version ? { headers: { 'If-Match': `"${version}"` } } : {}),
-  });
+    headers: { ...confirmHeaderMap(c), ...(version ? { 'If-Match': `"${version}"` } : {}) },
+  }), confirm);
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -777,6 +790,8 @@ export interface SectionApplyResponse extends StorageRefusal {
   atomic_writes?: AtomicWritesRefusal;
   /** Set on a refusal that only a confirmation lifts (see `EncryptionDowngrade`). */
   encryption_downgrades?: EncryptionDowngrade[];
+  /** More access for requests with no key that the write did not confirm. */
+  open_access?: OpenAccessChange;
   /** Warnings this change introduces. */
   warnings?: string[];
   /** Warnings the current config already produces, unchanged by this apply. */
@@ -993,8 +1008,11 @@ export interface ConfirmHeaders {
    *  jobs that the write queues for versioned buckets delete the
    *  noncurrent plaintext versions (`X-DGP-Purge-Plaintext-Versions`). */
   purgePlaintextVersions?: boolean;
+  /** The token of a change that gives requests with no key more access (`X-DGP-Confirm-Open-Access`). */
+  openAccess?: string;
 }
 
+const CONFIRM_OPEN_ACCESS_HEADER = 'X-DGP-Confirm-Open-Access';
 const CONFIRM_KEY_REMOVAL_HEADER = 'X-DGP-Confirm-Key-Removal';
 const CONFIRM_DOWNGRADE_HEADER = 'X-DGP-Confirm-Encryption-Downgrade';
 const PURGE_PLAINTEXT_VERSIONS_HEADER = 'X-DGP-Purge-Plaintext-Versions';
@@ -1017,6 +1035,7 @@ export function confirmHeaderMap(confirm?: ConfirmHeaders): Record<string, strin
   if (confirm?.storageAll) out[CONFIRM_STORAGE_HEADER] = confirm.storageAll;
   else if (confirm?.storageTokens && confirm.storageTokens.length > 0) out[CONFIRM_STORAGE_HEADER] = confirm.storageTokens.map(encodeToken).join(',');
   if (confirm?.purgePlaintextVersions) out[PURGE_PLAINTEXT_VERSIONS_HEADER] = 'true';
+  if (confirm?.openAccess) out[CONFIRM_OPEN_ACCESS_HEADER] = confirm.openAccess;
   return out;
 }
 

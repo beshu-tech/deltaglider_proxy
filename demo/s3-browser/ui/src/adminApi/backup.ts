@@ -7,6 +7,7 @@
 import { ApiError, ConfirmableRefusal, HTML_ERROR_TEXT, looksLikeHtml } from '../errorHandling';
 import { confirmListsOf, confirmListsText } from '../confirmLists';
 import type { EncryptionDowngrade } from '../encryptionDowngrade';
+import type { OpenAccessChange } from '../openAccess';
 import { storageRows, type StorageChange } from '../storageChange';
 import { adminFetch, adminRequest, confirmHeaderMap, type ConfirmHeaders } from './core';
 
@@ -83,6 +84,7 @@ interface ImportBackupErrorBody {
   storage_changes?: StorageChange[];
   storage_confirm_all?: string;
   encryption_downgrades?: EncryptionDowngrade[];
+  open_access?: OpenAccessChange;
 }
 
 export class ImportBackupError extends ApiError {

@@ -15,6 +15,8 @@ export interface StorageChange {
   unreadable_key_ids?: string[];
   /** The objects stay at the same storage; only the keys that read them change. */
   same_storage?: boolean;
+  /** Covered buckets with a public prefix: requests with no key read the new place. */
+  public_buckets?: string[];
 }
 
 /** The storage part of a refusal body. */
@@ -79,6 +81,19 @@ function keyIdsText(ids: string[] | undefined): string {
 
 /** One row as a sentence with a final period. */
 export function storageChangeSentence(c: StorageChange): string {
+  return `${rowSentence(c)}${publicSentence(c.public_buckets ?? [])}`;
+}
+
+/** The sentence for the public buckets of a row; empty for none. */
+function publicSentence(buckets: string[]): string {
+  const list = buckets.map((b) => `bucket '${b}'`);
+  if (list.length === 0) return '';
+  return list.length === 1
+    ? ` ${cap(list[0])} has a public prefix, so requests with no key then read the objects at the new place.`
+    : ` ${cap(list.join(', '))} have public prefixes, so requests with no key then read the objects at the new place.`;
+}
+
+function rowSentence(c: StorageChange): string {
   const covers = c.covers.length > 0 ? ` It covers ${coversText(c)}.` : '';
   const ids = keyIdsText(c.unreadable_key_ids);
   if (c.class === 'bucket' && c.same_storage) {

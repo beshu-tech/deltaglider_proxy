@@ -58,6 +58,7 @@ import { type SetupEnvControl } from '../setupYaml';
 import { useSetupWizard, type ReviewChanges } from '../hooks/useSetupWizard';
 import { LinkifiedText } from './LinkifiedText';
 import { storageChangeSentence, storageGroupNote, storageGroupTitle } from '../storageChange';
+import { openAccessSentence } from '../openAccess';
 import {
   adminStepErrors,
   appliedWarningsTitle,
@@ -751,6 +752,15 @@ function ReviewChangesList({ review }: { review: ReviewChanges }) {
         )
       }
     />
+    {review.openAccess && (
+      <Alert
+        type="warning"
+        showIcon
+        style={{ marginBottom: 12 }}
+        title="Access without a key"
+        description={<Text>Apply asks you to tick this change. {openAccessSentence(review.openAccess)}.</Text>}
+      />
+    )}
     {review.storage.length > 0 && (
       <Alert
         type="warning"

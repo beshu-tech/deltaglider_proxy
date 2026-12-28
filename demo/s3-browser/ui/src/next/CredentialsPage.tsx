@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getSection, removeBootstrapCredentials } from '../adminApi';
 import { envOverrideHelp, findEnvOverride } from '../envOverrides';
 import { ApiError, isSessionExpired } from '../errorHandling';
+import { StorageAskCancelled, withStorageConfirm } from '../confirmBroker';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useAdminConfig } from '../queries/config';
 import { useUsers } from '../queries/users';
@@ -72,7 +73,7 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
 
   const removeWork = async (): Promise<string | null> => {
     try {
-      const { warnings } = await removeBootstrapCredentials();
+      const { warnings } = await withStorageConfirm((c) => removeBootstrapCredentials(c));
       close();
       page.report({ warnings });
       toast({ title: 'Bootstrap credentials removed' });
@@ -83,6 +84,8 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
         onSessionExpired();
         return null;
       }
+      // A closed tick dialog is the user's choice: the dialog stays, with no error.
+      if (e instanceof StorageAskCancelled) return null;
       if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
         return 'This proxy cannot remove the bootstrap credentials here. Remove access.access_key_id and access.secret_access_key from the YAML configuration instead';
       }

@@ -1,5 +1,6 @@
 // === IAM User Management ===
-import { adminJson, adminRequest } from './core';
+import { withStorageConfirm } from '../confirmBroker';
+import { adminJson, adminRequest, confirmHeaderMap } from './core';
 import { ifMatch, type RowRef } from './rowVersion';
 
 export interface IamPermission {
@@ -77,6 +78,7 @@ export async function setUsersEnabled(userIds: number[], enabled: boolean): Prom
   return adminJson('/api/admin/users', { method: 'PATCH', body: { user_ids: userIds, enabled } });
 }
 
+/** A delete of the last user can give keyless requests access: the server asks, and the tick dialog answers. */
 export async function deleteUser(row: RowRef): Promise<void> {
-  await adminRequest(`/api/admin/users/${row.id}`, { method: 'DELETE', headers: ifMatch(row), context: `Delete user ${row.id}` });
+  await withStorageConfirm((c) => adminRequest(`/api/admin/users/${row.id}`, { method: 'DELETE', headers: { ...ifMatch(row), ...confirmHeaderMap(c) }, context: `Delete user ${row.id}` }));
 }

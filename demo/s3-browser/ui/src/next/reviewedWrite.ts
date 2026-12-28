@@ -19,8 +19,10 @@ import {
   type SectionRead,
 } from '../adminApi';
 import { applySection, dryRunSection } from '../applySection';
+import { StorageAskCancelled } from '../confirmBroker';
 import { isSessionExpired } from '../errorHandling';
 import { storageRows, type StorageRefusal } from '../storageChange';
+import { openAccessOf, type OpenAccessChange } from '../openAccess';
 
 /**
  * A change after its review. The body, the version of the read it came
@@ -90,10 +92,11 @@ interface WriteAnswer extends StorageRefusal {
   encryption_downgrades?: EncryptionDowngrade[];
 }
 
-/** What a refusal asks the user to confirm: downgrades and storage rows. */
+/** What a refusal asks the user to confirm: downgrades, storage rows and more access without a key. */
 export interface Confirmables {
   downgrades: EncryptionDowngrade[];
   storage: StorageRefusal;
+  openAccess: OpenAccessChange | null;
 }
 
 /**
@@ -115,6 +118,8 @@ function useReviewSteps<R>(onSessionExpired: () => void, words: Words, onConflic
     try {
       await work();
     } catch (e) {
+      // A closed tick dialog: the refusal stands, and it is no failure to show.
+      if (e instanceof StorageAskCancelled) return;
       if (isSessionExpired(e)) onSessionExpired();
       else if ((e instanceof ConfigConflictError || isStaleVersion(e)) && onConflict !== undefined) {
         setReviewed(null);
@@ -127,15 +132,17 @@ function useReviewSteps<R>(onSessionExpired: () => void, words: Words, onConflic
   };
 
   /**
-   * A refusal that lists downgrades or storage rows goes to `onConfirmables` when the dialog has a confirm control
+   * A refusal that lists downgrades, storage rows or open access goes to `onConfirmables` when the dialog has a confirm control
    * for them (it then shows no text); a dialog without one shows the plain text that the API layer made of it.
    */
   const refused = (error: string | undefined, downgrades: EncryptionDowngrade[] | undefined, storage: StorageRefusal | undefined) => {
     const list = downgrades ?? [];
-    if (onConfirmables && (list.length > 0 || storageRows(storage).length > 0)) {
+    // `storage` is the whole refusal body: the open-access change rides in it.
+    const openAccess = openAccessOf(storage);
+    if (onConfirmables && (list.length > 0 || storageRows(storage).length > 0 || openAccess)) {
       setReviewed(null);
       setError(null);
-      onConfirmables({ downgrades: list, storage: storage ?? {} });
+      onConfirmables({ downgrades: list, storage: storage ?? {}, openAccess });
     } else setError(words.refusal(error));
   };
 
@@ -219,14 +226,15 @@ interface ReviewedDocument<P, S> {
  */
 function useReviewedDocument<P, S, A extends WriteAnswer>(onSessionExpired: () => void, words: Words & { conflict: string }, ops: {
   /** Reads the version BEFORE the dry run, so the write is refused when the document moved after it. */
-  dryRun: (text: string, confirm: ConfirmHeaders) => Promise<{ ok: true; plan: P; version: string | null } | { ok: false; error: string | undefined; downgrades?: EncryptionDowngrade[]; storage?: StorageRefusal }>;
+  /** `confirm` in the answer: what the dry run confirmed on its own (a tick); the write sends it. */
+  dryRun: (text: string, confirm: ConfirmHeaders) => Promise<{ ok: true; plan: P; version: string | null; confirm?: ConfirmHeaders } | { ok: false; error: string | undefined; downgrades?: EncryptionDowngrade[]; storage?: StorageRefusal; cancelled?: true }>;
   write: (text: string, version: string | null, confirm: ConfirmHeaders) => Promise<A>;
 }, onConfirmables?: (c: Confirmables) => void) {
   const steps = useReviewSteps<ReviewedDocument<P, S>>(onSessionExpired, words, words.conflict, onConfirmables);
   const review = (text: string, shown: S, confirm: ConfirmHeaders = {}) =>
     steps.review(async () => {
       const out = await ops.dryRun(text, confirm);
-      return out.ok ? { ok: true, reviewed: { text, confirm, version: out.version, plan: out.plan, shown } } : out;
+      return out.ok ? { ok: true, reviewed: { text, confirm: out.confirm ?? confirm, version: out.version, plan: out.plan, shown } } : out;
     });
   const apply = (done: (answer: A) => void) => steps.apply((r) => ops.write(r.text, r.version, r.confirm), done);
   return { ...steps, review, apply };
@@ -254,12 +262,17 @@ export function useReviewedSettingsYaml(onSessionExpired: () => void, words: Wor
 /** The full IAM YAML: the dry run with the counts and the version of the IAM set it read, then the apply of the same text. */
 export function useReviewedIamYaml(onSessionExpired: () => void, words: Words & { conflict: string }, afterApply: () => Promise<void>) {
   return useReviewedDocument<IamImportSummary, null, IamImportSummary & WriteAnswer>(onSessionExpired, words, {
-    dryRun: async (text) => {
-      const plan = await validateFullIamYaml(text);
-      return { ok: true, plan, version: plan.version ?? null };
+    dryRun: async (text, confirm) => {
+      try {
+        const plan = await validateFullIamYaml(text, confirm);
+        return { ok: true, plan, version: plan.version ?? null, confirm: plan.confirm };
+      } catch (e) {
+        if (e instanceof StorageAskCancelled) return { ok: false, error: undefined, cancelled: true };
+        throw e;
+      }
     },
-    write: async (text, version) => {
-      const done = await applyFullIamYaml(text, version);
+    write: async (text, version, confirm) => {
+      const done = await applyFullIamYaml(text, version, confirm);
       await afterApply();
       return { ...done, ok: true };
     },

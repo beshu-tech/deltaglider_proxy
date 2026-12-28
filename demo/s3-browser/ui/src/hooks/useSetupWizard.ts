@@ -10,6 +10,7 @@ import { applySetup, testS3Connection, validateSetup, type SetupChange } from '.
 import { plainError } from '../plainError';
 import { withStorageConfirm } from '../confirmBroker';
 import { storageRows, type StorageChange, type StorageRefusal } from '../storageChange';
+import { openAccessOf, type OpenAccessChange } from '../openAccess';
 import { useAdminConfig, useConfigSections } from '../queries/config';
 import { describeExistingSetup, hasOwnSettings } from '../setupDetect';
 import {
@@ -51,7 +52,7 @@ function focusWizard(target: WizardFocus | 'test-button') {
 
 /** The Review step's list of changes. */
 /** `storage`: rows that the apply asks the user to tick (the dry run refused only for them). */
-export type ReviewChanges = { kind: 'checking' } | { kind: 'ready'; changes: SetupChange[]; bootstrapKeysSign: boolean; storage: StorageChange[] } | { kind: 'failed'; text: string };
+export type ReviewChanges = { kind: 'checking' } | { kind: 'ready'; changes: SetupChange[]; bootstrapKeysSign: boolean; storage: StorageChange[]; openAccess: OpenAccessChange | null } | { kind: 'failed'; text: string };
 
 /** What an apply came to. */
 export type ApplyOutcome = { kind: 'done' } | { kind: 'warnings'; warnings: string[] } | { kind: 'failed'; text: string };
@@ -159,15 +160,17 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
       .then((r) => {
         const storage = storageRows(r);
         const all = (r as StorageRefusal).storage_confirm_all;
-        // Refused only for rows: a dry run with every row confirmed runs the other checks (nothing applies).
-        const recheck = !!(r.error && storage.length > 0 && all);
-        const again = recheck ? validateSetup(asked, { storageAll: all }) : Promise.resolve(r);
-        // Rows again after the confirmed dry run: the configuration moved in between.
-        return again.then((rest) => ({ rest, storage, moved: recheck && storageRows(rest).length > 0 }));
+        const openAccess = openAccessOf(r);
+        const rowsTickable = storage.length > 0 && !!all;
+        // Refused only for ticks: a dry run with them confirmed runs the other checks (nothing applies).
+        const recheck = !!(r.error && (rowsTickable || openAccess) && (storage.length === 0 || rowsTickable));
+        const again = recheck ? validateSetup(asked, { storageAll: rowsTickable ? all : undefined, openAccess: openAccess?.token }) : Promise.resolve(r);
+        // Ticks again after the confirmed dry run: the configuration moved in between.
+        return again.then((rest) => ({ rest, storage, openAccess, moved: recheck && (storageRows(rest).length > 0 || openAccessOf(rest) !== null) }));
       })
       .then(
-        ({ rest, storage, moved }) =>
-          show(moved ? { kind: 'failed', text: SETUP_TEXT.reviewMoved } : rest.error ? { kind: 'failed', text: rest.error } : { kind: 'ready', changes: rest.changes ?? [], bootstrapKeysSign: rest.bootstrap_keys_sign !== false, storage }),
+        ({ rest, storage, openAccess, moved }) =>
+          show(moved ? { kind: 'failed', text: SETUP_TEXT.reviewMoved } : rest.error ? { kind: 'failed', text: rest.error } : { kind: 'ready', changes: rest.changes ?? [], bootstrapKeysSign: rest.bootstrap_keys_sign !== false, storage, openAccess }),
         (e) => show({ kind: 'failed', text: plainError(e, 'The proxy could not check what changes.').text }),
       );
     return () => {

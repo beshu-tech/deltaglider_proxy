@@ -91,7 +91,7 @@ export interface S3Facts {
 }
 
 const credentialed = (s: S3Facts) => s.iamUsers.length > 0 || s.pair !== null;
-const OPEN = 'Anyone who can reach the proxy can read, write and delete every object';
+const OPEN = 'Anyone who can reach the proxy can read, write and delete every object, and create and delete buckets';
 
 /** The Signing row: the server's rule (empty_iam_outcome; IAM users win over the pair). */
 export function signingState(s: S3Facts): { value: string; tone: 'ok' | 'warn' | 'bad'; below: string } {
@@ -111,7 +111,7 @@ export function authModeEffect(to: AuthMode, s: S3Facts): string {
   if (to === 'none') {
     return credentialed(s)
       ? `Nothing changes now: signing stays required while IAM users or bootstrap credentials exist. When the last IAM user and the bootstrap credentials are gone, the proxy checks no S3 request. ${OPEN}`
-      : 'The proxy checks no S3 request. Anyone who can reach it can read, write and delete every object';
+      : 'The proxy checks no S3 request. Anyone who can reach it can read, write and delete every object, and create and delete buckets';
   }
   return credentialed(s)
     ? 'Nothing changes now: signing stays required while IAM users or bootstrap credentials exist. When the last of them is gone, the proxy refuses every S3 request instead of opening to everyone'
@@ -182,7 +182,7 @@ export function removeBootstrapText(s: S3Facts): string {
       keep,
     ].join('. ');
   }
-  if (s.authMode === 'none') return `Open access is set and no IAM user exists, so after this the proxy checks no S3 request. Anyone who can reach it can read, write and delete every object. ${keep}`;
+  if (s.authMode === 'none') return `Open access is set and no IAM user exists, so after this the proxy checks no S3 request. Anyone who can reach it can read, write and delete every object, and create and delete buckets. ${keep}`;
   return `No IAM user exists, so after this the proxy refuses every S3 request until you add an IAM user or set bootstrap credentials again. ${keep}`;
 }
 

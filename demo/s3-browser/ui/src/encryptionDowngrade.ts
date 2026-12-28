@@ -1,5 +1,6 @@
 // A refused change that turns encryption off: the server lists each subject, the UI says it in plain words. No React.
 import { storageGroupTitle, storageRows, storageText, type StorageChange } from './storageChange';
+import { openAccessOf, openAccessSentence, type OpenAccessChange } from './openAccess';
 
 /** One downgrade that the server refused for lack of a confirmation. `subject` is the token that the confirm header carries. */
 export interface EncryptionDowngrade {
@@ -32,10 +33,11 @@ export function downgradeText(list: EncryptionDowngrade[], storage: StorageChang
 }
 
 /** A refusal body whose text is the plain sentences when the server listed rows: the raw text names a header and a CLI flag. */
-export function withPlainDowngrades<T extends { error?: string; encryption_downgrades?: EncryptionDowngrade[]; storage_changes?: StorageChange[] }>(body: T): T {
+export function withPlainDowngrades<T extends { error?: string; encryption_downgrades?: EncryptionDowngrade[]; storage_changes?: StorageChange[]; open_access?: OpenAccessChange }>(body: T): T {
   const list = Array.isArray(body.encryption_downgrades) ? body.encryption_downgrades : [];
   const rows = storageRows(body);
-  if (list.length === 0 && rows.length === 0) return body;
-  const text = [list.length > 0 ? downgradeText(list, rows) : '', rows.length > 0 ? storageText(rows) : ''].filter(Boolean).join(' ');
+  const open = openAccessOf(body);
+  if (list.length === 0 && rows.length === 0 && !open) return body;
+  const text = [open ? `${openAccessSentence(open)}.` : '', list.length > 0 ? downgradeText(list, rows) : '', rows.length > 0 ? storageText(rows) : ''].filter(Boolean).join(' ');
   return { ...body, error: text };
 }

@@ -44,8 +44,10 @@ import {
   validateFullIamYaml,
   applyFullIamYaml,
   isStaleVersion,
+  type IamImportPlan,
   type IamImportSummary,
 } from '../adminApi';
+import { StorageAskCancelled } from '../confirmBroker';
 import { useColors } from '../ThemeContext';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import { plainError, type PlainError } from '../plainError';
@@ -104,7 +106,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<PlainError | null>(null);
   const { copy, copied } = useCopyToClipboard();
-  const [preview, setPreview] = useState<IamImportSummary | null>(null);
+  const [preview, setPreview] = useState<IamImportPlan | null>(null);
   const [applied, setApplied] = useState<IamImportSummary | null>(null);
   const appliedRef = useRef(false);
 
@@ -165,6 +167,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
     try {
       setPreview(await validateFullIamYaml(yaml));
     } catch (e) {
+      if (e instanceof StorageAskCancelled) return;
       setError(plainError(e, 'The proxy could not validate the IAM YAML. Try again.'));
     } finally {
       setLoading(false);
@@ -175,10 +178,11 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
     setError(null);
     setLoading(true);
     try {
-      const res = await applyFullIamYaml(yaml, preview?.version);
+      const res = await applyFullIamYaml(yaml, preview?.version, preview?.confirm);
       setApplied(res);
       appliedRef.current = true;
     } catch (e) {
+      if (e instanceof StorageAskCancelled) return;
       if (isStaleVersion(e)) {
         setPreview(null);
         setError({ text: 'The users, groups, providers or mapping rules changed after the check, so nothing was saved. Check the YAML again.' });

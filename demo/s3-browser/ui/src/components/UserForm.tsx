@@ -5,6 +5,7 @@ import { message } from '../toast';
 import { ThunderboltOutlined, CheckCircleFilled, MinusCircleFilled, CrownFilled } from '@ant-design/icons';
 import { isStaleVersion, type IamUser, type IamPermission, type CreateUserRequest, type UpdateUserRequest } from '../adminApi';
 import { useCreateUser, useUpdateUser, useDeleteUser } from '../queries/users';
+import { StorageAskCancelled } from '../confirmBroker';
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useGroups } from '../queries/groups';
 import { useSignedInKey } from '../queries/config';
@@ -210,6 +211,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       await deleteUserMutation.mutateAsync({ id: user.id, version });
       onDeleted?.();
     } catch (e) {
+      if (e instanceof StorageAskCancelled) return;
       if (isGone(e)) {
         message.error(goneText('user'));
         onDeleted?.();
