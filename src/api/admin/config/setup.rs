@@ -409,6 +409,7 @@ async fn run_setup(
                 conversions: Vec::new(),
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                open_access: None,
                 storage: None,
             },
         ),

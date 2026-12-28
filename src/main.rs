@@ -139,6 +139,10 @@ enum ConfigCommand {
         /// Repeat for several tokens.
         #[arg(long = "confirm-storage-change", value_name = "TOKEN")]
         confirm_storage_change: Vec<String>,
+        /// Confirm that the apply gives S3 requests with no key more access:
+        /// the token that the refusal names (`open`, `open-without-users`).
+        #[arg(long = "confirm-open-access", value_name = "TOKEN")]
+        confirm_open_access: Option<String>,
     },
     /// Validate a config file without applying or hitting a server.
     ///
@@ -249,6 +253,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     confirm_key_removal,
                     confirm_encryption_downgrade,
                     confirm_storage_change,
+                    confirm_open_access,
                 } => {
                     let mut opts = AdminClientOpts::default();
                     if let Some(s) = server.as_deref() {
@@ -261,6 +266,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         key_removal: confirm_key_removal.clone(),
                         encryption_downgrade: confirm_encryption_downgrade.clone(),
                         storage_change: confirm_storage_change.clone(),
+                        open_access: confirm_open_access.clone(),
                     };
                     apply(file, opts, &confirm)
                 }

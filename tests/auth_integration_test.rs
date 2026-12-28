@@ -4527,16 +4527,22 @@ async fn review_b1_authentication_none_applies_at_once() {
         .await;
     let ep = server.endpoint();
     let admin = admin_http_client(&ep).await;
-    for body in [
-        json!({ "authentication": "none" }),
-        json!({ "iam_users": [] }),
+    for (body, token) in [
+        (json!({ "authentication": "none" }), "open-without-users"),
+        (json!({ "iam_users": [] }), "open"),
     ] {
-        let resp = admin
-            .put(format!("{ep}/_/api/admin/config/section/access"))
-            .json(&body)
+        let put = |confirm: Option<&str>| {
+            let req = admin
+                .put(format!("{ep}/_/api/admin/config/section/access"))
+                .json(&body);
+            match confirm {
+                Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+                None => req,
+            }
             .send()
-            .await
-            .unwrap();
+        };
+        assert_open_access_refusal(put(None).await.unwrap(), token).await;
+        let resp = put(Some(token)).await.unwrap();
         assert!(
             resp.status().is_success(),
             "{body}: {}",
@@ -4548,6 +4554,280 @@ async fn review_b1_authentication_none_applies_at_once() {
         put.is_success() && mode == "open",
         "`authentication: none` did not apply: unsigned PUT {put}, whoami mode {mode:?}"
     );
+}
+
+// ============================================================================
+// A config change that lets anonymous S3 requests do more needs the
+// `x-dgp-confirm-open-access` token that its refusal names.
+// ============================================================================
+
+const OPEN_ACCESS_HEADER: &str = "x-dgp-confirm-open-access";
+const OPEN_AK: &str = "AKIAOPENACCESSBOOT01";
+const OPEN_SK: &str = "open-access-bootstrap-secret-000000001";
+const OPEN_ACCESS_YAML: &str =
+    "authentication: none\naccess_key_id: \"\"\nsecret_access_key: \"\"\n";
+
+/// The refusal names the token, the before and after levels, and the header.
+async fn assert_open_access_refusal(resp: reqwest::Response, token: &str) {
+    let status = resp.status();
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        status == StatusCode::UNPROCESSABLE_ENTITY || status == StatusCode::CONFLICT,
+        "no refusal: {status} {body}"
+    );
+    assert_eq!(body["open_access"]["token"], token, "{body}");
+    let text = body.to_string();
+    assert!(text.contains(OPEN_ACCESS_HEADER), "{body}");
+}
+
+async fn assert_s3_closed(server: &TestServer, key: &str) {
+    let (put, mode) = unsigned_put_status_and_mode(server, key).await;
+    assert!(!put.is_success() && mode != "open", "{put} {mode}");
+}
+
+async fn assert_s3_open(server: &TestServer, key: &str) {
+    let (put, mode) = unsigned_put_status_and_mode(server, key).await;
+    assert!(put.is_success() && mode == "open", "{put} {mode}");
+}
+
+/// Section path: clearing the bootstrap pair under `authentication: none`
+/// is refused by the dry run and the apply until the token comes.
+#[tokio::test]
+async fn open_access_section_change_needs_its_token() {
+    let server = TestServer::builder().auth(OPEN_AK, OPEN_SK).build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let body = json!({
+        "authentication": "none",
+        "access_key_id": "",
+        "secret_access_key": "",
+    });
+    let send = |path: &str, confirm: Option<&str>| {
+        let url = format!("{ep}/_/api/admin/config/section/access{path}");
+        let req = if path.is_empty() {
+            admin.put(url)
+        } else {
+            admin.post(url)
+        }
+        .json(&body);
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    assert_open_access_refusal(send("/validate", None).await.unwrap(), "open").await;
+    assert_open_access_refusal(send("", None).await.unwrap(), "open").await;
+    assert_open_access_refusal(send("", Some("open-without-users")).await.unwrap(), "open").await;
+    assert_s3_closed(&server, "s1.txt").await;
+    let ok = send("", Some("open")).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_s3_open(&server, "s2.txt").await;
+}
+
+/// Removing the bootstrap pair while `authentication: none` is set opens S3:
+/// the removal is refused (409, with the token) until the token comes.
+#[tokio::test]
+async fn open_access_bootstrap_removal_needs_its_token() {
+    let server = TestServer::builder()
+        .auth(OPEN_AK, OPEN_SK)
+        .extra_yaml_section("access", "authentication: none\n")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    assert_s3_closed(&server, "b0.txt").await;
+    let remove = |confirm: Option<&str>| {
+        let req = admin.delete(format!("{ep}/_/api/admin/config/bootstrap-credentials"));
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    let refused = remove(None).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_open_access_refusal(refused, "open").await;
+    assert_s3_closed(&server, "b1.txt").await;
+    let ok = remove(Some("open")).await.unwrap();
+    assert_eq!(ok.status(), StatusCode::OK, "{}", ok.text().await.unwrap());
+    assert_s3_open(&server, "b2.txt").await;
+}
+
+/// The running config as YAML with `authentication: none` and no bootstrap pair.
+async fn exported_open_document(admin: &reqwest::Client, ep: &str) -> String {
+    let exported = admin
+        .get(format!("{ep}/_/api/admin/config/export"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(&exported).unwrap();
+    doc.as_mapping_mut().unwrap().insert(
+        "access".into(),
+        serde_yaml::from_str(OPEN_ACCESS_YAML).unwrap(),
+    );
+    serde_yaml::to_string(&doc).unwrap()
+}
+
+/// Document path (the YAML import dialog): validate and apply refuse the
+/// document until the token comes.
+#[tokio::test]
+async fn open_access_document_change_needs_its_token() {
+    let server = TestServer::builder().auth(OPEN_AK, OPEN_SK).build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let yaml = exported_open_document(&admin, &ep).await;
+    let send = |op: &str, confirm: Option<&str>| {
+        let req = admin
+            .post(format!("{ep}/_/api/admin/config/{op}"))
+            .json(&json!({ "yaml": yaml }));
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    assert_open_access_refusal(send("validate", None).await.unwrap(), "open").await;
+    assert_open_access_refusal(send("apply", None).await.unwrap(), "open").await;
+    assert_s3_closed(&server, "d1.txt").await;
+    let ok = send("validate", Some("open")).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    let ok = send("apply", Some("open")).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_s3_open(&server, "d2.txt").await;
+}
+
+/// Restore path: a backup whose config opens access is refused until the
+/// token comes. A config-only restore keeps the live users (none here).
+#[tokio::test]
+async fn open_access_restore_needs_its_token() {
+    let server = TestServer::builder().auth(OPEN_AK, OPEN_SK).build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let zip = admin
+        .get(format!("{ep}/_/api/admin/backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let zip = common::edited_backup(&zip, |name, bytes| {
+        if name == "secrets.json" {
+            let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            v.as_object_mut().unwrap().remove("access");
+            return serde_json::to_vec(&v).unwrap();
+        }
+        if name != "config.yaml" {
+            return bytes;
+        }
+        let mut doc: serde_yaml::Value = serde_yaml::from_slice(&bytes).unwrap();
+        doc.as_mapping_mut().unwrap().insert(
+            "access".into(),
+            serde_yaml::from_str(OPEN_ACCESS_YAML).unwrap(),
+        );
+        serde_yaml::to_string(&doc).unwrap().into_bytes()
+    });
+    let restore = |confirm: Option<&str>| {
+        let req = admin
+            .post(format!("{ep}/_/api/admin/backup?mode=config-only"))
+            .header("content-type", "application/zip")
+            .body(zip.clone());
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    assert_open_access_refusal(restore(None).await.unwrap(), "open").await;
+    assert_s3_closed(&server, "r1.txt").await;
+    let ok = restore(Some("open")).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_s3_open(&server, "r2.txt").await;
+}
+
+/// An anonymous LIST of the test bucket.
+async fn anonymous_list_status(server: &TestServer) -> StatusCode {
+    reqwest::Client::new()
+        .get(format!(
+            "{}/{}?list-type=2",
+            server.endpoint(),
+            server.bucket()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Setup path: the wizard's public bucket lets anyone read it, so the dry
+/// run and the apply ask, with the bucket in the refusal.
+#[tokio::test]
+async fn open_access_setup_public_bucket_needs_its_token() {
+    let server = TestServer::builder().auth(OPEN_AK, OPEN_SK).build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let bucket = server.bucket().to_string();
+    let send = |op: &str, confirm: Option<String>| {
+        let req = admin
+            .post(format!("{ep}/_/api/admin/config/{op}"))
+            .json(&json!({ "public_bucket": bucket }));
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    let refused = send("setup/validate", None).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: serde_json::Value = refused.json().await.unwrap();
+    assert_eq!(
+        body["open_access"]["public"],
+        json!([{ "bucket": bucket, "prefix": "" }]),
+        "{body}"
+    );
+    let token = body["open_access"]["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("public@"), "{token}");
+    assert_open_access_refusal(send("setup", None).await.unwrap(), &token).await;
+    assert_eq!(anonymous_list_status(&server).await, StatusCode::FORBIDDEN);
+    let ok = send("setup", Some(token)).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_eq!(anonymous_list_status(&server).await, StatusCode::OK);
+}
+
+/// Admission path: a new `allow-anonymous` block asks; its effect is not computed.
+#[tokio::test]
+async fn open_access_admission_block_needs_its_token() {
+    let server = TestServer::builder().auth(OPEN_AK, OPEN_SK).build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let body = json!({ "blocks": [{
+        "name": "anonymous-list",
+        "match": { "bucket": server.bucket() },
+        "action": "allow-anonymous",
+    }]});
+    let send = |confirm: Option<String>| {
+        let req = admin
+            .put(format!("{ep}/_/api/admin/config/section/admission"))
+            .json(&body);
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    let refused = send(None).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let v: serde_json::Value = refused.json().await.unwrap();
+    assert_eq!(v["open_access"]["admission"], true, "{v}");
+    let token = v["open_access"]["token"].as_str().unwrap().to_string();
+    assert_eq!(anonymous_list_status(&server).await, StatusCode::FORBIDDEN);
+    let ok = send(Some(token)).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_eq!(anonymous_list_status(&server).await, StatusCode::OK);
 }
 
 // ============================================================================

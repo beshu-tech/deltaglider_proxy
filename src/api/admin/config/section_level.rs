@@ -137,6 +137,9 @@ pub struct SectionApplyResponse {
     /// `storage_confirm_all`): every row must be confirmed.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub storage: Option<crate::config::StorageRefusal>,
+    /// More access for requests with no key that a refused change gives and no confirmation covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_access: Option<crate::config::OpenAccessChange>,
 }
 
 /// Build an early-return rejection response for the section endpoints.
@@ -154,6 +157,7 @@ fn reject(status: StatusCode, error: impl Into<String>) -> Response {
         Json(SectionApplyResponse {
             atomic_writes: None,
             encryption_downgrades: Vec::new(),
+            open_access: None,
             storage: None,
             ok: false,
             existing_warnings: Vec::new(),
@@ -368,6 +372,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             let body = SectionApplyResponse {
                 atomic_writes: r.details.map(|d| *d),
                 encryption_downgrades: r.downgrades.into_vec(),
+                open_access: r.open_access.map(|c| *c),
                 storage: r.storage.map(|s| *s),
                 ok: false,
                 warnings,
@@ -392,6 +397,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             let body = SectionApplyResponse {
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                open_access: None,
                 storage: None,
                 ok: true,
                 warnings: [w.preserve, w.env, w.check_new, w.preview].concat(),
@@ -432,6 +438,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             let body = SectionApplyResponse {
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                open_access: None,
                 storage: None,
                 ok: true,
                 warnings: [w.preserve, w.env, w.check_new, w.transition]

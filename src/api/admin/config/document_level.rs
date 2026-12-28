@@ -81,6 +81,9 @@ pub struct ConfigValidateResponse {
     /// `storage_confirm_all`): every row must be confirmed.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub storage: Option<crate::config::StorageRefusal>,
+    /// More access for requests with no key that a refused change gives and no confirmation covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_access: Option<crate::config::OpenAccessChange>,
 }
 
 #[derive(Serialize)]
@@ -126,6 +129,9 @@ pub struct ConfigApplyResponse {
     /// `storage_confirm_all`): every row must be confirmed.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub storage: Option<crate::config::StorageRefusal>,
+    /// More access for requests with no key that a refused change gives and no confirmation covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_access: Option<crate::config::OpenAccessChange>,
 }
 
 /// Query params shared by `/config/export` and `/config/defaults`.
@@ -466,27 +472,32 @@ fn rejection_warnings(stage: Stage, w: Warnings) -> Vec<String> {
 /// The `/config/validate` body of a write outcome.
 fn shape_validate(result: WriteResult) -> Response {
     let WriteResult { outcome, refs } = result;
-    let refused = |status, error, warnings, atomic_writes, encryption_downgrades, storage| {
-        let body = ConfigValidateResponse {
-            atomic_writes,
-            encryption_downgrades,
-            storage,
-            ok: false,
-            warnings,
-            existing_warnings: Vec::new(),
-            error: Some(error),
-            conversions: Vec::new(),
+    let refused =
+        |status, error, warnings, atomic_writes, (encryption_downgrades, storage, open_access)| {
+            let body = ConfigValidateResponse {
+                atomic_writes,
+                encryption_downgrades,
+                storage,
+                open_access,
+                ok: false,
+                warnings,
+                existing_warnings: Vec::new(),
+                error: Some(error),
+                conversions: Vec::new(),
+            };
+            write::respond(status, body, &refs, None)
         };
-        write::respond(status, body, &refs, None)
-    };
     match outcome {
         Outcome::Rejected(r) => refused(
             r.status,
             r.error,
             rejection_warnings(r.stage, *r.warnings),
             r.details.map(|d| *d),
-            r.downgrades.into_vec(),
-            r.storage.map(|s| *s),
+            (
+                r.downgrades.into_vec(),
+                r.storage.map(|s| *s),
+                r.open_access.map(|c| *c),
+            ),
         ),
         Outcome::Validated {
             warnings: w,
@@ -496,6 +507,7 @@ fn shape_validate(result: WriteResult) -> Response {
             let body = ConfigValidateResponse {
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                open_access: None,
                 storage: None,
                 ok: true,
                 warnings: [w.check_new, w.preserve, w.env].concat(),
@@ -511,8 +523,7 @@ fn shape_validate(result: WriteResult) -> Response {
             "internal: a dry run applied".to_string(),
             Vec::new(),
             None,
-            Vec::new(),
-            None,
+            (Vec::new(), None, None),
         ),
     }
 }
@@ -591,6 +602,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
     let refused = |error: String, warnings: Vec<String>| ConfigApplyResponse {
         atomic_writes: None,
         encryption_downgrades: Vec::new(),
+        open_access: None,
         storage: None,
         applied: false,
         persisted: false,
@@ -625,6 +637,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
             resp.atomic_writes = r.details.map(|d| *d);
             resp.encryption_downgrades = r.downgrades.into_vec();
             resp.storage = r.storage.map(|s| *s);
+            resp.open_access = r.open_access.map(|c| *c);
             (r.status, resp)
         }
         Outcome::Applied {
@@ -651,6 +664,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
             let resp = ConfigApplyResponse {
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
+                open_access: None,
                 storage: None,
                 applied: true,
                 persisted,

@@ -472,6 +472,8 @@ pub struct ApplyConfirmations {
     pub encryption_downgrade: Vec<String>,
     /// Storage rows that the apply may change (`--confirm-storage-change`).
     pub storage_change: Vec<String>,
+    /// The token of a change that gives requests with no key more access (`--confirm-open-access`).
+    pub open_access: Option<String>,
 }
 
 pub fn apply(input: &str, opts: AdminClientOpts, confirm: &ApplyConfirmations) -> i32 {
@@ -543,6 +545,9 @@ async fn apply_async(
             confirm.storage_change.join(","),
         );
     }
+    if let Some(token) = &confirm.open_access {
+        req = req.header(crate::config::CONFIRM_OPEN_ACCESS_HEADER, token);
+    }
     let resp = req
         .send()
         .await
@@ -609,6 +614,9 @@ async fn apply_async(
         .unwrap_or(false);
 
     if !status.is_success() || !applied {
+        if let Some(token) = body.pointer("/open_access/token").and_then(|v| v.as_str()) {
+            eprintln!("to confirm the access change, run again with --confirm-open-access {token}");
+        }
         let error = admin_error_text(&body).unwrap_or("(no error message)");
         return Err(CliError::Rejected(format!("{status}: {error}")));
     }

@@ -13,6 +13,10 @@ pub use encryption_state::{
     CONFIRM_ENCRYPTION_DOWNGRADE_HEADER, DEFAULT_ROUTE_SUBJECT,
 };
 mod keys;
+mod open_access;
+pub use open_access::{
+    AnonymousAccess, OpenAccessChange, PublicScope, UsersAfter, CONFIRM_OPEN_ACCESS_HEADER,
+};
 mod storage_changes;
 pub(crate) use keys::*;
 pub use storage_changes::{

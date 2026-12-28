@@ -140,6 +140,8 @@ pub(super) struct ConfigWrite<'a> {
     pub extra_env: &'a ScrubMap,
     /// The storage-change gate. Private: [`ConfigWrite::new`] is the one constructor.
     judge: super::StorageJudge,
+    /// A backup restore that writes iam.json after this config (the open-access gate asks then).
+    iam_restored: bool,
 }
 
 impl<'a> ConfigWrite<'a> {
@@ -157,7 +159,14 @@ impl<'a> ConfigWrite<'a> {
             headers,
             extra_env,
             judge,
+            iam_restored: false,
         }
+    }
+
+    /// The write of a backup restore; `writes_users`: it writes iam.json after the config.
+    pub(super) fn restoring_users(mut self, writes_users: bool) -> Self {
+        self.iam_restored = writes_users;
+        self
     }
 }
 
@@ -218,6 +227,8 @@ pub(super) struct Rejection {
     /// The storage rows; every surface puts them in its body as
     /// `storage_changes` and `storage_confirm_all`.
     pub storage: Option<Box<crate::config::StorageRefusal>>,
+    /// More access for requests with no key; every surface puts it in its body as `open_access`.
+    pub open_access: Option<Box<crate::config::OpenAccessChange>>,
 }
 
 impl Rejection {
@@ -231,6 +242,7 @@ impl Rejection {
             details: None,
             downgrades: Box::default(),
             storage: None,
+            open_access: None,
         }
     }
 }
@@ -302,7 +314,14 @@ pub(super) async fn run(
                     write.headers,
                     true,
                     crate::config::env_template::FrozenWriter::Request,
-                    Some(&write.judge),
+                    super::transition::Judges {
+                        storage: Some(&write.judge),
+                        open_access: Some(super::transition::OpenAccessGate::of(
+                            &state.iam_state,
+                            write.iam_restored,
+                            write.headers,
+                        )),
+                    },
                 )
                 .await,
             ) {
@@ -316,6 +335,7 @@ pub(super) async fn run(
                     details: e.details.map(Box::new),
                     downgrades: e.downgrades.into_boxed_slice(),
                     storage: e.storage,
+                    open_access: e.open_access,
                 }),
                 Ok(()) => match dry_run_gates(state, &old, &p.new_cfg).await {
                     Err(e) => Outcome::Rejected(Rejection {
@@ -327,6 +347,7 @@ pub(super) async fn run(
                         details: e.details.map(Box::new),
                         downgrades: e.downgrades.into_boxed_slice(),
                         storage: e.storage,
+                        open_access: e.open_access,
                     }),
                     Ok(conversions) => {
                         if write.surface.section().is_some() {
@@ -578,6 +599,7 @@ async fn commit_locked(
         headers,
         restoring: false,
         judge: &write.judge,
+        iam_restored: write.iam_restored,
     };
     // Before the transition: nothing is changed yet.
     let rules_free = match running_rules {
@@ -609,6 +631,7 @@ async fn commit_locked(
                 details: e.details.map(Box::new),
                 downgrades: e.downgrades.into_boxed_slice(),
                 storage: e.storage,
+                open_access: e.open_access,
             });
         }
     };
@@ -740,6 +763,7 @@ pub(super) fn prepare_with_refs(
                 details: None,
                 downgrades: Box::default(),
                 storage: None,
+                open_access: None,
             })
         };
     }
@@ -1108,6 +1132,7 @@ where
                         e.status = r.status;
                         e.downgrades = r.downgrades.into_vec();
                         e.storage = r.storage;
+                        e.open_access = r.open_access;
                         InternalRefusal::Transition(Box::new(e))
                     }
                     _ => InternalRefusal::Invalid {
@@ -1211,6 +1236,7 @@ pub(crate) async fn put_back_config(
             headers: &back_headers,
             restoring: true,
             judge: &judge,
+            iam_restored: false,
         };
         match super::apply_config_transition(ctx, &mut cfg, snapshot).await {
             Ok(report) => {
@@ -1260,6 +1286,8 @@ pub(crate) struct RestoreWrite<'a> {
     pub iam_mode_seen: crate::config_sections::IamMode,
     /// Whether the restore keeps the bind settings of this node over those of the backup.
     pub keep_node_settings: bool,
+    /// The restore writes iam.json after the config: the open-access gate cannot know the users.
+    pub writes_users: bool,
 }
 
 /// Which step of [`run_restore`] refused.
@@ -1280,6 +1308,7 @@ pub(crate) struct RestoreRefusal {
     pub error: String,
     pub downgrades: Vec<crate::config::EncryptionDowngrade>,
     pub storage: Option<crate::config::StorageRefusal>,
+    pub open_access: Option<Box<crate::config::OpenAccessChange>>,
 }
 
 /// Why [`run_restore`] did not commit.
@@ -1420,6 +1449,7 @@ fn refused_restore_write(step: RestoreStep, r: Rejection, refs: &ScrubMap) -> Re
         error: crate::config::scrub_env_values(&r.error, refs),
         downgrades: r.downgrades.into_vec(),
         storage,
+        open_access: r.open_access,
     })
 }
 
@@ -1434,6 +1464,7 @@ pub(crate) async fn run_restore(
     edit: Option<impl FnOnce(&mut Config)>,
 ) -> Result<RestoreCommitted, RestoreWriteError> {
     let headers = write.headers;
+    let writes_users = write.writes_users;
     let mut refs = ScrubMap::new();
     let mut discoveries = Vec::new();
     let no_env = ScrubMap::new();
@@ -1447,6 +1478,7 @@ pub(crate) async fn run_restore(
             error: error.to_string(),
             downgrades: Vec::new(),
             storage: None,
+            open_access: None,
         })
     };
     if cfg.env_refs != *write.env_refs_seen {
@@ -1488,6 +1520,7 @@ pub(crate) async fn run_restore(
             extra_env,
             super::StorageJudge::judged(),
         )
+        .restoring_users(writes_users)
     });
     let secrets_write = ConfigWrite::new(
         Surface::Internal {
@@ -1498,7 +1531,8 @@ pub(crate) async fn run_restore(
         Some(headers),
         &no_env,
         super::StorageJudge::judged(),
-    );
+    )
+    .restoring_users(writes_users);
     let new_iam_mode = prepared.new_cfg.iam_mode;
     // Step 3: ONE judged transition, then the file write.
     let commit_write = doc_write.as_ref().unwrap_or(&secrets_write);
@@ -1614,6 +1648,7 @@ async fn roll_back(
         headers: &back_headers,
         restoring: true,
         judge: &judge,
+        iam_restored: false,
     };
     match super::apply_config_transition(ctx, cfg, old).await {
         Ok(report) => discoveries.extend(report.discovery),

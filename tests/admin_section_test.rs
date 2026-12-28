@@ -1076,19 +1076,19 @@ async fn section_put_storage_public_shorthand_expands_on_apply() {
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
 
-    let resp = admin
-        .put(format!(
-            "{}/_/api/admin/config/section/storage",
-            server.endpoint()
-        ))
-        .json(&json!({
-            "buckets": {
-                "shortcut": { "public": true }
-            }
-        }))
-        .send()
-        .await
-        .unwrap();
+    let resp = common::open_access_confirmed(|| {
+        admin
+            .put(format!(
+                "{}/_/api/admin/config/section/storage",
+                server.endpoint()
+            ))
+            .json(&json!({
+                "buckets": {
+                    "shortcut": { "public": true }
+                }
+            }))
+    })
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
 
     // Field-level GET shows the expanded form (matches the server's

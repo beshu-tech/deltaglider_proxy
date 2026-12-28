@@ -26,12 +26,12 @@ async fn sections(admin: &reqwest::Client, ep: &str) -> Value {
 }
 
 async fn setup(admin: &reqwest::Client, ep: &str, path: &str, body: Value) -> (StatusCode, Value) {
-    let resp = admin
-        .post(format!("{ep}/_/api/admin/config/{path}"))
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
+    let resp = crate::common::open_access_confirmed(|| {
+        admin
+            .post(format!("{ep}/_/api/admin/config/{path}"))
+            .json(&body)
+    })
+    .await;
     let status = resp.status();
     (status, resp.json().await.unwrap_or(Value::Null))
 }

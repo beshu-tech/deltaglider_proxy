@@ -27,6 +27,8 @@ pub(crate) enum TransitionCtx<'a> {
         restoring: bool,
         /// The storage-change gate of the write.
         judge: &'a super::StorageJudge,
+        /// A backup restore that writes iam.json after this config: the users after it are unknown.
+        iam_restored: bool,
     },
     /// A background task (the migrate stage/flip via `ConfigMutator`). It
     /// has the engine, the backend gates and nothing else, so it SKIPS the
@@ -113,6 +115,8 @@ pub(crate) struct TransitionError {
     pub downgrades: Vec<crate::config::EncryptionDowngrade>,
     /// The storage rows of the refusal (`storage_changes`, `storage_confirm_all`).
     pub storage: Option<Box<crate::config::StorageRefusal>>,
+    /// More access for requests with no key that no confirmation covers (`open_access`).
+    pub open_access: Option<Box<crate::config::OpenAccessChange>>,
 }
 
 impl TransitionError {
@@ -124,6 +128,7 @@ impl TransitionError {
             details: None,
             downgrades: Vec::new(),
             storage: None,
+            open_access: None,
         }
     }
 }
@@ -137,6 +142,7 @@ impl From<String> for TransitionError {
             details: None,
             downgrades: Vec::new(),
             storage: None,
+            open_access: None,
         }
     }
 }
@@ -151,6 +157,7 @@ impl From<crate::coordination::atomicity::AtomicityRefusal> for TransitionError 
             details: Some(r.details()),
             downgrades: Vec::new(),
             storage: None,
+            open_access: None,
         }
     }
 }
@@ -545,6 +552,44 @@ pub(super) struct GateInputs {
     pub writer: crate::config::env_template::FrozenWriter,
     /// The storage-change gate; `None` = not judged.
     pub storage: Option<StorageGate>,
+    /// The open-access gate; `None` = not judged.
+    pub open_access: Option<OpenAccessGate>,
+}
+
+impl std::fmt::Debug for OpenAccessGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenAccessGate")
+            .field("iam_restored", &self.iam_restored)
+            .field("confirmed", &self.confirmed)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The inputs of the open-access gate of one write.
+pub(super) struct OpenAccessGate {
+    /// The running IAM state, read at the gate.
+    pub live: Arc<crate::iam::IamState>,
+    pub iam_restored: bool,
+    /// The tokens of the request's header.
+    pub confirmed: Vec<String>,
+}
+
+impl OpenAccessGate {
+    /// The gate of a forward admin write with the request's `headers`.
+    pub(super) fn of(
+        iam: &crate::iam::SharedIamState,
+        iam_restored: bool,
+        headers: Option<&HeaderMap>,
+    ) -> Self {
+        Self {
+            live: iam.load_full(),
+            iam_restored,
+            confirmed: crate::config::confirmed_subjects(
+                headers,
+                crate::config::CONFIRM_OPEN_ACCESS_HEADER,
+            ),
+        }
+    }
 }
 
 /// The inputs of the storage-change gate of one write.
@@ -580,6 +625,13 @@ impl StorageGate {
     }
 }
 
+/// The judges of a forward admin write; a background change has none.
+#[derive(Default)]
+pub(super) struct Judges<'a> {
+    pub storage: Option<&'a super::StorageJudge>,
+    pub open_access: Option<OpenAccessGate>,
+}
+
 impl GateInputs {
     /// THE builder. `headers` = the request's (`None` for a background
     /// change). `forward` = a forward admin write: only it judges the
@@ -592,7 +644,7 @@ impl GateInputs {
         headers: Option<&HeaderMap>,
         forward: bool,
         writer: crate::config::env_template::FrozenWriter,
-        judge: Option<&super::StorageJudge>,
+        judges: Judges<'_>,
     ) -> Self {
         use crate::config::{confirmed_subjects, CONFIRM_ENCRYPTION_DOWNGRADE_HEADER};
         let judged = |header: &str| forward.then(|| confirmed_subjects(headers, header));
@@ -603,9 +655,11 @@ impl GateInputs {
             downgrades: judged(CONFIRM_ENCRYPTION_DOWNGRADE_HEADER),
             absent,
             writer,
-            storage: judge
+            storage: judges
+                .storage
                 .filter(|_| forward)
                 .map(|j| StorageGate::of(old_cfg, new_cfg, headers, j.own_tokens())),
+            open_access: judges.open_access.filter(|_| forward),
         }
     }
 }
@@ -617,14 +671,17 @@ fn gate_refusal(
     fatal: Vec<String>,
     downgrades: Vec<crate::config::EncryptionDowngrade>,
     storage: Option<crate::config::StorageRefusal>,
+    open_access: Option<crate::config::OpenAccessChange>,
 ) -> TransitionError {
     let unconfirmed_rows = storage.as_ref().map_or(0, |s| {
         s.storage_changes.iter().filter(|r| !r.confirmed).count()
     });
-    let only_rows = fatal.len() == downgrades.len() + unconfirmed_rows;
+    let only_rows =
+        fatal.len() == downgrades.len() + unconfirmed_rows + usize::from(open_access.is_some());
     TransitionError {
         downgrades: if only_rows { downgrades } else { Vec::new() },
         storage: storage.filter(|_| only_rows).map(Box::new),
+        open_access: open_access.filter(|_| only_rows).map(Box::new),
         ..format!("config refused: {}", fatal.join("; ")).into()
     }
 }
@@ -705,8 +762,14 @@ pub(super) fn static_transition_gates(
             .event_delivery
             .destination_gate(&old_cfg.event_delivery),
     );
+    // A change that gives requests with no key more access needs its token confirmed.
+    let open_access = inputs.open_access.as_ref().and_then(|g| {
+        let users = new_cfg.users_after(&g.live, g.iam_restored);
+        new_cfg.open_access_change(old_cfg, &g.live, users, &g.confirmed)
+    });
+    fatal.extend(open_access.iter().map(|c| c.message()));
     if !fatal.is_empty() {
-        return Err(gate_refusal(fatal, downgrades, storage));
+        return Err(gate_refusal(fatal, downgrades, storage, open_access));
     }
     // S8: the boot refuses a sync bucket without DGP_CONFIG_DB_KEY; an apply
     // must not set one up for the next restart either.
@@ -824,12 +887,13 @@ async fn transition_gates(
     // A background change (migrate) confirms nothing; the gates judge
     // forward admin writes only.
     use crate::config::env_template::FrozenWriter;
-    let (headers, forward, writer, judge) = match ctx {
+    let (headers, forward, writer, judges) = match ctx {
         TransitionCtx::Admin {
+            state,
             headers,
             restoring,
             judge,
-            ..
+            iam_restored,
         } => (
             Some(*headers),
             !*restoring,
@@ -838,11 +902,20 @@ async fn transition_gates(
             } else {
                 FrozenWriter::Request
             },
-            Some(*judge),
+            Judges {
+                storage: Some(*judge),
+                open_access: Some(OpenAccessGate::of(
+                    &state.iam_state,
+                    *iam_restored,
+                    Some(*headers),
+                )),
+            },
         ),
-        TransitionCtx::Background { .. } => (None, false, FrozenWriter::MigrateJob, None),
+        TransitionCtx::Background { .. } => {
+            (None, false, FrozenWriter::MigrateJob, Judges::default())
+        }
     };
-    let inputs = GateInputs::gather(app, old_cfg, new_cfg, headers, forward, writer, judge).await;
+    let inputs = GateInputs::gather(app, old_cfg, new_cfg, headers, forward, writer, judges).await;
     static_transition_gates(old_cfg, new_cfg, &inputs)?;
     // A backend host that resolves only to refused addresses would fail
     // every request: refuse the apply that makes one.
@@ -1489,11 +1562,12 @@ mod gate_refusal_tests {
     /// A client that confirms the downgrades must not hide another refusal.
     #[test]
     fn the_list_rides_only_when_downgrades_are_the_sole_refusal() {
-        let sole = gate_refusal(vec![downgrade().message()], vec![downgrade()], None);
+        let sole = gate_refusal(vec![downgrade().message()], vec![downgrade()], None, None);
         assert_eq!(sole.downgrades.len(), 1);
         let mixed = gate_refusal(
             vec![downgrade().message(), "backend 'x' has no key".into()],
             vec![downgrade()],
+            None,
             None,
         );
         assert!(mixed.downgrades.is_empty());
@@ -1514,7 +1588,52 @@ mod keyless_proxy_gate_tests {
             absent: absent.iter().map(|s| s.to_string()).collect(),
             writer: crate::config::env_template::FrozenWriter::Request,
             storage: None,
+            open_access: None,
         }
+    }
+
+    /// The bootstrap pair removed while open access is set: every bucket opens without a key.
+    #[test]
+    fn a_change_that_opens_access_is_refused_until_its_token_is_confirmed() {
+        let pair = crate::iam::AuthConfig {
+            access_key_id: "AKBOOTSTRAPKEY01".into(),
+            secret_access_key: "bootstrap-secret-0123456789".into(),
+        };
+        let mut old = Config {
+            authentication: Some("none".into()),
+            ..Config::default()
+        };
+        old.access_key_id = Some(pair.access_key_id.clone());
+        old.secret_access_key = Some(pair.secret_access_key.clone());
+        let mut new = old.clone();
+        new.access_key_id = None;
+        new.secret_access_key = None;
+        let gated = |confirmed: &[&str]| GateInputs {
+            open_access: Some(super::OpenAccessGate {
+                live: std::sync::Arc::new(crate::iam::IamState::Legacy(pair.clone())),
+                iam_restored: false,
+                confirmed: confirmed.iter().map(|s| s.to_string()).collect(),
+            }),
+            ..inputs(&[])
+        };
+        let e = static_transition_gates(&old, &new, &gated(&[])).expect_err("asks");
+        assert_eq!(e.status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        let change = e.open_access.expect("the change rides in the refusal");
+        assert_eq!(
+            (change.token.as_str(), change.before, change.after),
+            ("open", "closed", "open")
+        );
+        assert!(
+            e.message
+                .contains(crate::config::CONFIRM_OPEN_ACCESS_HEADER),
+            "{}",
+            e.message
+        );
+        static_transition_gates(&old, &new, &gated(&["open-without-users"]))
+            .expect_err("another token");
+        static_transition_gates(&old, &new, &gated(&["open"])).expect("the token confirms it");
+        // Not judged (a rollback, a background change): no refusal.
+        static_transition_gates(&old, &new, &inputs(&[])).expect("not judged");
     }
 
     /// `db-archive` on `local-disk` lists `old-aaa`.
@@ -1789,7 +1908,7 @@ mod storage_gate_tests {
         let mut fatal = Vec::new();
         let mixed = gate(Err("mixed".into()), &[]);
         let storage = judge_storage(&old, &new, &mixed, &mut fatal);
-        let e = gate_refusal(fatal, Vec::new(), storage);
+        let e = gate_refusal(fatal, Vec::new(), storage, None);
         assert!(e.storage.is_none());
         assert!(e.message.contains("mixed"));
     }
@@ -1801,11 +1920,15 @@ mod storage_gate_tests {
         let none = gate(Ok(StorageConfirm::Tokens(Vec::new())), &[]);
         let mut fatal = Vec::new();
         let storage = judge_storage(&old, &new, &none, &mut fatal);
-        assert!(gate_refusal(fatal.clone(), Vec::new(), storage.clone())
-            .storage
-            .is_some());
+        assert!(
+            gate_refusal(fatal.clone(), Vec::new(), storage.clone(), None)
+                .storage
+                .is_some()
+        );
         fatal.push("backend 'x' has no key".into());
-        assert!(gate_refusal(fatal, Vec::new(), storage).storage.is_none());
+        assert!(gate_refusal(fatal, Vec::new(), storage, None)
+            .storage
+            .is_none());
     }
 
     #[test]

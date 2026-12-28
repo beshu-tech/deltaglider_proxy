@@ -370,18 +370,32 @@ async fn test_admission_trace_matches_public_prefix_after_apply() {
     let yaml_path = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(yaml_path.path(), patched).unwrap();
 
-    let apply = common::proxy_binary()
-        .current_dir(std::env::temp_dir())
-        .args([
-            "config",
-            "apply",
-            yaml_path.path().to_str().unwrap(),
-            "--server",
-            &endpoint,
-        ])
-        .env("DGP_BOOTSTRAP_PASSWORD", TEST_PASSWORD)
-        .output()
-        .unwrap();
+    let apply = |confirm: &[&str]| {
+        common::proxy_binary()
+            .current_dir(std::env::temp_dir())
+            .args([
+                "config",
+                "apply",
+                yaml_path.path().to_str().unwrap(),
+                "--server",
+                &endpoint,
+            ])
+            .args(confirm)
+            .env("DGP_BOOTSTRAP_PASSWORD", TEST_PASSWORD)
+            .output()
+            .unwrap()
+    };
+    // A new public prefix needs the token that the refusal prints.
+    let refused = apply(&[]);
+    let stderr = String::from_utf8_lossy(&refused.stderr).to_string();
+    assert_ne!(refused.status.code(), Some(0), "{stderr}");
+    let token = stderr
+        .split("--confirm-open-access ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no token in: {stderr}"))
+        .to_string();
+    let apply = apply(&["--confirm-open-access", &token]);
     assert_eq!(
         apply.status.code(),
         Some(0),

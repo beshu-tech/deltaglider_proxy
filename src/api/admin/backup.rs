@@ -79,6 +79,8 @@ struct ConfirmLists {
     encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     storage: Option<crate::config::StorageRefusal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open_access: Option<crate::config::OpenAccessChange>,
 }
 
 #[derive(Debug)]
@@ -1717,10 +1719,11 @@ async fn import_zip_full_backup(
     })?;
     // Phase B.1: config.yaml and secrets.json, ONE judged write.
     let mut hash_plan = BootstrapRestore::Keep;
+    let writes_users = mode.restores_iam() && parts.iam.is_some();
     let committed = match restore_config(
         &state,
         &headers,
-        mode,
+        (mode, writes_users),
         node_settings,
         parts.yaml,
         parts.secrets.as_ref(),
@@ -1992,7 +1995,7 @@ fn parse_backup_parts(
 async fn restore_config(
     state: &Arc<AdminState>,
     headers: &HeaderMap,
-    mode: ImportMode,
+    (mode, writes_users): (ImportMode, bool),
     node_settings: NodeSettings,
     yaml: Option<String>,
     secrets: Option<&BackupSecrets>,
@@ -2072,6 +2075,7 @@ async fn restore_config(
         env_refs_seen: &running,
         iam_mode_seen,
         keep_node_settings: node_settings == NodeSettings::Keep,
+        writes_users,
     };
     match crate::api::admin::config::run_restore(state, write, edit).await {
         Ok(c) => {
@@ -2142,12 +2146,14 @@ fn refused_restore(
     } else {
         ("apply_config_yaml", "config.yaml")
     };
-    let lists = (!r.downgrades.is_empty() || r.storage.is_some()).then(|| {
-        Box::new(ConfirmLists {
-            encryption_downgrades: r.downgrades,
-            storage: r.storage,
-        })
-    });
+    let lists =
+        (!r.downgrades.is_empty() || r.storage.is_some() || r.open_access.is_some()).then(|| {
+            Box::new(ConfirmLists {
+                encryption_downgrades: r.downgrades,
+                storage: r.storage,
+                open_access: r.open_access.map(|c| *c),
+            })
+        });
     let mut e = import_fail(r.status, stage, context, r.error);
     if !secrets_step {
         e = e.with_upstream_status(r.status);
@@ -3643,6 +3649,14 @@ mod review2_tests {
                 storage_changes: rows,
                 storage_confirm_all: "all@abc".into(),
             }),
+            open_access: Some(Box::new(crate::config::OpenAccessChange {
+                token: "open-unless-restored-users".into(),
+                level: Some("open-unless-restored-users"),
+                before: "closed",
+                after: "open",
+                public: Vec::new(),
+                admission: false,
+            })),
         };
         let resp = refused_restore(refusal, true).into_response();
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -3653,6 +3667,10 @@ mod review2_tests {
         assert_eq!(v["storage_confirm_all"], "all@abc", "{v}");
         assert_eq!(v["storage_changes"][0]["token"], "backend:default", "{v}");
         assert_eq!(v["stage"], "apply_config_yaml");
+        assert_eq!(
+            v["open_access"]["token"], "open-unless-restored-users",
+            "{v}"
+        );
         assert!(v.get("encryption_downgrades").is_none(), "{v}");
         let plain = crate::api::admin::config::RestoreRefusal {
             step: crate::api::admin::config::RestoreStep::Secrets,
@@ -3660,6 +3678,7 @@ mod review2_tests {
             error: "config refused: x".into(),
             downgrades: Vec::new(),
             storage: None,
+            open_access: None,
         };
         let resp = refused_restore(plain, true).into_response();
         let body = axum::body::to_bytes(resp.into_body(), 1 << 20)

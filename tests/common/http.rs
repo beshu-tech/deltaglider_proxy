@@ -35,6 +35,32 @@ pub async fn admin_http_client_with_password(endpoint: &str, password: &str) -> 
     client
 }
 
+/// Send an admin config write; a refusal that names an `open_access` token is
+/// sent again with that token, as the GUI does after the tick.
+pub async fn open_access_confirmed(req: impl Fn() -> reqwest::RequestBuilder) -> reqwest::Response {
+    let resp = req().send().await.unwrap();
+    let status = resp.status();
+    if status != reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        && status != reqwest::StatusCode::CONFLICT
+    {
+        return resp;
+    }
+    let bytes = resp.bytes().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    match body["open_access"]["token"].as_str() {
+        Some(token) => req()
+            .header("x-dgp-confirm-open-access", token)
+            .send()
+            .await
+            .unwrap(),
+        None => ::http::Response::builder()
+            .status(status)
+            .body(bytes)
+            .unwrap()
+            .into(),
+    }
+}
+
 /// A storage-section body that sets the fields of `encryption` on the backend
 /// `default`, as the running config holds it. A `null` field stays in the body
 /// (the server reads it as "clear"); a new `mode` replaces the block.

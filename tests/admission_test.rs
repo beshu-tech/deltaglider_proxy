@@ -89,21 +89,21 @@ async fn test_acceptance_anonymous_get_on_public_bucket_allowed() {
     let admin = admin_http_client(&server.endpoint()).await;
 
     // Configure a public prefix on `mybucket`.
-    let resp = admin
-        .put(format!(
-            "{}/_/api/admin/config/section/storage",
-            server.endpoint()
-        ))
-        .json(&json!({
-            "buckets": {
-                "mybucket": {
-                    "public_prefixes": ["releases/"]
+    let resp = common::open_access_confirmed(|| {
+        admin
+            .put(format!(
+                "{}/_/api/admin/config/section/storage",
+                server.endpoint()
+            ))
+            .json(&json!({
+                "buckets": {
+                    "mybucket": {
+                        "public_prefixes": ["releases/"]
+                    }
                 }
-            }
-        }))
-        .send()
-        .await
-        .unwrap();
+            }))
+    })
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
 
     // Trace confirms admission produces AllowAnonymous.
@@ -176,19 +176,19 @@ async fn test_acceptance_authenticated_put_on_public_bucket_goes_through_auth() 
     let admin = admin_http_client(&server.endpoint()).await;
 
     // Configure public prefix on `mybucket` (same as scenario 1).
-    let resp = admin
-        .put(format!(
-            "{}/_/api/admin/config/section/storage",
-            server.endpoint()
-        ))
-        .json(&json!({
-            "buckets": {
-                "mybucket": { "public_prefixes": ["releases/"] }
-            }
-        }))
-        .send()
-        .await
-        .unwrap();
+    let resp = common::open_access_confirmed(|| {
+        admin
+            .put(format!(
+                "{}/_/api/admin/config/section/storage",
+                server.endpoint()
+            ))
+            .json(&json!({
+                "buckets": {
+                    "mybucket": { "public_prefixes": ["releases/"] }
+                }
+            }))
+    })
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
 
     // Trace: PUT on the public path must Continue (not AllowAnonymous).
@@ -237,19 +237,19 @@ async fn test_chain_rebuilds_on_bucket_policy_hot_reload() {
     assert_eq!(before["admission"]["decision"], "continue");
 
     // Configure a public prefix.
-    admin
-        .put(format!(
-            "{}/_/api/admin/config/section/storage",
-            server.endpoint()
-        ))
-        .json(&json!({
-            "buckets": {
-                "rolling": { "public_prefixes": ["releases/"] }
-            }
-        }))
-        .send()
-        .await
-        .unwrap();
+    common::open_access_confirmed(|| {
+        admin
+            .put(format!(
+                "{}/_/api/admin/config/section/storage",
+                server.endpoint()
+            ))
+            .json(&json!({
+                "buckets": {
+                    "rolling": { "public_prefixes": ["releases/"] }
+                }
+            }))
+    })
+    .await;
 
     // Same trace: chain has rebuilt and the block fires.
     let after: serde_json::Value = admin
@@ -278,19 +278,19 @@ async fn test_trace_parses_path_components_same_as_middleware() {
 
     // Configure a public prefix with a specific bucket case / encoded key
     // to exercise the normalisation edge cases.
-    admin
-        .put(format!(
-            "{}/_/api/admin/config/section/storage",
-            server.endpoint()
-        ))
-        .json(&json!({
-            "buckets": {
-                "parse-bucket": { "public_prefixes": ["deep/path/"] }
-            }
-        }))
-        .send()
-        .await
-        .unwrap();
+    common::open_access_confirmed(|| {
+        admin
+            .put(format!(
+                "{}/_/api/admin/config/section/storage",
+                server.endpoint()
+            ))
+            .json(&json!({
+                "buckets": {
+                    "parse-bucket": { "public_prefixes": ["deep/path/"] }
+                }
+            }))
+    })
+    .await;
 
     // Trace with a mixed-case bucket and percent-encoded key.
     let trace: serde_json::Value = admin
@@ -354,12 +354,12 @@ async fn apply_admission_yaml(
     root.insert("admission".into(), frag_admission);
     let merged = serde_yaml::to_string(&base).unwrap();
 
-    let resp = admin
-        .post(format!("{}/_/api/admin/config/apply", endpoint))
-        .json(&json!({ "yaml": merged }))
-        .send()
-        .await
-        .unwrap();
+    let resp = common::open_access_confirmed(|| {
+        admin
+            .post(format!("{}/_/api/admin/config/apply", endpoint))
+            .json(&json!({ "yaml": merged }))
+    })
+    .await;
     let status = resp.status();
     let text = resp.text().await.unwrap();
     assert_eq!(
@@ -663,12 +663,12 @@ admission:
     // Note: we POST `exported` directly here (not through the
     // apply_admission_yaml splicer) because the export is already the
     // full, merged config.
-    let resp = admin
-        .post(format!("{}/_/api/admin/config/apply", server.endpoint()))
-        .json(&json!({ "yaml": exported }))
-        .send()
-        .await
-        .unwrap();
+    let resp = common::open_access_confirmed(|| {
+        admin
+            .post(format!("{}/_/api/admin/config/apply", server.endpoint()))
+            .json(&json!({ "yaml": exported }))
+    })
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
 
     // Trace: decision still the same.
@@ -744,12 +744,12 @@ blocks:
     root.insert("admission".into(), admission_yaml);
 
     let merged = serde_yaml::to_string(&doc).unwrap();
-    let resp = admin
-        .post(format!("{}/_/api/admin/config/apply", server.endpoint()))
-        .json(&json!({ "yaml": merged }))
-        .send()
-        .await
-        .unwrap();
+    let resp = common::open_access_confirmed(|| {
+        admin
+            .post(format!("{}/_/api/admin/config/apply", server.endpoint()))
+            .json(&json!({ "yaml": merged }))
+    })
+    .await;
     let status = resp.status();
     let body = resp.text().await.unwrap();
     assert_eq!(status, StatusCode::OK, "apply failed: {body}");
@@ -1101,12 +1101,12 @@ async fn junk_credentials_never_get_an_anonymous_read() {
         )
         .unwrap(),
     );
-    let r = admin
-        .post(format!("{endpoint}/_/api/admin/config/apply"))
-        .json(&json!({ "yaml": serde_yaml::to_string(&doc).unwrap() }))
-        .send()
-        .await
-        .unwrap();
+    let r = common::open_access_confirmed(|| {
+        admin
+            .post(format!("{endpoint}/_/api/admin/config/apply"))
+            .json(&json!({ "yaml": serde_yaml::to_string(&doc).unwrap() }))
+    })
+    .await;
     let status = r.status();
     let body = r.text().await.unwrap();
     assert!(status.is_client_error(), "{status}: {body}");

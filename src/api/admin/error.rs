@@ -77,7 +77,7 @@ pub struct AdminError {
     /// The missing item of a 404 ([`AdminError::gone`]), sent as `entity`.
     entity: Option<AdminEntity>,
     /// The rows a confirmation lifts (`encryption_downgrades`, `storage_changes`,
-    /// `storage_confirm_all`), sent next to `error` and `message`.
+    /// `storage_confirm_all`, `open_access`), sent next to `error` and `message`.
     confirmables: Option<Box<serde_json::Map<String, serde_json::Value>>>,
 }
 
@@ -141,8 +141,12 @@ impl AdminError {
         message: impl Into<String>,
         downgrades: &[crate::config::EncryptionDowngrade],
         storage: Option<&crate::config::StorageRefusal>,
+        open_access: Option<&crate::config::OpenAccessChange>,
     ) -> Self {
         let mut rows = serde_json::Map::new();
+        if let Some(c) = open_access {
+            rows.insert("open_access".into(), serde_json::json!(c));
+        }
         if !downgrades.is_empty() {
             rows.insert(
                 "encryption_downgrades".into(),

@@ -428,7 +428,15 @@ pub async fn remove_bootstrap_credentials(
             w
         }
         Err(InternalRefusal::EnvReapply(e)) => return AdminError::internal(e).into_response(),
-        Err(InternalRefusal::Transition(e)) => return conflict(&e.message),
+        Err(InternalRefusal::Transition(e)) => {
+            return AdminError::confirmable(
+                e.message,
+                &e.downgrades,
+                e.storage.as_deref(),
+                e.open_access.as_deref(),
+            )
+            .into_response()
+        }
         Err(InternalRefusal::Invalid { status, error }) => {
             return AdminError::status(status, error).into_response()
         }

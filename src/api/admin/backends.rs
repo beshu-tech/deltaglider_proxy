@@ -107,6 +107,9 @@ pub struct BackendMutationResponse {
     /// The storage rows a confirmation lifts (`storage_changes`, `storage_confirm_all`).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub storage: Option<crate::config::StorageRefusal>,
+    /// More access for requests with no key that a confirmation lifts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_access: Option<crate::config::OpenAccessChange>,
 }
 
 /// A refused transition of a backend write: 409 with the rows a confirmation
@@ -114,10 +117,11 @@ pub struct BackendMutationResponse {
 fn transition_refusal(
     e: super::config::TransitionError,
 ) -> (StatusCode, Json<BackendMutationResponse>) {
-    if e.storage.is_some() || !e.downgrades.is_empty() {
+    if e.storage.is_some() || !e.downgrades.is_empty() || e.open_access.is_some() {
         let (status, Json(mut body)) = mutation(StatusCode::CONFLICT, Some(e.message));
         body.encryption_downgrades = e.downgrades;
         body.storage = e.storage.map(|s| *s);
+        body.open_access = e.open_access.map(|c| *c);
         return (status, Json(body));
     }
     if e.status.is_client_error() {
@@ -607,11 +611,12 @@ pub async fn create_bucket_on_backend(
         }
         Err(HeldRefusal::Edit(e)) => return Err(e),
         Err(HeldRefusal::Pipeline(InternalRefusal::Transition(e))) => {
-            if e.storage.is_some() || !e.downgrades.is_empty() {
+            if e.storage.is_some() || !e.downgrades.is_empty() || e.open_access.is_some() {
                 return Err(AdminError::confirmable(
                     e.message,
                     &e.downgrades,
                     e.storage.as_deref(),
+                    e.open_access.as_deref(),
                 ));
             }
             if e.status.is_client_error() {
