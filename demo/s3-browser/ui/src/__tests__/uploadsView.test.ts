@@ -40,6 +40,13 @@ test('the summary counts the batch for the live region', () => {
   expect(uploadsSummary([item('success')], 1, 1, NONE)).toBe('1 file uploaded, 1 skipped, 1 refused');
 });
 
+test('R41-2: an empty folder is named apart from the refused files', () => {
+  expect(uploadsSummary([item('success')], 0, 0, NONE, 1)).toBe('1 file uploaded, 1 empty folder not uploaded');
+  expect(uploadsSummary([item('success'), item('success')], 0, 0, NONE, 2)).toBe('2 files uploaded, 2 empty folders not uploaded');
+  expect(uploadsSummary([], 0, 0, NONE, 1)).toBe('1 empty folder not uploaded');
+  expect(uploadsSummary([item('success')], 1, 0, NONE, 1)).toBe('1 file uploaded, 1 refused, 1 empty folder not uploaded');
+});
+
 test('the toast after a batch opens the folder when something arrived', () => {
   const open = vi.fn();
   const one = uploadBatchToast([item('success', { key: 'docs/a.txt' })], open)!;

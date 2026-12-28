@@ -344,7 +344,7 @@ export default function ObjectsPage({
       // The toast goes when the batch toast comes: the Uploads list keeps each empty folder as a refused row.
       const left = (paths: string[]) => {
         toast({ title: emptyDropMessage(paths).replace(/\.$/, '') });
-        refuse?.(paths.map((path) => ({ id: `${Date.now()}-${path}`, path, reason: EMPTY_FOLDER_REASON })));
+        refuse?.(paths.map((path) => ({ id: `${Date.now()}-${path}`, path, reason: EMPTY_FOLDER_REASON, emptyFolder: true as const })));
       };
       void collectDroppedFiles(e.dataTransfer, (paths) => toast({ title: skippedDropMessage(paths).replace(/\.$/, '') }), left).then(startUpload);
     };

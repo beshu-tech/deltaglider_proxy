@@ -7,6 +7,8 @@ export interface RefusedUpload {
   /** The path under the destination folder. */
   path: string;
   reason: string;
+  /** An empty folder of a drop: it holds no file to refuse. */
+  emptyFolder?: true;
 }
 
 /** Files sent together into one folder: one toast when all of them end. */

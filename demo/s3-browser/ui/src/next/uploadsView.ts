@@ -83,11 +83,13 @@ export function runningInto(rows: readonly Pick<UploadQueueItem, 'bucket' | 'key
 }
 
 /** The live line under the Uploads list. */
-export function uploadsSummary(rows: Row[], refused: number, skipped: number, awaiting: ReadonlySet<string>): string {
+export function uploadsSummary(rows: Row[], refused: number, skipped: number, awaiting: ReadonlySet<string>, emptyFolders = 0): string {
   // A file that waits for the answer counts as still running.
   const items = rows.map((i) => (awaitsAnswer(i, awaiting) ? { ...i, status: 'queued' as const } : i));
   const parts = items.length > 0 ? [counts(items, skipped)] : skipped > 0 ? [`No files were uploaded, ${skipped.toLocaleString()} skipped`] : [];
   if (refused > 0) parts.push(items.length > 0 || skipped > 0 ? `${refused.toLocaleString()} refused` : `${files(refused)} refused`);
+  // An empty folder was not refused: it holds nothing to upload.
+  if (emptyFolders > 0) parts.push(`${quantity(emptyFolders, 'empty folder')} not uploaded`);
   return parts.join(', ');
 }
 

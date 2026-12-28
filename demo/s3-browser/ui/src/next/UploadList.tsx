@@ -32,7 +32,7 @@ export function UploadList({ uploads, onRetry }: { uploads: NextUploads; onRetry
   const settled = refused.length > 0 || skipped.length > 0 || queue.some((i) => !RUNNING_STATUSES.has(i.status) && !awaitsAnswer(i, awaiting));
   return (
     <div className="next-uploads">
-      <BoxedGroup title="Uploads" level={2} caption={<span role="status">{uploadsSummary(queue, refused.length, skipped.length, uploads.awaiting)}</span>}>
+      <BoxedGroup title="Uploads" level={2} caption={<span role="status">{uploadsSummary(queue, refused.filter((r) => !r.emptyFolder).length, skipped.length, uploads.awaiting, refused.filter((r) => r.emptyFolder).length)}</span>}>
         {refused.map((r) => (
           <PropertyRow
             key={r.id}
