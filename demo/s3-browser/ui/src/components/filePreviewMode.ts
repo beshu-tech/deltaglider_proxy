@@ -14,6 +14,20 @@ export function previewLimitText(mode: keyof typeof LIMITED): string {
   return `Previews show ${noun} up to ${size}. Download the file to see it`;
 }
 
+/** What a file with no preview here says, by kind. Both interfaces use these sentences. */
+export const NO_PREVIEW = {
+  html: 'This interface does not show HTML pages. Download the file to open it in a browser',
+  video: 'This interface does not play video. Download the file to play it',
+  audio: 'This interface does not play audio. Download the file to play it',
+  pdf: 'This interface does not show PDF files. Download the file to open it in a PDF viewer',
+  other: 'This interface does not show this kind of file. Download the file to open it',
+} as const;
+
+/** The sentence for a file that has no preview mode: a PDF has its own, any other file the general one. */
+export function noPreviewText(key: string): string {
+  return /\.pdf$/i.test(key) ? NO_PREVIEW.pdf : NO_PREVIEW.other;
+}
+
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'json', 'yaml', 'yml', 'xml', 'csv', 'log',
   'toml', 'ini', 'cfg', 'conf', 'properties', 'env',

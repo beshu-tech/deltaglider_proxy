@@ -15,7 +15,7 @@ import { isBaselineObject, savingsColors, summarizeObjectSavings } from '../savi
 import { bucketPolicyFor } from '../bucketPolicyLookup';
 import type { S3Object } from '../types';
 import { useColors } from '../ThemeContext';
-import { getPreviewMode } from './filePreviewMode';
+import { getPreviewMode, noPreviewText } from './filePreviewMode';
 import { confirmDelete } from './confirmDelete';
 import { objectDeleteConfirmText } from '../bulkSelection';
 import { useAdminConfig } from '../queries/config';
@@ -480,6 +480,13 @@ export default function InspectorPanel({
               >
                 Preview
               </Button>
+            )}
+
+            {canReadObject && onPreview && object && getPreviewMode(object.key) === null && (
+              <div role="note" style={{ fontFamily: 'var(--font-ui)', marginBottom: 8 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: TEXT_PRIMARY }}>No preview for this file</div>
+                <p style={{ fontSize: 13, color: TEXT_MUTED, margin: 0 }}>{noPreviewText(object.key)}</p>
+              </div>
             )}
 
             {/* Download & Share buttons */}
