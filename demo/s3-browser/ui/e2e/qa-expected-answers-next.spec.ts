@@ -69,7 +69,10 @@ for (const ui of UIS) {
     });
     await page.goto(first);
     await page.getByLabel(/^admin password$/i).fill(PASSWORD);
+    // The sign-in gate has an h1 too: wait for the login answer, or the delete below can run before the session exists.
+    const loggedIn = page.waitForResponse((r) => r.url().endsWith('/_/api/admin/login') && r.request().method() === 'POST');
     await page.getByRole('button', { name: /^sign in$/i }).click();
+    expect((await loggedIn).ok()).toBe(true);
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({ timeout: 30_000 });
     // The state of a password sign-in that the S3 API refuses (deny-all, an IAM-only proxy): no keys in the session.
     expect((await page.request.delete('/_/api/admin/session/s3-credentials')).ok()).toBe(true);
