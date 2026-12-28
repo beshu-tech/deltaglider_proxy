@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'vitest';
-import { collectDroppedFiles, skippedDropMessage, type EntryLike, type ReaderLike, type DataTransferLike } from '../droppedFiles';
+import { collectDroppedFiles, emptyDropMessage, skippedDropMessage, type EntryLike, type ReaderLike, type DataTransferLike } from '../droppedFiles';
 
 // ── Mock builders (callback-based, like the real FileSystem*Entry API) ──────
 const mkFile = (name: string, content = 'x'): File => new File([content], name, { type: 'text/plain' });
@@ -151,5 +151,35 @@ test('both drop handlers tell the user what was skipped', () => {
     const text = readFileSync(join(__dirname, '..', file), 'utf8');
     assert.match(text, /collectDroppedFiles\([^)]*,\s*\(?\w+\)?\s*=>/s, `${file} passes a skipped-paths handler`);
     assert.match(text, /skippedDropMessage\(/, `${file} words the skip`);
+  }
+});
+
+// R40-5: S3 has no folders, so a folder with no file in it left the drop with no word.
+test('a folder with no file in it is reported as empty, not dropped in silence', async () => {
+  const empty: string[][] = [];
+  const out = await collectDroppedFiles(
+    { items: [itemFor(dirEntry('d', [[fileEntry('in.txt'), dirEntry('sub', [[dirEntry('empty', [])]])]])), itemFor(dirEntry('alone', []))], files: [] },
+    undefined,
+    (paths) => empty.push(paths),
+  );
+  assert.deepEqual(out.map((f) => f.name), ['d/in.txt']);
+  assert.deepEqual(empty, [['d/sub/', 'alone/']], 'the topmost folder with no file below it, once, in drop order');
+});
+
+test('a drop with no empty folder reports no empty folder', async () => {
+  const empty: string[][] = [];
+  await collectDroppedFiles({ items: [itemFor(dirEntry('d', [[fileEntry('a.txt')]]))], files: [] }, undefined, (p) => empty.push(p));
+  assert.deepEqual(empty, []);
+});
+
+test('the empty-folder message says that nothing was created for them', () => {
+  assert.equal(emptyDropMessage(['d/sub/']), '1 empty folder was not uploaded, because S3 stores no empty folders: d/sub/.');
+  assert.equal(emptyDropMessage(['a/', 'b/', 'c/', 'd/']), '4 empty folders were not uploaded, because S3 stores no empty folders: a/, b/, c/ and 1 more.');
+});
+
+test('every drop handler tells the user about the empty folders', () => {
+  for (const file of ['components/DropZone.tsx', 'components/UploadPage.tsx', 'next/ObjectsPage.tsx']) {
+    const text = readFileSync(join(__dirname, '..', file), 'utf8');
+    assert.match(text, /emptyDropMessage\(|EMPTY_FOLDER_REASON/, `${file} words the empty folders`);
   }
 });

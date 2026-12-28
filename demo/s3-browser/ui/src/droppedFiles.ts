@@ -83,7 +83,7 @@ function withRelativePath(f: File, relPath: string): File {
  * beats an all-or-nothing error. Each skip is recorded in `skipped` (F62):
  * the caller tells the user, the console is not the only place to learn it.
  */
-async function collectEntry(entry: EntryLike, parentPath: string, skipped: string[]): Promise<File[]> {
+async function collectEntry(entry: EntryLike, parentPath: string, skipped: string[], empty: string[]): Promise<File[]> {
   if (entry.isFile && entry.file) {
     try {
       const f = await new Promise<File>((resolve, reject) => entry.file!(resolve, reject));
@@ -95,12 +95,17 @@ async function collectEntry(entry: EntryLike, parentPath: string, skipped: strin
     }
   }
   if (entry.isDirectory && entry.createReader) {
+    const before = skipped.length;
     try {
       const children = await readAllEntries(entry.createReader());
-      const nested = await Promise.all(
-        children.map((child) => collectEntry(child, `${parentPath}${entry.name}/`, skipped)),
-      );
-      return nested.flat();
+      // The empty folders below it count only when it holds a file; else it is the one empty folder.
+      const below: string[] = [];
+      const nested = (await Promise.all(
+        children.map((child) => collectEntry(child, `${parentPath}${entry.name}/`, skipped, below)),
+      )).flat();
+      if (nested.length > 0) empty.push(...below);
+      else if (skipped.length === before) empty.push(`${parentPath}${entry.name}/`);
+      return nested;
     } catch (e) {
       console.warn(`Skipping unreadable dropped folder "${parentPath}${entry.name}":`, e);
       skipped.push(parentPath + entry.name + '/');
@@ -119,9 +124,10 @@ async function collectEntry(entry: EntryLike, parentPath: string, skipped: strin
  *
  * `onSkipped` gets the paths of the files and folders that could not be read
  * (once, after the walk, in drop order); the files that could be read are
- * returned as usual.
+ * returned as usual. `onEmpty` gets the folders with no file below them (the
+ * topmost of each): S3 stores no empty folder, so they cannot be uploaded.
  */
-export function collectDroppedFiles(dt: DataTransferLike, onSkipped?: (paths: string[]) => void): Promise<File[]> {
+export function collectDroppedFiles(dt: DataTransferLike, onSkipped?: (paths: string[]) => void, onEmpty?: (paths: string[]) => void): Promise<File[]> {
   // ── Synchronous section: runs during the drop event dispatch. ──
   const plainFiles: File[] = Array.from(dt.files);
   const items = dt.items ? Array.from(dt.items) : [];
@@ -142,17 +148,22 @@ export function collectDroppedFiles(dt: DataTransferLike, onSkipped?: (paths: st
   return (async () => {
     // One list per top-level entry, joined in drop order (the walks run at the same time).
     const skippedPerEntry: string[][] = [];
+    const emptyPerEntry: string[][] = [];
     const nested = await Promise.all(
       entries
         .filter((e): e is EntryLike => e !== null)
         .map((entry) => {
           const skipped: string[] = [];
+          const empty: string[] = [];
           skippedPerEntry.push(skipped);
-          return collectEntry(entry, '', skipped);
+          emptyPerEntry.push(empty);
+          return collectEntry(entry, '', skipped, empty);
         }),
     );
     const skipped = skippedPerEntry.flat();
     if (skipped.length > 0) onSkipped?.(skipped);
+    const empty = emptyPerEntry.flat();
+    if (empty.length > 0) onEmpty?.(empty);
     return [...nested.flat(), ...looseFiles];
   })();
 }
@@ -163,4 +174,15 @@ export function skippedDropMessage(paths: string[]): string {
   const more = paths.length > 3 ? ` and ${paths.length - 3} more` : '';
   const n = paths.length;
   return `${n} dropped ${n === 1 ? 'item' : 'items'} could not be read and ${n === 1 ? 'was' : 'were'} not added: ${shown}${more}.`;
+}
+
+/** What a row says about an empty folder of a drop. */
+export const EMPTY_FOLDER_REASON = 'Not uploaded: S3 stores no empty folders';
+
+/** The words for the user after a drop with the empty folders `paths`. */
+export function emptyDropMessage(paths: string[]): string {
+  const shown = paths.slice(0, 3).join(', ');
+  const more = paths.length > 3 ? ` and ${paths.length - 3} more` : '';
+  const n = paths.length;
+  return `${n} empty ${n === 1 ? 'folder was' : 'folders were'} not uploaded, because S3 stores no empty folders: ${shown}${more}.`;
 }

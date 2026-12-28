@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Typography, theme } from 'antd';
 import { message } from '../toast';
 import { CloudUploadOutlined } from '@ant-design/icons';
-import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
+import { collectDroppedFiles, emptyDropMessage, skippedDropMessage } from '../droppedFiles';
 import { SPACE } from './shared-styles';
 import { Z } from '../theme';
 
@@ -44,7 +44,7 @@ export default function DropZone({ onDrop, prefix }: Props) {
       // collectDroppedFiles MUST be invoked synchronously (the DataTransfer
       // items are only readable during the event); it walks dropped FOLDERS
       // into their real files, then resolves async.
-      collectDroppedFiles(e.dataTransfer, (skipped) => message.warning(skippedDropMessage(skipped))).then((files) => {
+      collectDroppedFiles(e.dataTransfer, (skipped) => message.warning(skippedDropMessage(skipped)), (empty) => message.warning(emptyDropMessage(empty))).then((files) => {
         if (files.length > 0) onDrop(files);
       });
     };

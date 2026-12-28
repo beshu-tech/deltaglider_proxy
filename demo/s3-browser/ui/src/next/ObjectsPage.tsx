@@ -78,7 +78,7 @@ import { publicScope, publicScopeText, type PublicScope } from '../bucketPublic'
 import { useStorageStatus } from '../queries/storageStatus';
 import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
-import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
+import { collectDroppedFiles, EMPTY_FOLDER_REASON, emptyDropMessage, skippedDropMessage } from '../droppedFiles';
 import { useBannerDismissal } from '../bannerDismissal';
 import { ROWS_PER_PAGE, barReasons, bucketSavingsText, bucketTotalCaption, bulkDeleteDialog, drawnRows, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, pagingNote, savingsCaption, selectedTitle, selectionCount, signInText, transferToast } from './objectsView';
 import { undoable } from './delayedDelete';
@@ -315,6 +315,7 @@ export default function ObjectsPage({
   // Files dragged over the window: the content area takes the drop; anywhere else the browser must not open the file.
   const [dragging, setDragging] = useState(false);
   const startUpload = uploadFlow.start;
+  const refuse = uploads?.refuse;
   useEffect(() => {
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
     const onList = (t: EventTarget | null) => uploadHere && t instanceof Node && bodyRef.current?.contains(t) === true;
@@ -340,7 +341,12 @@ export default function ObjectsPage({
       depth = 0;
       setDragging(false);
       if (!onList(e.target) || !e.dataTransfer) return;
-      void collectDroppedFiles(e.dataTransfer, (paths) => toast({ title: skippedDropMessage(paths).replace(/\.$/, '') })).then(startUpload);
+      // The toast goes when the batch toast comes: the Uploads list keeps each empty folder as a refused row.
+      const left = (paths: string[]) => {
+        toast({ title: emptyDropMessage(paths).replace(/\.$/, '') });
+        refuse?.(paths.map((path) => ({ id: `${Date.now()}-${path}`, path, reason: EMPTY_FOLDER_REASON })));
+      };
+      void collectDroppedFiles(e.dataTransfer, (paths) => toast({ title: skippedDropMessage(paths).replace(/\.$/, '') }), left).then(startUpload);
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
@@ -352,7 +358,7 @@ export default function ObjectsPage({
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', drop);
     };
-  }, [uploadHere, startUpload, toast]);
+  }, [uploadHere, startUpload, toast, refuse]);
 
   // Objects of one page go with Undo and no question; a folder or a larger delete asks first.
   const selected = splitRowKeys(s3.selectedKeys);

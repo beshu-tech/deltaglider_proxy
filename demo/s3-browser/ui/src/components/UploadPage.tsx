@@ -25,7 +25,7 @@ import { plainError } from '../plainError';
 import { confirmDialog } from '../confirmDialog';
 import { useLeaveGuard } from '../leaveGuard';
 import { formatBytes } from '../utils';
-import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
+import { collectDroppedFiles, emptyDropMessage, skippedDropMessage } from '../droppedFiles';
 import { useFolderSuggestions } from '../useFolderSuggestions';
 import useUploadQueue from '../useUploadQueue';
 import { useColors } from '../ThemeContext';
@@ -282,7 +282,7 @@ export default function UploadPage({
       // Stage dropped files (don't upload yet) so the destination can be
       // confirmed, the same as a pick. Dropped FOLDERS are walked into their
       // real files (sync call required, see droppedFiles.ts).
-      collectDroppedFiles(e.dataTransfer, (skipped) => message.warning(skippedDropMessage(skipped))).then((dropped) =>
+      collectDroppedFiles(e.dataTransfer, (skipped) => message.warning(skippedDropMessage(skipped)), (empty) => message.warning(emptyDropMessage(empty))).then((dropped) =>
         setStaged((prev) => withStaged(prev, dropped)),
       );
     };
