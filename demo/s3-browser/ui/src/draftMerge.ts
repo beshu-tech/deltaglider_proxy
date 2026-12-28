@@ -162,15 +162,35 @@ function keyedSides<L>(spec: MergeSpec<L>, bl: Rec[], ml: Rec[], sl: Rec[]) {
   return { B, M, S };
 }
 
-/** The length of a longest common subsequence of two key lists. */
-function lcsLength(a: string[], b: string[]): number {
-  let prev = new Array<number>(b.length + 1).fill(0);
-  for (const x of a) {
-    const row = [0];
-    b.forEach((y, j) => row.push(x === y ? prev[j] + 1 : Math.max(prev[j + 1], row[j])));
-    prev = row;
+/** The work of the ordered-list merge: one step per inner-loop turn. The cost test reads it. */
+export const mergeSteps = { count: 0 };
+
+/**
+ * The base blocks that `side` moved: some longest common subsequence of the two orders leaves them out.
+ * Both orders, cut to the blocks they share, hold one set, so an LCS is an increasing run of base positions.
+ */
+export function movedBlocks(base: string[], side: string[]): Set<string> {
+  const pos = new Map(base.map((k, i) => [k, i]));
+  const seq = side.filter((k) => pos.has(k));
+  const v = seq.map((k) => pos.get(k)!);
+  const f = v.map(() => 1); // the longest run that ends at i
+  const g = v.map(() => 1); // the longest run that starts at i
+  for (let i = 0; i < v.length; i++) for (let j = 0; j < i; j++) {
+    mergeSteps.count++;
+    if (v[j] < v[i] && f[j] + 1 > f[i]) f[i] = f[j] + 1;
   }
-  return prev[b.length];
+  for (let i = v.length - 1; i >= 0; i--) for (let j = i + 1; j < v.length; j++) {
+    mergeSteps.count++;
+    if (v[j] > v[i] && g[j] + 1 > g[i]) g[i] = g[j] + 1;
+  }
+  const longest = f.reduce((a, b) => Math.max(a, b), 0);
+  const onLongest = (i: number) => f[i] + g[i] - 1 === longest;
+  const atLevel = new Map<number, number>();
+  v.forEach((_, i) => {
+    if (onLongest(i)) atLevel.set(f[i], (atLevel.get(f[i]) ?? 0) + 1);
+  });
+  // Every longest run holds block i only when it is on a longest run and alone at its level.
+  return new Set(seq.filter((_, i) => !(onLongest(i) && atLevel.get(f[i]) === 1)));
 }
 
 /**
@@ -185,16 +205,15 @@ function mergeOrderedList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' |
   const { B, M, S } = keyedSides(spec, bl, ml, sl);
   const [ob, om, os] = [[...B.keys()], [...M.keys()], [...S.keys()]];
   const changed = (k: string, a: Map<string, Rec>, b: Map<string, Rec>) => !mg.sameRecord(a.get(k)!, b.get(k)!);
-  // A side moved base block k when some minimal set of moves moves it: a longest common subsequence
-  // of the base and side orders leaves k out (a pair alone cannot tell which of its two blocks moved).
+  // A side moved base block k when some minimal set of moves moves it (a pair alone cannot tell which block moved).
+  const movedBy = new Map<string[], Set<string>>();
   const moved = (k: string, side: string[]) => {
-    const inBoth = (x: string) => B.has(x) && side.includes(x);
-    const run = (keep: (x: string) => boolean) => lcsLength(ob.filter(keep), side.filter(keep));
-    return inBoth(k) && run((x) => inBoth(x) && x !== k) === run(inBoth);
+    if (!movedBy.has(side)) movedBy.set(side, movedBlocks(ob, side));
+    return movedBy.get(side)!.has(k);
   };
-  // A record removed on one side and changed or moved (or added otherwise) on the other.
+  // A record removed on one side and changed (or added otherwise) on the other. Removed and moved: both lists differ anyway.
   const presence = [...new Set([...ob, ...om, ...os])].some((k) =>
-    B.has(k) ? M.has(k) !== S.has(k) && (changed(k, B, M.has(k) ? M : S) || moved(k, M.has(k) ? om : os)) : M.has(k) && S.has(k) && changed(k, M, S),
+    B.has(k) ? M.has(k) !== S.has(k) && changed(k, B, M.has(k) ? M : S) : M.has(k) && S.has(k) && changed(k, M, S),
   );
   const listConflict = presence || (!sameList(om, ob) && !sameList(os, ob) && !sameList(om, os));
   const takeMine = listConflict ? prefer === 'mine' : sameList(os, ob);
@@ -210,6 +229,7 @@ function mergeOrderedList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' |
     const out = new Map<string, string[]>();
     const add = (k: string, j: string) => out.set(k, [...(out.get(k) ?? []), j]);
     for (const [i, j] of common.entries()) for (const k of common.slice(i + 1)) {
+      mergeSteps.count++;
       if (pm.get(j)! < pm.get(k)! === ps.get(j)! < ps.get(k)!) continue;
       if (B.has(j) && B.has(k)) {
         if (pb.get(j)! < pb.get(k)! === side.get(j)! < side.get(k)!) continue;
