@@ -11,7 +11,7 @@ import { signInChoices } from '../signInChoices';
 import { plainError, type PlainError } from '../plainError';
 import { readStorage, removeStorage, writeStorage } from '../safeStorage';
 import { detectDefaultEndpoint } from '../utils';
-import { SIGN_IN_TEXT } from '../signInView';
+import { OPEN_ACCESS_KEY_ID, SIGN_IN_TEXT } from '../signInView';
 
 /** Set on sign-out so open-access mode does not immediately auto-reconnect. */
 const SESSION_USER_SIGNED_OUT = 'dg-session-user-signed-out';
@@ -76,7 +76,7 @@ export function useConnect({ onConnect, usersUrl }: { onConnect: (outcome: Conne
   const runOpenModeConnect = useCallback(async (): Promise<{ ok: true } | { ok: false; error: string }> => {
     const endpoint = detectDefaultEndpoint().replace(/\/+$/, '');
     setEndpoint(endpoint);
-    const result = await testConnection(endpoint, 'anonymous', 'anonymous').catch(() => ({ ok: false, error: '' }) as const);
+    const result = await testConnection(endpoint, OPEN_ACCESS_KEY_ID, OPEN_ACCESS_KEY_ID).catch(() => ({ ok: false, error: '' }) as const);
     if (!result.ok) {
       // Surface the server's real reason, not a blanket "backend unreachable".
       const reason = 'error' in result ? result.error : '';

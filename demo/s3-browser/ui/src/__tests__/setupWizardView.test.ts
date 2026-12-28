@@ -70,6 +70,9 @@ test('a tab takes the new bootstrap keys only when it signed with the replaced o
   expect(keysAfterSetup(answers, NO_ENV, 'AKIA-DANA', 'OLD', true)).toBeNull();
   expect(keysAfterSetup(answers, { ...NO_ENV, adminSecretKey: true }, 'OLD', 'OLD', true)).toBeNull();
   expect(keysAfterSetup(answers, { ...NO_ENV, adminAccessKeyId: true }, 'OLD', 'OLD', true)).toEqual({ ...taken, accessKeyId: 'OLD' });
+  // R43-2: the open-mode identity is the one that the wizard replaces.
+  expect(keysAfterSetup(answers, NO_ENV, 'anonymous', '', true)).toEqual(taken);
+  expect(keysAfterSetup(answers, { ...NO_ENV, adminSecretKey: true }, 'anonymous', '', true)).toBeNull();
   // While IAM users exist the bootstrap keys sign nothing: the tab keeps its keys.
   expect(keysAfterSetup(answers, NO_ENV, 'OLD', 'OLD', false)).toBeNull();
   expect(keysAfterSetup(answers, NO_ENV, '', '', false)).toBeNull();

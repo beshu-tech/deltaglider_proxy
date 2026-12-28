@@ -1,3 +1,6 @@
+/** The access key ID of an open-access session (server: `S3SessionCredentials::ANONYMOUS_KEY`). */
+export const OPEN_ACCESS_KEY_ID = 'anonymous';
+
 /** The sign-in texts, shared by the classic and the new interface. Pure. */
 export const SIGN_IN_TEXT = {
   enterPassword: 'Enter the admin password.',

@@ -703,7 +703,7 @@ export default function ObjectsPage({
       <Placeholder
         icon="lock"
         title="Sign In to See Objects"
-        description={signInText(s3.error ?? bucketsError, getCredentials().accessKeyId)}
+        description={signInText(s3.error ?? bucketsError, getCredentials().accessKeyId, identity?.mode)}
         action={signInButton}
       />
     );

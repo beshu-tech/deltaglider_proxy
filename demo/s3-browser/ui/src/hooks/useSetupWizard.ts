@@ -28,7 +28,9 @@ import {
   type WizardState,
 } from '../setupWizardView';
 import { generateSetupYaml, setupAnswers, setupEnvControl, setupStepComplete } from '../setupYaml';
-import { getCredentials, setCredentials } from '../s3client';
+import { getCredentials, holdCredentials, setCredentials } from '../s3client';
+import { clearSessionCredentials } from '../sessionApi';
+import { OPEN_ACCESS_KEY_ID } from '../signInView';
 import { isAbsolutePath } from '../utils';
 
 const SETUP_DIRTY_KEY = 'setup';
@@ -238,8 +240,14 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
         focusWizard('failure');
         return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };
       }
-      const keys = keysAfterSetup(state, envControl, getCredentials().accessKeyId, configQuery.data?.access_key_id ?? '', resp.bootstrap_keys_sign !== false);
+      const held = getCredentials().accessKeyId;
+      const keys = keysAfterSetup(state, envControl, held, configQuery.data?.access_key_id ?? '', resp.bootstrap_keys_sign !== false);
       if (keys) await setCredentials(keys.accessKeyId, keys.secretAccessKey);
+      // The proxy now refuses the open-access identity: holding it only makes the next page fail with a wrong-key error.
+      else if (held === OPEN_ACCESS_KEY_ID) {
+        holdCredentials('', '');
+        await clearSessionCredentials();
+      }
       // The page that follows must not ask: the dirty mark ends before apply returns.
       flushSync(() => setApplied(true));
       if (resp.warnings && resp.warnings.length > 0) {

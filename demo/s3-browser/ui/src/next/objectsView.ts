@@ -8,6 +8,7 @@ import { buildRows, sortRows, type BrowserRow, type SortState } from '../browser
 import { count } from '../bulkBatches';
 import type { DeletePlanSummary } from '../bulkDelete';
 import { formatBytes, noun } from '../utils';
+import { OPEN_ACCESS_KEY_ID } from '../signInView';
 import { failureText } from './errorText';
 import { parseRowKey, type RowKey } from '../rowKey';
 import type { S3Object } from '../types';
@@ -112,12 +113,14 @@ export function selectionCount(keys: Iterable<RowKey>): SelectionCount {
   return out;
 }
 
-/** The access key ID of an open-access session (server: `S3SessionCredentials::ANONYMOUS_KEY`). */
-const OPEN_ACCESS_KEY_ID = 'anonymous';
-
-/** Why the Objects screen asks to sign in: an open-access session met a proxy that now asks for keys, or a key was refused. Pure. */
-export function signInText(error: unknown, signedWith: string): string {
-  if (signedWith === OPEN_ACCESS_KEY_ID) return 'This proxy now asks for an access key. Sign in with one to see the objects';
+/**
+ * Why the Objects screen asks to sign in: an open-access session met a proxy that now asks for keys, or a key was refused.
+ * `mode`: the sign-in screen asks for an access key only in IAM mode; with the bootstrap keys it asks for the admin password. Pure.
+ */
+export function signInText(error: unknown, signedWith: string, mode?: string): string {
+  if (signedWith === OPEN_ACCESS_KEY_ID) {
+    return mode === 'iam' ? 'This proxy now asks for an access key. Sign in with one to see the objects' : 'This proxy now asks you to sign in. Sign in with the admin password to see the objects';
+  }
   return failureText(error, 'The access key or the secret key is wrong.');
 }
 

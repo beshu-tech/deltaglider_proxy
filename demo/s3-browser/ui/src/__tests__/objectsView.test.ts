@@ -63,7 +63,10 @@ describe('objectsView', () => {
 
   test('sign-in: an open-access session hears that the proxy now asks for keys; a refused key hears that it is wrong', () => {
     const refused = { name: 'InvalidAccessKeyId', $metadata: { httpStatusCode: 403 }, message: 'x' };
-    expect(signInText(refused, 'anonymous')).toBe('This proxy now asks for an access key. Sign in with one to see the objects');
+    expect(signInText(refused, 'anonymous', 'iam')).toBe('This proxy now asks for an access key. Sign in with one to see the objects');
+    // R43-3: with the bootstrap keys the sign-in screen has the admin password and no access key field.
+    expect(signInText(refused, 'anonymous', 'bootstrap')).toBe('This proxy now asks you to sign in. Sign in with the admin password to see the objects');
+    expect(signInText(refused, 'anonymous')).toMatch(/admin password/);
     expect(signInText(refused, 'AKCIUPLOADER01')).toMatch(/^The access key or the secret key is wrong/);
   });
 

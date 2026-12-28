@@ -4,6 +4,7 @@
  */
 import type { SetupChange, TestS3Response } from './adminApi';
 import { bucketNameError } from './bucketName';
+import { OPEN_ACCESS_KEY_ID } from './signInView';
 import { parseAdminQuery } from './urlState';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from './utils';
 import type { SetupEnvControl } from './setupYaml';
@@ -255,8 +256,8 @@ export function testBody(t: TestOutcome): string {
 
 /**
  * The bootstrap S3 keys that this tab signs with after an apply; null: keep its keys. Only a tab
- * that signed with the replaced bootstrap keys, or with none, takes the new ones, and only while
- * the bootstrap keys sign requests (no IAM users). Pure.
+ * that signed with the replaced bootstrap keys, with none, or as the open-access identity, takes the new
+ * ones, and only while the bootstrap keys sign requests (no IAM users). Pure.
  */
 export function keysAfterSetup(
   state: Pick<WizardState, 'adminAccessKeyId' | 'adminSecretKey'>,
@@ -268,5 +269,5 @@ export function keysAfterSetup(
   if (!bootstrapKeysSign) return null;
   const accessKeyId = env.adminAccessKeyId ? replacedKeyId : state.adminAccessKeyId || replacedKeyId;
   if (env.adminSecretKey || !state.adminSecretKey || !accessKeyId) return null;
-  return signedWith && signedWith !== replacedKeyId ? null : { accessKeyId, secretAccessKey: state.adminSecretKey };
+  return signedWith && signedWith !== replacedKeyId && signedWith !== OPEN_ACCESS_KEY_ID ? null : { accessKeyId, secretAccessKey: state.adminSecretKey };
 }
