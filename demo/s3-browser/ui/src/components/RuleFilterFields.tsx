@@ -25,6 +25,8 @@ interface Props {
   globFields?: { include: string; exclude: string };
   /** What an included object does: "replicate", "are candidates". */
   verb: string;
+  /** A caveat under the summary and in the wide window (what the preview does not check). */
+  note?: string;
   excludeHelp: string;
   /** A client-side glob error per list (lifecycle validates before apply). */
   includeError?: string | null;
@@ -96,6 +98,9 @@ export default function RuleFilterFields(props: Props) {
           Preview objects
         </Button>
       </div>
+      {props.note && (
+        <p style={{ margin: '8px 0 0', fontSize: 12, color: colors.TEXT_MUTED, maxWidth: 760 }}>{props.note}</p>
+      )}
       <FilterPreviewModal
         {...props}
         open={open}
@@ -328,6 +333,7 @@ function FilterPreviewModal({
       }
       destroyOnHidden
     >
+      {props.note && <p style={{ margin: '0 0 16px', fontSize: 12, color: colors.TEXT_MUTED }}>{props.note}</p>}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 340px) 1fr', gap: 24, alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'grid', gap: 12 }}>

@@ -9,6 +9,10 @@ import { noun } from './utils';
 
 const count = (n: number) => n.toLocaleString('en-US');
 
+/** Said under a lifecycle preview: the preview checks the globs only, never the age. */
+export const LIFECYCLE_AGE_NOTE =
+  'This preview checks the globs only, not the age. The rule applies its age when it runs. To count the objects that are old enough, open the Preview tab of the saved rule.';
+
 /** `bucket/prefix`, for the sentences. */
 export function scopeLabel(bucket: string, prefix: string): string {
   return `${bucket}/${prefix}`;
@@ -16,7 +20,7 @@ export function scopeLabel(bucket: string, prefix: string): string {
 
 /**
  * One sentence on what the filters do to the objects under the prefix. `verb` is what an
- * included object does: "replicate", "are candidates".
+ * included object does: "replicate", "match the filters".
  */
 export function filterSummary(p: FilterPreview, scope: string, verb: string): string {
   if (p.sampled === 0) return `No objects under ${scope} yet. The filters apply to objects as they arrive.`;
@@ -50,10 +54,10 @@ export function verdictText(verdict: FilterVerdict, glob: string | undefined, ve
   }
 }
 
-/** "replicate" → "Replicates"; "are candidates" → "Is a candidate". */
+/** "replicate" → "Replicates"; "match the filters" → "Matches the filters". */
 function verbSingular(verb: string): string {
   if (verb === 'replicate') return 'Replicates';
-  if (verb === 'are candidates') return 'Is a candidate';
+  if (verb === 'match the filters') return 'Matches the filters';
   if (verb === 'are sent') return 'Is sent';
   return verb;
 }

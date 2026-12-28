@@ -32,7 +32,7 @@ test('the summary says what the filters do to the sample', () => {
 test('a verdict names the glob that decided', () => {
   assert.equal(verdictText('excluded', '*.tmp', 'replicate'), 'Excluded by *.tmp');
   assert.equal(verdictText('included', '*.zip', 'replicate'), 'Replicates: matches *.zip');
-  assert.equal(verdictText('included', undefined, 'are candidates'), 'Is a candidate');
+  assert.equal(verdictText('included', undefined, 'match the filters'), 'Matches the filters');
   assert.equal(verdictText('not_included', undefined, 'replicate'), 'Matches no include glob');
 });
 

@@ -5,7 +5,7 @@ import BucketPrefixInput from './BucketPrefixInput';
 import FormField from './FormField';
 import { AdvancedDisclosure, RuleNumberInput } from './ruleEditorFields';
 import RuleFilterFields from './RuleFilterFields';
-import { ruleFolderPrefix } from '../ruleFilterPreview';
+import { LIFECYCLE_AGE_NOTE, ruleFolderPrefix } from '../ruleFilterPreview';
 import { missingBuckets, missingBucketsText } from '../ruleBuckets';
 import { actionKind } from './lifecyclePayload';
 import { ruleGlobError } from './jobs/lifecycleText';
@@ -285,7 +285,8 @@ export default function RuleEditor({
         exclude={rule.exclude_globs}
         onChange={onChange}
         yamlBase="storage.lifecycle.rules[]"
-        verb="are candidates"
+        verb="match the filters"
+        note={LIFECYCLE_AGE_NOTE}
         excludeHelp="One glob per line. The rule never acts on a matching object. The proxy never acts on its own files below .deltaglider/ and .dg/, whatever the globs say."
         includeError={includeError}
         excludeError={excludeError}
