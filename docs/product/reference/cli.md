@@ -45,7 +45,7 @@ Emits per-field defaults and doc-comment descriptions as JSON Schema. The output
 ## `config apply`
 
 ```text
-deltaglider_proxy config apply <FILE> [--server <URL>] [--timeout <SECS>] [--confirm-key-removal <KEY_ID>]... [--confirm-encryption-downgrade <SUBJECT>]... [--confirm-storage-change <TOKEN>]...
+deltaglider_proxy config apply <FILE> [--server <URL>] [--timeout <SECS>] [--confirm-key-removal <KEY_ID>]... [--confirm-encryption-downgrade <SUBJECT>]... [--confirm-storage-change <TOKEN>]... [--confirm-open-access <TOKEN>]
 ```
 
 Sends a full YAML document to a running server with `POST /_/api/admin/config/apply`. The server validates the document, swaps the runtime config atomically, and persists it. Before the command sends the document, it expands `${env:NAME}` references against the environment of the operator. The command refuses an empty rendered body.
@@ -57,6 +57,8 @@ The command reads the password from the `DGP_BOOTSTRAP_PASSWORD` environment var
 `--confirm-encryption-downgrade <SUBJECT>` (repeatable) confirms that the apply may make a bucket store new objects in plaintext where it encrypted them before. The subject is a bucket name, `backend:<name>` for every bucket that inherits the encryption of that backend, or `route:default` for the buckets that the config does not name (a new `default_backend`). With `config_sync_bucket` set, a confirmed subject is also published to the encryption witness when the config does not change, which finishes a downgrade that the instances got by restart. The server refuses such an apply without the confirmation ([a downgrade needs a confirmation](encryption.md#a-downgrade-needs-a-confirmation)).
 
 `--confirm-storage-change <TOKEN>` (repeatable) confirms a change of where the proxy serves the objects that a bucket already holds: a bucket that moves to another backend, a backend that is removed, renamed or relocated, or a new `default_backend`. The token is `bucket:<name>`, `backend:<name>` or `route:default`, as the refusal prints it, or the one value `all@<digest>` of the refusal. The server refuses such an apply without the confirmation. The apply moves no objects ([the storage-change confirmation](admin-api.md#backends)).
+
+`--confirm-open-access <TOKEN>` confirms a change that gives S3 requests with no key more access: open access that takes effect, a new public prefix, or a change of the `allow-anonymous` request rules. The token is the one that the refusal prints. The server refuses such an apply without the confirmation ([the open-access confirmation](admin-api.md#the-open-access-confirmation)). A token that is only an access level, such as `open`, is not bound to one change. A script that always sends `--confirm-open-access open` therefore confirms every later change that gives open access, so send the flag only for the change that you reviewed.
 
 The values of the three confirmation flags are sent as they are. The server percent-decodes each one, so a value that holds `%` must be written encoded (`%25`).
 

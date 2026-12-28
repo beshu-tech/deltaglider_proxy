@@ -15,6 +15,14 @@ use crate::iam::{EmptyIamOutcome, IamState};
 /// The request header that confirms an [`OpenAccessChange`] by its token.
 pub const CONFIRM_OPEN_ACCESS_HEADER: &str = "x-dgp-confirm-open-access";
 
+/// Whether `headers` confirm that an IAM write opens access: the `open` token, or
+/// `open-unless-restored-users` that a backup restore confirmed for its config.
+pub fn opening_confirmed(headers: Option<&axum::http::HeaderMap>) -> bool {
+    super::confirmed_subjects(headers, CONFIRM_OPEN_ACCESS_HEADER)
+        .iter()
+        .any(|t| t == "open" || t == "open-unless-restored-users")
+}
+
 /// What a request with no key may do. Ordered: a larger level is more access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AnonymousAccess {
@@ -82,6 +90,18 @@ pub struct OpenAccessChange {
 }
 
 impl OpenAccessChange {
+    /// An IAM write that removes the last user while `authentication: none` applies.
+    pub fn users_removed() -> Self {
+        Self {
+            token: "open".into(),
+            level: Some("open"),
+            before: AnonymousAccess::OpenWithoutUsers.word(),
+            after: AnonymousAccess::Open.word(),
+            public: Vec::new(),
+            admission: false,
+        }
+    }
+
     /// The refusal line of the change, for API clients.
     pub fn message(&self) -> String {
         let mut what = Vec::new();
@@ -143,12 +163,13 @@ fn refuses(block: &AdmissionBlockSpec) -> bool {
 }
 
 /// What a window decides: each run of consecutive blocks with one action, as the sorted set of
-/// its matches. Order inside such a run and block names change no decision.
-fn decisions(window: &[AdmissionBlockSpec]) -> Vec<(String, Vec<String>)> {
+/// its matches. Order inside such a run and block names change no decision. `None`: a block did
+/// not serialize, so the judge cannot compare (it asks).
+fn decisions(window: &[AdmissionBlockSpec]) -> Option<Vec<(String, Vec<String>)>> {
     let mut runs: Vec<(String, Vec<String>)> = Vec::new();
     for block in window {
-        let action = serde_json::to_string(&block.action).unwrap_or_default();
-        let matched = serde_json::to_string(&block.match_).unwrap_or_default();
+        let action = serde_json::to_string(&block.action).ok()?;
+        let matched = serde_json::to_string(&block.match_).ok()?;
         match runs.last_mut() {
             Some((last, set)) if *last == action => set.push(matched),
             _ => runs.push((action, vec![matched])),
@@ -157,7 +178,7 @@ fn decisions(window: &[AdmissionBlockSpec]) -> Vec<(String, Vec<String>)> {
     for (_, set) in &mut runs {
         set.sort();
     }
-    runs
+    Some(runs)
 }
 
 /// The first 16 hex digits of the SHA-256 of `text`.
@@ -255,9 +276,14 @@ impl Config {
         // Open with no refusing block lets every request through already: no block can add to it.
         let all_open_before =
             before == AnonymousAccess::Open && !old.admission_blocks.iter().any(refuses);
-        let admission = !all_open_before
-            && (every_block || !window_after.is_empty())
-            && window_after != window_before;
+        // A window that cannot be compared asks (fail closed).
+        let windows = serde_json::to_string(&(&window_before, &window_after)).ok();
+        let admission = match (&window_before, &window_after, &windows) {
+            (Some(b), Some(a), Some(_)) => {
+                !all_open_before && (every_block || !a.is_empty()) && a != b
+            }
+            _ => true,
+        };
 
         let mut parts: Vec<String> = level.iter().map(|l| l.to_string()).collect();
         if !public.is_empty() {
@@ -268,8 +294,8 @@ impl Config {
             parts.push(format!("public@{}", digest(&text.join("\n"))));
         }
         if admission {
-            let text = serde_json::to_string(&(window_before, window_after)).unwrap_or_default();
-            parts.push(format!("admission@{}", digest(&text)));
+            let text = windows.as_deref().unwrap_or("not comparable");
+            parts.push(format!("admission@{}", digest(text)));
         }
         if parts.is_empty() {
             return None;

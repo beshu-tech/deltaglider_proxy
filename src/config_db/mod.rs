@@ -1111,6 +1111,9 @@ pub enum ConfigDbError {
     /// The write would leave the DB in a state the caller refuses (HTTP
     /// 409): nothing was committed.
     Refused(String),
+    /// An IAM restore would remove the last user while `authentication: none`
+    /// applies, unconfirmed (HTTP 409): nothing was committed.
+    OpensAccess,
     /// A credential write with a secret that may not sign (HTTP 400):
     /// nothing was written.
     InvalidSecret(crate::iam::UnusableSecret),
@@ -1149,6 +1152,11 @@ impl std::fmt::Display for ConfigDbError {
             Self::NotFound(what) => write!(f, "Not found: {}", what.noun()),
             Self::Io(e) => write!(f, "I/O error: {}", e),
             Self::Other(msg) | Self::Refused(msg) => write!(f, "{}", msg),
+            Self::OpensAccess => write!(
+                f,
+                "{}",
+                crate::config::OpenAccessChange::users_removed().message()
+            ),
             Self::OwnAdminRight(name) => write!(f, "{}", own_admin_right_text(name)),
             Self::Locked => write!(f, "{LOCKED_TEXT}"),
             Self::InvalidSecret(why) => write!(f, "{why}"),

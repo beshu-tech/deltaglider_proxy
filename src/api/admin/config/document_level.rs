@@ -897,6 +897,7 @@ fn parse_iam_yaml(yaml: &str) -> Result<crate::iam::DeclarativeIam, String> {
 /// WITHOUT touching state. Powers the Apply-dialog preview.
 pub async fn validate_declarative_iam(
     State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
     AdminJson(body): AdminJson<ConfigDocumentRequest>,
 ) -> Result<Json<IamImportSummary>, AdminError> {
     let db_arc = state
@@ -907,7 +908,7 @@ pub async fn validate_declarative_iam(
     let db = db_arc.lock().await;
     let diff = crate::iam::preview_declarative_iam(&db, &snapshot)
         .map_err(|e| AdminError::invalid(format!("validation failed: {e}")))?;
-    import_lockout_check(&state, &db, &diff)?;
+    import_lockout_check(&state, &db, &diff, &headers)?;
     let version = super::super::row_version::iam_set_version(&db)?;
     Ok(Json(IamImportSummary {
         version: Some(version),
@@ -915,12 +916,14 @@ pub async fn validate_declarative_iam(
     }))
 }
 
-/// Review A14: a full-IAM import may not leave no credential. The validate
-/// and the apply run the same check.
+/// Review A14 and the open-access confirmation: a full-IAM import may not
+/// leave no credential, nor open access unconfirmed. The validate and the
+/// apply run the same check, under the config DB lock.
 fn import_lockout_check(
     state: &AdminState,
     db: &crate::config_db::ConfigDb,
     diff: &crate::iam::IamDiff,
+    headers: &HeaderMap,
 ) -> Result<(), AdminError> {
     let users_now = db.load_users()?.len();
     let when_empty = state.iam_state.load().when_empty();
@@ -928,8 +931,12 @@ fn import_lockout_check(
         users,
         when_empty: &when_empty,
     };
-    crate::iam::check_lockout(surface(users_now), surface(diff.users_after(users_now)))
-        .map_err(|e| AdminError::conflict(e.to_string()))
+    crate::iam::check_user_removal(
+        surface(users_now),
+        surface(diff.users_after(users_now)),
+        crate::config::opening_confirmed(Some(headers)),
+    )
+    .map_err(super::super::users::removal_refusal)
 }
 
 /// `POST /_/api/admin/config/declarative-iam-apply` — apply a full-IAM YAML
@@ -956,7 +963,7 @@ pub async fn apply_declarative_iam(
     )?;
     let diff = crate::iam::preview_declarative_iam(&db, &snapshot)
         .map_err(|e| AdminError::invalid(format!("IAM import failed (no state changed): {e}")))?;
-    import_lockout_check(&state, &db, &diff)?;
+    import_lockout_check(&state, &db, &diff, &headers)?;
     let replace = WriteActor::unattended(Unattended::Replace);
     let stats = db
         .iam_write(&replace, |tx| {

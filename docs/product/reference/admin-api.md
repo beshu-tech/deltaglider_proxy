@@ -209,6 +209,12 @@ deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.e
 
 The CLI command [`admission trace`](cli.md#admission-trace) sends this request. See [How to trace requests](../how-to/trace-requests.md) for examples.
 
+### The open-access confirmation
+
+A config write that gives S3 requests with no key more access is refused unless the request confirms it. This holds for the section writes, the document apply and validate requests, the setup requests, a backup restore and `DELETE /_/api/admin/config/bootstrap-credentials`. While `authentication: none` is set, it also holds for the IAM writes that remove every IAM user: `DELETE /_/api/admin/users/:id` of the last user, `POST /_/api/admin/config/declarative-iam-validate` and `declarative-iam-apply` with no users, and a restore of IAM only (`POST /_/api/admin/backup?mode=iam-only` or a JSON backup) with no users. The refusal answers `422` (`409` for the removal of the bootstrap credentials and for the IAM writes, whose token is `open`), and its JSON body has the object `open_access`. The object has a `token`, the access level `before` and `after` the change (`closed`, `open-without-users` or `open`), and the parts of the change that apply. `level` is set when open access takes effect: `open` now, `open-without-users` when the deletion of the last IAM user opens every bucket, or `open-unless-restored-users` for a restore that also writes IAM users. `public` lists each new public prefix as `bucket` and `prefix` (`""` is the whole bucket). `admission` is `true` when an `allow-anonymous` request rule can let more requests through; the proxy does not compute which ones.
+
+To confirm, send the request again with the header `X-DGP-Confirm-Open-Access: <token>`. Only the exact token of the refusal confirms the change. The token joins the parts with `+`, and a part for a public prefix or a request rule holds a digest of that change, so such a confirmation never covers a different change. A token that is only an access level, such as `open`, holds no digest: it is not bound to one change, so a client that always sends it confirms every later change that gives open access. A configuration sync from another instance cannot be refused, so a sync that removes the last IAM user gives open access with no confirmation ([the credential rule](authentication.md)). The command `config apply --confirm-open-access <TOKEN>` sends the header from the command line.
+
 ## Backends
 
 | Method | Path | Purpose |

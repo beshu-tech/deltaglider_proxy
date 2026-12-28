@@ -232,6 +232,15 @@ pub struct BootstrapPair<'a> {
     pub becomes_user: bool,
 }
 
+/// The user-removal rule of a restore (`iam::check_user_removal`).
+#[derive(Debug, Clone, Copy)]
+pub struct KeepCredential<'a> {
+    /// What applies while no user exists.
+    pub when_empty: &'a crate::iam::EmptyIamOutcome,
+    /// The request confirmed that access opens with no key.
+    pub opening_confirmed: bool,
+}
+
 /// The name of the user that the bootstrap pair becomes in IAM mode.
 pub const LEGACY_ADMIN: &str = "legacy-admin";
 
@@ -239,17 +248,22 @@ impl ConfigDb {
     /// Restore `backup` in one transaction (see the module doc).
     /// `bootstrap`: a backup user with its access key is skipped, because
     /// the key would collide with the bootstrap login.
-    /// `keep_credential`: `Some(outcome)` refuses (`Refused`, nothing
-    /// committed) a restore that leaves no user that can sign, with
-    /// `outcome` as the fallback while no user exists (review A14).
+    /// `keep_credential`: `Some(rule)` runs `iam::check_user_removal` on the
+    /// users before and after, in the transaction: a restore that leaves no
+    /// credential is `Refused`, one that opens access unconfirmed is
+    /// `OpensAccess`; nothing is committed.
     pub(super) fn restore_iam(
         &self,
         backup: &IamBackup,
         mode: IamRestoreMode,
         bootstrap: Option<&BootstrapPair<'_>>,
-        keep_credential: Option<&crate::iam::EmptyIamOutcome>,
+        keep_credential: Option<KeepCredential<'_>>,
     ) -> Result<ImportResult, ConfigDbError> {
         let tx = self.savepoint()?;
+        let users_before = match keep_credential {
+            Some(_) => self.load_users()?,
+            None => Vec::new(),
+        };
         let mut result = restore_on(&tx, backup, mode, bootstrap.map(|b| b.access_key_id))?;
         if let Some(pair) = bootstrap.filter(|b| b.becomes_user) {
             let users = self.load_users()?;
@@ -261,14 +275,25 @@ impl ConfigDb {
                 result.bootstrap_user = Some(name);
             }
         }
-        if let Some(when_empty) = keep_credential {
+        if let Some(rule) = keep_credential {
             // The same connection: the load sees the restore.
             let users = self.load_users()?;
-            if !crate::iam::AuthSurface::of_users(&users, when_empty).has_credential() {
-                return Err(ConfigDbError::Refused(format!(
-                    "the IAM restore leaves no user that can sign requests: {}",
-                    crate::iam::Lockout
-                )));
+            let surface =
+                |u: &[crate::iam::IamUser]| crate::iam::AuthSurface::of_users(u, rule.when_empty);
+            match crate::iam::check_user_removal(
+                surface(&users_before),
+                surface(&users),
+                rule.opening_confirmed,
+            ) {
+                Ok(()) => {}
+                Err(crate::iam::RemovalRefusal::Lockout(l)) => {
+                    return Err(ConfigDbError::Refused(format!(
+                        "the IAM restore leaves no user that can sign requests: {l}"
+                    )))
+                }
+                Err(crate::iam::RemovalRefusal::OpensAccess) => {
+                    return Err(ConfigDbError::OpensAccess)
+                }
             }
         }
         tx.commit()?;
@@ -835,6 +860,8 @@ mod tests {
     #[test]
     fn a_restore_of_only_unusable_secrets_counts_as_empty() {
         let (_d, db) = open();
+        db.create_user("dana", "AKDANA", "s", true, &[perm()])
+            .unwrap();
         let mut blank = backup_user(1, "admin", "AKBLANK", vec![]);
         blank.secret_access_key = " ".into();
         let backup = IamBackup {
@@ -850,7 +877,10 @@ mod tests {
                 &backup,
                 IamRestoreMode::Replace,
                 None,
-                Some(&crate::iam::EmptyIamOutcome::DenyAll),
+                Some(KeepCredential {
+                    when_empty: &crate::iam::EmptyIamOutcome::DenyAll,
+                    opening_confirmed: false,
+                }),
             )
             .unwrap_err();
         assert!(matches!(err, ConfigDbError::Refused(_)), "{err}");
@@ -876,7 +906,10 @@ mod tests {
             secret_access_key: secret,
             becomes_user: true,
         };
-        let keep = Some(&crate::iam::EmptyIamOutcome::DenyAll);
+        let keep = Some(KeepCredential {
+            when_empty: &crate::iam::EmptyIamOutcome::DenyAll,
+            opening_confirmed: false,
+        });
         let (_d, db) = open();
         let err = db
             .restore_iam(
@@ -958,7 +991,10 @@ mod tests {
             &empty,
             IamRestoreMode::Replace,
             None,
-            Some(&crate::iam::EmptyIamOutcome::DenyAll),
+            Some(KeepCredential {
+                when_empty: &crate::iam::EmptyIamOutcome::DenyAll,
+                opening_confirmed: false,
+            }),
         );
         assert!(
             matches!(refused, Err(ConfigDbError::Refused(_))),
@@ -967,6 +1003,39 @@ mod tests {
         );
         assert_eq!(names(&db), ["dana"], "a refused restore changed the DB");
         db.restore_iam(&empty, IamRestoreMode::Replace, None, None)
+            .unwrap();
+        assert!(names(&db).is_empty());
+    }
+
+    /// With `authentication: none`, a restore that leaves no user opens access: it asks, and
+    /// only a confirmed one commits.
+    #[test]
+    fn a_restore_that_opens_access_needs_the_confirmation() {
+        let (_d, db) = open();
+        db.create_user("dana", "AKDANA", "s", true, &[perm()])
+            .unwrap();
+        let empty = IamBackup {
+            version: 2,
+            users: vec![],
+            groups: vec![],
+            auth_providers: vec![],
+            mapping_rules: vec![],
+            external_identities: vec![],
+        };
+        let rule = |opening_confirmed| {
+            Some(KeepCredential {
+                when_empty: &crate::iam::EmptyIamOutcome::Disabled,
+                opening_confirmed,
+            })
+        };
+        let refused = db.restore_iam(&empty, IamRestoreMode::Replace, None, rule(false));
+        assert!(
+            matches!(refused, Err(ConfigDbError::OpensAccess)),
+            "{:?}",
+            refused.err()
+        );
+        assert_eq!(names(&db), ["dana"], "a refused restore changed the DB");
+        db.restore_iam(&empty, IamRestoreMode::Replace, None, rule(true))
             .unwrap();
         assert!(names(&db).is_empty());
     }

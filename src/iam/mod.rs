@@ -164,6 +164,11 @@ impl AuthSurface<'_> {
     pub fn has_credential(&self) -> bool {
         self.users > 0 || *self.when_empty != EmptyIamOutcome::DenyAll
     }
+
+    /// No user exists and `authentication: none` applies: every request is served with no key.
+    pub fn serves_without_key(&self) -> bool {
+        self.users == 0 && *self.when_empty == EmptyIamOutcome::Disabled
+    }
 }
 
 /// An admin change refused because it would leave S3 with no credential.
@@ -190,6 +195,32 @@ pub fn check_lockout(before: AuthSurface<'_>, after: AuthSurface<'_>) -> Result<
     } else {
         Ok(())
     }
+}
+
+/// An admin write that removes IAM users, refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemovalRefusal {
+    /// No credential would remain.
+    Lockout(Lockout),
+    /// No user would remain while `authentication: none` applies, and the
+    /// request did not confirm that every request is then served with no key.
+    OpensAccess,
+}
+
+/// THE rule of every admin write that removes IAM users (a user delete, a
+/// full-IAM import, an IAM restore), decided under the config DB lock of the
+/// write: the lockout rule, and no opening of access with no key unless the
+/// request confirms it. A peer sync cannot be refused.
+pub fn check_user_removal(
+    before: AuthSurface<'_>,
+    after: AuthSurface<'_>,
+    opening_confirmed: bool,
+) -> Result<(), RemovalRefusal> {
+    check_lockout(before, after).map_err(RemovalRefusal::Lockout)?;
+    if !before.serves_without_key() && after.serves_without_key() && !opening_confirmed {
+        return Err(RemovalRefusal::OpensAccess);
+    }
+    Ok(())
 }
 
 /// Runtime IAM state — supports legacy single-credential mode and multi-user IAM.
@@ -1076,6 +1107,53 @@ mod tests {
         assert!(!refused(surface(0, &DenyAll), surface(0, &Disabled)));
         // D1: `none` set while users exist, the last user deleted: open.
         assert!(!refused(surface(1, &Disabled), surface(0, &Disabled)));
+    }
+
+    /// A user removal that opens access with no key asks; one that keeps a credential does not.
+    #[test]
+    fn check_user_removal_table() {
+        let pair = Legacy(boot());
+        let surface = |users, when_empty| AuthSurface { users, when_empty };
+        let rule = |b, a, ok| check_user_removal(b, a, ok);
+        // The last user deleted while `none` applies: asks, and the confirmation lets it through.
+        assert_eq!(
+            rule(surface(1, &Disabled), surface(0, &Disabled), false),
+            Err(RemovalRefusal::OpensAccess)
+        );
+        assert_eq!(
+            rule(surface(1, &Disabled), surface(0, &Disabled), true),
+            Ok(())
+        );
+        // A user left, a pair left, or open already: nothing opens.
+        assert_eq!(
+            rule(surface(2, &Disabled), surface(1, &Disabled), false),
+            Ok(())
+        );
+        assert_eq!(rule(surface(1, &pair), surface(0, &pair), false), Ok(()));
+        assert_eq!(
+            rule(surface(0, &Disabled), surface(0, &Disabled), false),
+            Ok(())
+        );
+        // The lockout comes first, confirmed or not.
+        assert!(matches!(
+            rule(surface(1, &DenyAll), surface(0, &DenyAll), true),
+            Err(RemovalRefusal::Lockout(_))
+        ));
+        // Only disabled users left: they keep IAM mode, so nothing opens.
+        let disabled = [IamUser {
+            id: 1,
+            name: "off".into(),
+            access_key_id: "AKOFF".into(),
+            secret_access_key: "SKOFF-0123456789".into(),
+            enabled: false,
+            created_at: String::new(),
+            permissions: vec![],
+            group_ids: vec![],
+            auth_source: "local".into(),
+            iam_policies: vec![],
+        }];
+        let left = AuthSurface::of_users(&disabled, &Disabled);
+        assert!(!left.serves_without_key());
     }
 
     /// The boot and the lockout rule agree: a config the boot refuses

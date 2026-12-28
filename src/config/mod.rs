@@ -15,7 +15,8 @@ pub use encryption_state::{
 mod keys;
 mod open_access;
 pub use open_access::{
-    AnonymousAccess, OpenAccessChange, PublicScope, UsersAfter, CONFIRM_OPEN_ACCESS_HEADER,
+    opening_confirmed, AnonymousAccess, OpenAccessChange, PublicScope, UsersAfter,
+    CONFIRM_OPEN_ACCESS_HEADER,
 };
 mod storage_changes;
 pub(crate) use keys::*;

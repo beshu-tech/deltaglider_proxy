@@ -455,6 +455,9 @@ single-instance planes below are addressed.
   instances. Multi-instance needs a shared backend (S3/MinIO) or per-node buckets.
 - Config-apply on one instance does NOT propagate to others except via the IAM/DB
   sync; YAML config itself is per-instance.
+- A peer sync is never refused: a sync that removes the last IAM user under
+  `authentication: none` opens access with no confirmation (audit `iam_sync_emptied`);
+  the open-access tick covers local admin writes only.
 
 **Backend-role CAS boundaries (enforced, guard A+B):**
 

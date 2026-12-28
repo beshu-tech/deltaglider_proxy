@@ -520,10 +520,11 @@ fn the_ui_never_authorises_by_a_display_name() {
     );
 }
 
-/// Review A14: every admin path that can remove IAM users decides the
-/// lockout rule (`check_lockout`, or `keep_credential` for the restore)
-/// BEFORE the write, in the same function. A new path that deletes
-/// users without it fails here.
+/// Review A14 and the open-access confirmation: every admin path that can
+/// remove IAM users decides `check_user_removal` (directly, through
+/// `import_lockout_check`, or `keep_credential` for the restore) BEFORE the
+/// write, in the same function. A bare `check_lockout` does not count: it
+/// does not ask before access opens. The config path is judged by its gate.
 #[test]
 fn every_user_removing_path_checks_the_lockout_rule_first() {
     let mut sites = 0;
@@ -558,8 +559,8 @@ fn user_removal_calls(
 
 /// `(line, call)` of the user-removing calls of `src` (`delete_user`,
 /// `reconcile_declarative_iam`, `restore_iam`) with no lockout decision
-/// before them in their fn: a call of `check_lockout` /
-/// `import_lockout_check`, or a use of `keep_credential`. The old scan took
+/// before them in their fn: a call of `check_user_removal` /
+/// `import_lockout_check` / `config_lockout_refusal`, or a use of `keep_credential`. The old scan took
 /// the text between the last `fn ` and the call, so a comment or a
 /// string that named the check passed.
 fn user_removals_without_lockout(src: &crate::source_scan::ast::Source) -> Vec<(usize, String)> {
@@ -578,7 +579,7 @@ fn user_removals_without_lockout(src: &crate::source_scan::ast::Source) -> Vec<(
                 .fields
                 .iter()
                 .any(|x| x.func == c.func && x.line <= c.line && x.name == "keep_credential");
-            !(call("check_lockout")
+            !(call("check_user_removal")
                 || call("config_lockout_refusal")
                 || call("import_lockout_check")
                 || allow)
@@ -591,23 +592,28 @@ fn user_removals_without_lockout(src: &crate::source_scan::ast::Source) -> Vec<(
 fn the_lockout_guard_ignores_comments_and_earlier_fns() {
     use crate::source_scan::ast::parse;
     let n = |t: &str| user_removals_without_lockout(&parse("src/api/x.rs", t)).len();
-    assert_eq!(n("fn a() { check_lockout(&db)?; db.delete_user(1); }"), 0);
+    assert_eq!(
+        n("fn a() { check_user_removal(b, a, ok)?; db.delete_user(1); }"),
+        0
+    );
     assert_eq!(n("fn a() { db.delete_user(1); }"), 1);
+    // The lockout rule alone does not ask before access opens.
+    assert_eq!(n("fn a() { check_lockout(b, a)?; db.delete_user(1); }"), 1);
     assert_eq!(n("fn a() { db.restore_iam(z, keep_credential); }"), 0);
     // The text scan accepted a comment or a string that names the check.
     assert_eq!(
-        n("fn a() { // check_lockout(\n db.delete_user(1); }"),
+        n("fn a() { // check_user_removal(\n db.delete_user(1); }"),
         1,
         "comment"
     );
     assert_eq!(
-        n("fn a() { let _s = \"check_lockout(\"; db.delete_user(1); }"),
+        n("fn a() { let _s = \"check_user_removal(\"; db.delete_user(1); }"),
         1,
         "string"
     );
     // The check sits in the fn above.
     assert_eq!(
-        n("fn a() { check_lockout(&db); }\nfn b() { db.delete_user(1); }"),
+        n("fn a() { check_user_removal(b, a, ok); }\nfn b() { db.delete_user(1); }"),
         1
     );
 }
@@ -625,8 +631,7 @@ fn only_would_lock_out_decides_a_config_lockout() {
         for c in src.prod.calls_named("check_lockout") {
             rule_calls += 1;
             let ok = src.rel.ends_with("/transition.rs") && src.fn_name(c.func) == "would_lock_out";
-            // The document import has its own pre-existing fn.
-            if !ok && src.fn_name(c.func) != "import_lockout_check" {
+            if !ok {
                 bad.push(format!(
                     "{}:{}: in `{}`",
                     src.rel,
@@ -637,7 +642,7 @@ fn only_would_lock_out_decides_a_config_lockout() {
         }
     }
     assert!(
-        rule_calls >= 2,
+        rule_calls >= 1,
         "the scan found the rule calls ({rule_calls})"
     );
     assert!(

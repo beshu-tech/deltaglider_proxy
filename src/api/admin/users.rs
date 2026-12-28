@@ -910,15 +910,26 @@ pub async fn delete_user(
     use axum::response::IntoResponse;
     match delete_user_inner(&state, session.as_deref(), &actor, user_id, &headers, &sent).await {
         Ok(status) => status.into_response(),
-        Err(DeleteRefusal::Lockout(e)) => AdminError::conflict(e.to_string()).into_response(),
+        Err(DeleteRefusal::Removal(e)) => removal_refusal(e).into_response(),
         Err(DeleteRefusal::Other(e)) => e.into_response(),
     }
 }
 
 enum DeleteRefusal {
     /// The delete would leave no credential: a `{"error"}` body names why.
-    Lockout(iam::Lockout),
+    Removal(iam::RemovalRefusal),
     Other(AdminError),
+}
+
+/// The answer to a refused IAM user removal: 409, with `open_access` when a confirmation lifts it.
+pub(super) fn removal_refusal(e: iam::RemovalRefusal) -> AdminError {
+    match e {
+        iam::RemovalRefusal::Lockout(l) => AdminError::conflict(l.to_string()),
+        iam::RemovalRefusal::OpensAccess => {
+            let change = crate::config::OpenAccessChange::users_removed();
+            AdminError::confirmable(change.message(), &[], None, Some(&change))
+        }
+    }
 }
 
 impl<E: Into<AdminError>> From<E> for DeleteRefusal {
@@ -958,11 +969,12 @@ async fn delete_user_inner(
     if users_now.iter().any(|u| u.id == user_id) {
         let when_empty = state.iam_state.load().when_empty();
         let after = users_now.iter().filter(|u| u.id != user_id);
-        iam::check_lockout(
+        iam::check_user_removal(
             iam::AuthSurface::of_users(&users_now, &when_empty),
             iam::AuthSurface::of_users(after, &when_empty),
+            crate::config::opening_confirmed(Some(headers)),
         )
-        .map_err(DeleteRefusal::Lockout)?;
+        .map_err(DeleteRefusal::Removal)?;
     }
 
     // Capture every revocation identity BEFORE the rows disappear: the access

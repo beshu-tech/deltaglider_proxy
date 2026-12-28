@@ -169,6 +169,13 @@ impl AdminError {
         }
     }
 
+    /// The refusal has an `open_access` row that a confirmation lifts.
+    pub(crate) fn asks_open_access(&self) -> bool {
+        self.confirmables
+            .as_ref()
+            .is_some_and(|m| m.contains_key("open_access"))
+    }
+
     /// A specific machine code, for a refusal that a client tells apart
     /// from the other errors of its status.
     pub(crate) fn coded(
@@ -403,6 +410,9 @@ impl From<ConfigDbError> for AdminError {
             let text = crate::config_db::own_admin_right_text(name);
             return Self::coded("own_identity", StatusCode::CONFLICT, text);
         }
+        if let ConfigDbError::OpensAccess = e {
+            return super::users::removal_refusal(crate::iam::RemovalRefusal::OpensAccess);
+        }
         let status = db_error_status(&e);
         Self::status(status, db_error_message(status, &e))
     }
@@ -633,7 +643,7 @@ fn db_error_status(e: &ConfigDbError) -> StatusCode {
     use crate::config_db::{classify_sqlite_error, SqliteErrorClass};
     match e {
         ConfigDbError::NotFound(_) => StatusCode::NOT_FOUND,
-        ConfigDbError::Refused(_) => StatusCode::CONFLICT,
+        ConfigDbError::Refused(_) | ConfigDbError::OpensAccess => StatusCode::CONFLICT,
         ConfigDbError::InvalidSecret(_) => StatusCode::BAD_REQUEST,
         ConfigDbError::Locked => StatusCode::SERVICE_UNAVAILABLE,
         ConfigDbError::Sqlite(rusqlite::Error::SqliteFailure(f, _))

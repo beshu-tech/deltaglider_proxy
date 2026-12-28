@@ -5281,3 +5281,105 @@ async fn a_browser_opening_the_root_is_redirected_to_the_ui_without_an_audit_fai
     assert_eq!(s3.status(), StatusCode::FORBIDDEN);
     assert_eq!(missing_header_rows().await, before + 1);
 }
+
+/// Open access with one GUI user: S3 still needs her key, and removing her opens it.
+async fn open_access_with_one_user() -> (TestServer, reqwest::Client, i64) {
+    // Unsigned requests are the point: the proxy starts in open access.
+    let server = TestServer::builder().open_access().build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let alice = create_user(
+        &admin,
+        &server,
+        "alice",
+        vec![json!({"effect":"Allow","actions":["*"],"resources":["*"]})],
+    )
+    .await;
+    assert_s3_closed(&server, "u0.txt").await;
+    (server, admin, alice.id)
+}
+
+/// IAM path: deleting the last user while `authentication: none` is set opens
+/// S3, so the delete is refused (409, token `open`) until the token comes.
+#[tokio::test]
+async fn open_access_last_user_delete_needs_its_token() {
+    let (server, admin, alice) = open_access_with_one_user().await;
+    let ep = server.endpoint();
+    let delete = |confirm: Option<&str>| {
+        let req = admin
+            .delete(format!("{ep}/_/api/admin/users/{alice}"))
+            .header("if-match", "*");
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    let refused = delete(None).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_open_access_refusal(refused, "open").await;
+    assert_s3_closed(&server, "u1.txt").await;
+    let ok = delete(Some("open")).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_s3_open(&server, "u2.txt").await;
+}
+
+/// IAM path: an IAM-only restore of a backup with no users opens S3 the same way.
+#[tokio::test]
+async fn open_access_iam_restore_with_no_users_needs_its_token() {
+    let (server, admin, _) = open_access_with_one_user().await;
+    let ep = server.endpoint();
+    let empty = json!({
+        "version": 2,
+        "users": [],
+        "groups": [],
+        "auth_providers": [],
+        "mapping_rules": [],
+        "external_identities": [],
+    });
+    let restore = |confirm: Option<&str>| {
+        let req = admin
+            .post(format!("{ep}/_/api/admin/backup?mode=iam-only"))
+            .header("content-type", "application/json")
+            .body(empty.to_string());
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    let refused = restore(None).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_open_access_refusal(refused, "open").await;
+    assert_s3_closed(&server, "i1.txt").await;
+    let ok = restore(Some("open")).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_s3_open(&server, "i2.txt").await;
+}
+
+/// IAM path: a full-IAM import with no users opens S3 the same way; its validate asks too.
+#[tokio::test]
+async fn open_access_iam_import_with_no_users_needs_its_token() {
+    let (server, admin, _) = open_access_with_one_user().await;
+    let ep = server.endpoint();
+    let send = |op: &str, confirm: Option<&str>| {
+        let req = admin
+            .post(format!("{ep}/_/api/admin/config/{op}"))
+            .header("if-match", "*")
+            .json(&json!({ "yaml": "access:\n  iam_users: []\n" }));
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    for op in ["declarative-iam-validate", "declarative-iam-apply"] {
+        let refused = send(op, None).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::CONFLICT, "{op}");
+        assert_open_access_refusal(refused, "open").await;
+    }
+    assert_s3_closed(&server, "m1.txt").await;
+    let ok = send("declarative-iam-apply", Some("open")).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_s3_open(&server, "m2.txt").await;
+}

@@ -298,8 +298,9 @@ pub(crate) async fn apply_config_transition(
             state,
             headers,
             restoring,
+            iam_restored,
             ..
-        } => Some((*state, *headers, *restoring)),
+        } => Some((*state, *headers, *restoring, *iam_restored)),
         TransitionCtx::Background { .. } => None,
     };
     let new_engine = if engine_affecting_fields_changed(old_cfg, &new_cfg) {
@@ -312,7 +313,7 @@ pub(crate) async fn apply_config_transition(
     // built with (docs/plan/encryption-conversion-marker.md section 4).
     // Its Err leaves no marker of its own behind.
     let (conversions, stopping) = match (&new_engine, admin) {
-        (Some(engine), Some((_, headers, false))) => {
+        (Some(engine), Some((_, headers, false, _))) => {
             start_conversions(ctx.app(), engine, old_cfg, &new_cfg, headers).await?
         }
         _ => (Vec::new(), Vec::new()),
@@ -321,8 +322,8 @@ pub(crate) async fn apply_config_transition(
     // ── Phase 2: commit ──────────────────────────────────────────────────
     // The only fallible commit step; it runs before every publish below.
     let (mut warnings, discovery) = match admin {
-        Some((state, headers, restoring)) => {
-            match commit_iam(state, old_cfg, &new_cfg, headers, restoring).await {
+        Some((state, headers, restoring, iam_restored)) => {
+            match commit_iam(state, old_cfg, &new_cfg, headers, restoring, iam_restored).await {
                 Ok(done) => done,
                 Err(e) => {
                     if let Some(engine) = &new_engine {
@@ -343,7 +344,7 @@ pub(crate) async fn apply_config_transition(
 
     // Log-level hot reload. An invalid filter is a warning: the old filter
     // stays, the config change goes through.
-    if let Some((state, _, _)) = admin.filter(|_| old_cfg.log_level != new_cfg.log_level) {
+    if let Some((state, _, _, _)) = admin.filter(|_| old_cfg.log_level != new_cfg.log_level) {
         match crate::audit::with_pinned_directives(&new_cfg.log_level).parse::<EnvFilter>() {
             Ok(new_filter) => {
                 if let Err(e) = state.log_reload.reload(new_filter) {
@@ -359,7 +360,7 @@ pub(crate) async fn apply_config_transition(
     }
 
     // Bucket-derived snapshots — public prefix + admission chain.
-    if let Some((state, _, _)) = admin.filter(|_| {
+    if let Some((state, _, _, _)) = admin.filter(|_| {
         old_cfg.buckets != new_cfg.buckets || old_cfg.admission_blocks != new_cfg.admission_blocks
     }) {
         super::rebuild_bucket_derived_snapshots(state, &new_cfg.buckets, &new_cfg.admission_blocks);
@@ -390,7 +391,7 @@ pub(crate) async fn apply_config_transition(
     let converting: Vec<&str> = conversions.iter().map(|c| c.bucket.as_str()).collect();
     // A forward admin change names every storage row it made; no moved bucket is called readable.
     let storage_rows = match admin {
-        Some((_, _, false)) => new_cfg.storage_changes(old_cfg),
+        Some((_, _, false, _)) => new_cfg.storage_changes(old_cfg),
         _ => Vec::new(),
     };
     let moved = crate::config::buckets_in_rows(&storage_rows);
@@ -425,7 +426,7 @@ pub(crate) async fn apply_config_transition(
         };
         crate::config_apply::install_engine(ctx.app(), engine, context);
     }
-    if let Some((_, headers, _)) = admin.filter(|_| !stopping.is_empty()) {
+    if let Some((_, headers, _, _)) = admin.filter(|_| !stopping.is_empty()) {
         warnings
             .extend(super::conversion_start::close_stopped(&old_engine, &stopping, headers).await);
     }
@@ -1076,6 +1077,7 @@ async fn commit_iam(
     new_cfg: &crate::config::Config,
     headers: &HeaderMap,
     restoring: bool,
+    iam_restored: bool,
 ) -> Result<
     (
         Vec<String>,
@@ -1106,9 +1108,20 @@ async fn commit_iam(
         None => None,
     };
 
-    // (a) A14: the change may not take S3 from a credential to none.
+    // (a) A14: the change may not take S3 from a credential to none. The
+    // open-access judge runs again here: a user write between the gate and
+    // this lock may change the level.
     if !restoring {
         config_lockout_refusal(state, db.as_deref(), new_cfg, yaml_snapshot.as_ref())?;
+        let live = state.iam_state.load_full();
+        let confirmed = crate::config::confirmed_subjects(
+            Some(headers),
+            crate::config::CONFIRM_OPEN_ACCESS_HEADER,
+        );
+        let users = new_cfg.users_after(&live, iam_restored);
+        if let Some(change) = new_cfg.open_access_change(old_cfg, &live, users, &confirmed) {
+            return Err(format!("config refused: {}", change.message()));
+        }
     }
 
     // (b) The declarative reconcile: the only fallible write.

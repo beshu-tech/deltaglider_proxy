@@ -276,6 +276,14 @@ fn import_fail(
 /// why; a server error carries only the status text (its detail is
 /// logged, as every scrubbed [`AdminError`] is).
 fn restore_iam_failure(e: AdminError, context: &str) -> BackupImportError {
+    // The only confirmable refusal of an IAM restore: it removes the last user while access is open.
+    let lists = e.asks_open_access().then(|| {
+        Box::new(ConfirmLists {
+            encryption_downgrades: Vec::new(),
+            storage: None,
+            open_access: Some(crate::config::OpenAccessChange::users_removed()),
+        })
+    });
     let status = e.status_code();
     let detail = if status.is_client_error() {
         e.message().to_string()
@@ -285,7 +293,9 @@ fn restore_iam_failure(e: AdminError, context: &str) -> BackupImportError {
             .unwrap_or("IAM backup import failed")
             .to_string()
     };
-    import_fail(status, "restore_iam", context, detail)
+    let mut out = import_fail(status, "restore_iam", context, detail);
+    out.lists = lists;
+    out
 }
 
 /// Hex-encoded SHA-256 of a byte slice. Used in three places in this
@@ -2349,13 +2359,15 @@ async fn import_backup_iam(
         }),
         _ => None,
     };
-    // A14: a restore may not take S3 from a credential to none. Not checked
+    // A14: a restore may not take S3 from a credential to none, nor open access unconfirmed. Not checked
     // for a rollback (it puts back what was live) or a declarative config
     // (the reconcile below sets the users from the YAML that its apply checked).
-    let keep_credential = (!restoring
-        && declarative.is_none()
-        && crate::iam::AuthSurface::of_users(&db.load_users()?, &when_empty).has_credential())
-    .then_some(&when_empty);
+    let keep_credential = (!restoring && declarative.is_none()).then_some(
+        crate::config_db::restore::KeepCredential {
+            when_empty: &when_empty,
+            opening_confirmed: crate::config::opening_confirmed(Some(&headers)),
+        },
+    );
     let replace = WriteActor::unattended(Unattended::Replace);
     let mut result = db
         .iam_write(&replace, |tx| {
