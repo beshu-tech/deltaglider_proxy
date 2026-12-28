@@ -357,9 +357,10 @@ export function useSectionEditor<Wire, Local = Wire>(
     if (!read) return;
     const res = rebaseOnto(toLocal(read.body), 'server');
     closeReview();
-    carryNotApplied.current = res.notApplied;
+    // A second answer adds to the lines of the first: those changes are gone from the draft too.
+    carryNotApplied.current = [...new Set([...notApplied, ...res.notApplied])];
     await runApplyRef.current();
-  }, [rebaseOnto, toLocal, closeReview]);
+  }, [rebaseOnto, toLocal, closeReview, notApplied]);
 
   // Another tab or admin changed the section: keep the edits, and let the
   // operator reload or review them again (the review reads and merges again).

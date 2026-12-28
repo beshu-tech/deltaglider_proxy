@@ -237,4 +237,19 @@ describe('an ordered list: "use the server values" names my list changes that it
     expect(result.current.conflictProps.conflicts).toEqual([]);
     expect(result.current.conflictProps.notApplied).toEqual(['Not applied: Item n (you added it)']);
   });
+
+  test('review N6: a second "use the server values" keeps the lines of the first', async () => {
+    const result = await listEditor();
+    act(() => result.current.setValue((l) => [{ name: 'deny', v: 2 }, l[1], { name: 'n', v: 1 }]));
+    http.on('GET', SECTION, at([{ name: 'deny', v: 1 }], '"v2"'));
+    await act(() => result.current.runApply());
+    // The server changes again while the first answer runs: the next review has a field conflict.
+    http.on('GET', SECTION, at([{ name: 'deny', v: 3 }], '"v3"'));
+    await act(() => result.current.takeServerValues());
+    expect(result.current.conflictProps.conflicts.map((c) => c.text)).toEqual(['Item deny · v: on the server now 3, your value 2']);
+    expect(result.current.conflictProps.notApplied).toEqual(['Not applied: Item n (you added it)']);
+    await act(() => result.current.takeServerValues());
+    expect(result.current.value).toEqual([{ name: 'deny', v: 3 }]);
+    expect(await screen.findByText(/^Not applied: Item n \(you added it\)/)).toBeInTheDocument();
+  });
 });

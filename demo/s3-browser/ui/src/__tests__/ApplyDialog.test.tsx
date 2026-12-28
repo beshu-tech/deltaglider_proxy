@@ -255,3 +255,11 @@ test('a warning of an encryption change is in plain words, with no mode name and
   expect(text).toContain('New writes to bucket db-archive use no encryption instead of proxy encryption.');
   expect(text).not.toMatch(/aes256|key id|use none/);
 });
+
+test('review N5: a refused body still names the list changes that "use the server values" dropped', () => {
+  render(
+    <ApplyDialog open section="admission" response={{ ok: false, error: 'refused' }} onApply={vi.fn()} onCancel={vi.fn()} notApplied={['Not applied: Request rule n (you added it)']} />,
+  );
+  expect(screen.getByTestId('apply-dialog-refused')).toBeInTheDocument();
+  expect(screen.getByTestId('apply-dialog-not-applied')).toHaveTextContent('Not applied: Request rule n (you added it)');
+});
