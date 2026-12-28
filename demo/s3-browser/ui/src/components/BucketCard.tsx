@@ -24,7 +24,7 @@
  */
 import { reasonText, refusedChipText, type WitnessReason } from '../encryptionWitness';
 import { bucketNameError } from '../bucketName';
-import { Children, isValidElement, useEffect, useState, useId } from 'react';
+import { Children, isValidElement, useEffect, useLayoutEffect, useState, useId } from 'react';
 import type { ReactNode } from 'react';
 import { useIsNarrow } from '../useIsNarrow';
 import { BREAKPOINT } from './shared-styles';
@@ -267,8 +267,9 @@ export default function BucketCard({
 
   // A removed card takes its error with it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => () => onFieldError?.(null), []);
-  useEffect(() => {
+  useLayoutEffect(() => () => onFieldError?.(null), []);
+  // A layout effect: the parent holds the error before the keystroke returns.
+  useLayoutEffect(() => {
     onFieldError?.(fieldError);
     // Report changes of the error only; the callback is a fresh closure.
     // eslint-disable-next-line react-hooks/exhaustive-deps

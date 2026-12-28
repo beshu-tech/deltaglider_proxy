@@ -56,3 +56,17 @@ test('an invalid quota blocks Review & apply; the bar lives in the bucket card',
   await user.click(screen.getByRole('button', { name: 'Discard' }));
   expect(screen.queryByText('1 issue to fix')).not.toBeInTheDocument();
 });
+
+test('review N3: the bar refuses to apply when the bad keystroke returns (no task in between)', async () => {
+  // No timer after the keys: the panel must hold the field error when the keystroke returns.
+  const user = userEvent.setup({ delay: null });
+  renderWithQuery(<BucketsPanel />);
+  await user.click(await screen.findByRole('button', { name: /^db-archive / }));
+  await user.click(screen.getByText(/^Advanced/));
+  const quota = await screen.findByRole('textbox', { name: 'Quota' });
+  await user.type(quota, '2');
+  const apply = await screen.findByRole('button', { name: 'Review & apply' });
+  await user.type(quota, 'x');
+  expect(apply).toBeDisabled();
+  expect(screen.getByText('1 issue to fix')).toBeInTheDocument();
+});
