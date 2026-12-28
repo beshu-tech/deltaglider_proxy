@@ -492,7 +492,7 @@ test('an empty listing of a bucket the account may not list says so, never "Noth
 });
 
 // R41-1: a row that takes focus by Tab is the keyboard cursor, so ArrowDown and Space act on it.
-const THREE = ['a.txt', 'b.txt', 'c.txt'].map((key) => ({ key, size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: `"e-${key}"` }));
+const THREE = ['a.txt', 'b.txt', 'c.txt'].map((key) => ({ key, size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: `"e-${key}"`, headers: {} }));
 const nameOf = (key: string) => document.querySelector(`[data-row-key="${CSS.escape(objectRowKey(key))}"] .next-name`) as HTMLElement;
 
 test('ArrowDown after a Tab to a row moves to the next row, and Space checks the row that has focus', async () => {
