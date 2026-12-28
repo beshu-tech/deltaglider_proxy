@@ -195,3 +195,46 @@ describe('a field that both sides edited', () => {
     expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
   });
 });
+
+describe('an ordered list: "use the server values" names my list changes that it drops', () => {
+  type Item = { name: string; v: number };
+  const ordered = {
+    split: (l: Item[]) => ({ list: l as unknown as Record<string, unknown>[] }),
+    join: (_m: Item[], p: { list?: Record<string, unknown>[] }) => (p.list ?? []) as unknown as Item[],
+    orderIsLeaf: true,
+    recordLabel: (k: string | null) => `Item ${k}`,
+    fieldLabel: (f: string) => f,
+  };
+  async function listEditor() {
+    http.on('GET', SECTION, at([{ name: 'deny', v: 1 }, { name: 'b', v: 1 }], '"v1"'));
+    http.on('POST', `${SECTION}/validate`, json({ ok: true }));
+    const view = renderHookWithQuery(() =>
+      useSectionEditor<Item[]>({ section: 'advanced', dirtyKey: 'advanced/list', initial: [], merge: ordered, pick: (w: Item[]) => w, toPayload: (l: Item[]) => l } as unknown as Parameters<typeof useSectionEditor<Item[]>>[0]),
+    );
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    return view.result as { current: ReturnType<typeof useSectionEditor<Item[]>> & { takeServerValues: () => Promise<void>; conflictProps: { notApplied?: string[] } } };
+  }
+
+  test('nothing left to apply: a notice lists the dropped block', async () => {
+    const result = await listEditor();
+    act(() => result.current.setValue((l) => [...l, { name: 'n', v: 1 }]));
+    http.on('GET', SECTION, at([{ name: 'deny', v: 1 }], '"v2"'));
+    await act(() => result.current.runApply());
+    expect(result.current.conflictProps.conflicts.map((c) => c.text)).toEqual(['Item b: removed on the server, and your apply puts it back']);
+    await act(() => result.current.takeServerValues());
+    expect(result.current.value).toEqual([{ name: 'deny', v: 1 }]);
+    expect(await screen.findByText(/^Not applied: Item n \(you added it\)/)).toBeInTheDocument();
+  });
+
+  test('other edits left: the review lists the dropped block', async () => {
+    const result = await listEditor();
+    act(() => result.current.setValue((l) => [{ name: 'deny', v: 2 }, l[1], { name: 'n', v: 1 }]));
+    http.on('GET', SECTION, at([{ name: 'deny', v: 1 }], '"v2"'));
+    await act(() => result.current.runApply());
+    await act(() => result.current.takeServerValues());
+    expect(result.current.applyOpen).toBe(true);
+    expect(result.current.value).toEqual([{ name: 'deny', v: 2 }]);
+    expect(result.current.conflictProps.conflicts).toEqual([]);
+    expect(result.current.conflictProps.notApplied).toEqual(['Not applied: Item n (you added it)']);
+  });
+});

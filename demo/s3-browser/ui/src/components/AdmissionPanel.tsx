@@ -60,7 +60,6 @@ const ADMISSION_MERGE: MergeSpec<AdmissionBlock[]> = {
   split: (blocks) => ({ list: blocks as unknown as Rec[] }),
   join: (_mine, parts) => (parts.list ?? []) as unknown as AdmissionBlock[],
   orderIsLeaf: true,
-  listLabel: 'the request rules',
   recordLabel: (_key, rec) => `Request rule ${typeof rec?.name === 'string' ? rec.name : ''}`,
   fieldLabel: (f) => ({ name: 'Name', match: 'Match', action: 'Action' })[f] ?? f,
 };

@@ -96,6 +96,8 @@ interface UseSectionEditorOptions<Wire, Local = Wire> {
 /** The conflicts of the open review, for `<ApplyDialog {...conflictProps}>`. */
 interface ConflictProps {
   conflicts: Conflict[];
+  /** The list changes of mine that "use the server values" dropped, to redo by hand. */
+  notApplied: string[];
   overwrite: boolean;
   onOverwrite: (on: boolean) => void;
   onUseServer: () => void;
@@ -198,6 +200,9 @@ export function useSectionEditor<Wire, Local = Wire>(
   const [applyResponse, setApplyResponse] = useState<SectionApplyResponse | null>(null);
   const [pendingBody, setPendingBody] = useState<Wire | null>(null);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [notApplied, setNotApplied] = useState<string[]>([]);
+  // Lines from "use the server values", for the review that it starts.
+  const carryNotApplied = useRef<string[]>([]);
   const [overwrite, setOverwrite] = useState(false);
   // The read that `pendingBody` was built against: the PUT sends its version.
   const pendingRead = useRef<SectionRead<Wire> | null>(null);
@@ -282,6 +287,7 @@ export function useSectionEditor<Wire, Local = Wire>(
     setPendingBody(null);
     pendingRead.current = null;
     setConflicts([]);
+    setNotApplied([]);
     setOverwrite(false);
   }, []);
 
@@ -291,7 +297,16 @@ export function useSectionEditor<Wire, Local = Wire>(
     // A clean editor has nothing to review. Without this guard a stray
     // trigger (a hidden bar's button, a sibling editor's shortcut) opened a
     // "0 changes" dialog for the wrong section.
-    if (jsonEq(latest(), snapshot())) return;
+    const dropped = carryNotApplied.current;
+    carryNotApplied.current = [];
+    // No review opens: the dropped list changes get a notice of their own.
+    const noticeDropped = () => {
+      if (dropped.length > 0) Modal.warning({ title: 'Some of your list changes are not applied', content: createElement('ul', null, dropped.map((t) => createElement('li', { key: t }, t))) });
+    };
+    if (jsonEq(latest(), snapshot())) {
+      noticeDropped();
+      return;
+    }
     // An expired session is handled below us: adminFetch asks to sign in
     // again and re-sends the same request (sessionRelogin.ts).
     try {
@@ -299,22 +314,28 @@ export function useSectionEditor<Wire, Local = Wire>(
       const res = rebaseOnto(toLocal(read.body));
       if (jsonEq(res.merged, res.base)) {
         closeReview();
-        message.info('The server already holds these values: there is nothing to apply.');
+        if (dropped.length > 0) noticeDropped();
+        else message.info('The server already holds these values: there is nothing to apply.');
         return;
       }
       const body = buildPayload(res.merged, read.body);
       const { answer: resp, confirm, cancelled } = await dryRunSection<Wire>(section, body, read);
       // The confirm host was closed: no review dialog, nothing to apply.
-      if (cancelled) return;
+      if (cancelled) {
+        noticeDropped();
+        return;
+      }
       pendingConfirm.current = confirm;
       pendingRead.current = read;
       pendingLocalRef.current = res.merged;
       setConflicts(res.conflicts);
+      setNotApplied(dropped);
       setOverwrite(false);
       setApplyResponse(resp);
       setPendingBody(body);
       setApplyOpen(true);
     } catch (e) {
+      noticeDropped();
       if (e instanceof ConfigConflictError) {
         closeReview();
         openConflictRef.current();
@@ -334,8 +355,9 @@ export function useSectionEditor<Wire, Local = Wire>(
   const takeServerValues = useCallback(async () => {
     const read = pendingRead.current;
     if (!read) return;
-    rebaseOnto(toLocal(read.body), 'server');
+    const res = rebaseOnto(toLocal(read.body), 'server');
     closeReview();
+    carryNotApplied.current = res.notApplied;
     await runApplyRef.current();
   }, [rebaseOnto, toLocal, closeReview]);
 
@@ -439,7 +461,7 @@ export function useSectionEditor<Wire, Local = Wire>(
     overwrite,
     setOverwrite,
     takeServerValues,
-    conflictProps: { conflicts, overwrite, onOverwrite: setOverwrite, onUseServer: () => void takeServerValues() },
+    conflictProps: { conflicts, notApplied, overwrite, onOverwrite: setOverwrite, onUseServer: () => void takeServerValues() },
     runApply,
     cancelApply,
     confirmApply,

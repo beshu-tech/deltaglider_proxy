@@ -18,7 +18,7 @@ export interface MergeSpec<L> {
   key?(rec: Rec): string;
   /** A client identity (rule uid): when given, it matches my record to the base. */
   identity?(rec: Rec): string | undefined;
-  /** The ordered set of records is one leaf (first-match lists). */
+  /** A first-match list: merged by `mergeOrderedList`, whose result is always a list that one side chose. */
   orderIsLeaf?: boolean;
   /** Client-only fields: never compared, never taken from the server. */
   ignore?: readonly string[];
@@ -28,13 +28,11 @@ export interface MergeSpec<L> {
   recordLabel(key: string | null, rec: Rec | undefined): string;
   fieldLabel(field: string): string;
   format?(field: string, value: unknown): string;
-  /** What the list is, in an order conflict: "the request rules". */
-  listLabel?: string;
 }
 
 /** A leaf that both sides changed, with its sentence for the review. */
 export interface Conflict {
-  kind: 'field' | 'record' | 'order';
+  kind: 'field' | 'record';
   /** The record key; null for the fields outside the list. */
   record: string | null;
   field?: string;
@@ -47,6 +45,8 @@ export interface MergeResult<L> {
   /** The new base: the server read, except that each conflicted leaf keeps the old base value. */
   base: L;
   conflicts: Conflict[];
+  /** Use the server values of an ordered list: my list changes that it drops, to redo by hand. */
+  notApplied: string[];
 }
 
 /** JSON text with sorted keys; an undefined field is no field. */
@@ -68,6 +68,7 @@ const nameOf = (rec: Rec) => (typeof rec.name === 'string' ? rec.name : '');
 
 class Merger<L> {
   readonly conflicts: Conflict[] = [];
+  readonly notApplied: string[] = [];
   constructor(
     private readonly spec: MergeSpec<L>,
     private readonly prefer: 'mine' | 'server',
@@ -85,8 +86,8 @@ class Merger<L> {
     return [...out];
   }
 
-  sameRecord(a: Rec, b: Rec): boolean {
-    return this.fields(a, b).every((f) => this.same(f, a[f], b[f]));
+  sameRecord(a: Rec, b: Rec, except?: string): boolean {
+    return this.fields(a, b).every((f) => f === except || this.same(f, a[f], b[f]));
   }
 
   private fmt(f: string, v: unknown): string {
@@ -122,6 +123,10 @@ class Merger<L> {
   recordConflict(key: string, rec: Rec, text: string) {
     this.conflicts.push({ kind: 'record', record: key, text: `${this.spec.recordLabel(key, rec)}: ${text}` });
   }
+
+  notAppliedLine(key: string, rec: Rec, why: string) {
+    this.notApplied.push(`Not applied: ${this.spec.recordLabel(key, rec)} (${why})`);
+  }
 }
 
 /** Records by key, in order. My records match the base by identity when the spec has one. */
@@ -140,18 +145,8 @@ function sameList(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
-/** `order` plus each `mine` key that `keep` picks, placed after the key before it in `mine`. */
-function withMineOnly(order: string[], mine: string[], keep: (k: string) => boolean): string[] {
-  const out = [...order];
-  mine.forEach((k, i) => {
-    if (!keep(k)) return;
-    const after = i === 0 ? -1 : out.indexOf(mine[i - 1]);
-    out.splice(after + 1, 0, k);
-  });
-  return out;
-}
-
-function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'server', bl: Rec[], ml: Rec[], sl: Rec[]): { merged: Rec[]; base: Rec[] } {
+/** The three lists by key; my records match the base by identity when the spec has one. */
+function keyedSides<L>(spec: MergeSpec<L>, bl: Rec[], ml: Rec[], sl: Rec[]) {
   const keyOf = spec.key ?? nameOf;
   const B = keyed(bl, keyOf);
   const S = keyed(sl, keyOf);
@@ -164,11 +159,108 @@ function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'serve
     const id = spec.identity?.(r);
     return (id && byIdentity.get(id)) || keyOf(r);
   });
+  return { B, M, S };
+}
+
+/** The keys of `set` that come before `k` in `list`. */
+function before(list: string[], k: string, set: Set<string>): string {
+  return list.slice(0, list.indexOf(k)).filter((x) => set.has(x)).sort().join('\u0000');
+}
+
+/**
+ * THE merge of a first-match list: the result is always a list that one side chose.
+ * One side changed the list (set or order): that side's list. Both changed it, or a record
+ * is removed on one side and changed on the other: a list conflict. Keep mine = my list, with
+ * a conflict line for each server change it undoes; use the server values = the server list,
+ * with a not-applied line for each change of mine it drops. The fields of a record merge by key.
+ */
+function mergeOrderedList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'server', bl: Rec[], ml: Rec[], sl: Rec[]): { merged: Rec[]; base: Rec[] } {
+  const { B, M, S } = keyedSides(spec, bl, ml, sl);
+  const [ob, om, os] = [[...B.keys()], [...M.keys()], [...S.keys()]];
+  const changed = (k: string, a: Map<string, Rec>, b: Map<string, Rec>) => !mg.sameRecord(a.get(k)!, b.get(k)!);
+  // A record removed on one side and changed (or added otherwise) on the other.
+  const presence = [...new Set([...ob, ...om, ...os])].some((k) =>
+    B.has(k) ? (M.has(k) !== S.has(k) && changed(k, B, M.has(k) ? M : S)) : M.has(k) && S.has(k) && changed(k, M, S),
+  );
+  const listConflict = presence || (!sameList(om, ob) && !sameList(os, ob) && !sameList(om, os));
+  const takeMine = listConflict ? prefer === 'mine' : sameList(os, ob);
+  const chosen = takeMine ? om : os;
+
+  // A rename (name-keyed lists only): a record gone from one side and added on it with the same fields.
+  const renamedTo = (gone: Map<string, Rec>, added: Map<string, Rec>, other: Map<string, Rec>) => {
+    const out = new Map<string, string>();
+    if (spec.key) return out;
+    for (const [k, b] of B) {
+      // Only a record that the other side still holds: a remove on both sides is no rename.
+      if (gone.has(k) || !other.has(k)) continue;
+      const hit = [...added.keys()].find((a) => !B.has(a) && !other.has(a) && ![...out.values()].includes(a) && mg.sameRecord(added.get(a)!, b, 'name'));
+      if (hit) out.set(k, hit);
+    }
+    return out;
+  };
+  const serverRenames = renamedTo(S, S, M);
+  const myRenames = renamedTo(M, M, S);
+
+  // Moves: a record whose set of predecessors (among the records that both lists hold) changed.
+  const bs = new Set(ob.filter((k) => S.has(k)));
+  const bm = new Set(ob.filter((k) => M.has(k)));
+  const serverMoved = (k: string) => bs.has(k) && before(os, k, bs) !== before(ob, k, bs);
+  const kept = (k: string, from: string[], to: string[], set: Set<string>, has: Map<string, Rec>) =>
+    has.has(k) && [...set].every((x) => has.has(x)) && before(to, k, set) === before(from, k, set);
+  const myMoved = (k: string) => bm.has(k) && before(om, k, bm) !== before(ob, k, bm);
 
   const merged = new Map<string, Rec>();
   const base = new Map<string, Rec>();
-  // Presence conflicts: for an ordered set they make the whole set one conflict.
-  let presence = false;
+  for (const k of new Set([...om, ...os, ...ob])) {
+    const [b, m, s] = [B.get(k), M.get(k), S.get(k)];
+    if (b && m && s) {
+      const r = mg.record(k, b, m, s);
+      merged.set(k, r.merged);
+      base.set(k, r.base);
+    } else if (m && s) {
+      merged.set(k, takeMine ? m : mg.aligned(s, m));
+      base.set(k, mg.aligned(s, m));
+    } else merged.set(k, (m ?? s)!);
+    if (!listConflict) continue;
+    if (takeMine) {
+      // Each server change that my list undoes, block by block.
+      const rename = serverRenames.get(k);
+      if (b && m && !s) {
+        const edited = changed(k, B, M);
+        if (rename) mg.recordConflict(k, m, `renamed on the server to ${rename}, and your apply keeps the old name${edited ? ', with your changes' : ''}`);
+        else mg.recordConflict(k, m, edited ? 'removed on the server, and you changed it' : 'removed on the server, and your apply puts it back');
+      } else if (b && !m && s && changed(k, B, S)) mg.recordConflict(k, s, 'changed on the server, and you removed it');
+      else if (!b && m && s && changed(k, M, S)) mg.recordConflict(k, m, 'added on the server too, with other settings');
+      else if (!b && !m && s && ![...serverRenames.values()].includes(k)) mg.recordConflict(k, s, 'added on the server, and your apply removes it');
+      else if (b && s && serverMoved(k) && !kept(k, os, om, bs, M)) mg.recordConflict(k, s, m ? 'moved on the server, and your apply puts it back' : 'moved on the server, and your apply removes it');
+    } else {
+      // Each change of mine that the server list drops, to redo by hand.
+      const rename = serverRenames.get(k);
+      if (b && m && !s && changed(k, B, M)) mg.notAppliedLine(k, m, rename ? `you changed it, and the server renamed it to ${rename}` : 'you changed it, and the server removed it');
+      else if (b && !m && s && !myRenames.has(k)) mg.notAppliedLine(k, b, 'you removed it');
+      else if (!b && m && s && changed(k, M, S)) mg.notAppliedLine(k, m, 'your settings; the server added it with other settings');
+      else if (!b && m && !s) {
+        const from = [...myRenames].find(([, to]) => to === k)?.[0];
+        if (from) mg.notAppliedLine(from, B.get(from)!, `you renamed it to ${k}`);
+        else mg.notAppliedLine(k, m, 'you added it');
+      } else if (b && m && s && myMoved(k) && !kept(k, om, os, bm, S)) mg.notAppliedLine(k, m, 'you moved it');
+    }
+  }
+  const keepBase = listConflict && prefer === 'mine';
+  return {
+    merged: chosen.map((k) => merged.get(k)!),
+    // Keep mine keeps the old base list, so the next review names the same lines; else the server list.
+    base: keepBase ? ob.map((k) => base.get(k) ?? B.get(k)!) : os.map((k) => base.get(k) ?? S.get(k)!),
+  };
+}
+
+/** A free-order list (bucket rows, rules, destinations): each record merges on its own. */
+function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'server', bl: Rec[], ml: Rec[], sl: Rec[]): { merged: Rec[]; base: Rec[] } {
+  if (spec.orderIsLeaf) return mergeOrderedList(mg, spec, prefer, bl, ml, sl);
+  const { B, M, S } = keyedSides(spec, bl, ml, sl);
+
+  const merged = new Map<string, Rec>();
+  const base = new Map<string, Rec>();
   for (const k of new Set([...B.keys(), ...M.keys(), ...S.keys()])) {
     const [b, m, s] = [B.get(k), M.get(k), S.get(k)];
     if (b && m && s) {
@@ -177,7 +269,6 @@ function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'serve
       base.set(k, r.base);
     } else if (b && m) {
       if (mg.sameRecord(m, b)) continue;
-      presence = true;
       mg.recordConflict(k, m, 'removed on the server, and you changed it');
       if (prefer === 'mine') {
         merged.set(k, m);
@@ -188,7 +279,6 @@ function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'serve
         base.set(k, s);
         continue;
       }
-      presence = true;
       mg.recordConflict(k, s, 'changed on the server, and you removed it');
       if (prefer === 'mine') base.set(k, b);
       else {
@@ -201,7 +291,6 @@ function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'serve
         base.set(k, mg.aligned(s, m));
         continue;
       }
-      presence = true;
       mg.recordConflict(k, m, 'added on the server too, with other settings');
       if (prefer === 'mine') merged.set(k, m);
       else {
@@ -215,24 +304,6 @@ function mergeList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' | 'serve
     }
   }
 
-  if (spec.orderIsLeaf) {
-    const [ob, om, os] = [[...B.keys()], [...M.keys()], [...S.keys()]];
-    const orderConflict = presence || (!sameList(om, ob) && !sameList(os, ob) && !sameList(om, os));
-    let chosen = orderConflict ? (prefer === 'mine' ? om : os) : sameList(om, ob) ? os : om;
-    if (orderConflict) {
-      mg.conflicts.push({ kind: 'order', record: null, text: `The list and order of ${spec.listLabel ?? 'the records'}: changed on the server and here` });
-      // No record leaves the list unnamed: a server-only record that my order drops gets its own line.
-      if (prefer === 'mine') for (const k of os) if (!B.has(k) && !M.has(k)) mg.recordConflict(k, S.get(k)!, 'added on the server, and your apply removes it');
-      // The server order keeps the records that only I added, each after its neighbour in my order.
-      if (prefer === 'server') chosen = withMineOnly(os, om, (k) => !B.has(k) && !S.has(k));
-    }
-    const baseOrder = orderConflict && prefer === 'mine' ? ob : os;
-    const from = (k: string, primary: Map<string, Rec>) => primary.get(k) ?? merged.get(k) ?? M.get(k) ?? S.get(k) ?? B.get(k)!;
-    return {
-      merged: chosen.map((k) => merged.get(k) ?? M.get(k) ?? S.get(k)!),
-      base: baseOrder.map((k) => from(k, base)),
-    };
-  }
   const order = (first: Iterable<string>, ...rest: Iterable<string>[]) => {
     const out: string[] = [];
     for (const list of [first, ...rest]) for (const k of list) if (!out.includes(k)) out.push(k);
@@ -263,7 +334,7 @@ export function threeWay<L>(mine: L, base: L, server: L, spec: MergeSpec<L>, pre
     mergedParts.list = r.merged;
     baseParts.list = r.base;
   }
-  return { merged: spec.join(mine, mergedParts), base: spec.join(mine, baseParts), conflicts: mg.conflicts };
+  return { merged: spec.join(mine, mergedParts), base: spec.join(mine, baseParts), conflicts: mg.conflicts, notApplied: mg.notApplied };
 }
 
 /** A config key in words: `cache_size_mb` → "Cache size mb". */

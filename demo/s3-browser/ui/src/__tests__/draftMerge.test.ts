@@ -97,44 +97,141 @@ describe('records: present or absent on each side', () => {
   });
 });
 
-describe('an ordered set (first match wins)', () => {
-  const ordered: MergeSpec<List> = { ...list, orderIsLeaf: true, listLabel: 'the rules' };
-  test('only the server changed the order: the server order', () => {
-    expect(threeWay([r('a'), r('b')], [r('a'), r('b')], [r('b'), r('a')], ordered).merged).toEqual([r('b'), r('a')]);
+describe('an ordered set (first match wins): never a list that neither side chose', () => {
+  const ordered: MergeSpec<List> = { ...list, orderIsLeaf: true };
+  const keys = (l: List) => l.map((x) => (x.v === 1 ? x.name : `${x.name}${x.v}`));
+  type Case = {
+    base: List; mine: List; server: List;
+    /** Keep mine: the merged list (name, or name+value when the value is not 1) and its conflict lines. */
+    keep: [string[], string[]];
+    /** Use the server values: the merged list and the not-applied lines. */
+    srv: [string[], string[]];
+  };
+  const CASES: Record<string, Case> = {
+    'only the server reordered: the server list': {
+      base: [r('a'), r('b')], mine: [r('a'), r('b')], server: [r('b'), r('a')],
+      keep: [['b', 'a'], []], srv: [['b', 'a'], []],
+    },
+    'only I reordered, the server edited a field: my list, the server field': {
+      base: [r('a'), r('b')], mine: [r('b'), r('a')], server: [r('a', 2), r('b')],
+      keep: [['b', 'a2'], []], srv: [['b', 'a2'], []],
+    },
+    'reorder plus edit on my side, a field edit on the server: merged per record': {
+      base: [r('a'), r('b')], mine: [r('b'), r('a', 2)], server: [r('a'), r('b', 3)],
+      keep: [['b3', 'a2'], []], srv: [['b3', 'a2'], []],
+    },
+    'both reordered other ways, with field edits: each server move is named': {
+      base: [r('a'), r('b'), r('c')], mine: [r('b'), r('a', 2), r('c')], server: [r('a'), r('c', 3), r('b')],
+      keep: [['b', 'a2', 'c3'], ['Item b: moved on the server, and your apply puts it back', 'Item c: moved on the server, and your apply puts it back']],
+      srv: [['a2', 'c3', 'b'], ['Not applied: Item b (you moved it)', 'Not applied: Item a (you moved it)']],
+    },
+    'review R1: I reordered, the server removed x: x is named, never brought back silently': {
+      base: [r('x'), r('y'), r('z')], mine: [r('x'), r('z'), r('y')], server: [r('y'), r('z')],
+      keep: [['x', 'z', 'y'], ['Item x: removed on the server, and your apply puts it back']],
+      srv: [['y', 'z'], ['Not applied: Item z (you moved it)', 'Not applied: Item y (you moved it)']],
+    },
+    'review R1: I added n, the server removed x': {
+      base: [r('x'), r('y')], mine: [r('x'), r('y'), r('n')], server: [r('y')],
+      keep: [['x', 'y', 'n'], ['Item x: removed on the server, and your apply puts it back']],
+      srv: [['y'], ['Not applied: Item n (you added it)']],
+    },
+    'review R1: removes on both sides (I removed y, the server removed x)': {
+      base: [r('x'), r('y')], mine: [r('x')], server: [r('y')],
+      keep: [['x'], ['Item x: removed on the server, and your apply puts it back']],
+      srv: [['y'], ['Not applied: Item y (you removed it)']],
+    },
+    'removes on both sides, of other blocks of three': {
+      base: [r('a'), r('b'), r('c')], mine: [r('a'), r('c')], server: [r('a'), r('b')],
+      keep: [['a', 'c'], ['Item c: removed on the server, and your apply puts it back']],
+      srv: [['a', 'b'], ['Not applied: Item b (you removed it)']],
+    },
+    'the same remove on both sides: no conflict': {
+      base: [r('a'), r('b')], mine: [r('a')], server: [r('a')],
+      keep: [['a'], []], srv: [['a'], []],
+    },
+    'both removed x, I also added n: my list undoes nothing of the server': {
+      base: [r('x'), r('y')], mine: [r('y'), r('n')], server: [r('y')],
+      keep: [['y', 'n'], []], srv: [['y'], ['Not applied: Item n (you added it)']],
+    },
+    'review R2: I added n, the server removed b: the server values never put n above deny': {
+      base: [r('deny'), r('b')], mine: [r('deny'), r('b'), r('n')], server: [r('deny')],
+      keep: [['deny', 'b', 'n'], ['Item b: removed on the server, and your apply puts it back']],
+      srv: [['deny'], ['Not applied: Item n (you added it)']],
+    },
+    'review R2: I added n, the server removed b and added z': {
+      base: [r('deny'), r('b')], mine: [r('deny'), r('b'), r('n')], server: [r('z', 9), r('deny')],
+      keep: [['deny', 'b', 'n'], ['Item b: removed on the server, and your apply puts it back', 'Item z: added on the server, and your apply removes it']],
+      srv: [['z9', 'deny'], ['Not applied: Item n (you added it)']],
+    },
+    'review B1: the server removed x and added z, I edited x': {
+      base: [r('x'), r('y')], mine: [r('x', 2), r('y')], server: [r('z', 9), r('y')],
+      keep: [['x2', 'y'], ['Item x: removed on the server, and you changed it', 'Item z: added on the server, and your apply removes it']],
+      srv: [['z9', 'y'], ['Not applied: Item x (you changed it, and the server removed it)']],
+    },
+    'a server-only add, I reordered: the add is named': {
+      base: [r('a'), r('b')], mine: [r('b'), r('a')], server: [r('deny', 9), r('a'), r('b')],
+      keep: [['b', 'a'], ['Item deny: added on the server, and your apply removes it']],
+      srv: [['deny9', 'a', 'b'], ['Not applied: Item b (you moved it)', 'Not applied: Item a (you moved it)']],
+    },
+    'a server rename, I reordered: one rename line': {
+      base: [r('x'), r('y')], mine: [r('y'), r('x')], server: [r('w'), r('y')],
+      keep: [['y', 'x'], ['Item x: renamed on the server to w, and your apply keeps the old name']],
+      srv: [['w', 'y'], ['Not applied: Item y (you moved it)']],
+    },
+    'a server rename, I edited the block': {
+      base: [r('x'), r('y')], mine: [r('x', 5), r('y')], server: [r('w'), r('y')],
+      keep: [['x5', 'y'], ['Item x: renamed on the server to w, and your apply keeps the old name, with your changes']],
+      srv: [['w', 'y'], ['Not applied: Item x (you changed it, and the server renamed it to w)']],
+    },
+    'my rename, the server added z': {
+      base: [r('x'), r('y')], mine: [r('w'), r('y')], server: [r('x'), r('y'), r('z', 9)],
+      keep: [['w', 'y'], ['Item z: added on the server, and your apply removes it']],
+      srv: [['x', 'y', 'z9'], ['Not applied: Item x (you renamed it to w)']],
+    },
+    'a server-only add, my set unchanged: the server list': {
+      base: [r('a')], mine: [r('a', 2)], server: [r('deny'), r('a')],
+      keep: [['deny', 'a2'], []], srv: [['deny', 'a2'], []],
+    },
+  };
+  test.each(Object.entries(CASES))('%s', (_name, c) => {
+    const keep = threeWay(c.mine, c.base, c.server, ordered);
+    expect([keys(keep.merged), keep.conflicts.map((x) => x.text)]).toEqual(c.keep);
+    const srv = threeWay(c.mine, c.base, c.server, ordered, 'server');
+    expect([keys(srv.merged), srv.notApplied]).toEqual(c.srv);
+    // The base of "use the server values" is the server list: its next review finds no list conflict.
+    expect(srv.base.map((x) => x.name)).toEqual(c.server.map((x) => x.name));
+    expect(threeWay(srv.merged, srv.base, c.server, ordered).conflicts).toEqual([]);
   });
-  test('only I changed the order: my order, with the server fields', () => {
-    expect(threeWay([r('b'), r('a')], [r('a'), r('b')], [r('a', 2), r('b')], ordered).merged).toEqual([r('b'), r('a', 2)]);
+
+  test('keep mine keeps the old base list, so the next review names the same lines again', () => {
+    const c = CASES['review R1: I added n, the server removed x'];
+    const keep = threeWay(c.mine, c.base, c.server, ordered);
+    expect(keep.base).toEqual(c.base);
+    expect(threeWay(keep.merged, keep.base, c.server, ordered).conflicts).toEqual(keep.conflicts);
   });
-  test('both changed the set: one conflict, and no server block takes a place in my order', () => {
-    const out = threeWay([r('b'), r('a')], [r('a'), r('b')], [r('deny'), r('a'), r('b')], ordered);
-    expect(out.merged).toEqual([r('b'), r('a')]);
-    expect(out.conflicts.map((c) => c.text)).toEqual([
-      'The list and order of the rules: changed on the server and here',
-      'Item deny: added on the server, and your apply removes it',
-    ]);
-    expect(out.base).toEqual([r('a'), r('b')]);
-    expect(threeWay([r('b'), r('a')], [r('a'), r('b')], [r('deny'), r('a'), r('b')], ordered, 'server').merged).toEqual([r('deny'), r('a'), r('b')]);
-  });
-  test('review B1: the server removed x and added z, I edited x: z is named, never dropped silently', () => {
-    const base = [r('x'), r('y')];
-    const mine = [r('x', 2), r('y')];
-    const server = [r('z'), r('y')];
-    const out = threeWay(mine, base, server, ordered);
-    expect(out.conflicts.map((c) => c.text)).toEqual([
-      'Item x: removed on the server, and you changed it',
-      'The list and order of the rules: changed on the server and here',
-      'Item z: added on the server, and your apply removes it',
-    ]);
-    expect(out.merged).toEqual([r('x', 2), r('y')]);
-    expect(out.base).toEqual(base);
-    expect(threeWay(mine, base, server, ordered, 'server').merged).toEqual([r('z'), r('y')]);
-  });
-  test('the server values keep a record that only I added, after its neighbour in my order', () => {
-    const out = threeWay([r('a'), r('n')], [r('a')], [r('b'), r('a')], ordered, 'server');
-    expect(out.merged).toEqual([r('b'), r('a'), r('n')]);
-  });
-  test('a block added only on the server, with my set unchanged: the server set', () => {
-    expect(threeWay([r('a', 2)], [r('a')], [r('deny'), r('a')], ordered).merged).toEqual([r('deny'), r('a', 2)]);
+
+  test('every merged list is one that a side chose (random lists)', () => {
+    let seed = 7;
+    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) % n);
+    const pick = (from: string[]) => {
+      const out = from.filter(() => rnd(3) > 0);
+      for (let i = out.length - 1; i > 0; i--) {
+        const j = rnd(i + 1);
+        [out[i], out[j]] = [out[j], out[i]];
+      }
+      if (rnd(2)) out.splice(rnd(out.length + 1), 0, ['n', 'p', 'q'][rnd(3)]);
+      return [...new Set(out)];
+    };
+    for (let i = 0; i < 2000; i++) {
+      const ob = pick(['a', 'b', 'c', 'd']);
+      const [om, os] = [pick(ob), pick(ob)];
+      const [b, m, s] = [ob, om, os].map((l) => l.map((k) => r(k)));
+      const names = (l: List) => l.map((x) => x.name);
+      for (const prefer of ['mine', 'server'] as const) {
+        const got = names(threeWay(m, b, s, ordered, prefer).merged);
+        expect([om, os].some((l) => l.join() === got.join()), `${ob}|${om}|${os}|${prefer}: ${got}`).toBe(true);
+      }
+    }
   });
 });
 

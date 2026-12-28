@@ -52,6 +52,8 @@ interface Props {
   step?: { index: number; total: number; what: string };
   /** Values that this tab and the server both changed: Apply waits for `overwrite`. */
   conflicts?: Conflict[];
+  /** My list changes that "use the server values" dropped: shown so I can redo them. */
+  notApplied?: string[];
   overwrite?: boolean;
   onOverwrite?: (on: boolean) => void;
   /** Take the server value of each conflict and review again. */
@@ -69,6 +71,7 @@ export default function ApplyDialog({
   isUnseenRemoval,
   step,
   conflicts = [],
+  notApplied = [],
   overwrite = false,
   onOverwrite,
   onUseServer,
@@ -153,6 +156,23 @@ export default function ApplyDialog({
 
       {!refused && (
         <>
+          {notApplied.length > 0 && (
+            <Alert
+              type="info"
+              showIcon
+              data-testid="apply-dialog-not-applied"
+              title="Your list changes below are not in this apply: the list is the server's. Make them again if you still want them."
+              description={
+                <ul style={{ marginBottom: 0, paddingLeft: SPACE.md }}>
+                  {notApplied.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+              }
+              style={{ marginBottom: 12 }}
+            />
+          )}
+
           {conflicts.length > 0 && (
             <Alert
               type="warning"
