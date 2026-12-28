@@ -45,6 +45,8 @@ interface Props {
   loading?: boolean;
   /** Optional human-readable summary rendered above the raw diff. */
   summary?: React.ReactNode;
+  /** A removed line that this page never staged (see `removesUnseenRule`): shown as changed on the server. */
+  isUnseenRemoval?: (line: DiffLine) => boolean;
   /** Part of a sequence of dialogs: "Step 1 of 2 · replication rules". */
   step?: { index: number; total: number; what: string };
 }
@@ -57,6 +59,7 @@ export default function ApplyDialog({
   onCancel,
   loading,
   summary,
+  isUnseenRemoval,
   step,
 }: Props) {
   const { TEXT_PRIMARY: TEXT, TEXT_MUTED, BORDER, BG_CARD } = useColors();
@@ -205,7 +208,7 @@ export default function ApplyDialog({
             ) : (
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
                 {diffRows.map((line) => (
-                  <DiffRow key={`${line.kind}:${line.path}`} line={line} pathColor={TEXT} />
+                  <DiffRow key={`${line.kind}:${line.path}`} line={line} pathColor={TEXT} unseen={isUnseenRemoval?.(line) ?? false} />
                 ))}
               </div>
             )}
@@ -263,7 +266,7 @@ function WarningList({ items }: { items: string[] }) {
  * the old value in red and the new one in green. A whole rule that is added
  * or removed is a list of its fields, never a JSON line cut at the edge.
  */
-function DiffRow({ line, pathColor }: { line: DiffLine; pathColor: string }) {
+function DiffRow({ line, pathColor, unseen }: { line: DiffLine; pathColor: string; unseen: boolean }) {
   const { ACCENT_RED, ACCENT_GREEN } = useColors();
   const side = (sign: '-' | '+', value: unknown, color: string) => {
     const fields = diffFields(value);
@@ -293,7 +296,7 @@ function DiffRow({ line, pathColor }: { line: DiffLine; pathColor: string }) {
         {line.path}
         {line.kind !== 'changed' && (
           <Text type="secondary" style={{ fontWeight: 400, marginLeft: SPACE.xs }}>
-            {line.kind === 'added' ? 'new' : 'removed'}
+            {unseen ? 'changed on the server since you opened this page' : line.kind === 'added' ? 'new' : 'removed'}
           </Text>
         )}
       </div>

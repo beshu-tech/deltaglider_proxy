@@ -1,7 +1,7 @@
 // Regression: a change inside one rule showed the WHOLE rules array, before
 // and after, truncated at the same prefix: the change was invisible.
 import { expect, test } from 'vitest';
-import { diffFields, expandDiff, formatDiffValue } from '../applyDiff';
+import { diffFields, expandDiff, formatDiffValue, removesUnseenRule } from '../applyDiff';
 
 const rule = (name: string, over: Record<string, unknown> = {}) => ({
   name,
@@ -71,4 +71,13 @@ test('a rule reads as a field list, never cut', () => {
   ]);
   expect(diffFields('x')).toBeNull();
   expect(formatDiffValue(null)).toBe('not set');
+});
+
+test('a removed rule that the page never loaded is told apart from one it staged', () => {
+  const [gone] = expandDiff([['lifecycle.rules', { before: [rule('cl1')], after: [] }]]);
+  expect(removesUnseenRule(gone, 'lifecycle', [])).toBe(true);
+  expect(removesUnseenRule(gone, 'lifecycle', ['cl1'])).toBe(false);
+  expect(removesUnseenRule(gone, 'replication', [])).toBe(false);
+  const [added] = expandDiff([['lifecycle.rules', { before: [], after: [rule('cl2')] }]]);
+  expect(removesUnseenRule(added, 'lifecycle', [])).toBe(false);
 });

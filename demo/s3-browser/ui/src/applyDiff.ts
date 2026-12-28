@@ -123,3 +123,13 @@ export function diffFields(v: unknown, prefix = ''): DiffField[] | null {
   }
   return out;
 }
+
+/**
+ * Pure: true when the line removes a rule that the page never loaded, so the
+ * removal was not staged here: another admin added the rule after the page opened.
+ */
+export function removesUnseenRule(line: DiffLine, list: 'replication' | 'lifecycle', loadedNames: readonly string[]): boolean {
+  if (line.kind !== 'removed') return false;
+  const m = new RegExp(`^${list}\\.rules\\["(.+)"\\]$`).exec(line.path);
+  return !!m && !loadedNames.includes(m[1]);
+}

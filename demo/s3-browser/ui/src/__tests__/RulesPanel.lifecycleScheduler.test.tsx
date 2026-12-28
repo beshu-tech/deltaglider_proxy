@@ -47,3 +47,25 @@ test('the switch reads on when the saved config has the scheduler on', async () 
   const sw = await screen.findByRole('switch', { name: LABEL });
   await waitFor(() => expect(sw).toBeChecked());
 });
+
+// R42-3: a rule another admin added after this tab loaded is not "removed" by this tab.
+test('Review & apply calls a rule this page never loaded "changed on the server", not "removed"', async () => {
+  http.on('POST', `${SECTION}/validate`, json({
+    ok: true,
+    diff: {
+      storage: {
+        'lifecycle.enabled': { before: false, after: true },
+        'lifecycle.rules': { before: [{ name: 'cl1', bucket: 'a' }], after: [] },
+      },
+    },
+  }));
+  const user = userEvent.setup();
+  renderWithQuery(<LifecycleRulesPanel />);
+  const sw = await screen.findByRole('switch', { name: LABEL });
+  await waitFor(() => expect(http.callsTo('GET', SECTION).length).toBeGreaterThan(0));
+  await user.click(sw);
+  await user.click(screen.getByRole('button', { name: /Review & apply/ }));
+  const row = (await screen.findByText('lifecycle.rules["cl1"]')).parentElement as HTMLElement;
+  expect(row).toHaveTextContent('changed on the server since you opened this page');
+  expect(row).not.toHaveTextContent(/removed/);
+});

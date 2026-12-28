@@ -91,6 +91,7 @@ import { useSectionEditor } from '../../useSectionEditor';
 import { useApplyHandler } from '../../useDirtySection';
 import { useCardStyles, contentColumn, CONTENT_WIDE } from '../shared-styles';
 import ApplyDialog from '../ApplyDialog';
+import { removesUnseenRule } from '../../applyDiff';
 import StickyDirtyBar from '../StickyDirtyBar';
 import JobDrawer, { type RuleEditor } from './JobDrawer';
 import LifecycleRunConfirm from './LifecycleRunConfirm';
@@ -1146,6 +1147,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
         onCancel={ed.cancelApply}
         loading={ed.applying}
         summary={spec.applySummary(spec.pending(ed.pendingBody) ?? ed.value)}
+        isUnseenRemoval={(line) => removesUnseenRule(line, kind, ed.baseline.rules.map((r) => r.name))}
       />
     </div>
   );
