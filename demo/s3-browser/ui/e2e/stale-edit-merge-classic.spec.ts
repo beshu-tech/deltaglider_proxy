@@ -3,7 +3,7 @@
  * B's apply merges its own edits onto the new read: a value that only A changed survives, and a value that
  * both tabs changed is listed and written only after B ticks "Overwrite" (or takes the server values).
  */
-import { test, expect, type BrowserContext, type Page } from './fixtures';
+import { test, expect, type BrowserContext, type Locator, type Page } from './fixtures';
 
 type Api = BrowserContext['request'];
 
@@ -55,19 +55,27 @@ async function compressionOff(page: Page) {
 
 const review = (page: Page) => page.getByRole('dialog').filter({ has: page.getByTestId('apply-dialog-confirm') });
 
+/** A click that lands while the modal still zooms in is lost under load: wait for the zoom to end. */
+async function settled(dialog: Locator) {
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toHaveClass(/ant-zoom-(appear|enter)/);
+}
+
 async function openReview(page: Page) {
   await page.getByRole('button', { name: 'Review & apply' }).click();
-  await expect(review(page)).toBeVisible();
+  await settled(review(page));
 }
 
 /** Apply; a 409 on the way opens the conflict dialog, whose review is applied too. */
 async function applyThrough(page: Page) {
+  await settled(review(page));
   await review(page).getByTestId('apply-dialog-confirm').click();
   const conflict = page.getByRole('dialog', { name: /changed in another tab or by another admin/ });
   await expect(review(page).or(conflict)).toBeHidden({ timeout: 2_000 }).catch(async () => {
     if (!(await conflict.isVisible())) return;
+    await settled(conflict);
     await conflict.getByRole('button', { name: 'Review my edits against the new version' }).click();
-    await expect(review(page)).toBeVisible();
+    await settled(review(page));
     await review(page).getByTestId('apply-dialog-confirm').click();
   });
   await expect(review(page)).toBeHidden();
@@ -141,8 +149,9 @@ test('a 409 under an open review: the next review lists only this tab\'s edit', 
 
   await review(b).getByTestId('apply-dialog-confirm').click();
   const conflict = b.getByRole('dialog', { name: /changed in another tab or by another admin/ });
+  await settled(conflict);
   await conflict.getByRole('button', { name: 'Review my edits against the new version' }).click();
-  await expect(review(b)).toBeVisible();
+  await settled(review(b));
   await expect(b.getByTestId('apply-dialog-conflicts')).toHaveCount(0);
   await expect(review(b)).toContainText('compression');
   await expect(review(b)).not.toContainText('quota_bytes');
