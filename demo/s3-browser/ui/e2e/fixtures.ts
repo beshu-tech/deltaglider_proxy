@@ -12,7 +12,7 @@ import { writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { test as base, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { test as base, expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 export { expect, request } from '@playwright/test';
 export type { Browser, BrowserContext, Locator, Page, Request, Response, Route, TestInfo } from '@playwright/test';
@@ -95,6 +95,7 @@ function quietRoutesOnClose(browser: Browser): void {
     const newPage = ctx.newPage.bind(ctx);
     ctx.newPage = async () => {
       const page = await newPage();
+      settleBeforePointerActions(page);
       const closePage = page.close.bind(page);
       page.close = async (...a) => {
         await unroute(page);
@@ -104,6 +105,48 @@ function quietRoutesOnClose(browser: Browser): void {
     };
     return ctx;
   };
+}
+
+/** A class that AntD motion puts on an element from the frame before its enter animation to the end of it. */
+const ENTER_CLASS = '^ant-.+-(appear|enter)(-prepare|-start|-active)?$';
+
+/** True when no AntD enter motion and no finite CSS animation runs: nothing on the page still moves. */
+const nothingMoves = (enterClass: string): boolean => {
+  const enter = new RegExp(enterClass);
+  if ([...document.querySelectorAll('[class*="-appear"],[class*="-enter"]')].some((el) => [...el.classList].some((c) => enter.test(c)))) return false;
+  return document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity);
+};
+
+/**
+ * Wait until a page stops moving (a modal or drawer that zooms or slides in, a kit dialog that fades in).
+ * A click on a control that still moves is lost under load: the stable check passes in the frame before the motion starts.
+ * Bounded: a motion class that never leaves must not hang a spec.
+ */
+export async function settled(page: Page): Promise<void> {
+  try {
+    if (await page.evaluate(nothingMoves, ENTER_CLASS)) return;
+    await page.waitForFunction(nothingMoves, ENTER_CLASS, { timeout: 3_000 });
+  } catch {
+    // A page that is closing or navigating has nothing to wait for; the click reports its own error.
+  }
+}
+
+const SETTLED_BEFORE = ['click', 'dblclick', 'check', 'uncheck', 'setChecked', 'tap'] as const;
+const SETTLED_MARK = Symbol.for('deltaglider.e2e.clicksSettle');
+
+/** Every pointer action of every Locator waits for `settled` first: one choke point for every dialog, drawer and menu of every spec. */
+function settleBeforePointerActions(page: Page): void {
+  const proto = Object.getPrototypeOf(page.locator(':root')) as Record<string | symbol, unknown>;
+  if (proto[SETTLED_MARK]) return;
+  proto[SETTLED_MARK] = true;
+  for (const name of SETTLED_BEFORE) {
+    const original = proto[name] as (this: Locator, ...args: unknown[]) => Promise<void>;
+    proto[name] = async function (this: Locator, ...args: unknown[]) {
+      const options = args.find((a): a is { force?: boolean } => typeof a === 'object' && a !== null);
+      if (!options?.force) await settled(this.page());
+      return original.apply(this, args);
+    };
+  }
 }
 
 export const test = base.extend<{ apiTrail: void }, { workerProxy: Proxy | undefined; proxyOfWorker: void; browser: Browser }>({

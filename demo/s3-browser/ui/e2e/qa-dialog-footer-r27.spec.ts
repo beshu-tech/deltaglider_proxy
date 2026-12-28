@@ -7,8 +7,7 @@
  */
 import { join } from 'node:path';
 import { S3Client, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
-import { test, expect, type Locator, type Page, proxy, lazy } from './fixtures';
-import { settled } from './dialogs';
+import { test, expect, settled, type Locator, type Page, proxy, lazy } from './fixtures';
 
 const PASSWORD = 'testpass';
 const SHOTS = process.env.SHOTS ?? '';

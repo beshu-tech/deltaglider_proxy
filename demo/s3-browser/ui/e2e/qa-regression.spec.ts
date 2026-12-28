@@ -14,8 +14,8 @@
  * The spec seeds its own data (unique bucket names per run) and fails on any
  * console error or 4xx/5xx response that a step does not expect.
  */
-import { test, expect, type Page, type Response, proxy } from './fixtures';
-import { settled, sidebarUpload } from './dialogs';
+import { test, expect, settled, type Page, type Response, proxy } from './fixtures';
+import { sidebarUpload } from './dialogs';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { readFileSync } from 'node:fs';
 import {

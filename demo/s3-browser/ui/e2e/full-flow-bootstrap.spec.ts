@@ -1,5 +1,5 @@
-import { test, expect } from './fixtures';
-import { settled, sidebarUpload } from './dialogs';
+import { test, expect, settled } from './fixtures';
+import { sidebarUpload } from './dialogs';
 
 /** Matches `TEST_BOOTSTRAP_PASSWORD` in `tests/common/mod.rs`. */
 const TEST_BOOTSTRAP_PASSWORD = 'testpass';

@@ -5,8 +5,7 @@
  * the classic stale-write dialog lays its buttons out as the kit dialog (R13-9) and a short choice of a Jobs filter
  * stays beside its label on a phone whatever the longest option is (R13-10).
  */
-import { test, expect, type Locator, type Page } from './fixtures';
-import { settled } from './dialogs';
+import { test, expect, settled, type Locator, type Page } from './fixtures';
 
 test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
 
