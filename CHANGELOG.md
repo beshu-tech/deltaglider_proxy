@@ -4,6 +4,11 @@
 
 ### Changed
 
+- In the object list of the new interface, the row that takes the keyboard focus (with Tab, or a click) is the row under the cursor (UX hunt r41). Before, after Tab to a row the Down arrow jumped to the first row, and Space did nothing.
+- The Uploads list of the new interface no longer counts an empty dropped folder as "refused" (UX hunt r41). The summary says, for example, "5 files uploaded, 1 empty folder not uploaded".
+- The Undo toast of a delete in the new interface now stays for the whole 30 seconds of the delete delay, so its countdown is true (UX hunt r41). Before, the toast ended after 10 seconds while it still showed the countdown. When you close the toast, Ctrl+Z (Cmd+Z on a Mac) still undoes the delete until the job runs, and the rows come back with no reload.
+- The classic Details pane says "No preview for this file" for a PDF or a binary file, with the sentence of the new interface (UX hunt r41). Before, it showed nothing.
+- A backend that holds no bucket shows "No Buckets Yet" with the New Bucket button in the Buckets list of the new interface (UX hunt r41). Before, it said "No Buckets Match" and offered to clear a filter that you had not set.
 - The result toast of a delete in the new interface no longer replaces the Undo toast of another delete that still waits (UX hunt r40). The result of the first job now waits until no other Undo window is open, and a result that only repeats "N objects deleted" is not shown again. Each Undo stays until its own job runs or you undo it.
 - A refused upload name now says "An object with this name already exists, so this file was not uploaded", in both interfaces (UX hunt r40). Before, the classic row said that the object "appeared during the upload", which is wrong when an account that may only write uploads a name that was there before. The classic row keeps its Replace Existing button.
 - Both interfaces refuse a file above the preview limit with one sentence, for example "Previews show images up to 10 MiB. Download the file to see it" (UX hunt r40). Before, the classic modal used other words and showed the limit as "10.0 MiB".
