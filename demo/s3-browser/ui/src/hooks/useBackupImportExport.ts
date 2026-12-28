@@ -1,7 +1,7 @@
 /**
  * Full Backup export + restore for the admin System page. A picked zip opens
  * the restore-mode chooser (`restoreFile` set); a legacy JSON restores as
- * IAM-only straight away. A successful restore reloads the page so every
+ * IAM-only straight away. A restore that wrote something reloads the page so every
  * panel refetches.
  */
 import { createElement, useCallback, useState } from 'react';
@@ -20,7 +20,7 @@ import {
 import { withStorageConfirm } from '../confirmBroker';
 import { ConfirmableRefusal } from '../errorHandling';
 import { isZipFile } from '../components/admin/backupFile';
-import { restoredNothing, restoreSummaryLines } from '../components/admin/backupRestore';
+import { restoredNothing, restoreEnd, restoreSummaryLines } from '../components/admin/backupRestore';
 import { plainError } from '../plainError';
 import { downloadBlob } from '../utils';
 
@@ -51,8 +51,8 @@ export function useBackupImportExport() {
           null,
           ...restoreSummaryLines(result, isZipFile(file) ? mode : 'iam-only').map((line, i) => createElement('p', { key: i, style: { margin: '0 0 8px' } }, line)),
         ),
-        okText: 'Reload',
-        onOk: () => window.location.reload(),
+        okText: restoreEnd(result).label,
+        onOk: restoreEnd(result).reloads ? () => window.location.reload() : undefined,
       });
     } catch (e) {
       const sentence = restoreFileSentence(e);

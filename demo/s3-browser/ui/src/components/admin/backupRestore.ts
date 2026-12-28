@@ -64,6 +64,10 @@ const plural = (count: number, one: string, many: string) => `${n(count)} ${coun
 /** True when the restore wrote no config, no secrets and no users: its result must not read as a restored backup. */
 export const restoredNothing = (result: ImportBackupResult): boolean => !result.restored.config && !result.restored.secrets && !result.restored.users;
 
+/** The one end button of a restore result: a restore of nothing closes; any other reloads the page to show the restored state. */
+export const restoreEnd = (result: ImportBackupResult): { label: 'Close' | 'Reload'; reloads: boolean } =>
+  restoredNothing(result) ? { label: 'Close', reloads: false } : { label: 'Reload', reloads: true };
+
 /** Pure: what a restore of `mode` did to the config and to the users, in one or two sentences; it names only what it restored. */
 function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): string[] {
   const { config, secrets, users } = result.restored;
