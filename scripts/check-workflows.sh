@@ -3,7 +3,7 @@
 #   1. Every `uses:` in .github/workflows is pinned to a 40-hex commit SHA and
 #      carries a version comment (`@<sha> # v1.2.3`). A tag can move; a SHA cannot.
 #   2. The MinIO service image (pgsty/silo) has ONE digest across all
-#      workflows: the copies of the MinIO block must agree.
+#      workflows and the QA e2e helper: the copies of the MinIO block must agree.
 #   3. `[skip-integration]` in the head commit message is allowed only when
 #      the whole push range touches only *.md, docs/** and CHANGELOG.md.
 #      Set SKIP_CHECK_BEFORE, SKIP_CHECK_AFTER and SKIP_CHECK_MESSAGE to run it
@@ -35,7 +35,7 @@ done < <(grep -nE '^[[:space:]-]*uses:' "${workflows[@]}" /dev/null || true)
 if grep -nE 'pgsty/silo:[^[:space:]]' "${workflows[@]}" /dev/null; then
   fail "a workflow names pgsty/silo by tag; pin it by digest (pgsty/silo@sha256:...)"
 fi
-digests=$(grep -ohE 'pgsty/silo@sha256:[0-9a-f]{64}' "${workflows[@]}" /dev/null | sort -u || true)
+digests=$(grep -ohE 'pgsty/silo@sha256:[0-9a-f]{64}' "${workflows[@]}" demo/s3-browser/ui/e2e/qa-minio.ts /dev/null 2>/dev/null | sort -u || true)
 if [[ $(grep -c . <<< "$digests") -gt 1 ]]; then
   fail "workflows pin different pgsty/silo digests; use one:"$'\n'"$digests"
 fi

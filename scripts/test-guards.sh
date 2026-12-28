@@ -142,6 +142,11 @@ d="$(wf_repo wf-silo-two "a: pgsty/silo@sha256:${DIGEST_A}
 b: pgsty/silo@sha256:${DIGEST_B}")"
 expect fail "workflows: two MinIO digests" "$d" check-workflows.sh "different pgsty/silo digests"
 
+d="$(wf_repo wf-silo-helper "a: pgsty/silo@sha256:${DIGEST_A}")"
+mkdir -p "$d/demo/s3-browser/ui/e2e"
+echo "const IMAGE = 'pgsty/silo@sha256:${DIGEST_B}';" > "$d/demo/s3-browser/ui/e2e/qa-minio.ts"
+expect fail "workflows: the QA e2e helper pins another MinIO digest" "$d" check-workflows.sh "different pgsty/silo digests"
+
 # [skip-integration] scope.
 skip_repo() { # name: base commit has src/a.rs and docs/x.md
   local d; d="$(wf_repo "$1" "steps: []")"
