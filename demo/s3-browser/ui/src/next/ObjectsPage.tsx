@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Link, RouterProvider } from 'react-aria-components';
 import '../kit/kit.css';
 import './next.css';
@@ -458,7 +458,7 @@ export default function ObjectsPage({
   useEffect(() => {
     if (!cursorKey) return;
     const row = document.querySelector(`[data-row-key="${CSS.escape(cursorKey)}"]`);
-    row?.querySelector<HTMLElement>('.next-name')?.focus();
+    if (row && !row.contains(document.activeElement)) row.querySelector<HTMLElement>('.next-name')?.focus();
   }, [cursorKey]);
   // The link that held focus leaves when the first row is checked: the cursor row takes it back.
   useEffect(() => {
@@ -537,6 +537,11 @@ export default function ObjectsPage({
       });
   }, [selectionMode, keeper]);
 
+  // The row that takes focus (Tab, click) is the cursor row: one active row for the arrows and Space.
+  const onTableFocus = (e: ReactFocusEvent) => {
+    const key = (e.target as HTMLElement).closest('[data-row-key]')?.getAttribute('data-row-key');
+    if (key) nav.setCursorKey(key as RowKey);
+  };
   const onTableKeyDown = (e: ReactKeyboardEvent) => {
     if (isCommandCombo(e) && e.key.toLowerCase() === 'a' && !isTextEntry(e.target)) {
       e.preventDefault();
@@ -795,7 +800,7 @@ export default function ObjectsPage({
     );
   else
     content = (
-      <div onKeyDown={onTableKeyDown}>
+      <div onKeyDown={onTableKeyDown} onFocus={onTableFocus}>
         <DataTable
           label={prefix ? `Objects in ${prefix}` : `Objects in ${bucket}`}
           columns={columns}

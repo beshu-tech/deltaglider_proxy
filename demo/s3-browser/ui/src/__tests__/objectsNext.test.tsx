@@ -490,3 +490,36 @@ test('an empty listing of a bucket the account may not list says so, never "Noth
   // No count beside it: the screen cannot know one (R2-34).
   expect(screen.queryByText(/\b0 objects\b/)).toBeNull();
 });
+
+// R41-1: a row that takes focus by Tab is the keyboard cursor, so ArrowDown and Space act on it.
+const THREE = ['a.txt', 'b.txt', 'c.txt'].map((key) => ({ key, size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: `"e-${key}"` }));
+const nameOf = (key: string) => document.querySelector(`[data-row-key="${CSS.escape(objectRowKey(key))}"] .next-name`) as HTMLElement;
+
+test('ArrowDown after a Tab to a row moves to the next row, and Space checks the row that has focus', async () => {
+  const toggleKey = vi.fn();
+  show(DELETER, false, { objects: THREE, toggleKey });
+  await screen.findByRole('button', { name: 'b.txt Menu' });
+  const user = userEvent.setup();
+  act(() => nameOf('b.txt').focus());
+  await user.keyboard('{ArrowDown}');
+  await vi.waitFor(() => expect(document.activeElement).toBe(nameOf('c.txt')));
+  await user.keyboard(' ');
+  expect(toggleKey).toHaveBeenCalledWith(objectRowKey('c.txt'));
+});
+
+test('Space on a row that took focus by Tab checks that row', async () => {
+  const toggleKey = vi.fn();
+  show(DELETER, false, { objects: THREE, toggleKey });
+  await screen.findByRole('button', { name: 'b.txt Menu' });
+  act(() => nameOf('b.txt').focus());
+  await userEvent.setup().keyboard(' ');
+  expect(toggleKey).toHaveBeenCalledWith(objectRowKey('b.txt'));
+});
+
+test('a Tab to the menu button of a row keeps the focus there', async () => {
+  show(DELETER, false, { objects: THREE });
+  const menu = await screen.findByRole('button', { name: 'b.txt Menu' });
+  act(() => menu.focus());
+  await act(async () => {});
+  expect(document.activeElement).toBe(menu);
+});
