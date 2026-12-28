@@ -836,7 +836,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                 )}
               </FormField>
               <FormField label="Type" yamlPath="storage.backends[].type">
-                <Radio.Group value={formType} onChange={(e) => setFormType(e.target.value)} style={{ display: 'flex', gap: 0 }}>
+                <Radio.Group aria-label="Type" value={formType} onChange={(e) => setFormType(e.target.value)} style={{ display: 'flex', gap: 0 }}>
                   <Radio.Button value="filesystem" style={{ fontSize: 13 }}>Filesystem</Radio.Button>
                   <Radio.Button value="s3" style={{ fontSize: 13 }}>S3</Radio.Button>
                 </Radio.Group>

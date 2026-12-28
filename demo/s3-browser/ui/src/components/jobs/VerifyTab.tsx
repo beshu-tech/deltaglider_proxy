@@ -1164,6 +1164,7 @@ function FindingsTable({
         )}
       </div>
       <RecordList<ParityFinding>
+        label="Differences found by Verify"
         rows={rows}
         rowKey={(f) => `${f.kind}:${f.key}`}
         empty={<EmptyState compact title="No sampled differences" />}

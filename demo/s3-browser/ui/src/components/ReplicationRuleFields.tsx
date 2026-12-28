@@ -178,6 +178,7 @@ export default function ReplicationRuleFields({
             helpText="What the rule does when the destination object already exists."
           >
             <Radio.Group
+              aria-label={REPLICATION_RULE_LABELS.conflict}
               value={rule.conflict}
               onChange={(e) => onChange({ conflict: e.target.value })}
               style={{ display: 'flex', flexDirection: 'column', gap: SPACE.xs }}

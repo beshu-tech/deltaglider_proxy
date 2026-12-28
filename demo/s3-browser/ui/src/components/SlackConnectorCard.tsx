@@ -57,6 +57,7 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
           helpText="An Incoming Webhook posts to the one channel that Slack bound it to. A bot token posts to the channel you name."
         >
           <Radio.Group
+            aria-label={DESTINATION_LABELS.slackConnect}
             value={mode}
             onChange={(e) => setMode(e.target.value as SlackMode)}
             style={{ display: 'flex', gap: 0 }}

@@ -63,6 +63,7 @@ import { runsUrl } from './jobs/runsLink';
 import { WITNESS_CARD_ID } from './EncryptionWitnessCard';
 import TruncatedName from './TruncatedName';
 import { tint } from '../themeVars';
+import { BUCKET_LABELS } from '../fieldLabels';
 
 const { Text } = Typography;
 
@@ -798,6 +799,7 @@ export default function BucketCard({
               )}
             </Text>
             <Radio.Group
+              aria-label={BUCKET_LABELS.publicMode}
               value={eff.publicMode}
               onChange={(e) => {
                 const mode = e.target.value as BucketPolicyRow['publicMode'];

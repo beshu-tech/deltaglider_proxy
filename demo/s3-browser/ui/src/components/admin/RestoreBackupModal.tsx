@@ -76,6 +76,7 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
           />
         )}
         <Radio.Group
+          aria-label="What to restore"
           value={mode}
           onChange={(e) => setPick({ file, mode: e.target.value })}
           style={{ width: '100%' }}

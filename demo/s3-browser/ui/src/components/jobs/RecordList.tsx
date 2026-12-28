@@ -60,6 +60,7 @@ function useStacked(listRef: React.RefObject<HTMLDivElement | null>, deps: unkno
  *  becomes stacked cards when the box is narrow or the columns do not fit it.
  *  Adapts to its own width wherever placed (a 640px drawer, a full page). */
 export default function RecordList<T>({
+  label,
   rows,
   columns,
   rowKey,
@@ -68,6 +69,8 @@ export default function RecordList<T>({
   highlightKey = null,
   isDimmed,
 }: {
+  /** The accessible name of the table. */
+  label: string;
   rows: T[];
   columns: RecordColumn<T>[];
   rowKey: (row: T) => string;
@@ -97,6 +100,7 @@ export default function RecordList<T>({
       className="dg-record-list"
       data-stacked={stacked || undefined}
       role="table"
+      aria-label={label}
       style={
         {
           '--rl-cols': wideTemplate,

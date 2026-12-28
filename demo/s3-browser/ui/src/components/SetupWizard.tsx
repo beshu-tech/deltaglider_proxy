@@ -307,6 +307,7 @@ function PickBackendStep({
         />
       )}
       <Radio.Group
+        aria-label={SETUP_TEXT.pickTitle}
         value={value}
         disabled={envKind !== null}
         onChange={(e) => onChange(e.target.value)}
@@ -614,6 +615,7 @@ function OptionalPublicBucketStep({
         {SETUP_TEXT.publicCaption}
       </Text>
       <Radio.Group
+        aria-label={SETUP_TEXT.publicTitle}
         value={state.enablePublicBucket ? 'yes' : 'no'}
         onChange={(e) => update({ enablePublicBucket: e.target.value === 'yes' })}
         style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}

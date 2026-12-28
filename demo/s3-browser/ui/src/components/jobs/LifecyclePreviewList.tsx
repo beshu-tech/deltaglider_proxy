@@ -1,4 +1,5 @@
-import { Table, Typography } from 'antd';
+import { Typography } from 'antd';
+import NamedTable from '../NamedTable';
 import type { LifecyclePreview } from '../../adminApi';
 import { formatBytes } from '../../utils';
 import { approxTimeUntil } from '../../jobsView';
@@ -90,7 +91,8 @@ export default function LifecyclePreviewList({ preview, loading, error, onRetry,
           Showing the first {shown.toLocaleString()} keys.
         </Text>
       )}
-      <Table
+      <NamedTable
+        label="Objects the rule would act on"
         size="small"
         rowKey={(c) => `${c.bucket}/${c.key}`}
         dataSource={preview.candidates}

@@ -1124,6 +1124,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
         <div style={{ marginTop: 16 }}>
           {displayRows.length > 0 && <ListFilter label="Filter rules" value={ruleFilter} onChange={setRuleFilter} style={{ marginBottom: 12 }} />}
           <RecordList
+            label={`${kind === 'replication' ? 'Replication' : 'Lifecycle'} rules`}
             rows={shownRows}
             columns={columns}
             rowKey={(d) => d.row.id}

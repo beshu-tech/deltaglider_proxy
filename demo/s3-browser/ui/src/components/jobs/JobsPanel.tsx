@@ -479,6 +479,7 @@ export default function JobsPanel({ search }: Props) {
         ) : (
           <div style={{ marginTop: 16 }}>
             <RecordList
+              label="Runs"
               rows={runs}
               columns={columns}
               rowKey={(r) => r.id}

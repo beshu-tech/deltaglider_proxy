@@ -753,6 +753,7 @@ export function LoggingPanel({ onSessionExpired }: PanelProps) {
         />
         <FormField label={SYSTEM_LABELS.log_level} yamlPath="advanced.log_level" style={{ marginBottom: 0 }}>
           <Radio.Group
+            aria-label={SYSTEM_LABELS.log_level}
             value={radio.value}
             onChange={(e) => {
               const v = e.target.value;

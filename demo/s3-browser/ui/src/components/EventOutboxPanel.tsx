@@ -4,7 +4,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { FAILED_STEP, FAILED_WHY, RECORDS_HINT } from './eventDeliveryTexts';
 import { withKeyboardSort } from '../tableSort';
 import { confirmDialog } from '../confirmDialog';
-import { Button, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Button, Select, Space, Switch, Tag, Typography } from 'antd';
+import NamedTable from './NamedTable';
 import { message } from '../toast';
 import {
   DeleteOutlined,
@@ -468,7 +469,8 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
           loading={<div style={{ padding: `0 ${SPACE.md}px` }}><LoadingState variant="list" rows={6} label="Loading the event log" /></div>}
         >
         {() => (
-        <Table<EventOutboxRecord>
+        <NamedTable<EventOutboxRecord>
+          label="Event log"
           columns={withKeyboardSort(stacked ? narrowColumns : columns)}
           dataSource={filtered}
           rowKey="id"

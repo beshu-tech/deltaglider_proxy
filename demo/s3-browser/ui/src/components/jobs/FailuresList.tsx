@@ -46,6 +46,7 @@ export default function FailuresList({
         </div>
       )}
       <RecordList
+        label="Failures"
         rows={failures}
         rowKey={(f) => String(f.id)}
         empty={<EmptyState compact icon={<CheckCircleOutlined />} title="No recorded failures" />}

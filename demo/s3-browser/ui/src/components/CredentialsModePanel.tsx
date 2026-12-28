@@ -308,6 +308,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
         />
         <div>
           <Radio.Group
+            aria-label={ACCESS_LABELS.iam_mode}
             value={form.iam_mode ?? 'gui'}
             onChange={(e) => setIamMode(e.target.value as IamMode)}
             style={{ display: 'flex', flexDirection: 'column', gap: SPACE.sm }}
@@ -391,6 +392,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
             </Text>
           )}
           <Radio.Group
+            aria-label={ACCESS_LABELS.authentication}
             value={authMode}
             disabled={authEnv !== null}
             onChange={(e) => setAuthMode(e.target.value as AuthMode)}

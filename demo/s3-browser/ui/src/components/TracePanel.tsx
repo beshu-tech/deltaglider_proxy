@@ -142,6 +142,7 @@ export default function TracePanel({ onSessionExpired }: Props) {
           <div style={{ gridColumn: '1 / -1' }}>
             <FormField label="Method" helpText="The HTTP method of the sample request.">
               <Radio.Group
+                aria-label="Method"
                 value={method}
                 onChange={(e) => setMethod(e.target.value)}
                 optionType="button"

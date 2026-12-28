@@ -339,6 +339,7 @@ export default function JobDrawer({
 
   const runsTable = (
     <RecordList
+      label="Runs of this rule"
       rows={liveRuns}
       rowKey={(r) => String(r.id)}
       empty={<EmptyState compact icon={<HistoryOutlined />} title="No runs yet" hint="A run shows here when the rule runs on its schedule or with Run Now." />}

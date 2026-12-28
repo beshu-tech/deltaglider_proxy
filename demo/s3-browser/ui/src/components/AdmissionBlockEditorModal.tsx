@@ -43,6 +43,7 @@ import FormField from './FormField';
 import { sourceIpMatch, sourceIpProblem, sourceIpText } from '../sourceIpField';
 import { v, useFieldValidation } from '../validation';
 import { SPACE } from './shared-styles';
+import { ADMISSION_LABELS } from '../fieldLabels';
 
 /** Tighter field rhythm than FormField's page default: keeps the modal short. */
 const FIELD_GAP: React.CSSProperties = { marginBottom: SPACE.md };
@@ -358,6 +359,7 @@ export default function AdmissionBlockEditorModal({
             name="match.authenticated"
             render={({ field }) => (
               <Radio.Group
+                aria-label="Signed request"
                 value={
                   field.value === undefined ? 'any' : field.value ? 'yes' : 'no'
                 }
@@ -385,6 +387,7 @@ export default function AdmissionBlockEditorModal({
           name="action"
           render={({ field }) => (
             <Radio.Group
+              aria-label={ADMISSION_LABELS.action}
               value={kind}
               onChange={(e) => {
                 const v = e.target.value;

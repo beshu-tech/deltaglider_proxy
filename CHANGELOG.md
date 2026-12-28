@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Every radio group and table of the classic interface has an accessible name (UX hunt r45). Before, a screen reader read the IAM mode and S3 authentication mode groups of Credentials, the log level group of System, and the tables of Replication, Lifecycle, Jobs and the Event log with no name; 10 more radio groups (Setup Wizard, Backends, Bucket, Request rule, Slack, Trace, Restore) had none either. Two source guards fail when a screen adds an unnamed radio group or uses the AntD Table directly.
 - A conflict line of a classic settings page names the field as the page does (UX hunt r45). Before, the System page said "Cache size mb" where the page says "Reference cache size (MiB)". One label map now feeds both the page and the merge lines for System, Credentials, Event delivery, Replication and Lifecycle, so a field cannot have two names. The same holds for the "Not applied" lines.
 - The tab list of a classic Lifecycle or Replication rule drawer (Definition, Runs, Failures, Preview, Verify) has the accessible name "Rule details" (UX hunt r44). All classic tab lists now go through one component that sets the name, and a source guard fails when a screen uses the AntD Tabs directly.
 - In the classic Jobs and Rules lists on a phone, the text of a half-width card cell wraps inside its cell (UX hunt r44). Before, at 360 px the long "Started by" text of a run that the proxy started for a quota check ran under the "Started … took" text.
