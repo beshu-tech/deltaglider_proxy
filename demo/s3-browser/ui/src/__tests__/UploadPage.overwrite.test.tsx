@@ -86,7 +86,7 @@ test('an account that may neither list nor read sends with If-None-Match and no 
   expect(headObject).not.toHaveBeenCalled();
   expect(optionsOf('docs/taken.txt').ifNoneMatch).toBe(true);
   const row = await screen.findByRole('listitem', { name: /taken.txt/ });
-  expect(await within(row).findByText(/An object with this name appeared during the upload/)).toBeInTheDocument();
+  expect(await within(row).findByText(/An object with this name already exists/)).toBeInTheDocument();
   expect(within(row).queryByRole('button', { name: /^Retry/ })).toBeNull();
   await userEvent.setup().click(within(row).getByRole('button', { name: /^Replace Existing/ }));
   await waitFor(() => expect(uploadObject).toHaveBeenCalledTimes(2));

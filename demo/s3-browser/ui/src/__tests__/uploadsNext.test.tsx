@@ -348,7 +348,7 @@ test('a write-only upload that the server answers with 412 asks the overwrite qu
   const panel = document.querySelector('.next-uploads') as HTMLElement;
   expect(panel).toHaveTextContent('Waiting for your answer');
   expect(panel).toHaveTextContent('0 of 1 file uploaded');
-  expect(panel).not.toHaveTextContent(/appeared during the upload|failed/);
+  expect(panel).not.toHaveTextContent(/already exists, so this file|failed/);
   expect(headObject).not.toHaveBeenCalled();
   await user.click(within(ask).getByRole('button', { name: 'Replace Existing' }));
   await vi.waitFor(() => expect(uploads).toHaveLength(2));

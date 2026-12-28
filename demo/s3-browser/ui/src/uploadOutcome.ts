@@ -153,8 +153,8 @@ export function lostRace(e: unknown): boolean {
 /** What a row says while the backend answers busy and the upload tries again (both interfaces). */
 export const BACKEND_BUSY_TEXT = 'The backend is busy. The upload tries again.';
 
-/** What a row says about a file whose write lost the name to another object. */
-export const LOST_RACE_TEXT = 'An object with this name appeared during the upload, so this file was not uploaded';
+/** What a row says about a file whose write was refused because the name is taken: it was there before, or came during the upload. */
+export const LOST_RACE_TEXT = 'An object with this name already exists, so this file was not uploaded';
 
 /** Pure: can Retry help this failed or cancelled file? (D31) */
 export function canRetry(item: QueuedFile): boolean {
