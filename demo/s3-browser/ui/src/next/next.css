@@ -535,9 +535,10 @@
   white-space: normal;
   cursor: auto;
 }
+/* One width for every level, with its icon, so the time column of all lines starts at one x. */
 .next-log__level {
   flex: none;
-  min-width: 6ch;
+  width: 9ch;
 }
 .next-log__time,
 .next-log__module {
