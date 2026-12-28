@@ -239,6 +239,7 @@ export function useSectionEditor<Wire, Local = Wire>(
       setLoading(true);
       const read = await getSectionVersioned<Wire>(section);
       resetWithRef.current(toLocal(read.body));
+      endDropped();
       setError(null);
       setLoadError(null);
     } catch (e) {
@@ -254,7 +255,13 @@ export function useSectionEditor<Wire, Local = Wire>(
     // `initial` / `resetWith` / `pick` are read via refs (see above) so they
     // stay current without forcing a refetch on every render — hence they're
     // legitimately absent from the dep list.
-  }, [section, onSessionExpired, noun, toLocal]);
+  }, [section, onSessionExpired, noun, toLocal, endDropped]);
+
+  // A thrown-away draft takes its not-applied lines with it.
+  const discardDraft = useCallback(() => {
+    discard();
+    endDropped();
+  }, [discard, endDropped]);
 
   /** Merge the draft as typed so far (rendered or not) onto `server`. */
   const rebaseOnto = useCallback(
@@ -459,7 +466,7 @@ export function useSectionEditor<Wire, Local = Wire>(
   return {
     value,
     setValue,
-    discard,
+    discard: discardDraft,
     isDirty,
     baseline,
     loading,

@@ -254,6 +254,45 @@ describe('an ordered list: "use the server values" names my list changes that it
     expect(result.current.conflictProps.notApplied).toEqual([]);
   });
 
+  async function staleLinesAfterFailedPut() {
+    const result = await listEditor();
+    act(() => result.current.setValue((l) => [{ name: 'deny', v: 2 }, l[1], { name: 'n', v: 1 }]));
+    http.on('GET', SECTION, at([{ name: 'deny', v: 1 }], '"v2"'));
+    await act(() => result.current.runApply());
+    await act(() => result.current.takeServerValues());
+    http.on('PUT', SECTION, at({ error: 'boom' }, null, 500));
+    await act(async () => {
+      await result.current.confirmApply();
+    });
+    expect(result.current.applyOpen).toBe(false);
+    return result;
+  }
+
+  test('review N11: Discard clears the not-applied lines of the draft it throws away', async () => {
+    const result = await staleLinesAfterFailedPut();
+    act(() => result.current.discard());
+    act(() => result.current.setValue(() => [{ name: 'deny', v: 7 }]));
+    await act(() => result.current.runApply());
+    expect(result.current.applyOpen).toBe(true);
+    expect(result.current.conflictProps.notApplied).toEqual([]);
+  });
+
+  test('review N11: Reload after a 409 clears the not-applied lines', async () => {
+    const result = await staleLinesAfterFailedPut();
+    http.on('PUT', SECTION, at({ ok: false, error: 'config_conflict' }, '"v3"', 409));
+    await act(() => result.current.runApply());
+    await act(async () => {
+      await result.current.confirmApply();
+    });
+    const dialog = await screen.findByRole('dialog', { name: /changed in another tab or by another admin/ });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reload (discard my edits)' }));
+    await waitFor(() => expect(result.current.isDirty).toBe(false));
+    act(() => result.current.setValue(() => [{ name: 'deny', v: 7 }]));
+    await act(() => result.current.runApply());
+    expect(result.current.applyOpen).toBe(true);
+    expect(result.current.conflictProps.notApplied).toEqual([]);
+  });
+
   test('review N6: a second "use the server values" keeps the lines of the first', async () => {
     const result = await listEditor();
     act(() => result.current.setValue((l) => [{ name: 'deny', v: 2 }, l[1], { name: 'n', v: 1 }]));
