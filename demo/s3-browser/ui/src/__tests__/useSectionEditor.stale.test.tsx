@@ -120,6 +120,27 @@ describe('the review reads the section first', () => {
     expect(result.current.value).toEqual({ cache_size_mb: 300, log_level: 'warn' });
   });
 
+  test('review N1: an edit that lands with the read is merged as typed, and its conflict is named', async () => {
+    const { result } = await loaded();
+    act(() => result.current.setValue((v) => ({ ...v, log_level: 'debug' })));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    http.on('GET', SECTION, async () => {
+      await gate;
+      return at({ cache_size_mb: 300, log_level: 'info' }, '"v2"');
+    });
+    // One act: the typed edit is not rendered yet when the read lands.
+    await act(async () => {
+      const review = result.current.runApply();
+      result.current.setValue((v) => ({ ...v, cache_size_mb: 256 }));
+      release();
+      await review;
+    });
+    expect((result.current as Editor).conflicts?.map((c) => c.text)).toEqual(['Caches · cache_size_mb: on the server now 300, your value 256']);
+    expect(http.callsTo('POST', `${SECTION}/validate`).slice(-1)[0]?.body).toEqual({ cache_size_mb: 256, log_level: 'debug' });
+    expect(result.current.baseline).toEqual({ cache_size_mb: 100, log_level: 'info' });
+  });
+
   test('a read with no version sends no write', async () => {
     const { result } = await loaded(undefined, null);
     act(() => result.current.setValue((v) => ({ ...v, log_level: 'debug' })));

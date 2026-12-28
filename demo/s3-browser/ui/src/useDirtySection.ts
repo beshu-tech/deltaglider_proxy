@@ -192,7 +192,12 @@ interface UseDirtySectionResult<T> {
   resetWith: (next: T) => void;
   /** Move the snapshot to `base` and the value through `update` (a merge
    *  onto a new server read): an edit made meanwhile goes through `update` too. */
-  adopt: (base: T, update: (cur: T) => T) => void;
+  /** Sets the snapshot to `base` and the value to `value` in one step. */
+  adopt: (base: T, value: T) => void;
+  /** The value with every write so far, rendered or not. */
+  latest: () => T;
+  /** The snapshot now (the ref, not the last render). */
+  snapshot: () => T;
 }
 
 /**
@@ -266,12 +271,13 @@ export function useDirtySection<T>(
   // markApplied changes only the snapshot ref. Setting `value` to the same
   // reference is a React bail-out (no render), so it needs its own re-render.
   const [, forceRender] = useReducer((n: number) => n + 1, 0);
-  // `value` referenced inside `markApplied` must come from a ref so
-  // the callback identity doesn't change on every render (which
-  // would cascade through `useCallback` consumers and cause infinite
-  // refresh loops when the callback ends up in a `useEffect`'s deps).
-  const valueRef = useRef<T>(value);
-  valueRef.current = value;
+  // Every write lands here at once: a reader between a write and its render sees it.
+  // A ref also keeps the callbacks stable (no re-created deps for `useEffect` consumers).
+  const latestRef = useRef<T>(initial);
+  const write = useCallback((next: T) => {
+    latestRef.current = next;
+    setValueState(next);
+  }, []);
 
   const isDirty = !jsonEq(value, snapshotRef.current);
 
@@ -302,26 +308,28 @@ export function useDirtySection<T>(
   // that put them in `useCallback` / `useEffect` dependency arrays
   // don't re-run on every parent render.
   const setValue = useCallback(
-    (next: T | ((prev: T) => T)) => setValueState(next),
-    []
+    (next: T | ((prev: T) => T)) => write(typeof next === 'function' ? (next as (prev: T) => T)(latestRef.current) : next),
+    [write]
   );
-  const discard = useCallback(() => setValueState(snapshotRef.current), []);
+  const discard = useCallback(() => write(snapshotRef.current), [write]);
   const markApplied = useCallback((applied?: T) => {
-    snapshotRef.current = applied === undefined ? valueRef.current : applied;
+    snapshotRef.current = applied === undefined ? latestRef.current : applied;
     forceRender(); // recompute isDirty
   }, []);
   const resetWith = useCallback((next: T) => {
     snapshotRef.current = next;
-    setValueState(next);
-  }, []);
-  const adopt = useCallback((base: T, update: (cur: T) => T) => {
+    write(next);
+  }, [write]);
+  const adopt = useCallback((base: T, next: T) => {
     snapshotRef.current = base;
-    setValueState(update);
+    write(next);
     forceRender(); // the value may stay put while the snapshot moved
-  }, []);
+  }, [write]);
+  const latest = useCallback(() => latestRef.current, []);
+  const snapshot = useCallback(() => snapshotRef.current, []);
 
   const baseline = snapshotRef.current;
-  return { value, isDirty, baseline, setValue, discard, markApplied, resetWith, adopt };
+  return { value, isDirty, baseline, setValue, discard, markApplied, resetWith, adopt, latest, snapshot };
 }
 
 /**

@@ -173,7 +173,7 @@ export function useSectionEditor<Wire, Local = Wire>(
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const queryClient = useQueryClient();
-  const { value, isDirty, baseline, setValue, discard, markApplied, resetWith, adopt } = useDirtySection<Local>(dirtyKey, initial);
+  const { value, isDirty, baseline, setValue, discard, markApplied, resetWith, adopt, latest, snapshot } = useDirtySection<Local>(dirtyKey, initial);
 
   // `initial` / `pick` / `merge` are *expected* stable across renders, but
   // `refresh` must NOT carry them as deps: re-creating `refresh` re-fires the
@@ -184,16 +184,12 @@ export function useSectionEditor<Wire, Local = Wire>(
   const toPayloadRef = useRef(toPayload);
   const mergeRef = useRef(merge);
   const resetWithRef = useRef(resetWith);
-  const baselineRef = useRef(baseline);
-  const valueRef = useRef(value);
   useEffect(() => {
     initialRef.current = initial;
     pickRef.current = pick;
     toPayloadRef.current = toPayload;
     mergeRef.current = merge;
     resetWithRef.current = resetWith;
-    baselineRef.current = baseline;
-    valueRef.current = value;
   });
 
   // Apply-dialog state. `pendingBody` is the exact body that went to the
@@ -247,19 +243,14 @@ export function useSectionEditor<Wire, Local = Wire>(
     // legitimately absent from the dep list.
   }, [section, onSessionExpired, noun, toLocal]);
 
-  /** Merge the staged edits onto `server`; an edit typed meanwhile merges too. */
+  /** Merge the draft as typed so far (rendered or not) onto `server`. */
   const rebaseOnto = useCallback(
     (server: Local, prefer: 'mine' | 'server' = 'mine') => {
-      const before = baselineRef.current;
-      const mine = valueRef.current;
-      const spec = mergeRef.current;
-      const res = threeWay(mine, before, server, spec, prefer);
-      adopt(res.base, (cur) => (cur === mine ? res.merged : threeWay(cur, before, server, spec, prefer).merged));
-      baselineRef.current = res.base;
-      valueRef.current = res.merged;
+      const res = threeWay(latest(), snapshot(), server, mergeRef.current, prefer);
+      adopt(res.base, res.merged);
       return res;
     },
-    [adopt]
+    [adopt, latest, snapshot]
   );
 
   // Re-read server truth after an apply WITHOUT the refresh() reset: the
@@ -300,7 +291,7 @@ export function useSectionEditor<Wire, Local = Wire>(
     // A clean editor has nothing to review. Without this guard a stray
     // trigger (a hidden bar's button, a sibling editor's shortcut) opened a
     // "0 changes" dialog for the wrong section.
-    if (jsonEq(valueRef.current, baselineRef.current)) return;
+    if (jsonEq(latest(), snapshot())) return;
     // An expired session is handled below us: adminFetch asks to sign in
     // again and re-sends the same request (sessionRelogin.ts).
     try {
@@ -331,7 +322,7 @@ export function useSectionEditor<Wire, Local = Wire>(
       }
       message.error(plainError(e, 'The proxy could not check the changes. Try again.').text);
     }
-  }, [section, buildPayload, rebaseOnto, toLocal, closeReview]);
+  }, [section, buildPayload, rebaseOnto, toLocal, closeReview, latest, snapshot]);
 
   const runApplyRef = useRef(runApply);
   useEffect(() => {
@@ -405,7 +396,6 @@ export function useSectionEditor<Wire, Local = Wire>(
       if (lost) message.warning(lost, 10);
       else message.success(resp.persisted ? 'Applied and saved' : 'Applied');
       markApplied(pendingLocalRef.current ?? undefined);
-      if (pendingLocalRef.current) baselineRef.current = pendingLocalRef.current;
       closeReview();
       void rebaseAfterApply();
       return true;
