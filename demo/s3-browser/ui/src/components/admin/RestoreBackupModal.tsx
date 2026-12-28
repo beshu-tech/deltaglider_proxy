@@ -5,6 +5,7 @@ import { GuardedModal, GuardedCancel } from '../GuardedModal';
 import type { ImportBackupMode, ImportIamMode, ImportNodeSettings } from '../../adminApi';
 import { useIamMode } from '../../queries/config';
 import { RESTORE_IAM_MODES, RESTORE_MODES, RESTORE_NODE_SETTINGS } from './backupRestore';
+import CodeChip from '../CodeChip';
 
 const { Text } = Typography;
 
@@ -59,7 +60,7 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
     >
       <Space orientation="vertical" size={12} style={{ width: '100%' }}>
         <Text>
-          Choose what to restore from <Text code>{file?.name}</Text>.
+          Choose what to restore from <CodeChip>{file?.name}</CodeChip>.
         </Text>
         {iamDeclarative && (
           <Alert

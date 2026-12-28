@@ -47,6 +47,7 @@ import { METHODS } from '../schemas/admissionSchema';
 import SectionHeader from './SectionHeader';
 import ScrollBox from './ScrollBox';
 import FormField from './FormField';
+import CodeChip from './CodeChip';
 
 const { Text, Paragraph } = Typography;
 
@@ -364,9 +365,9 @@ function DecisionSummary({ result }: { result: TraceResponse }) {
           <Text type="secondary" style={{ fontSize: 13 }}>
             by rule
           </Text>
-          <Text code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
+          <CodeChip style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
             {admission.matched}
-          </Text>
+          </CodeChip>
         </>
       ) : (
         <Text type="secondary" style={{ fontSize: 13 }}>

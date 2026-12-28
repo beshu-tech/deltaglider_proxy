@@ -42,6 +42,7 @@ import { tickPeriodMs, useNow } from '../hooks/useNow';
 import { countTone, endpointDeliverySummary, eventStatusTone, eventStatusWord } from '../statusTone';
 import { tint } from '../themeVars';
 import { PAGER_LOCALE } from './pagerLocale';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 const DEFAULT_PAGE_SIZE = 50;
@@ -160,7 +161,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
       width: 72,
       sorter: true,
       sortOrder: sort === 'id' ? (order === 'asc' ? 'ascend' : 'descend') : null,
-      render: (id: number) => <Text code>#{id}</Text>,
+      render: (id: number) => <CodeChip>#{id}</CodeChip>,
     },
     {
       title: 'Status',

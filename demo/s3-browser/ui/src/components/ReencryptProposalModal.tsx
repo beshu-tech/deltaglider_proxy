@@ -34,6 +34,7 @@ import type { ReencryptTransition } from '../bucketEncryption';
 import { keepFailed, reencryptRows, searchRows } from '../jobPick';
 import { LinkifiedText } from './LinkifiedText';
 import { REENCRYPT_CHANGE } from '../reencryptWords';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -158,7 +159,7 @@ export default function ReencryptProposalModal({
         <Text type="secondary" style={{ fontSize: 13, display: 'block', marginBottom: 12 }}>
           {REENCRYPT_CHANGE[transition]}. A one-off background job rewrites every object whose at-rest
           state doesn't match its bucket's current setting
-          {backendName ? <> (after the change on <Text code>{backendName}</Text>)</> : null}.
+          {backendName ? <> (after the change on <CodeChip>{backendName}</CodeChip>)</> : null}.
           Already-matching objects are skipped, and the job resumes automatically if the proxy
           restarts.
         </Text>
@@ -233,9 +234,9 @@ export default function ReencryptProposalModal({
                     )
                   }
                 >
-                  <Text code style={{ fontSize: 13 }}>
+                  <CodeChip style={{ fontSize: 13 }}>
                     {r.bucket}
-                  </Text>{' '}
+                  </CodeChip>{' '}
                   <Text type="secondary" style={{ fontSize: 12 }}>
                     on {r.backend} · {r.setting}
                   </Text>
@@ -258,9 +259,9 @@ export default function ReencryptProposalModal({
                 )
               }
             >
-              <Text code style={{ fontSize: 13 }}>
+              <CodeChip style={{ fontSize: 13 }}>
                 {b}
-              </Text>
+              </CodeChip>
             </Checkbox>
           ))}
         </div>

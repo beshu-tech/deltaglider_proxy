@@ -30,6 +30,7 @@ import { publicAccessWarnings } from '../bucketPublic';
 import { SPACE } from './shared-styles';
 import type { Conflict } from '../draftMerge';
 import { plainError } from '../adminApi';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -97,9 +98,9 @@ export default function ApplyDialog({
       open={open}
       onCancel={onCancel}
       title={
-        <Space>
+        <Space wrap>
           <span>Review changes before applying</span>
-          <Text code style={{ fontSize: 11 }}>{section}</Text>
+          <CodeChip style={{ fontSize: 11 }}>{section}</CodeChip>
           {step && step.total > 1 && (
             <Text type="secondary" style={{ fontSize: 12 }} data-testid="apply-dialog-step">
               Step {step.index} of {step.total} · {step.what}

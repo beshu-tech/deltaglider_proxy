@@ -303,7 +303,7 @@ export function StatusChips({ chips }: { chips: { name: string; tone: StatusTone
       {chips.map((c) => {
         const body = (
           <>
-            <span className="kit-chip__name">{c.name}</span>
+            <span className="kit-chip__name" title={c.name}>{c.name}</span>
             <StatusText tone={c.tone}>{c.text}</StatusText>
           </>
         );

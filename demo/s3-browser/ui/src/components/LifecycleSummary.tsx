@@ -4,6 +4,7 @@ import { useColors } from '../ThemeContext';
 import { actionKind, actionLabel } from './lifecyclePayload';
 import { useJobs } from '../queries/jobs';
 import { firstRunText } from './jobs/lifecycleText';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -36,7 +37,7 @@ export function LifecycleApplySummary({ lifecycle }: { lifecycle: LifecycleConfi
           <Text type="secondary" style={{ fontSize: 12 }}>No rules configured.</Text>
         ) : lifecycle.rules.map((rule) => (
           <div key={rule.name} style={{ fontSize: 12, lineHeight: 1.6 }}>
-            <Text code>{rule.name}</Text>{' '}
+            <CodeChip>{rule.name}</CodeChip>{' '}
             <Tag color={rule.enabled ? 'warning' : 'default'}>
               {rule.enabled ? `${actionLabel(rule.action)} enabled` : 'disabled'}
             </Tag>

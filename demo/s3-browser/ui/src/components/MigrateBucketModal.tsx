@@ -33,6 +33,7 @@ import { describeBucketEncryption } from '../bucketEncryption';
 import { migrateCanStart, migrateDropsEncryption, migrateStartArgs, migrateTargetLabel, migrateTargets } from '../migratePlan';
 import { LinkifiedText } from './LinkifiedText';
 import { MIGRATE_PROGRESS_HINT } from '../maintenanceStatus';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -184,7 +185,7 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
         </Text>
         {source && (
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
-            Now on <Text code>{source.name}</Text> ({describeBucketEncryption(sourceEnc).label}).
+            Now on <CodeChip>{source.name}</CodeChip> ({describeBucketEncryption(sourceEnc).label}).
             {sourceEnc?.source === 'bucket' ? ' The bucket\'s own encryption moves with it.' : ''}
           </Text>
         )}
@@ -234,7 +235,7 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
               <div style={{ marginBottom: 4 }}>
                 The bucket is encrypted at rest now ({describeBucketEncryption(sourceEnc).label}).
                 It takes its encryption from its backend, and the target backend{' '}
-                <Text code>{targetInfo.name}</Text> does not encrypt, so every copied object is
+                <CodeChip>{targetInfo.name}</CodeChip> does not encrypt, so every copied object is
                 written as plaintext.
               </div>
               <Checkbox checked={plaintextAck} onChange={(e) => setPlaintextAck(e.target.checked)}>

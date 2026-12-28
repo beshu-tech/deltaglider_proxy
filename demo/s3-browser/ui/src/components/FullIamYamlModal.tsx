@@ -51,6 +51,7 @@ import { useCopyToClipboard } from '../useCopyToClipboard';
 import { plainError, type PlainError } from '../plainError';
 import { iamChangeCount } from '../iamImportSummary';
 import PlainErrorAlert from './PlainErrorAlert';
+import CodeChip from './CodeChip';
 
 const { Text, Paragraph } = Typography;
 
@@ -244,8 +245,8 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
             title="This file contains live credentials"
             description={
               <Paragraph style={{ marginBottom: 0 }}>
-                The export includes real <Text code>secret_access_key</Text> and{' '}
-                <Text code>client_secret</Text> values so a re-import is lossless.
+                The export includes real <CodeChip>secret_access_key</CodeChip> and{' '}
+                <CodeChip>client_secret</CodeChip> values so a re-import is lossless.
                 Treat the output like a password file — store it in a secret
                 manager, never commit it to a public repo, and delete any local
                 copy when done.
@@ -254,7 +255,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
           />
           <Paragraph type="secondary" style={{ marginBottom: 8 }}>
             This is the entire IAM state (users, groups, OAuth providers and
-            group-mapping rules) as declarative <Text code>access:</Text> YAML.
+            group-mapping rules) as declarative <CodeChip>access:</CodeChip> YAML.
             Re-import it on another instance with <Text strong>Import full IAM</Text>.
           </Paragraph>
           {error && <PlainErrorAlert error={error} />}

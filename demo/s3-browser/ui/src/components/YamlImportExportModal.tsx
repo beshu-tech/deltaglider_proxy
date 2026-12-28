@@ -46,6 +46,7 @@ import { warningSentence } from '../next/settingWrite';
 import { downgradeSentence, keepText } from '../encryptionDowngrade';
 import { useDowngradeConfirm } from '../useDowngradeConfirm';
 import { storageChangeSentence, storageGroupCaption, storageGroupTitle, storageRows } from '../storageChange';
+import CodeChip from './CodeChip';
 
 const { Text, Paragraph } = Typography;
 
@@ -264,9 +265,9 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
             runtime config. Secrets (SigV4 credentials, bootstrap
             password hash, AES master key) are redacted. You must
             refill them from your secret manager on the target side.
-            Drop the output into <Text code>deltaglider_proxy.yaml</Text>,
+            Drop the output into <CodeChip>deltaglider_proxy.yaml</CodeChip>,
             point the server at it with{' '}
-            <Text code>--config</Text>, and restart.
+            <CodeChip>--config</CodeChip>, and restart.
           </Paragraph>
           {error && <PlainErrorAlert error={error} />}
           <Input.TextArea
@@ -290,7 +291,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
           <Paragraph type="secondary" style={{ marginBottom: 8 }}>
             Paste a full YAML config document. Validate runs server-
             side (same logic as{' '}
-            <Text code>deltaglider_proxy config lint</Text>); if the
+            <CodeChip>deltaglider_proxy config lint</CodeChip>); if the
             document is clean you can then apply it. Apply swaps the
             in-memory config atomically and persists to disk.{' '}
             <Text strong>Every setting that the document leaves out goes back to its default.</Text>{' '}

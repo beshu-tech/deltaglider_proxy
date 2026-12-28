@@ -2043,9 +2043,11 @@
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--kit-border);
+  max-width: 100%;
   border-radius: var(--kit-radius-pill);
   color: var(--kit-text);
   text-decoration: none;
+  overflow-wrap: normal;
 }
 a.kit-chip:hover {
   background: var(--kit-hover);
@@ -2055,6 +2057,10 @@ a.kit-chip:focus-visible {
   outline-offset: 2px;
 }
 .kit-chip__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--kit-font-mono);
   font-size: 13px;
 }

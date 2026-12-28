@@ -1,6 +1,7 @@
 import { Tag, Typography } from 'antd';
 import type { ReplicationConfig } from '../adminApi';
 import { useColors } from '../ThemeContext';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -29,14 +30,14 @@ export default function ReplicationApplySummary({ replication }: { replication: 
           <Text type="secondary" style={{ fontSize: 12 }}>No rules configured.</Text>
         ) : replication.rules.map((rule) => (
           <div key={rule.name} style={{ fontSize: 12, lineHeight: 1.6 }}>
-            <Text code>{rule.name}</Text>{' '}
+            <CodeChip>{rule.name}</CodeChip>{' '}
             <Tag color={rule.enabled ? 'success' : 'default'}>{rule.enabled ? 'enabled' : 'disabled'}</Tag>
             <div>
               <Text strong>Source:</Text> {rule.source.bucket}/{rule.source.prefix || '*'} →{' '}
               <Text strong>Destination:</Text> {rule.destination.bucket}/{rule.destination.prefix || '(same key)'}
             </div>
             <div>
-              Conflict: <Text code>{rule.conflict}</Text> · every {rule.interval} · batch {rule.batch_size} · deletes {rule.replicate_deletes ? 'replicated' : 'not replicated'}
+              Conflict: <CodeChip>{rule.conflict}</CodeChip> · every {rule.interval} · batch {rule.batch_size} · deletes {rule.replicate_deletes ? 'replicated' : 'not replicated'}
             </div>
             {(rule.include_globs.length > 0 || rule.exclude_globs.length > 0) && (
               <div>

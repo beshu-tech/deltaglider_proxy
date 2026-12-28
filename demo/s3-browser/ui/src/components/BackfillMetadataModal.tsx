@@ -24,6 +24,7 @@ import { useColors } from '../ThemeContext';
 import { useBucketOrigins } from '../queries/backends';
 import { plainError } from '../plainError';
 import { healRows, keepFailed, searchRows } from '../jobPick';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -149,9 +150,9 @@ export default function BackfillMetadataModal({ open, onClose }: Props) {
                   checked={selected.includes(b)}
                   onChange={(e) => setSelected((cur) => (e.target.checked ? [...cur, b] : cur.filter((x) => x !== b)))}
                 >
-                  <Text code style={{ fontSize: 13 }}>
+                  <CodeChip style={{ fontSize: 13 }}>
                     {b}
-                  </Text>{' '}
+                  </CodeChip>{' '}
                   <Text type="secondary" style={{ fontSize: 12 }}>
                     on {backend}
                   </Text>

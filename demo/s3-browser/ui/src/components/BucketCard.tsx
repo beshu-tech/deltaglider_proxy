@@ -64,6 +64,7 @@ import { WITNESS_CARD_ID } from './EncryptionWitnessCard';
 import TruncatedName from './TruncatedName';
 import { tint } from '../themeVars';
 import { BUCKET_LABELS } from '../fieldLabels';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -318,7 +319,7 @@ export default function BucketCard({
       content: (
         <Text type="secondary">
           Routing only — this does <strong>not</strong> move existing objects.
-          Objects already stored on <Text code>{prev}</Text> become unreachable
+          Objects already stored on <CodeChip>{prev}</CodeChip> become unreachable
           through this bucket until they are migrated (use &ldquo;Migrate
           data&hellip;&rdquo; instead to move them).
         </Text>
@@ -774,7 +775,7 @@ export default function BucketCard({
                 color: colors.TEXT_MUTED,
               }}
             >
-              This bucket is a <Text code>replication_target_only</Text> mirror: client
+              This bucket is a <CodeChip>replication_target_only</CodeChip> mirror: client
               writes (uploads, deletes, copies into it) are rejected with 403 so
               replication stays the single writer — which is what makes a non-CAS
               backend (e.g. Backblaze B2) safe to host it. Reads are unaffected. Set

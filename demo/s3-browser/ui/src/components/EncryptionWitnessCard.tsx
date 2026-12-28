@@ -41,6 +41,7 @@ import { useColors } from '../ThemeContext';
 import { useCardStyles } from './shared-styles';
 import SectionHeader from './SectionHeader';
 import { tint } from '../themeVars';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -84,7 +85,7 @@ export default function EncryptionWitnessCard() {
         content: (
           <>
             <p>
-              This instance stores {plan.downgrades.map((s) => <Text code key={s}>{s}</Text>)} in plaintext. If you
+              This instance stores {plan.downgrades.map((s) => <CodeChip key={s}>{s}</CodeChip>)} in plaintext. If you
               publish that, the other instances must also write in plaintext: an instance that still encrypts
               refuses writes there until its setting agrees.
             </p>
@@ -171,7 +172,7 @@ export default function EncryptionWitnessCard() {
                   <div>
                     <Text strong>{storageLabel(m)}</Text>
                     <Text type="secondary"> on backend </Text>
-                    <Text code>{m.backend}</Text>
+                    <CodeChip>{m.backend}</CodeChip>
                   </div>
                   <div>
                     <Text type="secondary">This instance: </Text>

@@ -151,6 +151,10 @@ const UI_RULES = {
       message: 'ellipsis.tooltip renders an AntD tooltip, which theme.css hides — pass a native title instead.',
     },
     {
+      selector: "JSXOpeningElement[name.name='Text']:has(JSXAttribute[name.name='code']):not(:has(JSXAttribute[name.name='data-raw']))",
+      message: 'Use CodeChip: a bare <Text code> has no title when its text is cut. A raw value that may break anywhere carries data-raw.',
+    },
+    {
       // `import * as antd from 'antd'` hides every named import from the import rules above.
       selector: "ImportDeclaration[source.value=/^antd(\\/|$)/] > ImportNamespaceSpecifier",
       message: 'Import the AntD components you use by name: a namespace import bypasses the Tooltip/Popover/Dropdown/AutoComplete rules.',
@@ -332,6 +336,11 @@ export default tseslint.config(
   {
     files: ['src/safeStorage.ts'],
     rules: { 'no-restricted-properties': 'off', 'no-restricted-globals': 'off' },
+  },
+  // CodeChip is the one place that renders the AntD code text.
+  {
+    files: ['src/components/CodeChip.tsx'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
   // The one sanctioned Enter/Space activation handler, and the one row-key module.
   {

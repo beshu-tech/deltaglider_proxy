@@ -5,6 +5,7 @@ import { CloudUploadOutlined } from '@ant-design/icons';
 import { collectDroppedFiles, emptyDropMessage, skippedDropMessage } from '../droppedFiles';
 import { SPACE } from './shared-styles';
 import { Z } from '../theme';
+import CodeChip from './CodeChip';
 
 const { Text, Title } = Typography;
 
@@ -93,7 +94,7 @@ export default function DropZone({ onDrop, prefix }: Props) {
         <CloudUploadOutlined aria-hidden="true" style={{ fontSize: 56, color: token.colorPrimary, marginBottom: 16 }} />
         <Title level={4} style={{ fontFamily: "var(--font-ui)", fontWeight: 700 }}>Drop files to upload</Title>
         <Text type="secondary" style={{ fontFamily: "var(--font-mono)", fontSize: 13 }}>
-          to <Text code>{prefix || '/'}</Text>
+          to <CodeChip>{prefix || '/'}</CodeChip>
         </Text>
       </div>
     </div>

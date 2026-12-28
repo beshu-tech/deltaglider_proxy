@@ -46,6 +46,18 @@ code, kbd, pre, samp, .ant-typography code,
 [style*="font-mono"], [style*="monospace"] {
   word-spacing: normal;
 }
+/* A chip or tag never breaks inside a word: it wraps as a whole, or shrinks with an ellipsis (CodeChip gives the title). A raw value (data-raw) breaks anywhere. */
+.ant-typography:not([data-raw]) code,
+.ant-tag {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  vertical-align: bottom;
+}
 /* A UI-font child inside a mono element gets the UI spacing back. */
 [style*="font-mono"] [style*="font-ui"], [style*="monospace"] [style*="font-ui"] {
   word-spacing: var(--font-ui-spacing);

@@ -4,6 +4,7 @@ import { listCommonPrefixes } from '../s3client';
 import { normalizePrefix } from '../storagePath';
 import { useColors } from '../ThemeContext';
 import SimpleAutoComplete from './SimpleAutoComplete';
+import CodeChip from './CodeChip';
 
 const { Text } = Typography;
 
@@ -103,7 +104,7 @@ export default function BucketPrefixInput({
         />
         {showHelp && (
           <div style={{ fontSize: 11, marginTop: 4, color: colors.TEXT_MUTED, lineHeight: 1.45 }}>
-            {normalized ? <>Canonical prefix: <Text code>{normalized}</Text></> : 'Leave empty for the whole bucket.'}
+            {normalized ? <>Canonical prefix: <CodeChip>{normalized}</CodeChip></> : 'Leave empty for the whole bucket.'}
             {' '}
             {value.bucket.trim()
               ? `${prefixOptions.length} prefix suggestion${prefixOptions.length === 1 ? '' : 's'} found.`
