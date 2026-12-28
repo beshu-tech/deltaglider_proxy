@@ -127,23 +127,23 @@ describe('an ordered set (first match wins): never a list that neither side chos
     },
     'review R1: I reordered, the server removed x: x is named, never brought back silently': {
       base: [r('x'), r('y'), r('z')], mine: [r('x'), r('z'), r('y')], server: [r('y'), r('z')],
-      keep: [['x', 'z', 'y'], ['Item x: removed on the server, and your apply puts it back']],
+      keep: [['x', 'z', 'y'], ['Item x: removed on the server (or renamed), and your apply puts it back']],
       srv: [['y', 'z'], ['Not applied: Item z (you changed its order against y)', 'Not applied: Item y (you changed its order against z)']],
     },
     'review R1: I added n, the server removed x': {
       base: [r('x'), r('y')], mine: [r('x'), r('y'), r('n')], server: [r('y')],
-      keep: [['x', 'y', 'n'], ['Item x: removed on the server, and your apply puts it back']],
+      keep: [['x', 'y', 'n'], ['Item x: removed on the server (or renamed), and your apply puts it back']],
       srv: [['y'], ['Not applied: Item n (you added it)']],
     },
     'review R1: removes on both sides (I removed y, the server removed x)': {
       base: [r('x'), r('y')], mine: [r('x')], server: [r('y')],
-      keep: [['x'], ['Item x: removed on the server, and your apply puts it back']],
-      srv: [['y'], ['Not applied: Item y (you removed it)']],
+      keep: [['x'], ['Item x: removed on the server (or renamed), and your apply puts it back']],
+      srv: [['y'], ['Not applied: Item y (you removed it or renamed it)']],
     },
     'removes on both sides, of other blocks of three': {
       base: [r('a'), r('b'), r('c')], mine: [r('a'), r('c')], server: [r('a'), r('b')],
-      keep: [['a', 'c'], ['Item c: removed on the server, and your apply puts it back']],
-      srv: [['a', 'b'], ['Not applied: Item b (you removed it)']],
+      keep: [['a', 'c'], ['Item c: removed on the server (or renamed), and your apply puts it back']],
+      srv: [['a', 'b'], ['Not applied: Item b (you removed it or renamed it)']],
     },
     'the same remove on both sides: no conflict': {
       base: [r('a'), r('b')], mine: [r('a')], server: [r('a')],
@@ -155,39 +155,38 @@ describe('an ordered set (first match wins): never a list that neither side chos
     },
     'review R2: I added n, the server removed b: the server values never put n above deny': {
       base: [r('deny'), r('b')], mine: [r('deny'), r('b'), r('n')], server: [r('deny')],
-      keep: [['deny', 'b', 'n'], ['Item b: removed on the server, and your apply puts it back']],
+      keep: [['deny', 'b', 'n'], ['Item b: removed on the server (or renamed), and your apply puts it back']],
       srv: [['deny'], ['Not applied: Item n (you added it)']],
     },
     'review R2: I added n, the server removed b and added z': {
       base: [r('deny'), r('b')], mine: [r('deny'), r('b'), r('n')], server: [r('z', 9), r('deny')],
-      keep: [['deny', 'b', 'n'], ['Item b: removed on the server, and your apply puts it back', 'Item z: added on the server, and your apply removes it']],
+      keep: [['deny', 'b', 'n'], ['Item b: removed on the server (or renamed), and your apply puts it back', 'Item z: added on the server, and your apply removes it']],
       srv: [['z9', 'deny'], ['Not applied: Item n (you added it)']],
     },
     'review B1: the server removed x and added z, I edited x': {
       base: [r('x'), r('y')], mine: [r('x', 2), r('y')], server: [r('z', 9), r('y')],
-      keep: [['x2', 'y'], ['Item x: removed on the server, and you changed it', 'Item z: added on the server, and your apply removes it']],
-      srv: [['z9', 'y'], ['Not applied: Item x (you changed it, and the server removed it)']],
+      keep: [['x2', 'y'], ['Item x: removed on the server (or renamed), and you changed it', 'Item z: added on the server, and your apply removes it']],
+      srv: [['z9', 'y'], ['Not applied: Item x (you changed it, and the server removed or renamed it)']],
     },
     'a server-only add, I reordered: the add is named': {
       base: [r('a'), r('b')], mine: [r('b'), r('a')], server: [r('deny', 9), r('a'), r('b')],
       keep: [['b', 'a'], ['Item deny: added on the server, and your apply removes it']],
       srv: [['deny9', 'a', 'b'], ['Not applied: Item b (you changed its order against a)', 'Not applied: Item a (you changed its order against b)']],
     },
-    'a server rename, I reordered: one rename line': {
+    'a server rename (remove x, add w), I reordered: both named': {
       base: [r('x'), r('y')], mine: [r('y'), r('x')], server: [r('w'), r('y')],
-      keep: [['y', 'x'], ['Item x: renamed on the server to w, and your apply keeps the old name']],
-      // x is not in the server list: no pair of blocks that both lists hold is in another order.
-      srv: [['w', 'y'], []],
+      keep: [['y', 'x'], ['Item x: removed on the server (or renamed), and your apply puts it back', 'Item w: added on the server, and your apply removes it']],
+      srv: [['w', 'y'], ['Not applied: Item x (you moved it, and the server removed or renamed it)']],
     },
-    'a server rename, I edited the block': {
+    'a server rename (remove x, add w), I edited x': {
       base: [r('x'), r('y')], mine: [r('x', 5), r('y')], server: [r('w'), r('y')],
-      keep: [['x5', 'y'], ['Item x: renamed on the server to w, and your apply keeps the old name, with your changes']],
-      srv: [['w', 'y'], ['Not applied: Item x (you changed it, and the server renamed it to w)']],
+      keep: [['x5', 'y'], ['Item x: removed on the server (or renamed), and you changed it', 'Item w: added on the server, and your apply removes it']],
+      srv: [['w', 'y'], ['Not applied: Item x (you changed it, and the server removed or renamed it)']],
     },
-    'my rename, the server added z': {
+    'my rename (remove x, add w), the server added z': {
       base: [r('x'), r('y')], mine: [r('w'), r('y')], server: [r('x'), r('y'), r('z', 9)],
       keep: [['w', 'y'], ['Item z: added on the server, and your apply removes it']],
-      srv: [['x', 'y', 'z9'], ['Not applied: Item x (you renamed it to w)']],
+      srv: [['x', 'y', 'z9'], ['Not applied: Item w (you added it)', 'Not applied: Item x (you removed it or renamed it)']],
     },
     'review R4: both added z with the same fields, at other places': {
       base: [r('deny')], mine: [r('deny'), r('z')], server: [r('z'), r('deny')],
@@ -202,12 +201,26 @@ describe('an ordered set (first match wins): never a list that neither side chos
     'review N9: the server added nS, I removed bA: no move line when the visible order agrees': {
       base: [r('bA'), r('bB'), r('bC')], mine: [r('bC'), r('bB')], server: [r('bA'), r('nS'), r('bC'), r('bB')],
       keep: [['bC', 'bB'], ['Item nS: added on the server, and your apply removes it']],
-      srv: [['bA', 'nS', 'bC', 'bB'], ['Not applied: Item bA (you removed it)']],
+      srv: [['bA', 'nS', 'bC', 'bB'], ['Not applied: Item bA (you removed it or renamed it)']],
     },
-    'review N9: I moved bC, the server renamed it to nP and moved it: no line names bB': {
+    'review N9: I moved bC, the server renamed it to nP and moved it: no line names bB, bC is named': {
       base: [r('bA'), r('bB'), r('bC'), r('bD')], mine: [r('bA'), r('bC'), r('bB'), r('bD')], server: [r('bA'), r('bB'), r('bD'), r('nP')],
-      keep: [['bA', 'bC', 'bB', 'bD'], ['Item bC: renamed on the server to nP, and your apply keeps the old name']],
-      srv: [['bA', 'bB', 'bD', 'nP'], []],
+      keep: [['bA', 'bC', 'bB', 'bD'], ['Item bC: removed on the server (or renamed), and your apply puts it back', 'Item nP: added on the server, and your apply removes it']],
+      srv: [['bA', 'bB', 'bD', 'nP'], ['Not applied: Item bC (you moved it, and the server removed or renamed it)']],
+    },
+    'review B1 (rr4): I renamed deny to deny10, the server moved deny above allow': {
+      base: [r('allow'), r('deny'), r('tail')], mine: [r('allow'), r('deny10'), r('tail')], server: [r('deny'), r('allow'), r('tail')],
+      keep: [['allow', 'deny10', 'tail'], ['Item deny: moved on the server, and you removed it (or renamed it)']],
+      srv: [['deny', 'allow', 'tail'], ['Not applied: Item deny10 (you added it)', 'Not applied: Item deny (you removed it or renamed it)']],
+    },
+    'review B1 (rr4) mirror: I moved deny above allow, the server renamed it to deny10': {
+      base: [r('allow'), r('deny'), r('tail')], mine: [r('deny'), r('allow'), r('tail')], server: [r('allow'), r('deny10'), r('tail')],
+      keep: [['deny', 'allow', 'tail'], ['Item deny: removed on the server (or renamed), and your apply puts it back', 'Item deny10: added on the server, and your apply removes it']],
+      srv: [['allow', 'deny10', 'tail'], ['Not applied: Item deny (you moved it, and the server removed or renamed it)']],
+    },
+    'review N10 (rr4): I renamed deny, the server removed it: both removed deny, my new name is my add': {
+      base: [r('allow'), r('deny')], mine: [r('allow'), r('deny10')], server: [r('allow')],
+      keep: [['allow', 'deny10'], []], srv: [['allow'], ['Not applied: Item deny10 (you added it)']],
     },
     'a server-only add, my set unchanged: the server list': {
       base: [r('a')], mine: [r('a', 2)], server: [r('deny'), r('a')],
@@ -266,6 +279,19 @@ describe('an ordered set (first match wins): never a list that neither side chos
         else if (b && b.v !== x.v && (!G.has(k) || (G.get(k)!.v !== x.v && O.get(k)?.v === b.v))) out.push([k]);
       }
       for (const k of B.keys()) if (!X.has(k) && G.has(k)) out.push([k]);
+      // A base block that the side moved (a longest common subsequence of base and side order leaves it out) and the result lacks.
+      const lcs = (a: string[], b: string[]) => {
+        let prev = new Array<number>(b.length + 1).fill(0);
+        for (const x of a) {
+          const row = [0];
+          b.forEach((y, j) => row.push(x === y ? prev[j] + 1 : Math.max(prev[j + 1], row[j])));
+          prev = row;
+        }
+        return prev[b.length];
+      };
+      const kept = (l: List, skip?: string) => l.map((x) => x.name).filter((k) => B.has(k) && X.has(k) && k !== skip);
+      const full = lcs(kept(base), kept(side));
+      for (const k of B.keys()) if (X.has(k) && !G.has(k) && lcs(kept(base, k), kept(side, k)) === full) out.push([k]);
       const [pb, px, pg] = [pos(base), pos(side), pos(got)];
       const both = [...X.keys()].filter((k) => G.has(k));
       for (const j of both) for (const k of both) {

@@ -220,7 +220,7 @@ describe('an ordered list: "use the server values" names my list changes that it
     act(() => result.current.setValue((l) => [...l, { name: 'n', v: 1 }]));
     http.on('GET', SECTION, at([{ name: 'deny', v: 1 }], '"v2"'));
     await act(() => result.current.runApply());
-    expect(result.current.conflictProps.conflicts.map((c) => c.text)).toEqual(['Item b: removed on the server, and your apply puts it back']);
+    expect(result.current.conflictProps.conflicts.map((c) => c.text)).toEqual(['Item b: removed on the server (or renamed), and your apply puts it back']);
     await act(() => result.current.takeServerValues());
     expect(result.current.value).toEqual([{ name: 'deny', v: 1 }]);
     expect(await screen.findByText(/^Not applied: Item n \(you added it\)/)).toBeInTheDocument();
