@@ -31,7 +31,7 @@
  */
 import { useState } from 'react';
 import { flatSpec } from '../draftMerge';
-import { ACCESS_LABELS } from '../fieldLabels';
+import { ACCESS_LABELS, PAGE_TITLES } from '../fieldLabels';
 import { Button, Input, Radio, Typography } from 'antd';
 import { Modal } from './Modal';
 import { Alert } from './Alert';
@@ -139,7 +139,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
     onSessionExpired,
     noun: 'access',
     toPayload: accessPayload,
-    merge: flatSpec<AccessSectionBody>('Access', ACCESS_LABELS),
+    merge: flatSpec<AccessSectionBody>(PAGE_TITLES.credentials, ACCESS_LABELS),
   });
   const qc = useQueryClient();
   const [removing, setRemoving] = useState(false);

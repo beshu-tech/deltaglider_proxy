@@ -6,6 +6,18 @@ import type { DestinationRow, WebhookFormState } from './components/webhookDeliv
 
 export type FieldLabels = Readonly<Record<string, string>>;
 
+/** The title of every page that edits a section, as the sidebar and the page header show it; a conflict line starts with it. */
+export const PAGE_TITLES = {
+  credentials: 'Credentials & mode',
+  admission: 'Request rules',
+  buckets: 'Buckets',
+  replication: 'Replication',
+  lifecycle: 'Lifecycle',
+  delivery: 'Event delivery',
+  system: 'System',
+} as const;
+export type PageTitle = (typeof PAGE_TITLES)[keyof typeof PAGE_TITLES];
+
 /** The label of a field in `labels`; a field without one shows its raw name, so the gap is visible. */
 export function labelsOf(labels: FieldLabels): (field: string) => string {
   return (field) => labels[field] ?? field;

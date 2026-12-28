@@ -24,7 +24,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flatSpec } from '../draftMerge';
-import { SYSTEM_LABELS, TLS_LABELS } from '../fieldLabels';
+import { PAGE_TITLES, SYSTEM_LABELS, TLS_LABELS } from '../fieldLabels';
 import { Input, Radio, Switch } from 'antd';
 import {
   CloudServerOutlined,
@@ -194,7 +194,7 @@ function useAdvancedSubset<T extends Partial<AdvancedSectionBody>>(
     // and the clear is silently a no-op. Never-set fields are already
     // absent server-side, so null = delete = no-op there.
     toPayload: (v) => undefinedToNullSubset(v, keys) as AdvancedSectionBody,
-    merge: flatSpec<T>('System settings', SYSTEM_LABELS),
+    merge: flatSpec<T>(PAGE_TITLES.system, SYSTEM_LABELS),
   });
 }
 

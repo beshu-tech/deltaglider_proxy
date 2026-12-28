@@ -31,6 +31,6 @@ test('the System conflict lines use the labels of the System page', async () => 
   http.on('GET', SECTION, at({ cache_size_mb: 400, metadata_cache_mb: 300 }, '"v2"'));
   await user.click(await screen.findByRole('button', { name: /Review & apply/ }));
   const dialog = await screen.findByRole('dialog');
-  expect(await within(dialog).findByText('System settings · Reference cache size (MiB): on the server now 400, your value 450')).toBeInTheDocument();
-  expect(within(dialog).getByText('System settings · Metadata cache size (MiB): on the server now 300, your value 90')).toBeInTheDocument();
+  expect(await within(dialog).findByText('System · Reference cache size (MiB): on the server now 400, your value 450')).toBeInTheDocument();
+  expect(within(dialog).getByText('System · Metadata cache size (MiB): on the server now 300, your value 90')).toBeInTheDocument();
 });

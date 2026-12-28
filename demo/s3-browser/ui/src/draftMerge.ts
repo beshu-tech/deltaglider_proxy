@@ -1,6 +1,6 @@
 // The 3-way merge of a staged draft onto a new server read, on two levels: records, then their flat fields. No React.
 import { formatDiffValue } from './applyDiff';
-import { labelsOf, NESTED_LABELS, type FieldLabels } from './fieldLabels';
+import { labelsOf, NESTED_LABELS, type FieldLabels, type PageTitle } from './fieldLabels';
 
 /** One record: flat fields; a nested value is one leaf. */
 export type Rec = Record<string, unknown>;
@@ -391,7 +391,7 @@ export function threeWay<L>(mine: L, base: L, server: L, spec: MergeSpec<L>, pre
 }
 
 /** The spec of a value that is one flat record (a settings card). */
-export function flatSpec<L extends object>(recordLabel: string, labels: FieldLabels, format?: (field: string, value: unknown) => string): MergeSpec<L> {
+export function flatSpec<L extends object>(recordLabel: PageTitle, labels: FieldLabels, format?: (field: string, value: unknown) => string): MergeSpec<L> {
   return {
     split: (v) => ({ top: v as unknown as Rec }),
     join: (_mine, parts) => (parts.top ?? {}) as unknown as L,

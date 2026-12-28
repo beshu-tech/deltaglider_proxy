@@ -5,7 +5,7 @@ import { bucketMergeSpec, policyToRow, type BucketPolicyRow } from '../component
 import { ruleUid, withRuleUid } from '../ruleUid';
 
 type Flat = { a?: number; b?: number };
-const flat = flatSpec<Flat>('Card', { a: 'A', b: 'B' });
+const flat = flatSpec<Flat>('System', { a: 'A', b: 'B' });
 
 describe('one field: mine, base, server', () => {
   // [base, mine, server, merged, conflict]
@@ -26,7 +26,7 @@ describe('one field: mine, base, server', () => {
     const out = threeWay<Flat>({ a: 2, b: 1 }, { a: 1, b: 1 }, { a: 3, b: 5 }, flat);
     expect(out.merged).toEqual({ a: 2, b: 5 });
     expect(out.base).toEqual({ a: 1, b: 5 });
-    expect(out.conflicts.map((c) => c.text)).toEqual(['Card · A: on the server now 3, your value 2']);
+    expect(out.conflicts.map((c) => c.text)).toEqual(['System · A: on the server now 3, your value 2']);
     // A cancelled review merges again from that base: the conflict is still there.
     expect(threeWay<Flat>(out.merged, out.base, { a: 3, b: 5 }, flat).conflicts).toHaveLength(1);
   });

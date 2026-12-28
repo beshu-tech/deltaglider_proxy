@@ -22,6 +22,7 @@ import type { ReactNode } from 'react';
 import type { SectionName } from '../adminApi';
 import { findEntry } from '../adminNavTree';
 import { NEW_BACKEND_DIRTY_KEY, PASSWORD_DIRTY_KEY } from '../useDirtyFlag';
+import { PAGE_TITLES } from '../fieldLabels';
 
 export interface SidebarEntry {
   /** Path sub-segment: `dashboard`, `access/users`, `jobs`, `system`. */
@@ -103,7 +104,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
     entries: [
       {
         path: 'access/credentials',
-        label: 'Credentials & mode',
+        label: PAGE_TITLES.credentials,
         icon: <LockOutlined />,
         section: 'access',
         dirtyKeys: ['access/credentials', PASSWORD_DIRTY_KEY],
@@ -136,7 +137,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
       },
       {
         path: 'access/admission',
-        label: 'Request rules',
+        label: PAGE_TITLES.admission,
         icon: <SecurityScanOutlined />,
         section: 'admission',
         dirtyKeys: ['admission'],
@@ -166,7 +167,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
       },
       {
         path: 'storage/buckets',
-        label: 'Buckets',
+        label: PAGE_TITLES.buckets,
         icon: <CloudOutlined />,
         section: 'storage',
         dirtyKeys: ['storage/buckets'],
@@ -175,7 +176,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
       },
       {
         path: 'storage/replication',
-        label: 'Replication',
+        label: PAGE_TITLES.replication,
         icon: <SwapOutlined />,
         section: 'storage',
         dirtyKeys: ['storage/replication'],
@@ -184,7 +185,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
       },
       {
         path: 'storage/lifecycle',
-        label: 'Lifecycle',
+        label: PAGE_TITLES.lifecycle,
         icon: <FieldTimeOutlined />,
         section: 'storage',
         dirtyKeys: ['storage/lifecycle'],
@@ -205,7 +206,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
     entries: [
       {
         path: 'integrations/event-delivery',
-        label: 'Event delivery',
+        label: PAGE_TITLES.delivery,
         icon: <SendOutlined />,
         section: 'advanced',
         dirtyKeys: ['integrations/event-delivery'],
@@ -225,7 +226,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
     entries: [
       {
         path: 'system',
-        label: 'System',
+        label: PAGE_TITLES.system,
         icon: <SettingOutlined />,
         section: 'advanced',
         dirtyKeys: ['system/limits', 'system/listener', 'system/caches', 'system/logging', 'system/sync'],
