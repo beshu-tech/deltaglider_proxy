@@ -22,3 +22,14 @@ export function auditTargetWords(e: { action: string; target: string }): { text:
   const text = REASON_ACTIONS.has(e.action) ? REASONS[e.target] : undefined;
   return text ? { text, raw: e.target } : null;
 }
+
+/** Which class of entry to show: `record` (admin and job actions), `traffic` (S3 events and actions without an admin session) or both. */
+export type AuditKind = 'all' | 'record' | 'traffic';
+export const AUDIT_KINDS: Array<{ value: AuditKind; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'record', label: 'Records' },
+  { value: 'traffic', label: 'Traffic' },
+];
+
+/** The entries of one class, the one rule of both audit lists. */
+export const inKind = <T extends { class: 'record' | 'traffic' }>(entries: T[], kind: AuditKind): T[] => (kind === 'all' ? entries : entries.filter((e) => e.class === kind));

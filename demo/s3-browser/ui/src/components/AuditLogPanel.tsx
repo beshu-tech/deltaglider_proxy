@@ -24,7 +24,7 @@
  */
 import ListFilter from './ListFilter';
 import { useMemo, useState } from 'react';
-import { Typography, Button, Tag, Space } from 'antd';
+import { Typography, Button, Tag, Space, Segmented } from 'antd';
 import {
   ReloadOutlined,
   FileTextOutlined,
@@ -42,7 +42,7 @@ import { useIsNarrow } from '../useIsNarrow';
 import TruncatedName from './TruncatedName';
 import ScrollBox from './ScrollBox';
 import { identifierWords } from '../words';
-import { auditTargetWords, auditUser } from '../auditWords';
+import { AUDIT_KINDS, auditTargetWords, auditUser, inKind, type AuditKind } from '../auditWords';
 import LabelledSwitch from './LabelledSwitch';
 
 const { Text } = Typography;
@@ -106,6 +106,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
   const colors = useColors();
   const narrow = useIsNarrow(AUDIT_CARD_BREAKPOINT);
   const [filter, setFilter] = useState('');
+  const [kind, setKind] = useState<AuditKind>('all');
   const [autoRefresh, setAutoRefresh] = useState(false);
   // Auto-refresh. 3s — quick enough for incident-debugging ("does my click show
   // up?") without being abusive. react-query skips a tick while a fetch is in
@@ -125,13 +126,14 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
   // expect hits regardless of which column the string lives in.
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter((e) => {
+    const ofKind = inKind(entries, kind);
+    if (!q) return ofKind;
+    return ofKind.filter((e) => {
       const blob =
         `${e.action} ${auditUser(e)} ${e.target} ${auditTargetWords(e)?.text ?? ''} ${e.ip} ${e.bucket} ${e.path}`.toLowerCase();
       return blob.includes(q);
     });
-  }, [entries, filter]);
+  }, [entries, filter, kind]);
 
   const card = {
     border: `1px solid ${colors.BORDER}`,
@@ -269,6 +271,13 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
           onChange={setFilter}
           style={narrow ? { flex: '1 1 100%', minWidth: 0 } : { width: 360 }}
         />
+        <Segmented<AuditKind>
+          aria-label="Class"
+          title="Records: actions of admins and of the proxy. Traffic: S3 requests, failed sign-ins and actions without an admin session"
+          options={AUDIT_KINDS}
+          value={kind}
+          onChange={setKind}
+        />
         <Button
           size="middle"
           icon={<ReloadOutlined />}
@@ -290,7 +299,7 @@ export default function AuditLogPanel({ onSessionExpired }: Props) {
         </Space>
         <Text type="secondary" style={{ fontSize: 12 }}>
           {/* The one count on the page. */}
-          {filter.trim()
+          {filter.trim() || kind !== 'all'
             ? `${filtered.length.toLocaleString('en-US')} of ${entries.length.toLocaleString('en-US')} shown`
             : listCount(entries.length, entries.length, 'entry', 'entries')}
         </Text>

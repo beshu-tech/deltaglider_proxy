@@ -1,21 +1,13 @@
 // Pure logic of Settings › Audit Log on the new interface: no React, no I/O.
 import type { AuditEntry } from '../adminApi/audit';
 import type { TableSort } from '../kit/logic';
-import { auditTargetWords, auditUser } from '../auditWords';
+import { AUDIT_KINDS, auditTargetWords, auditUser, inKind, type AuditKind } from '../auditWords';
 import { filterItems } from '../masterDetailFilter';
 import { listSort, listSortValue } from './listQuery';
 
 export type AuditColumn = 'time' | 'action' | 'user';
 const DEFAULT_SORT: TableSort<AuditColumn> = { column: 'time', order: 'descend' };
 const COLUMNS: readonly AuditColumn[] = ['time', 'action', 'user'];
-
-/** Which class of entry to show: `record` (admin and job actions), `traffic` (S3 events and actions without an admin session) or both. */
-export type AuditKind = 'all' | 'record' | 'traffic';
-export const AUDIT_KINDS: Array<{ value: AuditKind; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'record', label: 'Records' },
-  { value: 'traffic', label: 'Traffic' },
-];
 
 /** The list state in a query string: the filter (`?q=`), the class (`?class=record`) and the sort (`?sort=action-asc`). */
 export function parseAuditQuery(search: string): { q: string; sort: TableSort<AuditColumn>; kind: AuditKind } {
@@ -34,7 +26,7 @@ export const auditExtra = (e: AuditEntry): string[] => Object.entries(e.extra ??
 
 /** The rows to show: filtered on every field an operator pastes (action, user, address, bucket, target, path, further fields), then sorted. */
 export function visibleAudit(entries: AuditEntry[], q: string, sort: TableSort<AuditColumn>, kind: AuditKind): AuditEntry[] {
-  const shown = filterItems(kind === 'all' ? entries : entries.filter((e) => e.class === kind), q.trim(), (e) => [e.action, auditUser(e), e.ip, e.bucket, e.target, auditTargetWords(e)?.text ?? '', e.path, ...auditExtra(e)]);
+  const shown = filterItems(inKind(entries, kind), q.trim(), (e) => [e.action, auditUser(e), e.ip, e.bucket, e.target, auditTargetWords(e)?.text ?? '', e.path, ...auditExtra(e)]);
   const byTime = (a: AuditEntry, b: AuditEntry) => time(a) - time(b);
   const cmp =
     sort.column === 'action'

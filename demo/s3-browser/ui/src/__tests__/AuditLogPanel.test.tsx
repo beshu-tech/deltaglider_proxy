@@ -2,7 +2,7 @@
  * AuditLogPanel reads the audit ring: rows, the empty explainer, a fetch
  * failure, the client-side filter, and the 3 s auto-refresh.
  */
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuditLogPanel from '../components/AuditLogPanel';
@@ -89,4 +89,23 @@ test('an entry with no user reads "Not signed in" and its reason in words, not a
   expect(await screen.findByText('Not signed in')).toBeInTheDocument();
   expect(screen.getByText('No credentials sent')).toBeInTheDocument();
   expect(screen.queryByText('missing_header')).toBeNull();
+});
+
+// R40-6: the new interface has a Class filter (All, Records, Traffic); the classic list showed both classes mixed.
+test('a Class filter shows the records or the traffic, like the new interface', async () => {
+  const classed = (action: string, kind: 'record' | 'traffic') => ({ ...entry(action, 'dana'), class: kind });
+  http.on('GET', AUDIT, json({ entries: [classed('create_user', 'record'), classed('get_object', 'traffic'), classed('put_object', 'traffic')] }));
+  const user = userEvent.setup();
+  renderWithQuery(<AuditLogPanel />);
+  expect(await screen.findByText('3 entries')).toBeInTheDocument();
+  const group = screen.getByRole('radiogroup', { name: 'Class' });
+  await user.click(within(group).getByText('Records'));
+  expect(screen.getByText('1 of 3 shown')).toBeInTheDocument();
+  expect(screen.getByText(/create.user/i)).toBeInTheDocument();
+  expect(screen.queryByText(/get.object/i)).toBeNull();
+  await user.click(within(group).getByText('Traffic'));
+  expect(screen.getByText('2 of 3 shown')).toBeInTheDocument();
+  expect(screen.queryByText(/create.user/i)).toBeNull();
+  await user.click(within(group).getByText('All'));
+  expect(await screen.findByText('3 entries')).toBeInTheDocument();
 });

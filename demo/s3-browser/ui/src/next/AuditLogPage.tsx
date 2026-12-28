@@ -5,7 +5,7 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useAuditLog } from '../queries/audit';
 import { useIsNarrow } from '../useIsNarrow';
-import { auditUser } from '../auditWords';
+import { AUDIT_KINDS, auditUser, type AuditKind } from '../auditWords';
 import { listCount } from '../utils';
 import { RelativeTime } from '../components/RelativeTime';
 import { BoxedGroup, SelectRow, SwitchRow } from '../kit/BoxedList';
@@ -16,7 +16,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { FilterField, ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
-import { AUDIT_KINDS, auditExtra, auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn, type AuditKind } from './auditView';
+import { auditExtra, auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn } from './auditView';
 import { identifierWords } from '../words';
 
 interface PageProps {
