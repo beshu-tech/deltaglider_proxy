@@ -5,6 +5,12 @@
   container-name: masterdetail;
 }
 
+/* The editor of a detail pane scrolls inside it, so the page header stays. */
+.dg-md-form {
+  height: 100%;
+  overflow: auto;
+}
+
 @container masterdetail (max-width: 640px) {
   .dg-md-split {
     flex-direction: column;
@@ -17,16 +23,22 @@
     border-right: none !important;
     border-bottom: 1px solid var(--dg-border);
   }
+  /* A row is open: the list shrinks, and the whole split scrolls, so the editor gets the height. */
   .dg-master-detail[data-detail-open] .dg-md-list {
-    max-height: 45vh;
+    flex: none;
+    max-height: 25vh;
   }
   /* No row is open: the list takes the whole height, and the empty detail pane would only be white space. */
   .dg-master-detail:not([data-detail-open]) .dg-md-detail {
     display: none;
   }
   .dg-md-detail {
-    /* Let the detail grow with its content. */
-    flex: 1 1 auto;
-    min-height: 0;
+    /* The detail keeps its content height; the split around it scrolls. */
+    flex: 0 0 auto;
+    overflow: visible !important;
+  }
+  .dg-md-form {
+    height: auto;
+    overflow: visible;
   }
 }

@@ -15,7 +15,7 @@ const HOLDS_CONTROLS = new Set([
   'App.tsx', 'components/AdminPage.tsx', 'components/BucketFleetList.tsx', 'components/InspectorPanel.tsx',
   'components/Lightbox.tsx', 'components/LogsPanel.tsx', 'components/MasterDetailPanel.tsx', 'components/ObjectTable.tsx',
   'components/RuleFilterFields.tsx', 'components/SetupWizard.tsx', 'components/Sidebar.tsx', 'components/UploadPage.tsx',
-  'components/UserForm.tsx', 'components/GroupsPanel.tsx', 'screens/BrowserScreen.tsx', 'components/AdminSidebar.tsx',
+  'screens/BrowserScreen.tsx', 'components/AdminSidebar.tsx',
   'components/BackfillMetadataModal.tsx', 'components/CommandPalette.tsx', 'components/DocsPage.tsx',
   'components/ReencryptProposalModal.tsx', 'components/ShortcutsHelp.tsx', 'components/UploadProgressList.tsx',
 ]);

@@ -255,7 +255,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
   useApplyHandler(IAM_DIRTY_KEYS.users, () => { if (!saving) void submit(); }, isDirty && !readOnly);
 
   return (
-    <div style={{ padding: `${SPACE.lg}px`, maxWidth: 600, overflow: 'auto', height: '100%' }}>
+    <div className="dg-md-form" style={{ padding: `${SPACE.lg}px`, maxWidth: 600 }}>
       <div style={{ marginBottom: SPACE.lg }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs, flexWrap: 'wrap' }}>
           {/* h3: the page title above is an h2 (TabHeader). */}

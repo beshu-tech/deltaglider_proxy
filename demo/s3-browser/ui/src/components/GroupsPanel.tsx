@@ -472,7 +472,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
   };
 
   return (
-    <div style={{ padding: 24, maxWidth: 600, overflow: 'auto', height: '100%' }}>
+    <div className="dg-md-form" style={{ padding: 24, maxWidth: 600 }}>
       {/* h3: the page title above is an h2 (TabHeader). */}
       <Title level={3} style={{ margin: '0 0 24px', fontFamily: 'var(--font-ui)', fontSize: 16 }}>
         {isEdit ? `${readOnly ? 'View' : 'Edit'}: ${showText(group?.name ?? '')}` : 'New group'}
