@@ -122,13 +122,13 @@ describe('an ordered set (first match wins): never a list that neither side chos
     },
     'both reordered other ways, with field edits: each server move is named': {
       base: [r('a'), r('b'), r('c')], mine: [r('b'), r('a', 2), r('c')], server: [r('a'), r('c', 3), r('b')],
-      keep: [['b', 'a2', 'c3'], ['Item b: moved on the server, and your apply puts it back', 'Item c: moved on the server, and your apply puts it back']],
-      srv: [['a2', 'c3', 'b'], ['Not applied: Item b (you moved it)', 'Not applied: Item a (you moved it)']],
+      keep: [['b', 'a2', 'c3'], ['Item b: its order against c changed on the server, and your apply puts it back', 'Item c: its order against b changed on the server, and your apply puts it back']],
+      srv: [['a2', 'c3', 'b'], ['Not applied: Item b (you changed its order against a)', 'Not applied: Item a (you changed its order against b)']],
     },
     'review R1: I reordered, the server removed x: x is named, never brought back silently': {
       base: [r('x'), r('y'), r('z')], mine: [r('x'), r('z'), r('y')], server: [r('y'), r('z')],
       keep: [['x', 'z', 'y'], ['Item x: removed on the server, and your apply puts it back']],
-      srv: [['y', 'z'], ['Not applied: Item z (you moved it)', 'Not applied: Item y (you moved it)']],
+      srv: [['y', 'z'], ['Not applied: Item z (you changed its order against y)', 'Not applied: Item y (you changed its order against z)']],
     },
     'review R1: I added n, the server removed x': {
       base: [r('x'), r('y')], mine: [r('x'), r('y'), r('n')], server: [r('y')],
@@ -171,12 +171,13 @@ describe('an ordered set (first match wins): never a list that neither side chos
     'a server-only add, I reordered: the add is named': {
       base: [r('a'), r('b')], mine: [r('b'), r('a')], server: [r('deny', 9), r('a'), r('b')],
       keep: [['b', 'a'], ['Item deny: added on the server, and your apply removes it']],
-      srv: [['deny9', 'a', 'b'], ['Not applied: Item b (you moved it)', 'Not applied: Item a (you moved it)']],
+      srv: [['deny9', 'a', 'b'], ['Not applied: Item b (you changed its order against a)', 'Not applied: Item a (you changed its order against b)']],
     },
     'a server rename, I reordered: one rename line': {
       base: [r('x'), r('y')], mine: [r('y'), r('x')], server: [r('w'), r('y')],
       keep: [['y', 'x'], ['Item x: renamed on the server to w, and your apply keeps the old name']],
-      srv: [['w', 'y'], ['Not applied: Item y (you moved it)']],
+      // x is not in the server list: no pair of blocks that both lists hold is in another order.
+      srv: [['w', 'y'], []],
     },
     'a server rename, I edited the block': {
       base: [r('x'), r('y')], mine: [r('x', 5), r('y')], server: [r('w'), r('y')],
@@ -197,6 +198,16 @@ describe('an ordered set (first match wins): never a list that neither side chos
       base: [r('deny'), r('b')], mine: [r('deny'), r('z'), r('n')], server: [r('z'), r('deny')],
       keep: [['deny', 'z', 'n'], ['Item z: added on the server too, at another place, and your apply moves it']],
       srv: [['z', 'deny'], ['Not applied: Item z (you added it at another place)', 'Not applied: Item n (you added it)']],
+    },
+    'review N9: the server added nS, I removed bA: no move line when the visible order agrees': {
+      base: [r('bA'), r('bB'), r('bC')], mine: [r('bC'), r('bB')], server: [r('bA'), r('nS'), r('bC'), r('bB')],
+      keep: [['bC', 'bB'], ['Item nS: added on the server, and your apply removes it']],
+      srv: [['bA', 'nS', 'bC', 'bB'], ['Not applied: Item bA (you removed it)']],
+    },
+    'review N9: I moved bC, the server renamed it to nP and moved it: no line names bB': {
+      base: [r('bA'), r('bB'), r('bC'), r('bD')], mine: [r('bA'), r('bC'), r('bB'), r('bD')], server: [r('bA'), r('bB'), r('bD'), r('nP')],
+      keep: [['bA', 'bC', 'bB', 'bD'], ['Item bC: renamed on the server to nP, and your apply keeps the old name']],
+      srv: [['bA', 'bB', 'bD', 'nP'], []],
     },
     'a server-only add, my set unchanged: the server list': {
       base: [r('a')], mine: [r('a', 2)], server: [r('deny'), r('a')],
@@ -278,6 +289,18 @@ describe('an ordered set (first match wins): never a list that neither side chos
       for (const ks of undone(base, server, keep.merged, mine)) expect(ks.some((k) => mentions(keepLines, k)), `keep mine, ${ks}: ${at} → ${names(keep.merged)} ${JSON.stringify(keepLines)}`).toBe(true);
       const srvLines = [...srv.notApplied, ...srv.conflicts.map((c) => c.text)];
       for (const ks of undone(base, mine, srv.merged, server)) expect(ks.some((k) => mentions(srvLines, k)), `server values, ${ks}: ${at} → ${names(srv.merged)} ${JSON.stringify(srvLines)}`).toBe(true);
+      // No false line: each line names a block of a change that the result really undoes (or a field that both changed).
+      const involved = (side: List, got: List, other: List) => {
+        const out = new Set(undone(base, side, got, other).flat());
+        const [B, X, G] = [base, side, got].map(byName);
+        for (const [k, x] of X) if (B.get(k) && B.get(k)!.v !== x.v && G.get(k) && G.get(k)!.v !== x.v) out.add(k);
+        return out;
+      };
+      const named = (t: string) => /^(?:Not applied: )?Item (\w+)/.exec(t)![1];
+      const keepInvolved = involved(server, keep.merged, mine);
+      for (const t of keepLines) expect(keepInvolved.has(named(t)), `false keep-mine line ${t}: ${at} → ${names(keep.merged)}`).toBe(true);
+      const srvInvolved = involved(mine, srv.merged, server);
+      for (const t of srv.notApplied) expect(srvInvolved.has(named(t)), `false not-applied line ${t}: ${at} → ${names(srv.merged)}`).toBe(true);
     }
   });
 });

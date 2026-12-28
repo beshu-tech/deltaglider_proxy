@@ -162,11 +162,6 @@ function keyedSides<L>(spec: MergeSpec<L>, bl: Rec[], ml: Rec[], sl: Rec[]) {
   return { B, M, S };
 }
 
-/** The keys of `set` that come before `k` in `list`. */
-function before(list: string[], k: string, set: Set<string>): string {
-  return list.slice(0, list.indexOf(k)).filter((x) => set.has(x)).sort().join('\u0000');
-}
-
 /**
  * THE merge of a first-match list: the result is always a list that one side chose.
  * One side changed the list (set or order): that side's list. Both changed it, or a record
@@ -201,16 +196,30 @@ function mergeOrderedList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' |
   const serverRenames = renamedTo(S, S, M);
   const myRenames = renamedTo(M, M, S);
 
-  // Moves: a record whose set of predecessors (among the records that both lists hold) changed.
-  const bs = new Set(ob.filter((k) => S.has(k)));
-  const bm = new Set(ob.filter((k) => M.has(k)));
-  const serverMoved = (k: string) => bs.has(k) && before(os, k, bs) !== before(ob, k, bs);
-  const kept = (k: string, from: string[], to: string[], set: Set<string>, has: Map<string, Rec>) =>
-    has.has(k) && [...set].every((x) => has.has(x)) && before(to, k, set) === before(from, k, set);
-  const myMoved = (k: string) => bm.has(k) && before(om, k, bm) !== before(ob, k, bm);
-  // A block that both sides added: its place among the blocks that both lists hold is each side's choice.
-  const common = new Set(om.filter((k) => S.has(k)));
-  const placedOtherwise = (k: string) => before(om, k, common) !== before(os, k, common);
+  // Order: only a pair of blocks that both lists hold, in another order on each side, is a visible difference.
+  // It is the choice of `side` when the base had another order, or no order (a block that both sides added).
+  // A base pair names both blocks; a pair with an added block names the added block.
+  const orderOf = (l: string[]) => new Map(l.map((k, i) => [k, i]));
+  const [pb, pm, ps] = [orderOf(ob), orderOf(om), orderOf(os)];
+  const common = om.filter((k) => S.has(k));
+  const reordered = (side: Map<string, number>) => {
+    const out = new Map<string, string[]>();
+    const add = (k: string, j: string) => out.set(k, [...(out.get(k) ?? []), j]);
+    for (const [i, j] of common.entries()) for (const k of common.slice(i + 1)) {
+      if (pm.get(j)! < pm.get(k)! === ps.get(j)! < ps.get(k)!) continue;
+      if (B.has(j) && B.has(k)) {
+        if (pb.get(j)! < pb.get(k)! === side.get(j)! < side.get(k)!) continue;
+        add(j, k);
+        add(k, j);
+      } else {
+        if (!B.has(j)) add(j, k);
+        if (!B.has(k)) add(k, j);
+      }
+    }
+    return out;
+  };
+  const serverOrder = reordered(ps);
+  const myOrder = reordered(pm);
 
   const merged = new Map<string, Rec>();
   const base = new Map<string, Rec>();
@@ -234,21 +243,21 @@ function mergeOrderedList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' |
         else mg.recordConflict(k, m, edited ? 'removed on the server, and you changed it' : 'removed on the server, and your apply puts it back');
       } else if (b && !m && s && changed(k, B, S)) mg.recordConflict(k, s, 'changed on the server, and you removed it');
       else if (!b && m && s && changed(k, M, S)) mg.recordConflict(k, m, 'added on the server too, with other settings');
-      else if (!b && m && s && placedOtherwise(k)) mg.recordConflict(k, m, 'added on the server too, at another place, and your apply moves it');
       else if (!b && !m && s && ![...serverRenames.values()].includes(k)) mg.recordConflict(k, s, 'added on the server, and your apply removes it');
-      else if (b && s && serverMoved(k) && !kept(k, os, om, bs, M)) mg.recordConflict(k, s, m ? 'moved on the server, and your apply puts it back' : 'moved on the server, and your apply removes it');
+      else if (m && s && serverOrder.has(k)) {
+        mg.recordConflict(k, m, b ? `its order against ${serverOrder.get(k)!.join(', ')} changed on the server, and your apply puts it back` : 'added on the server too, at another place, and your apply moves it');
+      }
     } else {
       // Each change of mine that the server list drops, to redo by hand.
       const rename = serverRenames.get(k);
       if (b && m && !s && changed(k, B, M)) mg.notAppliedLine(k, m, rename ? `you changed it, and the server renamed it to ${rename}` : 'you changed it, and the server removed it');
       else if (b && !m && s && !myRenames.has(k)) mg.notAppliedLine(k, b, 'you removed it');
       else if (!b && m && s && changed(k, M, S)) mg.notAppliedLine(k, m, 'your settings; the server added it with other settings');
-      else if (!b && m && s && placedOtherwise(k)) mg.notAppliedLine(k, m, 'you added it at another place');
       else if (!b && m && !s) {
         const from = [...myRenames].find(([, to]) => to === k)?.[0];
         if (from) mg.notAppliedLine(from, B.get(from)!, `you renamed it to ${k}`);
         else mg.notAppliedLine(k, m, 'you added it');
-      } else if (b && m && s && myMoved(k) && !kept(k, om, os, bm, S)) mg.notAppliedLine(k, m, 'you moved it');
+      } else if (m && s && myOrder.has(k)) mg.notAppliedLine(k, m, b ? `you changed its order against ${myOrder.get(k)!.join(', ')}` : 'you added it at another place');
     }
   }
   const keepBase = listConflict && prefer === 'mine';
