@@ -267,13 +267,15 @@ function WarningList({ items }: { items: string[] }) {
  * or removed is a list of its fields, never a JSON line cut at the edge.
  */
 function DiffRow({ line, pathColor, unseen }: { line: DiffLine; pathColor: string; unseen: boolean }) {
-  const { ACCENT_RED, ACCENT_GREEN } = useColors();
-  const side = (sign: '-' | '+', value: unknown, color: string) => {
+  const { ACCENT_RED, ACCENT_GREEN, TEXT_MUTED } = useColors();
+  // A rule that this page never loaded is not a removal: its fields show with no sign, in the muted colour.
+  const side = (sign: '-' | '+' | null, value: unknown, color: string) => {
+    const lead = sign === null ? '' : `${sign}\u00a0`;
     const fields = diffFields(value);
     if (!fields) {
       return (
         <div style={{ color, opacity: 0.9 }}>
-          {sign}&nbsp;{formatDiffValue(value)}
+          {lead}{formatDiffValue(value)}
         </div>
       );
     }
@@ -282,7 +284,7 @@ function DiffRow({ line, pathColor, unseen }: { line: DiffLine; pathColor: strin
         {fields.map((f) => (
           <div key={f.key} style={{ display: 'flex', gap: SPACE.xs }}>
             <dt style={{ flexShrink: 0 }}>
-              {sign}&nbsp;{f.key}:
+              {lead}{f.key}:
             </dt>
             <dd style={{ margin: 0, minWidth: 0 }}>{f.value}</dd>
           </div>
@@ -300,7 +302,7 @@ function DiffRow({ line, pathColor, unseen }: { line: DiffLine; pathColor: strin
           </Text>
         )}
       </div>
-      {line.kind !== 'added' && side('-', line.before, ACCENT_RED)}
+      {line.kind !== 'added' && (unseen ? side(null, line.before, TEXT_MUTED) : side('-', line.before, ACCENT_RED))}
       {line.kind !== 'removed' && side('+', line.after, ACCENT_GREEN)}
     </div>
   );

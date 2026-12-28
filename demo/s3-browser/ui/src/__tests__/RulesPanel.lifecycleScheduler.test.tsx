@@ -68,4 +68,7 @@ test('Review & apply calls a rule this page never loaded "changed on the server"
   const row = (await screen.findByText('lifecycle.rules["cl1"]')).parentElement as HTMLElement;
   expect(row).toHaveTextContent('changed on the server since you opened this page');
   expect(row).not.toHaveTextContent(/removed/);
+  // R43-4: its fields show without the red "-" of a removal.
+  expect(row).toHaveTextContent(/bucket:\s*"a"/);
+  expect(row.textContent).not.toMatch(/-\s*bucket:/);
 });
