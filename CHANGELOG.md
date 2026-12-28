@@ -4,6 +4,12 @@
 
 ### Changed
 
+- The result toast of a delete in the new interface no longer replaces the Undo toast of another delete that still waits (UX hunt r40). The result of the first job now waits until no other Undo window is open, and a result that only repeats "N objects deleted" is not shown again. Each Undo stays until its own job runs or you undo it.
+- A refused upload name now says "An object with this name already exists, so this file was not uploaded", in both interfaces (UX hunt r40). Before, the classic row said that the object "appeared during the upload", which is wrong when an account that may only write uploads a name that was there before. The classic row keeps its Replace Existing button.
+- Both interfaces refuse a file above the preview limit with one sentence, for example "Previews show images up to 10 MiB. Download the file to see it" (UX hunt r40). Before, the classic modal used other words and showed the limit as "10.0 MiB".
+- The "Nothing restored" dialog of the classic interface has a Close button and no longer reloads the page (UX hunt r40).
+- A dropped folder with no file in it is now named in both interfaces: "1 empty folder was not uploaded, because S3 stores no empty folders: <path>" (UX hunt r40). The new interface also keeps each empty folder as a row in the Uploads list. The proxy makes no folder marker object.
+- The classic Audit Log has the Class filter (All, Records, Traffic) of the new interface (UX hunt r40).
 - An account with only the `read` action can list in both interfaces (UX hunt r39). The proxy already listed for `read`; the file browser said "You cannot list this folder" and turned off Search Bucket. A Deny of `read` still hides no name, and `write` and `delete` do not follow from `read`.
 - The Undo of a delete in the new interface stays while the pointer is on the toast or the keyboard focus is in it (UX hunt r39). The delete job now waits 30 seconds (`delay_secs: 30`, before 10). The toast ends after 10 seconds, and hover or focus keeps it until the job runs. The Keyboard Shortcuts dialog lists Ctrl+Z (Cmd+Z) as Undo.
 - In the Event Log of the new interface, the Destinations dialog says "Retrying" for a destination that failed while the event still has retries, and "Failed" only after the retries are used up (UX hunt r39).
