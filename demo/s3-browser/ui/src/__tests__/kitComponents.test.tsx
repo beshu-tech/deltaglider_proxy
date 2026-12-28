@@ -252,6 +252,55 @@ describe('Toast', () => {
     vi.useRealTimers();
   });
 
+  test('the Undo of a toast that left before its deadline stays on Ctrl+Z to the deadline, and runs once (R41-3)', () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    function Gone() {
+      const toast = useToast();
+      const now = Date.now();
+      return <button onClick={() => toast({ title: '1 object deleted', action: { label: 'Undo', onAction: run, undo: true }, until: now + 30_000, holdUntil: now + 30_000 })}>show</button>;
+    }
+    render(
+      <ToastProvider>
+        <Gone />
+      </ToastProvider>,
+    );
+    const region = screen.getByRole('status');
+    fireEvent.click(screen.getByText('show'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(region).not.toHaveTextContent('1 object deleted');
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(run).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(run).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('show'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    act(() => vi.advanceTimersByTime(31_000));
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(run).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  test('the Undo button of a live toast is not kept for Ctrl+Z after it ran (R41-3)', () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    function Once() {
+      const toast = useToast();
+      const now = Date.now();
+      return <button onClick={() => toast({ title: '1 object deleted', action: { label: 'Undo', onAction: run, undo: true }, until: now + 30_000, holdUntil: now + 30_000 })}>show</button>;
+    }
+    render(
+      <ToastProvider>
+        <Once />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByText('show'));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(run).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   test('a touch screen (coarse primary pointer) shows no keyboard hint; the Undo button stays', () => {
     const real = window.matchMedia;
     window.matchMedia = ((q: string) => ({ matches: q === '(pointer: coarse)', media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;

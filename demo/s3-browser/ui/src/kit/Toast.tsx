@@ -14,6 +14,7 @@ import { focusAfterRemoval, focusOpener, focusWhenBack, takeRemoved } from './fo
  * focus pauses the timer; a toast with a deadline (`until`) is held by focus
  * only, so a keyboard user who reached its button keeps it, and shows the seconds left.
  * A replaced toast with `resume` is asked back when the toast that replaced it leaves.
+ * The Undo of a toast with a deadline stays on Ctrl/Cmd+Z after the toast closed, up to its last moment.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<(ToastMessage & { id: number }) | null>(null);
@@ -30,6 +31,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   // The control that left with the action an Undo reverts: it gets focus back with the row.
   const removedBy = useRef<HTMLElement | null>(null);
   const region = useRef<HTMLDivElement>(null);
+  // Undo actions of toasts that closed before their deadline, newest last; a replaced toast waits for `resume` instead, and the toast whose Undo just ran is not kept.
+  const gone = useRef<{ run: () => void; end: number }[]>([]);
+  const spent = useRef<ToastMessage | null>(null);
+  const keep = useCallback((t: ToastMessage | null) => {
+    const end = t?.holdUntil ?? t?.until;
+    if (!t?.action?.undo || end === undefined || t === spent.current) return;
+    gone.current = [...gone.current.filter((g) => g.end > Date.now()), ...(end > Date.now() ? [{ run: t.action.onAction, end }] : [])];
+  }, []);
   const show = useCallback((t: ToastMessage) => {
     if (current.current?.resume) behind.current.push(current.current);
     if (!region.current?.contains(document.activeElement)) opener.current = focusOpener();
@@ -41,6 +50,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
   const close = useCallback(() => {
     const held = region.current?.contains(document.activeElement) === true;
+    keep(current.current);
     current.current = null;
     setToast(null);
     // The focused button leaves with the toast: focus goes back to the opener, else to the page.
@@ -52,7 +62,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         return;
       }
     }
-  }, []);
+  }, [keep]);
 
   // Focus inside always holds; hover holds a toast that has room to hold (`holdUntil`) or no deadline.
   const held = focused || (hovered && (toast?.holdUntil !== undefined || toast?.until === undefined));
@@ -76,21 +86,30 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const undo = useCallback((run: () => void) => {
     const back = removedBy.current;
+    spent.current = current.current;
     run();
     close();
     if (back) focusWhenBack(back);
   }, [close]);
 
-  // A toast is hard to reach with the keyboard: its Undo also runs on Ctrl/Cmd+Z.
+  // A toast is hard to reach with the keyboard: its Undo also runs on Ctrl/Cmd+Z, and so does the Undo of a toast that left early.
   useEffect(() => {
-    const action = toast?.action;
-    if (!action?.undo) return;
+    const action = toast?.action?.undo ? toast.action : null;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target instanceof HTMLElement ? e.target : null;
       const inText = Boolean(el?.closest('input, textarea, select, [contenteditable="true"]'));
       if (!isUndoKey(e, inText) || document.querySelector('.kit-scrim') !== null) return;
+      if (action) {
+        e.preventDefault();
+        undo(action.onAction);
+        return;
+      }
+      const left = gone.current.filter((g) => g.end > Date.now());
+      gone.current = left.slice(0, -1);
+      const last = left[left.length - 1];
+      if (!last) return;
       e.preventDefault();
-      undo(action.onAction);
+      last.run();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);

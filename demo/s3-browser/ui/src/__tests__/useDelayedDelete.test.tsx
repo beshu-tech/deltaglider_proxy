@@ -477,7 +477,7 @@ test.each([
   expect(shown).toEqual([title]);
 });
 
-test('the Undo toast ends after 10 s, hover or focus keeps it to the job\'s end, and the job waits 30 s (R39-2)', async () => {
+test('the Undo toast lasts the 30 s of the job, so its countdown is true (R41-3)', async () => {
   const shown: Array<{ until?: number; holdUntil?: number }> = [];
   function Spy() {
     const show = useToast();
@@ -496,8 +496,8 @@ test('the Undo toast ends after 10 s, hover or focus keeps it to the job\'s end,
   const sent = http.calls.find((c: RecordedRequest) => c.method === 'POST')!.body as { params: { delay_secs: number } };
   expect(sent.params.delay_secs).toBe(30);
   const { until, holdUntil } = shown[0];
-  expect(until! - before).toBeGreaterThanOrEqual(9_000);
-  expect(until! - before).toBeLessThan(11_500);
+  expect(until! - before).toBeGreaterThanOrEqual(29_000);
+  expect(until! - before).toBeLessThan(31_500);
   expect(holdUntil! - before).toBeGreaterThanOrEqual(29_000);
   expect(holdUntil! - before).toBeLessThan(31_500);
 });
@@ -539,4 +539,36 @@ test('the result of one delete never replaces the Undo toast of another that sti
   http.on('POST', '/_/api/admin/objects/jobs/8/cancel', json({ status: 'cancelled' }));
   await user.click(within(region).getByRole('button', { name: 'Undo' }));
   expect(await within(region).findByText('2 objects deleted; Delete undone')).toBeInTheDocument();
+});
+
+test('Ctrl+Z undoes the delete for the whole window after the Undo toast left, and the row comes back (R41-3)', async () => {
+  function Rows() {
+    const toast = useToast();
+    const { start, isHidden } = useDelayedDelete({ toast, refresh: () => {}, onSignIn: () => {} });
+    return (
+      <>
+        <button onClick={() => void start('releases', [{ key: 'a.txt', etag: '"e-a"' }])}>delete</button>
+        {!isHidden('releases', 'a.txt') && <p>row a.txt</p>}
+      </>
+    );
+  }
+  render(
+    <ToastProvider>
+      <Rows />
+    </ToastProvider>,
+  );
+  const user = userEvent.setup();
+  const region = screen.getByRole('status');
+  await user.click(screen.getByText('delete'));
+  await within(region).findByRole('button', { name: 'Undo' });
+  expect(screen.queryByText('row a.txt')).toBeNull();
+  await user.click(within(region).getByRole('button', { name: 'Close' }));
+  expect(within(region).queryByRole('button', { name: 'Undo' })).toBeNull();
+  await user.keyboard('{Control>}z{/Control}');
+  await vi.waitFor(() => expect(cancels()).toHaveLength(1));
+  expect(await screen.findByText('row a.txt')).toBeInTheDocument();
+  expect(await within(region).findByText('Delete undone')).toBeInTheDocument();
+  // A second press finds nothing to undo.
+  await user.keyboard('{Control>}z{/Control}');
+  expect(cancels()).toHaveLength(1);
 });

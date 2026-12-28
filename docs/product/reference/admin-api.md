@@ -420,7 +420,7 @@ Each folder must end with `/`. A request may name at most 1,000 folders and 10,0
 
 #### Delayed delete (Undo)
 
-A delete job can wait before it runs, so that the user can undo it. The new file browser uses this for the delete of one object or of a selection on one folder page: it starts the job with a delay of 30 seconds. The Undo button shows for the first 10 seconds, and it stays while the pointer is on it or the keyboard focus is in it, until the job runs.
+A delete job can wait before it runs, so that the user can undo it. The new file browser uses this for the delete of one object or of a selection on one folder page: it starts the job with a delay of 30 seconds. The Undo toast shows the seconds that are left, and it stays for the whole 30 seconds. It also stays while the pointer is on it or the keyboard focus is in it, until the job runs. When you close the toast before the job runs, Ctrl+Z (Cmd+Z on a Mac) still undoes the delete.
 
 ```json
 { "kind": "delete", "params": { "bucket": "releases", "keys": ["builds/v1/app.zip"], "etags": { "builds/v1/app.zip": "\"9b2cf535f27731c974343645a3985328\"" }, "modified": { "builds/v1/app.zip": 1796119200000 }, "delay_secs": 10, "expected": 1, "request_id": "4f1c2a9be0d34e7a8c5b6d7e8f901a2b" } }

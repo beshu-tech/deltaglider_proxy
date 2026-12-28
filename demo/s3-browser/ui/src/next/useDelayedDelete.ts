@@ -7,7 +7,7 @@ import type { MaintenanceJobView } from '../maintenanceStatus';
 import { metaKeyLabel } from '../platform';
 import type { S3Object } from '../types';
 import {
-  UNDO_DELAY_SECS, UNDO_TOAST_SECS, deletedNothing, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
+  UNDO_DELAY_SECS, deletedNothing, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
   reportPlan, undoFailedTitle, undoOutcome, undoTitle, type UndoResult,
 } from './delayedDelete';
 import { formatClock } from '../dateTime';
@@ -158,6 +158,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
 
   const undo = useCallback(
     async (jobId: number, ids: string[], notBeforeMs: number) => {
+      // A second press (the Undo of a toast that left, Ctrl+Z) after the job ended or was undone does nothing.
+      if (ended.current.has(jobId)) return;
       let result: UndoResult;
       try {
         const { status } = await cancelBulkJob(jobId);
@@ -230,7 +232,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       return {
         title,
         action: { label: 'Undo', onAction: () => void undo(jobId, ids, deadline), undo: true, hint: undoHint() },
-        until: Math.min(deadline, Date.now() + UNDO_TOAST_SECS * 1000),
+        until: deadline,
         holdUntil: deadline,
         resume: () => void comeBack(),
       };

@@ -47,10 +47,10 @@ describe('kit logic', () => {
     expect(toastTimeout({ title: 'Deleted', action: { label: 'Undo', onAction: () => {} } })).toBe(10000);
   });
 
-  test('toast: a toast with a deadline goes at the deadline, never later', () => {
+  test('toast: a toast with a deadline stays to the deadline, never later (R41-3)', () => {
     const undo = { label: 'Undo', onAction: () => {} };
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 7_000 }, 1_000)).toBe(6000);
-    expect(toastTimeout({ title: 'Deleted', action: undo, until: 30_000 }, 1_000)).toBe(10000);
+    expect(toastTimeout({ title: 'Deleted', action: undo, until: 30_000 }, 1_000)).toBe(29000);
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 500 }, 1_000)).toBe(0);
   });
 

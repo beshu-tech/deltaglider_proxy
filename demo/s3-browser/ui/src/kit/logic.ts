@@ -97,10 +97,10 @@ export interface ToastMessage {
   resume?: () => void;
 }
 
-/** How long a toast stays: long enough to read, longer with a button, never past `until`. Pure. */
+/** How long a toast stays: long enough to read, longer with a button; a toast with a deadline (`until`) stays to it. Pure. */
 export function toastTimeout(t: ToastMessage, now = Date.now()): number {
-  const usual = t.action ? 10_000 : 5_000;
-  return t.until === undefined ? usual : Math.max(0, Math.min(usual, t.until - now));
+  if (t.until !== undefined) return Math.max(0, t.until - now);
+  return t.action ? 10_000 : 5_000;
 }
 
 /** The height a toast rises by to clear the bars that sit at the bottom of the viewport (a view switcher, an action bar). Pure. */

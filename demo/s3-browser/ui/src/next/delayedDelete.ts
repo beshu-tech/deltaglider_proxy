@@ -3,9 +3,7 @@ import { ApiError, isSessionExpired } from '../errorHandling';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 import { failureText } from './errorText';
 
-/** How long the Undo toast stays when nothing holds it. */
-export const UNDO_TOAST_SECS = 10;
-/** The wait of the server job: the toast's life plus the time that hover or focus can keep the toast. */
+/** The wait of the server job, and the life of its Undo toast and of Ctrl+Z. */
 export const UNDO_DELAY_SECS = 30;
 /** The most objects that a delete with Undo takes: one page of the server job. A larger delete asks first. */
 export const UNDO_MAX_OBJECTS = 1000;
