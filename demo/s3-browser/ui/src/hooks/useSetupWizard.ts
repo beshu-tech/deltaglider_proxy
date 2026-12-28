@@ -275,8 +275,8 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
     existing,
     checkFailed,
     checkError,
-    /** The configuration is not the default one, or could not be read: ask before the steps show. */
-    mustConfirm: (existing?.configured || checkFailed) && !overwriteConfirmed,
+    /** The configuration is not the default one, or could not be read: ask before the steps show. Not after this wizard saved it. */
+    mustConfirm: (existing?.configured || checkFailed) && !overwriteConfirmed && !applied,
     /** The check has not settled: the steps stay hidden. */
     checking: !existing && !checkFailed,
     confirmOverwrite: () => {

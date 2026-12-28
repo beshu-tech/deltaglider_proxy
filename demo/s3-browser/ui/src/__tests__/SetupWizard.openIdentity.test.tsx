@@ -65,3 +65,18 @@ test('keys that the environment sets leave no open-mode identity behind', async 
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/config/setup').length).toBe(1));
   await waitFor(() => expect(getCredentials().accessKeyId).toBe(''));
 });
+
+// R43-2: a change of identity empties the query cache; the re-read says "configured", and that must not hide the result of this apply.
+test('the "already configured" notice does not replace the result of the apply that just ended', async () => {
+  boot(env('DGP_BE_TYPE', 'DGP_ACCESS_KEY_ID', 'DGP_SECRET_ACCESS_KEY'));
+  http.on('POST', '/_/api/admin/config/setup', json({ applied: true, persisted: true, requires_restart: false, warnings: ['listen_addr needs a restart'], bootstrap_keys_sign: true }));
+  const user = userEvent.setup();
+  const { client } = renderWithQuery(<SetupWizard onComplete={() => {}} onCancel={() => {}} />);
+  await finish(user, 4);
+  expect(await screen.findByText('listen_addr needs a restart')).toBeInTheDocument();
+  http.on('GET', '/_/api/admin/config/section/advanced', json({ log_level: 'debug' }));
+  await client.invalidateQueries();
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/config/section/advanced').length).toBeGreaterThan(1));
+  expect(screen.getByText('listen_addr needs a restart')).toBeInTheDocument();
+  expect(screen.queryByText(/already configured/i)).toBeNull();
+});
