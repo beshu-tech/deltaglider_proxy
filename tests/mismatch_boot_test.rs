@@ -905,6 +905,8 @@ async fn delete_user(endpoint: &str, name: &str) {
     let resp = admin
         .delete(format!("{endpoint}/_/api/admin/users/{id}"))
         .header("if-match", "*")
+        // Open access: the delete of the last user asks for the open-access token.
+        .header("x-dgp-confirm-open-access", "open")
         .send()
         .await
         .expect("delete user");
