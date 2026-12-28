@@ -136,3 +136,8 @@ test('R23-13: an endpoint with no scheme is named as such; an empty one and a UR
   expect(endpointSchemeProblem('https://s3.example.com:9000')).toBeNull();
   expect(endpointSchemeProblem('http://127.0.0.1:9000')).toBeNull();
 });
+
+// R43-1: step 2 tells the operator about the .dg-root file before the apply refuses the directory.
+test('the data directory help names the empty .dg-root file', () => {
+  expect(SETUP_TEXT.pathHelp).toContain('empty file named .dg-root');
+});

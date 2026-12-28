@@ -85,7 +85,7 @@ export const SETUP_TEXT = {
   pathTitle: 'Pick a data directory',
   pathCaption: 'Objects live under this path. Use an absolute path: a relative one would depend on the directory the proxy starts in. Make sure it is on a disk with enough room.',
   pathEnvCaption: 'The environment sets this directory. Its value is shown below.',
-  pathHelp: 'Must be writable by the proxy user.',
+  pathHelp: 'Must be writable by the proxy user. The proxy creates a directory that does not exist. An existing empty directory must hold an empty file named .dg-root: create it first, for example with touch /var/lib/deltaglider/.dg-root.',
   s3ConnectTitle: 'Connect to your S3-compatible store',
   s3ConnectCaption: 'Enter the endpoint and credentials. Test the connection before you continue. You cannot go on until the test passes, because a typo is easier to find now than later.',
   s3ConnectEnvCaption: 'Environment variables connect this proxy to its S3 store. Their values are shown below.',
