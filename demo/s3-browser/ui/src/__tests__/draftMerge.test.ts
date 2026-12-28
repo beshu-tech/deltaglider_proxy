@@ -188,6 +188,16 @@ describe('an ordered set (first match wins): never a list that neither side chos
       keep: [['w', 'y'], ['Item z: added on the server, and your apply removes it']],
       srv: [['x', 'y', 'z9'], ['Not applied: Item x (you renamed it to w)']],
     },
+    'review R4: both added z with the same fields, at other places': {
+      base: [r('deny')], mine: [r('deny'), r('z')], server: [r('z'), r('deny')],
+      keep: [['deny', 'z'], ['Item z: added on the server too, at another place, and your apply moves it']],
+      srv: [['z', 'deny'], ['Not applied: Item z (you added it at another place)']],
+    },
+    'review R4: both added z at other places, I added n, the server removed b': {
+      base: [r('deny'), r('b')], mine: [r('deny'), r('z'), r('n')], server: [r('z'), r('deny')],
+      keep: [['deny', 'z', 'n'], ['Item z: added on the server too, at another place, and your apply moves it']],
+      srv: [['z', 'deny'], ['Not applied: Item z (you added it at another place)', 'Not applied: Item n (you added it)']],
+    },
     'a server-only add, my set unchanged: the server list': {
       base: [r('a')], mine: [r('a', 2)], server: [r('deny'), r('a')],
       keep: [['deny', 'a2'], []], srv: [['deny', 'a2'], []],
@@ -210,27 +220,64 @@ describe('an ordered set (first match wins): never a list that neither side chos
     expect(threeWay(keep.merged, keep.base, c.server, ordered).conflicts).toEqual(keep.conflicts);
   });
 
-  test('every merged list is one that a side chose (random lists)', () => {
-    let seed = 7;
-    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) % n);
-    const pick = (from: string[]) => {
-      const out = from.filter(() => rnd(3) > 0);
-      for (let i = out.length - 1; i > 0; i--) {
-        const j = rnd(i + 1);
-        [out[i], out[j]] = [out[j], out[i]];
+  test('random edits on both sides: the list is the list of one side, and every change that it undoes is named', () => {
+    let seed = 11;
+    // 32-bit LCG (Math.imul keeps every bit; a float product loses the low ones).
+    const rnd = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16) % n;
+    // Independent edits per side; both sides draw new names from one pool, so both may add one block.
+    const edit = (from: List): List => {
+      const out = from.map((x) => ({ ...x }));
+      const has = (n: string) => out.some((x) => x.name === n);
+      const fresh = () => ['nP', 'nQ', 'nR'][rnd(3)];
+      for (let ops = rnd(4); ops > 0; ops--) {
+        const i = rnd(Math.max(out.length, 1));
+        switch (rnd(6)) {
+          case 0: { const n = fresh(); if (!has(n)) out.splice(rnd(out.length + 1), 0, r(n, 1 + rnd(2))); break; }
+          case 1: if (out.length) out.splice(i, 1); break;
+          case 2: if (out.length) out.splice(rnd(out.length), 0, ...out.splice(i, 1)); break;
+          case 3: { const n = fresh(); if (out.length && !has(n)) out[i] = { ...out[i], name: n }; break; }
+          case 4: { const n = fresh(); if (out.length && !has(n)) out[i] = { name: n, v: out[i].v + 1 }; break; }
+          default: if (out.length) out[i] = { ...out[i], v: 1 + rnd(3) };
+        }
       }
-      if (rnd(2)) out.splice(rnd(out.length + 1), 0, ['n', 'p', 'q'][rnd(3)]);
-      return [...new Set(out)];
+      return out;
     };
-    for (let i = 0; i < 2000; i++) {
-      const ob = pick(['a', 'b', 'c', 'd']);
-      const [om, os] = [pick(ob), pick(ob)];
-      const [b, m, s] = [ob, om, os].map((l) => l.map((k) => r(k)));
-      const names = (l: List) => l.map((x) => x.name);
-      for (const prefer of ['mine', 'server'] as const) {
-        const got = names(threeWay(m, b, s, ordered, prefer).merged);
-        expect([om, os].some((l) => l.join() === got.join()), `${ob}|${om}|${os}|${prefer}: ${got}`).toBe(true);
+    const byName = (l: List) => new Map(l.map((x) => [x.name, x]));
+    const pos = (l: List) => new Map(l.map((x, i) => [x.name, i]));
+    /** Each change that `side` made against `base` and `got` undoes: the names that one line must mention. */
+    const undone = (base: List, side: List, got: List, other: List): string[][] => {
+      const [B, X, G, O] = [base, side, got, other].map(byName);
+      const out: string[][] = [];
+      for (const [k, x] of X) {
+        const b = B.get(k);
+        if (!b && !G.has(k)) out.push([k]);
+        else if (!b && G.get(k)!.v !== x.v) out.push([k]);
+        else if (b && b.v !== x.v && (!G.has(k) || (G.get(k)!.v !== x.v && O.get(k)?.v === b.v))) out.push([k]);
       }
+      for (const k of B.keys()) if (!X.has(k) && G.has(k)) out.push([k]);
+      const [pb, px, pg] = [pos(base), pos(side), pos(got)];
+      const both = [...X.keys()].filter((k) => G.has(k));
+      for (const j of both) for (const k of both) {
+        if (!(px.get(j)! < px.get(k)!) || pg.get(j)! < pg.get(k)!) continue;
+        const sameAsBase = pb.has(j) && pb.has(k) && pb.get(j)! < pb.get(k)!;
+        if (!sameAsBase) out.push([j, k]);
+      }
+      return out;
+    };
+    const names = (l: List) => l.map((x) => x.name).join();
+    for (let i = 0; i < 5000; i++) {
+      const base = ['bA', 'bB', 'bC', 'bD', 'bE'].slice(0, rnd(6)).map((n) => r(n, 1 + rnd(2)));
+      const [mine, server] = [edit(base), edit(base)];
+      const at = `base ${JSON.stringify(base)} mine ${JSON.stringify(mine)} server ${JSON.stringify(server)}`;
+      const keep = threeWay(mine, base, server, ordered);
+      const srv = threeWay(mine, base, server, ordered, 'server');
+      for (const got of [keep.merged, srv.merged]) expect([names(mine), names(server)], at).toContain(names(got));
+      // Keep mine names each server change that it undoes; the server values name each of mine that they drop.
+      const mentions = (lines: string[], k: string) => lines.some((t) => t.includes(`Item ${k}:`) || t.includes(`Item ${k} (`) || t.includes(` to ${k}`));
+      const keepLines = keep.conflicts.map((c) => c.text);
+      for (const ks of undone(base, server, keep.merged, mine)) expect(ks.some((k) => mentions(keepLines, k)), `keep mine, ${ks}: ${at} → ${names(keep.merged)} ${JSON.stringify(keepLines)}`).toBe(true);
+      const srvLines = [...srv.notApplied, ...srv.conflicts.map((c) => c.text)];
+      for (const ks of undone(base, mine, srv.merged, server)) expect(ks.some((k) => mentions(srvLines, k)), `server values, ${ks}: ${at} → ${names(srv.merged)} ${JSON.stringify(srvLines)}`).toBe(true);
     }
   });
 });

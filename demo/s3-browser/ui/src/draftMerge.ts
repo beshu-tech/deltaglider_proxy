@@ -208,6 +208,9 @@ function mergeOrderedList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' |
   const kept = (k: string, from: string[], to: string[], set: Set<string>, has: Map<string, Rec>) =>
     has.has(k) && [...set].every((x) => has.has(x)) && before(to, k, set) === before(from, k, set);
   const myMoved = (k: string) => bm.has(k) && before(om, k, bm) !== before(ob, k, bm);
+  // A block that both sides added: its place among the blocks that both lists hold is each side's choice.
+  const common = new Set(om.filter((k) => S.has(k)));
+  const placedOtherwise = (k: string) => before(om, k, common) !== before(os, k, common);
 
   const merged = new Map<string, Rec>();
   const base = new Map<string, Rec>();
@@ -231,6 +234,7 @@ function mergeOrderedList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' |
         else mg.recordConflict(k, m, edited ? 'removed on the server, and you changed it' : 'removed on the server, and your apply puts it back');
       } else if (b && !m && s && changed(k, B, S)) mg.recordConflict(k, s, 'changed on the server, and you removed it');
       else if (!b && m && s && changed(k, M, S)) mg.recordConflict(k, m, 'added on the server too, with other settings');
+      else if (!b && m && s && placedOtherwise(k)) mg.recordConflict(k, m, 'added on the server too, at another place, and your apply moves it');
       else if (!b && !m && s && ![...serverRenames.values()].includes(k)) mg.recordConflict(k, s, 'added on the server, and your apply removes it');
       else if (b && s && serverMoved(k) && !kept(k, os, om, bs, M)) mg.recordConflict(k, s, m ? 'moved on the server, and your apply puts it back' : 'moved on the server, and your apply removes it');
     } else {
@@ -239,6 +243,7 @@ function mergeOrderedList<L>(mg: Merger<L>, spec: MergeSpec<L>, prefer: 'mine' |
       if (b && m && !s && changed(k, B, M)) mg.notAppliedLine(k, m, rename ? `you changed it, and the server renamed it to ${rename}` : 'you changed it, and the server removed it');
       else if (b && !m && s && !myRenames.has(k)) mg.notAppliedLine(k, b, 'you removed it');
       else if (!b && m && s && changed(k, M, S)) mg.notAppliedLine(k, m, 'your settings; the server added it with other settings');
+      else if (!b && m && s && placedOtherwise(k)) mg.notAppliedLine(k, m, 'you added it at another place');
       else if (!b && m && !s) {
         const from = [...myRenames].find(([, to]) => to === k)?.[0];
         if (from) mg.notAppliedLine(from, B.get(from)!, `you renamed it to ${k}`);
