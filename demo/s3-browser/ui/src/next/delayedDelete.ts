@@ -22,6 +22,18 @@ export function deletedTitle(n: number): string {
   return `${objects(n)} deleted`;
 }
 
+/**
+ * What a delete's own toast does when its job ends. One toast shows at a time, so while another
+ * delete's Undo window is open the result waits (`held`); a result that repeats the first toast is dropped.
+ */
+export function reportPlan(held: readonly string[], title: string, o: { liveElsewhere: boolean; repeats: boolean; force?: boolean }): { show: string | null; held: string[] } {
+  const items = o.repeats ? [] : [title];
+  if (o.liveElsewhere && !o.force) return { show: null, held: [...held, ...items] };
+  const all = [...held, ...items];
+  if (o.liveElsewhere) return { show: title, held: [...held] };
+  return { show: all.length > 0 ? all.join('; ') : title, held: [] };
+}
+
 /** Why a request failed: it did not leave (offline), the session ended, the server refused, or no answer came. */
 export type SendFailure = 'offline' | 'expired' | 'refused' | 'unknown';
 

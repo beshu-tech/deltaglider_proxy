@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { ApiError } from '../errorHandling';
 import {
-  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedNothing, deletedTitle, notSentTitle, pendingDeletes, newRequestId, pendingTitle, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoOutcome, undoTitle,
+  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedNothing, deletedTitle, notSentTitle, pendingDeletes, newRequestId, pendingTitle, reportPlan, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoOutcome, undoTitle,
 } from '../next/delayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 
@@ -122,5 +122,25 @@ describe('delete with Undo', () => {
     const a = newRequestId();
     expect(a).toMatch(/^[0-9a-f]{32}$/);
     expect(newRequestId()).not.toBe(a);
+  });
+});
+
+describe('the result of a delete job', () => {
+  const quiet = { liveElsewhere: false, repeats: false };
+  test('with no other Undo window open, the result shows; a plain one only closes the first toast', () => {
+    expect(reportPlan([], '1 object deleted', { ...quiet, repeats: true })).toEqual({ show: '1 object deleted', held: [] });
+    expect(reportPlan([], 'Only 1 of 2 objects were deleted', quiet)).toEqual({ show: 'Only 1 of 2 objects were deleted', held: [] });
+  });
+  test('while another delete waits for its Undo, nothing shows; a plain repeat is dropped, any other result is kept', () => {
+    const live = { liveElsewhere: true, repeats: true };
+    expect(reportPlan([], '2 objects deleted', live)).toEqual({ show: null, held: [] });
+    expect(reportPlan([], '1 object could not be deleted', { ...live, repeats: false })).toEqual({ show: null, held: ['1 object could not be deleted'] });
+  });
+  test('held results show together once no other Undo window is open', () => {
+    expect(reportPlan(['a'], 'b', quiet)).toEqual({ show: 'a; b', held: [] });
+    expect(reportPlan(['a'], '1 object deleted', { ...quiet, repeats: true })).toEqual({ show: 'a', held: [] });
+  });
+  test('an Undo answer shows at once and keeps the held results for later', () => {
+    expect(reportPlan(['a'], 'Delete undone', { liveElsewhere: true, repeats: false, force: true })).toEqual({ show: 'Delete undone', held: ['a'] });
   });
 });

@@ -501,3 +501,42 @@ test('the Undo toast ends after 10 s, hover or focus keeps it to the job\'s end,
   expect(holdUntil! - before).toBeGreaterThanOrEqual(29_000);
   expect(holdUntil! - before).toBeLessThan(31_500);
 });
+
+test('the result of one delete never replaces the Undo toast of another that still waits', async () => {
+  // Job 7 runs at once (no wait) and ends after one look; job 8 waits for its Undo.
+  http.on('POST', '/_/api/admin/jobs', (req) => {
+    const keys = (req.body as { params: { keys: string[] } }).params.keys;
+    return keys.length === 2 ? json({ job_id: 7, id: 'maintenance:7' }, 202) : json({ job_id: 8, id: 'maintenance:8', not_before: nowSecs() + 30 }, 202);
+  });
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waiting({ status: 'completed', objects_total: 2, objects_done: 2, finished_at: nowSecs() }), failures: [] }));
+  function Pair() {
+    const toast = useToast();
+    const { start } = useDelayedDelete({ toast, refresh: () => {}, onSignIn: () => {} });
+    return (
+      <>
+        <button onClick={() => void start('releases', [{ key: 'a.txt' }, { key: 'b.txt' }])}>delete two</button>
+        <button onClick={() => void start('releases', [{ key: 'c.txt' }])}>delete one</button>
+      </>
+    );
+  }
+  render(
+    <ToastProvider>
+      <Pair />
+    </ToastProvider>,
+  );
+  const user = userEvent.setup();
+  const region = screen.getByRole('status');
+  await user.click(screen.getByText('delete two'));
+  await user.click(screen.getByText('delete one'));
+  await within(region).findByRole('button', { name: 'Undo' });
+  // Job 7 ends about a second later: its result waits for the Undo of job 8.
+  await vi.waitFor(() => expect(http.calls.some((c: RecordedRequest) => c.path === '/_/api/admin/objects/jobs/7')).toBe(true), { timeout: 4000 });
+  await new Promise((r) => setTimeout(r, 100));
+  expect(within(region).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  expect(region).toHaveTextContent('1 object deleted');
+  expect(region).not.toHaveTextContent('2 objects deleted');
+  // The Undo of job 8 still works, and the held result comes after it.
+  http.on('POST', '/_/api/admin/objects/jobs/8/cancel', json({ status: 'cancelled' }));
+  await user.click(within(region).getByRole('button', { name: 'Undo' }));
+  expect(await within(region).findByText('2 objects deleted; Delete undone')).toBeInTheDocument();
+});
