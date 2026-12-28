@@ -21,6 +21,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from './fixtures';
 import { cancelDiscarding, escapeDiscarding } from './dialogs';
 import { nameMismatches } from './axeHelpers';
+import { putConfirmingOpenAccess } from './openAccess';
 import { kitThemeCss } from '../src/kit/theme';
 import { METRICS_FIXTURE } from '../src/test/metrics';
 
@@ -2346,9 +2347,10 @@ test.describe('Request Rules', () => {
   ];
   let before: unknown = {};
 
+  // Removing a deny rule while access is open lets more requests through: confirm with the token of the refusal.
   async function putRules(baseURL: string | undefined, body: unknown) {
     const ctx = await admin(baseURL);
-    const res = await ctx.put(SECTION, { data: body });
+    const res = await putConfirmingOpenAccess(ctx, SECTION, { data: body });
     expect(res.ok(), await res.text()).toBe(true);
     await ctx.dispose();
   }

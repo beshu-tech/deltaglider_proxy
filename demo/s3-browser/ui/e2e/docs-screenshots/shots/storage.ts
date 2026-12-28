@@ -6,6 +6,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import type { Shot, Target } from '../shot';
 import { nav } from './common';
 import { BASE } from '../seed';
+import { putConfirmingOpenAccess } from '../../openAccess';
 
 /** The collapsed status row of a bucket on the Buckets page. */
 /** The row's name is its visible text: the bucket name, then the chips. */
@@ -188,7 +189,7 @@ async function compressionOffOnDownloads(page: Page): Promise<void> {
 
 /** Set the public prefixes of downloads through the admin API (a storage merge-patch). */
 async function setDownloadsPublicPrefixes(api: APIRequestContext, prefixes: string[]): Promise<void> {
-  const r = await api.put('/_/api/admin/config/section/storage', {
+  const r = await putConfirmingOpenAccess(api, '/_/api/admin/config/section/storage', {
     data: { buckets: { downloads: { public_prefixes: prefixes } } },
     headers: { Origin: BASE },
   });

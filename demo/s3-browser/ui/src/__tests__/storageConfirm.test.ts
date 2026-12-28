@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { confirmHeaderMap, createBackend, createBucketOnBackend, deleteBackend } from '../adminApi';
+import { applyFullIamYaml, confirmHeaderMap, createBackend, createBucketOnBackend, deleteBackend, deleteUser, importBackup, validateFullIamYaml } from '../adminApi';
 import { confirmLoop, registerStorageAsker, StorageAskCancelled, withStorageConfirm, type StorageAsk } from '../confirmBroker';
 import { downgradeText, keepText } from '../encryptionDowngrade';
 import { ConfirmableRefusal } from '../errorHandling';
@@ -149,7 +149,7 @@ describe('the confirm loop', () => {
     const send = vi.fn(async (c: unknown) => ((c as { downgrades?: string[] } | undefined)?.downgrades?.includes('releases') ? { applied: true } : { applied: false, encryption_downgrades: [DOWN] }));
     const out = await confirmLoop(send);
     expect(out).toEqual({ answer: { applied: true }, confirm: { downgrades: ['releases'] }, cancelled: false });
-    expect(asks).toEqual([{ rows: [], all: undefined, downgrades: [DOWN] }]);
+    expect(asks).toEqual([{ rows: [], all: undefined, downgrades: [DOWN], openAccess: null }]);
   });
 
   test('rows and downgrades in one refusal are one ask', async () => {
@@ -202,7 +202,12 @@ const WRITERS: Array<[string, string, RegExp]> = [
   ['applySection.ts', 'dryRunSection', /confirmLoop\(\(c\) => validateSection</],
   ['next/settingWrite.ts', 'sectionListTarget', /return applySection\(qc, section, wrap\(value\), version\)/],
   ['hooks/useBackupImportExport.ts', 'useBackupImportExport', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iam, node, c\)\)/],
+  ['hooks/useBackupImportExport.ts', 'useBackupImportExport', /withStorageConfirm\(async \(c\) => importBackup\(await legacyBackupBody\(file\), 'iam-only', iam, 'keep', c\)\)/],
   ['next/SystemYamlDialogs.tsx', 'RestoreBackupDialog', /withStorageConfirm\(\(c\) => importBackup\(file, mode, iamPick, nodePick, c\)\)/],
+  ['next/SystemYamlDialogs.tsx', 'RestoreBackupDialog', /withStorageConfirm\(async \(c\) => importBackup\(await legacyBackupBody\(file\), 'iam-only', iamPick, 'keep', c\)\)/],
+  ['adminApi/users.ts', 'deleteUser', /withStorageConfirm\(\(c\) => adminRequest\(/],
+  ['adminApi/core.ts', 'validateFullIamYaml', /confirmLoop\(\(c\) => adminJson/],
+  ['adminApi/core.ts', 'applyFullIamYaml', /withStorageConfirm\(\(c\) => adminJson/],
 ];
 test.each(WRITERS)('%s %s answers storage refusals through the confirm loop', (file, fn, pattern) => {
   expect(body(file, fn)).toMatch(pattern);
@@ -216,10 +221,13 @@ const CLIENTS: Array<[string, string]> = [
   ['adminApi/core.ts', 'validateConfigYaml'],
   ['adminApi/core.ts', 'applySetup'],
   ['adminApi/core.ts', 'validateSetup'],
+  ['adminApi/core.ts', 'removeBootstrapCredentials'],
   ['adminApi/backends.ts', 'createBucketOnBackend'],
   ['adminApi/backends.ts', 'createBackend'],
   ['adminApi/backends.ts', 'deleteBackend'],
   ['adminApi/backup.ts', 'importBackup'],
+  ['adminApi/core.ts', 'validateFullIamYaml'],
+  ['adminApi/core.ts', 'applyFullIamYaml'],
 ];
 test.each(CLIENTS)('%s %s takes the confirmation headers', (file, fn) => {
   expect(body(file, fn)).toMatch(/confirm\??: ConfirmHeaders/);
@@ -253,9 +261,9 @@ function callersOf(fn: string): string[] {
 
 // A new caller of the broker joins these lists, so its cancel is checked by a reviewer and a test.
 test.each([
-  ['confirmLoop', ['applySection.ts', 'confirmBroker.ts']],
+  ['confirmLoop', ['adminApi/core.ts', 'applySection.ts', 'confirmBroker.ts']],
   ['dryRunSection', ['components/BackendsPanel.tsx', 'components/BucketEncryptionGroup.tsx', 'next/BackendsPage.tsx', 'next/reviewedWrite.ts', 'useSectionEditor.ts']],
-  ['withStorageConfirm', ['adminApi/backends.ts', 'applySection.ts', 'hooks/useBackupImportExport.ts', 'hooks/useSetupWizard.ts', 'next/SystemYamlDialogs.tsx']],
+  ['withStorageConfirm', ['adminApi/backends.ts', 'adminApi/core.ts', 'adminApi/users.ts', 'applySection.ts', 'components/CredentialsModePanel.tsx', 'hooks/useBackupImportExport.ts', 'hooks/useSetupWizard.ts', 'next/CredentialsPage.tsx', 'next/SystemYamlDialogs.tsx']],
 ])('the callers of %s are known', (fn, files) => {
   expect(callersOf(fn)).toEqual(files);
 });
@@ -280,6 +288,50 @@ describe('a cancel of a refused backend or bucket write', () => {
     const err = await call().then(() => 'resolved', (e: unknown) => e);
     undo();
     expect(err).toBeInstanceOf(StorageAskCancelled);
+  });
+});
+
+describe('an IAM write that removes every user of an open server', () => {
+  const OPENS = { error: 'refused', open_access: { token: 'open', level: 'open', before: 'open-without-users', after: 'open' } };
+  afterEach(() => vi.unstubAllGlobals());
+  const calls = [
+    ['deleteUser', () => deleteUser({ id: 7, version: 'v1' })],
+    ['validateFullIamYaml', () => validateFullIamYaml('access: {}')],
+    ['applyFullIamYaml', () => applyFullIamYaml('access: {}', 'v1')],
+    ['importBackup iam-only', () => withStorageConfirm((c) => importBackup({ users: [] }, 'iam-only', 'replace', 'keep', c))],
+  ] as const;
+  /** A server that refuses until the open-access token comes back. */
+  const server = () => vi.fn(async (_url: string, init?: RequestInit) => {
+    const sent = new Headers(init?.headers).get('X-DGP-Confirm-Open-Access');
+    return sent === 'open'
+      ? new Response(JSON.stringify({ success: true, users_created: 0, users_updated: 0, users_deleted: 0 }), { status: 200, headers: { 'content-type': 'application/json' } })
+      : new Response(JSON.stringify(OPENS), { status: 409, headers: { 'content-type': 'application/json' } });
+  });
+  test.each(calls)('%s asks the host and sends the open-access token after the tick', async (_name, call) => {
+    const fetch = server();
+    vi.stubGlobal('fetch', fetch);
+    const asks: StorageAsk[] = [];
+    const undo = registerStorageAsker(async (ask) => (asks.push(ask), { storageAll: undefined, downgrades: [], openAccess: ask.openAccess?.token }));
+    await call();
+    undo();
+    expect(asks.map((a) => a.openAccess?.token)).toEqual(['open']);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  test.each(calls)('%s stops with StorageAskCancelled when the host is closed', async (_name, call) => {
+    vi.stubGlobal('fetch', server());
+    const undo = registerStorageAsker(async () => null);
+    const err = await call().then(() => 'resolved', (e: unknown) => e);
+    undo();
+    expect(err).toBeInstanceOf(StorageAskCancelled);
+  });
+  test('the IAM import dry run hands its tick to the apply', async () => {
+    const fetch = server();
+    vi.stubGlobal('fetch', fetch);
+    const undo = registerStorageAsker(async (ask) => ({ storageAll: undefined, downgrades: [], openAccess: ask.openAccess?.token }));
+    const plan = await validateFullIamYaml('access: {}');
+    undo();
+    await applyFullIamYaml('access: {}', 'v1', plan.confirm);
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 });
 

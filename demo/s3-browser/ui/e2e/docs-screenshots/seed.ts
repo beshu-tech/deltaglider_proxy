@@ -9,6 +9,7 @@
  * buckets that a previous run filled, so every run starts from the same state.
  */
 import { request, type APIRequestContext } from '@playwright/test';
+import { putConfirmingOpenAccess } from '../openAccess';
 import {
   CreateBucketCommand,
   DeleteBucketCommand,
@@ -253,7 +254,7 @@ export async function seed(): Promise<void> {
   const c = s3(BASE, ACCESS_KEY, SECRET_KEY);
   await c.send(new CreateBucketCommand({ Bucket: 'downloads' }));
   await ok(
-    ctx.put('/_/api/admin/config/section/storage', {
+    putConfirmingOpenAccess(ctx, '/_/api/admin/config/section/storage', {
       data: {
         buckets: {
           downloads: { public_prefixes: ['public/'] },

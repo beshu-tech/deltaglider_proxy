@@ -7,6 +7,7 @@
  * cannot verify a signature), never a refusal. An allow rule still filters a listing.
  */
 import { test, expect, request, type Page, proxy } from './fixtures';
+import { putConfirmingOpenAccess } from './openAccess';
 import { S3Client, CreateBucketCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
@@ -91,7 +92,7 @@ test.beforeAll(async () => {
   const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   savedAdmission = await (await admin.get('/_/api/admin/config/section/admission')).json();
-  const rules = await admin.put('/_/api/admin/config/section/admission', {
+  const rules = await putConfirmingOpenAccess(admin, '/_/api/admin/config/section/admission', {
     data: {
       blocks: [
         { name: 'qa-open-anon', match: { bucket: BUCKET, path_glob: 'open/*' }, action: 'allow-anonymous' },
@@ -106,7 +107,7 @@ test.afterAll(async () => {
   const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   const blocks = (savedAdmission as { blocks?: unknown[] }).blocks ?? [];
-  const res = await admin.put('/_/api/admin/config/section/admission', { data: { blocks } });
+  const res = await putConfirmingOpenAccess(admin, '/_/api/admin/config/section/admission', { data: { blocks } });
   expect(res.ok(), await res.text()).toBe(true);
   await admin.dispose();
 });

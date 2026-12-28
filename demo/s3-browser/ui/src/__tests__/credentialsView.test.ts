@@ -63,7 +63,7 @@ test('auto-detect sends null (the merge patch removes the key); absent would kee
 
 describe('open access (the server ignores it while a bootstrap pair or an IAM user exists)', () => {
   test('with no credential, open access opens the proxy now', () => {
-    expect(authModeEffect('none', s3())).toBe('The proxy checks no S3 request. Anyone who can reach it can read, write and delete every object');
+    expect(authModeEffect('none', s3())).toBe('The proxy checks no S3 request. Anyone who can reach it can read, write and delete every object, and create and delete buckets');
     expect(authModeDoneTitle('none', s3())).toBe('Open access on');
   });
   test('with a pair or IAM users, signing stays required, and the text says when the proxy opens', () => {
@@ -90,7 +90,7 @@ describe('the Signing row follows the server rule (IAM users, else the pair, els
     expect(carried).toMatch(/The bootstrap key ID AKOLD belongs to the IAM user legacy-admin, so it signs as that user$/);
     expect(carried).not.toMatch(/sign nothing/);
     expect(signingState(s3({ pair: 'AKOLD', authMode: 'none' }))).toMatchObject({ value: 'Required', below: 'Every S3 request must be signed with the bootstrap credentials' });
-    expect(signingState(s3({ authMode: 'none' }))).toMatchObject({ value: 'Off', below: 'Anyone who can reach the proxy can read, write and delete every object' });
+    expect(signingState(s3({ authMode: 'none' }))).toMatchObject({ value: 'Off', below: 'Anyone who can reach the proxy can read, write and delete every object, and create and delete buckets' });
     expect(signingState(s3())).toMatchObject({ value: 'Every request refused', tone: 'bad' });
   });
 });
@@ -129,8 +129,8 @@ describe('bootstrap credentials', () => {
     expect(bootstrapEffect({ accessKeyId: 'AKNEW', secret: 's' }, none)).toMatch(/^The bootstrap credentials sign nothing while IAM users exist, so this changes no S3 client now/);
   });
   test('remove with open access and no IAM user says the proxy opens to everyone', () => {
-    expect(removeBootstrapText(s3({ pair: 'AKOLD', authMode: 'none' }))).toMatch(/^Open access is set and no IAM user exists, so after this the proxy checks no S3 request\. Anyone who can reach it can read, write and delete every object/);
-    expect(removeBootstrapText(s3({ pair: 'AKOLD', authMode: 'none', iamUsers: [ALICE] }))).toMatch(/Open access is set: when the last IAM user is deleted, anyone who can reach the proxy can read, write and delete every object/);
+    expect(removeBootstrapText(s3({ pair: 'AKOLD', authMode: 'none' }))).toMatch(/^Open access is set and no IAM user exists, so after this the proxy checks no S3 request\. Anyone who can reach it can read, write and delete every object, and create and delete buckets/);
+    expect(removeBootstrapText(s3({ pair: 'AKOLD', authMode: 'none', iamUsers: [ALICE] }))).toMatch(/Open access is set: when the last IAM user is deleted, anyone who can reach the proxy can read, write and delete every object, and create and delete buckets/);
   });
 });
 

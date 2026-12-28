@@ -22,3 +22,9 @@ test.each(ROWS)('%s: no nested or consecutive parentheses', (_name, change) => {
 test('the before text is its own short sentence', () => {
   expect(storageChangeSentence(row({}))).toContain(' Before: s3 http://127.0.0.1:51241. ');
 });
+
+test('a row with a public bucket says that requests with no key read the new place', () => {
+  const text = storageChangeSentence(row({ class: 'bucket', subject: "bucket 'downloads'", public_buckets: ['downloads'] }));
+  expect(text).toMatch(/Bucket 'downloads' has a public prefix, so requests with no key then read the objects at the new place\.$/);
+  expect(storageChangeSentence(row({}))).not.toMatch(/no key/);
+});

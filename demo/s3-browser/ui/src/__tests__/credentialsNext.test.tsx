@@ -137,7 +137,7 @@ test('Remove Credentials under open access with no IAM user says the proxy then 
   view();
   await user.click(await screen.findByRole('button', { name: 'Remove Credentials…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Remove Bootstrap Credentials?' });
-  expect(ask).toHaveTextContent('Open access is set and no IAM user exists, so after this the proxy checks no S3 request. Anyone who can reach it can read, write and delete every object');
+  expect(ask).toHaveTextContent('Open access is set and no IAM user exists, so after this the proxy checks no S3 request. Anyone who can reach it can read, write and delete every object, and create and delete buckets');
 });
 
 test('with IAM users, the bootstrap texts name the IAM user that carries the key ID and say it keeps signing', async () => {
@@ -170,7 +170,7 @@ test('auto-detect after open access sends authentication: null (absent would kee
   http.on('GET', '/_/api/admin/config', config({ auth_enabled: false, access_key_id: null }));
   const user = userEvent.setup();
   view();
-  expect(await screen.findByText('Anyone who can reach the proxy can read, write and delete every object')).toBeInTheDocument();
+  expect(await screen.findByText('Anyone who can reach the proxy can read, write and delete every object, and create and delete buckets')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Change Authentication Mode…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Change Authentication Mode' });
   await user.click(within(dialog).getByRole('radio', { name: /^Auto-detect/ }));

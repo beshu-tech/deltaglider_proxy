@@ -5,6 +5,7 @@
  * Nightly; it skips itself without QA_REGRESSION=1.
  */
 import { test, expect, request, type Page, proxy } from './fixtures';
+import { putConfirmingOpenAccess } from './openAccess';
 
 const PASSWORD = 'testpass';
 const RUN = Date.now().toString(36);
@@ -21,7 +22,7 @@ async function publicBucket(name: string) {
   const made = await api.post('/_/api/admin/buckets', { data: { name, backend_name: backends.backends[0].name } });
   expect(made.ok(), await made.text()).toBe(true);
   const section = await api.get('/_/api/admin/config/section/storage');
-  const put = await api.put('/_/api/admin/config/section/storage', {
+  const put = await putConfirmingOpenAccess(api, '/_/api/admin/config/section/storage', {
     headers: { 'if-match': section.headers().etag ?? '' },
     data: { buckets: { [name]: { public: true, quota_bytes: 2 * 1024 ** 3 } } },
   });

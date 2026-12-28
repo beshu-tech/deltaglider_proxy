@@ -68,6 +68,13 @@ for (const ui of ['classic', 'next'] as const) {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/wizard-review-${ui}.png`, fullPage: true });
 
     await page.getByRole('button', { name: /save and start/i }).click();
+    // A public bucket gives requests with no key more access: the confirm host asks for the tick that names it.
+    const host = page.getByRole('dialog').or(page.getByRole('alertdialog'));
+    const effect = `Anyone who can reach this proxy can read and list every object in bucket ${bucket}. No key is needed`;
+    const apply = host.getByRole('button', { name: /^Apply( Change)?$/ });
+    await expect(apply).toBeDisabled({ timeout: 30_000 });
+    await host.getByText(effect, { exact: false }).click();
+    await apply.click();
     await expect(page.getByRole('button', { name: /save and start/i })).toHaveCount(0, { timeout: 30_000 });
     const after = await sections(page);
     expect(after.access).toEqual(before.access);

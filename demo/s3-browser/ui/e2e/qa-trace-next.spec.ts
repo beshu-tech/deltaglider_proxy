@@ -9,6 +9,7 @@
  */
 import { createHmac } from 'node:crypto';
 import { test, expect, request, type Page, proxy } from './fixtures';
+import { putConfirmingOpenAccess } from './openAccess';
 import { S3Client, CreateBucketCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
@@ -142,7 +143,7 @@ test.beforeAll(async () => {
   const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   savedAdmission = await (await admin.get('/_/api/admin/config/section/admission')).json();
-  const rules = await admin.put('/_/api/admin/config/section/admission', {
+  const rules = await putConfirmingOpenAccess(admin, '/_/api/admin/config/section/admission', {
     data: {
       blocks: [
         // A real request from this host comes from loopback.
@@ -153,7 +154,7 @@ test.beforeAll(async () => {
     },
   });
   expect(rules.ok(), await rules.text()).toBe(true);
-  const whole = await admin.put('/_/api/admin/config/section/storage', { data: { buckets: { [WHOLE_BUCKET]: { public: true } } } });
+  const whole = await putConfirmingOpenAccess(admin, '/_/api/admin/config/section/storage', { data: { buckets: { [WHOLE_BUCKET]: { public: true } } } });
   expect(whole.ok(), await whole.text()).toBe(true);
   for (const u of [
     { ...READER, permissions: [{ id: 0, effect: 'Allow', actions: ['read', 'list'], resources: [`${BUCKET}/*`] }] },
@@ -186,7 +187,7 @@ test.afterAll(async () => {
   const asUser = await admin.post('/_/api/admin/login-as', { data: { access_key_id: ADMIN.key, secret_access_key: ADMIN.secret } });
   if (!asUser.ok()) await step('sign in with the password', () => admin.post('/_/api/admin/login', { data: { password: PASSWORD } }));
   const blocks = (savedAdmission as { blocks?: unknown[] }).blocks ?? [];
-  await step('put back the admission rules', () => admin.put('/_/api/admin/config/section/admission', { data: { blocks } }));
+  await step('put back the admission rules', () => putConfirmingOpenAccess(admin, '/_/api/admin/config/section/admission', { data: { blocks } }));
   await step('remove the public policy of the bucket', () => admin.put('/_/api/admin/config/section/storage', { data: { buckets: { [WHOLE_BUCKET]: null } } }));
   const listed = await admin.get('/_/api/admin/users');
   const users = listed.ok() ? ((await listed.json()) as Array<{ id: number; name: string }>) : [];
