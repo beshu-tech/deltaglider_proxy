@@ -540,7 +540,8 @@ export default function ObjectsPage({
   // The row that takes focus (Tab, click) is the cursor row: one active row for the arrows and Space.
   const onTableFocus = (e: ReactFocusEvent) => {
     const key = (e.target as HTMLElement).closest('[data-row-key]')?.getAttribute('data-row-key');
-    if (key) nav.setCursorKey(key as RowKey);
+    const row = key ? rows.find((r) => r.rowKey === key) : undefined;
+    if (row) nav.setCursorKey(row.rowKey);
   };
   const onTableKeyDown = (e: ReactKeyboardEvent) => {
     if (isCommandCombo(e) && e.key.toLowerCase() === 'a' && !isTextEntry(e.target)) {
