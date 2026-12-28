@@ -42,6 +42,7 @@ test('Source shows the markup as text', async () => {
 
 test('a page above the limit offers the download instead', async () => {
   renderWithQuery(<FilePreview bucket="releases" open object={object(6 * 1024 * 1024)} onClose={() => {}} />);
-  expect(await screen.findByText(/File too large for preview/)).toBeInTheDocument();
+  expect(await screen.findByText('Too large to preview')).toBeInTheDocument();
+  expect(screen.getByText('Previews show HTML pages up to 5 MiB. Download the file to see it')).toBeInTheDocument();
   expect(screen.queryByTitle('Preview of notes.html')).toBeNull();
 });

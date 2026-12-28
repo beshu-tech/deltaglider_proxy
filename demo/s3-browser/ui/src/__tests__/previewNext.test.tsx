@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import DetailsPane from '../next/DetailsPane';
+import { previewLimitText } from '../components/filePreviewMode';
 import { ApiError } from '../errorHandling';
 import { mockFetch } from '../test/fetchMock';
 import type { S3Object } from '../types';
@@ -68,6 +69,7 @@ test.each([
   pane(obj(key, size));
   const group = previewGroup();
   expect(within(group).getByText('Too Large to Preview')).toBeInTheDocument();
+  expect(previewLimitText(key.endsWith('.png') ? 'image' : 'text')).toBe(text);
   expect(within(group).getByText(text)).toBeInTheDocument();
   expect(within(group).queryByRole('button', { name: 'Show Preview' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();

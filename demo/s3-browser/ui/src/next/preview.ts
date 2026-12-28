@@ -2,7 +2,7 @@
  * What the details pane can preview: text (JSON indented) and images, under
  * a size cap each (a delta object is rebuilt in full to be read). Pure.
  */
-import { getPreviewMode, MAX_IMAGE_PREVIEW, MAX_TEXT_PREVIEW } from '../components/filePreviewMode';
+import { getPreviewMode, MAX_IMAGE_PREVIEW, MAX_TEXT_PREVIEW, previewLimitText } from '../components/filePreviewMode';
 
 /** A preview link lives as long as a download link. */
 export const PREVIEW_LINK_SECONDS = 300;
@@ -21,11 +21,11 @@ const NO_PREVIEW = {
 export function previewPlan(key: string, size: number): PreviewPlan {
   const mode = getPreviewMode(key);
   if (mode === 'text') {
-    if (size > MAX_TEXT_PREVIEW) return { kind: 'too-large', text: 'Previews show text files up to 512 KiB. Download the file to see it' };
+    if (size > MAX_TEXT_PREVIEW) return { kind: 'too-large', text: previewLimitText('text') };
     return { kind: 'text', json: /\.json$/i.test(key) };
   }
   if (mode === 'image') {
-    if (size > MAX_IMAGE_PREVIEW) return { kind: 'too-large', text: 'Previews show images up to 10 MiB. Download the file to see it' };
+    if (size > MAX_IMAGE_PREVIEW) return { kind: 'too-large', text: previewLimitText('image') };
     return { kind: 'image' };
   }
   if (mode === 'html' || mode === 'video' || mode === 'audio') return { kind: 'none', text: NO_PREVIEW[mode] };

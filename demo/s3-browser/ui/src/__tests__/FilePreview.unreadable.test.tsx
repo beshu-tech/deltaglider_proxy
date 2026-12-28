@@ -30,8 +30,8 @@ test('an image over the limit of the new interface (10 MiB) is too large for the
   renderWithQuery(
     <FilePreview bucket="releases" open object={{ key: 'brand/big.png', size: 10 * 1024 * 1024 + 1, lastModified: '', etag: '', headers: {} }} onClose={() => {}} />,
   );
-  expect(await screen.findByText(/File too large for preview/)).toBeInTheDocument();
-  expect(screen.getByText(/The preview is limited to 10(\.0)? MiB/)).toBeInTheDocument();
+  expect(await screen.findByText('Too large to preview')).toBeInTheDocument();
+  expect(screen.getByText('Previews show images up to 10 MiB. Download the file to see it')).toBeInTheDocument();
   expect(screen.queryByAltText('big.png')).toBeNull();
 });
 

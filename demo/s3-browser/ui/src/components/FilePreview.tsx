@@ -9,7 +9,7 @@ import type { S3Object } from '../types';
 import { downloadObject, getDownloadUrl, getPresignedUrl } from '../s3client';
 import { formatBytes, getFileName, downloadFromUrl } from '../utils';
 import { useColors } from '../ThemeContext';
-import { getPreviewMode, MAX_IMAGE_PREVIEW, MAX_TEXT_PREVIEW } from './filePreviewMode';
+import { getPreviewMode, MAX_IMAGE_PREVIEW, MAX_TEXT_PREVIEW, previewLimitText } from './filePreviewMode';
 import { plainError } from '../plainError';
 import { EmptyState, ErrorState, LoadingState } from './StatePlaceholders';
 import { SPACE } from './shared-styles';
@@ -151,8 +151,8 @@ export default function FilePreview({ open, object, bucket, onClose }: FilePrevi
         <Alert
           type="info"
           showIcon
-          title={`File too large for preview (${formatBytes(object.size)})`}
-          description={`The preview is limited to ${formatBytes(previewLimit)}. Use the Download button to view the full file.`}
+          title="Too large to preview"
+          description={previewLimitText(mode === 'html' ? 'html' : mode === 'image' ? 'image' : 'text')}
         />
       )}
 
