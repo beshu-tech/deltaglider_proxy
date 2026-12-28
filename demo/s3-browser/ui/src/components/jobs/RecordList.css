@@ -103,6 +103,10 @@
   border: 0;
 }
 
+/* The text of a half-width cell: one line in the table, free to wrap in a card so it never runs under its neighbour. */
+.dg-half-text { white-space: nowrap; }
+.dg-record-list[data-stacked] .dg-half-text { white-space: normal; overflow-wrap: anywhere; }
+
 /* Single-line truncation helper for cell values that must never wrap
    (scope, failure key/message). Full text lives in a title= tooltip. */
 .dg-cell-truncate,

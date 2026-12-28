@@ -110,7 +110,7 @@ function WhenCell({ run }: { run: RunEntry }) {
   const queued = run.status === 'queued';
   const took = runDuration(run.started_at ?? run.created_at, run.finished_at, nowSec);
   return (
-    <div style={{ fontSize: 12, whiteSpace: 'nowrap', lineHeight: 1.4 }}>
+    <div className="dg-half-text" style={{ fontSize: 12, lineHeight: 1.4 }}>
       <Text style={{ fontSize: 12, display: 'block' }}>
         <RelativeSeconds ts={run.started_at ?? run.created_at} />
       </Text>
@@ -262,7 +262,7 @@ export default function JobsPanel({ search }: Props) {
       narrowHalf: true,
       track: 'max-content',
       render: (r) => (
-        <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+        <Text type="secondary" className="dg-half-text" style={{ fontSize: 12 }}>
           {runOriginLabel(r)}
         </Text>
       ),

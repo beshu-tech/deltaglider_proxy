@@ -299,7 +299,7 @@ function LastRunCell({ row, schedulerOn }: { row: JobRow; schedulerOn: boolean }
   const next = nextRunText(row, now, row.kind === 'lifecycle' ? schedulerOn : true);
   const deferred = deferredText(row);
   return (
-    <div style={{ fontSize: 12, whiteSpace: 'nowrap', lineHeight: 1.4 }}>
+    <div className="dg-half-text" style={{ fontSize: 12, lineHeight: 1.4 }}>
       {cell.running && <Text style={{ fontSize: 12, display: 'block' }}>{cell.running}</Text>}
       {(cell.finishedAt || !cell.running) && (
         <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
@@ -818,7 +818,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       narrowHalf: true,
       track: 'max-content',
       render: (d) => (
-        <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+        <Text type="secondary" className="dg-half-text" style={{ fontSize: 12 }}>
           {triggerLabel(d.row.trigger)}
         </Text>
       ),
