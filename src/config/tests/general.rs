@@ -1100,10 +1100,19 @@ fn test_is_valid_key_id_charset() {
 }
 
 #[test]
-fn test_env_suffix_normalises_name() {
-    assert_eq!(env_suffix_for_backend_name("eu-archive"), "EU_ARCHIVE");
-    assert_eq!(env_suffix_for_backend_name("default"), "DEFAULT");
-    assert_eq!(env_suffix_for_backend_name("a.b-c"), "A_B_C");
+fn test_env_names_normalise_the_backend_name() {
+    let vars = |n: &str| {
+        n.parse::<crate::names::BackendName>()
+            .unwrap()
+            .encryption_env_names()
+    };
+    assert_eq!(
+        vars("eu-archive").0,
+        "DGP_BACKEND_EU_ARCHIVE_ENCRYPTION_KEY"
+    );
+    assert_eq!(vars("a.b-c").1, "DGP_BACKEND_A_B_C_SSE_KMS_KEY_ID");
+    assert_eq!(vars("default").0, "DGP_ENCRYPTION_KEY");
+    assert_eq!(vars("DEFAULT").0, "DGP_BACKEND_DEFAULT_ENCRYPTION_KEY");
 }
 
 #[test]
@@ -2641,4 +2650,73 @@ fn a_nested_typo_in_a_config_document_is_a_hard_error() {
         Config::from_yaml_str(&yaml.replace(&format!("        {field}: true\n"), ""))
             .unwrap_or_else(|e| panic!("{field}: the valid document is refused: {e}"));
     }
+}
+
+/// Review names-r48: two backend names inside the rule must not share one
+/// DGP_BACKEND_<NAME>_ENCRYPTION_KEY variable.
+#[test]
+fn review_two_backend_names_never_share_one_env_key_variable() {
+    let yaml = r#"
+storage:
+  backends:
+    - name: eu-archive
+      type: filesystem
+      path: /tmp/a
+      encryption:
+        mode: aes256-gcm-proxy
+    - name: EU_Archive
+      type: filesystem
+      path: /tmp/b
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+"#;
+    let mut cfg = Config::from_yaml_str(yaml).expect("both names pass the rule");
+    let fatal = cfg.check_fatal();
+    let k = "2222222222222222222222222222222222222222222222222222222222222222";
+    let env = |n: &str| (n == "DGP_BACKEND_EU_ARCHIVE_ENCRYPTION_KEY").then(|| k.to_string());
+    cfg.apply_env_overrides_with(&env);
+    let key_of = |i: usize| match &cfg.backends[i].encryption {
+        BackendEncryptionConfig::Aes256GcmProxy { key, .. } => key.clone(),
+        _ => None,
+    };
+    assert!(
+        !fatal.is_empty() || key_of(1).as_deref() != Some(k),
+        "the env var meant for eu-archive replaced the YAML key of EU_Archive; check_fatal={fatal:?}"
+    );
+}
+
+#[test]
+fn backend_names_that_share_env_variables_are_refused() {
+    let yaml = r#"
+storage:
+  backends:
+    - name: eu-archive
+      type: filesystem
+      path: /tmp/a
+    - name: eu.archive
+      type: filesystem
+      path: /tmp/b
+"#;
+    let cfg = Config::from_yaml_str(yaml).unwrap();
+    let fatal = cfg.check_fatal();
+    assert_eq!(fatal.len(), 1, "{fatal:?}");
+    assert!(
+        fatal[0].starts_with(
+            "backends 'eu-archive' and 'eu.archive' read the same environment variables \
+             DGP_BACKEND_EU_ARCHIVE_ENCRYPTION_KEY and DGP_BACKEND_EU_ARCHIVE_SSE_KMS_KEY_ID"
+        ),
+        "{fatal:?}"
+    );
+    let refusal = |n: &str| cfg.backend_name_refusal(&n.parse().unwrap());
+    let why = refusal("EU_Archive").expect("a folded name is refused");
+    assert!(
+        why.contains("DGP_BACKEND_EU_ARCHIVE_ENCRYPTION_KEY") && why.contains("'eu-archive'"),
+        "{why}"
+    );
+    assert_eq!(
+        refusal("eu-archive").as_deref(),
+        Some("Backend 'eu-archive' already exists")
+    );
+    assert_eq!(refusal("eu-archive-2"), None);
 }

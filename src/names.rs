@@ -6,10 +6,11 @@
 //! A name is 1 to 64 characters, each a letter, a digit, `.`, `-` or `_`,
 //! and not `.` or `..`. It is safe as a URL path segment
 //! (`/oauth/authorize/{name}`, `/_/api/admin/backends/{name}`), in the
-//! `provider:user` identity form, in `backend:<name>` tokens, in
-//! `bucket@backend` and in the `DGP_BACKEND_<NAME>_*` variable names. The
-//! GUI checks the same rule (`configNameError` in
-//! `demo/s3-browser/ui/src/configName.ts`).
+//! `provider:user` identity form and in `backend:<name>` tokens. A backend
+//! name maps to `DGP_BACKEND_<NAME>_*` variables through
+//! [`backend_encryption_env_names`], which folds case and `-`/`.`; a config
+//! with two backends that map to one variable does not load. The GUI checks
+//! the same rule (`configNameError` in `demo/s3-browser/ui/src/configName.ts`).
 //!
 //! [`ProviderName`] and [`BackendName`] have one constructor, `parse`. Serde
 //! and the config DB decoder go through it, so every write path (admin API,
@@ -200,6 +201,34 @@ checked_name!(
     BackendName,
     "backend"
 );
+
+impl BackendName {
+    /// `(encryption key variable, SSE-KMS key id variable)` of this backend.
+    pub fn encryption_env_names(&self) -> (String, String) {
+        backend_encryption_env_names(self)
+    }
+}
+
+/// THE map from a backend name to its secret variables: uppercase, `-` and `.`
+/// become `_`; the backend `default` reads `DGP_ENCRYPTION_KEY` / `DGP_SSE_KMS_KEY_ID`.
+/// It folds names together (`eu-archive`, `EU.Archive`), so `Config::check_fatal`
+/// refuses two backends that map to one pair.
+pub(crate) fn backend_encryption_env_names(name: &str) -> (String, String) {
+    if name == crate::config::DEFAULT_BACKEND {
+        return ("DGP_ENCRYPTION_KEY".into(), "DGP_SSE_KMS_KEY_ID".into());
+    }
+    let suffix: String = name
+        .chars()
+        .map(|c| match c {
+            '-' | '.' => '_',
+            c => c.to_ascii_uppercase(),
+        })
+        .collect();
+    (
+        format!("DGP_BACKEND_{suffix}_ENCRYPTION_KEY"),
+        format!("DGP_BACKEND_{suffix}_SSE_KMS_KEY_ID"),
+    )
+}
 
 #[cfg(test)]
 mod tests {

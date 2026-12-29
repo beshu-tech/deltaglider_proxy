@@ -871,7 +871,7 @@ storage:
       alias: acme-db-archive-prod
 ```
 
-A backend name has 1 to 64 characters. Each character is a letter, a digit, a dot (`.`), a dash (`-`) or an underscore (`_`), and the name cannot be `.` or `..`. The proxy refuses any other name, in the YAML file and in the admin API, because the name goes into URLs, `backend:<name>` confirmation tokens and environment variable names.
+A backend name has 1 to 64 characters. Each character is a letter, a digit, a dot (`.`), a dash (`-`) or an underscore (`_`), and the name cannot be `.` or `..`. The proxy refuses any other name, in the YAML file and in the admin API, because the name goes into URLs and `backend:<name>` confirmation tokens. The name also gives the names of the environment variables that hold the secrets of the backend: the proxy writes the name in capitals and replaces each `-` and `.` with `_`, so the backend `hetzner-fsn1` reads `DGP_BACKEND_HETZNER_FSN1_ENCRYPTION_KEY`. Two names can give the same variable, for example `hetzner-fsn1` and `Hetzner.FSN1`. The proxy refuses a config with two such backends, because one secret would then go to both backends.
 
 You can add and remove backends in the admin GUI (**Storage → Backends**) without a restart. At load time, the proxy checks `default_backend` against the `backends` list. It clears an invalid reference and logs a warning.
 

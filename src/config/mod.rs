@@ -767,26 +767,6 @@ pub fn kms_key_id_problem(id: &str) -> Option<&'static str> {
     (!ok).then_some(SHAPES)
 }
 
-/// Normalise a backend name into an env-var-safe suffix: uppercase,
-/// `-`/`.` → `_`. So `"eu-archive"` → `"EU_ARCHIVE"` → env var
-/// `DGP_BACKEND_EU_ARCHIVE_ENCRYPTION_KEY`.
-///
-/// The backend named `"default"` gets the un-prefixed env-var names
-/// `DGP_ENCRYPTION_KEY` / `DGP_SSE_KMS_KEY_ID`.
-///
-/// Used by `backend_encryption_env_names` (the
-/// `DGP_BACKEND_<NAME>_ENCRYPTION_KEY` formatter) so the char-mapping
-/// rules live in one place. Drift risk: an operator's env var no
-/// longer matches the named backend if the two functions diverge.
-pub(crate) fn env_suffix_for_backend_name(name: &str) -> String {
-    name.chars()
-        .map(|c| match c {
-            '-' | '.' => '_',
-            c => c.to_ascii_uppercase(),
-        })
-        .collect()
-}
-
 /// Apply env-var overrides to a single backend's encryption config.
 /// Only touches the SECRET fields (`key`, `kms_key_id`) — the mode
 /// itself stays authoritative in YAML. Called once per backend.
@@ -817,22 +797,7 @@ pub(crate) fn apply_backend_encryption_env(
     }
 }
 
-/// `(encryption key var, SSE-KMS key id var)` for a backend. The backend
-/// `default` uses the unadorned names.
-pub(crate) fn backend_encryption_env_names(backend_name: &str) -> (String, String) {
-    if backend_name == DEFAULT_BACKEND {
-        (
-            "DGP_ENCRYPTION_KEY".to_string(),
-            "DGP_SSE_KMS_KEY_ID".to_string(),
-        )
-    } else {
-        let suf = env_suffix_for_backend_name(backend_name);
-        (
-            format!("DGP_BACKEND_{}_ENCRYPTION_KEY", suf),
-            format!("DGP_BACKEND_{}_SSE_KMS_KEY_ID", suf),
-        )
-    }
-}
+pub(crate) use crate::names::backend_encryption_env_names;
 
 /// Which storage a virtual bucket hits: see [`Config::storage_key_of`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1983,13 +1948,22 @@ impl Config {
         })
     }
 
-    /// The refusal of a backend name that is in use, or `None`. THE check: adding a
-    /// backend asks it before its connection probe, and `add_named_backend` asks it again.
-    pub fn backend_name_refusal(&self, name: &str) -> Option<String> {
-        self.backends
+    /// The refusal of a backend name that is in use or that reads the variables of
+    /// another backend, or `None`. Adding a backend asks it before its connection probe.
+    pub fn backend_name_refusal(&self, name: &crate::names::BackendName) -> Option<String> {
+        if self.backends.iter().any(|b| b.name == *name) {
+            return Some(format!("Backend '{name}' already exists"));
+        }
+        let vars = name.encryption_env_names();
+        let other = self
+            .backends
             .iter()
-            .any(|b| b.name == name)
-            .then(|| format!("Backend '{name}' already exists"))
+            .find(|b| b.name.encryption_env_names() == vars)?;
+        Some(format!(
+            "Backend '{name}' would read the same environment variable {} as backend '{}'. \
+             Choose another name.",
+            vars.0, other.name
+        ))
     }
 
     /// Add the backend `named`; with `set_default`, it becomes the default.

@@ -386,14 +386,7 @@ impl Config {
                          Unless the env var {} supplies it, the proxy refuses every write \
                          to this backend (it never stores plaintext there).",
                         label,
-                        if label == "default" {
-                            "DGP_ENCRYPTION_KEY".to_string()
-                        } else {
-                            format!(
-                                "DGP_BACKEND_{}_ENCRYPTION_KEY",
-                                env_suffix_for_backend_name(label)
-                            )
-                        }
+                        backend_encryption_env_names(label).0
                     ));
                 }
                 if let Some(kid) = key_id {
@@ -499,17 +492,31 @@ impl Config {
     ///     (the beshu-b2 incident);
     ///   * duplicate backend names — ambiguous routing, "first entry wins"
     ///     is a silent coin-flip after a config edit.
+    ///   * two backend names that read the same `DGP_BACKEND_<NAME>_*`
+    ///     variables — one secret would land on both backends.
     ///
     /// Enforced at boot (refuse to start) and at every apply / section-PUT
     /// (reject the transition). Pure read — never mutates.
     pub fn check_fatal(&self) -> Vec<String> {
         let mut errors = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for backend in &self.backends {
+        for (i, backend) in self.backends.iter().enumerate() {
             if !seen.insert(backend.name.as_str()) {
                 errors.push(format!(
                     "duplicate backend name '{}' — backend names must be unique",
                     backend.name
+                ));
+                continue;
+            }
+            let (key_var, kms_var) = backend.name.encryption_env_names();
+            if let Some(other) = self.backends[..i]
+                .iter()
+                .find(|b| b.name != backend.name && b.name.encryption_env_names().0 == key_var)
+            {
+                errors.push(format!(
+                    "backends '{}' and '{}' read the same environment variables {key_var} \
+                     and {kms_var} — rename one of them",
+                    other.name, backend.name
                 ));
             }
         }
