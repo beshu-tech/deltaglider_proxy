@@ -10,6 +10,7 @@ import { failureSentence } from './errorText';
 import { DialogStatus, Note, StaleTicks } from './DialogParts';
 import { useRowTicks } from './rowTicks';
 import type { StaleRow } from '../queries/rowWrites';
+import type { Tick } from './settingWrite';
 import { createGroupRequest, newGroupErrors, renameError, type NewGroupForm } from './groupsView';
 import { fieldSentence } from './usersView';
 
@@ -73,7 +74,7 @@ export function RenameGroupDialog({ group, stale, groups, rename, onClose, onSes
   /** The name that another admin set too: it needs a tick before Rename. */
   stale?: StaleRow<IamGroup>;
   groups: IamGroup[];
-  rename: (name: string, accept: string[]) => Promise<void>;
+  rename: (name: string, accept: Tick[]) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -83,13 +84,13 @@ export function RenameGroupDialog({ group, stale, groups, rename, onClose, onSes
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const problem = renameError(name, group, groups);
-  const ticks = useRowTicks(stale?.conflicts);
+  const ticks = useRowTicks(stale?.conflicts, group);
   const submit = async () => {
     if (problem || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await rename(name.trim(), ticks.ticked);
+      await rename(name.trim(), ticks.ticks);
     } catch (e) {
       setError(dialogError(e, 'The proxy did not rename the group', onSessionExpired));
       setBusy(false);

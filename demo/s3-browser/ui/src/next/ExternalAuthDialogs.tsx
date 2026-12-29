@@ -11,6 +11,7 @@ import { useTouched } from '../kit/useTouched';
 import { DialogStatus, StaleTicks } from './DialogParts';
 import { useRowTicks } from './rowTicks';
 import type { StaleRow } from '../queries/rowWrites';
+import type { Tick } from './settingWrite';
 import { failureSentence } from './errorText';
 import { fieldSentence } from './usersView';
 import {
@@ -49,7 +50,7 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
   /** The fields that another admin changed too: each needs a tick before Save. */
   stale?: StaleRow<AuthProvider>;
   callbackUrl: string;
-  save: (form: ProviderForm, accept: string[]) => Promise<void>;
+  save: (form: ProviderForm, accept: Tick[]) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -64,7 +65,7 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
   const [refusedName, setRefusedName] = useState<string | null>(null);
   const errors = providerErrors(form);
   const valid = Object.keys(errors).length === 0;
-  const ticks = useRowTicks(stale?.conflicts);
+  const ticks = useRowTicks(stale?.conflicts, saved);
   const set = <K extends keyof ProviderForm>(k: K) => (value: ProviderForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k === 'name' || k === 'issuerUrl' || k === 'clientId') touch(k as ProviderField);
@@ -77,7 +78,7 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
     setBusy(true);
     setError(null);
     try {
-      await save(form, ticks.ticked);
+      await save(form, ticks.ticks);
     } catch (e) {
       const text = dialogError(e, 'The proxy did not save the provider', onSessionExpired);
       const nameText = serverConfigNameText('authentication provider', text);
@@ -181,7 +182,7 @@ export function RuleDialog({ held, stale, groups, providers, save, onClose, onSe
   stale?: StaleRow<MappingRule>;
   groups: IamGroup[];
   providers: AuthProvider[];
-  save: (form: RuleForm, accept: string[]) => Promise<void>;
+  save: (form: RuleForm, accept: Tick[]) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -193,7 +194,7 @@ export function RuleDialog({ held, stale, groups, providers, save, onClose, onSe
   const [refusedValue, setRefusedValue] = useState<string | null>(null);
   const errors = ruleErrors(form);
   const valid = Object.keys(errors).length === 0;
-  const ticks = useRowTicks(stale?.conflicts);
+  const ticks = useRowTicks(stale?.conflicts, held);
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k !== 'matchType' && k !== 'providerId') touch(k as RuleField);
@@ -205,7 +206,7 @@ export function RuleDialog({ held, stale, groups, providers, save, onClose, onSe
     setBusy(true);
     setError(null);
     try {
-      await save(form, ticks.ticked);
+      await save(form, ticks.ticks);
     } catch (e) {
       const text = dialogError(e, 'The proxy did not save the rule', onSessionExpired);
       if (text === fieldSentence(NOT_A_REGEX)) setRefusedValue(text);

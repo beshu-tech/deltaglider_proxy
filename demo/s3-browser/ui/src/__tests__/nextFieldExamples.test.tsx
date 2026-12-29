@@ -38,7 +38,7 @@ interface Screen {
 }
 
 const lifecycle = (action?: string) => async () => {
-  render(<LifecycleRuleDialog held={null} rules={[]} ctx={ctx} save={noop} {...BASE} />);
+  render(<LifecycleRuleDialog edit={null} reread={noop} rules={[]} ctx={ctx} save={noop} {...BASE} />);
   if (action) await userEvent.click(screen.getByRole('radio', { name: new RegExp(action) }));
 };
 
@@ -46,7 +46,7 @@ const lifecycle = (action?: string) => async () => {
 const SCREENS: Screen[] = [
   {
     page: 'Settings > Replication > Add Rule',
-    open: () => void render(<ReplicationRuleDialog held={null} rules={[]} ctx={ctx} save={noop} {...BASE} />),
+    open: () => void render(<ReplicationRuleDialog edit={null} reread={noop} rules={[]} ctx={ctx} save={noop} {...BASE} />),
     fields: [
       ['Bucket', 0, 'prod-artifacts'],
       ['Prefix', 0, 'builds/releases/'],
@@ -186,8 +186,8 @@ describe('the kit row', () => {
 describe('the bucket picker of a rule', () => {
   const pick = (el: ReactElement) => render(el);
   test.each([
-    ['replication', <ReplicationRuleDialog key="r" held={null} rules={[]} ctx={{ ...ctx, buckets: ['releases', 'db-archive'] }} save={noop} {...BASE} />, 2],
-    ['lifecycle', <LifecycleRuleDialog key="l" held={null} rules={[]} ctx={{ ...ctx, buckets: ['releases', 'db-archive'] }} save={noop} {...BASE} />, 1],
+    ['replication', <ReplicationRuleDialog key="r" edit={null} reread={noop} rules={[]} ctx={{ ...ctx, buckets: ['releases', 'db-archive'] }} save={noop} {...BASE} />, 2],
+    ['lifecycle', <LifecycleRuleDialog key="l" edit={null} reread={noop} rules={[]} ctx={{ ...ctx, buckets: ['releases', 'db-archive'] }} save={noop} {...BASE} />, 1],
   ])('%s offers the proxy buckets to every Bucket field', (_kind, dialog, count) => {
     pick(dialog);
     const fields = screen.getAllByRole('combobox', { name: 'Bucket' });

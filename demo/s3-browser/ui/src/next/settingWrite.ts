@@ -1,6 +1,6 @@
 // The write model of Settings on the new interface (#214): what an answer tells the page, and a list write that loses no edit. No React.
 import type { QueryClient } from '@tanstack/react-query';
-import { ConfigConflictError, getSectionVersioned, SectionVersionMissingError, type SectionRead, type SectionApplyResponse, type SectionName } from '../adminApi';
+import { ConfigConflictError, getSectionVersioned, SectionRead, SectionVersionMissingError, type SectionApplyResponse, type SectionName } from '../adminApi';
 import { applySection, persistFailureText } from '../applySection';
 import { Refused } from './retryOffer';
 import { fieldSentence } from './usersView';
@@ -72,19 +72,19 @@ export interface ListTarget<V, K = string | null> {
   same: (a: V, b: V) => boolean;
 }
 
-/** The list changed after the page showed it: a 409, or with no version a fresh read that differs. `fresh` is the list read after the refusal. */
+/** The list changed after the page showed it: a 409, or with no version a fresh read that differs. `fresh` is the read after the refusal, with its version; absent when that read failed. */
 export class ListChangedError extends Error {
-  fresh?: unknown;
-  constructor(message: string, fresh?: unknown) {
+  fresh?: Versioned<unknown, unknown>;
+  constructor(message: string, fresh?: Versioned<unknown, unknown>) {
     super(message);
     this.fresh = fresh;
   }
 }
 
-/** The edit no longer applies: the item it changes is gone or changed. `fresh` is the list read after the refusal. */
+/** The edit no longer applies: the item it changes is gone or changed. `fresh` is the read after the refusal, with its version. */
 export class EditGoneError extends Error {
-  fresh?: unknown;
-  constructor(message: string, fresh?: unknown) {
+  fresh?: Versioned<unknown, unknown>;
+  constructor(message: string, fresh?: Versioned<unknown, unknown>) {
     super(message);
     this.fresh = fresh;
   }
@@ -95,12 +95,12 @@ export class EditGoneError extends Error {
  * version the server checks it (If-Match). With none, a fresh read must
  * equal `base`: that narrows the lost-update window to the read and the
  * write, but cannot close it. A refusal carries a fresh read of the list
- * (`fresh`): an editor takes its next base from it (`refusedEdit`).
+ * with its version (`fresh`): an editor takes its next base from it (`rebaseEdit`).
  */
 export async function writeList<V, K>(target: ListTarget<V, K>, base: Versioned<V, K>, edit: (current: V) => V | null): Promise<WriteAnswer | void> {
-  const freshList = async (): Promise<V | undefined> => {
+  const freshList = async (): Promise<Versioned<V, K> | undefined> => {
     try {
-      return (await target.load()).value;
+      return await target.load();
     } catch {
       return undefined;
     }
@@ -108,11 +108,11 @@ export async function writeList<V, K>(target: ListTarget<V, K>, base: Versioned<
   let from = base;
   if (base.version === null) {
     const fresh = await target.load();
-    if (!target.same(fresh.value, base.value)) throw new ListChangedError('The list changed', fresh.value);
+    if (!target.same(fresh.value, base.value)) throw new ListChangedError('The list changed', fresh);
     from = fresh;
   }
   const next = edit(from.value);
-  if (next === null) throw new EditGoneError('The edit no longer applies', (await freshList()) ?? from.value);
+  if (next === null) throw new EditGoneError('The edit no longer applies', (await freshList()) ?? from);
   try {
     const answer = await target.put(next, from.version);
     throwIfRefused(answer, 'The proxy did not save the change');
@@ -203,32 +203,144 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
   return { merged: merged as R, conflicts, kept };
 }
 
-/** What a dialog does after the list refused its save. */
-export interface RefusedEdit<R> {
-  /** The row as the server has it now: the dialog's next base. Null: the row was removed. */
-  row: R | null;
+/** The fingerprints of a row's secrets, by field path; null when the proxy gave none. */
+export type Prints = Map<string, string> | null;
+
+/** The secret fields whose fingerprint differs between two reads. Null when one of them is not known. */
+export function changedSecrets(before: Prints, after: Prints): ReadonlySet<string> | null {
+  if (!before || !after) return null;
+  return new Set([...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k)));
+}
+
+const sameVersion = (a: unknown, b: unknown) => (a instanceof SectionRead && b instanceof SectionRead ? a.sameVersion(b) : a === b);
+let reads = 0;
+
+/**
+ * THE base of a row dialog: ONE read gives the stored row, the list and its version, and the prints of the row's
+ * secrets probed against that version. `RowBase.of` is the only maker, so a save never pairs a row with the version
+ * of another read.
+ */
+export class RowBase<R extends { name: string }, K = unknown> {
+  private constructor(
+    readonly row: R,
+    /** The list of the same read with its version: the save edits this list and sends this version. */
+    readonly list: Versioned<R[], K>,
+    /** The prints of the row's secrets, probed with this version (a stale probe fails closed to null). */
+    readonly prints: Promise<Prints>,
+    /** Which read this is: a tick of a secret holds for this read only. */
+    readonly read: number,
+  ) {}
+
+  /** The row `name` of one read; null when the read has no such row. */
+  static of<R extends { name: string }, K>(read: Versioned<readonly R[], K>, name: string, printsOf?: (version: K, row: R) => Promise<Prints>): RowBase<R, K> | null {
+    const row = read.value.find((r) => r.name === name);
+    if (!row) return null;
+    const prints = printsOf ? printsOf(read.version, row).catch(() => null) : Promise.resolve(null);
+    return new RowBase(row, { value: [...read.value], version: read.version }, prints, ++reads);
+  }
+
+  /** Nothing moved: the same version and the same list. */
+  sameAs(other: RowBase<R, K>): boolean {
+    return sameVersion(this.list.version, other.list.version) && same(this.list.value, other.list.value);
+  }
+}
+
+/** What a row dialog edits against: the base it opened with and the latest base. `base` null: the last read failed, so Save waits. */
+export interface EditBase<R extends { name: string }, K = unknown> {
+  readonly origin: RowBase<R, K>;
+  readonly base: RowBase<R, K> | null;
+  /** The secrets whose prints differ between `origin` and `base`; null: not known. */
+  readonly secretsChanged: SecretsChanged;
+}
+
+/** The edit of a dialog that just opened: its base is the read it opened with. */
+export const openEdit = <R extends { name: string }, K>(base: RowBase<R, K>): EditBase<R, K> => ({ origin: base, base, secretsChanged: new Set() });
+
+/** A tick: your value of `path` replaces the other admin's value, while the base still holds `base` there. */
+export interface Tick {
+  readonly path: string;
+  readonly base: unknown;
+}
+
+/** What a tick of `path` is given against: the base value, or for a secret (a mask on both sides) the read itself. */
+export function tickBase<R extends { name: string }, K>(base: RowBase<R, K>, path: string, opts: MergeOptions = {}): unknown {
+  return opts.isSecret?.(path) ? `read:${base.read}` : leaves(base.row).get(path);
+}
+
+export interface EditJudgment<R> {
+  /** The draft merged onto the base: the row that a save writes. Null: no base. */
+  merge: Merge<R> | null;
+  /** The conflicts that no tick given against this base covers. */
+  pending: Conflict[];
+  /** Save waits: no base, or a pending conflict. */
+  waits: boolean;
+}
+
+/** THE judgment of a row dialog: the merge of the draft onto the base, and the conflicts that no live tick covers. */
+export function judgeEdit<R extends { name: string }, K>(edit: EditBase<R, K>, draft: R, ticks: readonly Tick[], opts: MergeOptions = {}): EditJudgment<R> {
+  const base = edit.base;
+  if (!base) return { merge: null, pending: [], waits: true };
+  const merge = mergeEdit(edit.origin.row, base.row, draft, { ...opts, secretsChanged: edit.secretsChanged });
+  const pending = merge.conflicts.filter((c) => !ticks.some((t) => t.path === c.path && same(t.base, tickBase(base, c.path, opts))));
+  return { merge, pending, waits: pending.length > 0 };
+}
+
+/** The row that a save writes, and the base whose list and version it is sent with. Throws while Save waits. */
+export function editWrite<R extends { name: string }, K>(edit: EditBase<R, K>, draft: R, ticks: readonly Tick[], opts: MergeOptions = {}): { base: RowBase<R, K>; merged: R } {
+  const j = judgeEdit(edit, draft, ticks, opts);
+  if (!edit.base || !j.merge) throw new Error('The current values did not load, so nothing was saved. Select Read Again');
+  if (j.waits) throw new Error(`Tick each field that your value must replace, then save again: ${j.pending.map((c) => c.label).join(', ')}`);
+  return { base: edit.base, merged: j.merge.merged };
+}
+
+/** The dialog's next edit after a refused save, and the sentence to show. */
+export interface Rebase<R extends { name: string }, K> {
+  edit: EditBase<R, K>;
   text: string;
 }
 
+export interface RebaseOptions<R, K> extends MergeOptions {
+  /** The prints of a row's secrets in one read. */
+  printsOf?: (version: K, row: R) => Promise<Prints>;
+}
+
 /**
- * THE rule of a row dialog after a refused save: its base is the row of a fresh
- * read, never the one it opened with, and the draft stays. `origin` is the row that
- * the dialog opened with (the first one, also after a second refusal). The text names the fields that
- * another admin changed and keeps their value; a field that both changed asks a tick.
- * Null: the refusal says nothing of this row (it is the same on the server, or the dialog
- * adds a new one), so the caller's own sentence stands and the next save works as it is.
+ * THE rule of a row dialog after a refused save or a Read Again. `fresh` is the read (undefined: it failed). A read that
+ * differs from the base (row, list or version) is the next base and the draft stays; the text names the fields that
+ * another admin changed, and a field that both changed needs a tick given against the new base. `changed` is the
+ * sentence for a refusal that names no field of this row. No read: no base, Save waits. A removed row: the base stays.
+ * Null: nothing moved, so the caller's own sentence stands.
  */
-export function refusedEdit<R extends { name: string }>(e: unknown, origin: R | null, draft: R, noun: string, opts: MergeOptions = {}): RefusedEdit<R> | null {
-  if (origin === null || !(e instanceof ListChangedError || e instanceof EditGoneError) || !Array.isArray(e.fresh)) return null;
-  const row = (e.fresh as R[]).find((r) => r.name === origin.name) ?? null;
-  if (row === null) return { row: null, text: `The ${noun} ${origin.name} was removed by another admin, so nothing was saved` };
-  const m = mergeEdit(origin, row, draft, opts);
-  if (m.kept.length === 0 && m.conflicts.length === 0) return null;
-  const parts = [`Another admin changed the ${noun} ${origin.name} after you opened this dialog, so nothing was saved`];
+export async function rebaseOnto<R extends { name: string }, K>(
+  edit: EditBase<R, K>,
+  fresh: Versioned<unknown, unknown> | undefined,
+  draft: R,
+  noun: string,
+  changed: string,
+  opts: RebaseOptions<R, K> = {},
+): Promise<Rebase<R, K> | null> {
+  const name = edit.origin.row.name;
+  if (!fresh || !Array.isArray(fresh.value)) {
+    return { edit: { ...edit, base: null }, text: `Nothing was saved, and the current ${noun} did not load. Your changes are kept: select Read Again` };
+  }
+  const base = RowBase.of(fresh as Versioned<R[], K>, name, opts.printsOf);
+  if (base === null) return { edit, text: `The ${noun} ${name} was removed by another admin, so nothing was saved` };
+  if (edit.base && base.sameAs(edit.base)) return null;
+  const [before, after] = await Promise.all([edit.origin.prints, base.prints]);
+  const next: EditBase<R, K> = { origin: edit.origin, base, secretsChanged: changedSecrets(before, after) };
+  const m = mergeEdit(edit.origin.row, base.row, draft, { ...opts, secretsChanged: next.secretsChanged });
+  if (m.kept.length === 0 && m.conflicts.length === 0) return { edit: next, text: `${changed}. Your changes are kept: save again to add them to the stored ${noun}` };
+  const parts = [`Another admin changed the ${noun} ${name} after you opened this dialog, so nothing was saved`];
   if (m.kept.length > 0) parts.push(`Their change stays: ${m.kept.join(', ')}`);
   if (m.conflicts.length > 0) parts.push(`You both changed: ${m.conflicts.map((c) => c.label).join(', ')}. Tick each one that your value must replace, then save again`);
   else parts.push('Your changes are kept: save again to add them to the stored ' + noun);
-  return { row, text: parts.join('. ') };
+  return { edit: next, text: parts.join('. ') };
+}
+
+/** `rebaseOnto` the read that a refusal carries; null for an error that is no refusal. */
+export function rebaseEdit<R extends { name: string }, K>(edit: EditBase<R, K>, e: unknown, draft: R, noun: string, changed: string, opts: RebaseOptions<R, K> = {}): Promise<Rebase<R, K> | null> {
+  if (!(e instanceof ListChangedError || e instanceof EditGoneError)) return Promise.resolve(null);
+  return rebaseOnto(edit, e.fresh, draft, noun, changed, opts);
 }
 
 /** A list inside a config section: read with its version, written with If-Match. */

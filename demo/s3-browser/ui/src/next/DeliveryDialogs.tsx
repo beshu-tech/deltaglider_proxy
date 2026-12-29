@@ -5,9 +5,11 @@ import { ActionRow, BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } fr
 import { IconButton } from '../kit/Button';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { Callout, DialogStatus, Note, StaleTicks } from './DialogParts';
-import { isSecretField } from './secretPrints';
-import { mergeEdit, type SecretsChanged } from './settingWrite';
+import { Callout, DialogStatus, Note, ReadAgain, StaleTicks } from './DialogParts';
+import { useEditTicks } from './rowTicks';
+import { DESTINATION_MERGE } from './secretPrints';
+import type { SectionRead } from '../adminApi';
+import type { EditBase, Tick } from './settingWrite';
 import {
   ATTEMPTS_CAPTION,
   EVENT_KINDS,
@@ -18,7 +20,6 @@ import {
   destinationFormOfType,
   destinationOf,
   headerErrors,
-  MERGE_LABELS,
   tuningEffect,
   tuningErrors,
   tuningFormOf,
@@ -76,17 +77,19 @@ const CONNECT = [
 ];
 
 /** Add Destination and Edit Destination. A stored secret is never shown: an empty field keeps it. */
-export function DestinationDialog({ held, stale, ctx, save, onClose, onSessionExpired }: {
-  /** The destination as the proxy holds it (the base of the save); null: a new one. After a refused save it is the stored one, not the one that the dialog opened with. */
-  held: Destination | null;
-  /** Set after a refused save: the destination that the dialog opened with, and which secrets another admin changed. The draft stays. */
-  stale?: { origin: Destination; secretsChanged: SecretsChanged };
+export function DestinationDialog({ edit, ctx, save, reread, onClose, onSessionExpired }: {
+  /** What Edit merges onto: the read it opened with and the latest read (one read each: row, version, prints). Null: a new destination. */
+  edit: EditBase<Destination, SectionRead<unknown> | null> | null;
   ctx: DeliveryContext;
-  /** Throws on failure; the dialog shows it. */
-  save: (d: Destination) => Promise<void>;
+  /** Throws on failure; the dialog shows it. `ticks`: the fields whose value of yours replaces the other admin's. */
+  save: (d: Destination, ticks: readonly Tick[]) => Promise<void>;
+  /** Reads the stored destination again after a failed read; answers the sentence to show. */
+  reread: (draft: Destination) => Promise<string | null>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
+  // The latest base; with no fresh read, the row the dialog opened with (Save waits).
+  const held = edit ? (edit.base?.row ?? edit.origin.row) : null;
   const warning = useId();
   const kindsLabel = useId();
   // One id per caption that can hold an error: the field names it in aria-describedby.
@@ -98,12 +101,21 @@ export function DestinationDialog({ held, stale, ctx, save, onClose, onSessionEx
   const errors = destinationErrors(form, held, others, ctx.settings.allowLocal);
   const valid = Object.keys(errors).length === 0;
   const next = destinationOf(form);
-  const effect = valid ? destinationEffect(held, next, ctx) : null;
-  // A field that both admins changed asks a tick before the save replaces the other admin's value.
-  const conflicts = stale && held ? mergeEdit(stale.origin, held, next, { labels: MERGE_LABELS, isSecret: isSecretField, secretsChanged: stale.secretsChanged }).conflicts : [];
-  const [ticked, setTicked] = useState<string[]>([]);
-  const waitsTick = conflicts.some((c) => !ticked.includes(c.path));
-  const s = useSave(() => save(next), onSessionExpired, 'The proxy did not save the destination');
+  // A field that both admins changed asks a tick, given against the current base, before the save replaces the other admin's value.
+  const ticks = useEditTicks(edit, next, DESTINATION_MERGE);
+  // The effect of what the save writes: the draft merged onto the base.
+  const effect = valid ? destinationEffect(held, ticks.merged, ctx) : null;
+  const waitsTick = ticks.waits || ticks.noBase;
+  const s = useSave(() => save(next, ticks.ticks), onSessionExpired, 'The proxy did not save the destination');
+  const [reading, setReading] = useState(false);
+  const readAgain = async () => {
+    setReading(true);
+    try {
+      s.setError(await reread(next));
+    } finally {
+      setReading(false);
+    }
+  };
   const set = <K extends keyof DestinationForm>(k: K, field?: DestinationField) => (value: DestinationForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (field) touch(field);
@@ -237,7 +249,8 @@ export function DestinationDialog({ held, stale, ctx, save, onClose, onSessionEx
         <TextAreaRow label="Exclude" help={bad(err('exclude')) ?? 'A key that matches an exclude pattern is never sent'} mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(err('exclude'))} />
       </BoxedGroup>
       <EffectNote id={warning} effect={effect} />
-      <StaleTicks conflicts={conflicts} ticked={ticked} onChange={setTicked} />
+      <StaleTicks conflicts={ticks.conflicts} ticked={ticks.paths} onChange={ticks.setPaths} />
+      {ticks.noBase && <ReadAgain onPress={() => void readAgain()} isPending={reading} />}
       <DialogStatus busy={s.busy} busyText="Saving the destination…" error={s.error} />
     </ActionDialog>
   );

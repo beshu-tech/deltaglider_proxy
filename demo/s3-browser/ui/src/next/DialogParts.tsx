@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { BoxedGroup, CheckRow } from '../kit/BoxedList';
+import { Button } from '../kit/Button';
 import { Icon } from '../kit/Icon';
 import { dialogBody } from '../kit/Breakable';
 import { splitLinkSegments } from '../linkifyDocUrl';
@@ -69,5 +70,14 @@ export function StaleTicks({ conflicts, ticked, onChange }: { conflicts: Readonl
         />
       ))}
     </BoxedGroup>
+  );
+}
+
+/** The last read of the stored row failed, so Save waits: this reads it again and keeps the draft. */
+export function ReadAgain({ onPress, isPending }: { onPress: () => void; isPending: boolean }) {
+  return (
+    <div className="next-dialog-note next-test-line">
+      <Button onPress={onPress} isPending={isPending}>{isPending ? 'Reading…' : 'Read Again'}</Button>
+    </div>
   );
 }

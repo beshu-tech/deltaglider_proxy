@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { ConfigConflictError } from '../adminApi';
-import { answerNotes, EditGoneError, mergeEdit, ListChangedError, refusedEdit, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
+import { answerNotes, EditGoneError, editWrite, judgeEdit, mergeEdit, ListChangedError, openEdit, rebaseEdit, rebaseOnto, RowBase, tickBase, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
 
 const same = (a: string[], b: string[]) => a.join() === b.join();
 
@@ -99,16 +99,31 @@ test('a warning starts with a capital; a rule that overlaps itself is named once
   expect(answerNotes({ ok: true, warnings: ['the disk is low.'] })).toEqual(['The disk is low']);
 });
 
-describe('mergeEdit and refusedEdit: the base of a dialog after a refused save', () => {
-  const origin = { name: 'd2', url: '__redacted__', events: ['A'], headers: { 'X-Alpha': '__redacted__' } };
-  const draft = { ...origin, headers: { 'X-Alpha': '__redacted__', 'X-Gamma': 'g' } };
+describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', () => {
+  type D = { name: string; url: string; events: string[]; headers: Record<string, string> };
+  const origin: D = { name: 'd2', url: '__redacted__', events: ['A'], headers: { 'X-Alpha': '__redacted__' } };
+  const draft: D = { ...origin, headers: { 'X-Alpha': '__redacted__', 'X-Gamma': 'g' } };
   const opts = { labels: { url: 'URL' }, isSecret: (p: string) => p === 'url' || p.startsWith('headers\u0000') };
-  const refusal = (fresh: unknown) => new ListChangedError('409', fresh);
+  const CHANGED = 'The list changed';
+  const base = (rows: D[], version: string, prints: Map<string, string> | null = null) => RowBase.of<D, string>({ value: rows, version }, 'd2', async () => prints)!;
+  const opened = (prints: Map<string, string> | null = null) => openEdit(base([origin], 'v1', prints));
 
-  test('a refusal carries a fresh read of the list', async () => {
+  test('a refusal carries a fresh read of the list with its version; a failed read carries none', async () => {
     const t = target({ put: vi.fn(async () => { throw new ConfigConflictError('stale', null); }), load: vi.fn(async () => ({ value: ['x'], version: 'v9' })) });
-    await expect(writeList(t, { value: ['a'], version: 'v1' }, (cur) => cur)).rejects.toMatchObject({ fresh: ['x'] });
-    await expect(writeList(t, { value: ['a'], version: 'v1' }, () => null)).rejects.toMatchObject({ fresh: ['x'] });
+    await expect(writeList(t, { value: ['a'], version: 'v1' }, (cur) => cur)).rejects.toMatchObject({ fresh: { value: ['x'], version: 'v9' } });
+    await expect(writeList(t, { value: ['a'], version: 'v1' }, () => null)).rejects.toMatchObject({ fresh: { value: ['x'], version: 'v9' } });
+    const down = target({ put: vi.fn(async () => { throw new ConfigConflictError('stale', null); }), load: vi.fn(async () => { throw new TypeError('down'); }) });
+    await expect(writeList(down, { value: ['a'], version: 'v1' }, (cur) => cur)).rejects.toMatchObject({ fresh: undefined });
+  });
+
+  test('a base is one read: its row, its list and the version of that read, and prints probed with that version', async () => {
+    const printsOf = vi.fn(async (version: string) => new Map([['url', `fp-${version}`]]));
+    const b = RowBase.of<D, string>({ value: [origin], version: 'v7' }, 'd2', printsOf)!;
+    expect(b.row).toEqual(origin);
+    expect(b.list).toEqual({ value: [origin], version: 'v7' });
+    expect(await b.prints).toEqual(new Map([['url', 'fp-v7']]));
+    expect(printsOf).toHaveBeenCalledWith('v7', origin);
+    expect(RowBase.of<D, string>({ value: [], version: 'v7' }, 'd2')).toBeNull();
   });
 
   test('a field that only the other admin changed keeps their value; a field that only you changed is yours; a header map merges by name', () => {
@@ -137,17 +152,58 @@ describe('mergeEdit and refusedEdit: the base of a dialog after a refused save',
     expect(untouched.kept).toEqual(['URL (a secret)']);
   });
 
-  test('the text names fields only, never a value', () => {
-    const server = { ...origin, events: ['B'], url: '__redacted__' };
-    const r = refusedEdit(refusal([server]), origin, draft, 'destination', { ...opts, secretsChanged: new Set(['url']) });
-    expect(r?.row).toEqual(server);
+  test('the text names fields only, never a value, and the secrets that changed come from the prints of the two reads', async () => {
+    const server = { ...origin, events: ['B'] };
+    const r = await rebaseOnto(opened(new Map([['url', 'fp1']])), { value: [server], version: 'v2' }, draft, 'destination', CHANGED, { ...opts, printsOf: async () => new Map([['url', 'fp2']]) });
+    expect(r?.edit.base?.row).toEqual(server);
+    expect(r?.edit.base?.list.version).toBe('v2');
+    expect(r?.edit.secretsChanged).toEqual(new Set(['url']));
     expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Their change stays: URL (a secret), Events. Your changes are kept: save again to add them to the stored destination');
   });
 
-  test('a removed row has no base; an unchanged row or a new row leaves the caller sentence', () => {
-    expect(refusedEdit(refusal([]), origin, draft, 'destination')).toEqual({ row: null, text: 'The destination d2 was removed by another admin, so nothing was saved' });
-    expect(refusedEdit(refusal([origin]), origin, draft, 'destination', opts)).toBeNull();
-    expect(refusedEdit(refusal([origin]), null, draft, 'destination')).toBeNull();
-    expect(refusedEdit(new Error('x'), origin, draft, 'destination')).toBeNull();
+  test('a read that moved only the version (or set a field back) is still the next base, with the caller sentence', async () => {
+    const r = await rebaseOnto(opened(), { value: [origin], version: 'v3' }, draft, 'destination', CHANGED, opts);
+    expect(r?.edit.base?.list.version).toBe('v3');
+    expect(r?.text).toBe('The list changed. Your changes are kept: save again to add them to the stored destination');
+    expect(editWrite(r!.edit, draft, []).base.list.version).toBe('v3');
+  });
+
+  test('nothing moved: null; a removed row keeps the base; an error that is no refusal: null', async () => {
+    const e = opened();
+    expect(await rebaseOnto(e, { value: [origin], version: 'v1' }, draft, 'destination', CHANGED)).toBeNull();
+    expect(await rebaseOnto(e, { value: [], version: 'v2' }, draft, 'destination', CHANGED)).toEqual({ edit: e, text: 'The destination d2 was removed by another admin, so nothing was saved' });
+    expect(await rebaseEdit(e, new Error('x'), draft, 'destination', CHANGED)).toBeNull();
+  });
+
+  test('no fresh read: no base, and Save waits until a read succeeds', async () => {
+    const r = await rebaseEdit(opened(), new ListChangedError('409', undefined), draft, 'destination', CHANGED);
+    expect(r?.edit.base).toBeNull();
+    expect(r?.text).toMatch(/did not load\. Your changes are kept: select Read Again/);
+    expect(judgeEdit(r!.edit, draft, []).waits).toBe(true);
+    expect(() => editWrite(r!.edit, draft, [])).toThrow(/did not load/);
+    const back = await rebaseOnto(r!.edit, { value: [origin], version: 'v1' }, draft, 'destination', CHANGED);
+    expect(back?.edit.base?.list.version).toBe('v1');
+  });
+
+  test('a tick holds only for the base value it was given against: a new value of the field makes it pending again', async () => {
+    const theirs = { ...origin, events: ['B'] };
+    const mine = { ...origin, events: ['C'] };
+    const first = await rebaseOnto(opened(), { value: [theirs], version: 'v2' }, mine, 'destination', CHANGED, opts);
+    const tick = { path: 'events', base: tickBase(first!.edit.base!, 'events', opts) };
+    expect(judgeEdit(first!.edit, mine, [tick], opts).waits).toBe(false);
+    expect(editWrite(first!.edit, mine, [tick], opts).merged.events).toEqual(['C']);
+    const third = await rebaseOnto(first!.edit, { value: [{ ...origin, events: ['D'] }], version: 'v3' }, mine, 'destination', CHANGED, opts);
+    expect(judgeEdit(third!.edit, mine, [tick], opts).pending.map((c) => c.path)).toEqual(['events']);
+    expect(() => editWrite(third!.edit, mine, [tick], opts)).toThrow(/Tick each field/);
+  });
+
+  test('a tick of a secret holds for the read it was given against only', async () => {
+    const typed = { ...origin, url: 'https://new.example/' };
+    const p = { ...opts, printsOf: async (v: string) => new Map([['url', v === 'v1' ? 'fp1' : 'fp2']]) };
+    const first = await rebaseOnto(openEdit(base([origin], 'v1', new Map([['url', 'fp1']]))), { value: [origin], version: 'v2' }, typed, 'destination', CHANGED, p);
+    const tick = { path: 'url', base: tickBase(first!.edit.base!, 'url', opts) };
+    expect(judgeEdit(first!.edit, typed, [tick], opts).waits).toBe(false);
+    const again = await rebaseOnto(first!.edit, { value: [origin], version: 'v3' }, typed, 'destination', CHANGED, p);
+    expect(judgeEdit(again!.edit, typed, [tick], opts).waits).toBe(true);
   });
 });

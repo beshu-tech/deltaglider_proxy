@@ -48,6 +48,7 @@ const NOT_IDENTITY: Record<string, string> = {
   'useDirtySection.ts dirtyListeners': 'subscribers',
   'useDirtySection.ts applyHandlers': 'Apply callbacks of the mounted editors',
   'backendRecovery.ts epoch': 'a counter of the ends of outages, no data of a user',
+  'next/settingWrite.ts reads': 'a counter that numbers each read of a row dialog base, no user data',
   'backendRecovery.ts listeners': 'subscribers',
   'sessionSignal.ts listeners': 'subscribers',
   'hooks/useNow.ts listeners': 'subscribers',

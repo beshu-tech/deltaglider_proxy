@@ -584,7 +584,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       {adding && <AddMembersDialog group={group} users={others} onClose={() => setAdding(false)} onSessionExpired={onSessionExpired} add={(ids) => addMembers(ids, true)} />}
       {renaming && (
         <RenameGroupDialog
-          group={group}
+          group={renaming.held}
           stale={renaming.stale}
           groups={groups.data}
           onClose={() => setRenaming(null)}
