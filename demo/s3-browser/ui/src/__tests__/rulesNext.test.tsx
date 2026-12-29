@@ -130,14 +130,20 @@ test('Delete Rule reads the section again, then uses the delete route: no PUT', 
   expect(puts()).toHaveLength(0);
 });
 
-test('Delete Rule of a rule that changed elsewhere sends no delete', async () => {
+test('Delete Rule of a rule that changed elsewhere sends no delete, names the change, and the next press deletes the stored rule', async () => {
+  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/delete', json({ ok: true }));
+  const deletes = () => http.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/delete'));
   const user = userEvent.setup();
   view('replication');
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Delete Rule…' }));
   stored = { body: { replication: { enabled: true, rules: [{ ...R1, interval: '2h' }] } }, version: 2 };
-  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete Rule' }));
-  expect(await screen.findByText(/The rule changed in another tab/)).toBeInTheDocument();
-  expect(http.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/delete'))).toHaveLength(0);
+  const dialog = await screen.findByRole('alertdialog');
+  await user.click(within(dialog).getByRole('button', { name: 'Delete Rule' }));
+  expect(await within(dialog).findByText(/Another admin changed the rule r1 \(Interval\) after this dialog opened, so nothing was saved\. The dialog shows the stored rule now: press again/)).toBeInTheDocument();
+  expect(deletes()).toHaveLength(0);
+  await user.click(within(dialog).getByRole('button', { name: 'Delete Rule' }));
+  await waitFor(() => expect(deletes()).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 });
 
 /** Run Now of the replication rule r1: the menu item opens a confirmation; the request goes out only after it. */

@@ -290,3 +290,20 @@ test('Delete of a provider that another admin deleted: the confirmation closes w
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Okta Menu' })).toBeNull());
 });
+
+test('R51-1: Delete Rule after another admin changed the rule names it, shows the stored rule, and the next press sends its version', async () => {
+  let rule: Record<string, unknown> = RULE;
+  http.on('GET', `${API}/mappings`, () => json([rule]));
+  http.on('DELETE', `${API}/mappings/7`, (req) => () => (req.headers['if-match'] === `"${rule.version as string}"` ? new Response(null, { status: 204 }) : json({ error: 'stale_version', message: 'changed after you loaded it' }, 409)));
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await menu('Email pattern *@co.com')).getByRole('menuitem', { name: 'Delete Rule…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule?' });
+  rule = { ...RULE, match_value: '*@corp.com', version: 'r2' };
+  await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
+  expect(await within(ask).findByText(/Another admin changed the rule \(Match value\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(ask).toHaveTextContent('Rule "email matches *@corp.com"');
+  await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(http.callsTo('DELETE', `${API}/mappings/7`).map((c) => c.headers['if-match'])).toEqual(['"r1"', '"r2"']);
+});

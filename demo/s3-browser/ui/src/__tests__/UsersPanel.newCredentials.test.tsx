@@ -90,3 +90,21 @@ test('duplicating a user shows the fresh secret until the admin dismisses it', a
   await user.click(await screen.findByRole('button', { name: 'Duplicate user' }));
   await expectSecretModal(user, 'AKCLONE');
 });
+
+test('R51-2: classic Duplicate after another admin changed the source user names it, and the next press sends the stored version', async () => {
+  http.on('POST', '/_/api/admin/users/1/clone', (req) => () => {
+    const src = users.find((u) => u.id === 1) as { version: string };
+    if (req.headers['if-match'] !== `"${src.version}"`) return json({ error: 'stale_version', message: 'changed after you loaded it' }, 409);
+    return json({ id: 3, name: 'dana-copy', access_key_id: 'AKCLONE', enabled: true, created_at: '', permissions: [], group_ids: [], secret_access_key: SECRET });
+  });
+  const user = userEvent.setup();
+  renderWithQuery(<Host />);
+  await user.click(await screen.findByRole('button', { name: /^Duplicate .* with fresh credentials$/ }));
+  await screen.findByRole('button', { name: 'Duplicate user' });
+  users = [{ ...users[0], permissions: [{ id: 9, effect: 'Allow', actions: ['*'], resources: ['*'] }], version: 'u1x' }];
+  await user.click(screen.getByRole('button', { name: 'Duplicate user' }));
+  expect(await screen.findByText(/Another admin changed the user dana \(Permissions\)/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Duplicate user' }));
+  await expectSecretModal(user, 'AKCLONE');
+  expect(http.callsTo('POST', '/_/api/admin/users/1/clone').map((c) => c.headers['if-match'])).toEqual(['"u1"', '"u1x"']);
+});

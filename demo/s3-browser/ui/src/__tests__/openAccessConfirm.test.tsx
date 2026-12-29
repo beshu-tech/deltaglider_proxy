@@ -149,7 +149,7 @@ describe('the YAML import dialogs', () => {
   });
 });
 
-test('setup: the review names the public bucket; Save asks the host and sends the token', async () => {
+test('setup: the review names the public bucket; Save asks the host first and sends the token with its one apply', async () => {
   const change: OpenAccessChange = { token: 'public@feedfacefeedface', before: 'closed', after: 'closed', public: [{ bucket: 'downloads', prefix: '' }] };
   http.on('GET', '/_/api/admin/config', json({
     backends: [], default_backend: null,
@@ -179,5 +179,6 @@ test('setup: the review names the public bucket; Save asks the host and sends th
   await user.click(within(dialog).getByRole('checkbox', { name: /every object in bucket downloads/ }));
   await user.click(apply);
   await waitFor(() => expect(onComplete).toHaveBeenCalled());
-  expect(http.callsTo('POST', '/_/api/admin/config/setup').map((c) => c.headers[HEADER])).toEqual([undefined, change.token]);
+  // R51-3: the tick is asked from the review's refusal, so the one apply request carries the token (no 422 in the console).
+  expect(http.callsTo('POST', '/_/api/admin/config/setup').map((c) => c.headers[HEADER])).toEqual([change.token]);
 });

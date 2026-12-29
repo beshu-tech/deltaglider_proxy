@@ -15,6 +15,10 @@ import {
   cloneGroup,
   cloneUser,
   ConfigConflictError,
+  deleteAuthProvider,
+  deleteGroup,
+  deleteMappingRule,
+  deleteUser,
   getAuthProviders,
   getGroups,
   getMappingRules,
@@ -32,6 +36,7 @@ import {
   type MappingRule,
   type RowRef,
 } from '../adminApi';
+import { RowStale, type Change, type Held } from '../next/heldRow';
 import { Refused } from '../next/retryOffer';
 import type { ListTarget } from '../next/settingWrite';
 import { qk } from './keys';
@@ -87,29 +92,33 @@ async function checked<T>(write: () => Promise<T>): Promise<T> {
 }
 
 const PRESSES = {
-  user: { read: getUsers, save: saveUser, key: qk.users.list(), noun: 'user' },
-  provider: { read: getAuthProviders, save: saveAuthProvider, key: qk.authProviders.list(), noun: 'provider' },
-  group: { read: getGroups, save: saveGroup, key: qk.groups.list(), noun: 'group' },
+  user: { read: getUsers, save: saveUser, remove: deleteUser, key: qk.users.list(), noun: 'user' },
+  provider: { read: getAuthProviders, save: saveAuthProvider, remove: deleteAuthProvider, key: qk.authProviders.list(), noun: 'provider' },
+  group: { read: getGroups, save: saveGroup, remove: deleteGroup, key: qk.groups.list(), noun: 'group' },
+  rule: { read: getMappingRules, save: saveMappingRule, remove: deleteMappingRule, key: qk.groupMappingRules.list(), noun: 'rule' },
 } as const;
+type Press = { read: () => Promise<Shown[]>; save: (qc: QueryClient, row: RowRef, patch: Record<string, unknown>) => Promise<unknown>; remove: (row: RowRef) => Promise<void>; key: readonly unknown[]; noun: string };
+const pressOf = (kind: keyof typeof PRESSES) => PRESSES[kind] as unknown as Press;
 const FIELD_LABELS: Record<string, string> = { issuer_url: 'Issuer URL', client_id: 'Client ID', client_secret: 'Client secret', extra_config: 'Network setting', access_key_id: 'Access key ID', group_ids: 'Groups', member_ids: 'Members', display_name: 'Display name' };
 const fieldLabel = (f: string) => FIELD_LABELS[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ');
 
-/** The fields of a row that differ between two reads, as labels: only what a page shows; a new name is shown, as it is how the page finds the row. */
-function changedFields(shown: object, fresh: object): string[] {
+/** The fields of a row that differ between two reads, with labels: only what a page shows; a new name is shown, as it is how the page finds the row. */
+function changedFields(shown: object, fresh: object): Change[] {
   const [a, b] = [shown as Record<string, unknown>, fresh as Record<string, unknown>];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((f) => !META.includes(f) && f !== 'secret_access_key' && !same(a[f], b[f]))
-    .map((f) => (f === 'name' && typeof b.name === 'string' ? `${fieldLabel(f)}: now ${b.name}` : fieldLabel(f)));
+    .map((f) => ({ path: f, label: f === 'name' && typeof b.name === 'string' ? `${fieldLabel(f)}: now ${b.name}` : fieldLabel(f) }));
 }
 
 /** THE words for one row that another admin changed: "the user u-a (Permissions)", the fields as `changedFields` names them. */
 function changedRow(noun: string, shown: Shown, fresh: Shown | undefined): string {
   const fields = fresh ? changedFields(shown, fresh) : [];
-  return `the ${noun} ${nameOf(shown)}${fields.length > 0 ? ` (${fields.join(', ')})` : ''}`;
+  const name = nameOf(shown);
+  return `the ${noun}${name ? ` ${name}` : ''}${fields.length > 0 ? ` (${fields.map((f) => f.label).join(', ')})` : ''}`;
 }
 
-type Shown = IamUser | AuthProvider | IamGroup;
-const nameOf = (row: Shown) => ('display_name' in row && row.display_name ? row.display_name : row.name);
+type Shown = IamUser | AuthProvider | IamGroup | MappingRule;
+const nameOf = (row: Shown) => ('display_name' in row && row.display_name ? row.display_name : 'name' in row ? row.name : '');
 const AGAIN = 'press again to apply your change';
 
 /** After a 409: the stored rows on the page (or a failed read), and the sentence of what is shown now. */
@@ -126,19 +135,48 @@ const nowText = (rows: unknown, noun: string, again: string) => (rows ? `The pag
  * A refusal puts the stored row on the page and throws a sentence that names what changed; nothing is sent until the admin presses again.
  */
 async function pressRow(qc: QueryClient, kind: keyof typeof PRESSES, shown: Shown, patch: Record<string, unknown>, again = AGAIN): Promise<void> {
-  const k = PRESSES[kind] as unknown as { read: () => Promise<Shown[]>; save: (qc: QueryClient, row: RowRef, patch: Record<string, unknown>) => Promise<unknown>; key: readonly unknown[]; noun: string };
-  const name = nameOf(shown);
-  if (!shown.version) throw new Refused(`The proxy sent the ${k.noun} ${name} with no version, so nothing was saved. Reload the page and press again`);
+  const k = pressOf(kind);
   try {
-    await k.save(qc, { id: shown.id, version: shown.version }, patch);
+    await k.save(qc, refOf(k, shown), patch);
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
-    const rows = await afterRefusal(qc, k.read, k.key);
-    const fresh = rows?.find((r) => r.id === shown.id);
-    if (rows && !fresh) throw new Refused(`The ${k.noun} ${name} was deleted by another admin, so nothing was saved`);
-    throw new Refused(`Another admin changed ${changedRow(k.noun, shown, fresh)} after this page showed it, so nothing was saved. ${nowText(rows, k.noun, again)}`);
+    return refusedRow(qc, k, shown, again);
   }
 }
+
+/** The version of a row the page shows; none: nothing is sent. */
+function refOf(k: Press, shown: Shown): RowRef {
+  if (!shown.version) throw new Refused(`The proxy sent the ${k.noun}${nameOf(shown) ? ` ${nameOf(shown)}` : ''} with no version, so nothing was saved. Reload the page and press again`);
+  return { id: shown.id, version: shown.version };
+}
+
+/** THE refusal of a row press: the stored rows go on the page, and a `RowStale` with the stored row names what changed. */
+async function refusedRow(qc: QueryClient, k: Press, shown: Shown, again: string): Promise<never> {
+  const rows = await afterRefusal(qc, k.read, k.key);
+  const fresh = rows?.find((r) => r.id === shown.id);
+  const name = nameOf(shown);
+  if (rows && !fresh) throw new RowStale(`The ${k.noun}${name ? ` ${name}` : ''} was deleted by another admin, so nothing was saved`, null);
+  const now = fresh ? { row: fresh, version: fresh.version } : { row: shown, version: shown.version };
+  throw new RowStale(`Another admin changed ${changedRow(k.noun, shown, fresh)} after this page showed it, so nothing was saved. ${nowText(rows, k.noun, again)}`, now, fresh ? changedFields(shown, fresh) : []);
+}
+
+type Removable = { user: IamUser; group: IamGroup; provider: AuthProvider; rule: MappingRule };
+
+/** THE delete of a held IAM row: the version of the row the dialog shows; a refusal holds the stored row and names what changed. */
+export async function removeRow<N extends keyof Removable>(qc: QueryClient, kind: N, held: Held<Removable[N]>): Promise<void> {
+  const k = pressOf(kind);
+  const shown = held.row;
+  try {
+    await k.remove(refOf(k, shown));
+  } catch (e) {
+    if (!isStaleVersion(e)) throw e;
+    return refusedRow(qc, k, shown, 'press Delete again');
+  }
+  qc.setQueryData<Shown[]>(k.key, (rows) => rows?.filter((r) => r.id !== shown.id));
+}
+
+/** The delete of a classic row editor: the version of the row it opened; a refusal shows its stale banner (no merge base). */
+export const deleteRowRef = (kind: keyof Removable, row: RowRef) => pressOf(kind).remove(row);
 
 /** Enable or Disable of one user or provider: `pressRow`. */
 export const switchRow = (qc: QueryClient, kind: 'user' | 'provider', shown: IamUser | AuthProvider, patch: { enabled: boolean }) => pressRow(qc, kind, shown, patch);
@@ -177,7 +215,8 @@ const AGAIN_COPY = 'press Duplicate again';
  * THE Duplicate User: the version of the user the page shows, and its groups with the versions the page shows
  * (the copy joins them, so it gets their rules). A refusal puts the stored rows on the page and names what changed.
  */
-export async function duplicateUser(qc: QueryClient, shown: IamUser, name: string): Promise<IamUser> {
+export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: string): Promise<IamUser> {
+  const shown = held.row;
   if (!shown.version) throw new Refused(`The proxy sent the user ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
   // Only versions the page shows: with no cached list there is nothing to send.
   const groups = qc.getQueryData<IamGroup[]>(qk.groups.list()) ?? [];
@@ -190,7 +229,7 @@ export async function duplicateUser(qc: QueryClient, shown: IamUser, name: strin
     if (!isStaleVersion(e)) throw e;
     const [users, fresh] = await Promise.all([afterRefusal(qc, getUsers, qk.users.list()), afterRefusal(qc, getGroups, qk.groups.list())]);
     const now = users?.find((u) => u.id === shown.id);
-    if (users && !now) throw new Refused(`The user ${shown.name} was deleted by another admin, so nothing was saved`);
+    if (users && !now) throw new RowStale(`The user ${shown.name} was deleted by another admin, so nothing was saved`, null);
     const was = new Set(shown.group_ids ?? []);
     const moved = [...new Set([...was, ...(now?.group_ids ?? [])])].filter((id) => now && was.has(id) !== (now.group_ids ?? []).includes(id));
     const stale = refs.filter((r) => fresh && fresh.find((g) => g.id === r.id)?.version !== r.version).map((r) => r.id);
@@ -202,12 +241,14 @@ export async function duplicateUser(qc: QueryClient, shown: IamUser, name: strin
     };
     const what = [...(now && now.version !== shown.version ? [changedRow('user', shown, now)] : []), ...[...new Set([...moved, ...stale])].map(groupRow)];
     const who = what.length > 0 ? what.join(', ') : `the user ${shown.name} or its groups`;
-    throw new Refused(`Another admin changed ${who} after this page showed it, so nothing was saved. ${nowText(users && fresh, 'users and groups', AGAIN_COPY)}`);
+    const row = now ?? shown;
+    throw new RowStale(`Another admin changed ${who} after this page showed it, so nothing was saved. ${nowText(users && fresh, 'users and groups', AGAIN_COPY)}`, { row, version: row.version }, now ? changedFields(shown, now) : []);
   }
 }
 
 /** THE Duplicate Group: the version of the group the page shows, and its members as the page shows them when the copy gets them. */
-export async function duplicateGroup(qc: QueryClient, shown: IamGroup, name: string, copyMembers: boolean): Promise<IamGroup> {
+export async function duplicateGroup(qc: QueryClient, held: Held<IamGroup>, name: string, copyMembers: boolean): Promise<IamGroup> {
+  const shown = held.row;
   if (!shown.version) throw new Refused(`The proxy sent the group ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
   try {
     return await cloneGroup(shown, { name, ...(copyMembers ? { member_ids: shown.member_ids } : {}) });
@@ -215,8 +256,9 @@ export async function duplicateGroup(qc: QueryClient, shown: IamGroup, name: str
     if (!isStaleVersion(e)) throw e;
     const rows = await afterRefusal(qc, getGroups, qk.groups.list());
     const fresh = rows?.find((g) => g.id === shown.id);
-    if (rows && !fresh) throw new Refused(`The group ${shown.name} was deleted by another admin, so nothing was saved`);
-    throw new Refused(`Another admin changed ${changedRow('group', shown, fresh)} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`);
+    if (rows && !fresh) throw new RowStale(`The group ${shown.name} was deleted by another admin, so nothing was saved`, null);
+    const row = fresh ?? shown;
+    throw new RowStale(`Another admin changed ${changedRow('group', shown, fresh)} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`, { row, version: row.version }, fresh ? changedFields(shown, fresh) : []);
   }
 }
 

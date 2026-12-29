@@ -81,3 +81,11 @@ export async function confirmLoop<R>(send: (confirm: ConfirmHeaders | undefined)
 export async function withStorageConfirm<R>(send: (confirm: ConfirmHeaders | undefined) => Promise<R>, base?: ConfirmHeaders): Promise<R> {
   return (await confirmLoop(send, base)).answer;
 }
+
+/** The ticks of a refusal the page already holds (a dry run's), asked before the write so its first request carries them. Undefined: nothing to ask; null: cancelled. */
+export async function confirmFirst(refusal: unknown): Promise<ConfirmHeaders | undefined | null> {
+  const ask = askOf(refusal);
+  if (!ask || !asker) return undefined;
+  const said = await asker(ask);
+  return said ? confirmed(undefined, said) : null;
+}

@@ -54,7 +54,10 @@ import { FilterField } from './ListParts';
 import { leafCaption, ruleHref, settingsHref, verifyHref } from './settingsNav';
 import { VerifyPage } from './VerifyPage';
 import { verifyInQuery } from './verifyPageView';
-import { byName, EditGoneError, ListChangedError, openEdit, readRowAgain, RowBase, saveRow, sectionListTarget, throwIfRefused, writeList, type EditBase, type RowWrite, type Tick, type Versioned } from './settingWrite';
+import { byName, checkListRow, EditGoneError, ListChangedError, openEdit, readRowAgain, RowBase, saveRow, sectionListTarget, throwIfRefused, writeList, type EditBase, type RowWrite, type Tick, type Versioned } from './settingWrite';
+import { HeldDialog } from './HeldDialog';
+import type { Held } from './heldRow';
+import { useHeldRow } from './useHeldRow';
 import { useRowDialog } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { withParams } from '../nextUi';
@@ -164,6 +167,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const [opened, setOpened] = useState<RowBase<Rule, Read> | null>(null);
   const [tickOpen, setTickOpen] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
+  // Delete Rule: the press checks the rule that the dialog shows; a refusal holds the stored one.
+  const deleting = useHeldRow<Rule, RowBase<Rule, Read>>();
   const [preview, setPreview] = useState<{ id: string; name: string; run: boolean; rule: Rule } | null>(null);
   const [history, setHistory] = useState<{ id: string; name: string } | null>(null);
   const [runs, setRuns] = useState<Record<string, RunState | null>>({});
@@ -356,26 +361,32 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
           await done();
         }, 'The proxy did not stop the run'),
     });
-  const askDelete = (rule: Rule) =>
-    setAsk({
-      title: 'Delete Rule?',
-      verb: 'Delete Rule',
-      busy: 'Deleting…',
-      target: { kind: 'Rule', name: rule.name },
-      text: deleteRuleText(kind),
-      destructive: true,
-      work: () =>
-        attempt(async () => {
-          // The delete route takes no version: a fresh read must still show the rule the user saw.
-          await sameAsStored(kind, rule, stored).catch(async (e: unknown) => {
-            await done();
-            throw e;
-          });
-          await runJobAction(jobId(kind, rule.name), 'delete');
-          toast({ title: `Rule ${rule.name} deleted` });
-          await done();
-        }, 'The proxy did not delete the rule'),
-    });
+  const askDelete = (rule: Rule) => {
+    const base = RowBase.of({ value: rules, version: data }, byName<Rule>(rule.name));
+    if (base) deleting.open(base.row, base, undefined);
+  };
+  /** The delete route takes no version: a fresh read must still show the rule that the dialog shows. */
+  const pressDelete = async (h: Held<Rule, RowBase<Rule, Read>>) => {
+    try {
+      await checkListRow(rowWrite, h);
+      await runJobAction(jobId(kind, h.row.name), 'delete');
+    } finally {
+      await done();
+    }
+    toast({ title: `Rule ${h.row.name} deleted` });
+  };
+  const deleteFailed = (e: unknown): string | null => {
+    if (isSessionExpired(e)) {
+      onSessionExpired();
+      return null;
+    }
+    if (isGone(e)) {
+      deleting.close();
+      toast(failureToast(failureSentence(e, 'The proxy did not delete the rule')));
+      return null;
+    }
+    return failureSentence(e, 'The proxy did not delete the rule');
+  };
   const setSwitch = (value: boolean) => {
     const lines = value ? switchOnEffect(kind, rules, new Map([...rows].map(([k, r]) => [k, { next_due_at: r.next_due_at, status: r.status }])), { tick, now, encrypts }) : [];
     if (lines.length === 0) {
@@ -553,6 +564,12 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         />
       )}
       {history && <RuleHistoryDialog kind={kind} id={history.id} name={history.name} onClose={() => setHistory(null)} />}
+      <HeldDialog
+        held={deleting}
+        spec={(rule) => ({ title: 'Delete Rule?', verb: 'Delete Rule', busy: 'Deleting…', target: { kind: 'Rule', name: rule.name }, destructive: true, body: <p>{`${deleteRuleText(kind)}.`}</p> })}
+        onAction={pressDelete}
+        options={{ gone: (message) => toast(failureToast(message)), fail: deleteFailed }}
+      />
       <Dialog isOpen={ask !== null} title={ask?.title ?? ''} actionLabel={ask?.verb ?? ''} destructive={ask?.destructive ?? false} target={ask?.target ?? { kind: 'Rule', name: '' }} busyLabel={ask?.busy ?? ''} onCancel={() => setAsk(null)} onAction={confirm}>
         {[ask?.text ?? ''].flat().map((t) => <p key={t}>{t.endsWith('.') ? t : `${t}.`}</p>)}
       </Dialog>

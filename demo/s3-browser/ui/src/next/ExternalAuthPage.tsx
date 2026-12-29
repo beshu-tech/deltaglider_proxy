@@ -4,12 +4,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   createAuthProvider,
   createMappingRule,
-  deleteAuthProvider,
-  deleteMappingRule,
   previewMapping,
   syncMemberships,
   testAuthProvider,
-  isStaleVersion,
   type AuthProvider,
   type MappingRule,
 } from '../adminApi';
@@ -20,14 +17,15 @@ import { oauthCallbackUrl } from '../oauthCallback';
 import { useAuthProviders } from '../queries/authProviders';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
-import { iamRowRead, iamRowTarget, switchRow } from '../queries/rowWrites';
-import { Refused } from './retryOffer';
+import { iamRowRead, iamRowTarget, removeRow, switchRow } from '../queries/rowWrites';
+import { HeldDialog } from './HeldDialog';
+import type { Held } from './heldRow';
+import { useHeldRow } from './useHeldRow';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { useGroupMappingRules } from '../queries/mappingRules';
 import { ActionRow, BoxedGroup, EmptyRow, EntryRow, PropertyRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
-import { Dialog, type DialogTarget } from '../kit/Dialog';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
@@ -64,7 +62,8 @@ import { WriteBanner } from './WriteBanner';
 // A dialog holds what Edit merges onto (null: a new item).
 type Edit<T extends object> = { edit: EditBase<T, string | null> | null } | null;
 const IAM_CHANGED = 'It changed in another tab or by another admin, so nothing was saved';
-type Ask = { kind: 'disable' | 'delete'; p: AuthProvider } | { kind: 'deleteRule'; r: MappingRule } | null;
+/** What a confirm press does to the held provider. */
+type ProviderAction = 'disable' | 'delete';
 
 const GROUPS_HREF = settingsHref({ page: 'groups' });
 
@@ -92,7 +91,9 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const providerEdit = providerDialog.state;
   const ruleDialog = useRowDialog<NonNullable<Edit<MappingRule>>>();
   const ruleEdit = ruleDialog.state;
-  const [ask, setAsk] = useState<Ask>(null);
+  // Disable and Delete send the row the dialog holds; a refusal holds the stored row.
+  const providerAsk = useHeldRow<AuthProvider, unknown, ProviderAction>();
+  const ruleAsk = useHeldRow<MappingRule>();
   const [signInQ, setSignInQ] = useState('');
   const [email, setEmail] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
@@ -164,29 +165,37 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       )
       .then((ok) => ok && toast({ title: `Sign-in with ${providerLabel(p)} enabled` }));
 
-  /** The work of a confirmation: null when done, else what went wrong (the dialog stays open with it). */
-  const confirmWork = async (): Promise<string | null> => {
-    if (!ask) return null;
-    try {
-      if (ask.kind === 'deleteRule') await deleteMappingRule(ask.r);
-      else if (ask.kind === 'disable') await switchRow(qc, 'provider', ask.p, { enabled: false });
-      else await deleteAuthProvider(ask.p);
-      setAsk(null);
-      toast({ title: ask.kind === 'deleteRule' ? 'Rule deleted' : ask.kind === 'disable' ? `Sign-in with ${providerLabel(ask.p)} disabled` : `Provider ${providerLabel(ask.p)} deleted` });
-      await refetch();
-      return null;
-    } catch (e) {
-      if (isStaleVersion(e)) void refetch();
-      if (isGone(e) || (ask.kind === 'disable' && e instanceof Refused)) {
-        // Deleted elsewhere, or a disable refused for a newer row: the dialog closes with the sentence.
-        setAsk(null);
-        failed(e, 'The proxy did not save the change');
-        return null;
-      }
-      if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not save the change');
-      onSessionExpired();
+  /** A failed confirm press: the sentence the dialog shows, or null when it closed. */
+  const pressFailed = (close: () => void) => (e: unknown): string | null => {
+    if (isGone(e)) {
+      close();
+      failed(e, 'The proxy did not save the change');
       return null;
     }
+    if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not save the change');
+    onSessionExpired();
+    return null;
+  };
+  const gone = (message: string) => {
+    void refetch();
+    toast(failureToast(message));
+  };
+  const pressProvider = async (h: Held<AuthProvider>, action: ProviderAction) => {
+    try {
+      if (action === 'disable') await switchRow(qc, 'provider', h.row, { enabled: false });
+      else await removeRow(qc, 'provider', h);
+    } finally {
+      await refetch();
+    }
+    toast({ title: action === 'disable' ? `Sign-in with ${providerLabel(h.row)} disabled` : `Provider ${providerLabel(h.row)} deleted` });
+  };
+  const pressRule = async (h: Held<MappingRule>) => {
+    try {
+      await removeRow(qc, 'rule', h);
+    } finally {
+      await refetch();
+    }
+    toast({ title: 'Rule deleted' });
   };
 
   const check = async () => {
@@ -222,19 +231,11 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             { id: 'edit', label: 'Edit Provider…', onAction: () => providerDialog.open({ edit: openRow(iamRowRead('provider', p), byId(p.id), {}) }) },
             { id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) },
           ],
-          [p.enabled ? { id: 'disable', label: 'Disable Provider…', onAction: () => setAsk({ kind: 'disable', p }) } : { id: 'enable', label: 'Enable Provider', onAction: () => enable(p) }],
-          [{ id: 'delete', label: 'Delete Provider…', onAction: () => setAsk({ kind: 'delete', p }) }],
+          [p.enabled ? { id: 'disable', label: 'Disable Provider…', onAction: () => providerAsk.open(p, p.version, 'disable') } : { id: 'enable', label: 'Enable Provider', onAction: () => enable(p) }],
+          [{ id: 'delete', label: 'Delete Provider…', onAction: () => providerAsk.open(p, p.version, 'delete') }],
         ];
 
   const nothing = all.length === 0 && ruleList.length === 0 && people.length === 0;
-  const askText =
-    ask === null ? '' : ask.kind === 'deleteRule' ? deleteRuleText(ask.r, groupList, all) : ask.kind === 'disable' ? disableProviderText(ask.p, all) : deleteProviderText(ask.p, all, ruleList, people);
-  const askTitle =
-    ask === null ? '' : ask.kind === 'deleteRule' ? 'Delete Rule?' : ask.kind === 'disable' ? `Disable ${providerLabel(ask.p)}?` : `Delete Provider ${providerLabel(ask.p)}?`;
-  const askTarget: DialogTarget =
-    ask === null ? { kind: 'Provider', name: '' } : ask.kind === 'deleteRule' ? { kind: 'Rule', name: `"${ruleSubject(ask.r)}"` } : { kind: 'Provider', name: providerLabel(ask.p) };
-  const askVerb = ask?.kind === 'disable' ? 'Disable Provider' : ask?.kind === 'delete' ? 'Delete Provider' : 'Delete Rule';
-
   return (
     <>
       {banner}
@@ -287,7 +288,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
                         icon="more"
                         sections={[[
                           { id: 'edit', label: 'Edit Rule…', onAction: () => ruleDialog.open({ edit: openRow(iamRowRead('rule', r), byId(r.id), {}) }) },
-                          { id: 'delete', label: 'Delete Rule…', onAction: () => setAsk({ kind: 'deleteRule', r }) },
+                          { id: 'delete', label: 'Delete Rule…', onAction: () => ruleAsk.open(r, r.version) },
                         ]]}
                       />
                     )
@@ -388,9 +389,25 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           }}
         />
       )}
-      <Dialog isOpen={ask !== null} title={askTitle} actionLabel={askVerb} busyLabel="Saving…" destructive target={askTarget} onCancel={() => setAsk(null)} onAction={confirmWork}>
-        <p>{askText}</p>
-      </Dialog>
+      <HeldDialog
+        held={providerAsk}
+        spec={(p, action) => ({
+          title: action === 'disable' ? `Disable ${providerLabel(p)}?` : `Delete Provider ${providerLabel(p)}?`,
+          verb: action === 'disable' ? 'Disable Provider' : 'Delete Provider',
+          busy: 'Saving…',
+          destructive: true,
+          target: { kind: 'Provider', name: providerLabel(p) },
+          body: <p>{action === 'disable' ? disableProviderText(p, all) : deleteProviderText(p, all, ruleList, people)}</p>,
+        })}
+        onAction={pressProvider}
+        options={{ gone, fail: pressFailed(providerAsk.close) }}
+      />
+      <HeldDialog
+        held={ruleAsk}
+        spec={(r) => ({ title: 'Delete Rule?', verb: 'Delete Rule', busy: 'Saving…', destructive: true, target: { kind: 'Rule', name: `"${ruleSubject(r)}"` }, body: <p>{deleteRuleText(r, groupList, all)}</p> })}
+        onAction={pressRule}
+        options={{ gone, fail: pressFailed(ruleAsk.close) }}
+      />
     </>
   );
 }

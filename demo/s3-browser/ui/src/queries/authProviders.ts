@@ -12,12 +12,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getAuthProviders,
   createAuthProvider,
-  deleteAuthProvider,
   type AuthProvider,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
-import { saveAuthProvider } from './rowWrites';
+import { deleteRowRef, saveAuthProvider } from './rowWrites';
 
 export function useAuthProviders() {
   return useQuery({
@@ -63,7 +62,7 @@ export function useDeleteAuthProvider() {
   const qc = useQueryClient();
   const invalidate = useInvalidateAuthProviders();
   return useMutation<void, Error, RowRef>({
-    mutationFn: deleteAuthProvider,
+    mutationFn: (row: RowRef) => deleteRowRef('provider', row),
     // Also after a refusal (the provider may be gone): its mapping rules and linked identities go with it.
     onSettled: () => {
       invalidate();

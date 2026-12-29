@@ -8,6 +8,7 @@ import { ToastProvider } from '../kit/Toast';
 import { GroupsList } from '../next/GroupsPage';
 import { UsersList } from '../next/UsersPage';
 import { json, mockFetch } from '../test/fetchMock';
+import { mintHeld } from '../next/heldRow';
 import { useCloneUser } from '../queries/users';
 import { renderHookWithQuery, renderWithQuery } from '../test/render';
 
@@ -152,9 +153,42 @@ test('Duplicate User with no group list on the page is refused and sends nothing
   const { result } = renderHookWithQuery(() => useCloneUser());
   let error: unknown;
   await act(async () => {
-    error = await result.current.mutateAsync({ user: CI, name: 'ci-uploader-copy' }).catch((e: unknown) => e);
+    error = await result.current.mutateAsync({ user: mintHeld(CI, CI.version), name: 'ci-uploader-copy' }).catch((e: unknown) => e);
   });
   expect(String(error)).toMatch(/The page does not show every group of the user ci-uploader, so nothing was saved/);
   expect(userClones()).toHaveLength(0);
   expect(http.callsTo('GET', GROUPS)).toHaveLength(0);
+});
+
+// R51-1: Delete holds the row the dialog shows; a refusal holds the stored row, names the change, and the next press sends its version.
+test('R51-1: Delete User after another admin changed the user names it, and the next press sends the stored version', async () => {
+  http.on('DELETE', `${USERS}/4`, (req) => () => (req.headers['if-match'] === `"${(store.users.find((u) => u.id === 4) as typeof DANA).version}"` ? new Response(null, { status: 204 }) : STALE()));
+  const user = userEvent.setup();
+  users();
+  await user.click(await screen.findByRole('button', { name: 'dana Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete User…' }));
+  const dialog = await screen.findByRole('alertdialog', { name: 'Delete User dana?' });
+  store.users = [CI, { ...DANA, enabled: false, version: 'u4x' }];
+  await user.click(within(dialog).getByRole('button', { name: 'Delete User' }));
+  expect(await within(dialog).findByText(/Another admin changed the user dana \(Enabled\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Delete User' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(http.callsTo('DELETE', `${USERS}/4`).map((c) => c.headers['if-match'])).toEqual(['"u4"', '"u4x"']);
+});
+
+test('R51-1: Delete Group after another admin changed the group names it, and the next press sends the stored version', async () => {
+  http.on('DELETE', `${GROUPS}/2`, (req) => () => (req.headers['if-match'] === `"${(store.groups.find((x) => x.id === 2) as ReturnType<typeof g>).version}"` ? new Response(null, { status: 204 }) : STALE()));
+  const user = userEvent.setup();
+  groups();
+  await user.click(await screen.findByRole('button', { name: 'Ops Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete Group…' }));
+  const dialog = await screen.findByRole('alertdialog', { name: 'Delete Group Ops?' });
+  store.groups = [g(1, 'Engineering', [3]), { ...g(2, 'Ops', [4]), version: 'g2x' }];
+  await user.click(within(dialog).getByRole('button', { name: 'Delete Group' }));
+  expect(await within(dialog).findByText(/Another admin changed the group Ops \(Members\)/)).toBeInTheDocument();
+  // The words follow the stored group: it has a member now.
+  expect(dialog).toHaveTextContent(/1 member/);
+  await user.click(within(dialog).getByRole('button', { name: 'Delete Group' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(http.callsTo('DELETE', `${GROUPS}/2`).map((c) => c.headers['if-match'])).toEqual(['"g2"', '"g2x"']);
 });

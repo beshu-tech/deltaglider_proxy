@@ -2,8 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { createGroup, deleteGroup, type IamGroup, type IamPermission } from '../adminApi';
-import { isStaleVersion, type RowRef } from '../adminApi';
+import { createGroup, type IamGroup, type IamPermission } from '../adminApi';
+import type { RowRef } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
 import { isGone } from '../adminFailure';
@@ -12,7 +12,10 @@ import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, changeMembers, saveGroup } from '../queries/rowWrites';
+import { iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, changeMembers, removeRow, saveGroup } from '../queries/rowWrites';
+import { HeldDialog } from './HeldDialog';
+import type { Held } from './heldRow';
+import { useHeldRow, type HeldRow } from './useHeldRow';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
 import { listCount } from '../utils';
@@ -20,7 +23,6 @@ import { RelativeTime } from '../components/RelativeTime';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, EntryRow, PropertyRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
-import { Dialog } from '../kit/Dialog';
 import { NO_VALUE, type MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
@@ -77,48 +79,39 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
   );
 }
 
-/** Delete Group asks first: the members lose its rules, and a new group would have another id. */
-function DeleteGroupDialog({ group, onCancel, onDelete }: { group: IamGroup | null; onCancel: () => void; onDelete: (g: IamGroup) => Promise<string | null> }) {
-  return (
-    <Dialog
-      isOpen={group !== null}
-      title={`Delete Group ${group?.name ?? ''}?`}
-      actionLabel="Delete Group"
-      busyLabel="Deleting…"
-      destructive
-      target={{ kind: 'Group', name: group?.name ?? '' }}
-      onCancel={onCancel}
-      onAction={() => (group ? onDelete(group) : undefined)}
-    >
-      <p>{group ? deleteGroupText(group) : ''}</p>
-    </Dialog>
-  );
-}
-
-/** The work of Delete Group: null when done, else what went wrong (the dialog stays open with it). */
-function useDeleteGroupWork(onSessionExpired: () => void, after: (g: IamGroup) => void) {
+/** Delete Group asks first: the members lose its rules, and a new group would have another id. Its words follow the held group. */
+function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<IamGroup, unknown, void>; onSessionExpired: () => void; after: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  return async (g: IamGroup): Promise<string | null> => {
+  const remove = async (h: Held<IamGroup>) => {
     try {
-      await deleteGroup(g);
-      after(g);
+      await removeRow(qc, 'group', h);
+    } finally {
       void refetchIam(qc);
-      toast({ title: `Group ${g.name} deleted` });
-      return null;
-    } catch (e) {
-      if (isStaleVersion(e) || isGone(e)) void refetchIam(qc);
-      // Deleted elsewhere: the sentence, the dialog or page closes, the row goes.
-      if (isGone(e)) {
-        after(g);
-        toast(failureToast(failureSentence(e, 'The proxy did not delete the group')));
-        return null;
-      }
-      if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not delete the group');
-      onSessionExpired();
+    }
+    after();
+    toast({ title: `Group ${h.row.name} deleted` });
+  };
+  const fail = (e: unknown): string | null => {
+    // Deleted elsewhere: the sentence, the dialog or page closes, the row goes.
+    if (isGone(e)) {
+      held.close();
+      after();
+      toast(failureToast(failureSentence(e, 'The proxy did not delete the group')));
       return null;
     }
+    if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not delete the group');
+    onSessionExpired();
+    return null;
   };
+  return (
+    <HeldDialog
+      held={held}
+      spec={(group) => ({ title: `Delete Group ${group.name}?`, verb: 'Delete Group', busy: 'Deleting…', destructive: true, target: { kind: 'Group', name: group.name }, body: <p>{deleteGroupText(group)}</p> })}
+      onAction={remove}
+      options={{ gone: (message) => (after(), toast(failureToast(message))), fail }}
+    />
+  );
 }
 
 /** Settings › Groups: a filtered, sorted table of the groups; New Group… is in the top bar. */
@@ -133,10 +126,10 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
   useSessionExpiredOn(groups.error, onSessionExpired);
   const phone = useIsNarrow(BREAKPOINT.phone);
-  const [deleting, setDeleting] = useState<IamGroup | null>(null);
-  const [duplicating, setDuplicating] = useState<IamGroup | null>(null);
+  // Delete and Duplicate send the group the dialog holds; a refusal holds the stored group.
+  const deleting = useHeldRow<IamGroup>();
+  const duplicating = useHeldRow<IamGroup>();
   const copyGroup = useCloneGroup();
-  const remove = useDeleteGroupWork(onSessionExpired, () => setDeleting(null));
   const { q, sort } = parseGroupsQuery(search);
   const all = useMemo(() => groups.data ?? [], [groups.data]);
   const rows = useMemo(() => visibleGroups(all, q, sort), [all, q, sort]);
@@ -144,24 +137,22 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
   const setQuery = (next: { q?: string; sort?: typeof sort }) =>
     navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: groupSortValue(next.sort ?? sort) || null }), { replace: true });
 
-  const duplicate = async (g: IamGroup, name: string, copyMembers: boolean): Promise<string | null> => {
-    try {
-      const copy = await copyGroup.mutateAsync({ group: g, name, copyMembers });
-      setDuplicating(null);
-      toast({ title: `Group ${copy.name} created` });
-      navigate(groupHref(copy.name));
-      return null;
-    } catch (e) {
-      if (isSessionExpired(e)) {
-        onSessionExpired();
-        return null;
-      }
-      // A refusal put the stored rows on the page: the next press sends them.
-      const now = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((r) => r.id === g.id);
-      if (now && now !== g) setDuplicating(now);
-      return failureSentence(e, 'The proxy did not duplicate the group');
-    }
-  };
+  const duplicate = (name: string, copyMembers: boolean) =>
+    duplicating.press(
+      async (h) => {
+        const copy = await copyGroup.mutateAsync({ group: h, name, copyMembers });
+        toast({ title: `Group ${copy.name} created` });
+        navigate(groupHref(copy.name));
+      },
+      {
+        gone: (message) => (void refetchIam(qc), toast(failureToast(message))),
+        fail: (e) => {
+          if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not duplicate the group');
+          onSessionExpired();
+          return null;
+        },
+      },
+    );
 
   const columns: Column<IamGroup, GroupColumn | 'description' | 'rules' | 'menu'>[] = [
     {
@@ -206,7 +197,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
             labelHidden: true,
             control: true,
             render: (g: IamGroup) => {
-              const sections: MenuEntry[][] = [[{ id: 'duplicate', label: 'Duplicate Group…', onAction: () => setDuplicating(g) }, { id: 'delete', label: 'Delete Group…', onAction: () => setDeleting(g) }]];
+              const sections: MenuEntry[][] = [[{ id: 'duplicate', label: 'Duplicate Group…', onAction: () => duplicating.open(g, g.version) }, { id: 'delete', label: 'Delete Group…', onAction: () => deleting.open(g, g.version) }]];
               return <MenuButton label={`${g.name} Menu`} icon="more" sections={sections} />;
             },
           },
@@ -273,17 +264,17 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
           }}
         />
       )}
-      {duplicating && !readOnly && (
+      {duplicating.state && !readOnly && (
         <DuplicateDialog
           noun="group"
-          source={duplicating.name}
+          source={duplicating.state.held.row.name}
           existing={all.map((g) => g.name)}
-          members={duplicating.member_ids.length}
-          onConfirm={(name, copyMembers) => duplicate(duplicating, name, copyMembers)}
-          onCancel={() => setDuplicating(null)}
+          members={duplicating.state.held.row.member_ids.length}
+          onConfirm={duplicate}
+          onCancel={duplicating.close}
         />
       )}
-      <DeleteGroupDialog group={deleting} onCancel={() => setDeleting(null)} onDelete={remove} />
+      <DeleteGroupDialog held={deleting} onSessionExpired={onSessionExpired} after={() => undefined} />
     </>
   );
 }
@@ -344,7 +335,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const [adding, setAdding] = useState(false);
   const renameDialog = useRowDialog<{ edit: EditBase<IamGroup, string | null> }>();
   const renaming = renameDialog.state;
-  const [deleting, setDeleting] = useState(false);
+  const deleting = useHeldRow<IamGroup>();
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
   const [memberQ, setMemberQ] = useState('');
   const memberNote = useId();
@@ -379,17 +370,14 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     'The proxy did not save the description',
   );
   // Renamed by another admin: the address follows once no dialog is open (an open one shows the refusal line).
-  const renamedTo = group && group.name !== name && group.name !== ownName.current && !adding && !ruleEdit && !renaming && !deleting ? group.name : null;
+  const renamedTo = group && group.name !== name && group.name !== ownName.current && !adding && !ruleEdit && !renaming && !deleting.state ? group.name : null;
   useEffect(() => {
     if (renamedTo === null) return;
     toast({ title: `Group ${name} was renamed to ${renamedTo} by another admin` });
     navigate(groupHref(renamedTo), { replace: true });
   }, [renamedTo, name, navigate, toast]);
-  const remove = useDeleteGroupWork(onSessionExpired, () => {
-    setDeleting(false);
-    // Back must not land on the page of a deleted group.
-    navigate(LIST_HREF, { replace: true });
-  });
+  // Back must not land on the page of a deleted group.
+  const afterDelete = () => navigate(LIST_HREF, { replace: true });
 
   if (groups.isLoading) return <LoadingState label="Loading the group" heading={name} />;
   if (!groups.data) return <LoadFailed level={1} error={groups.error} onRetry={() => void groups.refetch()} />;
@@ -559,7 +547,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
 
       {!readOnly && (
         <BoxedGroup level={2}>
-          <ActionRow label="Delete Group…" destructive onPress={() => setDeleting(true)} />
+          <ActionRow label="Delete Group…" destructive onPress={() => deleting.open(group, group.version)} />
         </BoxedGroup>
       )}
 
@@ -624,7 +612,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
           }}
         />
       )}
-      <DeleteGroupDialog group={deleting ? group : null} onCancel={() => setDeleting(false)} onDelete={remove} />
+      <DeleteGroupDialog held={deleting} onSessionExpired={onSessionExpired} after={afterDelete} />
     </>
   );
 }

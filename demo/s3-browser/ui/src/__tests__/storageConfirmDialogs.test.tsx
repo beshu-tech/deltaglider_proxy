@@ -188,7 +188,7 @@ async function toReview(onComplete: () => void) {
 
 const SETUP_OK = { persisted: false, requires_restart: false, changes: [], bootstrap_keys_sign: true };
 
-test('setup: the review lists the rows; Save asks the host and sends the setup again with all@', async () => {
+test('setup: the review lists the rows; Save asks the host first and sends the setup with all@', async () => {
   setupConfig();
   // The dry run refused only for rows runs again with all@ (nothing applies), so the other checks run before "ready".
   http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ ok: true, ...SETUP_OK })));
@@ -204,7 +204,8 @@ test('setup: the review lists the rows; Save asks the host and sends the setup a
   await user.click(within(dialog).getByRole('button', { name: 'Apply' }));
   await waitFor(() => expect(onComplete).toHaveBeenCalled());
   const sent = http.callsTo('POST', '/_/api/admin/config/setup');
-  expect(sent.map((c) => c.headers[HEADER])).toEqual([undefined, ALL]);
+  // R51-3: the ticks are asked from the review's refusal, so the one apply request carries all@.
+  expect(sent.map((c) => c.headers[HEADER])).toEqual([ALL]);
   expect(http.callsTo('POST', '/_/api/admin/config/setup/validate').map((c) => c.headers[HEADER])).toEqual([undefined, ALL]);
 });
 

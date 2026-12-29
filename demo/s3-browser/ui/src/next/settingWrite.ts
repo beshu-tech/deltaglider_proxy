@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, getSectionVersioned, SectionRead, SectionVersionMissingError, type SectionApplyResponse, type SectionName } from '../adminApi';
 import { applySection, persistFailureText } from '../applySection';
 import { Refused } from './retryOffer';
+import { RowStale, type Change, type Held } from './heldRow';
 import { fieldSentence } from './usersView';
 import { LINKED_FIELDS, MERGE_UNITS, unitOf, WHOLE_FIELDS } from '../mergeUnits';
 
@@ -564,4 +565,55 @@ export function sectionListTarget<V, Wire>(qc: QueryClient, section: SectionName
     },
     same,
   };
+}
+
+/** How a page writes one row of a list from a confirm press (`pressListRow`, `checkListRow`). */
+export interface HeldListWrite<R extends object, K> extends RebaseOptions<R, K> {
+  target: ListTarget<R[], K>;
+  noun: string;
+  /** The sentence when the list moved but no field of the row did. */
+  changed: string;
+}
+
+/** The fields of a row that differ between two reads, with their labels; a secret by its prints (null prints: each secret may have changed). */
+async function changesOf<R extends object, K>(how: HeldListWrite<R, K>, before: RowBase<R, K>, after: RowBase<R, K>): Promise<Change[]> {
+  const labels = how.labels ?? {};
+  const isSecret = (path: string) => how.isSecret?.(path) ?? false;
+  const [a, b] = [leaves(before.row), leaves(after.row)];
+  const secrets = changedSecrets(...(await Promise.all([before.prints, after.prints])));
+  const paths = [...new Set([...a.keys(), ...b.keys()])];
+  const moved = paths.filter((p) => !same(a.get(p), b.get(p)) || (isSecret(p) && (secrets ? secrets.has(p) : true)));
+  return moved.map((path) => ({ path, label: isSecret(path) ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels) }));
+}
+
+/** THE refusal of a held list row: the row in the read after it, and the line that names what changed. */
+async function staleListRow<R extends object, K>(how: HeldListWrite<R, K>, base: RowBase<R, K>, fresh: Versioned<unknown, unknown> | undefined): Promise<never> {
+  const name = nameOf(base.row);
+  if (!fresh || !Array.isArray(fresh.value)) throw new Error(`${how.changed}, and the current ${how.noun} did not load. Press again to read it`);
+  const next = RowBase.of(fresh as Versioned<R[], K>, base.locate, how.printsOf, base);
+  if (!next) throw new RowStale(`The ${how.noun}${name} was removed by another admin, so nothing was saved`, null);
+  const changed = await changesOf(how, base, next);
+  const again = `The dialog shows the stored ${how.noun} now: press again to apply your change`;
+  const line = changed.length > 0 ? `Another admin changed the ${how.noun}${name} (${changed.map((c) => c.label).join(', ')}) after this dialog opened, so nothing was saved. ${again}` : `${how.changed}. ${again}`;
+  throw new RowStale(line, { row: next.row, version: next }, changed);
+}
+
+/** THE list write of a confirm press: `change` of the held row, sent with the version of the held read; a refusal is a `RowStale`. */
+export async function pressListRow<R extends object, K>(how: HeldListWrite<R, K>, held: Held<R, RowBase<R, K>>, change: (cur: R[], row: R) => R[] | null): Promise<WriteAnswer | void> {
+  const base = held.version;
+  try {
+    return await writeList(how.target, base.list, (cur) => change(cur, base.row));
+  } catch (e) {
+    if (e instanceof ListChangedError || e instanceof EditGoneError) return staleListRow(how, base, e.fresh);
+    throw e;
+  }
+}
+
+/** For a route that takes no version: a fresh read must still show the held row, else a `RowStale`. */
+export async function checkListRow<R extends object, K>(how: HeldListWrite<R, K>, held: Held<R, RowBase<R, K>>): Promise<void> {
+  const base = held.version;
+  const fresh = await how.target.load();
+  const now = RowBase.of(fresh, base.locate);
+  if (now && same(now.row, base.row)) return;
+  await staleListRow(how, base, fresh);
 }

@@ -12,12 +12,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getMappingRules,
   createMappingRule,
-  deleteMappingRule,
   type MappingRule,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
-import { saveMappingRule } from './rowWrites';
+import { deleteRowRef, saveMappingRule } from './rowWrites';
 
 export function useGroupMappingRules() {
   return useQuery({
@@ -62,7 +61,7 @@ export function useUpdateMappingRule() {
 export function useDeleteMappingRule() {
   const invalidate = useInvalidateMappingRules();
   return useMutation<void, Error, RowRef>({
-    mutationFn: deleteMappingRule,
+    mutationFn: (row: RowRef) => deleteRowRef('rule', row),
     onSettled: invalidate,
   });
 }

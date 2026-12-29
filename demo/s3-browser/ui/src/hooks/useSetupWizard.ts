@@ -8,7 +8,7 @@ import { useDirtyFlag } from '../useDirtyFlag';
 import { focusFirstInvalid, focusWhenPresent } from '../kit/focus';
 import { applySetup, testS3Connection, validateSetup, type SetupChange } from '../adminApi';
 import { plainError } from '../plainError';
-import { withStorageConfirm } from '../confirmBroker';
+import { confirmFirst, withStorageConfirm } from '../confirmBroker';
 import { storageRows, type StorageChange, type StorageRefusal } from '../storageChange';
 import { openAccessOf, type OpenAccessChange } from '../openAccess';
 import { useAdminConfig, useConfigSections } from '../queries/config';
@@ -148,10 +148,13 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
 
   // The Review step asks the server what the apply would change (a dry run): the exact list it shows.
   const [review, setReview] = useState<ReviewChanges>({ kind: 'checking' });
+  // The dry run's tick refusal: Apply asks these ticks before it sends, so its first request carries them.
+  const reviewTicks = useRef<{ error?: string } | null>(null);
   useEffect(() => {
     if (step !== MAX_STEP) return;
     let live = true;
     setReview({ kind: 'checking' });
+    reviewTicks.current = null;
     const show = (next: ReviewChanges) => {
       if (live) setReview(next);
     };
@@ -164,6 +167,7 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
         const rowsTickable = storage.length > 0 && !!all;
         // Refused only for ticks: a dry run with them confirmed runs the other checks (nothing applies).
         const recheck = !!(r.error && (rowsTickable || openAccess) && (storage.length === 0 || rowsTickable));
+        if (recheck && live) reviewTicks.current = r;
         const again = recheck ? validateSetup(asked, { storageAll: rowsTickable ? all : undefined, openAccess: openAccess?.token }) : Promise.resolve(r);
         // Ticks again after the confirmed dry run: the configuration moved in between.
         return again.then((rest) => ({ rest, storage, openAccess, moved: recheck && (storageRows(rest).length > 0 || openAccessOf(rest) !== null) }));
@@ -238,7 +242,12 @@ export function useSetupWizard({ search, goToStep }: { search?: string; goToStep
   const apply = async (): Promise<ApplyOutcome> => {
     setApplying(true);
     try {
-      const resp = await withStorageConfirm((c) => applySetup(answers, c));
+      const first = await confirmFirst(reviewTicks.current);
+      if (first === null) {
+        focusWizard('failure');
+        return { kind: 'failed', text: reviewTicks.current?.error || SETUP_TEXT.applyFailed };
+      }
+      const resp = await withStorageConfirm((c) => applySetup(answers, c), first);
       if (!resp.applied) {
         focusWizard('failure');
         return { kind: 'failed', text: resp.error || SETUP_TEXT.applyFailed };

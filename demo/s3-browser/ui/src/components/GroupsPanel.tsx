@@ -6,6 +6,7 @@ import { TeamOutlined, CopyOutlined } from '@ant-design/icons';
 import { isStaleVersion, memberDelta, type IamGroup, type IamUser } from '../adminApi';
 import { useIamMode } from '../queries/config';
 import CloneNameModal from './CloneNameModal';
+import { useHeldRow } from '../next/useHeldRow';
 import { useGroups, useCreateGroup, useUpdateGroup, useDeleteGroup, useCloneGroup } from '../queries/groups';
 import { useUsers } from '../queries/users';
 import { useCardStyles } from './shared-styles';
@@ -173,23 +174,25 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
     writeSelectionUrl(null);
   };
 
-  const [cloning, setCloning] = useState<IamGroup | null>(null);
+  // The group the dialog holds: each press sends its version; a refusal holds the stored group.
+  const cloning = useHeldRow<IamGroup>();
   const askClone = async (group: IamGroup) => {
-    if (await confirmDiscardEdits(IAM_DIRTY_KEYS.groups)) setCloning(group);
+    if (await confirmDiscardEdits(IAM_DIRTY_KEYS.groups)) cloning.open(group, group.version);
   };
   // null when the copy was made; else the refusal line, which the open dialog shows with the typed name.
-  const handleClone = async (group: IamGroup, name: string, copyMembers: boolean): Promise<string | null> => {
+  const handleClone = async (name: string, copyMembers: boolean): Promise<string | null> => {
     onSavingChange?.(true);
     try {
-      const cloned = await cloneMutation.mutateAsync({ group, name, copyMembers });
-      // The clone becomes the selection, which unmounts the open form.
-      setCloning(null);
-      setCreating(false);
-      setSelectedId(cloned.id);
-      writeSelectionUrl(cloned.id);
-      return null;
-    } catch (err) {
-      return plainError(err, 'The proxy could not duplicate the group.').text;
+      return await cloning.press(
+        async (held) => {
+          const cloned = await cloneMutation.mutateAsync({ group: held, name, copyMembers });
+          // The clone becomes the selection, which unmounts the open form.
+          setCreating(false);
+          setSelectedId(cloned.id);
+          writeSelectionUrl(cloned.id);
+        },
+        { gone: (text) => void message.error(text), fail: (err) => plainError(err, 'The proxy could not duplicate the group.').text },
+      );
     } finally {
       onSavingChange?.(false);
     }
@@ -288,14 +291,14 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
       detailOpen={creating || selectedGroup !== null}
       detail={detail}
     />
-    {cloning && (
+    {cloning.state && (
       <CloneNameModal
         noun="group"
-        source={cloning.name}
+        source={cloning.state.held.row.name}
         existing={groups.map((g) => g.name)}
-        members={cloning.member_ids.length}
-        onConfirm={(name, copyMembers) => handleClone(cloning, name, copyMembers)}
-        onCancel={() => setCloning(null)}
+        members={cloning.state.held.row.member_ids.length}
+        onConfirm={handleClone}
+        onCancel={cloning.close}
       />
     )}
     </>

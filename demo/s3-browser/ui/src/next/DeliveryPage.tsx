@@ -50,7 +50,10 @@ import { failureToast, failureSentence } from './errorText';
 import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
 import { DESTINATION_MERGE, destinationPrints } from './secretPrints';
-import { byName, EditGoneError, ListChangedError, openRow, readRowAgain, saveRow, sectionListTarget, throwIfRefused, writeList, type EditBase, type RebaseOptions, type RowWrite, type Tick } from './settingWrite';
+import { byName, EditGoneError, ListChangedError, openRow, pressListRow, readRowAgain, RowBase, saveRow, sectionListTarget, throwIfRefused, writeList, type EditBase, type RebaseOptions, type RowWrite, type Tick } from './settingWrite';
+import { HeldDialog } from './HeldDialog';
+import { useHeldRow } from './useHeldRow';
+import type { Held } from './heldRow';
 import { useRowDialog, type DialogClaim } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
@@ -63,6 +66,8 @@ const REBASE: RebaseOptions<Destination, Read> = { ...DESTINATION_MERGE, printsO
 /** A confirmation: its words and its work; the work answers a sentence when it failed. */
 const DELIVERY_TARGET: DialogTarget = { kind: 'Setting', name: 'Event delivery' };
 type Ask = { title: string; verb: string; busy: string; target: DialogTarget; effect: Effect; work: () => Promise<string | null> } | null;
+/** What a confirm press does to the held destination. */
+type RowAction = 'on' | 'off' | 'delete';
 
 /** The sections with their versions; a write sends the version the page shows (If-Match). */
 const ADVANCED_KEY = [...qk.config(), 'section', 'advanced'] as const;
@@ -108,6 +113,8 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
   // What Delivery Tuning started from: its save compares with these settings and sends this version.
   const [tuning, setTuning] = useState<{ settings: DeliverySettings; version: SectionRead<unknown> } | null>(null);
   const [ask, setAsk] = useState<Ask>(null);
+  // Turn On, Turn Off and Delete of one destination: the press sends the destination and the version that the dialog shows.
+  const held = useHeldRow<Destination, RowBase<Destination, Read>, RowAction>();
 
   const expired = isSessionExpired(advanced.error);
   useEffect(() => {
@@ -196,6 +203,34 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
     toast({ title: `Destination ${next.name} saved` });
   };
 
+  /** A press of Turn On, Turn Off or Delete: the held destination with its read; a refusal holds the stored one. */
+  const pressRow = async (h: Held<Destination, RowBase<Destination, Read>>, action: RowAction) => {
+    const name = h.row.name;
+    try {
+      page.report(await pressListRow(rowWrite, h, (cur, row) => (action === 'delete' ? withoutDestination(cur, row) : withToggled(cur, row, action === 'on'))));
+    } finally {
+      await done();
+    }
+    toast({ title: action === 'delete' ? `Destination ${name} deleted` : `Destination ${name} is ${action === 'on' ? 'on' : 'off'}` });
+  };
+  const pressFailed = (action: RowAction) => (e: unknown): string | null => {
+    const failText = action === 'delete' ? 'The proxy did not delete the destination' : `The proxy did not turn the destination ${action === 'on' ? 'on' : 'off'}`;
+    if (isSessionExpired(e)) {
+      onSessionExpired();
+      return null;
+    }
+    if (isGone(e)) {
+      held.close();
+      toast(failureToast(failureSentence(e, failText)));
+      return null;
+    }
+    return failureSentence(shownError(e, CHANGED), failText);
+  };
+  const openHeld = (d: Destination, action: RowAction) => {
+    const base = RowBase.of({ value: destinations, version: data }, byName<Destination>(d.name), REBASE.printsOf);
+    if (base) held.open(base.row, base, action);
+  };
+
   /** Work that answers a sentence on failure, for a confirmation. */
   const attempt = async (work: () => Promise<unknown>, failText: string): Promise<string | null> => {
     try {
@@ -233,25 +268,18 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
     }
     setAsk({ title: 'Allow Local Receivers?', verb: 'Allow', busy: 'Saving…', target: { kind: 'Setting', name: 'Local receivers' }, effect: allowLocalOnEffect(), work: async () => { await localSetting.set(true); return null; } });
   };
-  const askDelete = (d: Destination) =>
-    setAsk({
-      title: `Delete Destination ${d.name}?`,
-      verb: 'Delete',
-      busy: 'Deleting…',
+  /** The words of a confirm press, from the held destination: they follow the stored one after a refusal. */
+  const heldWords = (d: Destination, action: RowAction) => {
+    const on = action === 'on';
+    const effect = action === 'delete' ? deleteEffect(d, ctx) : toggleEffect(d, on, ctx);
+    return {
+      title: action === 'delete' ? `Delete Destination ${d.name}?` : `Turn ${d.name} ${on ? 'On' : 'Off'}?`,
+      verb: action === 'delete' ? 'Delete' : on ? 'Turn On' : 'Turn Off',
+      busy: action === 'delete' ? 'Deleting…' : on ? 'Turning on…' : 'Turning off…',
       target: { kind: 'Destination', name: d.name },
-      effect: deleteEffect(d, ctx),
-      work: () => attempt(() => saveList((cur) => withoutDestination(cur, d), `Destination ${d.name} deleted`, () => whyNotApplied(destinations, d, d)), 'The proxy did not delete the destination'),
-    });
-  const askToggle = (d: Destination) => {
-    const on = !isOn(d);
-    setAsk({
-      title: `Turn ${d.name} ${on ? 'On' : 'Off'}?`,
-      verb: on ? 'Turn On' : 'Turn Off',
-      busy: on ? 'Turning on…' : 'Turning off…',
-      target: { kind: 'Destination', name: d.name },
-      effect: toggleEffect(d, on, ctx),
-      work: () => attempt(() => saveList((cur) => withToggled(cur, d, on), `Destination ${d.name} is ${on ? 'on' : 'off'}`, () => whyNotApplied(destinations, d, d)), `The proxy did not turn the destination ${on ? 'on' : 'off'}`),
-    });
+      destructive: effect.destructive,
+      body: <p>{effect.lines.join('. ')}</p>,
+    };
   };
   const sendTest = async (d: Destination) => {
     const failed = await attempt(async () => {
@@ -343,9 +371,9 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
                   [{ id: 'edit', label: 'Edit Destination…', disabledReason: switching ? WAIT : undefined, onAction: () => openDestination(d.name) }],
                   [
                     { id: 'test', label: 'Send Test Event', onAction: () => void sendTest(d) },
-                    { id: 'toggle', label: isOn(d) ? 'Turn Off…' : 'Turn On…', disabledReason: switching ? WAIT : undefined, onAction: () => askToggle(d) },
+                    { id: 'toggle', label: isOn(d) ? 'Turn Off…' : 'Turn On…', disabledReason: switching ? WAIT : undefined, onAction: () => openHeld(d, isOn(d) ? 'off' : 'on') },
                   ],
-                  [{ id: 'delete', label: 'Delete Destination…', disabledReason: switching ? WAIT : undefined, onAction: () => askDelete(d) }],
+                  [{ id: 'delete', label: 'Delete Destination…', disabledReason: switching ? WAIT : undefined, onAction: () => openHeld(d, 'delete') }],
                 ]}
               />
             }
@@ -393,6 +421,12 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
           }}
         />
       )}
+      <HeldDialog
+        held={held}
+        spec={heldWords}
+        onAction={pressRow}
+        options={(action) => ({ links: action === 'on' ? ['enabled'] : [], gone: (message) => void done().then(() => toast(failureToast(message))), fail: pressFailed(action) })}
+      />
       <Dialog
         isOpen={ask !== null}
         title={ask?.title ?? ''}

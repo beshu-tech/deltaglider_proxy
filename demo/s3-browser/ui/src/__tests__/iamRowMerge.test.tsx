@@ -263,7 +263,7 @@ test('provider Enable sends the version the page shows; a newer row is named, sh
   expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(2);
 });
 
-test('provider Disable: a newer row closes the dialog with the sentence; the provider stays as stored', async () => {
+test('provider Disable: a newer row keeps the dialog open with the sentence; the next press disables the stored provider', async () => {
   const user = userEvent.setup();
   ext();
   await user.click(within(await menu('Google')).getByRole('menuitem', { name: 'Disable Provider…' }));
@@ -271,8 +271,10 @@ test('provider Disable: a newer row closes the dialog with the sentence; the pro
   other('provider', { client_id: 'cid-2' });
   await user.click(within(dialog).getByRole('button', { name: 'Disable Provider' }));
   expect(await screen.findByText(/Another admin changed the provider Google \(Client ID\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   expect(store.provider).toMatchObject({ enabled: true, client_id: 'cid-2' });
+  await user.click(within(screen.getByRole('alertdialog', { name: 'Disable Google?' })).getByRole('button', { name: 'Disable Provider' }));
+  await waitFor(() => expect(store.provider).toMatchObject({ enabled: false, client_id: 'cid-2' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 });
 
 test('user Enable in the list sends the version the page shows; a newer row is named and nothing is sent until the next press', async () => {

@@ -13,14 +13,14 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getUsers,
   createUser,
-  deleteUser,
   type IamUser,
   type CreateUserRequest,
   type UpdateUserRequest,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
+import type { Held } from '../next/heldRow';
 import { qk } from './keys';
-import { duplicateUser, saveUser } from './rowWrites';
+import { deleteRowRef, duplicateUser, saveUser } from './rowWrites';
 
 export function useUsers(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -83,14 +83,14 @@ export function useUpdateUser() {
 export function useDeleteUser() {
   const invalidate = useInvalidateIamLists();
   return useMutation<void, Error, RowRef>({
-    mutationFn: deleteUser,
+    mutationFn: (row: RowRef) => deleteRowRef('user', row),
     onSettled: invalidate,
   });
 }
 
 interface CloneUserVars {
-  /** The user as the page shows it: its version and its groups go with the request. */
-  user: IamUser;
+  /** The user the dialog holds: its version and its groups go with the request. */
+  user: Held<IamUser>;
   name: string;
 }
 

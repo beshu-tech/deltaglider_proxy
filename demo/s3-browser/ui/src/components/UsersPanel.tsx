@@ -30,6 +30,8 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { IAM_DIRTY_KEYS, confirmDiscardEdits } from '../useDirtyFlag';
 import { tint } from '../themeVars';
 import IconButton from './IconButton';
+import { message } from '../toast';
+import { useHeldRow } from '../next/useHeldRow';
 
 const { Text } = Typography;
 
@@ -154,26 +156,28 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
     setNewCreds({ ak, sk, firstSwitch });
   };
 
-  const [cloning, setCloning] = useState<IamUser | null>(null);
+  // The user the dialog holds: each press sends its version; a refusal holds the stored user.
+  const cloning = useHeldRow<IamUser>();
   const askClone = async (user: IamUser) => {
-    if (await confirmDiscardEdits(IAM_DIRTY_KEYS.users)) setCloning(user);
+    if (await confirmDiscardEdits(IAM_DIRTY_KEYS.users)) cloning.open(user, user.version);
   };
   // null when the copy was made; else the refusal line, which the open dialog shows with the typed name.
-  const handleClone = async (user: IamUser, name: string): Promise<string | null> => {
+  const handleClone = async (name: string): Promise<string | null> => {
     onSavingChange?.(true);
     setNewCreds(null);
     try {
-      // Clone via the mutation hook — it invalidates qk.users.list() on success.
-      const cloned = await cloneMutation.mutateAsync({ user, name });
-      // The clone becomes the selection, which unmounts the open form.
-      setCloning(null);
-      setCreating(false);
-      setSelectedId(cloned.id);
-      writeSelectionUrl(cloned.id);
-      setNewCreds({ ak: cloned.access_key_id, sk: cloned.secret_access_key ?? '' });
-      return null;
-    } catch (err) {
-      return plainError(err, 'The proxy could not duplicate the user.').text;
+      return await cloning.press(
+        async (held) => {
+          // Clone via the mutation hook — it invalidates qk.users.list() on success.
+          const cloned = await cloneMutation.mutateAsync({ user: held, name });
+          // The clone becomes the selection, which unmounts the open form.
+          setCreating(false);
+          setSelectedId(cloned.id);
+          writeSelectionUrl(cloned.id);
+          setNewCreds({ ak: cloned.access_key_id, sk: cloned.secret_access_key ?? '' });
+        },
+        { gone: (text) => void message.error(text), fail: (err) => plainError(err, 'The proxy could not duplicate the user.').text },
+      );
     } finally {
       onSavingChange?.(false);
     }
@@ -339,8 +343,8 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
       detailOpen={creating || selectedUser !== null}
       detail={detail}
     />
-    {cloning && (
-      <CloneNameModal noun="user" source={cloning.name} existing={users.map((u) => u.name)} onConfirm={(name) => handleClone(cloning, name)} onCancel={() => setCloning(null)} />
+    {cloning.state && (
+      <CloneNameModal noun="user" source={cloning.state.held.row.name} existing={users.map((u) => u.name)} onConfirm={handleClone} onCancel={cloning.close} />
     )}
     </>
   );

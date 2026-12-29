@@ -19,9 +19,12 @@ import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
 import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { changeMembers, permissionsRead, permissionsTarget, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
+import { changeMembers, permissionsRead, permissionsTarget, removeRow, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
-import { useCloneUser, useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '../queries/users';
+import { useCloneUser, useCreateUser, useInvalidateIamLists, useUsers } from '../queries/users';
+import { HeldDialog } from './HeldDialog';
+import type { Held } from './heldRow';
+import { useHeldRow } from './useHeldRow';
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { userPresets } from '../userPresets';
@@ -149,13 +152,13 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
   useSessionExpiredOn(users.error, onSessionExpired);
   const createUser = useCreateUser();
-  const deleteUser = useDeleteUser();
   const copyUser = useCloneUser();
   const invalidate = useInvalidateIamLists();
   const phone = useIsNarrow(BREAKPOINT.phone);
   const qc = useQueryClient();
-  const [deleting, setDeleting] = useState<IamUser | null>(null);
-  const [duplicating, setDuplicating] = useState<IamUser | null>(null);
+  // Delete and Duplicate send the user the dialog holds; a refusal holds the stored user.
+  const deleting = useHeldRow<IamUser>();
+  const duplicating = useHeldRow<IamUser>();
   // The keys of a copy: shown one time, in the dialog that follows the name.
   const [duplicated, setDuplicated] = useState<CreatedKeys | null>(null);
   const signedInKey = useSignedInKey();
@@ -195,32 +198,26 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     }
   };
 
-  const remove = async (u: IamUser): Promise<string | null> => {
-    try {
-      await deleteUser.mutateAsync(u);
-      setDeleting(null);
-      toast({ title: `User ${u.name} deleted` });
-      return null;
-    } catch (e) {
-      return failedText(e, 'The proxy did not delete the user', () => setDeleting(null));
-    }
+  const remove = async (h: Held<IamUser>) => {
+    await removeRow(qc, 'user', h);
+    invalidate();
+    toast({ title: `User ${h.row.name} deleted` });
+  };
+  const gone = (message: string) => {
+    invalidate();
+    toast(failureToast(message));
   };
 
-  const duplicate = async (u: IamUser, name: string): Promise<string | null> => {
-    try {
-      const copy = await copyUser.mutateAsync({ user: u, name });
-      // The result holds the secret: it leaves the mutation cache once the dialog has it.
-      copyUser.reset();
-      setDuplicating(null);
-      setDuplicated(keysOf(copy, { notes: [] }));
-      return null;
-    } catch (e) {
-      // A refusal put the stored rows on the page: the next press sends them.
-      const now = qc.getQueryData<IamUser[]>(qk.users.list())?.find((r) => r.id === u.id);
-      if (now && now !== u) setDuplicating(now);
-      return failedText(e, 'The proxy did not duplicate the user', () => setDuplicating(null));
-    }
-  };
+  const duplicate = (name: string) =>
+    duplicating.press(
+      async (h) => {
+        const copy = await copyUser.mutateAsync({ user: h, name });
+        // The result holds the secret: it leaves the mutation cache once the dialog has it.
+        copyUser.reset();
+        setDuplicated(keysOf(copy, { notes: [] }));
+      },
+      { gone, fail: (e) => failedText(e, 'The proxy did not duplicate the user', duplicating.close) },
+    );
 
   const presets = userPresets(canned.data);
   const presetLabel = (perms: IamPermission[]) => presets.find((p) => sameRules(normalizeRules(p.permissions), perms))?.name ?? '';
@@ -306,9 +303,9 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         ];
         if (!readOnly)
           sections.push([
-            { id: 'duplicate', label: 'Duplicate User With Fresh Credentials…', onAction: () => setDuplicating(u) },
+            { id: 'duplicate', label: 'Duplicate User With Fresh Credentials…', onAction: () => duplicating.open(u, u.version) },
             { id: 'enable', label: u.enabled ? 'Disable' : 'Enable', onAction: () => void setEnabled(u, !u.enabled), disabledReason: u.enabled && isSignedInUser(signedInKey, u) ? OWN_USER_REASON.disable : undefined },
-            { id: 'delete', label: 'Delete User…', onAction: () => setDeleting(u), disabledReason: isSignedInUser(signedInKey, u) ? OWN_USER_REASON.delete : undefined },
+            { id: 'delete', label: 'Delete User…', onAction: () => deleting.open(u, u.version), disabledReason: isSignedInUser(signedInKey, u) ? OWN_USER_REASON.delete : undefined },
           ]);
         return <MenuButton label={`${u.name} Menu`} icon="more" sections={sections} />;
       },
@@ -394,8 +391,8 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
           onSessionExpired={onSessionExpired}
         />
       )}
-      {duplicating && !readOnly && (
-        <DuplicateDialog noun="user" source={duplicating.name} existing={all.map((u) => u.name)} onConfirm={(name) => duplicate(duplicating, name)} onCancel={() => setDuplicating(null)} />
+      {duplicating.state && !readOnly && (
+        <DuplicateDialog noun="user" source={duplicating.state.held.row.name} existing={all.map((u) => u.name)} onConfirm={duplicate} onCancel={duplicating.close} />
       )}
       {duplicated && (
         <SecretDialog
@@ -407,23 +404,22 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
           }}
         />
       )}
-      <Dialog
-        isOpen={deleting !== null}
-        title={`Delete User ${deleting?.name ?? ''}?`}
-        actionLabel="Delete User"
-        busyLabel="Deleting…"
-        destructive
-        target={{ kind: 'User', name: deleting?.name ?? '' }}
-        onCancel={() => setDeleting(null)}
-        onAction={() => (deleting ? remove(deleting) : undefined)}
-      >
-        <p>Its access keys stop working at once. This cannot be undone</p>
-      </Dialog>
+      <HeldDialog held={deleting} spec={deleteUserWords} onAction={remove} options={{ gone, fail: (e) => failedText(e, 'The proxy did not delete the user', deleting.close) }} />
     </>
   );
 }
 
 const NO_SELECTION: ReadonlySet<number> = new Set();
+
+/** The words of Delete User, from the user the dialog holds. */
+const deleteUserWords = (u: IamUser) => ({
+  title: `Delete User ${u.name}?`,
+  verb: 'Delete User',
+  busy: 'Deleting…',
+  target: { kind: 'User', name: u.name },
+  destructive: true,
+  body: <p>Its access keys stop working at once. This cannot be undone</p>,
+});
 
 /** The users the list shows for `search`, in its order: Select All selects these. */
 function useShownUsers(search: string): IamUser[] {
@@ -562,14 +558,13 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const groups = useGroups();
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
   useSessionExpiredOn(users.error, onSessionExpired);
-  const deleteUser = useDeleteUser();
   const invalidate = useInvalidateIamLists();
   const [hiddenGroups, setHiddenGroups] = useState<Set<number>>(() => new Set());
   const ruleDialog = useRowDialog<NonNullable<RuleEdit>>();
   const ruleEdit = ruleDialog.state;
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const deleting = useHeldRow<IamUser>();
   const signedInKey = useSignedInKey();
   const groupNote = useId();
   const page = usePageWrites(onSessionExpired, () => {
@@ -711,17 +706,12 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     }
   };
 
-  const remove = async (): Promise<string | null> => {
-    try {
-      await deleteUser.mutateAsync(user);
-      setDeleting(false);
-      // Back must not land on the page of a deleted user.
-      navigate(LIST_HREF, { replace: true });
-      toast({ title: `User ${user.name} deleted` });
-      return null;
-    } catch (e) {
-      return failedText(e, 'The proxy did not delete the user', () => (setDeleting(false), leave()));
-    }
+  const remove = async (h: Held<IamUser>) => {
+    await removeRow(qc, 'user', h);
+    invalidate();
+    // Back must not land on the page of a deleted user.
+    navigate(LIST_HREF, { replace: true });
+    toast({ title: `User ${h.row.name} deleted` });
   };
 
   const created = sqliteUtc(user.created_at);
@@ -810,7 +800,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
 
       {!readOnly && (
         <BoxedGroup level={2}>
-          <ActionRow label="Delete User…" destructive onPress={() => setDeleting(true)} isDisabled={own} reason={own ? OWN_USER_REASON.delete : undefined} />
+          <ActionRow label="Delete User…" destructive onPress={() => deleting.open(user, user.version)} isDisabled={own} reason={own ? OWN_USER_REASON.delete : undefined} />
         </BoxedGroup>
       )}
 
@@ -861,18 +851,12 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       {rotating !== null && typeof rotating === 'object' && (
         <SecretDialog title="Secret Key Rotated" keys={rotating} onClose={() => setRotating(null)} />
       )}
-      <Dialog
-        isOpen={deleting}
-        title={`Delete User ${user.name}?`}
-        actionLabel="Delete User"
-        busyLabel="Deleting…"
-        destructive
-        target={{ kind: 'User', name: user.name }}
-        onCancel={() => setDeleting(false)}
+      <HeldDialog
+        held={deleting}
+        spec={deleteUserWords}
         onAction={remove}
-      >
-        <p>Its access keys stop working at once. This cannot be undone</p>
-      </Dialog>
+        options={{ gone: (message) => (invalidate(), leave(), toast(failureToast(message))), fail: (e) => failedText(e, 'The proxy did not delete the user', () => (deleting.close(), leave())) }}
+      />
     </>
   );
 }

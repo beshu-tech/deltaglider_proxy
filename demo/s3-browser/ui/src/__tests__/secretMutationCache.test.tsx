@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useCloneUser, useCreateUser, useUpdateUser } from '../queries/users';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery } from '../test/render';
+import { mintHeld } from '../next/heldRow';
 
 // A fixed test value, never a real key.
 const SECRET = 'TESTSECRETabcdefghijklmnopqrstuvwxyz0123';
@@ -22,7 +23,7 @@ afterEach(() => vi.unstubAllGlobals());
 test.each([
   ['create user', () => useCreateUser(), { name: 'x', permissions: [] }],
   ['update user (a rotation)', () => useUpdateUser(), { row: { id: 1, version: 'v1' }, patch: { secret_access_key: SECRET } }],
-  ['clone user', () => useCloneUser(), { user: { id: 1, name: 'dana', access_key_id: 'AK', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'v1' }, name: 'dana-copy' }],
+  ['clone user', () => useCloneUser(), { user: mintHeld({ id: 1, name: 'dana', access_key_id: 'AK', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'v1' }, 'v1'), name: 'dana-copy' }],
 ] as const)('%s: the secret leaves the MutationCache when the screen unmounts', async (_name, useHook, vars) => {
   const { result, client, unmount } = renderHookWithQuery(useHook as () => { mutateAsync: (v: never) => Promise<unknown> });
   await act(async () => {

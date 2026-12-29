@@ -660,3 +660,72 @@ test('Read Again that answers after Cancel does not open the dialog again', asyn
   await new Promise((r) => setTimeout(r, 400));
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+// R51-1: a confirm press holds the destination it shows; a refusal holds the stored one, names the change, and the next press sends it.
+const OFF_HOOK = { ...HOOK, enabled: false, select: { bucket: 'nb2', prefix: 'mine/' } };
+const otherAdmin = (destinations: unknown[]) => {
+  stored = { body: { event_delivery: { enabled: true, destinations } }, version: stored.version + 1 };
+};
+
+test('R51-1: Turn On after another admin changed the scope names it, shows their scope, waits for a tick, then one press writes with the new version', async () => {
+  stored = { body: { event_delivery: { enabled: true, destinations: [OFF_HOOK, BOT] } }, version: 1 };
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Turn On…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Turn ci-hook On?' });
+  expect(ask).toHaveTextContent('objects in nb2/mine/');
+  otherAdmin([{ ...OFF_HOOK, select: { bucket: 'nb2', prefix: 'other/' } }, BOT]);
+  await user.click(within(ask).getByRole('button', { name: 'Turn On' }));
+  expect(await within(ask).findByText(/Another admin changed the destination ci-hook \(Which objects prefix\) after this dialog opened, so nothing was saved/)).toBeInTheDocument();
+  expect(ask).toHaveTextContent('objects in nb2/other/');
+  expect(ask).not.toHaveTextContent('nb2/mine/');
+  expect(within(ask).getByRole('button', { name: 'Turn On' })).toBeDisabled();
+  await user.click(within(ask).getByRole('checkbox', { name: 'Turn On with their Which objects prefix' }));
+  await user.click(within(ask).getByRole('button', { name: 'Turn On' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
+  expect(delivery().destinations).toEqual([{ ...HOOK, select: { bucket: 'nb2', prefix: 'other/' } }, BOT]);
+});
+
+test('R51-1 (S50-1): Turn On while another admin moved the receiver URL names it by its fingerprint and needs a tick', async () => {
+  stored = { body: { event_delivery: { enabled: true, destinations: [OFF_HOOK, BOT] } }, version: 1 };
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Turn On…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Turn ci-hook On?' });
+  // The other admin's URL is a secret: the read shows the same mask, only its fingerprint moves.
+  await waitFor(() => expect(http.callsTo('POST', `${ADVANCED}/validate`).length).toBeGreaterThan(0));
+  secrets = { 'ci-hook': { url: '9999' } };
+  otherAdmin([OFF_HOOK, BOT]);
+  await user.click(within(ask).getByRole('button', { name: 'Turn On' }));
+  expect(await within(ask).findByText(/Another admin changed the destination ci-hook \(URL \(a secret\)\)/)).toBeInTheDocument();
+  expect(ask.textContent).not.toMatch(/fp:|9999/);
+  expect(within(ask).getByRole('button', { name: 'Turn On' })).toBeDisabled();
+  expect(puts()).toHaveLength(1);
+  await user.click(within(ask).getByRole('checkbox', { name: 'Turn On with their URL (a secret)' }));
+  await user.click(within(ask).getByRole('button', { name: 'Turn On' }));
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  expect(puts()[1].headers['if-match']).toBe('"v2"');
+  expect((delivery().destinations as Array<Record<string, unknown>>)[0]).toEqual({ ...HOOK, select: OFF_HOOK.select });
+});
+
+test('R51-1: Turn Off and Delete refused for a change elsewhere stay open, and the next press sends the new version (no tick)', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Turn Off…' }));
+  const off = await screen.findByRole('alertdialog', { name: 'Turn ci-hook Off?' });
+  otherAdmin([HOOK, { ...BOT, channel: '#ops' }]);
+  await user.click(within(off).getByRole('button', { name: 'Turn Off' }));
+  expect(await within(off).findByText(/The delivery settings changed .*The dialog shows the stored destination now: press again/)).toBeInTheDocument();
+  await user.click(within(off).getByRole('button', { name: 'Turn Off' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
+
+  await user.click(within(await openMenu('ops-bot')).getByRole('menuitem', { name: 'Delete Destination…' }));
+  const del = await screen.findByRole('alertdialog', { name: 'Delete Destination ops-bot?' });
+  otherAdmin([{ ...HOOK, enabled: false }, { ...BOT, channel: '#all' }]);
+  await user.click(within(del).getByRole('button', { name: 'Delete' }));
+  expect(await within(del).findByText(/Another admin changed the destination ops-bot \(Channel\)/)).toBeInTheDocument();
+  await user.click(within(del).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(delivery().destinations).toEqual([{ ...HOOK, enabled: false }]));
+});
