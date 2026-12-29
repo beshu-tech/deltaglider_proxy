@@ -12,6 +12,8 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import {
+  cloneGroup,
+  cloneUser,
   ConfigConflictError,
   getAuthProviders,
   getGroups,
@@ -160,6 +162,51 @@ export async function switchUsers(qc: QueryClient, shown: readonly IamUser[], en
     const changed = rows ? shown.filter((u) => rows.find((r) => r.id === u.id)?.version !== u.version).map((u) => u.name) : [];
     const who = changed.length > 0 ? changed.join(', ') : 'a selected user';
     throw new Refused(`Another admin changed ${who} after this page showed it, so nothing was saved. ${nowText(rows, 'users', AGAIN)}`);
+  }
+}
+
+const AGAIN_COPY = 'press Duplicate again';
+
+/**
+ * THE Duplicate User: the version of the user the page shows, and its groups with the versions the page shows
+ * (the copy joins them, so it gets their rules). A refusal puts the stored rows on the page and names what changed.
+ */
+export async function duplicateUser(qc: QueryClient, shown: IamUser, name: string): Promise<IamUser> {
+  if (!shown.version) throw new Refused(`The proxy sent the user ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
+  const groups = await qc.ensureQueryData({ queryKey: qk.groups.list(), queryFn: getGroups });
+  const joined = (shown.group_ids ?? []).map((id) => groups.find((g) => g.id === id));
+  if (joined.some((g) => !g?.version)) throw new Refused(`The page does not show every group of the user ${shown.name}, so nothing was saved. Reload the page and press again`);
+  const refs = (joined as IamGroup[]).map((g) => ({ id: g.id, version: g.version }));
+  try {
+    return await cloneUser(shown, { name, groups: refs });
+  } catch (e) {
+    if (!isStaleVersion(e)) throw e;
+    const [users, fresh] = await Promise.all([afterRefusal(qc, getUsers, qk.users.list()), afterRefusal(qc, getGroups, qk.groups.list())]);
+    const now = users?.find((u) => u.id === shown.id);
+    if (users && !now) throw new Refused(`The user ${shown.name} was deleted by another admin, so nothing was saved`);
+    const was = new Set(shown.group_ids ?? []);
+    const moved = [...new Set([...was, ...(now?.group_ids ?? [])])].filter((id) => now && was.has(id) !== (now.group_ids ?? []).includes(id));
+    const stale = refs.filter((r) => fresh && fresh.find((g) => g.id === r.id)?.version !== r.version).map((r) => r.id);
+    const groupName = (id: number) => (fresh ?? groups).find((g) => g.id === id)?.name ?? `group ${id}`;
+    const what = [...(now && now.version !== shown.version ? [`the user ${shown.name}`] : []), ...[...new Set([...moved, ...stale])].map((id) => `the group ${groupName(id)}`)];
+    const who = what.length > 0 ? what.join(', ') : `the user ${shown.name} or its groups`;
+    throw new Refused(`Another admin changed ${who} after this page showed it, so nothing was saved. ${nowText(users && fresh, 'users and groups', AGAIN_COPY)}`);
+  }
+}
+
+/** THE Duplicate Group: the version of the group the page shows, and its members as the page shows them when the copy gets them. */
+export async function duplicateGroup(qc: QueryClient, shown: IamGroup, name: string, copyMembers: boolean): Promise<IamGroup> {
+  if (!shown.version) throw new Refused(`The proxy sent the group ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
+  try {
+    return await cloneGroup(shown, { name, ...(copyMembers ? { member_ids: shown.member_ids } : {}) });
+  } catch (e) {
+    if (!isStaleVersion(e)) throw e;
+    const rows = await afterRefusal(qc, getGroups, qk.groups.list());
+    const fresh = rows?.find((g) => g.id === shown.id);
+    if (rows && !fresh) throw new Refused(`The group ${shown.name} was deleted by another admin, so nothing was saved`);
+    const fields = fresh ? changedFields(shown, fresh) : [];
+    const what = fields.length > 0 ? ` (${fields.join(', ')})` : '';
+    throw new Refused(`Another admin changed the group ${shown.name}${what} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`);
   }
 }
 

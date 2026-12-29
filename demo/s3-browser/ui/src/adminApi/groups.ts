@@ -62,11 +62,9 @@ export async function createGroup(req: CreateGroupRequest): Promise<IamGroup> {
   return adminJson('/api/admin/groups', { method: 'POST', body: req });
 }
 
-export async function cloneGroup(
-  id: number,
-  req: { name?: string; copy_members?: boolean } = {},
-): Promise<IamGroup> {
-  return adminJson(`/api/admin/groups/${id}/clone`, { method: 'POST', body: req });
+/** Copy the group the page shows; `member_ids`, when sent, must be the members the page shows, and the copy gets them. */
+export async function cloneGroup(row: RowRef, req: { name?: string; member_ids?: number[] } = {}): Promise<IamGroup> {
+  return adminJson(`/api/admin/groups/${row.id}/clone`, { method: 'POST', body: req, headers: ifMatch(row) });
 }
 
 export async function updateGroup(row: RowRef, req: UpdateGroupRequest): Promise<IamGroup> {

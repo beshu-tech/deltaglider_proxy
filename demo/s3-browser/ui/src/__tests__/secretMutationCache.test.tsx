@@ -22,7 +22,7 @@ afterEach(() => vi.unstubAllGlobals());
 test.each([
   ['create user', () => useCreateUser(), { name: 'x', permissions: [] }],
   ['update user (a rotation)', () => useUpdateUser(), { row: { id: 1, version: 'v1' }, patch: { secret_access_key: SECRET } }],
-  ['clone user', () => useCloneUser(), { id: 1 }],
+  ['clone user', () => useCloneUser(), { user: { id: 1, name: 'dana', access_key_id: 'AK', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'v1' }, name: 'dana-copy' }],
 ] as const)('%s: the secret leaves the MutationCache when the screen unmounts', async (_name, useHook, vars) => {
   const { result, client, unmount } = renderHookWithQuery(useHook as () => { mutateAsync: (v: never) => Promise<unknown> });
   await act(async () => {

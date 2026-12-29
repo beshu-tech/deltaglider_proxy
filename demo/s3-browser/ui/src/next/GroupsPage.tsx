@@ -135,7 +135,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
   const phone = useIsNarrow(BREAKPOINT.phone);
   const [deleting, setDeleting] = useState<IamGroup | null>(null);
   const [duplicating, setDuplicating] = useState<IamGroup | null>(null);
-  const cloneGroup = useCloneGroup();
+  const copyGroup = useCloneGroup();
   const remove = useDeleteGroupWork(onSessionExpired, () => setDeleting(null));
   const { q, sort } = parseGroupsQuery(search);
   const all = useMemo(() => groups.data ?? [], [groups.data]);
@@ -146,7 +146,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
 
   const duplicate = async (g: IamGroup, name: string, copyMembers: boolean): Promise<string | null> => {
     try {
-      const copy = await cloneGroup.mutateAsync({ id: g.id, name, copyMembers });
+      const copy = await copyGroup.mutateAsync({ group: g, name, copyMembers });
       setDuplicating(null);
       toast({ title: `Group ${copy.name} created` });
       navigate(groupHref(copy.name));
@@ -156,6 +156,9 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
         onSessionExpired();
         return null;
       }
+      // A refusal put the stored rows on the page: the next press sends them.
+      const now = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((r) => r.id === g.id);
+      if (now && now !== g) setDuplicating(now);
       return failureSentence(e, 'The proxy did not duplicate the group');
     }
   };

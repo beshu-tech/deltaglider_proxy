@@ -153,7 +153,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   useSessionExpiredOn(users.error, onSessionExpired);
   const createUser = useCreateUser();
   const deleteUser = useDeleteUser();
-  const cloneUser = useCloneUser();
+  const copyUser = useCloneUser();
   const invalidate = useInvalidateIamLists();
   const phone = useIsNarrow(BREAKPOINT.phone);
   const qc = useQueryClient();
@@ -211,13 +211,16 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   const duplicate = async (u: IamUser, name: string): Promise<string | null> => {
     try {
-      const copy = await cloneUser.mutateAsync({ id: u.id, name, copyGroupMemberships: true });
+      const copy = await copyUser.mutateAsync({ user: u, name });
       // The result holds the secret: it leaves the mutation cache once the dialog has it.
-      cloneUser.reset();
+      copyUser.reset();
       setDuplicating(null);
       setDuplicated(keysOf(copy, { notes: [] }));
       return null;
     } catch (e) {
+      // A refusal put the stored rows on the page: the next press sends them.
+      const now = qc.getQueryData<IamUser[]>(qk.users.list())?.find((r) => r.id === u.id);
+      if (now && now !== u) setDuplicating(now);
       return failedText(e, 'The proxy did not duplicate the user', () => setDuplicating(null));
     }
   };
@@ -494,9 +497,14 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
       invalidate();
       if (!undoable) return;
       onSelectedChange(new Set());
-      // The Undo sends the versions the proxy answered for the rows it changed.
-      const undo = rows.filter((r) => changed.includes(r.id)).map((r) => ({ ...r, version: now.find((n) => n.id === r.id)?.version ?? r.version }));
-      toast({ title: bulkEnableToast(changed.length, enabled), action: changed.length ? { label: 'Undo', undo: true, onAction: () => void setEnabled(undo, !enabled, false) } : undefined });
+      // The Undo sends the versions the proxy answered for the rows it changed; with one missing it would be refused.
+      const undo = rows.filter((r) => changed.includes(r.id)).map((r) => ({ ...r, version: now.find((n) => n.id === r.id)?.version }));
+      if (undo.some((r) => !r.version)) {
+        toast({ title: `${bulkEnableToast(changed.length, enabled)}. Undo is not available; reload the page` });
+        return;
+      }
+      const sendable = undo.map((r) => ({ ...r, version: r.version as string }));
+      toast({ title: bulkEnableToast(changed.length, enabled), action: changed.length ? { label: 'Undo', undo: true, onAction: () => void setEnabled(sendable, !enabled, false) } : undefined });
     } catch (e) {
       failed(e, enabled ? 'The proxy did not enable the users' : 'The proxy did not disable the users');
     } finally {

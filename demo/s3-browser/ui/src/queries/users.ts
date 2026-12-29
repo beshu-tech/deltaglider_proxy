@@ -14,14 +14,13 @@ import {
   getUsers,
   createUser,
   deleteUser,
-  cloneUser,
   type IamUser,
   type CreateUserRequest,
   type UpdateUserRequest,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
-import { saveUser } from './rowWrites';
+import { duplicateUser, saveUser } from './rowWrites';
 
 export function useUsers(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -90,16 +89,16 @@ export function useDeleteUser() {
 }
 
 interface CloneUserVars {
-  id: number;
-  name?: string;
-  copyGroupMemberships?: boolean;
+  /** The user as the page shows it: its version and its groups go with the request. */
+  user: IamUser;
+  name: string;
 }
 
 export function useCloneUser() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateIamLists();
   return useMutation<IamUser, Error, CloneUserVars>({
-    mutationFn: ({ id, name, copyGroupMemberships }) =>
-      cloneUser(id, { name, copy_group_memberships: copyGroupMemberships }),
+    mutationFn: ({ user, name }) => duplicateUser(qc, user, name),
     onSettled: invalidate,
     ...SECRET_RESULT,
   });

@@ -18,13 +18,12 @@ import {
   createGroup,
   type UpdateGroupRequest,
   deleteGroup,
-  cloneGroup,
   type IamGroup,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import type { IamPermission } from '../adminApi';
 import { qk } from './keys';
-import { saveGroup } from './rowWrites';
+import { duplicateGroup, saveGroup } from './rowWrites';
 import { useInvalidateIamLists } from './users';
 
 export function useGroups(opts?: { enabled?: boolean }) {
@@ -75,15 +74,17 @@ export function useDeleteGroup() {
 }
 
 interface CloneGroupVars {
-  id: number;
-  name?: string;
-  copyMembers?: boolean;
+  /** The group as the page shows it: its version (and its members, when copied) go with the request. */
+  group: IamGroup;
+  name: string;
+  copyMembers: boolean;
 }
 
 export function useCloneGroup() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateIamLists();
   return useMutation<IamGroup, Error, CloneGroupVars>({
-    mutationFn: ({ id, name, copyMembers }) => cloneGroup(id, { name, copy_members: copyMembers }),
+    mutationFn: ({ group, name, copyMembers }) => duplicateGroup(qc, group, name, copyMembers),
     onSettled: invalidate,
   });
 }

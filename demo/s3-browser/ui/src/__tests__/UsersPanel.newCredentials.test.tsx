@@ -36,7 +36,7 @@ let users: Array<Record<string, unknown>>;
 
 beforeEach(() => {
   users = [
-    { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [] },
+    { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'u1' },
   ];
   http = mockFetch();
   mockBucketList(http);

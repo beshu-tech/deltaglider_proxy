@@ -8,7 +8,7 @@ import { join, relative } from 'node:path';
 import { expect, test } from 'vitest';
 
 const SRC = join(import.meta.dirname, '..');
-const RAW = /\b(updateUser|updateGroup|updateAuthProvider|updateMappingRule|setUsersEnabled)\b/;
+const RAW = /\b(updateUser|updateGroup|updateAuthProvider|updateMappingRule|setUsersEnabled|cloneUser|cloneGroup)\b/;
 
 test('the raw updates of IAM rows are named only in adminApi and rowWrites', () => {
   const named = readdirSync(SRC, { recursive: true, encoding: 'utf8' })

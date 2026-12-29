@@ -204,3 +204,12 @@ test('a refusal whose read of the stored row fails says so and asks for a reload
   expect(await screen.findByText(/Another admin changed the user dana after this page showed it, so nothing was saved\. The page could not read the stored user: reload the page/)).toBeInTheDocument();
   expect(screen.queryByText(/The page shows the stored user now/)).toBeNull();
 });
+
+test('selection: when the answer lacks the new version of a changed user, no Undo is offered and the page asks for a reload', async () => {
+  const user = userEvent.setup();
+  http.on('PATCH', USERS, json({ changed: [3, 5], users: [{ id: 3, version: 'n3' }] }));
+  bar();
+  await user.click(await screen.findByRole('button', { name: 'Disable' }));
+  expect(await screen.findByText('2 users disabled. Undo is not available; reload the page')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+});

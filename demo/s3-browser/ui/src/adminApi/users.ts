@@ -62,11 +62,9 @@ export async function createUser(req: CreateUserRequest): Promise<IamUser> {
   return adminJson('/api/admin/users', { method: 'POST', body: req });
 }
 
-export async function cloneUser(
-  id: number,
-  req: { name?: string; copy_group_memberships?: boolean } = {},
-): Promise<IamUser> {
-  return adminJson(`/api/admin/users/${id}/clone`, { method: 'POST', body: req });
+/** Copy the user the page shows; `groups` are its groups with the versions the page shows, and the copy joins them. */
+export async function cloneUser(row: RowRef, req: { name?: string; groups?: RowRef[] } = {}): Promise<IamUser> {
+  return adminJson(`/api/admin/users/${row.id}/clone`, { method: 'POST', body: req, headers: ifMatch(row) });
 }
 
 export async function updateUser(row: RowRef, req: UpdateUserRequest): Promise<IamUser> {

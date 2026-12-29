@@ -166,7 +166,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
     setNewCreds(null);
     try {
       // Clone via the mutation hook — it invalidates qk.users.list() on success.
-      const cloned = await cloneMutation.mutateAsync({ id: user.id, name, copyGroupMemberships: true });
+      const cloned = await cloneMutation.mutateAsync({ user, name });
       setCreating(false);
       setSelectedId(cloned.id);
       writeSelectionUrl(cloned.id);

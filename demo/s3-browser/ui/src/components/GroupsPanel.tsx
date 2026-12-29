@@ -182,7 +182,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
     setCloning(null);
     onSavingChange?.(true);
     try {
-      const cloned = await cloneMutation.mutateAsync({ id: group.id, name, copyMembers });
+      const cloned = await cloneMutation.mutateAsync({ group, name, copyMembers });
       setCreating(false);
       setSelectedId(cloned.id);
       writeSelectionUrl(cloned.id);

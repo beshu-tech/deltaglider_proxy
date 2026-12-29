@@ -14,8 +14,8 @@ import { renderWithQuery } from '../test/render';
 const SECRET = 'TESTSECRETabcdefghijklmnopqrstuvwxyz0123';
 const ENG = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [3, 4], created_at: '', version: 'g1' };
 const EMPTY = { id: 2, name: 'Ops', description: '', permissions: [], member_ids: [], created_at: '', version: 'g2' };
-const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCIUPLOADER01', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [1] };
-const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: false, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [1] };
+const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCIUPLOADER01', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [1], version: 'u3' };
+const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: false, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [1], version: 'u4' };
 
 let http: ReturnType<typeof mockFetch>;
 const navigate = vi.fn();
@@ -53,7 +53,7 @@ test('Duplicate User: the name first, then the clone with the groups, and the ne
   expect(within(dialog).getByText(/new credentials and the same permissions and groups/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate User' }));
   await screen.findByRole('dialog', { name: 'User Duplicated' });
-  expect(http.callsTo('POST', '/_/api/admin/users/3/clone')[0].body).toEqual({ name: 'ci-uploader-copy', copy_group_memberships: true });
+  expect(http.callsTo('POST', '/_/api/admin/users/3/clone')[0].body).toEqual({ name: 'ci-uploader-copy', groups: [{ id: 1, version: 'g1' }] });
   expect(screen.getByText('Keys for ci-uploader-copy')).toBeInTheDocument();
   expect(screen.getByText('AKNEWCOPY0000001')).toBeInTheDocument();
 });
@@ -98,7 +98,7 @@ test('Duplicate Group: a group with members asks whether the copy gets them; the
   await user.click(within(dialog).getByRole('checkbox', { name: 'Copy the 2 members into the new group' }));
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate Group' }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/Engineering-copy?ui=next'));
-  expect(http.callsTo('POST', '/_/api/admin/groups/1/clone')[0].body).toEqual({ name: 'Engineering-copy', copy_members: true });
+  expect(http.callsTo('POST', '/_/api/admin/groups/1/clone')[0].body).toEqual({ name: 'Engineering-copy', member_ids: [3, 4] });
 });
 
 test('Duplicate Group: a group with no members offers no member choice, and the copy starts with none', async () => {
@@ -110,5 +110,5 @@ test('Duplicate Group: a group with no members offers no member choice, and the 
   const dialog = await screen.findByRole('dialog', { name: 'Duplicate Group Ops' });
   expect(within(dialog).queryByRole('checkbox')).toBeNull();
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate Group' }));
-  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/groups/2/clone')[0].body).toEqual({ name: 'Ops-copy', copy_members: false }));
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/groups/2/clone')[0].body).toEqual({ name: 'Ops-copy' }));
 });

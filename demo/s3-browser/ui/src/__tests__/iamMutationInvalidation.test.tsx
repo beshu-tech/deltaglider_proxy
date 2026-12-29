@@ -15,6 +15,8 @@ import { renderHookWithQuery } from '../test/render';
 
 const USERS = JSON.stringify(qk.users.list());
 const GROUPS = JSON.stringify(qk.groups.list());
+const GROUP = { id: 2, name: 'g', description: '', permissions: [], member_ids: [1], created_at: '', version: 'g2' };
+const USER = { id: 1, name: 'x', access_key_id: 'AK', enabled: true, created_at: '', permissions: [], group_ids: [2], version: 'v1' };
 
 beforeEach(() => {
   const http = mockFetch();
@@ -28,8 +30,9 @@ beforeEach(() => {
     ['PUT', '/_/api/admin/groups/1'],
     ['DELETE', '/_/api/admin/groups/1'],
     ['POST', '/_/api/admin/groups/1/clone'],
+    ['GET', '/_/api/admin/groups'],
   ] as const) {
-    http.on(method, path, () => (method === 'DELETE' ? new Response(null, { status: 204 }) : ok.clone()));
+    http.on(method, path, () => (method === 'DELETE' ? new Response(null, { status: 204 }) : method === 'GET' ? json([GROUP]) : ok.clone()));
   }
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -53,11 +56,11 @@ describe('the query keys each IAM mutation invalidates', () => {
     // The groups list shows member ids: the user leaves its groups.
     ['delete user', () => useDeleteUser(), { id: 1, version: 'v1' }, BOTH],
     // A clone can copy the group memberships.
-    ['clone user', () => useCloneUser(), { id: 1, name: 'y', copyGroupMemberships: true }, BOTH],
+    ['clone user', () => useCloneUser(), { user: USER, name: 'y' }, BOTH],
     ['create group', () => useCreateGroup(), { name: 'x', permissions: [] }, BOTH],
     ['update group', () => useUpdateGroup(), { row: { id: 1, version: 'v1' }, patch: { name: 'x' } }, BOTH],
     ['delete group', () => useDeleteGroup(), { id: 1, version: 'v1' }, BOTH],
-    ['clone group', () => useCloneGroup(), { id: 1, copyMembers: true }, BOTH],
+    ['clone group', () => useCloneGroup(), { group: { ...GROUP, id: 1 }, name: 'y', copyMembers: true }, BOTH],
   ] as const)('%s', async (_name, useHook, vars, expected) => {
     expect(await invalidatedBy(useHook as never, vars)).toEqual([...expected].sort());
   });
