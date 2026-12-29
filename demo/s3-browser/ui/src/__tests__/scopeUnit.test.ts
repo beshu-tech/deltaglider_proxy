@@ -19,12 +19,12 @@ test('a replication destination (bucket + prefix) does not merge per field', () 
 });
 
 test('a scope that only the other admin changed is kept whole, next to your change of another field', () => {
-  const origin = { name: 'l1', bucket: 'logs', prefix: '', expire_after: '30d' };
+  const origin = { name: 'l1', bucket: 'logs', prefix: '', expire_after: '30d', batch_size: 100 };
   const base = { ...origin, bucket: 'prod', prefix: 'tmp/' };
-  const draft = { ...origin, expire_after: '7d' };
+  const draft = { ...origin, batch_size: 50 };
   const m = mergeEdit(origin, base, draft);
   expect(m.conflicts).toEqual([]);
-  expect(m.merged).toMatchObject({ bucket: 'prod', prefix: 'tmp/', expire_after: '7d' });
+  expect(m.merged).toMatchObject({ bucket: 'prod', prefix: 'tmp/', batch_size: 50 });
 });
 
 test('the objects of an event destination (select) merge as one unit', () => {

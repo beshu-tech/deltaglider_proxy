@@ -568,7 +568,13 @@ test('a third admin who sets a field back to the opened value must not make the 
 });
 
 test('after a rebase the effect note describes the merged rule that the save writes, not the draft', async () => {
-  const { dialog } = await editThenOther({ destination: { bucket: 'dst2', prefix: '' } });
+  // Your change is the interval only: a delete switch next to their destination move would ask a tick.
+  const { dialog } = await editThenOther({ destination: { bucket: 'dst2', prefix: '' } }, async (d, u) => {
+    await u.click(within(d).getByRole('switch', { name: 'Delete on Destination' }));
+    const interval = within(d).getByRole('textbox', { name: 'Interval' });
+    await u.clear(interval);
+    await u.type(interval, '2h');
+  });
   expect(await within(dialog).findByText(/Their change stays: Destination bucket/)).toBeInTheDocument();
   expect(within(dialog).queryByText(/stay there: the proxy does not delete them/)).toBeNull();
 });
@@ -611,4 +617,39 @@ test('two presses of Save Rule in one frame send one save', async () => {
   await waitFor(() => expect(r1().replicate_deletes).toBe(true));
   await new Promise((r) => setTimeout(r, 300));
   expect(puts()).toHaveLength(1);
+});
+
+
+test('a save that ends after Back and a new open of the same rule does not close the new editor', async () => {
+  const user = userEvent.setup();
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  http.on('PUT', SECTION, (req) => () => gate.then(() => sectionPut(req)));
+  let back = (_s: string) => {};
+  function Shell() {
+    const [search, setSearch] = useState('');
+    back = setSearch;
+    const go = (url: string) => setSearch(new URL(url, 'http://x').search);
+    return <ReplicationView search={search} navigate={go} onSessionExpired={vi.fn()} />;
+  }
+  renderWithQuery(<RouterProvider navigate={vi.fn()}><ToastProvider><Shell /></ToastProvider></RouterProvider>);
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('switch', { name: 'Delete on Destination' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  // Browser Back: the URL loses ?rule=r1, so the editor goes away with no Cancel.
+  act(() => back('?ui=next'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  // The admin opens r1 again and starts a new draft.
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const again = await screen.findByRole('dialog');
+  const interval = within(again).getByRole('textbox', { name: 'Interval' });
+  await user.clear(interval);
+  await user.type(interval, '2h');
+  release();
+  await waitFor(() => expect(http.callsTo('GET', SECTION).length).toBeGreaterThan(1));
+  await new Promise((r) => setTimeout(r, 300));
+  // Invariant: work of the first open never closes the second one.
+  expect(screen.queryByRole('dialog')).not.toBeNull();
 });

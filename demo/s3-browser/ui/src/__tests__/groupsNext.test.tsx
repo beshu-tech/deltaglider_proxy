@@ -293,3 +293,26 @@ test('a group the server does not know is a page, not a crash', async () => {
   expect(await screen.findByRole('heading', { level: 1, name: 'No Group Named “nope”' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Show All Groups' })).toHaveAttribute('href', '/_/admin/access/groups?ui=next');
 });
+
+
+test('a rename that ends after Cancel and a move to another page does not pull the admin back', async () => {
+  const user = userEvent.setup();
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  http.on('PUT', '/_/api/admin/groups/1', (_req) => () => gate.then(() => json({ ...ENG, name: 'builders' })));
+  const page = screenOf(detail());
+  await user.click(await screen.findByRole('button', { name: 'Rename Group…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Rename Group engineering' });
+  await user.keyboard('builders');
+  await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  // The admin goes to another page: the group page unmounts.
+  page.unmount();
+  navigate.mockReset();
+  release();
+  await new Promise((r) => setTimeout(r, 400));
+  // Invariant: a dialog the admin closed never moves the admin to another page.
+  expect(navigate).not.toHaveBeenCalled();
+});
