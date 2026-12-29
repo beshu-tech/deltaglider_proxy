@@ -8,20 +8,28 @@ export const MERGE_UNITS: ReadonlyArray<readonly string[]> = [
   ['action', 'expire_after'],
   // The objects of an event destination.
   ['select'],
-  // The condition of a mapping rule.
-  ['match_type', 'match_field', 'match_value'],
-  // The keys of an S3 backend: a key id never goes with the other admin's secret.
-  ['access_key_id', 'secret_access_key'],
+  // A mapping rule: who it matches, from which provider, and the group it gives.
+  ['provider_id', 'match_type', 'match_field', 'match_value', 'group_id'],
+  // A permission rule: two edits of one rule need a tick.
+  ['effect', 'actions', 'resources', 'conditions'],
+  // The keys of an S3 backend and where they go: a key never goes with the other admin's secret or endpoint.
+  ['endpoint', 'access_key_id', 'secret_access_key'],
+  // Who a sign-in provider trusts: its issuer, its client and their network settings.
+  ['issuer_url', 'client_id', 'client_secret', 'extra_config'],
 ];
 
 /** Pairs of field sets where a change by one admin on one side and by the other admin on the other side needs a tick on both (settingWrite.ts). */
 export const LINKED_FIELDS: ReadonlyArray<readonly [readonly string[], readonly string[]]> = [
   // What a rule deletes, and where: one admin's delete switch never runs on the scope that the other admin chose.
-  [['action', 'expire_after', 'replicate_deletes', 'enabled'], [...SCOPE, 'destination', 'match']],
+  [['action', 'expire_after', 'replicate_deletes', 'conflict', 'enabled'], [...SCOPE, 'destination', 'match']],
+  // Which events of which objects a destination sends, and where it sends them.
+  [['select', 'events'], ['type', 'url', 'channel', 'bot_token', 'enabled']],
+  // A provider that one admin turns on never trusts an issuer that the other admin chose.
+  [['enabled'], ['issuer_url', 'client_id', 'client_secret', 'extra_config']],
 ];
 
-/** Object fields that merge as one value, never by inner name: a request rule's condition and answer. */
-export const WHOLE_FIELDS: readonly string[] = ['match', 'action'];
+/** Object fields that merge as one value, never by inner name: a request rule's condition and answer, a permission's conditions. */
+export const WHOLE_FIELDS: readonly string[] = ['match', 'action', 'conditions'];
 
 /** The unit of a top-level field: its names, or the field alone. */
 export const unitOf = (top: string): readonly string[] => MERGE_UNITS.find((u) => u.includes(top)) ?? [top];
