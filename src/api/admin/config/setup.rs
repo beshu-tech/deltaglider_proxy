@@ -427,10 +427,11 @@ async fn run_setup(
     )
 }
 
-/// A dry run that waits only for a tick (open access, or storage rows it can confirm) answers 200:
-/// the tick is the answer the wizard asked for, not a failed request. The apply keeps 422.
+/// A dry run whose every refusal is a tick (open access, downgrades, storage rows) answers 200:
+/// the tick lists ride only when every fatal error is one of their rows. The apply keeps 422.
 fn dry_run_status(mode: Mode, status: StatusCode, resp: &ConfigApplyResponse) -> StatusCode {
     let tick_only = resp.open_access.is_some()
+        || !resp.encryption_downgrades.is_empty()
         || resp
             .storage
             .as_ref()
@@ -510,11 +511,25 @@ mod tests {
             refusal(&|r| r.open_access = Some(crate::config::OpenAccessChange::users_removed()));
         let tickable = refusal(&|r| r.storage = rows("all@d"));
         let untickable = refusal(&|r| r.storage = rows(""));
+        let downgrades = refusal(&|r| {
+            r.encryption_downgrades = vec![crate::config::EncryptionDowngrade {
+                subject: "releases".into(),
+                token: "releases".into(),
+                served_elsewhere: false,
+                kind: crate::config::DowngradeKind::Bucket,
+                name: Some("releases".into()),
+                before: "aes256-gcm-proxy".into(),
+            }]
+        });
         let plain = refusal(&|_| {});
         let s422 = StatusCode::UNPROCESSABLE_ENTITY;
         assert_eq!(dry_run_status(Mode::DryRun, s422, &tick), StatusCode::OK);
         assert_eq!(
             dry_run_status(Mode::DryRun, s422, &tickable),
+            StatusCode::OK
+        );
+        assert_eq!(
+            dry_run_status(Mode::DryRun, s422, &downgrades),
             StatusCode::OK
         );
         assert_eq!(dry_run_status(Mode::Apply, s422, &tick), s422);
