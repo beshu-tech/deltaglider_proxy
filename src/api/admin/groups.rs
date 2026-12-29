@@ -13,7 +13,7 @@ use std::sync::Arc;
 use crate::iam::{normalize_permissions, validate_permissions, Group, Permission};
 
 use super::row_version::{
-    check_if_match, versioned, CheckedRow, RowPrecondition, Versioned, VersionedJson,
+    check_if_match, check_same_set, versioned, RowPrecondition, Versioned, VersionedJson,
 };
 use super::users::{
     after_iam_write, check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index,
@@ -78,8 +78,9 @@ pub(crate) fn member_changes(
 #[serde(deny_unknown_fields)]
 pub struct CloneGroupRequest {
     pub name: Option<String>,
+    /// The stored members of the source, as the client read them; the copy gets them. None = no members.
     #[serde(default)]
-    pub copy_members: bool,
+    pub member_ids: Option<Vec<i64>>,
 }
 
 #[derive(Deserialize)]
@@ -129,7 +130,7 @@ pub async fn create_group(
 
     // The group and its members are one write: the judge sees both.
     let (group, failed_ids) = db.iam_write(&actor, |tx| {
-        let group = tx
+        let (group, created) = tx
             .create_group(&body.name, &body.description, &perms)
             .inspect_err(|e| {
                 tracing::warn!("Failed to create group '{}': {}", body.name, e);
@@ -137,7 +138,7 @@ pub async fn create_group(
         // A user id that does not exist is skipped: the reloaded group shows only the members added.
         let mut failed_ids = Vec::new();
         for user_id in &body.member_ids {
-            if let Err(e) = tx.add_user_to_group(&CheckedRow::created(&group), *user_id) {
+            if let Err(e) = tx.add_user_to_group(&created, *user_id) {
                 tracing::warn!(
                     "Failed to add user {} to group '{}': {}",
                     user_id,
@@ -180,23 +181,39 @@ pub async fn create_group(
     Ok((StatusCode::CREATED, Json(versioned(group, |g| g))))
 }
 
-/// POST /api/admin/groups/:id/clone — duplicate a group.
+/// POST /api/admin/groups/:id/clone — duplicate a group. `If-Match` is the
+/// version of the source; `member_ids` must be its stored members (409 `stale_version` otherwise).
 pub async fn clone_group(
     State(state): State<Arc<AdminState>>,
     SessionWriter(actor): SessionWriter,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
-    body: Option<AdminJson<CloneGroupRequest>>,
+    sent: RowPrecondition,
+    body: Option<VersionedJson<CloneGroupRequest>>,
 ) -> Result<(StatusCode, Json<Versioned<Group>>), AdminError> {
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
-    let body = body.map(|AdminJson(body)| body);
+    let body = body.map(|VersionedJson(body)| body);
     let source = db.get_group_by_id(group_id).inspect_err(|e| {
         tracing::warn!("Failed to load source group {} for clone: {}", group_id, e);
     })?;
+    let source_row = check_if_match(&sent, &source)?;
+    let members = body
+        .as_ref()
+        .and_then(|b| b.member_ids.clone())
+        .unwrap_or_default();
+    if body.as_ref().is_some_and(|b| b.member_ids.is_some()) {
+        let users = db.load_users()?;
+        check_same_set(&members, &source.member_ids, &users, |u| u.name.clone()).map_err(|r| {
+            r.into_error(
+                || AdminError::gone(crate::admin_entity::AdminEntity::User),
+                "members",
+            )
+        })?;
+    }
 
     let name = body
         .as_ref()
@@ -211,10 +228,8 @@ pub async fn clone_group(
             next_iam_copy_name("group", &source.name, names)
         });
     check_group_name(&name)?;
-    let copy_members = body.map(|b| b.copy_members).unwrap_or(false);
-
     let group = db
-        .iam_write(&actor, |tx| tx.clone_group(group_id, &name, copy_members))
+        .iam_write(&actor, |tx| tx.clone_group(&source_row, &name, &members))
         .inspect_err(|e| {
             tracing::warn!("Failed to clone group {} as '{}': {}", group_id, name, e);
         })?;

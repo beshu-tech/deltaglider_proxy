@@ -5,7 +5,7 @@
 use crate::common;
 
 use aws_sdk_s3::primitives::ByteStream;
-use common::{admin_http_client, TestServer};
+use common::{admin_http_client, row_if_match, TestServer};
 use serde_json::json;
 
 #[derive(Clone)]
@@ -199,7 +199,11 @@ async fn test_clone_user_copies_permissions_and_memberships_with_fresh_secret() 
             server.endpoint(),
             source.id
         ))
-        .json(&json!({}))
+        .header(
+            "if-match",
+            row_if_match(&admin, &server.endpoint(), "users", source.id).await,
+        )
+        .json(&json!({ "groups": [{ "id": group_id, "version": group["version"] }] }))
         .send()
         .await
         .unwrap();
@@ -258,6 +262,10 @@ async fn test_clone_group_copies_permissions_but_not_members_by_default() {
             server.endpoint(),
             group["id"].as_i64().unwrap()
         ))
+        .header(
+            "if-match",
+            format!("\"{}\"", group["version"].as_str().unwrap()),
+        )
         .json(&json!({}))
         .send()
         .await

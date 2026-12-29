@@ -192,10 +192,10 @@ impl<T> CheckedRow<T> {
     }
 }
 
-impl CheckedRow<Group> {
-    /// A group that the same transaction created: no other writer saw it yet.
-    pub(super) fn created(row: &Group) -> Self {
-        Self::new(row.id)
+/// A group that the same transaction created: no other writer saw it yet.
+impl From<crate::config_db::NewGroup> for CheckedRow<Group> {
+    fn from(row: crate::config_db::NewGroup) -> Self {
+        Self::new(row.id())
     }
 }
 
@@ -401,6 +401,59 @@ pub(super) enum BatchRefusal {
     Unknown(i64),
     /// The names of the rows whose stored version is not the one sent (409 `stale_version`).
     Stale(Vec<String>),
+    /// The names of the rows that joined or left the set a copy gets (409 `stale_version`).
+    Moved(Vec<String>),
+}
+
+/// Pure: the ids that one of the two sets holds and the other does not, sorted.
+fn moved_ids(sent: &[i64], stored: &[i64]) -> Vec<i64> {
+    let (a, b): (
+        std::collections::BTreeSet<i64>,
+        std::collections::BTreeSet<i64>,
+    ) = (
+        sent.iter().copied().collect(),
+        stored.iter().copied().collect(),
+    );
+    a.symmetric_difference(&b).copied().collect()
+}
+
+/// Pure: refuse a copy whose `sent` ids are not the stored set `of` (rows of `stored`).
+pub(super) fn check_same_set<T: VersionedRow>(
+    sent: &[i64],
+    of: &[i64],
+    stored: &[T],
+    name: impl Fn(&T) -> String,
+) -> Result<(), BatchRefusal> {
+    let moved = moved_ids(sent, of);
+    if moved.is_empty() {
+        return Ok(());
+    }
+    Err(BatchRefusal::Moved(
+        moved
+            .iter()
+            .map(|&id| {
+                stored
+                    .iter()
+                    .find(|s| s.row_id() == id)
+                    .map_or_else(|| format!("#{id}"), &name)
+            })
+            .collect(),
+    ))
+}
+
+/// Pure: [`check_batch`] of the rows that a copy gets, which must be the stored set `of`.
+pub(super) fn check_copied<T: VersionedRow>(
+    sent: &[RowRef],
+    of: &[i64],
+    stored: &[T],
+    name: impl Fn(&T) -> String,
+) -> Result<Vec<CheckedRow<T>>, BatchRefusal> {
+    if !sent.iter().all(|r| is_version(&r.version)) {
+        return Err(BatchRefusal::Invalid);
+    }
+    let ids: Vec<i64> = sent.iter().map(|r| r.id).collect();
+    check_same_set(&ids, of, stored, &name)?;
+    check_batch(sent, stored, name)
 }
 
 /// Pure: the proof for each row of a batch, or why the batch is refused. Every
@@ -452,6 +505,15 @@ impl BatchRefusal {
                 format!(
                     "these {kind} changed after you loaded them: {}. Nothing was saved. Reload \
                      them and make your change again",
+                    names.join(", ")
+                ),
+            ),
+            Self::Moved(names) => AdminError::coded(
+                STALE_VERSION,
+                StatusCode::CONFLICT,
+                format!(
+                    "the {kind} that the copy gets changed after you loaded them: {}. Nothing \
+                     was saved. Reload them and make your change again",
                     names.join(", ")
                 ),
             ),
@@ -603,12 +665,66 @@ mod tests {
         }
     }
 
+    fn group(id: i64, name: &str) -> Group {
+        serde_json::from_value(json!({
+            "id": id, "name": name, "description": "", "permissions": [], "member_ids": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_copy_gets_only_the_stored_set_at_its_shown_versions() {
+        let stored = [group(1, "Engineering"), group(2, "Ops")];
+        let at = |id: i64| RowRef {
+            id,
+            version: row_version(&stored[id as usize - 1]),
+        };
+        let name = |g: &Group| g.name.clone();
+        let rows = check_copied(&[at(2), at(1)], &[1, 2], &stored, name).unwrap();
+        assert_eq!(rows.iter().map(CheckedRow::id).collect::<Vec<_>>(), [2, 1]);
+        assert!(check_copied(&[], &[], &stored, name).unwrap().is_empty());
+        assert_eq!(
+            check_copied(&[at(1)], &[1, 2], &stored, name).unwrap_err(),
+            BatchRefusal::Moved(vec!["Ops".into()]),
+            "a membership that another admin added"
+        );
+        assert_eq!(
+            check_copied(&[at(1), at(2)], &[1], &stored, name).unwrap_err(),
+            BatchRefusal::Moved(vec!["Ops".into()]),
+            "a membership that another admin removed"
+        );
+        assert_eq!(
+            check_same_set(&[1, 9], &[1], &stored, name).unwrap_err(),
+            BatchRefusal::Moved(vec!["#9".into()]),
+            "a row that no longer exists is named by its id"
+        );
+        let old = RowRef {
+            id: 2,
+            version: "0".repeat(32),
+        };
+        assert_eq!(
+            check_copied(&[at(1), old], &[1, 2], &stored, name).unwrap_err(),
+            BatchRefusal::Stale(vec!["Ops".into()])
+        );
+        let junk = RowRef {
+            id: 1,
+            version: "x".into(),
+        };
+        assert_eq!(
+            check_copied(&[junk], &[2], &stored, name).unwrap_err(),
+            BatchRefusal::Invalid,
+            "a malformed version is a 400 before any set check"
+        );
+    }
+
     /// The handlers that take a [`RowPrecondition`]: the route walk in
     /// `tests/admin_handlers_test.rs` (`every_versioned_write_needs_a_current_version`)
     /// sends each of them a missing, wrong and stale version.
     const VERSIONED_WRITES: &[&str] = &[
         "add_group_member",
         "apply_declarative_iam",
+        "clone_group",
+        "clone_user",
         "delete_group",
         "delete_mapping",
         "delete_provider",
@@ -646,23 +762,22 @@ mod tests {
         assert!(bad.is_empty(), "take the body as VersionedJson: {bad:?}");
     }
 
-    /// Source guard: each write with no version check is named, and made in one file only.
+    /// Source guard: the one write with no version check (a restore) is made in one file only.
     #[test]
     fn unversioned_row_writes_stay_where_they_are_named() {
-        for (call, home) in [
-            ("CheckedRow::created(", "src/api/admin/groups.rs"),
-            ("CheckedRow::restore(", "src/api/admin/backup.rs"),
-        ] {
-            let files: Vec<_> = crate::source_scan::rust_files("src")
-                .into_iter()
-                .filter(|p| !p.ends_with("src/api/admin/row_version.rs"))
-                .filter(|p| std::fs::read_to_string(p).unwrap().contains(call))
-                .collect();
-            assert!(
-                files.len() == 1 && files[0].ends_with(home),
-                "{call}: {files:?}"
-            );
-        }
+        let files: Vec<_> = crate::source_scan::rust_files("src")
+            .into_iter()
+            .filter(|p| !p.ends_with("src/api/admin/row_version.rs"))
+            .filter(|p| {
+                std::fs::read_to_string(p)
+                    .unwrap()
+                    .contains("CheckedRow::restore(")
+            })
+            .collect();
+        assert!(
+            files.len() == 1 && files[0].ends_with("src/api/admin/backup.rs"),
+            "{files:?}"
+        );
     }
 
     #[test]
@@ -704,7 +819,11 @@ mod tests {
             .test_iam()
             .create_user("dana", "AK1", "S1", true, &[])
             .unwrap();
-        let eng = db.test_iam().create_group("Engineering", "", &[]).unwrap();
+        let eng = db
+            .test_iam()
+            .create_group("Engineering", "", &[])
+            .unwrap()
+            .0;
         let provider = db
             .create_auth_provider(&CreateAuthProviderRequest {
                 name: "corp".parse().unwrap(),

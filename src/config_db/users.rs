@@ -126,7 +126,7 @@ impl ConfigDb {
 
     /// Clone a user atomically with fresh credentials.
     ///
-    /// Copies direct permissions and, optionally, group memberships. External
+    /// Copies direct permissions and the memberships of `group_ids`. External
     /// identities, sessions, and the original secret are intentionally not copied.
     pub(super) fn clone_user(
         &self,
@@ -134,7 +134,7 @@ impl ConfigDb {
         new_name: &str,
         new_access_key_id: &str,
         new_secret_access_key: &str,
-        copy_group_memberships: bool,
+        group_ids: &[i64],
     ) -> Result<IamUser, ConfigDbError> {
         let secret = UsableSecret::new(new_secret_access_key)?;
         let source = self.get_user_by_id(source_user_id)?;
@@ -152,13 +152,11 @@ impl ConfigDb {
         let user_id = tx.last_insert_rowid();
         Self::insert_permissions(&tx, user_id, &source.permissions)?;
 
-        if copy_group_memberships {
-            for group_id in source.group_ids {
-                tx.execute(
-                    "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
-                    params![group_id, user_id],
-                )?;
-            }
+        for group_id in group_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                params![group_id, user_id],
+            )?;
         }
 
         tx.commit()?;

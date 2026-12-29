@@ -221,7 +221,7 @@ pub mod restore;
 mod users;
 pub(crate) use users::first_free_user_name;
 
-pub use iam_write::{IamTx, Unattended, WriteActor};
+pub use iam_write::{IamTx, NewGroup, Unattended, WriteActor};
 pub use jobs_db::{jobs_db_path, JobsDb};
 pub use key::{ConfigDbKeys, DbKeySource, DbSecret, FallbackKind};
 

@@ -104,12 +104,9 @@ macro_rules! iam_mutators {
 
 iam_mutators! {
     fn create_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, enabled: bool, permissions: &[Permission]) -> Result<IamUser, ConfigDbError>;
-    fn clone_user(&self, source_user_id: i64, new_name: &str, new_access_key_id: &str, new_secret_access_key: &str, copy_group_memberships: bool) -> Result<IamUser, ConfigDbError>;
     fn update_user_with_keys(&self, row: &CheckedRow<IamUser>, name: Option<&str>, enabled: Option<bool>, permissions: Option<&[Permission]>, keys: Option<(&str, &str)>) -> Result<IamUser, ConfigDbError>;
     fn set_users_enabled(&self, users: &[CheckedRow<IamUser>], enabled: bool) -> Result<(), ConfigDbError>;
     fn delete_user(&self, row: &CheckedRow<IamUser>) -> Result<(), ConfigDbError>;
-    fn create_group(&self, name: &str, description: &str, permissions: &[Permission]) -> Result<Group, ConfigDbError>;
-    fn clone_group(&self, source_group_id: i64, new_name: &str, copy_members: bool) -> Result<Group, ConfigDbError>;
     fn update_group_with_members(&self, row: &CheckedRow<Group>, name: Option<&str>, description: Option<&str>, permissions: Option<&[Permission]>, members: Option<(&[i64], &[i64])>) -> Result<Group, ConfigDbError>;
     fn delete_group(&self, row: &CheckedRow<Group>) -> Result<(), ConfigDbError>;
     fn create_group_mapping_rule(&self, req: &CreateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
@@ -123,7 +120,61 @@ iam_mutators! {
     fn restore_iam(&self, backup: &IamBackup, mode: IamRestoreMode, bootstrap: Option<&BootstrapPair<'_>>, keep_credential: Option<super::restore::KeepCredential<'_>>) -> Result<ImportResult, ConfigDbError>;
 }
 
+/// A group that [`IamTx::create_group`] inserted: only this module makes one,
+/// so the proof it turns into names no group that another writer saw.
+pub struct NewGroup {
+    id: i64,
+}
+
+impl NewGroup {
+    /// The id of the inserted group.
+    pub fn id(&self) -> i64 {
+        self.id
+    }
+}
+
 impl IamTx<'_> {
+    /// Create a group; the proof lets the same transaction add its first members.
+    pub fn create_group(
+        &self,
+        name: &str,
+        description: &str,
+        permissions: &[Permission],
+    ) -> Result<(Group, CheckedRow<Group>), ConfigDbError> {
+        let group = self.db.create_group(name, description, permissions)?;
+        let proof = NewGroup { id: group.id }.into();
+        Ok((group, proof))
+    }
+
+    /// Copy a user whose `If-Match` matched, with the memberships of the checked groups.
+    pub fn clone_user(
+        &self,
+        source: &CheckedRow<IamUser>,
+        new_name: &str,
+        new_access_key_id: &str,
+        new_secret_access_key: &str,
+        groups: &[CheckedRow<Group>],
+    ) -> Result<IamUser, ConfigDbError> {
+        let group_ids: Vec<i64> = groups.iter().map(CheckedRow::id).collect();
+        self.db.clone_user(
+            source.id(),
+            new_name,
+            new_access_key_id,
+            new_secret_access_key,
+            &group_ids,
+        )
+    }
+
+    /// Copy a group whose `If-Match` matched; `member_ids` must be its stored members.
+    pub fn clone_group(
+        &self,
+        source: &CheckedRow<Group>,
+        new_name: &str,
+        member_ids: &[i64],
+    ) -> Result<Group, ConfigDbError> {
+        self.db.clone_group(source.id(), new_name, member_ids)
+    }
+
     /// Add a user to a group whose `If-Match` matched (or that this transaction created).
     pub fn add_user_to_group(
         &self,
@@ -364,15 +415,15 @@ mod tests {
             (
                 "join a Deny group",
                 |tx, me| {
-                    let g = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
-                    tx.add_user_to_group(&CheckedRow::for_tests(g.id), me.id)
+                    let (_, g) = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
+                    tx.add_user_to_group(&g, me.id)
                 },
                 true,
             ),
             (
                 "memberships set to a Deny group",
                 |tx, me| {
-                    let g = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
+                    let (g, _) = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
                     tx.set_user_group_memberships(me.id, &[g.id])
                 },
                 true,
@@ -380,8 +431,8 @@ mod tests {
             (
                 "join a read group",
                 |tx, me| {
-                    let g = tx.create_group("readers", "", &read())?;
-                    tx.add_user_to_group(&CheckedRow::for_tests(g.id), me.id)
+                    let (_, g) = tx.create_group("readers", "", &read())?;
+                    tx.add_user_to_group(&g, me.id)
                 },
                 false,
             ),
@@ -425,7 +476,11 @@ mod tests {
     fn an_admin_right_from_a_group_is_judged_on_the_group_rows() {
         let db = db();
         let me = seed(&db, "me", "AKME0000000000000001", &[]);
-        let g = db.test_iam().create_group("admins", "", &admin()).unwrap();
+        let g = db
+            .test_iam()
+            .create_group("admins", "", &admin())
+            .unwrap()
+            .0;
         db.test_iam()
             .add_user_to_group(&CheckedRow::for_tests(g.id), me.id)
             .unwrap();
@@ -450,7 +505,11 @@ mod tests {
     fn an_external_session_is_judged_by_its_user_id() {
         let db = db();
         let me = seed(&db, "ext", "AKEXT000000000000001", &[]);
-        let g = db.test_iam().create_group("admins", "", &admin()).unwrap();
+        let g = db
+            .test_iam()
+            .create_group("admins", "", &admin())
+            .unwrap()
+            .0;
         db.test_iam()
             .set_user_group_memberships(me.id, &[g.id])
             .unwrap();

@@ -8,7 +8,7 @@
 
 use crate::common;
 
-use common::{admin_http_client, admin_http_client_with_password, TestServer};
+use common::{admin_http_client, admin_http_client_with_password, row_if_match, TestServer};
 use reqwest::StatusCode;
 use serde_json::{json, Value};
 
@@ -1178,30 +1178,38 @@ async fn groups_crud_members_clone_and_errors() {
     assert_eq!(code, StatusCode::CONFLICT, "a rename onto a taken name");
 
     // Clone.
-    let clone = |id: i64, body: Value| {
+    let team = row_if_match(&admin, &ep, "groups", gid).await;
+    let clone = |id: i64, version: &str, body: Value| {
         admin
             .post(format!("{ep}/_/api/admin/groups/{id}/clone"))
+            .header("if-match", version)
             .json(&body)
             .send()
     };
-    let (code, c) = json_of(clone(gid, json!({ "copy_members": true })).await.unwrap()).await;
+    let (code, c) = json_of(
+        clone(gid, &team, json!({ "member_ids": [alice_id] }))
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_eq!(code, StatusCode::CREATED, "{c}");
     assert_ne!(c["name"], "team", "a fresh name: {c}");
     assert_eq!(c["member_ids"], json!([alice_id]), "members copied: {c}");
     assert_eq!(c["permissions"].as_array().unwrap().len(), 1);
     assert_audited(&admin, &ep, "clone_group", "team ->").await;
-    let (code, _) = json_of(clone(999_999, json!({})).await.unwrap()).await;
+    let (code, _) = json_of(clone(999_999, "*", json!({})).await.unwrap()).await;
     assert_eq!(code, StatusCode::NOT_FOUND);
-    let (code, _) = json_of(clone(gid, json!({ "name": "other" })).await.unwrap()).await;
+    let (code, _) = json_of(clone(gid, &team, json!({ "name": "other" })).await.unwrap()).await;
     assert_eq!(code, StatusCode::CONFLICT);
 
     // Members.
     let bob = create_user(&admin, &ep, "g-bob", json!([])).await;
     let bob_id = bob["id"].as_i64().unwrap();
+    let team_version = row_if_match(&admin, &ep, "groups", gid).await;
     let add = |uid: i64| {
         admin
             .post(format!("{ep}/_/api/admin/groups/{gid}/members"))
-            .header("if-match", "*")
+            .header("if-match", &team_version)
             .json(&json!({ "user_id": uid }))
             .send()
     };
@@ -1244,7 +1252,7 @@ async fn groups_crud_members_clone_and_errors() {
     assert_eq!(members, [alice_id, bob_id]);
     let code = admin
         .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{bob_id}"))
-        .header("if-match", "*")
+        .header("if-match", &team_version)
         .send()
         .await
         .unwrap()
@@ -1393,6 +1401,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     let (code, c) = json_of(
         admin
             .post(format!("{ep}/_/api/admin/users/{id}/clone"))
+            .header("if-match", row_if_match(&admin, &ep, "users", id).await)
             .json(&json!({ "name": "rot-user-copy" }))
             .send()
             .await
@@ -1404,6 +1413,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     assert_ne!(c["access_key_id"], v["access_key_id"], "fresh credentials");
     let code = admin
         .post(format!("{ep}/_/api/admin/users/999999/clone"))
+        .header("if-match", "*")
         .json(&json!({}))
         .send()
         .await
@@ -1450,6 +1460,7 @@ async fn users_rotate_clone_delete_and_empty_name() {
     assert_eq!(code, StatusCode::CONFLICT, "a duplicate user name");
     let code = admin
         .post(format!("{ep}/_/api/admin/users/{id}/clone"))
+        .header("if-match", row_if_match(&admin, &ep, "users", id).await)
         .json(&json!({ "name": "rot-user" }))
         .send()
         .await
@@ -1736,9 +1747,10 @@ async fn group_edit_keeps_a_member_change_that_another_writer_made() {
     assert_eq!(code, StatusCode::CREATED, "{g}");
     let gid = g["id"].as_i64().unwrap();
     // The form reads [dana, bob]. Another writer then removes dana and adds carol.
+    let other = row_if_match(&admin, &ep, "groups", gid).await;
     let code = admin
         .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{dana}"))
-        .header("if-match", "*")
+        .header("if-match", &other)
         .send()
         .await
         .unwrap()
@@ -1746,7 +1758,7 @@ async fn group_edit_keeps_a_member_change_that_another_writer_made() {
     assert_eq!(code, StatusCode::NO_CONTENT);
     let code = admin
         .post(format!("{ep}/_/api/admin/groups/{gid}/members"))
-        .header("if-match", "*")
+        .header("if-match", &other)
         .json(&json!({ "user_id": carol }))
         .send()
         .await
@@ -2924,9 +2936,7 @@ async fn every_admin_route_that_acts_on_a_missing_item_answers_gone() {
         (
             "clone user",
             "user",
-            admin
-                .post(api(&format!("/users/{NO}/clone")))
-                .json(&json!({})),
+            star(admin.post(api(&format!("/users/{NO}/clone")))).json(&json!({})),
         ),
         (
             "enable users",
@@ -2954,9 +2964,7 @@ async fn every_admin_route_that_acts_on_a_missing_item_answers_gone() {
         (
             "clone group",
             "group",
-            admin
-                .post(api(&format!("/groups/{NO}/clone")))
-                .json(&json!({})),
+            star(admin.post(api(&format!("/groups/{NO}/clone")))).json(&json!({})),
         ),
         (
             "add a member to a missing group",
@@ -3743,6 +3751,240 @@ async fn users_batch_enable_refuses_a_stale_row_and_writes_none() {
 /// Two admins (#r49 X2): a membership write sends the version of the group;
 /// a change of the group by another admin refuses it. A member change does
 /// not move the group version, so two member changes never refuse each other.
+/// The names of the stored users, sorted.
+async fn user_names(admin: &reqwest::Client, ep: &str) -> Vec<String> {
+    let v: Value = admin
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut names: Vec<String> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_user_copy_against_a_changed_source_or_group_is_refused() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    let read = json!([{ "actions": ["read"], "resources": ["releases/*"] }]);
+    let dana = create_user(&admin, &ep, "dana", read.clone()).await["id"]
+        .as_i64()
+        .unwrap();
+    let group = |name: &'static str| {
+        let req = admin
+            .post(api("/groups"))
+            .json(&json!({ "name": name, "permissions": read.clone(), "member_ids": [dana] }));
+        async move {
+            json_of(req.send().await.unwrap()).await.1["id"]
+                .as_i64()
+                .unwrap()
+        }
+    };
+    let eng = group("Engineering").await;
+    let shown_dana = row_if_match(&admin, &ep, "users", dana).await;
+    let shown_eng = row_if_match(&admin, &ep, "groups", eng).await;
+    let bare = |tag: &str| tag.trim_matches('"').to_string();
+    let copy = |if_match: String, body: Value| {
+        let req = admin
+            .post(api(&format!("/users/{dana}/clone")))
+            .header("if-match", if_match)
+            .json(&body);
+        async move { json_of(req.send().await.unwrap()).await }
+    };
+    let names = user_names(&admin, &ep).await;
+    let refused = |(code, v): (StatusCode, Value), what: &str| {
+        assert_eq!(
+            (code, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("stale_version")),
+            "{what}: {v}"
+        );
+        v["message"].as_str().unwrap_or_default().to_string()
+    };
+
+    // Another admin widens dana's own rules: a copy on the shown version is refused.
+    let r = admin
+        .put(api(&format!("/users/{dana}")))
+        .header("if-match", &shown_dana)
+        .json(&json!({ "permissions": admin_perms() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    refused(
+        copy(shown_dana.clone(), json!({ "name": "dana-copy" })).await,
+        "stale source",
+    );
+    let shown_dana = row_if_match(&admin, &ep, "users", dana).await;
+
+    // Another admin widens the rules of Engineering: the copy would join it, so it is refused.
+    let r = admin
+        .put(api(&format!("/groups/{eng}")))
+        .header("if-match", &shown_eng)
+        .json(&json!({ "permissions": admin_perms() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let text = refused(
+        copy(
+            shown_dana.clone(),
+            json!({ "name": "dana-copy", "groups": [{ "id": eng, "version": bare(&shown_eng) }] }),
+        )
+        .await,
+        "stale group",
+    );
+    assert!(text.contains("Engineering"), "{text}");
+    let shown_eng = row_if_match(&admin, &ep, "groups", eng).await;
+
+    // Another admin adds dana to Ops (no change of dana's version): the copy's groups changed.
+    let ops = group("Ops").await;
+    let text = refused(
+        copy(
+            shown_dana.clone(),
+            json!({ "name": "dana-copy", "groups": [{ "id": eng, "version": bare(&shown_eng) }] }),
+        )
+        .await,
+        "moved membership",
+    );
+    assert!(text.contains("Ops"), "{text}");
+    assert_eq!(
+        user_names(&admin, &ep).await,
+        names,
+        "a refused copy wrote a user"
+    );
+
+    // The current versions of the source and of every group it is in: the copy joins them.
+    let shown_ops = row_if_match(&admin, &ep, "groups", ops).await;
+    let (code, c) = copy(
+        shown_dana,
+        json!({ "name": "dana-copy", "groups": [
+            { "id": eng, "version": bare(&shown_eng) },
+            { "id": ops, "version": bare(&shown_ops) },
+        ] }),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{c}");
+    let mut joined: Vec<i64> = c["group_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g.as_i64().unwrap())
+        .collect();
+    joined.sort();
+    assert_eq!(joined, [eng, ops]);
+}
+
+#[tokio::test]
+async fn a_group_copy_against_a_changed_source_or_member_set_is_refused() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    let dana = create_user(&admin, &ep, "dana", json!([])).await["id"]
+        .as_i64()
+        .unwrap();
+    let mallory = create_user(&admin, &ep, "mallory", json!([])).await["id"]
+        .as_i64()
+        .unwrap();
+    let (_, g) = json_of(
+        admin
+            .post(api("/groups"))
+            .json(&json!({ "name": "Engineering", "member_ids": [dana],
+                           "permissions": [{ "actions": ["read"], "resources": ["releases/*"] }] }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    let eng = g["id"].as_i64().unwrap();
+    let shown = row_if_match(&admin, &ep, "groups", eng).await;
+    let copy = |if_match: String, body: Value| {
+        let req = admin
+            .post(api(&format!("/groups/{eng}/clone")))
+            .header("if-match", if_match)
+            .json(&body);
+        async move { json_of(req.send().await.unwrap()).await }
+    };
+    let group_count = || async {
+        let v: Value = admin
+            .get(api("/groups"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        v.as_array().unwrap().len()
+    };
+    let stale = |(code, v): &(StatusCode, Value)| {
+        (*code, v["error"].as_str().map(str::to_string))
+            == (StatusCode::CONFLICT, Some("stale_version".to_string()))
+    };
+
+    // Another admin widens the rules of Engineering: a copy on the shown version is refused.
+    let r = admin
+        .put(api(&format!("/groups/{eng}")))
+        .header("if-match", &shown)
+        .json(&json!({ "permissions": admin_perms() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let got = copy(shown.clone(), json!({ "name": "eng-copy" })).await;
+    assert!(stale(&got), "stale source: {got:?}");
+    let shown = row_if_match(&admin, &ep, "groups", eng).await;
+
+    // Another admin adds mallory (no change of the group version): the copy's members changed.
+    let r = admin
+        .post(api(&format!("/groups/{eng}/members")))
+        .header("if-match", &shown)
+        .json(&json!({ "user_id": mallory }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(row_if_match(&admin, &ep, "groups", eng).await, shown);
+    let before = group_count().await;
+    let got = copy(
+        shown.clone(),
+        json!({ "name": "eng-copy", "member_ids": [dana] }),
+    )
+    .await;
+    assert!(stale(&got), "moved members: {got:?}");
+    assert!(
+        got.1["message"].as_str().unwrap().contains("mallory"),
+        "{got:?}"
+    );
+    assert_eq!(group_count().await, before, "a refused copy wrote a group");
+
+    // The current version and the stored members: the copy gets them.
+    let (code, c) = copy(
+        shown,
+        json!({ "name": "eng-copy", "member_ids": [mallory, dana] }),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{c}");
+    let mut members: Vec<i64> = c["member_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m.as_i64().unwrap())
+        .collect();
+    members.sort();
+    assert_eq!(members, [dana, mallory]);
+}
+
 #[tokio::test]
 async fn a_member_write_against_a_changed_group_is_refused() {
     let server = TestServer::filesystem().await;
@@ -4758,7 +5000,17 @@ async fn every_versioned_write_needs_a_current_version() {
             format!("/users/{uid}/rotate-keys"),
             Some(json!({})),
         ),
+        (
+            Method::POST,
+            format!("/users/{uid}/clone"),
+            Some(json!({ "name": "dana-copy" })),
+        ),
         (Method::DELETE, format!("/users/{uid}"), None),
+        (
+            Method::POST,
+            format!("/groups/{gid}/clone"),
+            Some(json!({ "name": "eng-copy" })),
+        ),
         (
             Method::PUT,
             format!("/groups/{gid}"),

@@ -2729,8 +2729,8 @@ mod tests {
 
         // Two groups: 'eng' (granted by provider A's rule), 'staff'
         // (granted by provider B's rule).
-        let grp_eng = db.test_iam().create_group("eng", "", &[]).unwrap();
-        let grp_staff = db.test_iam().create_group("staff", "", &[]).unwrap();
+        let grp_eng = db.test_iam().create_group("eng", "", &[]).unwrap().0;
+        let grp_staff = db.test_iam().create_group("staff", "", &[]).unwrap().0;
 
         // Rule A scoped to provider A → eng. Rule B scoped to provider B
         // → staff. BOTH would match the email by domain; only the
@@ -2838,7 +2838,7 @@ mod tests {
                 extra_config: None,
             })
             .unwrap();
-        let grp_eng = db.test_iam().create_group("eng", "", &[]).unwrap();
+        let grp_eng = db.test_iam().create_group("eng", "", &[]).unwrap().0;
         db.test_iam()
             .create_group_mapping_rule(&CreateMappingRuleRequest {
                 provider_id: Some(prov.id),

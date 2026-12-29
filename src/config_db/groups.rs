@@ -145,13 +145,12 @@ impl ConfigDb {
 
     /// Clone a group atomically.
     ///
-    /// Copies description and permissions. Memberships are copied only when
-    /// explicitly requested by the caller.
+    /// Copies description and permissions; the copy's members are `member_ids`.
     pub(super) fn clone_group(
         &self,
         source_group_id: i64,
         new_name: &str,
-        copy_members: bool,
+        member_ids: &[i64],
     ) -> Result<Group, ConfigDbError> {
         let source = self.get_group_by_id(source_group_id)?;
         let tx = self.savepoint()?;
@@ -162,13 +161,11 @@ impl ConfigDb {
         let group_id = tx.last_insert_rowid();
         Self::insert_group_permissions(&tx, group_id, &source.permissions)?;
 
-        if copy_members {
-            for user_id in source.member_ids {
-                tx.execute(
-                    "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
-                    params![group_id, user_id],
-                )?;
-            }
+        for user_id in member_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                params![group_id, user_id],
+            )?;
         }
 
         tx.commit()?;

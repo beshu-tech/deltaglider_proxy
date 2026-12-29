@@ -1812,8 +1812,12 @@ mod tests {
             .test_iam()
             .create_user("bob", "AK2", "s2", true, &[])
             .unwrap();
-        let eng = db.test_iam().create_group("Engineering", "", &[]).unwrap();
-        let ops = db.test_iam().create_group("Ops", "", &[]).unwrap();
+        let eng = db
+            .test_iam()
+            .create_group("Engineering", "", &[])
+            .unwrap()
+            .0;
+        let ops = db.test_iam().create_group("Ops", "", &[]).unwrap().0;
         let lines = super::mapped_member_lines(
             &db,
             &[(alice.id, vec![eng.id, ops.id]), (bob.id, vec![eng.id])],
@@ -2205,7 +2209,11 @@ mod tests {
             mapping, settings::ProviderSettings, types::ExternalIdentityInfo,
         };
         let db = crate::config_db::ConfigDb::in_memory("rule-delete").unwrap();
-        let eng = db.test_iam().create_group("Engineering", "", &[]).unwrap();
+        let eng = db
+            .test_iam()
+            .create_group("Engineering", "", &[])
+            .unwrap()
+            .0;
         let req: CreateAuthProviderRequest = serde_json::from_value(serde_json::json!({
             "name": "corp", "provider_type": "oidc", "client_id": "c",
             "client_secret": "s", "issuer_url": "https://id.example.com",

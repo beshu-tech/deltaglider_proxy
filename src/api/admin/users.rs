@@ -20,8 +20,8 @@ use crate::iam::{
 use crate::session::AuthMethod;
 
 use super::row_version::{
-    check_batch, check_if_match, row_refs, versioned_user, CheckedRow, RowPrecondition, RowRef,
-    Versioned, VersionedJson,
+    check_batch, check_copied, check_if_match, row_refs, versioned_user, CheckedRow,
+    RowPrecondition, RowRef, Versioned, VersionedJson,
 };
 use super::{audit_log, trigger_config_sync, AdminError, AdminState, SessionWriter};
 
@@ -56,10 +56,6 @@ pub struct UpdateUserRequest {
 pub struct RotateKeysRequest {
     pub access_key_id: Option<String>,
     pub secret_access_key: Option<String>,
-}
-
-fn default_copy_group_memberships() -> bool {
-    true
 }
 
 /// Longest user or group name the admin API accepts (the AWS IAM user-name
@@ -186,8 +182,9 @@ fn check_access_key_id(access_key_id: &str) -> Result<(), AdminError> {
 #[serde(deny_unknown_fields)]
 pub struct CloneUserRequest {
     pub name: Option<String>,
-    #[serde(default = "default_copy_group_memberships")]
-    pub copy_group_memberships: bool,
+    /// The groups of the source with the versions the client read; the copy joins them. None = no memberships.
+    #[serde(default)]
+    pub groups: Option<Vec<RowRef>>,
 }
 
 /// Mask the secret_access_key for API responses (shown only on create/rotate).
@@ -407,22 +404,40 @@ pub async fn create_user(
 }
 
 /// POST /api/admin/users/:id/clone — duplicate a user with fresh credentials.
+/// `If-Match` is the version of the source; `groups` must be its stored groups,
+/// each with the version the client read (409 `stale_version` otherwise).
 pub async fn clone_user(
     State(state): State<Arc<AdminState>>,
     SessionWriter(actor): SessionWriter,
     AdminPath(user_id): AdminPath<i64>,
     headers: HeaderMap,
-    body: Option<AdminJson<CloneUserRequest>>,
+    sent: RowPrecondition,
+    body: Option<VersionedJson<CloneUserRequest>>,
 ) -> Result<(StatusCode, Json<Versioned<IamUser>>), AdminError> {
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
-    let body = body.map(|AdminJson(body)| body);
+    let body = body.map(|VersionedJson(body)| body);
     let source = db.get_user_by_id(user_id).inspect_err(|e| {
         tracing::warn!("Failed to load source user {} for clone: {}", user_id, e);
     })?;
+    let source_row = check_if_match(&sent, &source)?;
+    let groups = match body.as_ref().and_then(|b| b.groups.as_deref()) {
+        None => Vec::new(),
+        Some(sent_groups) => {
+            let stored = db.load_groups()?;
+            check_copied(sent_groups, &source.group_ids, &stored, |g| g.name.clone()).map_err(
+                |r| {
+                    r.into_error(
+                        || AdminError::gone(crate::admin_entity::AdminEntity::Group),
+                        "groups",
+                    )
+                },
+            )?
+        }
+    };
 
     let name = body
         .as_ref()
@@ -443,16 +458,15 @@ pub async fn clone_user(
     let access_key_id = iam::generate_access_key_id();
     check_access_key_id(&access_key_id)?;
     let secret_access_key = iam::generate_secret_access_key();
-    let copy_groups = body.map(|b| b.copy_group_memberships).unwrap_or(true);
 
     let user = db
         .iam_write(&actor, |tx| {
             tx.clone_user(
-                user_id,
+                &source_row,
                 &name,
                 &access_key_id,
                 &secret_access_key,
-                copy_groups,
+                &groups,
             )
         })
         .inspect_err(|e| {

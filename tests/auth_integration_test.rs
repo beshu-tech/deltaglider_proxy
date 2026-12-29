@@ -3285,6 +3285,10 @@ async fn test_duplicate_user_names_are_refused() {
     assert_eq!(resp.status(), StatusCode::CONFLICT, "rename");
     let resp = admin
         .post(format!("{users_url}/{}/clone", other.id))
+        .header(
+            "if-match",
+            common::row_if_match(&admin, &server.endpoint(), "users", other.id).await,
+        )
         .json(&json!({"name": "dana"}))
         .send()
         .await
