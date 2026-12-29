@@ -6,6 +6,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { ExternalAuthView } from '../next/ExternalAuthPage';
 import { GroupDetail } from '../next/GroupsPage';
+import { UserDetail, UsersList } from '../next/UsersPage';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -106,7 +107,7 @@ test('provider: a typed client secret asks a tick when the row changed, and no v
   await user.type(within(dialog).getByLabelText('Client Secret'), 'typed-s3cret');
   other('provider', { scopes: 'openid' });
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/You both changed: Client secret/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/The proxy cannot show if another admin changed: Client secret \(a secret\)\. Tick each one/)).toBeInTheDocument();
   expect(dialog.textContent).not.toContain('typed-s3cret');
   expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(1);
   await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Client secret (a secret)' }));
@@ -225,4 +226,72 @@ test('mapping rule: the match type, claim name and value merge as one predicate,
   await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Match value' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.rule).toMatchObject({ match_type: 'email_glob', match_value: '*@co.comx' }));
+});
+
+const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: false, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [], version: 'u1' };
+const userStore = () => {
+  const box = { user: { ...DANA } as Record<string, unknown> };
+  http.on('GET', '/_/api/admin/users', () => json([box.user]));
+  http.on('GET', '/_/api/admin/policies', json([]));
+  http.on('PUT', '/_/api/admin/users/4', (req) => () => {
+    if (req.headers['if-match'] !== `"${String(box.user.version)}"`) return json({ error: 'stale_version', message: 'changed' }, 409);
+    box.user = { ...box.user, ...(req.body as object), version: `u${++serial}` };
+    return json(box.user);
+  });
+  return box;
+};
+const WIDER = [{ id: 9, effect: 'Allow', actions: ['*'], resources: ['*'] }];
+
+test('provider Enable sends the version the page shows; a newer row is named, shown, and nothing is sent until the next press', async () => {
+  const user = userEvent.setup();
+  store.provider = { ...P1, enabled: false };
+  ext();
+  const items = await menu('Google');
+  other('provider', { issuer_url: 'https://idp.other.example' });
+  await user.click(within(items).getByRole('menuitem', { name: 'Enable Provider' }));
+  expect(await screen.findByText(/Another admin changed the provider Google \(Issuer URL\) after this page showed it, so nothing was saved\. The page shows the stored provider now: press again/)).toBeInTheDocument();
+  expect(store.provider.enabled).toBe(false);
+  expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  await user.click(within(await menu('Google')).getByRole('menuitem', { name: 'Enable Provider' }));
+  await waitFor(() => expect(store.provider.enabled).toBe(true));
+  expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(2);
+});
+
+test('provider Disable: a newer row closes the dialog with the sentence; the provider stays as stored', async () => {
+  const user = userEvent.setup();
+  ext();
+  await user.click(within(await menu('Google')).getByRole('menuitem', { name: 'Disable Provider…' }));
+  const dialog = await screen.findByRole('alertdialog', { name: 'Disable Google?' });
+  other('provider', { client_id: 'cid-2' });
+  await user.click(within(dialog).getByRole('button', { name: 'Disable Provider' }));
+  expect(await screen.findByText(/Another admin changed the provider Google \(Client ID\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(store.provider).toMatchObject({ enabled: true, client_id: 'cid-2' });
+});
+
+test('user Enable in the list sends the version the page shows; a newer row is named and nothing is sent until the next press', async () => {
+  const user = userEvent.setup();
+  const box = userStore();
+  screenOf(<UsersList search="" navigate={vi.fn()} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'dana Menu' }));
+  const items = await screen.findByRole('menu');
+  box.user = { ...box.user, permissions: WIDER, version: 'ux' };
+  await user.click(within(items).getByRole('menuitem', { name: 'Enable' }));
+  expect(await screen.findByText(/Another admin changed the user dana \(Permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(box.user.enabled).toBe(false);
+  expect(http.callsTo('PUT', '/_/api/admin/users/4')).toHaveLength(1);
+});
+
+test('user Enabled switch sends the version the page shows; a newer row is named and the switch shows the stored value', async () => {
+  const user = userEvent.setup();
+  const box = userStore();
+  screenOf(<UserDetail name="dana" navigate={vi.fn()} onSessionExpired={vi.fn()} />);
+  const sw = await screen.findByRole('switch', { name: /Enabled/ });
+  box.user = { ...box.user, permissions: WIDER, version: 'ux' };
+  await user.click(sw);
+  expect(await screen.findByText(/Another admin changed the user dana \(Permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(box.user.enabled).toBe(false);
+  await waitFor(() => expect(screen.getByRole('switch', { name: /Enabled/ })).not.toBeChecked());
+  expect(http.callsTo('PUT', '/_/api/admin/users/4')).toHaveLength(1);
 });

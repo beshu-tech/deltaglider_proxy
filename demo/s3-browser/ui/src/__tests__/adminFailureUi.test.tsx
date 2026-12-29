@@ -14,7 +14,7 @@ import { mockBucketList } from '../test/buckets';
 import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
-const DANA = { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [] };
+const DANA = { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'u1' };
 const PREVIEW = '/_/api/admin/jobs/lifecycle%3Aexpire/preview';
 let http: ReturnType<typeof mockFetch>;
 let users: unknown[];

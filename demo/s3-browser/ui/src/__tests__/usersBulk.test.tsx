@@ -11,7 +11,7 @@ import { useUrlRouter } from '../useUrlRouter';
 
 const ENGINEERING = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [4], created_at: '' };
 const OPS = { id: 2, name: 'Ops', description: '', permissions: [], member_ids: [], created_at: '' };
-const user = (id: number, name: string, enabled = true) => ({ id, name, access_key_id: `AK${id}`, enabled, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [] });
+const user = (id: number, name: string, enabled = true) => ({ id, name, access_key_id: `AK${id}`, enabled, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [], version: `v${id}` });
 const CI = user(3, 'ci-uploader');
 const DANA = user(4, 'dana', false);
 const EVE = user(5, 'eve');

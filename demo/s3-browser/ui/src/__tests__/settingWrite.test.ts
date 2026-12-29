@@ -126,12 +126,19 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     expect(RowBase.of<D, string>({ value: [], version: 'v7' }, byName('d2'))).toBeNull();
   });
 
-  test('a field that only the other admin changed keeps their value; a field that only you changed is yours; a header map merges by name', () => {
-    const server = { ...origin, events: ['A', 'B'], headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__' } };
-    const m = mergeEdit(origin, server, draft, opts);
-    expect(m.merged).toEqual({ name: 'd2', url: '__redacted__', events: ['A', 'B'], headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__', 'X-Gamma': 'g' } });
-    expect(m.kept).toEqual(['Events', 'Headers X-Beta (a secret)']);
+  test('a field that only the other admin changed keeps their value; a field that only you changed is yours', () => {
+    const server = { ...origin, events: ['A', 'B'] };
+    const m = mergeEdit(origin, server, { ...origin, name: 'd3' }, opts);
+    expect(m.merged).toEqual({ name: 'd3', url: '__redacted__', events: ['A', 'B'], headers: { 'X-Alpha': '__redacted__' } });
+    expect(m.kept).toEqual(['Events']);
     expect(m.conflicts).toEqual([]);
+  });
+
+  test('the headers merge with the receiver as one unit: a header each admin changed asks a tick on both', () => {
+    const server = { ...origin, headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__' } };
+    const m = mergeEdit(origin, server, draft, { ...opts, secretsChanged: new Set(['headers\u0000X-Beta']) });
+    expect(m.conflicts.map((c) => c.path)).toEqual(['headers\u0000X-Beta', 'headers\u0000X-Gamma']);
+    expect(m.merged.headers).toEqual({ 'X-Alpha': '__redacted__', 'X-Gamma': 'g' });
   });
 
   test('a field that both changed to different values is a conflict, and the merge holds your value', () => {
@@ -145,8 +152,11 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     const typed = { ...origin, url: 'https://new.example/' };
     expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: new Set() }).conflicts).toEqual([]);
     expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: new Set(['url']) }).conflicts).toEqual([{ path: 'url', label: 'URL (a secret)' }]);
-    expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: null }).conflicts).toEqual([{ path: 'url', label: 'URL (a secret)' }]);
-    const untouched = mergeEdit(origin, origin, draft, { ...opts, secretsChanged: new Set(['url']) });
+    expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: null }).conflicts).toEqual([
+      { path: 'url', label: 'URL (a secret)', maybe: true, unseen: true },
+      { path: 'headers\u0000X-Alpha', label: 'Headers X-Alpha (a secret)', maybe: true, unseen: true },
+    ]);
+    const untouched = mergeEdit(origin, origin, { ...origin, name: 'd3' }, { ...opts, secretsChanged: new Set(['url']) });
     expect(untouched.conflicts).toEqual([]);
     expect(untouched.merged.url).toBe('__redacted__');
     expect(untouched.kept).toEqual(['URL (a secret)']);
@@ -158,11 +168,12 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     expect(r?.edit.base?.row).toEqual(server);
     expect(r?.edit.base?.list.version).toBe('v2');
     expect(r?.edit.secretsChanged).toEqual(new Set(['url']));
-    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Their change stays: URL (a secret), Events. Your changes are kept: save again to add them to the stored destination');
+    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Their change stays: Events. You both changed: URL (a secret), Headers X-Gamma (a secret). Tick each one that your value must replace, then save again');
   });
 
   test('a read that moved only the version (or set a field back) is still the next base, with the caller sentence', async () => {
-    const r = await rebaseOnto(opened(), { value: [origin], version: 'v3' }, draft, 'destination', CHANGED, opts);
+    const prints = new Map([['url', 'fp1']]);
+    const r = await rebaseOnto(opened(prints), { value: [origin], version: 'v3' }, draft, 'destination', CHANGED, { ...opts, printsOf: async () => prints });
     expect(r?.edit.base?.list.version).toBe('v3');
     expect(r?.text).toBe('The list changed. Your changes are kept: save again to add them to the stored destination');
     expect(editWrite(r!.edit, draft, []).base.list.version).toBe('v3');
