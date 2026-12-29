@@ -10,7 +10,6 @@ import {
   syncMemberships,
   testAuthProvider,
   isStaleVersion,
-  unchecked,
   type AuthProvider,
   type MappingRule,
 } from '../adminApi';
@@ -21,7 +20,8 @@ import { oauthCallbackUrl } from '../oauthCallback';
 import { useAuthProviders } from '../queries/authProviders';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
-import { iamRowRead, iamRowTarget, saveAuthProvider } from '../queries/rowWrites';
+import { iamRowRead, iamRowTarget, switchRow } from '../queries/rowWrites';
+import { Refused } from './retryOffer';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { useGroupMappingRules } from '../queries/mappingRules';
@@ -157,7 +157,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     void page
       .run(
         async () => {
-          await saveAuthProvider(qc, unchecked(p.id), { enabled: true });
+          await switchRow(qc, 'provider', p, { enabled: true });
           await refetch();
         },
         { failText: 'The proxy did not enable the provider', retry: () => enable(p) },
@@ -169,7 +169,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     if (!ask) return null;
     try {
       if (ask.kind === 'deleteRule') await deleteMappingRule(ask.r);
-      else if (ask.kind === 'disable') await saveAuthProvider(qc, unchecked(ask.p.id), { enabled: false });
+      else if (ask.kind === 'disable') await switchRow(qc, 'provider', ask.p, { enabled: false });
       else await deleteAuthProvider(ask.p);
       setAsk(null);
       toast({ title: ask.kind === 'deleteRule' ? 'Rule deleted' : ask.kind === 'disable' ? `Sign-in with ${providerLabel(ask.p)} disabled` : `Provider ${providerLabel(ask.p)} deleted` });
@@ -177,8 +177,8 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       return null;
     } catch (e) {
       if (isStaleVersion(e)) void refetch();
-      if (isGone(e)) {
-        // Deleted elsewhere: the dialog closes with the sentence, and the row goes.
+      if (isGone(e) || (ask.kind === 'disable' && e instanceof Refused)) {
+        // Deleted elsewhere, or a disable refused for a newer row: the dialog closes with the sentence.
         setAsk(null);
         failed(e, 'The proxy did not save the change');
         return null;

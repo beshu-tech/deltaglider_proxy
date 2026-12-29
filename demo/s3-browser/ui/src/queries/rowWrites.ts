@@ -29,6 +29,7 @@ import {
   type MappingRule,
   type RowRef,
 } from '../adminApi';
+import { Refused } from '../next/retryOffer';
 import type { ListTarget } from '../next/settingWrite';
 import { qk } from './keys';
 
@@ -79,6 +80,42 @@ async function checked<T>(write: () => Promise<T>): Promise<T> {
     return await write();
   } catch (e) {
     throw isStaleVersion(e) ? new ConfigConflictError('The row changed after the dialog read it', null) : e;
+  }
+}
+
+const SWITCHES = {
+  user: { read: getUsers, save: saveUser, key: qk.users.list(), noun: 'user' },
+  provider: { read: getAuthProviders, save: saveAuthProvider, key: qk.authProviders.list(), noun: 'provider' },
+} as const;
+const FIELD_LABELS: Record<string, string> = { issuer_url: 'Issuer URL', client_id: 'Client ID', client_secret: 'Client secret', extra_config: 'Network setting', access_key_id: 'Access key ID', group_ids: 'Groups', display_name: 'Display name' };
+const fieldLabel = (f: string) => FIELD_LABELS[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ');
+
+/** The fields of a row that differ between two reads, as labels: only what a page shows, never a value. */
+export function changedFields(shown: object, fresh: object): string[] {
+  const [a, b] = [shown as Record<string, unknown>, fresh as Record<string, unknown>];
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => !META.includes(f) && f !== 'secret_access_key' && !same(a[f], b[f])).map(fieldLabel);
+}
+
+/**
+ * THE one-click write of a user or a provider (Enable, Disable): it sends the version of the row the page shows.
+ * A refusal puts the stored row on the page and throws a sentence that names what changed; nothing is sent until the admin presses again.
+ */
+export async function switchRow<N extends keyof typeof SWITCHES>(qc: QueryClient, kind: N, shown: IamUser | AuthProvider, patch: { enabled: boolean }): Promise<void> {
+  const k = SWITCHES[kind] as unknown as { read: () => Promise<Array<IamUser | AuthProvider>>; save: (qc: QueryClient, row: RowRef, patch: { enabled: boolean }) => Promise<unknown>; key: readonly unknown[]; noun: string };
+  const name = 'display_name' in shown && shown.display_name ? shown.display_name : shown.name;
+  if (!shown.version) throw new Refused(`The proxy sent the ${k.noun} ${name} with no version, so nothing was saved. Reload the page and press again`);
+  try {
+    await k.save(qc, { id: shown.id, version: shown.version }, patch);
+  } catch (e) {
+    if (!isStaleVersion(e)) throw e;
+    const rows = await k.read().catch(() => null);
+    if (rows) qc.setQueryData(k.key, rows);
+    else void qc.invalidateQueries({ queryKey: k.key });
+    const fresh = rows?.find((r) => r.id === shown.id);
+    if (rows && !fresh) throw new Refused(`The ${k.noun} ${name} was deleted by another admin, so nothing was saved`);
+    const fields = fresh ? changedFields(shown, fresh) : [];
+    const what = fields.length > 0 ? ` (${fields.join(', ')})` : '';
+    throw new Refused(`Another admin changed the ${k.noun} ${name}${what} after this page showed it, so nothing was saved. The page shows the stored ${k.noun} now: press again to apply your change`);
   }
 }
 

@@ -177,6 +177,10 @@ export interface MergeOptions {
 export interface Conflict {
   path: string;
   label: string;
+  /** No change by the other admin shows in this unit: only a secret with no fingerprint (`unseen`) may have changed. */
+  maybe?: true;
+  /** A secret whose change no fingerprint shows. */
+  unseen?: true;
 }
 
 export interface Merge<R> {
@@ -217,6 +221,11 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
     return !same(b.get(path), o.get(path)) || (secret && (opts.secretsChanged ? opts.secretsChanged.has(path) : o.has(path) || b.has(path)));
   };
   const top = (path: string) => path.split('\u0000')[0];
+  const unseen = (path: string) => (opts.isSecret?.(path) ?? false) && !opts.secretsChanged && (o.has(path) || b.has(path)) && same(b.get(path), o.get(path));
+  const conflictsOf = (group: readonly string[], linkedGroup: boolean): Conflict[] => {
+    const maybe = !linkedGroup && !group.some((path) => theirs(path) && !unseen(path));
+    return group.filter((path) => yours(path) || theirs(path)).map((path) => ({ path, label: label(path), ...(maybe ? { maybe: true as const } : {}), ...(maybe && unseen(path) ? { unseen: true as const } : {}) }));
+  };
   const derived = [...new Set([...o.keys(), ...b.keys(), ...d.keys()])].filter((path) => opts.derived?.includes(top(path)));
   for (const path of derived) put(path, b.get(path));
   const paths = [...new Set([...o.keys(), ...b.keys(), ...d.keys()])].filter((path) => !derived.includes(path));
@@ -237,7 +246,7 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
   for (const group of units.values()) {
     if (group.some((path) => linked.has(path))) {
       for (const path of group) put(path, d.get(path));
-      for (const path of group) if (yours(path) || theirs(path)) conflicts.push({ path, label: label(path) });
+      conflicts.push(...conflictsOf(group, true));
       continue;
     }
     if (!group.some(yours)) {
@@ -251,7 +260,7 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
     }
     for (const path of group) put(path, d.get(path));
     if (group.some(theirs) && group.some((path) => !same(d.get(path), b.get(path)))) {
-      for (const path of group) if (yours(path) || theirs(path)) conflicts.push({ path, label: label(path) });
+      conflicts.push(...conflictsOf(group, false));
     }
   }
   return { merged: merged as R, conflicts, kept, adopted };
@@ -421,7 +430,11 @@ export async function rebaseOnto<R extends object, K>(
   if (m.kept.length === 0 && m.conflicts.length === 0) return { edit: next, text: `${changed}. Your changes are kept: save again to add them to the stored ${noun}` };
   const parts = [`Another admin changed the ${noun}${name} after you opened this dialog, so nothing was saved`];
   if (m.kept.length > 0) parts.push(`Their change stays: ${m.kept.join(', ')}`);
-  if (m.conflicts.length > 0) parts.push(`You both changed: ${m.conflicts.map((c) => c.label).join(', ')}. Tick each one that your value must replace, then save again`);
+  const labels = (cs: Conflict[]) => cs.map((c) => c.label).join(', ');
+  const [sure, unseenOnes, yoursOnes] = [m.conflicts.filter((c) => !c.maybe), m.conflicts.filter((c) => c.unseen), m.conflicts.filter((c) => c.maybe && !c.unseen)];
+  if (sure.length > 0) parts.push(`You both changed: ${labels(sure)}`);
+  if (unseenOnes.length > 0) parts.push(`The proxy cannot show if another admin changed: ${labels(unseenOnes)}${yoursOnes.length > 0 ? `. It goes with your change: ${labels(yoursOnes)}` : ''}`);
+  if (m.conflicts.length > 0) parts.push('Tick each one that your value must replace, then save again');
   else parts.push('Your changes are kept: save again to add them to the stored ' + noun);
   return { edit: next, text: parts.join('. ') };
 }

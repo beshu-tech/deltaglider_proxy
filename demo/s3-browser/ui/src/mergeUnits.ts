@@ -10,6 +10,8 @@ export const MERGE_UNITS: ReadonlyArray<readonly string[]> = [
   ['select'],
   // A mapping rule: who it matches, from which provider, and the group it gives.
   ['provider_id', 'match_type', 'match_field', 'match_value', 'group_id'],
+  // Where a destination sends events and with which credentials: a secret never goes to a receiver the other admin chose.
+  ['type', 'url', 'channel', 'bot_token', 'headers'],
   // A permission rule: two edits of one rule need a tick.
   ['effect', 'actions', 'resources', 'conditions'],
   // The keys of an S3 backend and where they go: a key never goes with the other admin's secret or endpoint.

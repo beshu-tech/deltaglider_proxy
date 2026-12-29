@@ -19,7 +19,7 @@ import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
 import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { permissionsRead, permissionsTarget, saveGroup, saveUser } from '../queries/rowWrites';
+import { permissionsRead, permissionsTarget, saveGroup, saveUser, switchRow } from '../queries/rowWrites';
 import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { useCloneUser, useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { getCredentials, setCredentials } from '../s3client';
@@ -190,7 +190,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   const setEnabled = async (u: IamUser, enabled: boolean) => {
     try {
-      await saveUser(qc, unchecked(u.id), { enabled });
+      await switchRow(qc, 'user', u, { enabled });
       invalidate();
       toast({ title: `User ${u.name} ${enabled ? 'enabled' : 'disabled'}` });
     } catch (e) {
@@ -577,7 +577,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     page,
     async (on) => {
       if (!found) return null;
-      await saveUser(qc, unchecked(found.id), { enabled: on });
+      await switchRow(qc, 'user', found, { enabled: on });
       await refresh();
     },
     'The proxy did not change the user',

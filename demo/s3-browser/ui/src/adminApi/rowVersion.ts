@@ -11,7 +11,7 @@ export interface RowRef {
   version: string | null;
 }
 
-/** A write that overwrites no edit of another admin: one switch, or the members to add and to remove. */
+/** A write that overwrites no edit of another admin: the members to add and to remove. A switch goes through `switchRow`. */
 export const unchecked = (id: number): RowRef => ({ id, version: null });
 
 /** The proxy refuses a row write with no `If-Match` (428); `*` writes over any version. */
