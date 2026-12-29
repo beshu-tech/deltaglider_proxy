@@ -1,5 +1,5 @@
 // R1-06: Duplicate asks for a name first; nothing is created until the name is confirmed.
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import GroupsPanel from '../components/GroupsPanel';
@@ -37,6 +37,44 @@ test('Duplicate user asks for a name, refuses a taken one, and sends the chosen 
   await user.type(name, 'bob{Enter}');
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/users/1/clone')).toHaveLength(1));
   expect(http.callsTo('POST', '/_/api/admin/users/1/clone')[0].body).toMatchObject({ name: 'bob' });
+});
+
+// R50-4: a refused Duplicate keeps the dialog, the typed name and the refusal line; a new press sends again.
+test('a refused Duplicate user keeps the dialog open with the typed name and shows the refusal in it', async () => {
+  let refuse = true;
+  http.on('POST', '/_/api/admin/users/1/clone', (_req) => () => {
+    if (refuse) return json({ error: 'stale_version', message: 'changed after you loaded it' }, 409);
+    return json({ ...alice, id: 2, name: 'bob', access_key_id: 'AKB', secret_access_key: 's' });
+  });
+  const user = userEvent.setup();
+  renderWithQuery(<UsersPanel />);
+  await user.click(await screen.findByRole('button', { name: 'Duplicate alice with fresh credentials' }));
+  const dialog = await screen.findByRole('dialog', { name: /Duplicate user alice/ });
+  const name = screen.getByRole('textbox', { name: 'Name of the copy' });
+  await user.clear(name);
+  await user.type(name, 'bob');
+  await user.click(screen.getByRole('button', { name: 'Duplicate user' }));
+  expect(await within(dialog).findByText(/press Duplicate again/)).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: /Duplicate user alice/ })).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Name of the copy' })).toHaveValue('bob');
+  refuse = false;
+  await user.click(screen.getByRole('button', { name: 'Duplicate user' }));
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/users/1/clone')).toHaveLength(2));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: /Duplicate user alice/ })).toBeNull());
+});
+
+test('a refused Duplicate group keeps the dialog open with the typed name and shows the refusal in it', async () => {
+  http.on('POST', '/_/api/admin/groups/7/clone', json({ error: 'stale_version', message: 'changed after you loaded it' }, 409));
+  const user = userEvent.setup();
+  renderWithQuery(<GroupsPanel />);
+  await user.click(await screen.findByRole('button', { name: 'Duplicate group devs' }));
+  const dialog = await screen.findByRole('dialog', { name: /Duplicate group devs/ });
+  const name = screen.getByRole('textbox', { name: 'Name of the copy' });
+  await user.clear(name);
+  await user.type(name, 'ops');
+  await user.click(screen.getByRole('button', { name: 'Duplicate group' }));
+  expect(await within(dialog).findByText(/press Duplicate again/)).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Name of the copy' })).toHaveValue('ops');
 });
 
 test('Duplicate group asks for a name first; Cancel creates nothing', async () => {

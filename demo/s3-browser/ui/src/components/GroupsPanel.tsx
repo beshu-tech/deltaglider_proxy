@@ -177,17 +177,19 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
   const askClone = async (group: IamGroup) => {
     if (await confirmDiscardEdits(IAM_DIRTY_KEYS.groups)) setCloning(group);
   };
-  const handleClone = async (group: IamGroup, name: string, copyMembers: boolean) => {
-    // The clone becomes the selection, which unmounts the open form.
-    setCloning(null);
+  // null when the copy was made; else the refusal line, which the open dialog shows with the typed name.
+  const handleClone = async (group: IamGroup, name: string, copyMembers: boolean): Promise<string | null> => {
     onSavingChange?.(true);
     try {
       const cloned = await cloneMutation.mutateAsync({ group, name, copyMembers });
+      // The clone becomes the selection, which unmounts the open form.
+      setCloning(null);
       setCreating(false);
       setSelectedId(cloned.id);
       writeSelectionUrl(cloned.id);
+      return null;
     } catch (err) {
-      message.error(plainError(err, 'The proxy could not duplicate the group.').text);
+      return plainError(err, 'The proxy could not duplicate the group.').text;
     } finally {
       onSavingChange?.(false);
     }
@@ -292,7 +294,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
         source={cloning.name}
         existing={groups.map((g) => g.name)}
         members={cloning.member_ids.length}
-        onConfirm={(name, copyMembers) => void handleClone(cloning, name, copyMembers)}
+        onConfirm={(name, copyMembers) => handleClone(cloning, name, copyMembers)}
         onCancel={() => setCloning(null)}
       />
     )}

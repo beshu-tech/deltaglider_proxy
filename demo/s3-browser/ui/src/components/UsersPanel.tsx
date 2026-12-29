@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { Typography } from 'antd';
-import { message } from '../toast';
 import { UserOutlined, CopyOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { getUsers } from '../adminApi';
@@ -159,20 +158,22 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
   const askClone = async (user: IamUser) => {
     if (await confirmDiscardEdits(IAM_DIRTY_KEYS.users)) setCloning(user);
   };
-  const handleClone = async (user: IamUser, name: string) => {
-    // The clone becomes the selection, which unmounts the open form.
-    setCloning(null);
+  // null when the copy was made; else the refusal line, which the open dialog shows with the typed name.
+  const handleClone = async (user: IamUser, name: string): Promise<string | null> => {
     onSavingChange?.(true);
     setNewCreds(null);
     try {
       // Clone via the mutation hook — it invalidates qk.users.list() on success.
       const cloned = await cloneMutation.mutateAsync({ user, name });
+      // The clone becomes the selection, which unmounts the open form.
+      setCloning(null);
       setCreating(false);
       setSelectedId(cloned.id);
       writeSelectionUrl(cloned.id);
       setNewCreds({ ak: cloned.access_key_id, sk: cloned.secret_access_key ?? '' });
+      return null;
     } catch (err) {
-      message.error(plainError(err, 'The proxy could not duplicate the user.').text);
+      return plainError(err, 'The proxy could not duplicate the user.').text;
     } finally {
       onSavingChange?.(false);
     }
@@ -339,7 +340,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
       detail={detail}
     />
     {cloning && (
-      <CloneNameModal noun="user" source={cloning.name} existing={users.map((u) => u.name)} onConfirm={(name) => void handleClone(cloning, name)} onCancel={() => setCloning(null)} />
+      <CloneNameModal noun="user" source={cloning.name} existing={users.map((u) => u.name)} onConfirm={(name) => handleClone(cloning, name)} onCancel={() => setCloning(null)} />
     )}
     </>
   );
