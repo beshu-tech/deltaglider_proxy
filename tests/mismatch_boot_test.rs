@@ -1152,3 +1152,42 @@ async fn a_delete_on_a_peer_during_the_lock_stays_after_the_recovery() {
         "a user that the peer deleted during the lock came back: {names:?}"
     );
 }
+
+/// A config DB that holds a provider name outside the name rule (an older
+/// release wrote it) stops the boot with a message that names the provider.
+#[tokio::test]
+async fn a_stored_provider_name_outside_the_rule_stops_the_boot() {
+    let mut server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let resp = admin
+        .post(format!("{endpoint}/_/api/admin/ext-auth/providers"))
+        .json(&json!({ "name": "corp", "provider_type": "oidc" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 201);
+    let dir = data_dir(&server);
+    server.kill();
+    let key = std::fs::read_to_string(dir.join("deltaglider_config.db.key")).unwrap();
+    {
+        let conn = rusqlite::Connection::open(dir.join("deltaglider_config.db")).unwrap();
+        conn.pragma_update(None, "key", key.trim()).unwrap();
+        conn.execute("UPDATE auth_providers SET name = 'a:b'", [])
+            .unwrap();
+    }
+    let (status, output) = server.spawn_expect_exit(&[], 60).await;
+    let status = status.expect("the proxy must exit");
+    assert!(!status.success(), "exit status {status:?}\n{output}");
+    assert!(
+        output.contains("the config DB holds the authentication provider \"a:b\" (id 1)"),
+        "{output}"
+    );
+    assert!(
+        !dir.join("deltaglider_config.db.bak").exists(),
+        "the DB must stay in place"
+    );
+}

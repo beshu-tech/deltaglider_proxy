@@ -807,20 +807,8 @@ impl ConfigDbSync {
             _ => {}
         }
         let migrated = match ConfigDb::open_with_keys(&tmp_path, &self.db_keys) {
-            Ok((db, opened)) => {
+            Ok((_, opened)) => {
                 debug!("Downloaded config DB passed key validation");
-                if let Some(why) = db
-                    .provider_name_refusal()
-                    .unwrap_or_else(|e| Some(e.to_string()))
-                {
-                    drop(db);
-                    let _ = tokio::fs::remove_file(&tmp_path).await;
-                    tracing::warn!(
-                        "Config DB downloaded from S3 is refused — NOT merging into the local copy: {why}"
-                    );
-                    self.record_pull(Err(format!("the synced copy is refused: {why}")));
-                    return Ok(None);
-                }
                 matches!(opened, crate::config_db::OpenedWith::Migrated(_))
             }
             Err(e) => {

@@ -1237,6 +1237,10 @@ impl ConfigDb {
                      a copy at another version is never merged"
                 )));
             }
+            // A peer copy with a provider name outside the rule is never merged.
+            if let Some(why) = self.provider_name_refusal_in("remote")? {
+                return Err(ConfigDbError::Refused(format!("peer {why}")));
+            }
             let remote = read_snapshot(&self.conn, "remote")?;
             let remote_gen = read_generation(&self.conn, "remote")?;
             // A base or copy without a generation cannot order the copies: merge
@@ -1471,6 +1475,35 @@ mod tests {
     fn tick() {
         // sync_mtime has millisecond resolution.
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    /// A peer copy that holds a provider name outside the rule (an older
+    /// release wrote it) is refused, and the local DB does not change.
+    #[test]
+    fn a_peer_provider_name_outside_the_rule_is_not_merged() {
+        let t = trio(seed_three);
+        {
+            let remote = open(&t.remote);
+            remote
+                .conn
+                .execute(
+                    "INSERT INTO auth_providers (name, provider_type) VALUES ('corp okta', 'oidc')",
+                    [],
+                )
+                .unwrap();
+        }
+        let local = open(&t.local);
+        let err = local
+            .merge_iam_from(&t.remote, Some(&t.base), PASS, 0)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("authentication provider \"corp okta\"")
+                && err.contains("The authentication provider name can contain only"),
+            "{err}"
+        );
+        assert!(local.load_auth_providers().unwrap().is_empty());
+        assert_eq!(names(&local), vec!["u1", "u2", "u3"]);
     }
 
     #[test]

@@ -249,9 +249,17 @@ impl ConfigDb {
     /// Why a stored provider name breaks the name rule (the first such row),
     /// or `None`. Boot and the merge of a peer copy refuse such a DB.
     pub fn provider_name_refusal(&self) -> Result<Option<String>, ConfigDbError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, name FROM auth_providers ORDER BY id")?;
+        self.provider_name_refusal_in("main")
+    }
+
+    /// [`Self::provider_name_refusal`] of the attached DB `schema` ("main", "remote").
+    pub(crate) fn provider_name_refusal_in(
+        &self,
+        schema: &str,
+    ) -> Result<Option<String>, ConfigDbError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, name FROM {schema}.auth_providers ORDER BY id"
+        ))?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
         for row in rows {
             let (id, name) = row?;
