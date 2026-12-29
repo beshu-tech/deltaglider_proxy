@@ -17,7 +17,7 @@ import { NO_VALUE } from '../kit/logic';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
 import { isGone } from '../adminFailure';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { FilterField, ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
 import {
@@ -81,7 +81,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
       if (isGone(e)) {
         // Ended elsewhere: the row is read again and goes, so the dialog closes with the sentence.
         setEnding(null);
-        toast({ title: failureSentence(e, 'The proxy did not sign out the session') });
+        toast(failureToast(failureSentence(e, 'The proxy did not sign out the session')));
         return null;
       }
       return dialogError(e, 'The proxy did not sign out the session');

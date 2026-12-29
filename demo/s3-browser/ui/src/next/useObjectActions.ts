@@ -1,6 +1,6 @@
 import { getDownloadUrl } from '../s3client';
 import { downloadFromUrl, getFileName } from '../utils';
-import { failureText } from './errorText';
+import { failureToast, failureText } from './errorText';
 import { downloadText, writeClipboard } from '../useCopyToClipboard';
 import { useToast } from '../kit/toastContext';
 
@@ -13,7 +13,7 @@ export function useCopy() {
       toast({ title: done });
       return true;
     } catch (e) {
-      toast({ title: failureText(e, 'The text cannot be copied') });
+      toast(failureToast(failureText(e, 'The text cannot be copied')));
       return false;
     }
   };
@@ -32,7 +32,7 @@ export function useDownload() {
     try {
       downloadFromUrl(await getDownloadUrl(key, bucket, getFileName(key)), getFileName(key), () => toast({ title: `The download of “${getFileName(key)}” started` }));
     } catch (e) {
-      toast({ title: failureText(e, 'The download cannot start') });
+      toast(failureToast(failureText(e, 'The download cannot start')));
     }
   };
 }

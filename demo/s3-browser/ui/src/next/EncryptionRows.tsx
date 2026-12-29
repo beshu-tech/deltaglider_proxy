@@ -15,7 +15,7 @@ import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { clearLegacyAsk, conversionLine } from './encryptionView';
-import { failureText, failureSentence } from './errorText';
+import { failureToast, failureText, failureSentence } from './errorText';
 import { settingsHref } from './settingsNav';
 import { fieldSentence } from './usersView';
 
@@ -38,7 +38,7 @@ export function CheckAgainButton({ backend, onSessionExpired }: { backend: strin
           })
           .catch((e) => {
             if (isSessionExpired(e)) onSessionExpired();
-            else toast({ title: failureText(e, `The proxy could not check ${backend}`) });
+            else toast(failureToast(failureText(e, `The proxy could not check ${backend}`)));
           })
           .finally(() => setBusy(false));
       }}

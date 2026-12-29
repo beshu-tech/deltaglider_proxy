@@ -27,7 +27,7 @@ import { PathBar } from '../kit/PathBar';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { Badge } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { DuplicateDialog } from './DuplicateDialog';
 import { AddMembersDialog, NewGroupDialog, RenameGroupDialog } from './GroupDialogs';
 import {
@@ -111,7 +111,7 @@ function useDeleteGroupWork(onSessionExpired: () => void, after: (g: IamGroup) =
       // Deleted elsewhere: the sentence, the dialog or page closes, the row goes.
       if (isGone(e)) {
         after(g);
-        toast({ title: failureSentence(e, 'The proxy did not delete the group') });
+        toast(failureToast(failureSentence(e, 'The proxy did not delete the group')));
         return null;
       }
       if (!isSessionExpired(e)) return failureSentence(e, 'The proxy did not delete the group');

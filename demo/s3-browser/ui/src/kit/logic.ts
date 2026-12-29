@@ -89,6 +89,8 @@ export interface ToastMessage {
   title: string;
   /** A directly relevant button (Undo, Retry). */
   action?: ToastAction;
+  /** A failure that asks the reader to act: it stays until closed (or replaced), never by a timer. */
+  stay?: boolean;
   /** Epoch ms when the toast goes (an Undo that ends): hover does not hold it, focus inside does. */
   until?: number;
   /** Epoch ms of the last moment the Undo works: with it, hover or focus inside keeps the toast past `until`. */
@@ -97,8 +99,9 @@ export interface ToastMessage {
   resume?: () => void;
 }
 
-/** How long a toast stays: long enough to read, longer with a button; a toast with a deadline (`until`) stays to it. Pure. */
-export function toastTimeout(t: ToastMessage, now = Date.now()): number {
+/** How long a toast stays: long enough to read, longer with a button; a toast with a deadline (`until`) stays to it; null = until closed. Pure. */
+export function toastTimeout(t: ToastMessage, now = Date.now()): number | null {
+  if (t.stay) return null;
   if (t.until !== undefined) return Math.max(0, t.until - now);
   return t.action ? 10_000 : 5_000;
 }

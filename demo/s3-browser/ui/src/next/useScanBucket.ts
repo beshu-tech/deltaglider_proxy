@@ -3,7 +3,7 @@ import { startBucketScan } from '../adminApi/bucketScan';
 import { isSessionExpired } from '../errorHandling';
 import { useToast } from '../kit/toastContext';
 import { useInvalidateUsage } from '../queries/bucketScans';
-import { failureText } from './errorText';
+import { failureToast, failureText } from './errorText';
 
 /** Start (or join) the scan of a whole bucket; the usage read then shows it running. */
 export function useScanBucket(onSessionExpired: () => void) {
@@ -13,7 +13,7 @@ export function useScanBucket(onSessionExpired: () => void) {
     mutationFn: (bucket: string) => startBucketScan(bucket),
     onError: (e) => {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: failureText(e, 'The scan did not start') });
+      else toast(failureToast(failureText(e, 'The scan did not start')));
     },
     onSettled: invalidate,
   });

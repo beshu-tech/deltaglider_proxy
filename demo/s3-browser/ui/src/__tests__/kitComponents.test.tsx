@@ -11,6 +11,7 @@ import { PathBar } from '../kit/PathBar';
 import { ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
 import { ToastProvider } from '../kit/Toast';
+import { failureToast } from '../next/errorText';
 import { useToast } from '../kit/toastContext';
 
 type Row = { name: string; size: number };
@@ -173,6 +174,26 @@ describe('Toast', () => {
     expect(region).toHaveTextContent('Path copied');
     act(() => vi.advanceTimersByTime(1));
     expect(region).not.toHaveTextContent('Path copied');
+  });
+
+  test('a failure toast (stay) is still there after any wait and goes only when closed (R50-6)', () => {
+    vi.useFakeTimers();
+    function Failed() {
+      const toast = useToast();
+      return <button onClick={() => toast(failureToast('Another admin changed the user dana, so nothing was saved. Press again'))}>show</button>;
+    }
+    render(
+      <ToastProvider>
+        <Failed />
+      </ToastProvider>,
+    );
+    const region = screen.getByRole('status');
+    fireEvent.click(screen.getByText('show'));
+    act(() => vi.advanceTimersByTime(10 * 60_000));
+    expect(region).toHaveTextContent('Another admin changed the user dana');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(region).not.toHaveTextContent('Another admin changed the user dana');
+    vi.useRealTimers();
   });
 
   test('a toast with a deadline goes at it, also while hover pauses it', () => {

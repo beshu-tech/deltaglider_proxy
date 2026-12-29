@@ -68,7 +68,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const held = focused || (hovered && (toast?.holdUntil !== undefined || toast?.until === undefined));
   useEffect(() => {
     if (!toast || held) return;
-    const timer = window.setTimeout(close, toastTimeout(toast));
+    const wait = toastTimeout(toast);
+    if (wait === null) return;
+    const timer = window.setTimeout(close, wait);
     return () => window.clearTimeout(timer);
   }, [toast, held, close]);
 

@@ -3,7 +3,7 @@ import { isGone } from '../adminFailure';
 import { isSessionExpired } from '../errorHandling';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { mayRetry } from './retryOffer';
 import { answerNotes, EditGoneError, ListChangedError, throwIfRefused, writeList, type ListTarget, type Versioned, type WriteAnswer } from './settingWrite';
 
@@ -60,13 +60,10 @@ export function usePageWrites(onSessionExpired: () => void, onGone?: () => void)
     if (isSessionExpired(e)) latest.current.onSessionExpired();
     else if (isGone(e) && latest.current.onGone) {
       // Nothing to retry: the page goes back to its list, and the toast says why.
-      latest.current.toast({ title: failureSentence(e, failText) });
+      latest.current.toast(failureToast(failureSentence(e, failText)));
       latest.current.onGone();
-    } else latest.current.toast({
-      title: failureSentence(e, failText),
-      // A refusal, and a stale version, would come back the same.
-      action: retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined,
-    });
+    // A refusal, and a stale version, would come back the same: no Retry.
+    } else latest.current.toast(failureToast(failureSentence(e, failText), retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined));
   }, []);
 
   const settleGone = useCallback((e: unknown, failText: string) => {

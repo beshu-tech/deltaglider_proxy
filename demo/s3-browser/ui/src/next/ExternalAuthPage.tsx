@@ -32,7 +32,7 @@ import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { ProviderDialog, RuleDialog } from './ExternalAuthDialogs';
 import { byId, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import {
@@ -104,7 +104,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     if (isSessionExpired(e)) onSessionExpired();
     else {
       if (isGone(e)) void refetch();
-      toast({ title: failureSentence(e, fallback) });
+      toast(failureToast(failureSentence(e, fallback)));
     }
   };
 

@@ -22,7 +22,7 @@ import { useStorageStatus } from '../queries/storageStatus';
 import { DECLARATIVE_IMPORT_BLOCKED } from '../iamImportSummary';
 import { CachesDialog, LargestFileDialog, ListenDialog, LogLevelDialog, SyncBucketDialog, TlsDialog } from './SystemDialogs';
 import { ExportYamlDialog, ImportIamDialog, ImportSettingsDialog, RestoreBackupDialog, RestoredDialog, SectionYamlDialog } from './SystemYamlDialogs';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { leafCaption, titleCase } from './settingsNav';
 import { type WriteAnswer } from './settingWrite';
 import {
@@ -163,7 +163,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
       downloadBlob(blob, filename, () => toast({ title: 'Backup downloaded' }));
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: failureSentence(e, 'The proxy did not make the backup'), action: mayRetry(e) ? { label: 'Retry', onAction: () => void download() } : undefined });
+      else toast(failureToast(failureSentence(e, 'The proxy did not make the backup'), mayRetry(e) ? { label: 'Retry', onAction: () => void download() } : undefined));
     } finally {
       downloading.current = false;
     }
@@ -175,7 +175,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
       toast({ title: `Published this instance's setting. The witness now reports: ${res.status}` });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: failureSentence(e, 'The proxy did not publish the setting'), action: mayRetry(e) ? { label: 'Retry', onAction: () => void runPublish(list) } : undefined });
+      else toast(failureToast(failureSentence(e, 'The proxy did not publish the setting'), mayRetry(e) ? { label: 'Retry', onAction: () => void runPublish(list) } : undefined));
     }
   };
   const askPublish = (list: WitnessMismatch[]) => {

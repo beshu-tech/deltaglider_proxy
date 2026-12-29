@@ -46,7 +46,7 @@ import {
   type Effect,
   type ReplicationFacts,
 } from './deliveryView';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
 import { DESTINATION_MERGE, destinationPrints } from './secretPrints';
@@ -209,7 +209,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
       // Deleted elsewhere: the sentence, the dialog closes, the row goes.
       if (isGone(e)) {
         await done();
-        toast({ title: failureSentence(e, failText) });
+        toast(failureToast(failureSentence(e, failText)));
         return null;
       }
       return failureSentence(e, failText);

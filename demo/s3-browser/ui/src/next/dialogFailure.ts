@@ -3,7 +3,7 @@ import { isGone } from '../adminFailure';
 import { StorageAskCancelled } from '../confirmBroker';
 import { isSessionExpired } from '../errorHandling';
 import { useToast } from '../kit/toastContext';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 
 /**
  * THE answer of a dialog to a failed request, for a page without `usePageWrites`: null when nothing stays in the dialog
@@ -23,7 +23,7 @@ export function useDialogFailure(onSessionExpired: () => void) {
     if (isGone(e)) {
       void qc.invalidateQueries();
       close(e);
-      toast({ title: failureSentence(e, fallback) });
+      toast(failureToast(failureSentence(e, fallback)));
       return null;
     }
     return failureSentence(e, fallback);

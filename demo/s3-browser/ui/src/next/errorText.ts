@@ -1,5 +1,6 @@
 import { isAdminFailureSentence } from '../adminFailure';
 import { BulkActionFailed } from '../bulkBatches';
+import type { ToastMessage } from '../kit/logic';
 import { plainError } from '../plainError';
 import { quantity } from '../utils';
 import { fieldSentence } from './usersView';
@@ -35,3 +36,6 @@ function bulkTail({ action, done, total }: BulkActionFailed): string {
 export function sentenceText(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
+
+/** THE toast of a failed request: it asks the reader to act, so it stays until closed (`ToastMessage.stay`). */
+export const failureToast = (title: string, action?: ToastMessage['action']): ToastMessage => ({ title, action, stay: true });

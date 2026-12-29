@@ -21,7 +21,7 @@ import { isSessionExpired } from '../errorHandling';
 import { StorageAskCancelled } from '../confirmBroker';
 import { isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
-import { failureText } from './errorText';
+import { failureToast, failureText } from './errorText';
 import { useAdminConfig } from '../queries/config';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import { qk } from '../queries/keys';
@@ -184,7 +184,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     ]);
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: failureText(e, fallback) });
+    else toast(failureToast(failureText(e, fallback)));
   };
   // Edit Connection opens on a read of the storage section: the save merges onto it and sends its version.
   const openConnection = async () => {
@@ -332,7 +332,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
       if (isGone(e)) {
         setRemoving(false);
         navigate(LIST_HREF, { replace: true });
-        toast({ title: failureText(e, 'The proxy did not remove the backend') });
+        toast(failureToast(failureText(e, 'The proxy did not remove the backend')));
         await refresh();
         return null;
       }

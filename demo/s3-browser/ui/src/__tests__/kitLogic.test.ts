@@ -47,6 +47,11 @@ describe('kit logic', () => {
     expect(toastTimeout({ title: 'Deleted', action: { label: 'Undo', onAction: () => {} } })).toBe(10000);
   });
 
+  test('toast: a failure toast has no timeout (R50-6)', () => {
+    expect(toastTimeout({ title: 'Failed', stay: true })).toBeNull();
+    expect(toastTimeout({ title: 'Failed', stay: true, action: { label: 'Retry', onAction: () => {} } })).toBeNull();
+  });
+
   test('toast: a toast with a deadline stays to the deadline, never later (R41-3)', () => {
     const undo = { label: 'Undo', onAction: () => {} };
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 7_000 }, 1_000)).toBe(6000);

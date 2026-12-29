@@ -17,7 +17,7 @@ import { Banner } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { LifecyclePreviewDialog, LifecycleRuleDialog, ReplicationRuleDialog, RuleHistoryDialog, TickDialog } from './RuleDialogs';
 import { acceptedRunId, endedTone, failedRunEvent, runStateText, runWatched, stepRun, type RunEvent, type RunState } from './ruleRun';
 import {
@@ -268,7 +268,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       // Deleted elsewhere: the sentence, the dialog closes, the row goes.
       if (isGone(e)) {
         await done();
-        toast({ title: failureSentence(e, failText) });
+        toast(failureToast(failureSentence(e, failText)));
         return null;
       }
       return failureSentence(e, failText);
@@ -285,7 +285,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       baseline = (await getJobRuns(id, 1)).runs[0]?.id ?? 0;
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: failureSentence(e, 'The proxy did not send the rule and its runs, so the run was not started') });
+      else toast(failureToast(failureSentence(e, 'The proxy did not send the rule and its runs, so the run was not started')));
       await done();
       return;
     }
@@ -310,7 +310,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       step(name, { type: 'runs', runs: r.runs, now: Date.now() });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: failureSentence(e, 'The proxy did not send the runs of the rule') });
+      else toast(failureToast(failureSentence(e, 'The proxy did not send the runs of the rule')));
     }
   };
   const askRun = (rule: Rule, row: JobRow | undefined) => {

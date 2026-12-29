@@ -12,7 +12,7 @@ import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { isGone, isGoneEntity } from '../adminFailure';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { useDialogFailure } from './dialogFailure';
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
@@ -118,11 +118,8 @@ function useFailed(onSessionExpired: () => void, onGone?: () => void) {
       if (isGoneEntity(e, 'user')) onGone?.();
     }
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({
-      title: failureSentence(e, fallback),
-      // A refusal, and a stale version, would come back the same.
-      action: retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined,
-    });
+    // A refusal, and a stale version, would come back the same: no Retry.
+    else toast(failureToast(failureSentence(e, fallback), retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined));
   };
 }
 

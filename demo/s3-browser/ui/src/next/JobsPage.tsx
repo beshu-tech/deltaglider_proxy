@@ -19,7 +19,7 @@ import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { failureLine } from '../failureReason';
 import { isGone } from '../adminFailure';
-import { failureSentence } from './errorText';
+import { failureToast, failureSentence } from './errorText';
 import { ListHead, LoadFailed } from './ListParts';
 import { HealMetadataDialog, ReencryptBucketsDialog } from './JobStartDialogs';
 import { ruleHref, settingsHref } from './settingsNav';
@@ -311,7 +311,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
       if (isGone(e)) {
         setAsking(null);
         navigate(backHref, { replace: true });
-        toast({ title: failureSentence(e, 'The proxy did not remove the job') });
+        toast(failureToast(failureSentence(e, 'The proxy did not remove the job')));
         void qc.invalidateQueries({ queryKey: qk.jobs.all() });
         return null;
       }

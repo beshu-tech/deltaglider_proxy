@@ -25,7 +25,7 @@ import { ScanningLine } from './ScanningLine';
 import { storageChip } from '../deltaSummary';
 import { isNoS3Keys, isSessionExpired } from '../errorHandling';
 import { needsSignIn } from '../plainError';
-import { failureText } from './errorText';
+import { failureToast, failureText } from './errorText';
 import { CompressedNote, FilesOnlyTip } from './ListingNotes';
 import { MISSING_ON_BACKEND_HINT, NO_BUCKET_VISIBLE_HINT, MISSING_ON_BACKEND_RE, cannotListHint, onlyHiddenHint, nothingStoredHint } from '../listingNotes';
 import { formatBytes, prefixSegments, quantity } from '../utils';
@@ -291,7 +291,7 @@ export default function ObjectsPage({
 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: failureText(e, fallback), action: needsSignIn(e) ? { label: 'Sign In…', onAction: onSignIn } : undefined });
+    else toast(failureToast(failureText(e, fallback), needsSignIn(e) ? { label: 'Sign In…', onAction: onSignIn } : undefined));
   };
 
   // ── Uploads into the folder on screen ──
