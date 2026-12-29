@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useSubmit } from './rowDialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { createBackend, getSectionVersioned, type BackendInfo, type CreateBackendRequest } from '../adminApi';
 import { applySection } from '../applySection';
@@ -80,30 +81,28 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
   const qc = useQueryClient();
   const [conn, setConn] = useState(() => connectionOf(backend));
   const { touch, shown } = useTouched<ConnField>();
-  const [busy, setBusy] = useState(false);
+  const run = useSubmit();
+  const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   const errors = connectionErrors(conn, backend.access_key_id ?? '');
   const valid = Object.keys(errors).length === 0;
 
   const save = async () => {
-    if (!valid || busy) return;
-    setBusy(true);
+    if (!valid) return;
     setError(null);
-    try {
-      const read = await getSectionVersioned<{ backends?: Array<Record<string, unknown>> }>('storage');
-      const res = await applySection(qc, 'storage', connectionSectionBody(backend.name, read.body, conn), read);
-      if (!res.ok) {
-        setError(failureText(res.error ?? '', 'The proxy did not save the connection'));
-        return;
-      }
-      await qc.invalidateQueries({ queryKey: qk.backends.list() });
-      onSaved(res);
-    } catch (e) {
-      if (isSessionExpired(e)) onSessionExpired();
-      else setError(failureText(e, 'The proxy did not save the connection'));
-    } finally {
-      setBusy(false);
-    }
+    await run.submit(
+      async () => {
+        const read = await getSectionVersioned<{ backends?: Array<Record<string, unknown>> }>('storage');
+        const res = await applySection(qc, 'storage', connectionSectionBody(backend.name, read.body, conn), read);
+        if (!res.ok) {
+          setError(failureText(res.error ?? '', 'The proxy did not save the connection'));
+          return;
+        }
+        await qc.invalidateQueries({ queryKey: qk.backends.list() });
+        onSaved(res);
+      },
+      (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureText(e, 'The proxy did not save the connection'))),
+    );
   };
 
   return (

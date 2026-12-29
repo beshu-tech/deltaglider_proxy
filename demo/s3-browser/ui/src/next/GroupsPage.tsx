@@ -355,7 +355,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     void refetchIam(qc);
     navigate(LIST_HREF, { replace: true });
   });
-  const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
+  const ruleDialog = useRowDialog<NonNullable<RuleEdit>>();
+  const ruleEdit = ruleDialog.state;
   const [adding, setAdding] = useState(false);
   // The group as it is stored now; `stale` after a refused save: the group as the dialog opened.
   const renameDialog = useRowDialog<{ held: IamGroup; stale?: StaleRow<IamGroup> }>();
@@ -418,7 +419,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const conflictText = `This change is not saved: the permission rules of ${group.name} changed in another tab or by another admin`;
 
   const removeRule = async (held: IamPermission) => {
-    setRuleEdit(null);
+    ruleDialog.close();
     const index = ruleIndex(group.permissions, held);
     if (index === -1) {
       toast({ title: 'The rule changed or was removed since the dialog opened, so nothing was removed' });
@@ -519,12 +520,12 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
               leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
               title={<span className="kit-mono">{where}</span>}
               subtitle={ruleActionsText(p)}
-              onPress={() => setRuleEdit({ held: p })}
+              onPress={() => ruleDialog.open({ held: p })}
               isDisabled={readOnly}
             />
           );
         })}
-        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => setRuleEdit({ held: null })} />}
+        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => ruleDialog.open({ held: null })} />}
       </BoxedGroup>
 
       {members.length > 0 && <FilterField label="Filter members" value={memberQ} onChange={setMemberQ} />}
@@ -568,17 +569,18 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         <PermissionRuleDialog
           subject={subject}
           initial={ruleEdit.held}
-          onCancel={() => setRuleEdit(null)}
+          onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
           onRemove={ruleEdit.held === null ? undefined : () => void removeRule(ruleEdit.held as IamPermission)}
           save={async (rule) => {
             const held = ruleEdit.held;
+            const claim = ruleDialog.claim();
             const edit = (cur: IamPermission[]) => {
               const at = held === null ? null : ruleIndex(cur, held);
               return at === -1 ? null : withRule(cur, at, rule);
             };
             const ok = await page.list(target, seen, edit, { failText: 'The proxy did not save the rule', conflictText, done, inDialog: true });
-            setRuleEdit(null);
+            claim.close();
             if (ok) toast({ title: held === null ? 'Permission rule added' : 'Permission rule saved' });
           }}
         />
@@ -608,9 +610,10 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
               throw new Error(REOPEN, { cause: e });
             }
             await refetchIam(qc);
+            const live = claim.live();
             claim.close();
             toast({ title: `Group renamed to ${next}` });
-            navigate(groupHref(next), { replace: true });
+            if (live) navigate(groupHref(next), { replace: true });
           }}
         />
       )}

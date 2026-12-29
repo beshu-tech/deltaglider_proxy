@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useRowDialog } from './rowDialog';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -147,7 +148,10 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const { backends, origins, buckets } = useBackendData(onSessionExpired);
   const config = useAdminConfig({ onSessionExpired });
   const [testing, setTesting] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const editDialog = useRowDialog<true>();
+  const editing = editDialog.state;
+  // The save holds the onSaved of the render it started in: this claim is of the session that was open then.
+  const editClaim = editDialog.claim();
   const [removing, setRemoving] = useState(false);
   const [encrypting, setEncrypting] = useState<'change' | 'rotate' | null>(null);
   const [proposal, setProposal] = useState<{ buckets: string[]; transition: ReencryptTransition } | null>(null);
@@ -376,7 +380,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
             )}
             <ActionRow
               label="Edit Connection…"
-              onPress={() => setEditing(true)}
+              onPress={() => editDialog.open(true)}
               isDisabled={Boolean(envDefault)}
               describedBy={envDefault ? editReasonId : undefined}
             />
@@ -444,10 +448,10 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
       {editing && (
         <EditConnectionDialog
           backend={b}
-          onCancel={() => setEditing(false)}
+          onCancel={editDialog.close}
           onSessionExpired={onSessionExpired}
           onSaved={(answer) => {
-            setEditing(false);
+            editClaim.close();
             toast({ title: 'Connection saved' });
             page.report(answer);
             void refresh();

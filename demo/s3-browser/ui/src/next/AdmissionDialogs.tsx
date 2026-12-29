@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useSubmit } from './rowDialog';
 import type { AdmissionBlock } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
@@ -34,7 +35,8 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
   const warning = useId();
   const [form, setForm] = useState<RuleForm>(() => ruleFormOf(held));
   const { touch, shown } = useTouched<RuleField>();
-  const [busy, setBusy] = useState(false);
+  const run = useSubmit();
+  const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   const errors = ruleErrors(form, list.filter((b) => b.name !== held?.name).map((b) => b.name), held);
   const valid = Object.keys(errors).length === 0;
@@ -47,16 +49,12 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
     setError(null);
   };
   const submit = async () => {
-    if (!valid || busy) return;
-    setBusy(true);
+    if (!valid) return;
     setError(null);
-    try {
-      await save(block, effect?.key ?? '');
-    } catch (e) {
-      if (isSessionExpired(e)) onSessionExpired();
-      else setError(failureSentence(e, 'The proxy did not save the rule'));
-      setBusy(false);
-    }
+    await run.submit(
+      () => save(block, effect?.key ?? ''),
+      (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, 'The proxy did not save the rule'))),
+    );
   };
   const nameError = shown('name', errors.name);
   const ipError = shown('ips', errors.ips);

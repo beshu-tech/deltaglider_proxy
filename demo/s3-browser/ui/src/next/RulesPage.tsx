@@ -157,7 +157,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const storage = useStorageSection(onSessionExpired);
   const jobs = useJobs();
   const origins = useBucketOrigins();
-  const dialog = useRowDialog<NonNullable<Edit>>();
+  // The URL's rule is the key: Back or another rule ends the session of the open editor.
+  const dialog = useRowDialog<NonNullable<Edit>>(ruleInQuery(search, kind));
   const edit = dialog.state;
   // The read of the URL's rule as the editor opened it: a later read of the list must not close the editor or change its base.
   const [opened, setOpened] = useState<RowBase<Rule, Read> | null>(null);

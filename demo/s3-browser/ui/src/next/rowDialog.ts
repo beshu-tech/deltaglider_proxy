@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /** What a save or a read that a dialog started may do: change or close that dialog, only while it is still open. */
 export interface DialogClaim<S> {
@@ -7,10 +7,23 @@ export interface DialogClaim<S> {
   close: () => void;
 }
 
-/** THE state of a row dialog: each open and close starts a new session, and work of an old session changes nothing. */
-export function useRowDialog<S>() {
+/** THE state of a row dialog: each open, close, new URL row (`key`) and unmount starts a new session, and work of an old session changes nothing. */
+export function useRowDialog<S>(key: string | null = null) {
   const [state, setState] = useState<S | null>(null);
+  const [shownKey, setShownKey] = useState(key);
   const session = useRef(0);
+  if (shownKey !== key) {
+    // The URL names another row (or none, after Back): the old session ends with no Cancel.
+    session.current += 1;
+    setShownKey(key);
+    setState(null);
+  }
+  useEffect(() => {
+    const ended = session;
+    return () => {
+      ended.current += 1;
+    };
+  }, []);
   const open = (next: S | null) => {
     session.current += 1;
     setState(next);
@@ -34,9 +47,10 @@ export function useSubmit() {
     try {
       await work();
     } catch (e) {
+      onError(e);
+    } finally {
       running.current = false;
       setBusy(false);
-      onError(e);
     }
   };
   return { busy, submit };

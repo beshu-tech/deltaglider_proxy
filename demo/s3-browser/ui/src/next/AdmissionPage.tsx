@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useRowDialog } from './rowDialog';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AdminConfig, AdmissionBlock, WhoamiResponse } from '../adminApi';
 import { ADMISSION_RULES_KEY, useAdminConfig, useAdmissionRules, useOpenAccess, WHOAMI_KEY } from '../queries/config';
@@ -52,7 +53,8 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
   const rules = useAdmissionRules(onSessionExpired);
   const config = useAdminConfig({ onSessionExpired });
   const openAccess = useOpenAccess();
-  const [edit, setEdit] = useState<Edit>(null);
+  const dialog = useRowDialog<NonNullable<Edit>>();
+  const edit = dialog.state;
   const [ask, setAsk] = useState<Ask>(null);
   // One write at a time: the next one starts from the list the last one left.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -166,7 +168,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
   // A move acts on the whole order: with a filter the neighbour may be hidden.
   const filtered = shown.length !== list.length;
   const menu = (b: AdmissionBlock, i: number): MenuEntry[][] => [
-    [{ id: 'edit', label: 'Edit Rule…', onAction: () => setEdit({ held: b }) }],
+    [{ id: 'edit', label: 'Edit Rule…', onAction: () => dialog.open({ held: b }) }],
     [
       { id: 'up', label: 'Move Up', disabledReason: filtered ? MOVE_FILTERED : i === 0 ? 'This rule is the first' : undefined, onAction: () => askMove(b, 'up') },
       { id: 'down', label: 'Move Down', disabledReason: filtered ? MOVE_FILTERED : i === list.length - 1 ? 'This rule is the last' : undefined, onAction: () => askMove(b, 'down') },
@@ -185,7 +187,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
           icon="empty"
           title="No Request Rules"
           description="Every S3 request goes to authentication. Add a rule to allow, deny or reject requests before that"
-          action={<Button variant="pill" onPress={() => setEdit({ held: null })}>Add Rule…</Button>}
+          action={<Button variant="pill" onPress={() => dialog.open({ held: null })}>Add Rule…</Button>}
         />
       ) : (
         <>
@@ -198,7 +200,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
               const row = ruleRow(b);
               return <PropertyRow key={b.name} label={row.title} below={row.subtitle} action={<MenuButton label={`${b.name} Menu`} icon="more" sections={menu(b, list.indexOf(b))} />} />;
             })}
-            <ActionRow icon="add" label="Add Rule…" onPress={() => setEdit({ held: null })} />
+            <ActionRow icon="add" label="Add Rule…" onPress={() => dialog.open({ held: null })} />
           </BoxedGroup>
 
           <BoxedGroup level={2} title="Public-Access Rules" caption="Made from the public access of each bucket. Change them on the bucket’s page">
@@ -216,9 +218,10 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
           held={held}
           list={list}
           setting={setting}
-          onClose={() => setEdit(null)}
+          onClose={dialog.close}
           onSessionExpired={onSessionExpired}
           save={async (block, key) => {
+            const claim = dialog.claim();
             const op: Op = {
               change: (cur) => withRule(cur, held, block),
               effect: (cur, s) => ruleChange(cur, held, block, s),
@@ -226,7 +229,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
               saved: held ? `Rule ${block.name} saved` : `Rule ${block.name} added`,
             };
             await write(op, key, held ? { title: `Save Rule ${block.name}?`, verb: 'Save Rule', busy: 'Saving…', target: ruleTarget(block.name) } : { title: `Add Rule ${block.name}?`, verb: 'Add Rule', busy: 'Adding…', target: ruleTarget(block.name) }, true);
-            setEdit(null);
+            claim.close();
           }}
         />
       )}

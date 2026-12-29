@@ -4,7 +4,7 @@ import { ConfigConflictError, getSectionVersioned, SectionRead, SectionVersionMi
 import { applySection, persistFailureText } from '../applySection';
 import { Refused } from './retryOffer';
 import { fieldSentence } from './usersView';
-import { MERGE_UNITS, unitOf } from '../mergeUnits';
+import { LINKED_FIELDS, MERGE_UNITS, unitOf } from '../mergeUnits';
 
 /** What a write may answer: the facts of a section PUT. An IAM write answers none of them. */
 export type WriteAnswer = Partial<Pick<SectionApplyResponse, 'ok' | 'error' | 'warnings' | 'requires_restart' | 'restart_reasons' | 'persist_error'>>;
@@ -171,7 +171,7 @@ const labelOf = (path: string, labels: Record<string, string>) => {
   return sub === undefined ? name : `${name} ${sub}`;
 };
 
-/** THE three-way merge of a row dialog by unit (`MERGE_UNITS`, else one field): a unit one side changed takes that side whole; one both changed needs a tick on each field. */
+/** THE three-way merge of a row dialog by unit (`MERGE_UNITS`, else one field): a unit one side changed takes that side whole; one both changed, or linked (`LINKED_FIELDS`) to a unit the other side changed, needs a tick on each field. */
 export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: MergeOptions = {}): Merge<R> {
   const labels = opts.labels ?? {};
   const [o, b, d] = [leaves(origin), leaves(base), leaves(draft)];
@@ -190,14 +190,28 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
     const secret = opts.isSecret?.(path) ?? false;
     return !same(b.get(path), o.get(path)) || (secret && (opts.secretsChanged ? opts.secretsChanged.has(path) : o.has(path) || b.has(path)));
   };
+  const paths = [...new Set([...o.keys(), ...b.keys(), ...d.keys()])];
+  const top = (path: string) => path.split('\u0000')[0];
+  const touched = (names: readonly string[], by: (path: string) => boolean) => paths.some((path) => names.includes(top(path)) && by(path) && !same(d.get(path), b.get(path)));
+  // Paths of linked sets where one side changed one set and the other side the other set: each asks a tick.
+  const linked = new Set<string>();
+  for (const [one, other] of LINKED_FIELDS) {
+    if (!(touched(one, yours) && touched(other, theirs)) && !(touched(one, theirs) && touched(other, yours))) continue;
+    for (const path of paths) if ([...one, ...other].includes(top(path)) && (yours(path) || theirs(path))) linked.add(path);
+  }
   // The fields by unit, in the order they come: a field outside `MERGE_UNITS` (a header too) is a unit of its own.
   const units = new Map<string, string[]>();
-  for (const path of new Set([...o.keys(), ...b.keys(), ...d.keys()])) {
+  for (const path of paths) {
     const unit = unitOf(path.split('\u0000')[0]);
     const key = unit.length > 1 || MERGE_UNITS.includes(unit) ? unit.join('\u0001') : path;
     units.set(key, [...(units.get(key) ?? []), path]);
   }
   for (const group of units.values()) {
+    if (group.some((path) => linked.has(path))) {
+      for (const path of group) put(path, d.get(path));
+      for (const path of group) if (yours(path) || theirs(path)) conflicts.push({ path, label: label(path) });
+      continue;
+    }
     if (!group.some(yours)) {
       for (const path of group) {
         put(path, b.get(path));

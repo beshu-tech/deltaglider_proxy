@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useRowDialog } from './rowDialog';
 import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
@@ -557,7 +558,8 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const deleteUser = useDeleteUser();
   const invalidate = useInvalidateIamLists();
   const [hiddenGroups, setHiddenGroups] = useState<Set<number>>(() => new Set());
-  const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
+  const ruleDialog = useRowDialog<NonNullable<RuleEdit>>();
+  const ruleEdit = ruleDialog.state;
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -627,7 +629,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   };
 
   const removeRule = async (held: IamPermission) => {
-    setRuleEdit(null);
+    ruleDialog.close();
     const index = ruleIndex(user.permissions, held);
     if (index === -1) {
       toast({ title: 'The rule changed or was removed since the dialog opened, so nothing was removed' });
@@ -754,12 +756,12 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
               leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
               title={<span className="kit-mono">{where}</span>}
               subtitle={ruleActionsText(p)}
-              onPress={() => setRuleEdit({ held: p })}
+              onPress={() => ruleDialog.open({ held: p })}
               isDisabled={readOnly}
             />
           );
         })}
-        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => setRuleEdit({ held: null })} />}
+        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => ruleDialog.open({ held: null })} />}
       </BoxedGroup>
 
       <BoxedGroup
@@ -802,14 +804,15 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         <PermissionRuleDialog
           subject={user.name}
           initial={ruleEdit.held}
-          onCancel={() => setRuleEdit(null)}
+          onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
           onRemove={ruleEdit.held === null ? undefined : () => void removeRule(ruleEdit.held as IamPermission)}
           save={async (rule) => {
+            const claim = ruleDialog.claim();
             const at = ruleEdit.held === null ? null : ruleIndex(user.permissions, ruleEdit.held);
             if (at === -1) throw new Error(RULE_GONE);
             await saveRules(withRule(user.permissions, at, rule));
-            setRuleEdit(null);
+            claim.close();
             toast({ title: at === null ? 'Permission rule added' : 'Permission rule saved' });
           }}
         />

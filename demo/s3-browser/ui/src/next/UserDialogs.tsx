@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useSubmit } from './rowDialog';
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
 import { effectiveActions, isPrefixScoped, reconcileActionsForScope } from '../components/permissionActions';
 import { getConditionArray, getConditionValue, otherConditions, setConditionArray, setConditionValue } from '../components/permissionConditions';
@@ -386,7 +387,8 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
   const [ipText, setIpText] = useState(() => getConditionValue(initial?.conditions, 'IpAddress', 'aws:SourceIp'));
   // The classic editor's model: "" (list from the bucket root) is a switch, the other prefixes are rows.
   const [prefixes, setPrefixes] = useState(() => parseRowsArray(getConditionArray(initial?.conditions, 'StringLike', 's3:prefix')));
-  const [busy, setBusy] = useState(false);
+  const run = useSubmit();
+  const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
 
   const scoped = isPrefixScoped(resources);
@@ -409,16 +411,12 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
   };
 
   const submit = async () => {
-    if (!valid || busy) return;
-    setBusy(true);
+    if (!valid) return;
     setError(null);
-    try {
-      await save(rule);
-    } catch (e) {
-      if (isSessionExpired(e)) onSessionExpired();
-      else setError(failureSentence(e, 'The proxy did not save the rule'));
-      setBusy(false);
-    }
+    await run.submit(
+      () => save(rule),
+      (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, 'The proxy did not save the rule'))),
+    );
   };
 
   const sentence = ruleSentence(subject, rule);
