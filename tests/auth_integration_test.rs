@@ -5383,3 +5383,61 @@ async fn open_access_iam_import_with_no_users_needs_its_token() {
     assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
     assert_s3_open(&server, "m2.txt").await;
 }
+
+/// Full restore: a backup whose config adds a request rule and whose iam.json has
+/// no user asks one combined token; that token also confirms the IAM step.
+#[tokio::test]
+async fn open_access_full_restore_takes_its_combined_token() {
+    let (server, admin, _alice) = open_access_with_one_user().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let zip = admin
+        .get(format!("{ep}/_/api/admin/backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let zip = common::edited_backup(&zip, |name, bytes| match name {
+        "config.yaml" => {
+            let mut doc: serde_yaml::Value = serde_yaml::from_slice(&bytes).unwrap();
+            let rule = format!(
+                "blocks:\n  - name: anonymous-list\n    match: {{ bucket: {bucket} }}\n    action: allow-anonymous\n"
+            );
+            doc.as_mapping_mut()
+                .unwrap()
+                .insert("admission".into(), serde_yaml::from_str(&rule).unwrap());
+            serde_yaml::to_string(&doc).unwrap().into_bytes()
+        }
+        "iam.json" => {
+            let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            v["users"] = json!([]);
+            serde_json::to_vec(&v).unwrap()
+        }
+        _ => bytes,
+    });
+    let restore = |confirm: Option<String>| {
+        let req = admin
+            .post(format!("{ep}/_/api/admin/backup?mode=full"))
+            .header("content-type", "application/zip")
+            .body(zip.clone());
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    let refused = restore(None).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let v: serde_json::Value = refused.json().await.unwrap();
+    let token = v["open_access"]["token"].as_str().unwrap().to_string();
+    assert!(
+        token.starts_with("open-unless-restored-users+admission@"),
+        "{v}"
+    );
+    assert_s3_closed(&server, "f1.txt").await;
+    let ok = restore(Some(token)).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    assert_s3_open(&server, "f2.txt").await;
+}

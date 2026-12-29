@@ -15,12 +15,17 @@ use crate::iam::{EmptyIamOutcome, IamState};
 /// The request header that confirms an [`OpenAccessChange`] by its token.
 pub const CONFIRM_OPEN_ACCESS_HEADER: &str = "x-dgp-confirm-open-access";
 
-/// Whether `headers` confirm that an IAM write opens access: the `open` token, or
-/// `open-unless-restored-users` that a backup restore confirmed for its config.
+/// Whether `headers` confirm that an IAM write opens access: a token whose level part is `open`,
+/// or `open-unless-restored-users` that a backup restore confirmed for its config. Both name the same effect.
 pub fn opening_confirmed(headers: Option<&axum::http::HeaderMap>) -> bool {
     super::confirmed_subjects(headers, CONFIRM_OPEN_ACCESS_HEADER)
         .iter()
-        .any(|t| t == "open" || t == "open-unless-restored-users")
+        .any(|t| {
+            matches!(
+                t.split('+').next(),
+                Some("open" | "open-unless-restored-users")
+            )
+        })
 }
 
 /// What a request with no key may do. Ordered: a larger level is more access.
@@ -315,6 +320,27 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_iam_write_reads_only_the_level_part_of_a_token() {
+        let with = |v: &str| {
+            let mut h = axum::http::HeaderMap::new();
+            h.insert(CONFIRM_OPEN_ACCESS_HEADER, v.parse().unwrap());
+            opening_confirmed(Some(&h))
+        };
+        assert!(with("open"));
+        assert!(with("open-unless-restored-users"));
+        assert!(with(
+            "open-unless-restored-users+admission@0123456789abcdef"
+        ));
+        assert!(with(
+            "open+public@0123456789abcdef+admission@0123456789abcdef"
+        ));
+        assert!(!with("open-without-users"));
+        assert!(!with("public@0123456789abcdef+admission@0123456789abcdef"));
+        assert!(!with("opener"));
+        assert!(!opening_confirmed(None));
+    }
     use crate::iam::{AuthConfig, IamIndex, IamUser};
 
     fn pair() -> AuthConfig {

@@ -329,7 +329,7 @@ pub(crate) async fn apply_config_transition(
                     if let Some(engine) = &new_engine {
                         super::conversion_start::compensate(engine, &conversions, headers).await;
                     }
-                    return Err(e.into());
+                    return Err(e);
                 }
             }
         }
@@ -1083,7 +1083,7 @@ async fn commit_iam(
         Vec<String>,
         Option<super::super::external_auth::ProviderDiscovery>,
     ),
-    String,
+    TransitionError,
 > {
     let mut warnings = Vec::new();
     let yaml_snapshot = declarative_snapshot(old_cfg, new_cfg);
@@ -1093,10 +1093,10 @@ async fn commit_iam(
         if matches!(old_cfg.iam_mode, crate::config_sections::IamMode::Gui)
             && yaml.declares_no_users_or_groups()
         {
-            return Err(EMPTY_DECLARATIVE_FLIP.to_string());
+            return Err(EMPTY_DECLARATIVE_FLIP.to_string().into());
         }
         if state.config_db.is_none() {
-            return Err(NO_CONFIG_DB_FOR_DECLARATIVE.to_string());
+            return Err(NO_CONFIG_DB_FOR_DECLARATIVE.to_string().into());
         }
     }
     let outcome = new_cfg.empty_iam_outcome();
@@ -1120,7 +1120,13 @@ async fn commit_iam(
         );
         let users = new_cfg.users_after(&live, iam_restored);
         if let Some(change) = new_cfg.open_access_change(old_cfg, &live, users, &confirmed) {
-            return Err(format!("config refused: {}", change.message()));
+            // The same confirmable body as the gate: the client ticks and sends again.
+            return Err(gate_refusal(
+                vec![change.message()],
+                Vec::new(),
+                None,
+                Some(change),
+            ));
         }
     }
 
