@@ -224,7 +224,7 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
   const unseen = (path: string) => (opts.isSecret?.(path) ?? false) && !opts.secretsChanged && (o.has(path) || b.has(path)) && same(b.get(path), o.get(path));
   const conflictsOf = (group: readonly string[], linkedGroup: boolean): Conflict[] => {
     const maybe = !linkedGroup && !group.some((path) => theirs(path) && !unseen(path));
-    return group.filter((path) => yours(path) || theirs(path)).map((path) => ({ path, label: label(path), ...(maybe ? { maybe: true as const } : {}), ...(maybe && unseen(path) ? { unseen: true as const } : {}) }));
+    return group.filter((path) => yours(path) || theirs(path)).map((path) => ({ path, label: label(path), ...(maybe ? { maybe: true as const } : {}), ...(unseen(path) ? { unseen: true as const } : {}) }));
   };
   const derived = [...new Set([...o.keys(), ...b.keys(), ...d.keys()])].filter((path) => opts.derived?.includes(top(path)));
   for (const path of derived) put(path, b.get(path));
@@ -431,7 +431,7 @@ export async function rebaseOnto<R extends object, K>(
   const parts = [`Another admin changed the ${noun}${name} after you opened this dialog, so nothing was saved`];
   if (m.kept.length > 0) parts.push(`Their change stays: ${m.kept.join(', ')}`);
   const labels = (cs: Conflict[]) => cs.map((c) => c.label).join(', ');
-  const [sure, unseenOnes, yoursOnes] = [m.conflicts.filter((c) => !c.maybe), m.conflicts.filter((c) => c.unseen), m.conflicts.filter((c) => c.maybe && !c.unseen)];
+  const [sure, unseenOnes, yoursOnes] = [m.conflicts.filter((c) => !c.maybe && !c.unseen), m.conflicts.filter((c) => c.unseen), m.conflicts.filter((c) => c.maybe && !c.unseen)];
   if (sure.length > 0) parts.push(`You both changed: ${labels(sure)}`);
   if (unseenOnes.length > 0) parts.push(`The proxy cannot show if another admin changed: ${labels(unseenOnes)}${yoursOnes.length > 0 ? `. It goes with your change: ${labels(yoursOnes)}` : ''}`);
   if (m.conflicts.length > 0) parts.push('Tick each one that your value must replace, then save again');
