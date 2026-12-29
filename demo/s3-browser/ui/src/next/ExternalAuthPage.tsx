@@ -21,7 +21,7 @@ import { oauthCallbackUrl } from '../oauthCallback';
 import { useAuthProviders } from '../queries/authProviders';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
-import { saveAuthProvider, saveMappingRule } from '../queries/rowWrites';
+import { rebaseRow, saveAuthProvider, saveMappingRule, type StaleRow } from '../queries/rowWrites';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { useGroupMappingRules } from '../queries/mappingRules';
@@ -60,7 +60,7 @@ import { usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
 // A dialog holds the item from when it opened (null: a new one).
-type Edit<T> = { held: T | null } | null;
+type Edit<T> = { held: T | null; stale?: StaleRow<T> } | null;
 type Ask = { kind: 'disable' | 'delete'; p: AuthProvider } | { kind: 'deleteRule'; r: MappingRule } | null;
 
 const GROUPS_HREF = settingsHref({ page: 'groups' });
@@ -138,10 +138,11 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const callbackUrl = oauthCallbackUrl(config.data?.oauth_callback_url, window.location.origin);
 
   // A stale row is read again, so the dialog shows the stored values when it opens the next time.
-  const orRefetch = async <T,>(write: Promise<T>): Promise<T> => {
+  const orRefetch = async <T,>(write: Promise<T>, rebase?: (e: unknown) => void): Promise<T> => {
     try {
       return await write;
     } catch (e) {
+      rebase?.(e);
       if (!isStaleVersion(e)) throw e;
       void refetch();
       throw new Error('Another admin changed this after you opened the dialog, so nothing was saved. Close the dialog and open it again to see the current values', { cause: e });
@@ -334,13 +335,20 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       {providerEdit && (
         <ProviderDialog
           saved={providerEdit.held}
+          stale={providerEdit.stale}
           callbackUrl={callbackUrl}
           onClose={() => setProviderEdit(null)}
           onSessionExpired={onSessionExpired}
-          save={async (form) => {
+          save={async (form, accept) => {
             const held = providerEdit.held;
+            const origin = providerEdit.stale?.origin ?? held;
             try {
-              if (held) await orRefetch(saveAuthProvider(qc, held, updateProviderPatch(form, held)));
+              if (held && origin) await orRefetch(saveAuthProvider(qc, held, updateProviderPatch(form, origin), { seen: origin, accept }), (e) => {
+                const again = rebaseRow(e, origin, 'provider');
+                if (!again) return;
+                setProviderEdit({ held: again.held, stale: again.stale });
+                throw new Error(again.text, { cause: e });
+              });
               else await createAuthProvider(createProviderRequest(form));
             } catch (e) {
               if (!held || !isGone(e)) throw e;
@@ -357,14 +365,21 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       {ruleEdit && (
         <RuleDialog
           held={ruleEdit.held}
+          stale={ruleEdit.stale}
           groups={groupList}
           providers={all}
           onClose={() => setRuleEdit(null)}
           onSessionExpired={onSessionExpired}
-          save={async (form) => {
+          save={async (form, accept) => {
             const held = ruleEdit.held;
+            const origin = ruleEdit.stale?.origin ?? held;
             try {
-              if (held) await orRefetch(saveMappingRule(qc, held, ruleRequest(form)));
+              if (held && origin) await orRefetch(saveMappingRule(qc, held, ruleRequest(form), { seen: origin, accept }), (e) => {
+                const again = rebaseRow(e, origin, 'rule');
+                if (!again) return;
+                setRuleEdit({ held: again.held, stale: again.stale });
+                throw new Error(again.text, { cause: e });
+              });
               else await createMappingRule(ruleRequest(form));
             } catch (e) {
               if (!held || !isGone(e)) throw e;

@@ -12,7 +12,7 @@ import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { saveGroup } from '../queries/rowWrites';
+import { rebaseRow, saveGroup, type StaleRow } from '../queries/rowWrites';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
 import { listCount } from '../utils';
@@ -356,8 +356,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   });
   const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
   const [adding, setAdding] = useState(false);
-  // The group as it was when the dialog opened.
-  const [renaming, setRenaming] = useState<IamGroup | null>(null);
+  // The group as it is stored now; `stale` after a refused save: the group as the dialog opened.
+  const [renaming, setRenaming] = useState<{ held: IamGroup; stale?: StaleRow<IamGroup> } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
   const [memberQ, setMemberQ] = useState('');
@@ -503,7 +503,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
 
       <BoxedGroup level={2} title="Group">
         <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = group; }} isDisabled={readOnly} />
-        {!readOnly && <ActionRow label="Rename Group…" onPress={() => setRenaming(group)} />}
+        {!readOnly && <ActionRow label="Rename Group…" onPress={() => setRenaming({ held: group })} />}
       </BoxedGroup>
 
       <BoxedGroup level={2} title="Permissions" caption={group.permissions.some((p) => p.effect === 'Deny') ? 'A deny rule wins over an allow rule' : 'Every member gets these rules, added to its own'}>
@@ -585,14 +585,21 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       {renaming && (
         <RenameGroupDialog
           group={group}
+          stale={renaming.stale}
           groups={groups.data}
           onClose={() => setRenaming(null)}
           onSessionExpired={onSessionExpired}
-          rename={async (next) => {
+          rename={async (next, accept) => {
+            const origin = renaming.stale?.origin ?? renaming.held;
             try {
-              await saveGroup(qc, renaming, { name: next });
+              await saveGroup(qc, renaming.held, { name: next }, { seen: origin, accept });
             } catch (e) {
               if (page.settleGone(e, 'The proxy did not rename the group')) return setRenaming(null);
+              const again = rebaseRow(e, origin, 'group');
+              if (again) {
+                setRenaming({ held: again.held, stale: again.stale });
+                throw new Error(again.text, { cause: e });
+              }
               if (!isStaleVersion(e)) throw e;
               void refetchIam(qc);
               throw new Error(REOPEN, { cause: e });

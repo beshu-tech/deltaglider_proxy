@@ -7,7 +7,9 @@ import { BoxedGroup, CheckRows, EntryRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { failureSentence } from './errorText';
-import { DialogStatus, Note } from './DialogParts';
+import { DialogStatus, Note, StaleTicks } from './DialogParts';
+import { useRowTicks } from './rowTicks';
+import type { StaleRow } from '../queries/rowWrites';
 import { createGroupRequest, newGroupErrors, renameError, type NewGroupForm } from './groupsView';
 import { fieldSentence } from './usersView';
 
@@ -66,10 +68,12 @@ export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
 }
 
 /** Rename Group: the page moves to the new name. */
-export function RenameGroupDialog({ group, groups, rename, onClose, onSessionExpired }: {
+export function RenameGroupDialog({ group, stale, groups, rename, onClose, onSessionExpired }: {
   group: IamGroup;
+  /** The name that another admin set too: it needs a tick before Rename. */
+  stale?: StaleRow<IamGroup>;
   groups: IamGroup[];
-  rename: (name: string) => Promise<void>;
+  rename: (name: string, accept: string[]) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -79,12 +83,13 @@ export function RenameGroupDialog({ group, groups, rename, onClose, onSessionExp
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const problem = renameError(name, group, groups);
+  const ticks = useRowTicks(stale?.conflicts);
   const submit = async () => {
     if (problem || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await rename(name.trim());
+      await rename(name.trim(), ticks.ticked);
     } catch (e) {
       setError(dialogError(e, 'The proxy did not rename the group', onSessionExpired));
       setBusy(false);
@@ -96,7 +101,7 @@ export function RenameGroupDialog({ group, groups, rename, onClose, onSessionExp
       title={`Rename Group ${group.name}`}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: 'Rename', onPress: () => void submit(), isDisabled: problem !== null, isPending: busy }}
+      action={{ label: 'Rename', onPress: () => void submit(), isDisabled: problem !== null || ticks.waits, isPending: busy }}
     >
       <BoxedGroup captionId={note} caption={nameError ? <StatusText tone="bad">{nameError}</StatusText> : 'Members keep the rules of the group'}>
         <EntryRow
@@ -115,6 +120,7 @@ export function RenameGroupDialog({ group, groups, rename, onClose, onSessionExp
           isInvalid={Boolean(nameError)}
         />
       </BoxedGroup>
+      <StaleTicks conflicts={ticks.list} ticked={ticks.ticked} onChange={ticks.setTicked} />
       <DialogStatus busy={busy} busyText="Renaming the group…" error={error} />
     </ActionDialog>
   );

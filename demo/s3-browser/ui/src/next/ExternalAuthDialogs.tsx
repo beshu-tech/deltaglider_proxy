@@ -8,7 +8,9 @@ import { BoxedGroup, Breakable, CheckRow, EntryRow, PropertyRow, SelectRow } fro
 import { Button, IconButton } from '../kit/Button';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { DialogStatus } from './DialogParts';
+import { DialogStatus, StaleTicks } from './DialogParts';
+import { useRowTicks } from './rowTicks';
+import type { StaleRow } from '../queries/rowWrites';
 import { failureSentence } from './errorText';
 import { fieldSentence } from './usersView';
 import {
@@ -41,11 +43,13 @@ type ProviderField = 'name' | 'issuerUrl' | 'clientId';
  * secret is never shown; an empty field keeps it. Test Connection tries
  * the values in the form and saves nothing.
  */
-export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExpired }: {
+export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSessionExpired }: {
   /** Null: a new provider. */
   saved: AuthProvider | null;
+  /** The fields that another admin changed too: each needs a tick before Save. */
+  stale?: StaleRow<AuthProvider>;
   callbackUrl: string;
-  save: (form: ProviderForm) => Promise<void>;
+  save: (form: ProviderForm, accept: string[]) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -60,6 +64,7 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
   const [refusedName, setRefusedName] = useState<string | null>(null);
   const errors = providerErrors(form);
   const valid = Object.keys(errors).length === 0;
+  const ticks = useRowTicks(stale?.conflicts);
   const set = <K extends keyof ProviderForm>(k: K) => (value: ProviderForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k === 'name' || k === 'issuerUrl' || k === 'clientId') touch(k as ProviderField);
@@ -72,7 +77,7 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
     setBusy(true);
     setError(null);
     try {
-      await save(form);
+      await save(form, ticks.ticked);
     } catch (e) {
       const text = dialogError(e, 'The proxy did not save the provider', onSessionExpired);
       const nameText = serverConfigNameText('authentication provider', text);
@@ -109,7 +114,7 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
       title={saved ? `Edit Provider ${saved.name}` : 'Add Provider'}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: saved ? 'Save' : 'Add Provider', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
+      action={{ label: saved ? 'Save' : 'Add Provider', onPress: () => void submit(), isDisabled: !valid || ticks.waits, isPending: busy }}
     >
       {saved?.extra_config_refused ? (
         <div className="next-dialog-note">
@@ -160,6 +165,7 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
         <Button onPress={() => void test()} isPending={testing}>{testing ? 'Testing…' : 'Test Connection'}</Button>
         <span role="status">{tested && <StatusText tone={tested.ok ? 'ok' : 'bad'}>{tested.text}</StatusText>}</span>
       </div>
+      <StaleTicks conflicts={ticks.list} ticked={ticks.ticked} onChange={ticks.setTicked} />
       <DialogStatus busy={busy} busyText="Saving the provider…" error={error} />
     </ActionDialog>
   );
@@ -168,12 +174,14 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
 type RuleField = 'matchField' | 'matchValue' | 'groupId';
 
 /** Add Rule and Edit Rule: who may sign in, and the group a match gets. */
-export function RuleDialog({ held, groups, providers, save, onClose, onSessionExpired }: {
-  /** The rule as it was when the dialog opened; null: a new rule. */
+export function RuleDialog({ held, stale, groups, providers, save, onClose, onSessionExpired }: {
+  /** The rule as it is stored now; null: a new rule. */
   held: MappingRule | null;
+  /** The fields that another admin changed too: each needs a tick before Save. */
+  stale?: StaleRow<MappingRule>;
   groups: IamGroup[];
   providers: AuthProvider[];
-  save: (form: RuleForm) => Promise<void>;
+  save: (form: RuleForm, accept: string[]) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -185,6 +193,7 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
   const [refusedValue, setRefusedValue] = useState<string | null>(null);
   const errors = ruleErrors(form);
   const valid = Object.keys(errors).length === 0;
+  const ticks = useRowTicks(stale?.conflicts);
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k !== 'matchType' && k !== 'providerId') touch(k as RuleField);
@@ -196,7 +205,7 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
     setBusy(true);
     setError(null);
     try {
-      await save(form);
+      await save(form, ticks.ticked);
     } catch (e) {
       const text = dialogError(e, 'The proxy did not save the rule', onSessionExpired);
       if (text === fieldSentence(NOT_A_REGEX)) setRefusedValue(text);
@@ -211,7 +220,7 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
       title={held ? 'Edit Rule' : 'Add Rule'}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid || ticks.waits, isPending: busy }}
     >
       <BoxedGroup intro="A person who matches may sign in and gets the group">
         <SelectRow title="Match" value={form.matchType} onChange={set('matchType')} options={MATCH_TYPES} autoFocus />
@@ -220,6 +229,7 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
         <SelectRow title="Group" subtitle={bad(shown('groupId', errors.groupId))} value={form.groupId} onChange={set('groupId')} options={groups.map((g) => ({ value: String(g.id), label: g.name }))} />
         <SelectRow title="Provider" value={form.providerId} onChange={set('providerId')} options={[{ value: '', label: 'All providers' }, ...providers.map((p) => ({ value: String(p.id), label: p.display_name || p.name }))]} />
       </BoxedGroup>
+      <StaleTicks conflicts={ticks.list} ticked={ticks.ticked} onChange={ticks.setTicked} />
       <DialogStatus busy={busy} busyText="Saving the rule…" error={error} />
     </ActionDialog>
   );

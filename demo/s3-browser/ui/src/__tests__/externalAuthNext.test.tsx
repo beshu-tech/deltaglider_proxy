@@ -180,7 +180,7 @@ test('rules: Add Rule waits for a group and a value; Edit Rule changes the rule 
   await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Provider' }), 'All providers');
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(http.callsTo('PUT', `${API}/mappings/7`)).toHaveLength(1));
-  expect(http.callsTo('PUT', `${API}/mappings/7`)[0].body).toMatchObject({ match_value: '*@co.com', provider_id: null });
+  expect(http.callsTo('PUT', `${API}/mappings/7`)[0].body).toEqual({ provider_id: null });
 
   await user.click(within(await menu('Email pattern *@co.com')).getByRole('menuitem', { name: 'Delete Rule…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule?' });
