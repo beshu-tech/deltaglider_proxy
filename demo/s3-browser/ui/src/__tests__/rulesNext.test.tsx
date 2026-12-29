@@ -533,3 +533,42 @@ test.each(['replication', 'lifecycle'] as const)('%s: Add Rule… comes before t
   const first = await screen.findByRole('button', { name: 'rule-00 Menu' });
   expect(add.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+test('a tick kept from the first refusal must not cover a new value of the same field', async () => {
+  const { user, dialog } = await editThenOther({ interval: '12h' }, async (d, u) => {
+    const interval = within(d).getByRole('textbox', { name: 'Interval' });
+    await u.clear(interval);
+    await u.type(interval, '6h');
+  });
+  expect(await within(dialog).findByText(/You both changed: Interval/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Interval' }));
+  // Admin C writes the same field after the tick: the second Save is refused and rebased.
+  stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), rules: [{ ...R1, interval: '48h' }] } }, version: 3 };
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByText(/You both changed: Interval/)).toBeInTheDocument();
+  // Invariant: C's value needs a fresh tick, so Save waits.
+  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
+});
+
+test('a third admin who sets a field back to the opened value must not make the next Save drop the draft', async () => {
+  const { user, dialog } = await editThenOther({ interval: '12h' }, async (d, u) => {
+    const interval = within(d).getByRole('textbox', { name: 'Interval' });
+    await u.clear(interval);
+    await u.type(interval, '6h');
+  });
+  expect(await within(dialog).findByText(/You both changed: Interval/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Interval' }));
+  stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), rules: [{ ...R1 }] } }, version: 3 };
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await screen.findByText(/storage settings changed/);
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await new Promise((r) => setTimeout(r, 300));
+  // Invariant: the draft (6h, delete on destination) is saved or the dialog stays open with it.
+  const saved = r1().interval === '6h' && r1().replicate_deletes === true;
+  expect(saved || screen.queryByRole('dialog') !== null).toBe(true);
+});
+
+test('after a rebase the effect note describes the merged rule that the save writes, not the draft', async () => {
+  const { dialog } = await editThenOther({ destination: { bucket: 'dst2', prefix: '' } });
+  expect(await within(dialog).findByText(/Their change stays: Destination bucket/)).toBeInTheDocument();
+  expect(within(dialog).queryByText(/stay there: the proxy does not delete them/)).toBeNull();
+});

@@ -558,3 +558,49 @@ test('R18-2: a filter that matches no destination says so and clears', async () 
   await userEvent.setup().click(screen.getByRole('button', { name: 'Clear Filter' }));
   expect(navigate).toHaveBeenCalledWith(expect.not.stringContaining('q='), { replace: true });
 });
+
+test('a secret rotated after the refusal read its prints is not overwritten by a typed value without a tick', async () => {
+  let probes = 0;
+  http.on('POST', `${ADVANCED}/validate`, () => {
+    const res = json({ ok: true, diff: { advanced: { 'event_delivery.destinations': { before: printed(), after: [] } } } });
+    // The probe of the refusal (2nd dry run) answers; then admin C rotates the URL before the page reads again.
+    if (++probes === 2) {
+      secrets = { 'ci-hook': { url: '9999' } };
+      stored = { body: stored.body, version: stored.version + 1 };
+    }
+    return res;
+  });
+  const { user, dialog } = await editThenOther({ events: ['ObjectDeleted'] }, async (d, u) => {
+    await u.type(within(d).getByLabelText('URL'), 'https://new.example/in');
+  }, { name: 'ci-hook', type: 'webhook', url: MASK });
+  expect(await within(dialog).findByText(/Their change stays: Events/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await new Promise((r) => setTimeout(r, 300));
+  // Invariant: C's URL rotation is named and needs a tick, so the typed URL is not stored yet.
+  expect(hook().url).not.toBe('https://new.example/in');
+});
+
+test('a refusal whose fresh read fails leaves no base: Save waits, Read Again rebases and keeps the draft', async () => {
+  let down = false;
+  http.on('GET', ADVANCED, () => (down ? json({ error: 'down' }, 500) : sectionGet()));
+  const { user, dialog } = await editThenOther({ events: ['ObjectDeleted'] }, async (d, u) => {
+    await u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/');
+    down = true;
+  });
+  expect(await within(dialog).findByText(/did not load\. Your changes are kept: select Read Again/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+  down = false;
+  await user.click(within(dialog).getByRole('button', { name: 'Read Again' }));
+  expect(await within(dialog).findByText(/Their change stays: Events/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('textbox', { name: 'Prefix' })).toHaveValue('app/');
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect((hook().select as { prefix?: string }).prefix).toBe('app/'));
+  expect(hook().events).toEqual(['ObjectDeleted']);
+  expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
+});
+
+test('after a rebase the effect note describes the merged destination that the save writes', async () => {
+  const { dialog } = await editThenOther({ events: ['ObjectDeleted'] }, async (d, u) => u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/'));
+  expect(await within(dialog).findByText(/Their change stays: Events/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/From now it gets object deleted for objects under app\//)).toBeInTheDocument();
+});

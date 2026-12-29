@@ -168,3 +168,39 @@ test('group rename: another admin renamed the group too, so the draft is kept an
   await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
   await waitFor(() => expect(store.group.name).toBe('mine'));
 });
+
+test('a tick given for one admin value must not replace a third admin value written after the tick', async () => {
+  const user = userEvent.setup();
+  ext();
+  await user.click(within(await menu('Email pattern *@co.com')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'y');
+  other('rule', { match_value: '*@b.com' });
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByText(/You both changed: Match value/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Match value' }));
+  // Admin C writes the same field after the tick and before the second Save.
+  other('rule', { match_value: '*@c.com' });
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(http.callsTo('PUT', `${EXT}/mappings/7`).length).toBeGreaterThanOrEqual(2));
+  await new Promise((r) => setTimeout(r, 200));
+  // Invariant: C's value stays until a fresh tick for it.
+  expect(store.rule.match_value).toBe('*@c.com');
+});
+
+test('mapping rule: the match type, claim name and value merge as one predicate, never as a mix of two admins', async () => {
+  const user = userEvent.setup();
+  ext();
+  await user.click(within(await menu('Email pattern *@co.com')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'x');
+  other('rule', { match_type: 'email_domain' });
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByText(/You both changed: Match type, Match value/)).toBeInTheDocument();
+  expect(store.rule).toMatchObject({ match_type: 'email_domain', match_value: '*@co.com' });
+  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Match type' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Match value' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(store.rule).toMatchObject({ match_type: 'email_glob', match_value: '*@co.comx' }));
+});
