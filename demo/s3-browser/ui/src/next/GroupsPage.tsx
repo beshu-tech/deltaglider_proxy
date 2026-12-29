@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
@@ -348,7 +348,13 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
   const [memberQ, setMemberQ] = useState('');
   const memberNote = useId();
-  const group = groups.data?.find((g) => g.name === name);
+  // The group the address names; once another admin renames it, the group of the same id.
+  const groupId = useRef<number | null>(null);
+  const byName = groups.data?.find((g) => g.name === name);
+  if (byName) groupId.current = byName.id;
+  const group = byName ?? groups.data?.find((g) => g.id === groupId.current);
+  // The name this page gave the group itself: its own rename is no news.
+  const ownName = useRef<string | null>(null);
   // The group as it was when the user began to type.
   const described = useRef<RowRef | null>(null);
   const describing = useRef<Promise<unknown>>(Promise.resolve());
@@ -372,6 +378,13 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     },
     'The proxy did not save the description',
   );
+  // Renamed by another admin: the address follows once no dialog is open (an open one shows the refusal line).
+  const renamedTo = group && group.name !== name && group.name !== ownName.current && !adding && !ruleEdit && !renaming && !deleting ? group.name : null;
+  useEffect(() => {
+    if (renamedTo === null) return;
+    toast({ title: `Group ${name} was renamed to ${renamedTo} by another admin` });
+    navigate(groupHref(renamedTo), { replace: true });
+  }, [renamedTo, name, navigate, toast]);
   const remove = useDeleteGroupWork(onSessionExpired, () => {
     setDeleting(false);
     // Back must not land on the page of a deleted group.
@@ -598,6 +611,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
               if (page.settleGone(e, 'The proxy did not rename the group')) return claim.close();
               throw e;
             }
+            ownName.current = next;
             await refetchIam(qc);
             const live = claim.live();
             claim.close();

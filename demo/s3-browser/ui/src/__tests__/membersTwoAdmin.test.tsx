@@ -88,6 +88,24 @@ test('group page: Add Members after another admin widened the group is refused a
   expect(groupPuts().map((c) => c.headers['if-match'])).toEqual(['"g1"', `"${String(store.group.version)}"`]);
 });
 
+test('group page: Add Members after another admin renamed the group stays on the group, names the new name, and the address follows once the dialog is closed', async () => {
+  const user = userEvent.setup();
+  const navigate = vi.fn();
+  screenOf(<GroupDetail name="engineering" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Add Members…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Add Members to engineering' });
+  await user.click(within(dialog).getByRole('checkbox', { name: /^dana/ }));
+  store.group = { ...store.group, name: 'platform', version: 'gx1' };
+  await user.click(within(dialog).getByRole('button', { name: 'Add Member' }));
+  expect(await within(dialog).findByText(/Another admin changed the group engineering \(Name: now platform\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(screen.queryByText(/No Group Named/)).toBeNull();
+  expect(navigate).not.toHaveBeenCalled();
+  await user.click(within(dialog).getByRole('button', { name: 'Add Member' }));
+  await waitFor(() => expect(store.group.member_ids).toEqual([3, 4]));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/platform?ui=next', { replace: true }));
+  expect(await screen.findByText('Group engineering was renamed to platform by another admin')).toBeInTheDocument();
+});
+
 test('group page: a member removal against a widened group is refused, named, and the member stays', async () => {
   const user = userEvent.setup();
   screenOf(<GroupDetail name="engineering" navigate={vi.fn()} onSessionExpired={vi.fn()} />);
