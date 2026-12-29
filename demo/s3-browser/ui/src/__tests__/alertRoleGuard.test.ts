@@ -12,6 +12,7 @@ const ERRORS: Record<string, number> = {
   'components/AdmissionBlockEditorModal.tsx': 2,
   'components/BucketCard.tsx': 3,
   'components/BucketKeySetup.tsx': 4,
+  'components/CloneNameModal.tsx': 1,
   'components/CreateBucketModal.tsx': 3,
   'components/DeltaEfficiencyPanel.tsx': 1,
   'components/DestinationPickerModal.tsx': 1,
