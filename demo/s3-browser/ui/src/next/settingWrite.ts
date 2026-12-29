@@ -266,7 +266,9 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
   const derived = [...new Set([...o.keys(), ...b.keys(), ...d.keys()])].filter((path) => opts.derived?.includes(top(path)));
   for (const path of derived) put(path, b.get(path));
   const paths = [...new Set([...o.keys(), ...b.keys(), ...d.keys()])].filter((path) => !derived.includes(path));
-  const touched = (names: readonly string[], by: (path: string) => boolean) => paths.some((path) => names.includes(top(path)) && by(path) && !same(d.get(path), b.get(path)));
+  // The write differs from the base here: another value, or a secret whose print moved under the same mask.
+  const differs = (path: string) => !same(d.get(path), b.get(path)) || (isSecret(path) && (opts.secretsChanged?.has(path) ?? false));
+  const touched = (names: readonly string[], by: (path: string) => boolean) => paths.some((path) => names.includes(top(path)) && by(path) && differs(path));
   // Paths of linked sets where one side changed one set and the other side the other set.
   const linked = new Set<string>();
   for (const [one, other] of LINKED_FIELDS) {
@@ -294,7 +296,7 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
       }
       continue;
     }
-    if (!group.some(theirs) || !group.some((path) => !same(d.get(path), b.get(path)))) {
+    if (!group.some(theirs) || !group.some(differs)) {
       for (const path of group) put(path, d.get(path));
       continue;
     }

@@ -26,6 +26,8 @@ export const LINKED_FIELDS: ReadonlyArray<readonly [readonly string[], readonly 
   [['action', 'expire_after', 'replicate_deletes', 'conflict', 'enabled'], [...SCOPE, 'destination', 'match']],
   // Which events of which objects a destination sends, and where it sends them.
   [['select', 'events'], ['type', 'url', 'channel', 'bot_token', 'enabled']],
+  // A destination that one admin turns on never sends to a receiver that the other admin chose.
+  [['enabled'], ['type', 'url', 'channel', 'bot_token', 'headers']],
   // A provider that one admin turns on never trusts an issuer that the other admin chose.
   [['enabled'], ['issuer_url', 'client_id', 'client_secret', 'extra_config']],
 ];

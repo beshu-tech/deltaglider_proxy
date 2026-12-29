@@ -177,6 +177,9 @@ test('a secret that another admin changed is named by its fingerprint; an untouc
   });
   expect(await within(dialog).findByText(/Their change stays: URL \(a secret\)/)).toBeInTheDocument();
   expect(dialog.textContent).not.toMatch(/fp:|9999/);
+  // Which objects and the receiver are linked: your prefix goes to their URL only after a tick.
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their URL (a secret)' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts()).toHaveLength(2));
   expect((puts()[1].body as { event_delivery: { destinations: Array<{ url?: string; headers?: Record<string, string> }> } }).event_delivery.destinations[0]).toMatchObject({ url: MASK, headers: { Authorization: MASK } });

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { byName, mergeEdit, openEdit, rebaseOnto, RowBase } from '../next/settingWrite';
+import { byName, judgeEdit, mergeEdit, openEdit, rebaseOnto, RowBase } from '../next/settingWrite';
 import { DESTINATION_MERGE } from '../next/secretPrints';
 import { CONNECTION_MERGE } from '../next/backendsView';
 
@@ -46,4 +46,17 @@ test('backend: the line names a secret with no fingerprint as one it cannot show
   const r = await rebaseOnto(edit, { value: [backend('https://a'), { ...other, region: 'ap' }], version: 'v2' }, backend('https://b'), 'backend', 'The list changed', CONNECTION_MERGE);
   expect(r?.text).toContain('The proxy cannot show if another admin changed: Secret Access Key (a secret). It goes with your change: Endpoint. Tick each one');
   expect(r?.text).not.toContain('You both changed');
+});
+
+test('a destination that one admin turns on while the other moves its URL: their URL is named and Save waits for a tick', async () => {
+  const off = { name: 'ci-hook', type: 'webhook', url: MASK, enabled: false, events: ['ObjectCreated'] };
+  // A destination that is on has no `enabled` (destinationOf).
+  const on: typeof off = { name: 'ci-hook', type: 'webhook', url: MASK, events: ['ObjectCreated'] } as unknown as typeof off;
+  const printsOf = async (version: string) => new Map([['url', version === 'v1' ? 'fp1' : 'fp2']]);
+  const opened = openEdit(RowBase.of<typeof off, string>({ value: [off], version: 'v1' }, byName('ci-hook'), printsOf)!);
+  const r = await rebaseOnto(opened, { value: [off], version: 'v2' }, on, 'destination', 'The list changed', { ...DESTINATION_MERGE, printsOf });
+  expect(r?.text).toContain('Their change and yours are parts of one setting, so the save writes them together: URL (a secret)');
+  const j = judgeEdit(r!.edit, on, [], DESTINATION_MERGE);
+  expect(j.pending).toEqual([{ path: 'url', label: 'URL (a secret)', mix: true }]);
+  expect(j.waits).toBe(true);
 });
