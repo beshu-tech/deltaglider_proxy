@@ -613,7 +613,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
 
   const [stale, setStale] = useState(false);
   // The version the fields came from: a list refetch must not move it under the edit.
-  const [version, setVersion] = useState(() => provider?.version ?? null);
+  const [version, setVersion] = useState(() => provider?.version ?? '');
   const [formName, setFormName] = useState(() => provider?.name ?? '');
   const [formDisplayName, setFormDisplayName] = useState(() => provider?.display_name ?? '');
   const [formIssuerUrl, setFormIssuerUrl] = useState(() => provider?.issuer_url ?? 'https://accounts.google.com');

@@ -9,7 +9,7 @@ import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { qk } from '../queries/keys';
 import { useCreateUser, useDeleteUser, useCloneUser, useUpdateUser } from '../queries/users';
-import { useAddGroupMember, useCloneGroup, useCreateGroup, useDeleteGroup, useUpdateGroup } from '../queries/groups';
+import { useCloneGroup, useCreateGroup, useDeleteGroup, useUpdateGroup } from '../queries/groups';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery } from '../test/render';
 
@@ -28,7 +28,6 @@ beforeEach(() => {
     ['PUT', '/_/api/admin/groups/1'],
     ['DELETE', '/_/api/admin/groups/1'],
     ['POST', '/_/api/admin/groups/1/clone'],
-    ['POST', '/_/api/admin/groups/1/members'],
   ] as const) {
     http.on(method, path, () => (method === 'DELETE' ? new Response(null, { status: 204 }) : ok.clone()));
   }
@@ -59,7 +58,6 @@ describe('the query keys each IAM mutation invalidates', () => {
     ['update group', () => useUpdateGroup(), { row: { id: 1, version: 'v1' }, patch: { name: 'x' } }, BOTH],
     ['delete group', () => useDeleteGroup(), { id: 1, version: 'v1' }, BOTH],
     ['clone group', () => useCloneGroup(), { id: 1, copyMembers: true }, BOTH],
-    ['add group member', () => useAddGroupMember(), { groupId: 1, userId: 2 }, BOTH],
   ] as const)('%s', async (_name, useHook, vars, expected) => {
     expect(await invalidatedBy(useHook as never, vars)).toEqual([...expected].sort());
   });

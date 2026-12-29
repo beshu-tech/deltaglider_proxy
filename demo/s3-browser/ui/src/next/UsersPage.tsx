@@ -3,8 +3,8 @@ import { useRowDialog } from './rowDialog';
 import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
-import { addGroupMember, getUsers, setUsersEnabled, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
-import { isStaleVersion, unchecked } from '../adminApi';
+import { getUsers, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
+import { isStaleVersion } from '../adminApi';
 import { mayRetry } from './retryOffer';
 import { BREAKPOINT } from '../components/shared-styles';
 import { generateSecret } from '../credentialGeneration';
@@ -19,7 +19,7 @@ import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
 import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { permissionsRead, permissionsTarget, saveGroup, saveUser, switchRow } from '../queries/rowWrites';
+import { changeMembers, permissionsRead, permissionsTarget, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { useCloneUser, useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { getCredentials, setCredentials } from '../s3client';
@@ -230,7 +230,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     const notes = isFirstUser ? [FIRST_USER_CREATED] : [];
     if (group) {
       try {
-        await addGroupMember(group.id, user.id);
+        await changeMembers(qc, group, { add: [user.id] }, 'add the user on its page');
       } catch (e) {
         notes.push(`The user is not in ${group.name}: ${failureSentence(e, 'the proxy did not add it', 'Add it on the user page')}`);
       }
@@ -487,14 +487,16 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const signedInKey = useSignedInKey();
   const ownChosen = chosen.some((u) => u.enabled && isSignedInUser(signedInKey, u));
 
-  const setEnabled = async (ids: number[], enabled: boolean, undoable: boolean) => {
+  const setEnabled = async (rows: readonly IamUser[], enabled: boolean, undoable: boolean) => {
     setSwitching(true);
     try {
-      const { changed } = await setUsersEnabled(ids, enabled);
+      const { changed, users: now } = await switchUsers(qc, rows, enabled);
       invalidate();
       if (!undoable) return;
       onSelectedChange(new Set());
-      toast({ title: bulkEnableToast(changed.length, enabled), action: changed.length ? { label: 'Undo', undo: true, onAction: () => void setEnabled(changed, !enabled, false) } : undefined });
+      // The Undo sends the versions the proxy answered for the rows it changed.
+      const undo = rows.filter((r) => changed.includes(r.id)).map((r) => ({ ...r, version: now.find((n) => n.id === r.id)?.version ?? r.version }));
+      toast({ title: bulkEnableToast(changed.length, enabled), action: changed.length ? { label: 'Undo', undo: true, onAction: () => void setEnabled(undo, !enabled, false) } : undefined });
     } catch (e) {
       failed(e, enabled ? 'The proxy did not enable the users' : 'The proxy did not disable the users');
     } finally {
@@ -505,7 +507,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const addAll = async (g: IamGroup): Promise<string | null> => {
     const plan = bulkGroupPlan(chosen, g);
     try {
-      await saveGroup(qc, unchecked(g.id), { add_member_ids: chosen.map((u) => u.id) });
+      await changeMembers(qc, g, { add: chosen.map((u) => u.id) });
       invalidate();
       setAdding(false);
       onSelectedChange(new Set());
@@ -520,8 +522,8 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
     <>
       <ActionBar label="Actions for Selection">
         <Button isDisabled={(groups.data ?? []).length === 0} onPress={() => setAdding(true)}>Add to Group…</Button>
-        <Button isDisabled={!chosen.some((u) => !u.enabled)} isPending={switching} onPress={() => void setEnabled(chosen.map((u) => u.id), true, true)}>Enable</Button>
-        <Button isDisabled={!chosen.some((u) => u.enabled) || ownChosen} reason={ownChosen ? OWN_USER_REASON.disable : null} isPending={switching} onPress={() => void setEnabled(chosen.map((u) => u.id), false, true)}>Disable</Button>
+        <Button isDisabled={!chosen.some((u) => !u.enabled)} isPending={switching} onPress={() => void setEnabled(chosen, true, true)}>Enable</Button>
+        <Button isDisabled={!chosen.some((u) => u.enabled) || ownChosen} reason={ownChosen ? OWN_USER_REASON.disable : null} isPending={switching} onPress={() => void setEnabled(chosen, false, true)}>Disable</Button>
       </ActionBar>
       {adding && (
         <AddToGroupDialog
@@ -655,7 +657,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   // From the dialog (it stays open with a refusal) and from an Undo (a refusal is a notice).
   const addToGroup = async (g: IamGroup, inDialog = false): Promise<string | null> => {
     try {
-      await addGroupMember(g.id, user.id);
+      await changeMembers(qc, g, { add: [user.id] });
       setAdding(false);
       invalidate();
       toast({ title: `${user.name} added to ${g.name}` });
@@ -680,7 +682,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         return next;
       });
     try {
-      await saveGroup(qc, unchecked(g.id), { remove_member_ids: [user.id] });
+      await changeMembers(qc, g, { remove: [user.id] });
       await Promise.all([refresh(), qc.invalidateQueries({ queryKey: qk.groups.list() })]);
       show();
       toast({ title: `${user.name} removed from ${g.name}`, action: { label: 'Undo', undo: true, onAction: () => void addToGroup(g) } });

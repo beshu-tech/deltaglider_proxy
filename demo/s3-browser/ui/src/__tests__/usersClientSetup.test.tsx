@@ -11,7 +11,7 @@ import { renderWithQuery } from '../test/render';
 // A fixed test value, never a real key.
 const SECRET = 'TESTSECRETabcdefghijklmnopqrstuvwxyz0123';
 const ROTATED = 'ROTATEDSECRETabcdefghijklmnopqrstuvwxyz9';
-const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCIUPLOADER01', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [] };
+const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCIUPLOADER01', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [], version: 'u1' };
 
 let http: ReturnType<typeof mockFetch>;
 const navigate = vi.fn();

@@ -9,8 +9,8 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { useUrlRouter } from '../useUrlRouter';
 
-const ENGINEERING = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [4], created_at: '' };
-const OPS = { id: 2, name: 'Ops', description: '', permissions: [], member_ids: [], created_at: '' };
+const ENGINEERING = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [4], created_at: '', version: 'g1' };
+const OPS = { id: 2, name: 'Ops', description: '', permissions: [], member_ids: [], created_at: '', version: 'g2' };
 const user = (id: number, name: string, enabled = true) => ({ id, name, access_key_id: `AK${id}`, enabled, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [], version: `v${id}` });
 const CI = user(3, 'ci-uploader');
 const DANA = user(4, 'dana', false);
@@ -109,16 +109,16 @@ test('Add to Group refused: the dialog stays with the reason, nothing else is se
 
 test('Disable: one PATCH for the selection, a toast with Undo that sends the inverse for the users that changed', async () => {
   const u = userEvent.setup();
-  http.on('PATCH', '/_/api/admin/users', json({ changed: [3, 5] }));
+  http.on('PATCH', '/_/api/admin/users', json({ changed: [3, 5], users: [{ id: 3, version: 'n3' }, { id: 5, version: 'n5' }] }));
   open();
   await select(u, 'ci-uploader', 'dana', 'eve');
   await u.click(screen.getByRole('button', { name: 'Disable' }));
   expect(await screen.findByText('2 users disabled')).toBeInTheDocument();
   expect(screen.queryByRole('toolbar', { name: 'Actions for Selection' })).toBeNull();
-  expect(writes()).toEqual([expect.objectContaining({ method: 'PATCH', path: '/_/api/admin/users', body: { user_ids: [3, 4, 5], enabled: false } })]);
+  expect(writes()).toEqual([expect.objectContaining({ method: 'PATCH', path: '/_/api/admin/users', body: { users: [{ id: 3, version: 'v3' }, { id: 4, version: 'v4' }, { id: 5, version: 'v5' }], enabled: false } })]);
   await u.click(screen.getByRole('button', { name: 'Undo' }));
   await waitFor(() => expect(writes()).toHaveLength(2));
-  expect(writes()[1]).toEqual(expect.objectContaining({ method: 'PATCH', body: { user_ids: [3, 5], enabled: true } }));
+  expect(writes()[1]).toEqual(expect.objectContaining({ method: 'PATCH', body: { users: [{ id: 3, version: 'n3' }, { id: 5, version: 'n5' }], enabled: true } }));
 });
 
 test('Disable refused (own identity, last admin): the reason in a toast, nothing changes, the selection stays', async () => {

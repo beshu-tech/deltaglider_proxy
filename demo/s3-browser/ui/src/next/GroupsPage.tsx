@@ -3,7 +3,7 @@ import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { createGroup, deleteGroup, type IamGroup, type IamPermission } from '../adminApi';
-import { isStaleVersion, unchecked, type RowRef } from '../adminApi';
+import { isStaleVersion, type RowRef } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
 import { isGone } from '../adminFailure';
@@ -12,7 +12,7 @@ import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, saveGroup } from '../queries/rowWrites';
+import { iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, changeMembers, saveGroup } from '../queries/rowWrites';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
 import { listCount } from '../utils';
@@ -433,7 +433,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     const show = () => setHidden((s) => new Set([...s].filter((id) => id !== userId)));
     const ok = await page.run(
       async () => {
-        await saveGroup(qc, unchecked(group.id), { remove_member_ids: [userId] });
+        await changeMembers(qc, group, { remove: [userId] });
         await refetchIam(qc);
       },
       { failText: 'The proxy did not remove the member', retry: () => void removeMember(userId, userName) },
@@ -445,7 +445,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   // From the dialog (a refusal stays in it) and from an Undo (a refusal is a toast with Retry).
   const addMembers = async (ids: number[], inDialog: boolean) => {
     const write = async () => {
-      await saveGroup(qc, unchecked(group.id), { add_member_ids: ids });
+      await changeMembers(qc, group, { add: ids });
       await refetchIam(qc);
     };
     if (inDialog) {
@@ -467,7 +467,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const removeAdded = (ids: number[]) =>
     page.run(
       async () => {
-        await saveGroup(qc, unchecked(group.id), { remove_member_ids: ids });
+        await changeMembers(qc, group, { remove: ids });
         await refetchIam(qc);
       },
       { failText: 'The proxy did not remove the members', retry: () => void removeAdded(ids) },

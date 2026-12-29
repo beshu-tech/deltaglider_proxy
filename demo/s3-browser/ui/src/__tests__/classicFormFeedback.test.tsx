@@ -13,8 +13,8 @@ import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
-const GROUP = { id: 7, name: 'dev', description: '', permissions: [], member_ids: [] };
-const BOB = { id: 2, name: 'bob', access_key_id: 'AKBOB', enabled: true, created_at: '', permissions: [], group_ids: [] };
+const GROUP = { id: 7, name: 'dev', description: '', permissions: [], member_ids: [], version: 'g1' };
+const BOB = { id: 2, name: 'bob', access_key_id: 'AKBOB', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'u2' };
 let http: ReturnType<typeof mockFetch>;
 
 beforeEach(() => {
@@ -64,13 +64,27 @@ test('an error banner scrolls into view when it shows', () => {
 test('a group that is created says so', async () => {
   const success = vi.spyOn(message, 'success').mockImplementation(() => (() => {}) as never);
   http.on('POST', '/_/api/admin/groups', json({ ...GROUP, id: 8, name: 'ops' }));
-  http.on('POST', '/_/api/admin/groups/8/members', json({}));
   const user = userEvent.setup();
   renderWithQuery(<GroupsPanel />);
   await user.click(await screen.findByTestId('md-new-groups'));
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'ops');
   await user.click(screen.getByRole('button', { name: 'Create group' }));
   await waitFor(() => expect(success).toHaveBeenCalledWith('Group "ops" created'));
+});
+
+test('a new group with members is one create request; a member the proxy left out is named', async () => {
+  const warning = vi.spyOn(message, 'warning').mockImplementation(() => (() => {}) as never);
+  vi.spyOn(message, 'success').mockImplementation(() => (() => {}) as never);
+  http.on('POST', '/_/api/admin/groups', json({ ...GROUP, id: 8, name: 'ops', member_ids: [] }));
+  const user = userEvent.setup();
+  renderWithQuery(<GroupsPanel />);
+  await user.click(await screen.findByTestId('md-new-groups'));
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'ops');
+  await user.click(screen.getByRole('checkbox', { name: 'bob' }));
+  await user.click(screen.getByRole('button', { name: 'Create group' }));
+  await waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringContaining('adding these members failed: bob')));
+  expect(http.callsTo('POST', '/_/api/admin/groups')[0].body).toMatchObject({ name: 'ops', member_ids: [2] });
+  expect(http.calls.filter((c) => c.path.includes('/members'))).toHaveLength(0);
 });
 
 test('a group edit with member changes says that it is saved', async () => {

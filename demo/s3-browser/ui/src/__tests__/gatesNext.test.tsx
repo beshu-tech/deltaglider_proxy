@@ -78,7 +78,7 @@ test('a 401 opens the kit dialog; a sign-in runs the request again', async () =>
   renderWithQuery(<ReloginDialog />);
   const { deleteUser } = await import('../adminApi');
   let done: Promise<void> = Promise.resolve();
-  act(() => { done = deleteUser({ id: 4, version: null }); });
+  act(() => { done = deleteUser({ id: 4, version: 'v4' }); });
   const dialog = await screen.findByRole('dialog', { name: 'Session Expired' });
   await user.type(within(dialog).getByLabelText('Admin Password'), 'testpass');
   await user.click(within(dialog).getByRole('button', { name: 'Sign In' }));

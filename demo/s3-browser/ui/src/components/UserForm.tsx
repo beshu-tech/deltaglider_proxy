@@ -88,7 +88,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
   const [secretKey, setSecretKey] = useState('');
   const [stale, setStale] = useState(false);
   // The version the fields came from: a list refetch must not move it under the edit.
-  const [version, setVersion] = useState(() => user?.version ?? null);
+  const [version, setVersion] = useState(() => user?.version ?? '');
   const [enabled, setEnabled] = useState(() => user?.enabled ?? true);
   const [initialPermissions] = useState<PermissionRow[]>(() =>
     user

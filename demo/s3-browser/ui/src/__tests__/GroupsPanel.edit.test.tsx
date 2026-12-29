@@ -14,7 +14,7 @@ import { mockBucketList } from '../test/buckets';
 import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
-const GROUP = { id: 7, name: 'dev', description: '', permissions: [], member_ids: [1] };
+const GROUP = { id: 7, name: 'dev', description: '', permissions: [], member_ids: [1], version: 'v1' };
 const USERS = [
   { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [7] },
   { id: 2, name: 'bob', access_key_id: 'AKBOB', enabled: true, created_at: '', permissions: [], group_ids: [] },

@@ -32,7 +32,7 @@ test('a 401 on a CRUD mutation asks to sign in, then sends the same request agai
   http.on('DELETE', '/_/api/admin/users/4', () => (++deletes === 1 ? json({ error: 'unauthorized' }, 401) : new Response(null, { status: 204 })));
   renderWithQuery(<ReloginModal />);
   let done: Promise<void> = Promise.resolve();
-  act(() => { done = deleteUser({ id: 4, version: null }); });
+  act(() => { done = deleteUser({ id: 4, version: 'v4' }); });
   await signInThroughModal();
   await act(() => done);
   expect(http.callsTo('DELETE', '/_/api/admin/users/4')).toHaveLength(2);

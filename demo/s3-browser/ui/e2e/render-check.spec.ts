@@ -3561,7 +3561,8 @@ test.describe('Users', () => {
       const res = await ctx.post('/_/api/admin/users', { data: u });
       expect(res.ok(), await res.text()).toBe(true);
       if (u.name === CI) {
-        const add = await ctx.post(`/_/api/admin/groups/${(await group.json()).id}/members`, { data: { user_id: (await res.json()).id } });
+        const g = (await group.json()) as { id: number; version: string };
+        const add = await ctx.put(`/_/api/admin/groups/${g.id}`, { data: { add_member_ids: [(await res.json()).id] }, headers: { 'If-Match': `"${g.version}"` } });
         expect(add.ok(), await add.text()).toBe(true);
       }
     }
@@ -3913,7 +3914,7 @@ test.describe('Users', () => {
       },
       {
         name: 'Add to Group',
-        path: /\/api\/admin\/groups\/\d+\/members$/,
+        path: /\/api\/admin\/groups\/\d+$/,
         open: async (p, run) => {
           await throwaway(run);
           await p.getByRole('button', { name: 'Add to Group…' }).click();

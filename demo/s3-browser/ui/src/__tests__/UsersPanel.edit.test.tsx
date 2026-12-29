@@ -26,7 +26,7 @@ function Host() {
   );
 }
 
-const DANA = { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [] };
+const DANA = { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'u1' };
 let http: ReturnType<typeof mockFetch>;
 
 beforeEach(() => {

@@ -18,6 +18,7 @@ import {
   getMappingRules,
   getUsers,
   isStaleVersion,
+  setUsersEnabled,
   updateAuthProvider,
   updateGroup,
   updateMappingRule,
@@ -83,11 +84,12 @@ async function checked<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
-const SWITCHES = {
+const PRESSES = {
   user: { read: getUsers, save: saveUser, key: qk.users.list(), noun: 'user' },
   provider: { read: getAuthProviders, save: saveAuthProvider, key: qk.authProviders.list(), noun: 'provider' },
+  group: { read: getGroups, save: saveGroup, key: qk.groups.list(), noun: 'group' },
 } as const;
-const FIELD_LABELS: Record<string, string> = { issuer_url: 'Issuer URL', client_id: 'Client ID', client_secret: 'Client secret', extra_config: 'Network setting', access_key_id: 'Access key ID', group_ids: 'Groups', display_name: 'Display name' };
+const FIELD_LABELS: Record<string, string> = { issuer_url: 'Issuer URL', client_id: 'Client ID', client_secret: 'Client secret', extra_config: 'Network setting', access_key_id: 'Access key ID', group_ids: 'Groups', member_ids: 'Members', display_name: 'Display name' };
 const fieldLabel = (f: string) => FIELD_LABELS[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ');
 
 /** The fields of a row that differ between two reads, as labels: only what a page shows, never a value. */
@@ -96,26 +98,68 @@ function changedFields(shown: object, fresh: object): string[] {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => !META.includes(f) && f !== 'secret_access_key' && !same(a[f], b[f])).map(fieldLabel);
 }
 
+type Shown = IamUser | AuthProvider | IamGroup;
+const nameOf = (row: Shown) => ('display_name' in row && row.display_name ? row.display_name : row.name);
+const AGAIN = 'press again to apply your change';
+
+/** After a 409: the stored rows on the page (or a failed read), and the sentence of what is shown now. */
+async function afterRefusal<T extends { id: number }>(qc: QueryClient, read: () => Promise<T[]>, key: readonly unknown[]): Promise<T[] | null> {
+  const rows = await read().catch(() => null);
+  if (rows) qc.setQueryData(key, rows);
+  else void qc.invalidateQueries({ queryKey: key });
+  return rows;
+}
+const nowText = (rows: unknown, noun: string, again: string) => (rows ? `The page shows the stored ${noun} now: ${again}` : `The page could not read the stored ${noun}: reload the page, check it, and ${again}`);
+
 /**
- * THE one-click write of a user or a provider (Enable, Disable): it sends the version of the row the page shows.
+ * THE one-click write of an IAM row (Enable, Disable, a member added or removed): it sends the version of the row the page shows.
  * A refusal puts the stored row on the page and throws a sentence that names what changed; nothing is sent until the admin presses again.
  */
-export async function switchRow<N extends keyof typeof SWITCHES>(qc: QueryClient, kind: N, shown: IamUser | AuthProvider, patch: { enabled: boolean }): Promise<void> {
-  const k = SWITCHES[kind] as unknown as { read: () => Promise<Array<IamUser | AuthProvider>>; save: (qc: QueryClient, row: RowRef, patch: { enabled: boolean }) => Promise<unknown>; key: readonly unknown[]; noun: string };
-  const name = 'display_name' in shown && shown.display_name ? shown.display_name : shown.name;
+async function pressRow(qc: QueryClient, kind: keyof typeof PRESSES, shown: Shown, patch: Record<string, unknown>, again = AGAIN): Promise<void> {
+  const k = PRESSES[kind] as unknown as { read: () => Promise<Shown[]>; save: (qc: QueryClient, row: RowRef, patch: Record<string, unknown>) => Promise<unknown>; key: readonly unknown[]; noun: string };
+  const name = nameOf(shown);
   if (!shown.version) throw new Refused(`The proxy sent the ${k.noun} ${name} with no version, so nothing was saved. Reload the page and press again`);
   try {
     await k.save(qc, { id: shown.id, version: shown.version }, patch);
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
-    const rows = await k.read().catch(() => null);
-    if (rows) qc.setQueryData(k.key, rows);
-    else void qc.invalidateQueries({ queryKey: k.key });
+    const rows = await afterRefusal(qc, k.read, k.key);
     const fresh = rows?.find((r) => r.id === shown.id);
     if (rows && !fresh) throw new Refused(`The ${k.noun} ${name} was deleted by another admin, so nothing was saved`);
     const fields = fresh ? changedFields(shown, fresh) : [];
     const what = fields.length > 0 ? ` (${fields.join(', ')})` : '';
-    throw new Refused(`Another admin changed the ${k.noun} ${name}${what} after this page showed it, so nothing was saved. The page shows the stored ${k.noun} now: press again to apply your change`);
+    throw new Refused(`Another admin changed the ${k.noun} ${name}${what} after this page showed it, so nothing was saved. ${nowText(rows, k.noun, again)}`);
+  }
+}
+
+/** Enable or Disable of one user or provider: `pressRow`. */
+export const switchRow = (qc: QueryClient, kind: 'user' | 'provider', shown: IamUser | AuthProvider, patch: { enabled: boolean }) => pressRow(qc, kind, shown, patch);
+
+/**
+ * THE membership write: the users to add and to remove, with the version of the group the page shows.
+ * The group version covers its name, description and rules, never its members: a change of those refuses the write.
+ */
+export const changeMembers = (qc: QueryClient, shown: IamGroup, change: { add?: number[]; remove?: number[] }, again?: string) =>
+  pressRow(qc, 'group', shown, { ...(change.add?.length ? { add_member_ids: change.add } : {}), ...(change.remove?.length ? { remove_member_ids: change.remove } : {}) }, again);
+
+/**
+ * Enable or Disable of many users in one request, each with the version the page shows. A refusal of a stale row
+ * applies none: the page shows the stored users and a sentence names the ones that changed. The answer's versions
+ * go into the cache, so an Undo sends them.
+ */
+export async function switchUsers(qc: QueryClient, shown: readonly IamUser[], enabled: boolean): Promise<{ changed: number[]; users: RowRef[] }> {
+  if (shown.some((u) => !u.version)) throw new Refused('The proxy sent a user with no version, so nothing was saved. Reload the page and press again');
+  try {
+    const answer = await setUsersEnabled(shown, enabled);
+    const now = new Map(answer.users.map((r) => [r.id, r.version]));
+    qc.setQueryData<IamUser[]>(qk.users.list(), (rows) => rows?.map((r) => (now.has(r.id) ? { ...r, enabled, version: now.get(r.id) as string } : r)));
+    return answer;
+  } catch (e) {
+    if (!isStaleVersion(e)) throw e;
+    const rows = await afterRefusal(qc, getUsers, qk.users.list());
+    const changed = rows ? shown.filter((u) => rows.find((r) => r.id === u.id)?.version !== u.version).map((u) => u.name) : [];
+    const who = changed.length > 0 ? changed.join(', ') : 'a selected user';
+    throw new Refused(`Another admin changed ${who} after this page showed it, so nothing was saved. ${nowText(rows, 'users', AGAIN)}`);
   }
 }
 

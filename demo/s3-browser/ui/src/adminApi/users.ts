@@ -73,9 +73,9 @@ export async function updateUser(row: RowRef, req: UpdateUserRequest): Promise<I
   return adminJson(`/api/admin/users/${row.id}`, { method: 'PUT', body: req, headers: ifMatch(row) });
 }
 
-/** Enable or disable many users in ONE request; the answer names the ids that changed. A refusal applies none. */
-export async function setUsersEnabled(userIds: number[], enabled: boolean): Promise<{ changed: number[] }> {
-  return adminJson('/api/admin/users', { method: 'PATCH', body: { user_ids: userIds, enabled } });
+/** Enable or disable many users in ONE request, each with the version the page shows; the answer names the rows that changed and their new versions. A refusal (a stale row too) applies none. */
+export async function setUsersEnabled(rows: readonly RowRef[], enabled: boolean): Promise<{ changed: number[]; users: RowRef[] }> {
+  return adminJson('/api/admin/users', { method: 'PATCH', body: { users: rows.map(({ id, version }) => ({ id, version })), enabled } });
 }
 
 /** A delete of the last user can give keyless requests access: the server asks, and the tick dialog answers. */

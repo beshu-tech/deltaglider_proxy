@@ -14,9 +14,9 @@ import { renderWithQuery } from '../test/render';
 const provider = {
   id: 7, name: 'corp', provider_type: 'oidc', enabled: true, priority: 0, display_name: 'Corp SSO',
   client_id: 'cid', client_secret: '****', issuer_url: 'https://idp.acme.example', scopes: 'openid email',
-  extra_config: {}, created_at: '', updated_at: '',
+  extra_config: {}, created_at: '', updated_at: '', version: 'p1',
 };
-const engineering = { id: 3, name: 'Engineering', description: '', permissions: [], member_ids: [], created_at: '', updated_at: '' };
+const engineering = { id: 3, name: 'Engineering', description: '', permissions: [], member_ids: [], created_at: '', updated_at: '', version: 'g1' };
 
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
@@ -92,7 +92,7 @@ test.each(['saved', 'deleted'])('a %s draft leaves nothing to save', async (how)
 });
 
 test('R18-4 classic: Save rules on a rule deleted elsewhere names it and leaves no unsaved edit behind', async () => {
-  const RULE = { id: 11, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@acme.example', group_id: 3, created_at: '' };
+  const RULE = { id: 11, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@acme.example', group_id: 3, created_at: '', version: 'r1' };
   let rules: unknown[] = [RULE];
   http.on('GET', '/_/api/admin/ext-auth/mappings', () => json(rules));
   http.on('PUT', '/_/api/admin/ext-auth/mappings/11', () => {

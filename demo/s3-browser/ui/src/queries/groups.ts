@@ -19,7 +19,6 @@ import {
   type UpdateGroupRequest,
   deleteGroup,
   cloneGroup,
-  addGroupMember,
   type IamGroup,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
@@ -40,6 +39,7 @@ interface CreateGroupVars {
   name: string;
   description?: string;
   permissions: IamPermission[];
+  member_ids?: number[];
 }
 
 export function useCreateGroup() {
@@ -88,15 +88,3 @@ export function useCloneGroup() {
   });
 }
 
-interface GroupMemberVars {
-  groupId: number;
-  userId: number;
-}
-
-export function useAddGroupMember() {
-  const invalidate = useInvalidateIamLists();
-  return useMutation<void, Error, GroupMemberVars>({
-    mutationFn: ({ groupId, userId }) => addGroupMember(groupId, userId),
-    onSettled: invalidate,
-  });
-}

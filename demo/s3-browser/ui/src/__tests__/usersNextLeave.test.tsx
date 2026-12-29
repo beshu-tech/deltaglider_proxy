@@ -11,8 +11,8 @@ import { useUrlRouter } from '../useUrlRouter';
 
 // A fixed test value, never a real key.
 const SECRET = 'TESTSECRETabcdefghijklmnopqrstuvwxyz0123';
-const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCIUPLOADER01', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [] };
-const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [] };
+const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCIUPLOADER01', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [], version: 'u1' };
+const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [], version: 'u2' };
 const LIST = '/_/admin/access/users?ui=next';
 const DANA_URL = '/_/admin/access/users/dana?ui=next';
 const CI_URL = '/_/admin/access/users/ci-uploader?ui=next';

@@ -8,14 +8,14 @@ import { ApiError } from '../errorHandling';
  */
 export interface RowRef {
   id: number;
-  version: string | null;
+  version: string;
 }
 
-/** A write that overwrites no edit of another admin: the members to add and to remove. A switch goes through `switchRow`. */
-export const unchecked = (id: number): RowRef => ({ id, version: null });
-
-/** The proxy refuses a row write with no `If-Match` (428); `*` writes over any version. */
-export const ifMatch = (row: RowRef): Record<string, string> => ({ 'If-Match': row.version ? `"${row.version}"` : '*' });
+/** The proxy refuses a row write with no `If-Match` (428). The UI never sends `*`: a row with no version fails closed. */
+export function ifMatch(row: RowRef): Record<string, string> {
+  if (!row.version) throw new Error(`The proxy sent row ${row.id} with no version, so nothing was saved. Reload the page and try again`);
+  return { 'If-Match': `"${row.version}"` };
+}
 
 /** The proxy refused the write because the row changed after the user saw it. */
 export const isStaleVersion = (e: unknown): boolean => e instanceof ApiError && e.code === 'stale_version';

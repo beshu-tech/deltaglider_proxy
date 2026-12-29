@@ -117,9 +117,9 @@ test('R20-1 next Jobs: Remove From List of a job that is gone closes the dialog 
 
 const PROVIDER = {
   id: 7, name: 'corp-sso', provider_type: 'oidc', enabled: true, priority: 0, display_name: 'Corp SSO', client_id: 'dgp', client_secret: '****',
-  issuer_url: 'https://idp.acme.example', scopes: 'openid email profile', extra_config: {}, created_at: '2026-09-01 00:00:00', updated_at: '2026-09-01 00:00:00',
+  issuer_url: 'https://idp.acme.example', scopes: 'openid email profile', extra_config: {}, created_at: '2026-09-01 00:00:00', updated_at: '2026-09-01 00:00:00', version: 'p1',
 };
-const RULE = { id: 11, provider_id: 7, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@acme.example', group_id: 1, created_at: '' };
+const RULE = { id: 11, provider_id: 7, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@acme.example', group_id: 1, created_at: '', version: 'r1' };
 
 test('R20-2 classic Providers: a delete of a provider that is gone drops the provider and its mapping rules', async () => {
   let providers: unknown[] = [PROVIDER];

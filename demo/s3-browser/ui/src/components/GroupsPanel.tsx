@@ -6,7 +6,7 @@ import { TeamOutlined, CopyOutlined } from '@ant-design/icons';
 import { isStaleVersion, memberDelta, type IamGroup, type IamUser } from '../adminApi';
 import { useIamMode } from '../queries/config';
 import CloneNameModal from './CloneNameModal';
-import { useGroups, useCreateGroup, useUpdateGroup, useDeleteGroup, useCloneGroup, useAddGroupMember } from '../queries/groups';
+import { useGroups, useCreateGroup, useUpdateGroup, useDeleteGroup, useCloneGroup } from '../queries/groups';
 import { useUsers } from '../queries/users';
 import { useCardStyles } from './shared-styles';
 import { useFormReload } from '../hooks/useFormReload';
@@ -327,8 +327,6 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
   const createGroupMutation = useCreateGroup();
   const updateGroupMutation = useUpdateGroup();
   const deleteGroupMutation = useDeleteGroup();
-  const addMemberMutation = useAddGroupMember();
-
   // Initialize from `group` once. The edit form is remounted with
   // `key={selectedGroup.id}` (see render site), and the create form mounts
   // fresh — so a keyed remount resets all state from these initializers. No
@@ -343,7 +341,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
   );
   const [stale, setStale] = useState(false);
   // The version the fields came from: a list refetch must not move it under the edit.
-  const [version, setVersion] = useState(() => group?.version ?? null);
+  const [version, setVersion] = useState(() => group?.version ?? '');
   // The members as the form read them: a save sends the change against this
   // set, never the whole list (see memberDelta).
   const [startMemberIds, setStartMemberIds] = useState<number[]>(() => group?.member_ids ?? []);
@@ -406,20 +404,15 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
           name: name.trim(),
           description: description.trim(),
           permissions: rowsToPermissions(permissions),
+          member_ids: [...memberIds],
         });
-        // The group exists now: leave Create mode at once, so a retry after a
-        // member-add failure edits this group instead of re-creating it (which
+        // The group exists now: leave Create mode at once, so a fix of a
+        // missing member edits this group instead of re-creating it (which
         // hits the UNIQUE name constraint).
         onSaved(created.id);
         message.success(`Group "${created.name}" created`);
-        const failed: string[] = [];
-        for (const uid of memberIds) {
-          try {
-            await addMemberMutation.mutateAsync({ groupId: created.id, userId: uid });
-          } catch {
-            failed.push(users.find(u => u.id === uid)?.name ?? `user #${uid}`);
-          }
-        }
+        // The create adds the members in the same request and leaves out a user it does not know.
+        const failed = [...memberIds].filter((uid) => !created.member_ids.includes(uid)).map((uid) => users.find(u => u.id === uid)?.name ?? `user #${uid}`);
         if (failed.length > 0) {
           message.warning(`Group created, but adding these members failed: ${failed.join(', ')}. Add them again in the group's edit view.`);
         }

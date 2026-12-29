@@ -11,8 +11,8 @@ import { renderWithQuery } from '../test/render';
 
 // A fixed test value, never a real key.
 const SECRET = 'TESTSECRETabcdefghijklmnopqrstuvwxyz0123';
-const ENGINEERING = { id: 1, name: 'Engineering', description: '', permissions: [{ id: 5, effect: 'Allow', actions: ['read'], resources: ['*'] }], member_ids: [3], created_at: '' };
-const OPS = { id: 2, name: 'Ops', description: '', permissions: [], member_ids: [], created_at: '' };
+const ENGINEERING = { id: 1, name: 'Engineering', description: '', permissions: [{ id: 5, effect: 'Allow', actions: ['read'], resources: ['*'] }], member_ids: [3], created_at: '', version: 'g1' };
+const OPS = { id: 2, name: 'Ops', description: '', permissions: [], member_ids: [], created_at: '', version: 'g2' };
 const CI = {
   id: 3,
   name: 'ci-uploader',
@@ -100,7 +100,7 @@ test('New User: Create User is off until the form is valid; the name says why, w
 
 async function createReleaseBot(user: ReturnType<typeof userEvent.setup>) {
   http.on('POST', '/_/api/admin/users', json({ id: 7, name: 'release-bot', access_key_id: 'AKRELEASEBOT7Q2X', secret_access_key: SECRET, enabled: true, created_at: '', permissions: [] }, 201));
-  http.on('POST', '/_/api/admin/groups/1/members', json({}));
+  http.on('PUT', '/_/api/admin/groups/1', json(ENGINEERING));
   const dialog = await screen.findByRole('dialog', { name: 'New User' });
   await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'release-bot');
   await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Group' }), 'Engineering');
@@ -114,7 +114,7 @@ test('Create: one create request and the group add, then the SAME dialog shows t
   const secretStep = await createReleaseBot(user);
   const post = http.calls.find((c) => c.method === 'POST' && c.path === '/_/api/admin/users');
   expect(post?.body).toEqual({ name: 'release-bot', enabled: true, permissions: [{ id: 0, effect: 'Allow', actions: ['read', 'list'], resources: ['*'] }] });
-  expect(http.calls.some((c) => c.method === 'POST' && c.path === '/_/api/admin/groups/1/members')).toBe(true);
+  expect(http.callsTo('PUT', '/_/api/admin/groups/1').map((c) => c.body)).toEqual([{ add_member_ids: [7] }]);
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(secretStep).toHaveTextContent('AKRELEASEBOT7Q2X');
   expect(secretStep).toHaveTextContent('Group Engineering (1 rule) and Read only');
@@ -252,14 +252,13 @@ test('Enabled applies at once; a refusal puts the switch back and offers Retry',
 test('Remove from a group applies at once; Undo adds the membership again', async () => {
   const user = userEvent.setup();
   http.on('PUT', '/_/api/admin/groups/1', json(ENGINEERING));
-  http.on('POST', '/_/api/admin/groups/1/members', json({}));
   screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
   await user.click(await screen.findByRole('button', { name: 'Remove From Engineering' }));
   expect(await screen.findByText('ci-uploader removed from Engineering')).toBeInTheDocument();
   expect(http.calls.find((c) => c.method === 'PUT')?.body).toEqual({ remove_member_ids: [3] });
   await user.click(screen.getByRole('button', { name: 'Undo' }));
-  await waitFor(() => expect(http.calls.some((c) => c.method === 'POST' && c.path === '/_/api/admin/groups/1/members')).toBe(true));
-  expect(http.calls.find((c) => c.method === 'POST')?.body).toEqual({ user_id: 3 });
+  await waitFor(() => expect(http.callsTo('PUT', '/_/api/admin/groups/1')).toHaveLength(2));
+  expect(http.callsTo('PUT', '/_/api/admin/groups/1')[1].body).toEqual({ add_member_ids: [3] });
 });
 
 test('declarative IAM: read-only, with a banner and no write controls', async () => {
@@ -275,12 +274,11 @@ test('declarative IAM: read-only, with a banner and no write controls', async ()
 test('Ctrl+Z runs the Undo of the last removal, outside text fields', async () => {
   const user = userEvent.setup();
   http.on('PUT', '/_/api/admin/groups/1', json(ENGINEERING));
-  http.on('POST', '/_/api/admin/groups/1/members', json({}));
   screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
   await user.click(await screen.findByRole('button', { name: 'Remove From Engineering' }));
   await screen.findByText('ci-uploader removed from Engineering');
   await user.keyboard('{Control>}z{/Control}');
-  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/groups/1/members')).toHaveLength(1));
+  await waitFor(() => expect(http.callsTo('PUT', '/_/api/admin/groups/1')).toHaveLength(2));
 });
 
 // s3:prefix "" means "list from the bucket root"; the dialog must never drop it.

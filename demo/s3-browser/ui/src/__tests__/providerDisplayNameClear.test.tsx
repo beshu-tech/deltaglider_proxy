@@ -21,6 +21,7 @@ const PROVIDER = {
   extra_config: {},
   created_at: '2026-09-01 00:00:00',
   updated_at: '2026-09-01 00:00:00',
+  version: 'p1',
 };
 
 let http: ReturnType<typeof mockFetch>;

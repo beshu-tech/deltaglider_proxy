@@ -18,6 +18,8 @@ interface CreateGroupRequest {
   name: string;
   description?: string;
   permissions: IamPermission[];
+  /** Users to add at the create; an id the server does not know is left out of the answer's `member_ids`. */
+  member_ids?: number[];
 }
 
 /**
@@ -76,13 +78,5 @@ export async function deleteGroup(row: RowRef): Promise<void> {
     method: 'DELETE',
     headers: ifMatch(row),
     context: `Delete group ${row.id}`,
-  });
-}
-
-export async function addGroupMember(groupId: number, userId: number): Promise<void> {
-  await adminRequest(`/api/admin/groups/${groupId}/members`, {
-    method: 'POST',
-    body: { user_id: userId },
-    context: `Add member ${userId} to group ${groupId}`,
   });
 }
