@@ -22,7 +22,7 @@ import { useFormLabelStyle, useCardStyles, contentColumn, CONTENT_FORM, SPACE, C
 import PageActions from './PageActions';
 import { EmptyState, ErrorState, LoadingState } from './StatePlaceholders';
 import { v, useFieldValidation } from '../validation';
-import { plainError } from '../plainError';
+import { NOT_A_REGEX, plainError } from '../plainError';
 import SectionHeader from './SectionHeader';
 import { useFormReload } from '../hooks/useFormReload';
 import StaleRowAlert from './StaleRowAlert';
@@ -103,6 +103,8 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
   // Mapping rules dirty/saving state (local edits, batch-saved)
   const [pendingRules, setPendingRules] = useState<Record<number, Partial<typeof rules[number]>>>({});
   const [rulesSaving, setRulesSaving] = useState(false);
+  // A rule the proxy refused for its pattern: the sentence stands at its field until the rule changes.
+  const [ruleErrors, setRuleErrors] = useState<Record<number, string>>({});
   // "Add rule" makes a local draft (negative id); Save rules creates it.
   // Creating at once left an empty rule on the server when the operator
   // left the page without saving.
@@ -187,9 +189,10 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
 
   // Flush any pending local rule edits to the server before an action that
   // refetches (e.g. "Add rule"), so the server snapshot doesn't overwrite them.
-  const flushPendingRules = async () => {
+  const flushPendingRules = async (sending: (id: number) => void) => {
     if (!rulesDirty) return;
     for (const rule of mergedRules) {
+      sending(rule.id);
       if (rule.id < 0) {
         await createRuleMutation.mutateAsync({
           match_type: rule.match_type,
@@ -231,11 +234,15 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
       return;
     }
     setRulesSaving(true);
+    let at: number | null = null;
     try {
-      await flushPendingRules();
+      await flushPendingRules((id) => { at = id; });
       message.success('Mapping rules saved');
     } catch (e) {
-      message.error(plainError(e, 'The proxy could not save the rules.').text);
+      const text = plainError(e, 'The proxy could not save the rules.').text;
+      const id = at;
+      if (text === NOT_A_REGEX && id !== null) setRuleErrors((prev) => ({ ...prev, [id]: text }));
+      else message.error(text);
     } finally {
       setRulesSaving(false);
     }
@@ -437,7 +444,14 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
               groups={groups}
               colors={colors}
               disabled={rulesSaving || readOnly}
+              error={ruleErrors[rule.id]}
               onUpdate={(req) => {
+                setRuleErrors((prev) => {
+                  if (!(rule.id in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[rule.id];
+                  return next;
+                });
                 // Local edit only — no API call. Save button appears below.
                 // Key the pending edit by the row's stable id, NOT the array
                 // index (the documented admin-editor bug class).

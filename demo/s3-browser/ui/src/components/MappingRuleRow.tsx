@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Typography, Input, Select } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import type { AuthProvider, MappingRule, IamGroup } from '../adminApi';
@@ -16,6 +17,8 @@ interface MappingRuleRowProps {
   onUpdate: (req: Record<string, unknown>) => void;
   /** Runs after the row's menu confirms; handles its own errors. */
   onDelete: () => void | Promise<void>;
+  /** Why the proxy refused the pattern; it stands at the field. */
+  error?: string;
   /** Locks all inputs while a Save rules round-trip is in flight, so a
    *  concurrent edit can't be lost when the list resyncs afterwards. */
   disabled?: boolean;
@@ -29,7 +32,8 @@ const MATCH_TYPES = [
   { value: 'claim_value', label: 'Claim value' },
 ];
 
-export default function MappingRuleRow({ rule, providers, groups, colors, onUpdate, onDelete, disabled }: MappingRuleRowProps) {
+export default function MappingRuleRow({ rule, providers, groups, colors, onUpdate, onDelete, disabled, error }: MappingRuleRowProps) {
+  const errorId = useId();
   const groupName = groups.find((g) => g.id === rule.group_id)?.name ?? `group #${rule.group_id}`;
   const what = rule.match_value ? `"${rule.match_value}" → ${groupName}` : `→ ${groupName}`;
   return (
@@ -68,6 +72,9 @@ export default function MappingRuleRow({ rule, providers, groups, colors, onUpda
         disabled={disabled}
         value={rule.match_value}
         onChange={e => onUpdate({ match_value: e.target.value })}
+        status={error ? 'error' : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         style={{ width: 180 }}
         title={rule.match_type === 'email_regex' ? 'The pattern must match the whole address.' : undefined}
         placeholder={
@@ -121,6 +128,7 @@ export default function MappingRuleRow({ rule, providers, groups, colors, onUpda
           },
         ]}
       />
+      {error && <Text id={errorId} type="danger" style={{ fontSize: 12, flexBasis: '100%' }}>{error}</Text>}
     </div>
   );
 }

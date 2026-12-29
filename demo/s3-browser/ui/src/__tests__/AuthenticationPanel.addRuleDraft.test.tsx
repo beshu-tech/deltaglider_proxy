@@ -106,3 +106,20 @@ test('R18-4 classic: Save rules on a rule deleted elsewhere names it and leaves 
   expect(await screen.findByText('This mapping rule no longer exists.')).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull());
 });
+
+test('R49-4 a pattern that is not a regular expression: the sentence stands at the field, not in a toast', async () => {
+  const stored = { id: 1, provider_id: null, priority: 0, match_type: 'email_regex', match_field: 'email', match_value: '.*@a', group_id: 3, created_at: '', version: 'a1' };
+  http.on('GET', '/_/api/admin/ext-auth/mappings', json([stored]));
+  http.on('PUT', '/_/api/admin/ext-auth/mappings/1', json({ error: 'invalid email_regex pattern: .*@a(' }, 400));
+  const user = userEvent.setup();
+  renderWithQuery(<AuthenticationPanel />);
+  const field = await screen.findByDisplayValue('.*@a');
+  await user.type(field, '(');
+  await user.click(screen.getByRole('button', { name: 'Save rules' }));
+  await waitFor(() => expect(field).toHaveAccessibleDescription('This is not a valid regular expression.'));
+  expect(field).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getAllByText('This is not a valid regular expression.')).toHaveLength(1);
+  await user.type(field, 'x');
+  expect(field).not.toHaveAttribute('aria-invalid', 'true');
+  expect(screen.queryByText('This is not a valid regular expression.')).toBeNull();
+});
