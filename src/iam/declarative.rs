@@ -2775,7 +2775,10 @@ mod tests {
         // Manual extra membership in 'eng' (the cross-provider group) —
         // the kind of grant an admin adds via POST /groups/:id/members.
         db.test_iam()
-            .add_user_to_group(grp_eng.id, user.id)
+            .add_user_to_group(
+                &crate::api::admin::row_version::CheckedRow::for_tests(grp_eng.id),
+                user.id,
+            )
             .unwrap();
 
         let rules = db.load_group_mapping_rules().unwrap();
@@ -2864,7 +2867,10 @@ mod tests {
         )
         .unwrap();
         db.test_iam()
-            .add_user_to_group(grp_eng.id, user.id)
+            .add_user_to_group(
+                &crate::api::admin::row_version::CheckedRow::for_tests(grp_eng.id),
+                user.id,
+            )
             .unwrap();
 
         let rules = db.load_group_mapping_rules().unwrap();

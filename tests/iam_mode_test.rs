@@ -164,7 +164,7 @@ async fn test_declarative_mode_refuses_batch_enable() {
     set_iam_mode(&admin, &server.endpoint(), "declarative").await;
     let resp = admin
         .patch(format!("{}/_/api/admin/users", server.endpoint()))
-        .json(&json!({ "user_ids": [1], "enabled": false }))
+        .json(&json!({ "users": [{ "id": 1, "version": "0".repeat(32) }], "enabled": false }))
         .send()
         .await
         .unwrap();
@@ -689,6 +689,7 @@ access:
             "{}/_/api/admin/groups/{eng_id}/members",
             server.endpoint()
         ))
+        .header("if-match", "*")
         .json(&json!({ "user_id": dana_id }))
         .send()
         .await

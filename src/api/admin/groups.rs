@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use crate::iam::{normalize_permissions, validate_permissions, Group, Permission};
 
-use super::row_version::{check_if_match, versioned, RowPrecondition, Versioned, VersionedJson};
+use super::row_version::{
+    check_if_match, versioned, CheckedRow, RowPrecondition, Versioned, VersionedJson,
+};
 use super::users::{
     after_iam_write, check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index,
 };
@@ -135,7 +137,7 @@ pub async fn create_group(
         // A user id that does not exist is skipped: the reloaded group shows only the members added.
         let mut failed_ids = Vec::new();
         for user_id in &body.member_ids {
-            if let Err(e) = tx.add_user_to_group(group.id, *user_id) {
+            if let Err(e) = tx.add_user_to_group(&CheckedRow::created(&group), *user_id) {
                 tracing::warn!(
                     "Failed to add user {} to group '{}': {}",
                     user_id,
@@ -368,13 +370,14 @@ pub async fn delete_group(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// POST /api/admin/groups/:id/members — add a user to a group.
+/// POST /api/admin/groups/:id/members — add a user to a group (`If-Match`: the group version).
 pub async fn add_group_member(
     State(state): State<Arc<AdminState>>,
     SessionWriter(actor): SessionWriter,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
-    AdminJson(body): AdminJson<AddGroupMemberRequest>,
+    sent: RowPrecondition,
+    VersionedJson(body): VersionedJson<AddGroupMemberRequest>,
 ) -> Result<StatusCode, AdminError> {
     let db = state
         .config_db
@@ -383,9 +386,9 @@ pub async fn add_group_member(
     let db = db.lock().await;
 
     // Name the missing one: the group page may be stale, or the user.
-    db.get_group_by_id(group_id)?;
+    let row = check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
     db.get_user_by_id(body.user_id)?;
-    db.iam_write(&actor, |tx| tx.add_user_to_group(group_id, body.user_id))
+    db.iam_write(&actor, |tx| tx.add_user_to_group(&row, body.user_id))
         .inspect_err(|e| {
             tracing::warn!(
                 "Failed to add user {} to group {}: {}",
@@ -411,12 +414,13 @@ pub async fn add_group_member(
     Ok(StatusCode::OK)
 }
 
-/// DELETE /api/admin/groups/:id/members/:user_id — remove a user from a group.
+/// DELETE /api/admin/groups/:id/members/:user_id — remove a user from a group (`If-Match`: the group version).
 pub async fn remove_group_member(
     State(state): State<Arc<AdminState>>,
     SessionWriter(actor): SessionWriter,
     AdminPath((group_id, user_id)): AdminPath<(i64, i64)>,
     headers: HeaderMap,
+    sent: RowPrecondition,
 ) -> Result<StatusCode, AdminError> {
     let db = state
         .config_db
@@ -424,7 +428,8 @@ pub async fn remove_group_member(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    db.iam_write(&actor, |tx| tx.remove_user_from_group(group_id, user_id))
+    let row = check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
+    db.iam_write(&actor, |tx| tx.remove_user_from_group(&row, user_id))
         .inspect_err(|e| {
             tracing::warn!(
                 "Failed to remove user {} from group {}: {}",

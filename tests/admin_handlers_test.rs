@@ -1201,6 +1201,7 @@ async fn groups_crud_members_clone_and_errors() {
     let add = |uid: i64| {
         admin
             .post(format!("{ep}/_/api/admin/groups/{gid}/members"))
+            .header("if-match", "*")
             .json(&json!({ "user_id": uid }))
             .send()
     };
@@ -1210,6 +1211,7 @@ async fn groups_crud_members_clone_and_errors() {
     assert_eq!(add(999_999).await.unwrap().status(), StatusCode::NOT_FOUND);
     let code = admin
         .post(format!("{ep}/_/api/admin/groups/999999/members"))
+        .header("if-match", "*")
         .json(&json!({ "user_id": bob_id }))
         .send()
         .await
@@ -1242,6 +1244,7 @@ async fn groups_crud_members_clone_and_errors() {
     assert_eq!(members, [alice_id, bob_id]);
     let code = admin
         .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{bob_id}"))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap()
@@ -1735,6 +1738,7 @@ async fn group_edit_keeps_a_member_change_that_another_writer_made() {
     // The form reads [dana, bob]. Another writer then removes dana and adds carol.
     let code = admin
         .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{dana}"))
+        .header("if-match", "*")
         .send()
         .await
         .unwrap()
@@ -1742,6 +1746,7 @@ async fn group_edit_keeps_a_member_change_that_another_writer_made() {
     assert_eq!(code, StatusCode::NO_CONTENT);
     let code = admin
         .post(format!("{ep}/_/api/admin/groups/{gid}/members"))
+        .header("if-match", "*")
         .json(&json!({ "user_id": carol }))
         .send()
         .await
@@ -2926,15 +2931,14 @@ async fn every_admin_route_that_acts_on_a_missing_item_answers_gone() {
         (
             "enable users",
             "user",
-            admin
-                .patch(api("/users"))
-                .json(&json!({ "user_ids": [NO], "enabled": true })),
+            admin.patch(api("/users")).json(
+                &json!({ "users": [{ "id": NO, "version": "0".repeat(32) }], "enabled": true }),
+            ),
         ),
         (
             "add a missing member",
             "user",
-            admin
-                .post(api(&format!("/groups/{gid}/members")))
+            star(admin.post(api(&format!("/groups/{gid}/members"))))
                 .json(&json!({ "user_id": NO })),
         ),
         (
@@ -2957,8 +2961,7 @@ async fn every_admin_route_that_acts_on_a_missing_item_answers_gone() {
         (
             "add a member to a missing group",
             "group",
-            admin
-                .post(api(&format!("/groups/{NO}/members")))
+            star(admin.post(api(&format!("/groups/{NO}/members"))))
                 .json(&json!({ "user_id": uid })),
         ),
         (
@@ -3627,21 +3630,240 @@ async fn restore_says_when_the_admin_password_changed() {
     );
 }
 
+/// The stored version of each user; an id the proxy does not know gets a version no row has.
+async fn versions_of(client: &reqwest::Client, ep: &str, ids: &[i64]) -> Value {
+    let users: Value = client
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let version = |id: i64| {
+        users
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["id"] == id)
+            .map_or_else(|| json!("0".repeat(32)), |u| u["version"].clone())
+    };
+    ids.iter()
+        .map(|&id| json!({ "id": id, "version": version(id) }))
+        .collect()
+}
+
+/// PATCH /users with the versions the proxy stores now.
 async fn set_enabled(
     client: &reqwest::Client,
     ep: &str,
     ids: &[i64],
     enabled: bool,
 ) -> (StatusCode, Value) {
+    let users = versions_of(client, ep, ids).await;
+    patch_users(client, ep, json!({ "users": users, "enabled": enabled })).await
+}
+
+async fn patch_users(client: &reqwest::Client, ep: &str, body: Value) -> (StatusCode, Value) {
     json_of(
         client
             .patch(format!("{ep}/_/api/admin/users"))
-            .json(&json!({ "user_ids": ids, "enabled": enabled }))
+            .json(&body)
             .send()
             .await
             .unwrap(),
     )
     .await
+}
+
+/// Two admins (#r49 X2): a batch enable sends each row's version; one stale
+/// row refuses the whole batch, names the user, and writes none.
+#[tokio::test]
+async fn users_batch_enable_refuses_a_stale_row_and_writes_none() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let reader = json!([{ "actions": ["read"], "resources": ["*"] }]);
+    let id = |u: &Value| u["id"].as_i64().unwrap();
+    let r1 = id(&create_user(&admin, &ep, "batch-r1", reader.clone()).await);
+    let r2 = id(&create_user(&admin, &ep, "batch-r2", reader).await);
+    let seen = versions_of(&admin, &ep, &[r1, r2]).await;
+
+    // Another admin widens batch-r2 after the page read it.
+    let r = admin
+        .put(format!("{ep}/_/api/admin/users/{r2}"))
+        .header(
+            "if-match",
+            format!("\"{}\"", seen[1]["version"].as_str().unwrap()),
+        )
+        .json(&json!({ "permissions": admin_perms() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK, "{}", r.text().await.unwrap());
+    let before = enabled_of(&admin, &ep).await;
+
+    let (code, v) = patch_users(&admin, &ep, json!({ "users": seen, "enabled": false })).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"], "stale_version", "{v}");
+    let text = v["message"].as_str().unwrap();
+    assert!(
+        text.contains("batch-r2") && !text.contains("batch-r1"),
+        "{text}"
+    );
+    assert_eq!(
+        enabled_of(&admin, &ep).await,
+        before,
+        "a refused batch wrote a row"
+    );
+
+    // A body without versions is refused: the old shape names no version.
+    let (code, v) = patch_users(&admin, &ep, json!({ "user_ids": [r1], "enabled": false })).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+    let (code, v) = patch_users(
+        &admin,
+        &ep,
+        json!({ "users": [{ "id": r1, "version": "x" }], "enabled": false }),
+    )
+    .await;
+    assert_eq!(
+        (code, v["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_version")),
+        "{v}"
+    );
+    assert_eq!(enabled_of(&admin, &ep).await, before);
+
+    // The current versions go through; the answer carries the new ones.
+    let (code, v) = set_enabled(&admin, &ep, &[r1, r2], false).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["changed"], json!([r1, r2]));
+    assert_eq!(v["users"], versions_of(&admin, &ep, &[r1, r2]).await, "{v}");
+}
+
+/// Two admins (#r49 X2): a membership write sends the version of the group;
+/// a change of the group by another admin refuses it. A member change does
+/// not move the group version, so two member changes never refuse each other.
+#[tokio::test]
+async fn a_member_write_against_a_changed_group_is_refused() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    let id = |u: &Value| u["id"].as_i64().unwrap();
+    let x = id(&create_user(&admin, &ep, "member-x", json!([])).await);
+    let y = id(&create_user(&admin, &ep, "member-y", json!([])).await);
+    let (code, g) = json_of(
+        admin
+            .post(api("/groups"))
+            .json(&json!({ "name": "Engineering", "permissions": [{ "actions": ["read"], "resources": ["releases/*"] }] }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{g}");
+    let gid = id(&g);
+    let tag = |v: &Value| format!("\"{}\"", v["version"].as_str().unwrap());
+    let v1 = tag(&g);
+    let group = || async {
+        let all: Value = admin
+            .get(api("/groups"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        all.as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == gid)
+            .unwrap()
+            .clone()
+    };
+
+    // Two member changes on the version the page showed both pass.
+    for (who, body) in [
+        (x, json!({ "add_member_ids": [x] })),
+        (y, json!({ "add_member_ids": [y] })),
+    ] {
+        let r = admin
+            .put(api(&format!("/groups/{gid}")))
+            .header("if-match", &v1)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            r.status(),
+            StatusCode::OK,
+            "{who}: {}",
+            r.text().await.unwrap()
+        );
+    }
+    assert_eq!(
+        tag(&group().await),
+        v1,
+        "a member change moved the group version"
+    );
+
+    // Another admin widens the rules: every membership write on v1 is refused.
+    let r = admin
+        .put(api(&format!("/groups/{gid}")))
+        .header("if-match", &v1)
+        .json(&json!({ "permissions": [{ "actions": ["*"], "resources": ["*"] }] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK, "{}", r.text().await.unwrap());
+    let v2 = tag(&group().await);
+    let stale = [
+        admin
+            .put(api(&format!("/groups/{gid}")))
+            .json(&json!({ "remove_member_ids": [x] })),
+        admin
+            .post(api(&format!("/groups/{gid}/members")))
+            .json(&json!({ "user_id": x })),
+        admin.delete(api(&format!("/groups/{gid}/members/{x}"))),
+    ];
+    for req in stale {
+        let (code, v) = json_of(req.header("if-match", &v1).send().await.unwrap()).await;
+        assert_eq!(
+            (code, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("stale_version")),
+            "{v}"
+        );
+    }
+    assert_eq!(group().await["member_ids"], json!([x, y]));
+
+    // The per-member routes check the version too: none, then the current one.
+    let r = admin
+        .delete(api(&format!("/groups/{gid}/members/{x}")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::PRECONDITION_REQUIRED);
+    let r = admin
+        .delete(api(&format!("/groups/{gid}/members/{x}")))
+        .header("if-match", &v2)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r.status(),
+        StatusCode::NO_CONTENT,
+        "{}",
+        r.text().await.unwrap()
+    );
+    let r = admin
+        .post(api(&format!("/groups/{gid}/members")))
+        .header("if-match", &v2)
+        .json(&json!({ "user_id": x }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK, "{}", r.text().await.unwrap());
+    assert_eq!(group().await["member_ids"], json!([x, y]));
 }
 
 async fn enabled_of(admin: &reqwest::Client, ep: &str) -> Vec<(String, bool)> {
@@ -4542,6 +4764,12 @@ async fn every_versioned_write_needs_a_current_version() {
             format!("/groups/{gid}"),
             Some(json!({ "description": "x" })),
         ),
+        (
+            Method::POST,
+            format!("/groups/{gid}/members"),
+            Some(json!({ "user_id": uid })),
+        ),
+        (Method::DELETE, format!("/groups/{gid}/members/{uid}"), None),
         (Method::DELETE, format!("/groups/{gid}"), None),
         (
             Method::PUT,
@@ -4749,7 +4977,8 @@ async fn an_iam_write_that_removes_the_callers_own_admin_right_is_refused() {
             name: "users PATCH disable",
             via_group: false,
             request: |me, _, _| {
-                let body = json!({ "user_ids": [me], "enabled": false });
+                // `versioned` fills in the stored version before the send.
+                let body = json!({ "users": [{ "id": me }], "enabled": false });
                 (Method::PATCH, "users".into(), body)
             },
         },
@@ -4856,8 +5085,16 @@ async fn an_iam_write_that_removes_the_callers_own_admin_right_is_refused() {
         let deny = group(format!("deny-{i}"), deny_rule, vec![]).await;
         let client = signed_in_as(&ep, &me_user).await;
 
+        let (admin_ref, ep_ref) = (&admin, &ep);
+        let versioned = |(m, p, mut b): (Method, String, Value)| async move {
+            if p == "users" {
+                b["users"] = versions_of(admin_ref, ep_ref, &[me]).await;
+            }
+            (m, p, b)
+        };
         let before = iam_rows(&admin, &ep).await;
-        let (code, v) = json_of(send(&client, (case.request)(me, grp, deny)).await.unwrap()).await;
+        let req = versioned((case.request)(me, grp, deny)).await;
+        let (code, v) = json_of(send(&client, req).await.unwrap()).await;
         let refused = code == StatusCode::CONFLICT
             && v["error"] == "own_identity"
             && v["message"]
@@ -4878,7 +5115,8 @@ async fn an_iam_write_that_removes_the_callers_own_admin_right_is_refused() {
         if r.status() != StatusCode::OK {
             failed.push(format!("{name}: the caller lost the admin pages"));
         }
-        let (code, v) = json_of(send(&admin, (case.request)(me, grp, deny)).await.unwrap()).await;
+        let req = versioned((case.request)(me, grp, deny)).await;
+        let (code, v) = json_of(send(&admin, req).await.unwrap()).await;
         if !code.is_success() {
             failed.push(format!("{name} by the bootstrap admin: {code} {v}"));
         }

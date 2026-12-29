@@ -54,7 +54,7 @@ The proxy shows the secret **once**, in the dialog **User created: save these cr
 
 The **Enabled** switch in the form turns the user off without deleting it. A disabled user keeps its row, its groups and its permissions, but the proxy refuses its requests.
 
-To script the same step, send `POST /_/api/admin/users` with a `name`. The proxy generates `access_key_id` and `secret_access_key` when you omit them. An access key ID that you choose must have at least 16 characters, and a secret access key that you choose must have at least 16 characters. A key that the proxy already stores keeps working, even when it is shorter. In the request, `enabled` defaults to `true`, and `permissions` defaults to empty. Group membership is a separate request: `POST /_/api/admin/groups/:id/members`. All admin routes need a session cookie from `POST /_/api/admin/login`. See the [admin API reference](../reference/admin-api.md).
+To script the same step, send `POST /_/api/admin/users` with a `name`. The proxy generates `access_key_id` and `secret_access_key` when you omit them. An access key ID that you choose must have at least 16 characters, and a secret access key that you choose must have at least 16 characters. A key that the proxy already stores keeps working, even when it is shorter. In the request, `enabled` defaults to `true`, and `permissions` defaults to empty. Group membership is a separate request: `PUT /_/api/admin/groups/:id` with `{"add_member_ids": [<user id>]}` and the version of the group in an `If-Match` header. All admin routes need a session cookie from `POST /_/api/admin/login`. See the [admin API reference](../reference/admin-api.md).
 
 ## 3. Choose the permissions
 

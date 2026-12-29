@@ -988,11 +988,26 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
             ),
         ]
     );
+    let listed: Value = browser
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let version = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == alice)
+        .unwrap()["version"]
+        .clone();
     for (method, url, body) in [
         (
             "PATCH",
             format!("{ep}/_/api/admin/users"),
-            json!({ "user_ids": [alice], "enabled": false }),
+            json!({ "users": [{ "id": alice, "version": version }], "enabled": false }),
         ),
         (
             "PUT",

@@ -20,7 +20,7 @@ use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::config::version::content_hash;
@@ -192,10 +192,10 @@ impl<T> CheckedRow<T> {
     }
 }
 
-impl CheckedRow<IamUser> {
-    /// `PATCH /users` sends no versions: a bulk enable or disable writes over any version.
-    pub(super) const fn bulk_enable(id: i64) -> Self {
-        Self::new(id)
+impl CheckedRow<Group> {
+    /// A group that the same transaction created: no other writer saw it yet.
+    pub(super) fn created(row: &Group) -> Self {
+        Self::new(row.id)
     }
 }
 
@@ -373,6 +373,92 @@ pub(super) fn check_set_if_match(sent: &RowPrecondition, stored: &str) -> Result
     ))
 }
 
+/// One row of a batch write, with the version that the client read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowRef {
+    pub id: i64,
+    pub version: String,
+}
+
+/// The id and the version of each stored row in `ids`, in that order (a missing id is left out).
+pub(super) fn row_refs<T: VersionedRow>(stored: &[T], ids: &[i64]) -> Vec<RowRef> {
+    ids.iter()
+        .filter_map(|&id| stored.iter().find(|r| r.row_id() == id))
+        .map(|r| RowRef {
+            id: r.row_id(),
+            version: row_version(r),
+        })
+        .collect()
+}
+
+/// Why a batch of versioned rows is refused; nothing is written.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum BatchRefusal {
+    /// A version that is not a version (400 `invalid_version`).
+    Invalid,
+    /// An id that no stored row has.
+    Unknown(i64),
+    /// The names of the rows whose stored version is not the one sent (409 `stale_version`).
+    Stale(Vec<String>),
+}
+
+/// Pure: the proof for each row of a batch, or why the batch is refused. Every
+/// row is checked, so a stale refusal names all stale rows. Call it under the
+/// config DB lock that the write holds.
+pub(super) fn check_batch<T: VersionedRow>(
+    sent: &[RowRef],
+    stored: &[T],
+    name: impl Fn(&T) -> String,
+) -> Result<Vec<CheckedRow<T>>, BatchRefusal> {
+    if !sent.iter().all(|r| is_version(&r.version)) {
+        return Err(BatchRefusal::Invalid);
+    }
+    let mut stale = Vec::new();
+    let mut rows = Vec::with_capacity(sent.len());
+    for r in sent {
+        let row = stored
+            .iter()
+            .find(|s| s.row_id() == r.id)
+            .ok_or(BatchRefusal::Unknown(r.id))?;
+        if row_version(row) != r.version {
+            let n = name(row);
+            if !stale.contains(&n) {
+                stale.push(n);
+            }
+        }
+        rows.push(CheckedRow::new(r.id));
+    }
+    if stale.is_empty() {
+        Ok(rows)
+    } else {
+        Err(BatchRefusal::Stale(stale))
+    }
+}
+
+impl BatchRefusal {
+    /// The answer of a refused batch of `kind` rows (`users`).
+    pub(super) fn into_error(self, gone: impl FnOnce() -> AdminError, kind: &str) -> AdminError {
+        match self {
+            Self::Invalid => AdminError::coded(
+                INVALID_VERSION,
+                StatusCode::BAD_REQUEST,
+                "Each row must carry the version that the row showed. Nothing was saved.",
+            ),
+            Self::Unknown(_) => gone(),
+            Self::Stale(names) => AdminError::coded(
+                STALE_VERSION,
+                StatusCode::CONFLICT,
+                format!(
+                    "these {kind} changed after you loaded them: {}. Nothing was saved. Reload \
+                     them and make your change again",
+                    names.join(", ")
+                ),
+            ),
+        }
+    }
+}
+
 /// Refuse a write whose `If-Match` is not the version of the stored row.
 /// Call it under the config DB lock that the write holds; the write takes the proof.
 pub(super) fn check_if_match<T: VersionedRow>(
@@ -521,11 +607,13 @@ mod tests {
     /// `tests/admin_handlers_test.rs` (`every_versioned_write_needs_a_current_version`)
     /// sends each of them a missing, wrong and stale version.
     const VERSIONED_WRITES: &[&str] = &[
+        "add_group_member",
         "apply_declarative_iam",
         "delete_group",
         "delete_mapping",
         "delete_provider",
         "delete_user",
+        "remove_group_member",
         "rotate_user_keys",
         "update_group",
         "update_mapping",
@@ -562,7 +650,7 @@ mod tests {
     #[test]
     fn unversioned_row_writes_stay_where_they_are_named() {
         for (call, home) in [
-            ("CheckedRow::bulk_enable(", "src/api/admin/users.rs"),
+            ("CheckedRow::created(", "src/api/admin/groups.rs"),
             ("CheckedRow::restore(", "src/api/admin/backup.rs"),
         ] {
             let files: Vec<_> = crate::source_scan::rust_files("src")
@@ -639,7 +727,9 @@ mod tests {
         let eng_before = db.load_groups().unwrap().remove(0);
 
         // Adding a group membership moves the set version, not the single-row versions.
-        db.test_iam().add_user_to_group(eng.id, dana.id).unwrap();
+        db.test_iam()
+            .add_user_to_group(&CheckedRow::for_tests(eng.id), dana.id)
+            .unwrap();
         let dana_after = db.load_users().unwrap().remove(0);
         let eng_after = db.load_groups().unwrap().remove(0);
         assert_eq!(row_version(&dana_before), row_version(&dana_after));
@@ -675,7 +765,7 @@ mod tests {
 
         // Removing the membership moves the set version again.
         db.test_iam()
-            .remove_user_from_group(eng.id, dana.id)
+            .remove_user_from_group(&CheckedRow::for_tests(eng.id), dana.id)
             .unwrap();
         let v4 = iam_set_version(&db).unwrap();
         assert_ne!(v4, v3, "membership remove moves iam_set_version");

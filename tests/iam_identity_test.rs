@@ -63,6 +63,7 @@ async fn create_group(
 async fn add_to_group(admin: &reqwest::Client, endpoint: &str, group_id: i64, user_id: i64) {
     let resp = admin
         .post(format!("{endpoint}/_/api/admin/groups/{group_id}/members"))
+        .header("if-match", "*")
         .json(&json!({ "user_id": user_id }))
         .send()
         .await

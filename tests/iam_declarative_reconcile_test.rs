@@ -704,6 +704,7 @@ async fn export_declarative_iam_round_trips_as_noop() {
             server.endpoint(),
             group_id
         ))
+        .header("if-match", "*")
         .json(&json!({ "user_id": user_id }))
         .send()
         .await

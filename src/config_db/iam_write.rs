@@ -112,8 +112,6 @@ iam_mutators! {
     fn clone_group(&self, source_group_id: i64, new_name: &str, copy_members: bool) -> Result<Group, ConfigDbError>;
     fn update_group_with_members(&self, row: &CheckedRow<Group>, name: Option<&str>, description: Option<&str>, permissions: Option<&[Permission]>, members: Option<(&[i64], &[i64])>) -> Result<Group, ConfigDbError>;
     fn delete_group(&self, row: &CheckedRow<Group>) -> Result<(), ConfigDbError>;
-    fn add_user_to_group(&self, group_id: i64, user_id: i64) -> Result<(), ConfigDbError>;
-    fn remove_user_from_group(&self, group_id: i64, user_id: i64) -> Result<(), ConfigDbError>;
     fn create_group_mapping_rule(&self, req: &CreateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
     fn update_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>, req: &UpdateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
     fn delete_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>) -> Result<(), ConfigDbError>;
@@ -123,6 +121,26 @@ iam_mutators! {
     fn set_user_group_memberships(&self, user_id: i64, group_ids: &[i64]) -> Result<(), ConfigDbError>;
     fn apply_iam_reconcile(&self, diff: &IamDiff, current: &CurrentIam) -> Result<ReconcileStats, ConfigDbError>;
     fn restore_iam(&self, backup: &IamBackup, mode: IamRestoreMode, bootstrap: Option<&BootstrapPair<'_>>, keep_credential: Option<super::restore::KeepCredential<'_>>) -> Result<ImportResult, ConfigDbError>;
+}
+
+impl IamTx<'_> {
+    /// Add a user to a group whose `If-Match` matched (or that this transaction created).
+    pub fn add_user_to_group(
+        &self,
+        group: &CheckedRow<Group>,
+        user_id: i64,
+    ) -> Result<(), ConfigDbError> {
+        self.db.add_user_to_group(group.id(), user_id)
+    }
+
+    /// Remove a user from a group whose `If-Match` matched.
+    pub fn remove_user_from_group(
+        &self,
+        group: &CheckedRow<Group>,
+        user_id: i64,
+    ) -> Result<(), ConfigDbError> {
+        self.db.remove_user_from_group(group.id(), user_id)
+    }
 }
 
 /// A SQLite savepoint, rolled back on drop unless committed. It nests:
@@ -347,7 +365,7 @@ mod tests {
                 "join a Deny group",
                 |tx, me| {
                     let g = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
-                    tx.add_user_to_group(g.id, me.id)
+                    tx.add_user_to_group(&CheckedRow::for_tests(g.id), me.id)
                 },
                 true,
             ),
@@ -363,7 +381,7 @@ mod tests {
                 "join a read group",
                 |tx, me| {
                     let g = tx.create_group("readers", "", &read())?;
-                    tx.add_user_to_group(g.id, me.id)
+                    tx.add_user_to_group(&CheckedRow::for_tests(g.id), me.id)
                 },
                 false,
             ),
@@ -408,7 +426,9 @@ mod tests {
         let db = db();
         let me = seed(&db, "me", "AKME0000000000000001", &[]);
         let g = db.test_iam().create_group("admins", "", &admin()).unwrap();
-        db.test_iam().add_user_to_group(g.id, me.id).unwrap();
+        db.test_iam()
+            .add_user_to_group(&CheckedRow::for_tests(g.id), me.id)
+            .unwrap();
         let actor = session(&me.access_key_id);
         let row = || CheckedRow::<Group>::for_tests(g.id);
         let r = db.iam_write(&actor, |tx| {
@@ -416,7 +436,9 @@ mod tests {
                 .map(|_| ())
         });
         assert!(refused_name(r).is_some());
-        let r = db.iam_write(&actor, |tx| tx.remove_user_from_group(g.id, me.id));
+        let r = db.iam_write(&actor, |tx| {
+            tx.remove_user_from_group(&CheckedRow::for_tests(g.id), me.id)
+        });
         assert!(refused_name(r).is_some());
         let r = db.iam_write(&actor, |tx| tx.delete_group(&row()));
         assert!(refused_name(r).is_some());

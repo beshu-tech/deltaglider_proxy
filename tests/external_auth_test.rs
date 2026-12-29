@@ -1073,6 +1073,7 @@ async fn a_stale_write_of_an_iam_row_is_refused_and_changes_nothing() {
     let before = listed(&admin, &users, id).await;
     let joined = admin
         .post(format!("{api}/groups/{}/members", group["id"]))
+        .header("if-match", "*")
         .json(&json!({ "user_id": id }))
         .send()
         .await

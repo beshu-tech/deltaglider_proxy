@@ -90,8 +90,8 @@ pub(super) fn members() -> Vec<(&'static str, Parser, Value, &'static str)> {
         (
             "SetUsersEnabledRequest",
             parse::<SetUsersEnabledRequest>,
-            json!({ "user_ids": [1], "enabled": true }),
-            "",
+            json!({ "users": [{ "id": 1, "version": "0".repeat(32) }], "enabled": true }),
+            "/users/0",
         ),
         (
             "CreateGroupRequest",

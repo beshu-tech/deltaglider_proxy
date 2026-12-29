@@ -20,7 +20,8 @@ use crate::iam::{
 use crate::session::AuthMethod;
 
 use super::row_version::{
-    check_if_match, versioned_user, CheckedRow, RowPrecondition, Versioned, VersionedJson,
+    check_batch, check_if_match, row_refs, versioned_user, CheckedRow, RowPrecondition, RowRef,
+    Versioned, VersionedJson,
 };
 use super::{audit_log, trigger_config_sync, AdminError, AdminState, SessionWriter};
 
@@ -664,13 +665,15 @@ struct KeyRotation {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetUsersEnabledRequest {
-    pub user_ids: Vec<i64>,
+    /// Each user with the version that the client read.
+    pub users: Vec<RowRef>,
     pub enabled: bool,
 }
 
 /// PATCH /api/admin/users — enable or disable many users at once: ONE
 /// transaction, ONE index rebuild, ONE sync push, one audit line per user
-/// that changed. 409 for the caller's own user and the last enabled admin.
+/// that changed. 409 `stale_version` when a row changed after the client read
+/// it (nothing is written), and for the caller's own user and the last enabled admin.
 pub async fn set_users_enabled(
     State(state): State<Arc<AdminState>>,
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
@@ -685,16 +688,33 @@ pub async fn set_users_enabled(
     let db = db.lock().await;
     let users = db.load_users()?;
     let groups = db.load_groups()?;
+    let checked = check_batch(&body.users, &users, |u| u.name.clone()).map_err(|r| {
+        r.into_error(
+            || AdminError::gone(crate::admin_entity::AdminEntity::User),
+            "users",
+        )
+    })?;
+    let ids: Vec<i64> = body.users.iter().map(|r| r.id).collect();
     let caller = caller_user_id(session.as_deref(), &users);
-    let changed = plan_bulk_enable(&users, &groups, &body.user_ids, body.enabled, caller)?;
+    let changed = plan_bulk_enable(&users, &groups, &ids, body.enabled, caller)?;
     if changed.is_empty() {
-        return Ok(Json(serde_json::json!({ "changed": changed })));
+        return Ok(Json(
+            serde_json::json!({ "changed": changed, "users": Vec::<RowRef>::new() }),
+        ));
     }
-    let rows: Vec<_> = changed
-        .iter()
-        .map(|&id| CheckedRow::bulk_enable(id))
-        .collect();
+    let mut rows: Vec<CheckedRow<IamUser>> = Vec::with_capacity(changed.len());
+    for row in checked {
+        if changed.contains(&row.id()) && !rows.iter().any(|r| r.id() == row.id()) {
+            rows.push(row);
+        }
+    }
     db.iam_write(&actor, |tx| tx.set_users_enabled(&rows, body.enabled))?;
+    // The new versions, so the client can send the inverse; a failed read only leaves them out.
+    let refs = db
+        .load_users()
+        .map(|after| row_refs(&after, &changed))
+        .inspect_err(|e| tracing::warn!("Failed to read the users after a batch enable: {e}"))
+        .unwrap_or_default();
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
     let action = if body.enabled {
@@ -712,7 +732,9 @@ pub async fn set_users_enabled(
         },
     )?;
     tracing::info!("IAM users {:?} set enabled={}", changed, body.enabled);
-    Ok(Json(serde_json::json!({ "changed": changed })))
+    Ok(Json(
+        serde_json::json!({ "changed": changed, "users": refs }),
+    ))
 }
 
 /// The IAM user the admin session signs in as; `None` for the bootstrap password.
@@ -752,7 +774,7 @@ enum BulkEnableRefusal {
 impl From<BulkEnableRefusal> for AdminError {
     fn from(r: BulkEnableRefusal) -> Self {
         match r {
-            BulkEnableRefusal::Empty => AdminError::invalid("user_ids cannot be empty"),
+            BulkEnableRefusal::Empty => AdminError::invalid("users cannot be empty"),
             BulkEnableRefusal::Unknown(_) => {
                 AdminError::gone(crate::admin_entity::AdminEntity::User)
             }
