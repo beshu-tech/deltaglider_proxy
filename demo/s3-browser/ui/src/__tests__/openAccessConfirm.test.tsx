@@ -102,9 +102,9 @@ test('bootstrap removal: the 409 that names open access asks, and the DELETE goe
 });
 
 /** The server: only the exact token confirms. */
-function judge(token: string, change: OpenAccessChange, onOk: () => Response) {
+function judge(token: string, change: OpenAccessChange, onOk: () => Response, status = 422) {
   return (req: { headers: Record<string, string> }) => () =>
-    req.headers[HEADER] === token ? onOk() : json({ ok: false, applied: false, warnings: [], error: 'refused', open_access: change }, 422);
+    req.headers[HEADER] === token ? onOk() : json({ ok: false, applied: false, warnings: [], error: 'refused', open_access: change }, status);
 }
 
 const YAML = 'storage:\n  buckets:\n    releases:\n      public_prefixes: [pub/]';
@@ -161,7 +161,8 @@ test('setup: the review names the public bucket; Save asks the host first and se
   }));
   for (const s of ['admission', 'access', 'storage', 'advanced']) http.on('GET', `/_/api/admin/config/section/${s}`, json({}));
   const ok = { persisted: false, requires_restart: false, changes: [], bootstrap_keys_sign: true };
-  http.on('POST', '/_/api/admin/config/setup/validate', judge(change.token, change, () => json({ ok: true, ...ok })));
+  // A setup dry run that waits only for the tick answers 200.
+  http.on('POST', '/_/api/admin/config/setup/validate', judge(change.token, change, () => json({ ok: true, ...ok }), 200));
   http.on('POST', '/_/api/admin/config/setup', judge(change.token, change, () => json({ applied: true, persisted: true, requires_restart: false, warnings: [], changes: [] })));
   const onComplete = vi.fn();
   const user = userEvent.setup();
@@ -181,4 +182,34 @@ test('setup: the review names the public bucket; Save asks the host first and se
   await waitFor(() => expect(onComplete).toHaveBeenCalled());
   // R51-3: the tick is asked from the review's refusal, so the one apply request carries the token (no 422 in the console).
   expect(http.callsTo('POST', '/_/api/admin/config/setup').map((c) => c.headers[HEADER])).toEqual([change.token]);
+});
+
+test.each([422, 200])('setup: a dry-run tick refusal at %i gets the plain sentence when the tick of Save and Start is cancelled', async (status) => {
+  const change: OpenAccessChange = { token: 'public@feedfacefeedface', before: 'closed', after: 'closed', public: [{ bucket: 'downloads', prefix: '' }] };
+  http.on('GET', '/_/api/admin/config', json({
+    backends: [], default_backend: null,
+    env_overrides: [
+      { env: 'DGP_BE_TYPE', yaml_path: 'storage.backends[default].type', secret: false, value: 'filesystem', active: true },
+      { env: 'DGP_ACCESS_KEY_ID', yaml_path: 'access.access_key_id', secret: true, active: true },
+      { env: 'DGP_SECRET_ACCESS_KEY', yaml_path: 'access.secret_access_key', secret: true, active: true },
+    ],
+  }));
+  for (const s of ['admission', 'access', 'storage', 'advanced']) http.on('GET', `/_/api/admin/config/section/${s}`, json({}));
+  const ok = { persisted: false, requires_restart: false, changes: [], bootstrap_keys_sign: true };
+  http.on('POST', '/_/api/admin/config/setup/validate', (req: { headers: Record<string, string> }) => () =>
+    req.headers[HEADER] === change.token ? json({ ok: true, ...ok }) : json({ applied: false, warnings: [], error: 'config refused: raw server words', open_access: change, ...ok }, status));
+  http.on('POST', '/_/api/admin/config/setup', judge(change.token, change, () => json({ applied: true, persisted: true, requires_restart: false, warnings: [], changes: [] })));
+  const user = userEvent.setup();
+  renderWithQuery(<><SetupWizard onComplete={vi.fn()} onCancel={() => {}} /><StorageConfirmHost /></>);
+  for (let i = 0; i < 4; i++) {
+    const next = await screen.findByRole('button', { name: /Next/ });
+    await waitFor(() => expect(next).toBeEnabled());
+    await user.click(next);
+  }
+  await screen.findByText(/Apply asks you to tick this change/);
+  await user.click(screen.getByRole('button', { name: /Save and start/ }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(document.body.textContent).not.toMatch(/raw server words/);
 });

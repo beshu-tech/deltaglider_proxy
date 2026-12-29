@@ -18,11 +18,13 @@ const MOVE: StorageChange = { class: 'bucket', subject: "bucket 'releases'", tok
 const GONE: StorageChange = { class: 'backend', subject: "backend 'aws-dr'", token: 'backend:aws-dr', covers: ["bucket 'db-archive'"], before: 'filesystem /d', after: 'is removed', confirmed: false };
 const ROWS = [MOVE, GONE];
 const ALL = 'all@d1';
-const refusal = (extra: Record<string, unknown> = {}) => json({ ok: false, applied: false, warnings: [], error: 'refused', storage_changes: ROWS, storage_confirm_all: ALL, ...extra }, 422);
+const refusal = (extra: Record<string, unknown> = {}, status = 422) => json({ ok: false, applied: false, warnings: [], error: 'refused', storage_changes: ROWS, storage_confirm_all: ALL, ...extra }, status);
+/** A setup dry run that waits only for a tick answers 200. */
+const TICK_DRY_RUN = 200;
 
 /** What the server judges: only `all@d1` confirms the rows. */
-function judge(onOk: () => Response) {
-  return (req: { headers: Record<string, string> }) => () => (req.headers[HEADER] === ALL ? onOk() : refusal());
+function judge(onOk: () => Response, status = 422) {
+  return (req: { headers: Record<string, string> }) => () => (req.headers[HEADER] === ALL ? onOk() : refusal({}, status));
 }
 
 let http: ReturnType<typeof mockFetch>;
@@ -191,7 +193,7 @@ const SETUP_OK = { persisted: false, requires_restart: false, changes: [], boots
 test('setup: the review lists the rows; Save asks the host first and sends the setup with all@', async () => {
   setupConfig();
   // The dry run refused only for rows runs again with all@ (nothing applies), so the other checks run before "ready".
-  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ ok: true, ...SETUP_OK })));
+  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ ok: true, ...SETUP_OK }), TICK_DRY_RUN));
   http.on('POST', '/_/api/admin/config/setup', judge(() => json({ applied: true, persisted: true, requires_restart: false, warnings: [], changes: [] })));
   const onComplete = vi.fn();
   const user = await toReview(onComplete);
@@ -211,7 +213,7 @@ test('setup: the review lists the rows; Save asks the host first and sends the s
 
 test('setup: rows that change between the two dry runs say so, not the raw refusal', async () => {
   setupConfig();
-  http.on('POST', '/_/api/admin/config/setup/validate', () => json({ applied: false, error: 'refused', storage_changes: ROWS, storage_confirm_all: 'all@other', ...SETUP_OK }, 422));
+  http.on('POST', '/_/api/admin/config/setup/validate', () => json({ applied: false, error: 'refused', storage_changes: ROWS, storage_confirm_all: 'all@other', ...SETUP_OK }, TICK_DRY_RUN));
   await toReview(() => {});
   expect(await screen.findByText(/The configuration changed while the review checked it/)).toBeInTheDocument();
   expect(screen.queryByText(/^refused$/)).toBeNull();
@@ -219,7 +221,7 @@ test('setup: rows that change between the two dry runs say so, not the raw refus
 
 test('setup: a check that fails after the rows are confirmed shows on the review, not "ready"', async () => {
   setupConfig();
-  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ applied: false, error: 'backend default has no atomic writes', ...SETUP_OK }, 422)));
+  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ applied: false, error: 'backend default has no atomic writes', ...SETUP_OK }, 422), TICK_DRY_RUN));
   await toReview(() => {});
   expect(await screen.findByText(/backend default has no atomic writes/)).toBeInTheDocument();
   expect(screen.queryByRole('list', { name: 'Stored Objects Not Served' })).not.toBeInTheDocument();
@@ -281,7 +283,7 @@ describe('a row that keeps the objects in place but loses their key', () => {
 test('setup: closing the tick dialog of Save shows no failure and no error toast', async () => {
   setupConfig();
   const errorToast = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
-  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ ok: true, ...SETUP_OK })));
+  http.on('POST', '/_/api/admin/config/setup/validate', judge(() => json({ ok: true, ...SETUP_OK }), TICK_DRY_RUN));
   http.on('POST', '/_/api/admin/config/setup', () => json({ applied: false, error: 'refused', storage_changes: ROWS, storage_confirm_all: ALL, ...SETUP_OK }, 422));
   const user = await toReview(() => {});
   await user.click(await screen.findByRole('button', { name: /Save and start/ }));

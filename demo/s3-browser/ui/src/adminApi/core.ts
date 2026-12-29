@@ -681,7 +681,9 @@ async function setupRequest(path: string, answers: SetupAnswers, confirm?: Confi
   const refused = await refusalBody<SetupResponse>(res, (b) => b.applied === false && typeof b.error === 'string');
   if (refused) return refused;
   if (!res.ok) await throwApiError(res, defaultContext(path));
-  return safeJson<SetupResponse>(res);
+  const body = await safeJson<SetupResponse>(res);
+  // A dry run that waits only for a tick answers 200: its refusal gets the same plain words.
+  return body.applied === false && typeof body.error === 'string' ? withPlainDowngrades(body) : body;
 }
 
 /** Apply the wizard's answers over the running configuration; every other setting stays. */

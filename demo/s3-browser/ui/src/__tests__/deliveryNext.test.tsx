@@ -729,3 +729,34 @@ test('R51-1: Turn Off and Delete refused for a change elsewhere stay open, and t
   await user.click(within(del).getByRole('button', { name: 'Delete' }));
   await waitFor(() => expect(delivery().destinations).toEqual([{ ...HOOK, enabled: false }]));
 });
+
+test('R51-1: a background refetch between open and press never changes what the press sends', async () => {
+  stored = { body: { event_delivery: { enabled: true, destinations: [OFF_HOOK, BOT] } }, version: 1 };
+  const user = userEvent.setup();
+  const { client } = view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Turn On…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Turn ci-hook On?' });
+  await waitFor(() => expect(http.callsTo('POST', `${ADVANCED}/validate`).length).toBeGreaterThan(0));
+  secrets = { 'ci-hook': { url: '9999' } };
+  otherAdmin([OFF_HOOK, BOT]);
+  const gets = http.callsTo('GET', ADVANCED).length;
+  await client.invalidateQueries();
+  await waitFor(() => expect(http.callsTo('GET', ADVANCED).length).toBeGreaterThan(gets));
+  await user.click(within(ask).getByRole('button', { name: 'Turn On' }));
+  expect(await within(ask).findByRole('checkbox', { name: 'Turn On with their URL (a secret)' })).toBeInTheDocument();
+  expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"']);
+  expect(within(ask).getByRole('button', { name: 'Turn On' })).toBeDisabled();
+});
+
+test('R51-1: with no fingerprints, any refusal of Turn On asks a tick for each secret', async () => {
+  stored = { body: { event_delivery: { enabled: true, destinations: [OFF_HOOK, BOT] } }, version: 1 };
+  http.on('POST', `${ADVANCED}/validate`, () => json({ error: 'no' }, 500));
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Turn On…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Turn ci-hook On?' });
+  otherAdmin([OFF_HOOK, { ...BOT, channel: '#x' }]);
+  await user.click(within(ask).getByRole('button', { name: 'Turn On' }));
+  expect(await within(ask).findByRole('checkbox', { name: 'Turn On with their URL (a secret)' })).toBeInTheDocument();
+  expect(within(ask).getByRole('button', { name: 'Turn On' })).toBeDisabled();
+});
