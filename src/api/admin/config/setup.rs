@@ -415,6 +415,7 @@ async fn run_setup(
         ),
         outcome => super::document_level::shape_apply(outcome),
     };
+    let status = dry_run_status(mode, status, &resp);
     resp.scrub_env(&result.refs);
     (
         status,
@@ -424,6 +425,21 @@ async fn run_setup(
             bootstrap_keys_sign,
         },
     )
+}
+
+/// A dry run that waits only for a tick (open access, or storage rows it can confirm) answers 200:
+/// the tick is the answer the wizard asked for, not a failed request. The apply keeps 422.
+fn dry_run_status(mode: Mode, status: StatusCode, resp: &ConfigApplyResponse) -> StatusCode {
+    let tick_only = resp.open_access.is_some()
+        || resp
+            .storage
+            .as_ref()
+            .is_some_and(|s| !s.storage_confirm_all.is_empty());
+    if mode == Mode::DryRun && status == StatusCode::UNPROCESSABLE_ENTITY && tick_only {
+        StatusCode::OK
+    } else {
+        status
+    }
 }
 
 /// `POST /api/admin/config/setup`: apply the wizard's answers over the running config.
@@ -472,6 +488,42 @@ mod tests {
             access_key_id: Some(key.into()),
             secret_access_key: Some(secret.into()),
         }
+    }
+
+    /// A dry run that waits only for a tick answers 200; the apply and every other refusal keep their status.
+    #[test]
+    fn only_a_dry_run_that_waits_for_a_tick_answers_200() {
+        let refusal = |edit: &dyn Fn(&mut ConfigApplyResponse)| {
+            let (_, mut resp) = super::super::document_level::shape_apply(Outcome::Rejected(
+                Rejection::new(Stage::Transition, StatusCode::UNPROCESSABLE_ENTITY, "tick"),
+            ));
+            edit(&mut resp);
+            resp
+        };
+        let rows = |all: &str| {
+            Some(crate::config::StorageRefusal {
+                storage_changes: Vec::new(),
+                storage_confirm_all: all.into(),
+            })
+        };
+        let tick =
+            refusal(&|r| r.open_access = Some(crate::config::OpenAccessChange::users_removed()));
+        let tickable = refusal(&|r| r.storage = rows("all@d"));
+        let untickable = refusal(&|r| r.storage = rows(""));
+        let plain = refusal(&|_| {});
+        let s422 = StatusCode::UNPROCESSABLE_ENTITY;
+        assert_eq!(dry_run_status(Mode::DryRun, s422, &tick), StatusCode::OK);
+        assert_eq!(
+            dry_run_status(Mode::DryRun, s422, &tickable),
+            StatusCode::OK
+        );
+        assert_eq!(dry_run_status(Mode::Apply, s422, &tick), s422);
+        assert_eq!(dry_run_status(Mode::DryRun, s422, &plain), s422);
+        assert_eq!(dry_run_status(Mode::DryRun, s422, &untickable), s422);
+        assert_eq!(
+            dry_run_status(Mode::DryRun, StatusCode::CONFLICT, &tick),
+            StatusCode::CONFLICT
+        );
     }
 
     /// Each answer set changes exactly its own paths, and nothing else.

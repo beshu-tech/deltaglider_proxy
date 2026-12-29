@@ -87,8 +87,10 @@ async fn a_setup_that_moves_the_default_backend_names_it() {
     let body = json!({ "backend": { "type": "filesystem", "path": moved } });
     let url = |p: &str| format!("{ep}/_/api/admin/config/{p}");
 
+    // A dry run that waits only for the tick answers it with 200 (R51-3); the apply refuses with 422.
     let (status, dry) = send(admin.post(url("setup/validate")).json(&body)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{dry}");
+    assert_eq!(status, StatusCode::OK, "{dry}");
+    assert_eq!(dry["applied"], false, "{dry}");
     assert_eq!(tokens(&dry), ["backend:default"], "{dry}");
     assert!(dry["storage_confirm_all"]
         .as_str()

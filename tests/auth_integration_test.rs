@@ -4785,8 +4785,9 @@ async fn open_access_setup_public_bucket_needs_its_token() {
         }
         .send()
     };
+    // The dry run answers the tick with 200 (R51-3): no failed request in the wizard's console.
     let refused = send("setup/validate", None).await.unwrap();
-    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.status(), StatusCode::OK);
     let body: serde_json::Value = refused.json().await.unwrap();
     assert_eq!(
         body["open_access"]["public"],
