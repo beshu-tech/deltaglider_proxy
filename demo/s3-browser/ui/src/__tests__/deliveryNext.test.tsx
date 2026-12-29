@@ -604,3 +604,53 @@ test('after a rebase the effect note describes the merged destination that the s
   expect(await within(dialog).findByText(/Their change stays: Events/)).toBeInTheDocument();
   expect(within(dialog).getByText(/From now it gets object deleted for objects under app\//)).toBeInTheDocument();
 });
+
+
+test('a refusal that lands after Cancel does not open the dialog again', async () => {
+  const user = userEvent.setup();
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  http.on('PUT', ADVANCED, (req) => () => gate.then(() => sectionPut(req)));
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Edit Destination…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Destination ci-hook' });
+  await waitFor(() => expect(http.callsTo('POST', `${ADVANCED}/validate`)).toHaveLength(1));
+  stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, events: ['ObjectDeleted'] }, BOT] } }, version: 2 };
+  await user.type(within(dialog).getByRole('textbox', { name: 'Prefix' }), 'app/');
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  const discard = screen.queryByRole('button', { name: /Discard/ });
+  if (discard) await user.click(discard);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  release();
+  await new Promise((r) => setTimeout(r, 400));
+  // Invariant: a dialog the user closed stays closed.
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('Read Again that answers after Cancel does not open the dialog again', async () => {
+  let down = false;
+  const waiting: Array<() => void> = [];
+  const release = () => waiting.splice(0).forEach((f) => f());
+  let gated = false;
+  // A Promise reply holds the GET until release(): the read answers after Cancel.
+  http.on('GET', ADVANCED, () => (down ? json({ error: 'down' }, 500) : gated ? new Promise<Response>((r) => { waiting.push(() => r(sectionGet())); }) : sectionGet()));
+  const { user, dialog } = await editThenOther({ events: ['ObjectDeleted'] }, async (d, u) => {
+    await u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/');
+    down = true;
+  });
+  expect(await within(dialog).findByText(/select Read Again/)).toBeInTheDocument();
+  down = false;
+  gated = true;
+  await user.click(within(dialog).getByRole('button', { name: 'Read Again' }));
+  await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  const discard = screen.queryByRole('button', { name: /Discard/ });
+  if (discard) await user.click(discard);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  gated = false;
+  release();
+  await new Promise((r) => setTimeout(r, 400));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});

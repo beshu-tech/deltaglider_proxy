@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider } from 'react-aria-components';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -571,4 +571,44 @@ test('after a rebase the effect note describes the merged rule that the save wri
   const { dialog } = await editThenOther({ destination: { bucket: 'dst2', prefix: '' } });
   expect(await within(dialog).findByText(/Their change stays: Destination bucket/)).toBeInTheDocument();
   expect(within(dialog).queryByText(/stay there: the proxy does not delete them/)).toBeNull();
+});
+
+test('a refusal that lands after Cancel does not open the rule editor again', async () => {
+  const user = userEvent.setup();
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  http.on('PUT', SECTION, (req) => () => gate.then(() => sectionPut(req)));
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('switch', { name: 'Delete on Destination' }));
+  stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), tick_interval: '1m' } }, version: 2 };
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  const discard = screen.queryByRole('button', { name: /Discard/ });
+  if (discard) await user.click(discard);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  release();
+  // The 409 makes the page read the section again: wait for that read, then the dialog must stay closed.
+  await waitFor(() => expect(http.callsTo('GET', SECTION).length).toBeGreaterThan(1));
+  await new Promise((r) => setTimeout(r, 300));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('two presses of Save Rule in one frame send one save', async () => {
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('switch', { name: 'Delete on Destination' }));
+  const save = within(dialog).getByRole('button', { name: 'Save Rule' });
+  // One act: React renders once after both clicks, as with two presses in one frame.
+  act(() => {
+    save.click();
+    save.click();
+  });
+  await waitFor(() => expect(r1().replicate_deletes).toBe(true));
+  await new Promise((r) => setTimeout(r, 300));
+  expect(puts()).toHaveLength(1);
 });
