@@ -266,7 +266,7 @@ impl ConfigDb {
             if let Some(why) = crate::names::name_error(ProviderName::KIND, &name) {
                 return Ok(Some(format!(
                     "the config DB holds the authentication provider {name:?} (id {id}): {why} \
-                     Rename it in the admin GUI of the release that made it, then upgrade."
+                     Rename it with release 2.4.x (admin GUI, or the YAML in declarative mode), then upgrade."
                 )));
             }
         }
