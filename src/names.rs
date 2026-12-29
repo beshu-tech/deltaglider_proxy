@@ -8,7 +8,7 @@
 //! (`/oauth/authorize/{name}`, `/_/api/admin/backends/{name}`), in the
 //! `provider:user` identity form and in `backend:<name>` tokens. A backend
 //! name maps to `DGP_BACKEND_<NAME>_*` variables through
-//! [`backend_encryption_env_names`], which folds case and `-`/`.`; a config
+//! [`BackendName::encryption_env_names`], which folds case and `-`/`.`; a config
 //! with two backends that map to one variable does not load. The GUI checks
 //! the same rule (`configNameError` in `demo/s3-browser/ui/src/configName.ts`).
 //!
