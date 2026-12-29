@@ -119,8 +119,25 @@ test('a save after a change elsewhere is refused, keeps the dialog, and writes n
   stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, events: ['ObjectDeleted'] }, BOT] } }, version: 2 };
   await user.type(within(dialog).getByRole('textbox', { name: 'Prefix' }), 'app/');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/The delivery settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the destination ci-hook after you opened this dialog, so nothing was saved/)).toBeInTheDocument();
   expect((stored.body.event_delivery as { destinations: Array<{ events?: string[] }> }).destinations[0].events).toEqual(['ObjectDeleted']);
+});
+
+test('after a refused save the dialog takes the stored destination as its base, keeps the draft and saves on the next press', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Edit Destination…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Destination ci-hook' });
+  stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, events: ['ObjectDeleted'] }, BOT] } }, version: 2 };
+  await user.type(within(dialog).getByRole('textbox', { name: 'Prefix' }), 'app/');
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await within(dialog).findByText(/Another admin changed the destination ci-hook after you opened this dialog, so nothing was saved\. Events: changed on the server\./)).toBeInTheDocument();
+  expect(within(dialog).getByRole('textbox', { name: 'Prefix' })).toHaveValue('app/');
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(document.body.textContent).not.toMatch(/changed or was removed in the meantime/);
+  expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
+  expect((stored.body.event_delivery as { destinations: Array<{ select?: { prefix?: string } }> }).destinations[0].select?.prefix).toBe('app/');
 });
 
 test('Delete says what is lost; the list goes without it', async () => {

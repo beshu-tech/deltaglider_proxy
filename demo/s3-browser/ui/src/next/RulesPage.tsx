@@ -54,7 +54,7 @@ import { FilterField } from './ListParts';
 import { leafCaption, ruleHref, settingsHref, verifyHref } from './settingsNav';
 import { VerifyPage } from './VerifyPage';
 import { verifyInQuery } from './verifyPageView';
-import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
+import { EditGoneError, ListChangedError, refusedEdit, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { withParams } from '../nextUi';
 import { listCount } from '../utils';
@@ -228,13 +228,19 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
 
   const target = sectionListTarget<Rule[], StorageSectionBody | null>(qc, 'storage', (body) => stored((body?.[kind] as Section | undefined)?.rules), (list) => ({ [kind]: { rules: list } }) as StorageSectionBody);
   /** A dialog save: a change elsewhere keeps the dialog open, with its effect shown again on the fresh list; the user saves again. */
-  const saveInDialog = async (change: (cur: Rule[]) => Rule[] | null, saved: string): Promise<void> => {
+  const saveInDialog = async (change: (cur: Rule[]) => Rule[] | null, saved: string, dialog: { held: Rule | null; draft: Rule }): Promise<void> => {
     const run = queue.current.then(async () => {
       const answer = await writeList(target, { value: rules, version: data }, change).catch((e: unknown) => {
         if (e instanceof ListChangedError || e instanceof EditGoneError) return e;
         throw e;
       });
       await done();
+      // The dialog takes its next base from the fresh read of the refusal and keeps its draft.
+      const again = answer instanceof ListChangedError || answer instanceof EditGoneError ? refusedEdit(answer, dialog.held, dialog.draft, 'rule') : null;
+      if (again?.row) {
+        setEdit({ held: again.row });
+        throw new Error(again.text, { cause: answer });
+      }
       if (answer instanceof ListChangedError) throw new Error(CHANGED);
       if (answer instanceof EditGoneError) {
         toast({ title: GONE });
@@ -438,7 +444,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       const block = renameBlock(held, rule, await freshRow(kind, held.name));
       if (block) throw new Error(block);
     }
-    await saveInDialog((cur) => withRule(cur, held, rule), held ? `Rule ${rule.name} saved` : `Rule ${rule.name} added`);
+    await saveInDialog((cur) => withRule(cur, held, rule), held ? `Rule ${rule.name} saved` : `Rule ${rule.name} added`, { held, draft: rule });
     closeEdit();
   };
   const closeEdit = () => {

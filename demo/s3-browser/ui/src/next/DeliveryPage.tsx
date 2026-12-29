@@ -49,7 +49,7 @@ import {
 import { failureSentence } from './errorText';
 import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
-import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
+import { EditGoneError, ListChangedError, refusedEdit, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
@@ -67,6 +67,8 @@ const WAIT = 'A change is being saved';
 const CHANGED = 'The delivery settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. The page now shows the current settings. Check them, then make your change again';
 const TUNING_CHANGED =
   'The delivery settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours. Nothing was saved. Cancel, open Delivery Tuning again, then retry';
+/** The names of the destination fields in the merge lines. */
+const FIELDS = { url: 'URL', bot_token: 'Bot token', icon_emoji: 'Icon emoji', select: 'Which objects', enabled: 'On or off' };
 const LOST = 'The proxy did not answer, so it is not known whether the change was saved. Look at the settings, then retry if the change is not there';
 
 /** No answer came: a network failure or a gateway error. The write may have been stored. */
@@ -163,10 +165,14 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
    * A list write from the list the page shows, with its version: a change elsewhere refuses it, the page reads
    * again and the user looks again. Its dialog holds the page, and it cannot start while a switch saves.
    */
-  const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string, gone: () => string): Promise<void> => {
+  const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string, gone: () => string, dialog?: { held: Destination | null; draft: Destination }): Promise<void> => {
     try {
       page.report(await writeList(target, { value: destinations, version: data }, change));
     } catch (e) {
+      // A dialog takes its next base from the fresh read of the refusal and keeps its draft.
+      const again = dialog && refusedEdit(e, dialog.held, dialog.draft, 'destination', FIELDS);
+      if (again?.row) setEdit({ held: again.row });
+      if (again) throw new Error(again.text, { cause: e });
       throw e instanceof EditGoneError ? new Error(gone()) : shownError(e, CHANGED);
     } finally {
       await done();
@@ -337,7 +343,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
           onClose={() => setEdit(null)}
           onSessionExpired={onSessionExpired}
           save={async (next) => {
-            await saveList((cur) => withDestination(cur, held, next), held ? `Destination ${next.name} saved` : `Destination ${next.name} added`, () => whyNotApplied(destinations, held, next));
+            await saveList((cur) => withDestination(cur, held, next), held ? `Destination ${next.name} saved` : `Destination ${next.name} added`, () => whyNotApplied(destinations, held, next), { held, draft: next });
             setEdit(null);
           }}
         />

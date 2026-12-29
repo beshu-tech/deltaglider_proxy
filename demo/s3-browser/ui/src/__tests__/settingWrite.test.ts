@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { ConfigConflictError } from '../adminApi';
-import { answerNotes, EditGoneError, ListChangedError, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
+import { answerNotes, EditGoneError, ListChangedError, refusedEdit, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
 
 const same = (a: string[], b: string[]) => a.join() === b.join();
 
@@ -97,4 +97,32 @@ test('a warning starts with a capital; a rule that overlaps itself is named once
     "Two replication rules are both named 'also-none', and they write into the same storage with overlapping prefixes. Rename one and give each a distinct destination prefix",
   ]);
   expect(answerNotes({ ok: true, warnings: ['the disk is low.'] })).toEqual(['The disk is low']);
+});
+
+describe('refusedEdit: the base of a dialog after a refused save', () => {
+  const held = { name: 'd2', headers: { 'X-Alpha': '__redacted__' }, url: 'https://a.example/' };
+  const draft = { ...held, headers: { 'X-Alpha': '__redacted__', 'X-Gamma': 'g' } };
+  const refusal = (fresh: unknown) => new ListChangedError('409', fresh);
+
+  test('a refusal carries a fresh read of the list', async () => {
+    const t = target({ put: vi.fn(async () => { throw new ConfigConflictError('stale', null); }), load: vi.fn(async () => ({ value: ['x'], version: 'v9' })) });
+    await expect(writeList(t, { value: ['a'], version: 'v1' }, (cur) => cur)).rejects.toMatchObject({ fresh: ['x'] });
+    await expect(writeList(t, { value: ['a'], version: 'v1' }, () => null)).rejects.toMatchObject({ fresh: ['x'] });
+  });
+
+  test('names what the other admin changed, headers by name only, and returns the stored row as the next base', () => {
+    const server = { ...held, headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__' }, url: 'https://b.example/' };
+    const r = refusedEdit(refusal([server]), held, draft, 'destination', { url: 'URL' });
+    expect(r?.row).toEqual(server);
+    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Headers: only on the server: X-Beta; only in your draft: X-Gamma. URL: changed on the server. Your changes are kept: save again to replace the stored destination with your draft');
+    expect(r?.text).not.toContain('https://');
+  });
+
+  test('a removed row has no base; an unchanged row or a new row leaves the caller sentence', () => {
+    expect(refusedEdit(refusal([]), held, draft, 'destination')).toEqual({ row: null, text: 'The destination d2 was removed by another admin, so nothing was saved' });
+    expect(refusedEdit(refusal([held]), held, draft, 'destination')).toBeNull();
+    expect(refusedEdit(refusal([held]), null, draft, 'destination')).toBeNull();
+    expect(refusedEdit(new EditGoneError('gone', [held]), held, draft, 'destination')).toBeNull();
+    expect(refusedEdit(new Error('x'), held, draft, 'destination')).toBeNull();
+  });
 });
