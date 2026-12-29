@@ -94,10 +94,18 @@ const PRESSES = {
 const FIELD_LABELS: Record<string, string> = { issuer_url: 'Issuer URL', client_id: 'Client ID', client_secret: 'Client secret', extra_config: 'Network setting', access_key_id: 'Access key ID', group_ids: 'Groups', member_ids: 'Members', display_name: 'Display name' };
 const fieldLabel = (f: string) => FIELD_LABELS[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ');
 
-/** The fields of a row that differ between two reads, as labels: only what a page shows, never a value. */
+/** The fields of a row that differ between two reads, as labels: only what a page shows; a new name is shown, as it is how the page finds the row. */
 function changedFields(shown: object, fresh: object): string[] {
   const [a, b] = [shown as Record<string, unknown>, fresh as Record<string, unknown>];
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => !META.includes(f) && f !== 'secret_access_key' && !same(a[f], b[f])).map(fieldLabel);
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .filter((f) => !META.includes(f) && f !== 'secret_access_key' && !same(a[f], b[f]))
+    .map((f) => (f === 'name' && typeof b.name === 'string' ? `${fieldLabel(f)}: now ${b.name}` : fieldLabel(f)));
+}
+
+/** THE words for one row that another admin changed: "the user u-a (Permissions)", the fields as `changedFields` names them. */
+function changedRow(noun: string, shown: Shown, fresh: Shown | undefined): string {
+  const fields = fresh ? changedFields(shown, fresh) : [];
+  return `the ${noun} ${nameOf(shown)}${fields.length > 0 ? ` (${fields.join(', ')})` : ''}`;
 }
 
 type Shown = IamUser | AuthProvider | IamGroup;
@@ -128,9 +136,7 @@ async function pressRow(qc: QueryClient, kind: keyof typeof PRESSES, shown: Show
     const rows = await afterRefusal(qc, k.read, k.key);
     const fresh = rows?.find((r) => r.id === shown.id);
     if (rows && !fresh) throw new Refused(`The ${k.noun} ${name} was deleted by another admin, so nothing was saved`);
-    const fields = fresh ? changedFields(shown, fresh) : [];
-    const what = fields.length > 0 ? ` (${fields.join(', ')})` : '';
-    throw new Refused(`Another admin changed the ${k.noun} ${name}${what} after this page showed it, so nothing was saved. ${nowText(rows, k.noun, again)}`);
+    throw new Refused(`Another admin changed ${changedRow(k.noun, shown, fresh)} after this page showed it, so nothing was saved. ${nowText(rows, k.noun, again)}`);
   }
 }
 
@@ -188,8 +194,13 @@ export async function duplicateUser(qc: QueryClient, shown: IamUser, name: strin
     const was = new Set(shown.group_ids ?? []);
     const moved = [...new Set([...was, ...(now?.group_ids ?? [])])].filter((id) => now && was.has(id) !== (now.group_ids ?? []).includes(id));
     const stale = refs.filter((r) => fresh && fresh.find((g) => g.id === r.id)?.version !== r.version).map((r) => r.id);
-    const groupName = (id: number) => (fresh ?? groups).find((g) => g.id === id)?.name ?? `group ${id}`;
-    const what = [...(now && now.version !== shown.version ? [`the user ${shown.name}`] : []), ...[...new Set([...moved, ...stale])].map((id) => `the group ${groupName(id)}`)];
+    // A group of the page that is gone from the stored list is named as the page showed it.
+    const groupRow = (id: number) => {
+      const was = groups.find((g) => g.id === id);
+      const nowRow = fresh?.find((g) => g.id === id);
+      return was ? changedRow('group', was, nowRow) : `the group ${nowRow?.name ?? `group ${id}`}`;
+    };
+    const what = [...(now && now.version !== shown.version ? [changedRow('user', shown, now)] : []), ...[...new Set([...moved, ...stale])].map(groupRow)];
     const who = what.length > 0 ? what.join(', ') : `the user ${shown.name} or its groups`;
     throw new Refused(`Another admin changed ${who} after this page showed it, so nothing was saved. ${nowText(users && fresh, 'users and groups', AGAIN_COPY)}`);
   }
@@ -205,9 +216,7 @@ export async function duplicateGroup(qc: QueryClient, shown: IamGroup, name: str
     const rows = await afterRefusal(qc, getGroups, qk.groups.list());
     const fresh = rows?.find((g) => g.id === shown.id);
     if (rows && !fresh) throw new Refused(`The group ${shown.name} was deleted by another admin, so nothing was saved`);
-    const fields = fresh ? changedFields(shown, fresh) : [];
-    const what = fields.length > 0 ? ` (${fields.join(', ')})` : '';
-    throw new Refused(`Another admin changed the group ${shown.name}${what} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`);
+    throw new Refused(`Another admin changed ${changedRow('group', shown, fresh)} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`);
   }
 }
 
