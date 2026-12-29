@@ -46,6 +46,7 @@ import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
 import type { ListTarget } from './settingWrite';
 import { leafCaption, settingsHref } from './settingsNav';
 import { PermissionRuleDialog } from './UserDialogs';
+import { useRowDialog } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
 import { WriteBanner } from './WriteBanner';
@@ -357,7 +358,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
   const [adding, setAdding] = useState(false);
   // The group as it is stored now; `stale` after a refused save: the group as the dialog opened.
-  const [renaming, setRenaming] = useState<{ held: IamGroup; stale?: StaleRow<IamGroup> } | null>(null);
+  const renameDialog = useRowDialog<{ held: IamGroup; stale?: StaleRow<IamGroup> }>();
+  const renaming = renameDialog.state;
   const [deleting, setDeleting] = useState(false);
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
   const [memberQ, setMemberQ] = useState('');
@@ -503,7 +505,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
 
       <BoxedGroup level={2} title="Group">
         <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = group; }} isDisabled={readOnly} />
-        {!readOnly && <ActionRow label="Rename Group…" onPress={() => setRenaming({ held: group })} />}
+        {!readOnly && <ActionRow label="Rename Group…" onPress={() => renameDialog.open({ held: group })} />}
       </BoxedGroup>
 
       <BoxedGroup level={2} title="Permissions" caption={group.permissions.some((p) => p.effect === 'Deny') ? 'A deny rule wins over an allow rule' : 'Every member gets these rules, added to its own'}>
@@ -587,17 +589,18 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
           group={renaming.held}
           stale={renaming.stale}
           groups={groups.data}
-          onClose={() => setRenaming(null)}
+          onClose={renameDialog.close}
           onSessionExpired={onSessionExpired}
           rename={async (next, accept) => {
             const origin = renaming.stale?.origin ?? renaming.held;
+            const claim = renameDialog.claim();
             try {
               await saveGroup(qc, renaming.held, { name: next }, { seen: origin, accept });
             } catch (e) {
-              if (page.settleGone(e, 'The proxy did not rename the group')) return setRenaming(null);
+              if (page.settleGone(e, 'The proxy did not rename the group')) return claim.close();
               const again = rebaseRow(e, origin, 'group');
               if (again) {
-                setRenaming({ held: again.held, stale: again.stale });
+                claim.set({ held: again.held, stale: again.stale });
                 throw new Error(again.text, { cause: e });
               }
               if (!isStaleVersion(e)) throw e;
@@ -605,7 +608,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
               throw new Error(REOPEN, { cause: e });
             }
             await refetchIam(qc);
-            setRenaming(null);
+            claim.close();
             toast({ title: `Group renamed to ${next}` });
             navigate(groupHref(next), { replace: true });
           }}

@@ -51,6 +51,7 @@ import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
 import { DESTINATION_MERGE, destinationPrints } from './secretPrints';
 import { editWrite, EditGoneError, ListChangedError, openEdit, rebaseEdit, rebaseOnto, RowBase, sectionListTarget, throwIfRefused, writeList, type EditBase, type RebaseOptions, type Tick } from './settingWrite';
+import { useRowDialog, type DialogClaim } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
@@ -102,7 +103,8 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
   const storage = useQuery({ queryKey: STORAGE_KEY, queryFn: () => getSectionVersioned<StorageSectionBody | null>('storage'), retry: false });
   const outbox = useEventOutboxSummary();
   // The open destination dialog: `base` null is Add Destination; else what Edit merges onto (one read: row, version, prints).
-  const [edit, setEdit] = useState<{ base: EditBase<Destination, Read> | null } | null>(null);
+  const dialog = useRowDialog<{ base: EditBase<Destination, Read> | null }>();
+  const edit = dialog.state;
   // What Delivery Tuning started from: its save compares with these settings and sends this version.
   const [tuning, setTuning] = useState<{ settings: DeliverySettings; version: SectionRead<unknown> } | null>(null);
   const [ask, setAsk] = useState<Ask>(null);
@@ -181,14 +183,14 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
     toast({ title: saved });
   };
   /** Edit Destination: the draft merged onto the base, sent with the base's version (never the page's); a refusal rebases. */
-  const saveEdit = async (held: EditBase<Destination, Read>, next: Destination, ticks: readonly Tick[]): Promise<void> => {
+  const saveEdit = async (held: EditBase<Destination, Read>, next: Destination, ticks: readonly Tick[], claim: DialogClaim<{ base: EditBase<Destination, Read> | null }>): Promise<void> => {
     const { base, merged } = editWrite(held, next, ticks, DESTINATION_MERGE);
     try {
       page.report(await writeList(target, base.list, (cur) => withDestination(cur, base.row, merged)));
     } catch (e) {
       const again = await rebaseEdit(held, e, next, 'destination', DIALOG_CHANGED, REBASE);
       if (again) {
-        setEdit({ base: again.edit });
+        claim.set({ base: again.edit });
         throw new Error(again.text, { cause: e });
       }
       throw e instanceof EditGoneError ? new Error(whyNotApplied(base.list.value, base.row, next)) : shownError(e, CHANGED);
@@ -275,7 +277,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
   const lastError = outbox.data && deliveryStateOf(outbox.data) === 'failing' ? outbox.data.last_delivery_error : null;
   const openDestination = (name: string) => {
     const base = RowBase.of<Destination, Read>({ value: destinations, version: data }, name, REBASE.printsOf);
-    if (base) setEdit({ base: openEdit(base) });
+    if (base) dialog.open({ base: openEdit(base) });
   };
   return (
     <>
@@ -353,7 +355,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
             }
           />
         ))}
-        <ActionRow icon="add" label="Add Destination…" isDisabled={switching} onPress={() => setEdit({ base: null })} />
+        <ActionRow icon="add" label="Add Destination…" isDisabled={switching} onPress={() => dialog.open({ base: null })} />
       </BoxedGroup>
       <p className="next-caption">These settings and the event log belong to this proxy instance. Each instance sends the events of the writes it served, with its own settings</p>
 
@@ -361,19 +363,21 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
         <DestinationDialog
           edit={edit.base}
           ctx={ctx}
-          onClose={() => setEdit(null)}
+          onClose={dialog.close}
           onSessionExpired={onSessionExpired}
           save={async (next, ticks) => {
             const held = edit.base;
-            if (held) await saveEdit(held, next, ticks);
+            const claim = dialog.claim();
+            if (held) await saveEdit(held, next, ticks, claim);
             else await saveList((cur) => withDestination(cur, null, next), `Destination ${next.name} added`, () => whyNotApplied(destinations, null, next));
-            setEdit(null);
+            claim.close();
           }}
           reread={async (draft) => {
             const held = edit.base;
+            const claim = dialog.claim();
             if (!held) return null;
             const again = await rebaseOnto(held, await target.load().catch(() => undefined), draft, 'destination', DIALOG_CHANGED, REBASE);
-            if (again) setEdit({ base: again.edit });
+            if (again) claim.set({ base: again.edit });
             return again?.text ?? null;
           }}
         />

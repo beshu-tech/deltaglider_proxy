@@ -8,6 +8,7 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { failureSentence } from './errorText';
 import { DialogStatus, Note, StaleTicks } from './DialogParts';
+import { useSubmit } from './rowDialog';
 import { useRowTicks } from './rowTicks';
 import type { StaleRow } from '../queries/rowWrites';
 import type { Tick } from './settingWrite';
@@ -81,20 +82,15 @@ export function RenameGroupDialog({ group, stale, groups, rename, onClose, onSes
   const note = useId();
   const [name, setName] = useState(group.name);
   const { touch, shown } = useTouched<'name'>();
-  const [busy, setBusy] = useState(false);
+  const run = useSubmit();
+  const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   const problem = renameError(name, group, groups);
   const ticks = useRowTicks(stale?.conflicts, group);
   const submit = async () => {
-    if (problem || busy) return;
-    setBusy(true);
+    if (problem) return;
     setError(null);
-    try {
-      await rename(name.trim(), ticks.ticks);
-    } catch (e) {
-      setError(dialogError(e, 'The proxy did not rename the group', onSessionExpired));
-      setBusy(false);
-    }
+    await run.submit(() => rename(name.trim(), ticks.ticks), (e) => setError(dialogError(e, 'The proxy did not rename the group', onSessionExpired)));
   };
   const nameError = problem === 'Enter a new name' ? undefined : shown('name', problem ?? undefined);
   return (

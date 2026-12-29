@@ -26,6 +26,7 @@ import {
   type RowRef,
 } from '../adminApi';
 import { ApiError } from '../errorHandling';
+import { unitOf } from '../mergeUnits';
 import type { Tick } from '../next/settingWrite';
 import { qk } from './keys';
 
@@ -35,9 +36,6 @@ type Patch<F extends (row: RowRef, patch: never) => unknown> = Parameters<F>[1];
 const WRITE_ONLY: readonly string[] = ['secret_access_key', 'client_secret'];
 /** Fields that only describe the row: never a change of another admin to name. */
 const META: readonly string[] = ['version', 'id', 'created_at', 'updated_at'];
-/** Fields that make one value together: a mapping rule's predicate merges whole, never as a mix of two admins' parts. */
-const UNITS: ReadonlyArray<readonly string[]> = [['match_type', 'match_field', 'match_value']];
-const unitOf = (f: string): readonly string[] => UNITS.find((u) => u.includes(f)) ?? [f];
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 

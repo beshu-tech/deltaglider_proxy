@@ -9,6 +9,7 @@ import { Button, IconButton } from '../kit/Button';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { DialogStatus, StaleTicks } from './DialogParts';
+import { useSubmit } from './rowDialog';
 import { useRowTicks } from './rowTicks';
 import type { StaleRow } from '../queries/rowWrites';
 import type { Tick } from './settingWrite';
@@ -57,7 +58,8 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
   const copy = useCopy();
   const [form, setForm] = useState<ProviderForm>(() => providerFormOf(saved));
   const { touch, shown } = useTouched<ProviderField>();
-  const [busy, setBusy] = useState(false);
+  const run = useSubmit();
+  const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null);
@@ -74,18 +76,17 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
     setTested(null);
   };
   const submit = async () => {
-    if (!valid || busy) return;
-    setBusy(true);
+    if (!valid) return;
     setError(null);
-    try {
-      await save(form, ticks.ticks);
-    } catch (e) {
-      const text = dialogError(e, 'The proxy did not save the provider', onSessionExpired);
-      const nameText = serverConfigNameText('authentication provider', text);
-      if (nameText) setRefusedName(fieldSentence(nameText));
-      else setError(text);
-      setBusy(false);
-    }
+    await run.submit(
+      () => save(form, ticks.ticks),
+      (e) => {
+        const text = dialogError(e, 'The proxy did not save the provider', onSessionExpired);
+        const nameText = serverConfigNameText('authentication provider', text);
+        if (nameText) setRefusedName(fieldSentence(nameText));
+        else setError(text);
+      },
+    );
   };
   const test = async () => {
     touch('issuerUrl');
@@ -188,7 +189,8 @@ export function RuleDialog({ held, stale, groups, providers, save, onClose, onSe
 }) {
   const [form, setForm] = useState<RuleForm>(() => ruleFormOf(held, groups));
   const { touch, shown } = useTouched<RuleField>();
-  const [busy, setBusy] = useState(false);
+  const run = useSubmit();
+  const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   // The server refused the expression: its sentence stands at the Value field until the value or the match type changes.
   const [refusedValue, setRefusedValue] = useState<string | null>(null);
@@ -202,17 +204,13 @@ export function RuleDialog({ held, stale, groups, providers, save, onClose, onSe
     setError(null);
   };
   const submit = async () => {
-    if (!valid || busy) return;
-    setBusy(true);
+    if (!valid) return;
     setError(null);
-    try {
-      await save(form, ticks.ticks);
-    } catch (e) {
+    await run.submit(() => save(form, ticks.ticks), (e) => {
       const text = dialogError(e, 'The proxy did not save the rule', onSessionExpired);
       if (text === fieldSentence(NOT_A_REGEX)) setRefusedValue(text);
       else setError(text);
-      setBusy(false);
-    }
+    });
   };
   const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
   const claim = form.matchType === 'claim_value';

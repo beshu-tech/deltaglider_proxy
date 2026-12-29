@@ -55,6 +55,7 @@ import { leafCaption, ruleHref, settingsHref, verifyHref } from './settingsNav';
 import { VerifyPage } from './VerifyPage';
 import { verifyInQuery } from './verifyPageView';
 import { editWrite, EditGoneError, ListChangedError, openEdit, rebaseEdit, rebaseOnto, RowBase, sectionListTarget, throwIfRefused, writeList, type EditBase, type Tick, type Versioned } from './settingWrite';
+import { useRowDialog } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { withParams } from '../nextUi';
 import { listCount } from '../utils';
@@ -156,7 +157,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const storage = useStorageSection(onSessionExpired);
   const jobs = useJobs();
   const origins = useBucketOrigins();
-  const [edit, setEdit] = useState<Edit>(null);
+  const dialog = useRowDialog<NonNullable<Edit>>();
+  const edit = dialog.state;
   // The read of the URL's rule as the editor opened it: a later read of the list must not close the editor or change its base.
   const [opened, setOpened] = useState<RowBase<Rule, Read> | null>(null);
   const [tickOpen, setTickOpen] = useState(false);
@@ -398,7 +400,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
     return [
       [
         { id: 'edit', label: 'Edit Rule…', onAction: () => navigate(ruleHref(kind, rule.name), { replace: true }) },
-        { id: 'duplicate', label: 'Duplicate Rule…', onAction: () => setEdit({ base: null, start: duplicateOf(rule, rules) }) },
+        { id: 'duplicate', label: 'Duplicate Rule…', onAction: () => dialog.open({ base: null, start: duplicateOf(rule, rules) }) },
       ],
       [
         { id: 'run', label: `${RUN_NOW}…`, disabledReason: block ?? undefined, onAction: () => askRun(rule, row) },
@@ -441,6 +443,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const editing: Edit = edit ?? (urlBase ? { base: openEdit(urlBase) } : null);
   const held = editing?.base ? (editing.base.base?.row ?? editing.base.origin.row) : null;
   const saveRule = async (rule: Rule, ticks: readonly Tick[]) => {
+    const claim = dialog.claim();
     // The jobs row can be a poll old: read it again right before the save.
     if (held && held.name !== rule.name) {
       const block = renameBlock(held, rule, await freshRow(kind, held.name));
@@ -449,26 +452,28 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
     const ed = editing?.base ?? null;
     if (!ed) {
       await saveInDialog({ value: rules, version: data }, (cur) => withRule(cur, null, rule), `Rule ${rule.name} added`);
-      return closeEdit();
+      if (claim.live()) closeEdit();
+      return;
     }
     // The draft merged onto the dialog's base, sent with the version of that base (never the page's).
     const { base, merged } = editWrite(ed, rule, ticks);
     await saveInDialog(base.list, (cur) => withRule(cur, base.row, merged), `Rule ${rule.name} saved`, async (refusal) => {
       const again = await rebaseEdit(ed, refusal, rule, 'rule', DIALOG_CHANGED);
-      if (again) setEdit({ base: again.edit });
+      if (again) claim.set({ base: again.edit });
       return again?.text ?? null;
     });
-    closeEdit();
+    if (claim.live()) closeEdit();
   };
   const reread = async (draft: Rule): Promise<string | null> => {
     const ed = editing?.base;
     if (!ed) return null;
+    const claim = dialog.claim();
     const again = await rebaseOnto(ed, await target.load().catch(() => undefined), draft, 'rule', DIALOG_CHANGED);
-    if (again) setEdit({ base: again.edit });
+    if (again) claim.set({ base: again.edit });
     return again?.text ?? null;
   };
   const closeEdit = () => {
-    setEdit(null);
+    dialog.close();
     if (wanted) navigate(withParams(settingsHref({ page: kind }), { q: q || null }), { replace: true });
   };
   const editCtx = ctxOf(held?.name ?? null);
@@ -487,7 +492,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       {rules.length > 0 && <FilterField label="Filter rules" value={q} onChange={(v) => navigate(withParams(settingsHref({ page: kind }), { q: v || null }), { replace: true })} />}
       <BoxedGroup level={2} title="Rules" caption={rules.length > 0 && shown.length > 0 ? listCount(shown.length, rules.length, 'rule') : undefined}>
         {/* First, so a list of 50 rules keeps it in reach. */}
-        <ActionRow icon="add" label="Add Rule…" onPress={() => setEdit({ base: null })} />
+        <ActionRow icon="add" label="Add Rule…" onPress={() => dialog.open({ base: null })} />
         {rules.length === 0 && <EmptyRow>No rules</EmptyRow>}
         {rules.length > 0 && shown.length === 0 && <EmptyRow>{`No rule name, bucket or prefix contains “${q}”`}</EmptyRow>}
         {rules.length > 0 && shown.length === 0 && <ActionRow label="Clear Filter" onPress={() => navigate(settingsHref({ page: kind }), { replace: true })} />}

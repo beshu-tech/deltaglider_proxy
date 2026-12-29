@@ -4,6 +4,7 @@ import { ConfigConflictError, getSectionVersioned, SectionRead, SectionVersionMi
 import { applySection, persistFailureText } from '../applySection';
 import { Refused } from './retryOffer';
 import { fieldSentence } from './usersView';
+import { MERGE_UNITS, unitOf } from '../mergeUnits';
 
 /** What a write may answer: the facts of a section PUT. An IAM write answers none of them. */
 export type WriteAnswer = Partial<Pick<SectionApplyResponse, 'ok' | 'error' | 'warnings' | 'requires_restart' | 'restart_reasons' | 'persist_error'>>;
@@ -170,12 +171,7 @@ const labelOf = (path: string, labels: Record<string, string>) => {
   return sub === undefined ? name : `${name} ${sub}`;
 };
 
-/**
- * THE three-way merge of a row dialog after a refused save: `origin` is the row that the dialog opened with, `base` the
- * row of a fresh read, `draft` what the dialog would write. A field that only you changed is yours; a field that only
- * the other admin changed keeps their value; a field that both changed to different values is a conflict, and the
- * write replaces the other admin's value only after a tick. A secret shows as a mask, so only its fingerprint says that the server changed it.
- */
+/** THE three-way merge of a row dialog by unit (`MERGE_UNITS`, else one field): a unit one side changed takes that side whole; one both changed needs a tick on each field. */
 export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: MergeOptions = {}): Merge<R> {
   const labels = opts.labels ?? {};
   const [o, b, d] = [leaves(origin), leaves(base), leaves(draft)];
@@ -188,16 +184,31 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
     if (sub === undefined) merged[top] = v;
     else merged[top] = { ...(merged[top] as Record<string, unknown> | undefined), [sub]: v };
   };
-  for (const path of new Set([...o.keys(), ...b.keys(), ...d.keys()])) {
+  const label = (path: string) => (opts.isSecret?.(path) ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels));
+  const yours = (path: string) => !same(d.get(path), o.get(path));
+  const theirs = (path: string) => {
     const secret = opts.isSecret?.(path) ?? false;
-    const draftChanged = !same(d.get(path), o.get(path));
-    const serverChanged = !same(b.get(path), o.get(path)) || (secret && (opts.secretsChanged ? opts.secretsChanged.has(path) : o.has(path) || b.has(path)));
-    if (!draftChanged) {
-      put(path, b.get(path));
-      if (serverChanged && (!secret || !same(b.get(path), o.get(path)) || opts.secretsChanged?.has(path))) kept.push(secret ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels));
-    } else {
-      put(path, d.get(path));
-      if (serverChanged && !same(d.get(path), b.get(path))) conflicts.push({ path, label: secret ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels) });
+    return !same(b.get(path), o.get(path)) || (secret && (opts.secretsChanged ? opts.secretsChanged.has(path) : o.has(path) || b.has(path)));
+  };
+  // The fields by unit, in the order they come: a field outside `MERGE_UNITS` (a header too) is a unit of its own.
+  const units = new Map<string, string[]>();
+  for (const path of new Set([...o.keys(), ...b.keys(), ...d.keys()])) {
+    const unit = unitOf(path.split('\u0000')[0]);
+    const key = unit.length > 1 || MERGE_UNITS.includes(unit) ? unit.join('\u0001') : path;
+    units.set(key, [...(units.get(key) ?? []), path]);
+  }
+  for (const group of units.values()) {
+    if (!group.some(yours)) {
+      for (const path of group) {
+        put(path, b.get(path));
+        const secret = opts.isSecret?.(path) ?? false;
+        if (theirs(path) && (!secret || !same(b.get(path), o.get(path)) || opts.secretsChanged?.has(path))) kept.push(label(path));
+      }
+      continue;
+    }
+    for (const path of group) put(path, d.get(path));
+    if (group.some(theirs) && group.some((path) => !same(d.get(path), b.get(path)))) {
+      for (const path of group) if (yours(path) || theirs(path)) conflicts.push({ path, label: label(path) });
     }
   }
   return { merged: merged as R, conflicts, kept };

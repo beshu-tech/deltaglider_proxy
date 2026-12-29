@@ -14,6 +14,7 @@ import { durationError, LIMITS, limitText } from '../components/jobs/humanDurati
 import { RelativeTime } from '../components/RelativeTime';
 import { Callout, DialogError, DialogStatus, Note, ReadAgain, StaleTicks } from './DialogParts';
 import type { SectionRead } from '../adminApi';
+import { useSubmit } from './rowDialog';
 import { useEditTicks } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
 import { failureText, sentenceText, failureSentence } from './errorText';
@@ -91,21 +92,13 @@ function useReadAgain<R>(reread: (draft: R) => Promise<string | null>, setError:
 }
 
 function useSave(save: () => Promise<void>, onSessionExpired: () => void) {
-  const [busy, setBusy] = useState(false);
+  const run = useSubmit();
   const [error, setError] = useState<string | null>(null);
-  const submit = async () => {
-    if (busy) return;
-    setBusy(true);
+  const submit = () => {
     setError(null);
-    try {
-      await save();
-    } catch (e) {
-      if (isSessionExpired(e)) onSessionExpired();
-      else setError(failureSentence(e, 'The proxy did not save the rule'));
-      setBusy(false);
-    }
+    return run.submit(save, (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, 'The proxy did not save the rule'))));
   };
-  return { busy, error, setError, submit };
+  return { busy: run.busy, error, setError, submit };
 }
 
 const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);

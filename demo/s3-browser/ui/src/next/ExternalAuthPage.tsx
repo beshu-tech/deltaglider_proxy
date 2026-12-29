@@ -56,6 +56,7 @@ import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
 import { FilterField } from './ListParts';
 import { filterItems } from '../masterDetailFilter';
 import { leafCaption, settingsHref } from './settingsNav';
+import { useRowDialog } from './rowDialog';
 import { usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
@@ -85,8 +86,10 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
   const loadFailure = providers.error ?? rules.error ?? identities.error ?? groups.error;
   useSessionExpiredOn(loadFailure, onSessionExpired);
-  const [providerEdit, setProviderEdit] = useState<Edit<AuthProvider>>(null);
-  const [ruleEdit, setRuleEdit] = useState<Edit<MappingRule>>(null);
+  const providerDialog = useRowDialog<NonNullable<Edit<AuthProvider>>>();
+  const providerEdit = providerDialog.state;
+  const ruleDialog = useRowDialog<NonNullable<Edit<MappingRule>>>();
+  const ruleEdit = ruleDialog.state;
   const [ask, setAsk] = useState<Ask>(null);
   const [signInQ, setSignInQ] = useState('');
   const [email, setEmail] = useState('');
@@ -222,7 +225,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       ? [[{ id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) }]]
       : [
           [
-            { id: 'edit', label: 'Edit Provider…', onAction: () => setProviderEdit({ held: p }) },
+            { id: 'edit', label: 'Edit Provider…', onAction: () => providerDialog.open({ held: p }) },
             { id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) },
           ],
           [p.enabled ? { id: 'disable', label: 'Disable Provider…', onAction: () => setAsk({ kind: 'disable', p }) } : { id: 'enable', label: 'Enable Provider', onAction: () => enable(p) }],
@@ -249,7 +252,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           icon="empty"
           title="No Identity Providers"
           description={readOnly ? 'Declare them under access.auth_providers in the YAML configuration, and apply it' : 'Add an OAuth or OIDC provider, such as Google, so people can sign in with it'}
-          action={readOnly ? undefined : <Button variant="pill" onPress={() => setProviderEdit({ held: null })}>Add Provider…</Button>}
+          action={readOnly ? undefined : <Button variant="pill" onPress={() => providerDialog.open({ held: null })}>Add Provider…</Button>}
         />
       ) : (
         <>
@@ -258,7 +261,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             {all.map((p) => (
               <PropertyRow key={p.id} label={providerLabel(p)} below={providerSubtitle(p)} action={<MenuButton label={`${providerLabel(p)} Menu`} icon="more" sections={providerMenu(p)} />} />
             ))}
-            {!readOnly && <ActionRow icon="add" label="Add Provider…" onPress={() => setProviderEdit({ held: null })} />}
+            {!readOnly && <ActionRow icon="add" label="Add Provider…" onPress={() => providerDialog.open({ held: null })} />}
           </BoxedGroup>
 
           <BoxedGroup
@@ -289,7 +292,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
                         label={`${row.title} Menu`}
                         icon="more"
                         sections={[[
-                          { id: 'edit', label: 'Edit Rule…', onAction: () => setRuleEdit({ held: r }) },
+                          { id: 'edit', label: 'Edit Rule…', onAction: () => ruleDialog.open({ held: r }) },
                           { id: 'delete', label: 'Delete Rule…', onAction: () => setAsk({ kind: 'deleteRule', r }) },
                         ]]}
                       />
@@ -298,7 +301,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
                 />
               );
             })}
-            {!readOnly && <ActionRow icon="add" label="Add Rule…" onPress={() => setRuleEdit({ held: null })} isDisabled={groupList.length === 0} describedBy={groupList.length === 0 ? ruleNote : undefined} />}
+            {!readOnly && <ActionRow icon="add" label="Add Rule…" onPress={() => ruleDialog.open({ held: null })} isDisabled={groupList.length === 0} describedBy={groupList.length === 0 ? ruleNote : undefined} />}
           </BoxedGroup>
 
           <BoxedGroup level={2} title="Preview" caption={preview === null ? 'The groups that the rules give an address. Nothing is saved' : <span role="status">{preview}</span>}>
@@ -337,26 +340,27 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           saved={providerEdit.held}
           stale={providerEdit.stale}
           callbackUrl={callbackUrl}
-          onClose={() => setProviderEdit(null)}
+          onClose={providerDialog.close}
           onSessionExpired={onSessionExpired}
           save={async (form, accept) => {
             const held = providerEdit.held;
             const origin = providerEdit.stale?.origin ?? held;
+            const claim = providerDialog.claim();
             try {
               if (held && origin) await orRefetch(saveAuthProvider(qc, held, updateProviderPatch(form, origin), { seen: origin, accept }), (e) => {
                 const again = rebaseRow(e, origin, 'provider');
                 if (!again) return;
-                setProviderEdit({ held: again.held, stale: again.stale });
+                claim.set({ held: again.held, stale: again.stale });
                 throw new Error(again.text, { cause: e });
               });
               else await createAuthProvider(createProviderRequest(form));
             } catch (e) {
               if (!held || !isGone(e)) throw e;
-              setProviderEdit(null);
+              claim.close();
               failed(e, 'The proxy did not save the provider');
               return;
             }
-            setProviderEdit(null);
+            claim.close();
             toast({ title: held ? `Provider ${form.name.trim()} saved` : `Provider ${form.name.trim()} added` });
             await refetch();
           }}
@@ -368,26 +372,27 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           stale={ruleEdit.stale}
           groups={groupList}
           providers={all}
-          onClose={() => setRuleEdit(null)}
+          onClose={ruleDialog.close}
           onSessionExpired={onSessionExpired}
           save={async (form, accept) => {
             const held = ruleEdit.held;
             const origin = ruleEdit.stale?.origin ?? held;
+            const claim = ruleDialog.claim();
             try {
               if (held && origin) await orRefetch(saveMappingRule(qc, held, ruleRequest(form), { seen: origin, accept }), (e) => {
                 const again = rebaseRow(e, origin, 'rule');
                 if (!again) return;
-                setRuleEdit({ held: again.held, stale: again.stale });
+                claim.set({ held: again.held, stale: again.stale });
                 throw new Error(again.text, { cause: e });
               });
               else await createMappingRule(ruleRequest(form));
             } catch (e) {
               if (!held || !isGone(e)) throw e;
-              setRuleEdit(null);
+              claim.close();
               failed(e, 'The proxy did not save the rule');
               return;
             }
-            setRuleEdit(null);
+            claim.close();
             toast({ title: held ? 'Rule saved' : 'Rule added' });
             await refetch();
           }}

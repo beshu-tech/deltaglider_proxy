@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
 import { ActionRow, BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/BoxedList';
@@ -6,6 +6,7 @@ import { IconButton } from '../kit/Button';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { Callout, DialogStatus, Note, ReadAgain, StaleTicks } from './DialogParts';
+import { useSubmit } from './rowDialog';
 import { useEditTicks } from './rowTicks';
 import { DESTINATION_MERGE } from './secretPrints';
 import type { SectionRead } from '../adminApi';
@@ -44,25 +45,13 @@ function EffectNote({ id, effect }: { id: string; effect: Effect | null }) {
 }
 
 function useSave(save: () => Promise<void>, onSessionExpired: () => void, fallback: string) {
-  const [busy, setBusy] = useState(false);
+  const run = useSubmit();
   const [error, setError] = useState<string | null>(null);
-  // A ref, not state: two presses in one frame both see the old state.
-  const running = useRef(false);
-  const submit = async () => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
+  const submit = () => {
     setError(null);
-    try {
-      await save();
-    } catch (e) {
-      if (isSessionExpired(e)) onSessionExpired();
-      else setError(failureSentence(e, fallback));
-      setBusy(false);
-      running.current = false;
-    }
+    return run.submit(save, (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, fallback))));
   };
-  return { busy, error, setError, submit };
+  return { busy: run.busy, error, setError, submit };
 }
 
 const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
