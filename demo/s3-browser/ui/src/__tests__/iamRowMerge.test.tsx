@@ -63,13 +63,16 @@ const menu = async (name: string) => {
 };
 const bodies = (path: string) => http.callsTo('PUT', path).map((c) => c.body);
 
-test('provider: a field only the other admin changed is kept and the save goes through with no tick', async () => {
+test('provider: a field only the other admin changed is kept, named, and the next save goes through with no tick', async () => {
   const user = userEvent.setup();
   ext();
   await user.click(within(await menu('Google')).getByRole('menuitem', { name: 'Edit Provider…' }));
   const dialog = await screen.findByRole('dialog');
   await user.type(within(dialog).getByRole('textbox', { name: 'Display Name' }), '!');
   other('provider', { scopes: 'openid email groups' });
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await within(dialog).findByText(/Their change stays: Scopes\. Your changes are kept: save again/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('textbox', { name: 'Scopes' })).toHaveValue('openid email groups');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(2));
   expect(bodies(`${EXT}/providers/1`)[1]).toEqual({ display_name: 'Google!' });
@@ -84,7 +87,7 @@ test('provider: a field both admins changed keeps the draft, names the field and
   await user.type(within(dialog).getByRole('textbox', { name: 'Display Name' }), '!');
   other('provider', { display_name: 'Theirs', scopes: 'openid' });
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/Another admin changed this provider after you opened this dialog, so nothing was saved\. Their change stays: Scopes\. You both changed: Display name/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the provider google after you opened this dialog, so nothing was saved\. Their change stays: Scopes\. You both changed: Display name/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Display Name' })).toHaveValue('Google!');
   expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(1);
   const save = within(dialog).getByRole('button', { name: 'Save' });
@@ -106,7 +109,7 @@ test('provider: a typed client secret asks a tick when the row changed, and no v
   expect(await within(dialog).findByText(/You both changed: Client secret/)).toBeInTheDocument();
   expect(dialog.textContent).not.toContain('typed-s3cret');
   expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(1);
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Client secret' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Client secret (a secret)' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(bodies(`${EXT}/providers/1`)).toHaveLength(2));
   expect(bodies(`${EXT}/providers/1`)[1]).toEqual({ client_secret: 'typed-s3cret' });
@@ -119,6 +122,8 @@ test('mapping rule: a change on another field merges; the same field asks a tick
   let dialog = await screen.findByRole('dialog');
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'x');
   other('rule', { group_id: 4 });
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByText(/Their change stays: Group id\. Your changes are kept: save again/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.rule.match_value).toBe('*@co.comx'));
   expect(store.rule.group_id).toBe(4);
@@ -147,10 +152,12 @@ const renameDialog = async (user: ReturnType<typeof userEvent.setup>, to: string
   return dialog;
 };
 
-test('group rename: a field only the other admin changed is kept and the rename goes through', async () => {
+test('group rename: a field only the other admin changed is kept and the next rename goes through', async () => {
   const user = userEvent.setup();
   const dialog = await renameDialog(user, 'platform');
   other('group', { description: 'Theirs' });
+  await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+  expect(await within(dialog).findByText(/Their change stays: Description\. Your changes are kept: save again/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
   await waitFor(() => expect(store.group).toMatchObject({ name: 'platform', description: 'Theirs' }));
   expect(http.callsTo('PUT', `${GROUPS}/3`)).toHaveLength(2);

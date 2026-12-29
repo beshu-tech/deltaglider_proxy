@@ -1,3 +1,4 @@
+import type { MergeOptions } from './settingWrite';
 // Pure logic of Settings › External Authentication on the new interface: provider and rule forms, their requests, and the words of each change. No React, no I/O.
 import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule, ProviderTestForm } from '../adminApi';
 import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy } from '../providerSecret';
@@ -98,6 +99,11 @@ export function updateProviderPatch(f: ProviderForm, saved: AuthProvider): Recor
   }
   if (f.clientSecret) patch.client_secret = f.clientSecret;
   return patch;
+}
+
+/** The provider that an Edit saves: `from` with the fields the form changed (the merge row of the dialog). */
+export function providerRowOf(f: ProviderForm, from: AuthProvider): AuthProvider {
+  return { ...from, ...updateProviderPatch(f, from) };
 }
 
 /** The form as a test sends it: unsaved values; a blank secret keeps the stored one. */
@@ -260,6 +266,13 @@ export function ruleRequest(f: RuleForm) {
   };
 }
 
+/** The rule that an Edit saves: `from` with the fields the form changed (the merge row of the dialog). */
+export function ruleRowOf(f: RuleForm, from: MappingRule, groups: IamGroup[]): MappingRule {
+  const [now, was] = [ruleRequest(f), ruleRequest(ruleFormOf(from, groups))];
+  const changed = Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k as keyof typeof was]));
+  return { ...from, ...Object.fromEntries(changed) };
+}
+
 export function previewText(groups: string[]): string {
   return groups.length === 0 ? 'No rule matches this address' : `This address gets ${groups.length === 1 ? 'the group' : 'the groups'} ${groups.join(', ')}`;
 }
@@ -274,3 +287,9 @@ export function identityRow(i: ExternalIdentity, providers: AuthProvider[]): { t
   const when = i.last_login ? ` · Last sign-in ${formatDate(`${i.last_login}Z`)}` : '';
   return { title: i.email || i.external_sub, subtitle: `With ${p ? providerLabel(p) : 'a deleted provider'}${when}` };
 }
+
+export const PROVIDER_MERGE: MergeOptions = {
+  derived: ['extra_config_refused', 'sign_in_blocked'],
+  isSecret: (path) => path === 'client_secret',
+  labels: { issuer_url: 'Issuer URL', client_id: 'Client ID', extra_config: 'Network setting' },
+};

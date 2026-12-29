@@ -243,7 +243,7 @@ test('Edit Connection: the PUT keeps the stored secret, and a refusal shows in t
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: false, error: 'aws-dr failed its connection probe — credentials rejected (nothing was changed)' }, 400));
   screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
   await user.click(await screen.findByRole('button', { name: 'Edit Connection…' }));
-  const dialog = screen.getByRole('dialog', { name: 'Edit Connection of aws-dr' });
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Connection of aws-dr' });
   const region = within(dialog).getByRole('textbox', { name: 'Region' });
   await user.clear(region);
   await user.type(region, 'eu-central-1');
@@ -306,9 +306,10 @@ test('Add Backend: the form-dialog style; Add Backend waits for a valid form; an
 
 test('Edit Connection: focus starts on the first field, and Save waits for a valid connection', async () => {
   const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/config/section/storage', () => new Response(JSON.stringify(STORAGE), { headers: { 'content-type': 'application/json', etag: '"v1"' } }));
   screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
   await user.click(await screen.findByRole('button', { name: 'Edit Connection…' }));
-  const dialog = screen.getByRole('dialog', { name: 'Edit Connection of aws-dr' });
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Connection of aws-dr' });
   expect(within(dialog).getByRole('textbox', { name: 'Endpoint' })).toHaveFocus();
   const save = within(dialog).getByRole('button', { name: 'Save' });
   expect(save).toBeEnabled();

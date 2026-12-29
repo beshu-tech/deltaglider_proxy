@@ -10,10 +10,10 @@ import { renderWithQuery } from '../test/render';
 const API = '/_/api/admin/ext-auth';
 const GOOGLE = {
   id: 1, name: 'google', provider_type: 'oidc', enabled: true, priority: 0, display_name: 'Google', client_id: 'cid',
-  client_secret: '****', issuer_url: 'https://accounts.google.com', scopes: 'openid email', extra_config: {}, created_at: '', updated_at: '',
+  client_secret: '****', issuer_url: 'https://accounts.google.com', scopes: 'openid email', extra_config: {}, created_at: '', updated_at: '', version: 'p1',
 };
-const OKTA = { ...GOOGLE, id: 2, name: 'okta', display_name: 'Okta', enabled: false };
-const RULE = { id: 7, provider_id: 1, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@co.com', group_id: 3, created_at: '' };
+const OKTA = { ...GOOGLE, id: 2, name: 'okta', display_name: 'Okta', enabled: false, version: 'o1' };
+const RULE = { id: 7, provider_id: 1, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@co.com', group_id: 3, created_at: '', version: 'r1' };
 const ENG = { id: 3, name: 'engineering', description: '', permissions: [], member_ids: [], created_at: '' };
 const ALICE = { id: 1, user_id: 9, provider_id: 1, external_sub: 'sub-1', email: 'alice@co.com', created_at: '' };
 
@@ -115,6 +115,7 @@ test('a save the server refuses (422) stays in the dialog with its reason', asyn
   view();
   await user.click(within(await menu('Google')).getByRole('menuitem', { name: 'Edit Provider…' }));
   const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Display Name' }), '!');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(/allow_local/);
 });
@@ -223,7 +224,7 @@ test('Sync Groups reports the counts', async () => {
   expect(await screen.findByText('Groups synced: 2 users updated, 3 memberships changed')).toBeInTheDocument();
 });
 
-test('a provider and a rule: Save and Delete send the version of the row, and a stale one says how to go on', async () => {
+test('a provider and a rule: Save and Delete send the version of the row, and a stale one keeps the draft and says to save again', async () => {
   const STALE = json({ error: 'stale_version', message: 'changed' }, 409);
   for (const path of [`${API}/providers/1`, `${API}/mappings/7`]) for (const method of ['PUT', 'DELETE']) http.on(method, path, STALE);
   http.on('GET', `${API}/providers`, json([{ ...GOOGLE, version: 'p1' }, OKTA]));
@@ -237,9 +238,11 @@ test('a provider and a rule: Save and Delete send the version of the row, and a 
   for (const { row, noun, save, path, version } of rows) {
     await user.click(within(await menu(row)).getByRole('menuitem', { name: `Edit ${noun}…` }));
     const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByRole('textbox', { name: noun === 'Rule' ? 'Value' : 'Display Name' }), '!');
     await user.click(within(dialog).getByRole('button', { name: save }));
-    expect(await within(dialog).findByText(/Close the dialog and open it again/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/nothing was saved\. Your changes are kept: save again/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await user.click(within(await screen.findByRole('alertdialog', { name: 'Discard Your Input?' })).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await user.click(within(await menu(row)).getByRole('menuitem', { name: `Delete ${noun}…` }));
     const ask = await screen.findByRole('alertdialog');
@@ -266,6 +269,7 @@ test('a provider and a rule that another admin deleted: Save and Delete say so b
       return screen.findByRole('dialog');
     };
     const dialog = await edit();
+    await user.type(within(dialog).getByRole('textbox', { name: noun === 'Rule' ? 'Value' : 'Display Name' }), '!');
     http.on('GET', list, json(left));
     await user.click(within(dialog).getByRole('button', { name: save }));
     expect(await screen.findByText(new RegExp(`^${text}`))).toBeInTheDocument();

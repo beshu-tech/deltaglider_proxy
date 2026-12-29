@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { useRowDialog } from './rowDialog';
 import { Link } from 'react-aria-components';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   backendHealthSentence,
   ConfigConflictError,
@@ -9,6 +9,7 @@ import {
   getSectionVersioned,
   probeBackend,
   type BackendInfo,
+  type SectionRead,
 } from '../adminApi';
 import { applySection, dryRunSection, sectionApplyErrorText } from '../applySection';
 import { backendKind } from '../backendSummary';
@@ -46,7 +47,11 @@ import {
   nameList,
   reachability,
   removeBlockedReason,
+  backendWireEntry,
+  CONNECTION_MERGE,
+  type BackendEntry,
 } from './backendsView';
+import { byName, openRow, readRowAgain, saveRow, sectionListTarget, type EditBase, type RowWrite } from './settingWrite';
 import { withParams } from '../nextUi';
 import { OPAQUE_ETAG_WORDS } from './bucketsView';
 import { leafCaption, settingsHref } from './settingsNav';
@@ -140,6 +145,16 @@ export function BackendsList({ navigate, onSessionExpired }: PageProps) {
   );
 }
 
+const CONNECTION_CHANGED = 'The storage configuration changed in another tab or by another admin, so nothing was saved';
+/** Edit Connection: one entry of the storage section's `backends`, written with If-Match. */
+const CONNECTION_WRITE = (qc: QueryClient): RowWrite<BackendEntry, SectionRead<unknown> | null> => ({
+  ...CONNECTION_MERGE,
+  target: sectionListTarget<BackendEntry[], { backends?: BackendEntry[] } | null>(qc, 'storage', (body) => body?.backends ?? [], (backends) => ({ backends })),
+  noun: 'backend',
+  changed: CONNECTION_CHANGED,
+  write: (cur, base, merged) => base.withRow(cur, backendWireEntry(merged)),
+});
+
 /** Settings › Backends › one backend: Health, Connection, Routing, Encryption, Remove. */
 export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
   const toast = useToast();
@@ -148,10 +163,8 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const { backends, origins, buckets } = useBackendData(onSessionExpired);
   const config = useAdminConfig({ onSessionExpired });
   const [testing, setTesting] = useState(false);
-  const editDialog = useRowDialog<true>();
+  const editDialog = useRowDialog<{ edit: EditBase<BackendEntry, SectionRead<unknown> | null> }>();
   const editing = editDialog.state;
-  // The save holds the onSaved of the render it started in: this claim is of the session that was open then.
-  const editClaim = editDialog.claim();
   const [removing, setRemoving] = useState(false);
   const [encrypting, setEncrypting] = useState<'change' | 'rotate' | null>(null);
   const [proposal, setProposal] = useState<{ buckets: string[]; transition: ReencryptTransition } | null>(null);
@@ -172,6 +185,16 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
     else toast({ title: failureText(e, fallback) });
+  };
+  // Edit Connection opens on a read of the storage section: the save merges onto it and sends its version.
+  const openConnection = async () => {
+    try {
+      const edit = openRow(await CONNECTION_WRITE(qc).target.load(), byName<BackendEntry>(name), {});
+      if (edit && edit.origin.row.type === 's3') editDialog.open({ edit });
+      else toast({ title: `The backend ${name} is not an S3 backend in the storage configuration. Reload the page` });
+    } catch (e) {
+      failed(e, 'The storage configuration did not load');
+    }
   };
   const currentDefault = backends.data?.default_backend;
   // One field, one validated write: it applies at once, and a refusal puts the switch back.
@@ -380,7 +403,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
             )}
             <ActionRow
               label="Edit Connection…"
-              onPress={() => editDialog.open(true)}
+              onPress={() => void openConnection()}
               isDisabled={Boolean(envDefault)}
               describedBy={envDefault ? editReasonId : undefined}
             />
@@ -447,14 +470,21 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
 
       {editing && (
         <EditConnectionDialog
-          backend={b}
+          edit={editing.edit}
           onCancel={editDialog.close}
           onSessionExpired={onSessionExpired}
-          onSaved={(answer) => {
-            editClaim.close();
+          save={async (draft, ticks) => {
+            const claim = editDialog.claim();
+            const answer = await saveRow(CONNECTION_WRITE(qc), editing.edit, draft, ticks, (edit) => claim.set({ edit }));
+            await qc.invalidateQueries({ queryKey: qk.backends.list() });
+            claim.close();
             toast({ title: 'Connection saved' });
-            page.report(answer);
+            if (answer) page.report(answer);
             void refresh();
+          }}
+          reread={(draft) => {
+            const claim = editDialog.claim();
+            return readRowAgain(CONNECTION_WRITE(qc), editing.edit, draft, (edit) => claim.set({ edit }));
           }}
         />
       )}

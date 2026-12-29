@@ -1,3 +1,4 @@
+import type { MergeOptions } from './settingWrite';
 // Pure logic of Settings › Backends (src/next/BackendsPage.tsx): words, states and the one connection write body.
 import type { BackendCapabilityVerdict, BackendEncryptionSummary, BackendHealthEntry, BackendInfo } from '../adminApi';
 import { backendKind } from '../backendSummary';
@@ -127,33 +128,36 @@ export function connectionErrors(c: S3Connection, storedKeyId: string): Partial<
   return out;
 }
 
+/** One entry of the storage section's `backends` list, as its GET gives it (the secret is null there). */
+export type BackendEntry = { name: string; [field: string]: unknown };
+
+/** The connection fields of a section entry, as `connectionOf` gives them. */
+export function entryConnection(e: BackendEntry): S3Connection {
+  const text = (v: unknown) => (typeof v === 'string' ? v : null);
+  return connectionOf({ endpoint: text(e.endpoint), region: text(e.region), force_path_style: typeof e.force_path_style === 'boolean' ? e.force_path_style : null, access_key_id: text(e.access_key_id) ?? undefined });
+}
+
 /**
- * The storage-section PUT body that changes one S3 backend's connection.
- * The section PUT replaces the `backends` list as a whole, so the body is
- * the section's own list (from its GET) with every entry as it is and only
- * the target's connection fields set. An empty secret is left out: the
- * server keeps the stored secret of an unchanged key id. Throws when the
- * target is not in the section or is not S3 (a stale page).
+ * The entry that Edit Connection saves: `from` with each connection field
+ * that the form changed. An empty secret stays null: the server keeps the
+ * stored secret of an unchanged key id.
  */
-export function connectionSectionBody(
-  name: string,
-  storage: { backends?: Array<Record<string, unknown>> },
-  c: S3Connection,
-): { backends: Array<Record<string, unknown>> } {
-  const list = storage.backends ?? [];
-  const entry = list.find((b) => b.name === name);
-  if (!entry) throw new Error(`Backend "${name}" is not in the storage configuration. Reload the page.`);
-  if (entry.type !== 's3') throw new Error(`Backend "${name}" is not an S3 backend.`);
-  const next: Record<string, unknown> = {
-    ...entry,
-    endpoint: c.endpoint.trim() || null,
-    region: c.region.trim(),
-    force_path_style: c.forcePathStyle,
-    access_key_id: c.accessKeyId.trim(),
-  };
-  delete next.secret_access_key;
-  if (c.secretAccessKey) next.secret_access_key = c.secretAccessKey;
-  return { backends: list.map((b) => (b === entry ? next : b)) };
+export function connectionRowOf(c: S3Connection, from: BackendEntry): BackendEntry {
+  const was = entryConnection(from);
+  const out: BackendEntry = { ...from };
+  if (c.endpoint.trim() !== was.endpoint.trim()) out.endpoint = c.endpoint.trim() || null;
+  if (c.region.trim() !== was.region.trim()) out.region = c.region.trim();
+  if (c.forcePathStyle !== was.forcePathStyle) out.force_path_style = c.forcePathStyle;
+  if (c.accessKeyId.trim() !== was.accessKeyId.trim()) out.access_key_id = c.accessKeyId.trim();
+  if (c.secretAccessKey) out.secret_access_key = c.secretAccessKey;
+  return out;
+}
+
+/** The entry as the section PUT sends it: no null secret (absent keeps the stored one). */
+export function backendWireEntry(e: BackendEntry): BackendEntry {
+  const out = { ...e };
+  if (out.secret_access_key == null) delete out.secret_access_key;
+  return out;
 }
 
 /** A new backend's name: the shared name rule (`configNameError`), then a name in use. No final period. */
@@ -163,3 +167,8 @@ export function backendNameError(name: string, existing: string[]): string | und
   if (existing.includes(name)) return `A backend named “${name}” exists`;
   return undefined;
 }
+
+export const CONNECTION_MERGE: MergeOptions = {
+  isSecret: (p) => p === 'secret_access_key',
+  labels: { endpoint: 'Endpoint', region: 'Region', force_path_style: 'Path-Style URLs', access_key_id: 'Access Key ID', secret_access_key: 'Secret Access Key' },
+};

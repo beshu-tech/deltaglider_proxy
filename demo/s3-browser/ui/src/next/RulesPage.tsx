@@ -54,7 +54,7 @@ import { FilterField } from './ListParts';
 import { leafCaption, ruleHref, settingsHref, verifyHref } from './settingsNav';
 import { VerifyPage } from './VerifyPage';
 import { verifyInQuery } from './verifyPageView';
-import { editWrite, EditGoneError, ListChangedError, openEdit, rebaseEdit, rebaseOnto, RowBase, sectionListTarget, throwIfRefused, writeList, type EditBase, type Tick, type Versioned } from './settingWrite';
+import { byName, EditGoneError, ListChangedError, openEdit, readRowAgain, RowBase, saveRow, sectionListTarget, throwIfRefused, writeList, type EditBase, type RowWrite, type Tick, type Versioned } from './settingWrite';
 import { useRowDialog } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { withParams } from '../nextUi';
@@ -234,17 +234,15 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   };
 
   const target = sectionListTarget<Rule[], StorageSectionBody | null>(qc, 'storage', (body) => stored((body?.[kind] as Section | undefined)?.rules), (list) => ({ [kind]: { rules: list } }) as StorageSectionBody);
+  const rowWrite: RowWrite<Rule, Read> = { target, noun: 'rule', changed: DIALOG_CHANGED, write: (cur, base, merged) => withRule(cur, base.row, merged) };
   /** A dialog save: a change elsewhere keeps the dialog open, with its effect shown again on the fresh list; the user saves again. */
-  const saveInDialog = async (base: Versioned<Rule[], Read>, change: (cur: Rule[]) => Rule[] | null, saved: string, rebase?: (refusal: Error) => Promise<string | null>): Promise<void> => {
+  const saveInDialog = async (base: Versioned<Rule[], Read>, change: (cur: Rule[]) => Rule[] | null, saved: string): Promise<void> => {
     const run = queue.current.then(async () => {
       const answer = await writeList(target, base, change).catch((e: unknown) => {
         if (e instanceof ListChangedError || e instanceof EditGoneError) return e;
         throw e;
       });
       await done();
-      // Edit takes its next base from the read of the refusal, keeps its draft and keeps the other admin's changes.
-      const text = answer instanceof Error && rebase ? await rebase(answer) : null;
-      if (text) throw new Error(text, { cause: answer });
       if (answer instanceof ListChangedError) throw new Error(CHANGED);
       if (answer instanceof EditGoneError) {
         toast({ title: GONE });
@@ -438,7 +436,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
 
   // A rule named in the URL opens its editor; Add and Duplicate are local.
   const wanted = ruleInQuery(search, kind);
-  const urlBase = !wanted ? null : opened?.row.name === wanted ? opened : RowBase.of<Rule, Read>({ value: rules, version: data }, wanted);
+  const urlBase = !wanted ? null : opened?.row.name === wanted ? opened : RowBase.of<Rule, Read>({ value: rules, version: data }, byName(wanted));
   if (opened !== urlBase) setOpened(urlBase);
   const urlRule = urlBase?.row ?? null;
   const editing: Edit = edit ?? (urlBase ? { base: openEdit(urlBase) } : null);
@@ -456,22 +454,29 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       if (claim.live()) closeEdit();
       return;
     }
-    // The draft merged onto the dialog's base, sent with the version of that base (never the page's).
-    const { base, merged } = editWrite(ed, rule, ticks);
-    await saveInDialog(base.list, (cur) => withRule(cur, base.row, merged), `Rule ${rule.name} saved`, async (refusal) => {
-      const again = await rebaseEdit(ed, refusal, rule, 'rule', DIALOG_CHANGED);
-      if (again) claim.set({ base: again.edit });
-      return again?.text ?? null;
+    // The one row save: the draft merged onto the dialog's base, sent with the version of that base (never the page's).
+    const run = queue.current.then(async () => {
+      try {
+        page.report(await saveRow(rowWrite, ed, rule, ticks, (base) => claim.set({ base })));
+      } catch (e) {
+        if (e instanceof Error && (e.cause instanceof ListChangedError || e.cause instanceof EditGoneError)) throw e;
+        if (e instanceof ListChangedError) throw new Error(CHANGED, { cause: e });
+        if (e instanceof EditGoneError) return void toast({ title: GONE });
+        throw e;
+      } finally {
+        await done();
+      }
+      toast({ title: `Rule ${rule.name} saved` });
     });
+    queue.current = run.catch(() => undefined);
+    await run;
     if (claim.live()) closeEdit();
   };
   const reread = async (draft: Rule): Promise<string | null> => {
     const ed = editing?.base;
     if (!ed) return null;
     const claim = dialog.claim();
-    const again = await rebaseOnto(ed, await target.load().catch(() => undefined), draft, 'rule', DIALOG_CHANGED);
-    if (again) claim.set({ base: again.edit });
-    return again?.text ?? null;
+    return readRowAgain(rowWrite, ed, draft, (base) => claim.set({ base }));
   };
   const closeEdit = () => {
     dialog.close();

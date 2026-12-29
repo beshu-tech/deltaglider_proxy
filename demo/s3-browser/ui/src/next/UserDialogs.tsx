@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useSubmit } from './rowDialog';
+import { useEditTicks } from './rowTicks';
+import type { EditBase, Tick } from './settingWrite';
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
 import { effectiveActions, isPrefixScoped, reconcileActionsForScope } from '../components/permissionActions';
 import { getConditionArray, getConditionValue, otherConditions, setConditionArray, setConditionValue } from '../components/permissionConditions';
@@ -43,7 +45,7 @@ import {
   type NewUserForm,
 } from './usersView';
 import { useCopy, useSaveText } from './useObjectActions';
-import { Callout, DialogStatus, Note } from './DialogParts';
+import { Callout, DialogStatus, MergeParts, Note } from './DialogParts';
 import { clientEndpoint, clientSnippets, maskedText, type ClientId } from './clientSnippets';
 
 export interface CreatedKeys {
@@ -368,10 +370,12 @@ function actionsOf(checked: string[]): string[] {
  * sentence of what it grants, and the conditions (collapsed). `save` writes
  * it; `onRemove` (edit only) removes it.
  */
-export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemove, onSessionExpired }: {
+export function PermissionRuleDialog({ subject, edit, save, reread, onCancel, onRemove, onSessionExpired }: {
   subject: string;
-  initial: IamPermission | null;
-  save: (rule: IamPermission) => Promise<void>;
+  /** The rule's edit; null: a new rule. */
+  edit: EditBase<IamPermission, string | null> | null;
+  save: (rule: IamPermission, ticks: readonly Tick[]) => Promise<void>;
+  reread: (draft: IamPermission) => Promise<string | null>;
   onCancel: () => void;
   onRemove?: () => void;
   onSessionExpired: () => void;
@@ -380,6 +384,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
   const actionsLabel = useId();
   const resNote = useId();
   const buckets = useBucketNames();
+  const initial = edit?.from ?? null;
   const [effect, setEffect] = useState<'Allow' | 'Deny'>(initial?.effect === 'Deny' ? 'Deny' : 'Allow');
   const [resources, setResources] = useState<string[]>(initial && initial.resources.length > 0 ? initial.resources : ['']);
   const [actions, setActions] = useState<string[]>(initial?.actions ?? []);
@@ -387,12 +392,22 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
   const [ipText, setIpText] = useState(() => getConditionValue(initial?.conditions, 'IpAddress', 'aws:SourceIp'));
   // The classic editor's model: "" (list from the bucket root) is a switch, the other prefixes are rows.
   const [prefixes, setPrefixes] = useState(() => parseRowsArray(getConditionArray(initial?.conditions, 'StringLike', 's3:prefix')));
+  // After a rebase: the form shows the rule that the save writes.
+  const show = (r: IamPermission) => {
+    setEffect(r.effect === 'Deny' ? 'Deny' : 'Allow');
+    setResources(r.resources.length > 0 ? r.resources : ['']);
+    setActions(r.actions);
+    setConditions(r.conditions);
+    setIpText(getConditionValue(r.conditions, 'IpAddress', 'aws:SourceIp'));
+    setPrefixes(parseRowsArray(getConditionArray(r.conditions, 'StringLike', 's3:prefix')));
+  };
   const run = useSubmit();
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
 
   const scoped = isPrefixScoped(resources);
   const rule: IamPermission = { id: 0, effect, actions, resources, ...(conditions && Object.keys(conditions).length > 0 ? { conditions } : {}) };
+  const ticks = useEditTicks(edit, rule, {}, show);
   const { patterns, complete } = ruleProblems(rule);
   const valid = complete && patterns.length === 0;
   const unknown = unknownBucketWarnings(resources, buckets);
@@ -414,7 +429,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
     if (!valid) return;
     setError(null);
     await run.submit(
-      () => save(rule),
+      () => save(rule, ticks.ticks),
       (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, 'The proxy did not save the rule'))),
     );
   };
@@ -425,7 +440,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
       title={initial ? 'Edit Permission Rule' : 'Add Permission Rule'}
       onEscape={onCancel}
       cancel={{ label: 'Cancel', onPress: onCancel }}
-      action={{ label: initial ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
+      action={{ label: initial ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid || ticks.waits, isPending: busy }}
     >
       <BoxedGroup caption={effect === 'Deny' ? 'A deny rule wins over an allow rule' : undefined}>
         <div className="kit-row">
@@ -553,6 +568,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
           <ActionRow label="Remove Rule" destructive onPress={onRemove} />
         </BoxedGroup>
       )}
+      <MergeParts ticks={ticks} reread={() => reread(rule)} onText={setError} />
       <DialogStatus busy={busy} busyText="Saving the rule…" error={error} />
     </ActionDialog>
   );

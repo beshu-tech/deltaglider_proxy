@@ -2,7 +2,7 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { createGroup, deleteGroup, getGroups, ConfigConflictError, type IamGroup, type IamPermission } from '../adminApi';
+import { createGroup, deleteGroup, type IamGroup, type IamPermission } from '../adminApi';
 import { isStaleVersion, unchecked, type RowRef } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
@@ -12,7 +12,7 @@ import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { rebaseRow, saveGroup, type StaleRow } from '../queries/rowWrites';
+import { iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, saveGroup } from '../queries/rowWrites';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
 import { listCount } from '../utils';
@@ -43,12 +43,12 @@ import {
 import { FilterField } from './ListParts';
 import { filterItems } from '../masterDetailFilter';
 import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
-import type { ListTarget } from './settingWrite';
+import { byId, bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { leafCaption, settingsHref } from './settingsNav';
 import { PermissionRuleDialog } from './UserDialogs';
 import { useRowDialog } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
-import { ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
+import { ruleActionsText, ruleIndex, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
 import { WriteBanner } from './WriteBanner';
 import TruncatedName from '../components/TruncatedName';
 
@@ -317,29 +317,10 @@ function DescriptionRow({ stored, setting, isDisabled, onStart }: { stored: stri
   );
 }
 
-const REOPEN = 'The group changed after you opened this dialog, so nothing was saved. Close the dialog and open it again to see the current values';
+const CHANGED = 'It changed in another tab or by another admin, so nothing was saved';
 
-// The rule as it was when its dialog opened (null: a new rule).
-type RuleEdit = { held: IamPermission | null } | null;
-
-/** The rules of a group as a list write, with the version of the group. */
-function rulesTarget(qc: QueryClient, groupId: number): ListTarget<IamPermission[]> {
-  return {
-    load: async () => {
-      const g = (await getGroups()).find((x) => x.id === groupId);
-      if (!g) throw new Error('The group was deleted');
-      return { value: g.permissions, version: g.version };
-    },
-    put: async (perms, version) => {
-      try {
-        await saveGroup(qc, { id: groupId, version }, { permissions: perms });
-      } catch (e) {
-        throw isStaleVersion(e) ? new ConfigConflictError('The group changed', null) : e;
-      }
-    },
-    same: sameRules,
-  };
-}
+// A rule dialog: its edit, or null for a new rule.
+type RuleEdit = { edit: EditBase<IamPermission, string | null> | null } | null;
 
 /** Settings › Groups › one group: Group, Permissions, Members, Delete. */
 export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
@@ -358,8 +339,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const ruleDialog = useRowDialog<NonNullable<RuleEdit>>();
   const ruleEdit = ruleDialog.state;
   const [adding, setAdding] = useState(false);
-  // The group as it is stored now; `stale` after a refused save: the group as the dialog opened.
-  const renameDialog = useRowDialog<{ held: IamGroup; stale?: StaleRow<IamGroup> }>();
+  const renameDialog = useRowDialog<{ edit: EditBase<IamGroup, string | null> }>();
   const renaming = renameDialog.state;
   const [deleting, setDeleting] = useState(false);
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
@@ -414,8 +394,10 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const others = nonMembersOf(group, userList);
   const subject = `Members of ${group.name}`;
   const done = () => refetchIam(qc);
-  const target = rulesTarget(qc, group.id);
-  const seen = { value: group.permissions, version: group.version };
+  const target = permissionsTarget(qc, 'group', group.id);
+  const seen = permissionsRead(group);
+  const ruleWrite: RowWrite<IamPermission, string | null> = { target, noun: 'rule', changed: CHANGED, write: (cur, base, merged) => withRule(cur, base.index, merged) };
+  const renameWrite: RowWrite<IamGroup, string | null> = { target: iamRowTarget(qc, 'group', group.id), noun: 'group', changed: CHANGED };
   const conflictText = `This change is not saved: the permission rules of ${group.name} changed in another tab or by another admin`;
 
   const removeRule = async (held: IamPermission) => {
@@ -506,7 +488,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
 
       <BoxedGroup level={2} title="Group">
         <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = group; }} isDisabled={readOnly} />
-        {!readOnly && <ActionRow label="Rename Group…" onPress={() => renameDialog.open({ held: group })} />}
+        {!readOnly && <ActionRow label="Rename Group…" onPress={() => { const edit = openRow(iamRowRead('group', group), byId(group.id), {}); if (edit) renameDialog.open({ edit }); }} />}
       </BoxedGroup>
 
       <BoxedGroup level={2} title="Permissions" caption={group.permissions.some((p) => p.effect === 'Deny') ? 'A deny rule wins over an allow rule' : 'Every member gets these rules, added to its own'}>
@@ -520,12 +502,12 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
               leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
               title={<span className="kit-mono">{where}</span>}
               subtitle={ruleActionsText(p)}
-              onPress={() => ruleDialog.open({ held: p })}
+              onPress={() => ruleDialog.open({ edit: openRow(seen, bySlot(i), {}) })}
               isDisabled={readOnly}
             />
           );
         })}
-        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => ruleDialog.open({ held: null })} />}
+        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => ruleDialog.open({ edit: null })} />}
       </BoxedGroup>
 
       {members.length > 0 && <FilterField label="Filter members" value={memberQ} onChange={setMemberQ} />}
@@ -568,52 +550,60 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       {ruleEdit && (
         <PermissionRuleDialog
           subject={subject}
-          initial={ruleEdit.held}
+          edit={ruleEdit.edit}
           onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
-          onRemove={ruleEdit.held === null ? undefined : () => void removeRule(ruleEdit.held as IamPermission)}
-          save={async (rule) => {
-            const held = ruleEdit.held;
+          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<IamPermission, string | null>).origin.row) : undefined}
+          save={async (rule, ticks) => {
+            const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();
-            const edit = (cur: IamPermission[]) => {
-              const at = held === null ? null : ruleIndex(cur, held);
-              return at === -1 ? null : withRule(cur, at, rule);
-            };
-            const ok = await page.list(target, seen, edit, { failText: 'The proxy did not save the rule', conflictText, done, inDialog: true });
+            if (!ed) {
+              const ok = await page.list(target, seen, (cur) => withRule(cur, null, rule), { failText: 'The proxy did not save the rule', conflictText, done, inDialog: true });
+              claim.close();
+              if (ok) toast({ title: 'Permission rule added' });
+              return;
+            }
+            try {
+              await saveRow(ruleWrite, ed, rule, ticks, (edit) => claim.set({ edit }));
+            } catch (e) {
+              if (page.settleGone(e, 'The proxy did not save the rule')) return claim.close();
+              throw e;
+            }
+            await done();
             claim.close();
-            if (ok) toast({ title: held === null ? 'Permission rule added' : 'Permission rule saved' });
+            toast({ title: 'Permission rule saved' });
+          }}
+          reread={async (draft) => {
+            const ed = ruleEdit.edit;
+            const claim = ruleDialog.claim();
+            return ed ? readRowAgain(ruleWrite, ed, draft, (edit) => claim.set({ edit })) : null;
           }}
         />
       )}
       {adding && <AddMembersDialog group={group} users={others} onClose={() => setAdding(false)} onSessionExpired={onSessionExpired} add={(ids) => addMembers(ids, true)} />}
       {renaming && (
         <RenameGroupDialog
-          group={renaming.held}
-          stale={renaming.stale}
+          edit={renaming.edit}
           groups={groups.data}
           onClose={renameDialog.close}
           onSessionExpired={onSessionExpired}
-          rename={async (next, accept) => {
-            const origin = renaming.stale?.origin ?? renaming.held;
+          rename={async (next, draft, ticks) => {
             const claim = renameDialog.claim();
             try {
-              await saveGroup(qc, renaming.held, { name: next }, { seen: origin, accept });
+              await saveRow(renameWrite, renaming.edit, draft, ticks, (edit) => claim.set({ edit }));
             } catch (e) {
               if (page.settleGone(e, 'The proxy did not rename the group')) return claim.close();
-              const again = rebaseRow(e, origin, 'group');
-              if (again) {
-                claim.set({ held: again.held, stale: again.stale });
-                throw new Error(again.text, { cause: e });
-              }
-              if (!isStaleVersion(e)) throw e;
-              void refetchIam(qc);
-              throw new Error(REOPEN, { cause: e });
+              throw e;
             }
             await refetchIam(qc);
             const live = claim.live();
             claim.close();
             toast({ title: `Group renamed to ${next}` });
             if (live) navigate(groupHref(next), { replace: true });
+          }}
+          reread={(draft) => {
+            const claim = renameDialog.claim();
+            return readRowAgain(renameWrite, renaming.edit, draft, (edit) => claim.set({ edit }));
           }}
         />
       )}

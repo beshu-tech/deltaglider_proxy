@@ -5,7 +5,7 @@ import { ActionRow, BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } fr
 import { IconButton } from '../kit/Button';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { Callout, DialogStatus, Note, ReadAgain, StaleTicks } from './DialogParts';
+import { Callout, DialogStatus, MergeParts, Note } from './DialogParts';
 import { useSubmit } from './rowDialog';
 import { useEditTicks } from './rowTicks';
 import { DESTINATION_MERGE } from './secretPrints';
@@ -91,20 +91,11 @@ export function DestinationDialog({ edit, ctx, save, reread, onClose, onSessionE
   const valid = Object.keys(errors).length === 0;
   const next = destinationOf(form);
   // A field that both admins changed asks a tick, given against the current base, before the save replaces the other admin's value.
-  const ticks = useEditTicks(edit, next, DESTINATION_MERGE);
+  const ticks = useEditTicks(edit, next, DESTINATION_MERGE, (row) => setForm(destinationFormOf(row, others)));
   // The effect of what the save writes: the draft merged onto the base.
   const effect = valid ? destinationEffect(held, ticks.merged, ctx) : null;
-  const waitsTick = ticks.waits || ticks.noBase;
+  const waitsTick = ticks.waits;
   const s = useSave(() => save(next, ticks.ticks), onSessionExpired, 'The proxy did not save the destination');
-  const [reading, setReading] = useState(false);
-  const readAgain = async () => {
-    setReading(true);
-    try {
-      s.setError(await reread(next));
-    } finally {
-      setReading(false);
-    }
-  };
   const set = <K extends keyof DestinationForm>(k: K, field?: DestinationField) => (value: DestinationForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (field) touch(field);
@@ -238,8 +229,7 @@ export function DestinationDialog({ edit, ctx, save, reread, onClose, onSessionE
         <TextAreaRow label="Exclude" help={bad(err('exclude')) ?? 'A key that matches an exclude pattern is never sent'} mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(err('exclude'))} />
       </BoxedGroup>
       <EffectNote id={warning} effect={effect} />
-      <StaleTicks conflicts={ticks.conflicts} ticked={ticks.paths} onChange={ticks.setPaths} />
-      {ticks.noBase && <ReadAgain onPress={() => void readAgain()} isPending={reading} />}
+      <MergeParts ticks={ticks} reread={() => reread(next)} onText={s.setError} />
       <DialogStatus busy={s.busy} busyText="Saving the destination…" error={s.error} />
     </ActionDialog>
   );

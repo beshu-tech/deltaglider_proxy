@@ -130,7 +130,7 @@ const SCREENS: Screen[] = [
   },
   {
     page: 'Settings > External Authentication > Add Provider',
-    open: () => void render(<ProviderDialog saved={null} callbackUrl="https://dgp.example/cb" save={vi.fn()} {...BASE} />),
+    open: () => void render(<ProviderDialog edit={null} callbackUrl="https://dgp.example/cb" save={vi.fn()} reread={vi.fn()} {...BASE} />),
     fields: [
       ['Issuer URL', 0, 'https://accounts.google.com'],
       ['Client ID', 0, '123456.apps.googleusercontent.com'],

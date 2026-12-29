@@ -7,8 +7,10 @@ import { BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { METHODS } from '../schemas/admissionSchema';
-import { blockOf, ruleChange, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Setting, type Signed } from './admissionView';
-import { Callout, DialogStatus } from './DialogParts';
+import { ADMISSION_ROW_MERGE, blockOf, ruleChange, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Setting, type Signed } from './admissionView';
+import { Callout, DialogStatus, MergeParts } from './DialogParts';
+import { useEditTicks } from './rowTicks';
+import type { EditBase, Tick } from './settingWrite';
 import { failureSentence } from './errorText';
 
 const ACTIONS: Array<{ value: ActionKind; label: string; subtitle: string }> = [
@@ -18,14 +20,15 @@ const ACTIONS: Array<{ value: ActionKind; label: string; subtitle: string }> = [
   { value: 'continue', label: 'Go to authentication', subtitle: 'The rules below it are not checked' },
 ];
 
-/** Add Rule and Edit Rule. `save` gets the rule and the effect the user saw (`Effect.key`); a failure stays in the dialog. A change that gives access or refuses requests says so before the save. */
-export function RuleDialog({ held, list, setting, save, onClose, onSessionExpired }: {
-  /** The rule as it was when the dialog opened; null: a new rule. */
-  held: AdmissionBlock | null;
+/** Add Rule and Edit Rule. `save` gets the draft, the effect the user saw (`Effect.key`) and the ticks; a failure stays in the dialog. A change that gives access or refuses requests says so before the save. */
+export function RuleDialog({ edit, list, setting, save, reread, onClose, onSessionExpired }: {
+  /** The rule's edit; null: a new rule. */
+  edit: EditBase<AdmissionBlock, unknown> | null;
   /** The rules now; a new rule goes last. */
   list: AdmissionBlock[];
   setting: Setting;
-  save: (block: AdmissionBlock, key: string) => Promise<void>;
+  save: (block: AdmissionBlock, key: string, ticks: readonly Tick[]) => Promise<void>;
+  reread: (draft: AdmissionBlock) => Promise<string | null>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -33,15 +36,20 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
   const ipNote = useId();
   const methodsLabel = useId();
   const warning = useId();
-  const [form, setForm] = useState<RuleForm>(() => ruleFormOf(held));
+  const held = edit?.origin.row ?? null;
+  const [form, setForm] = useState<RuleForm>(() => ruleFormOf(edit?.from ?? null));
   const { touch, shown } = useTouched<RuleField>();
   const run = useSubmit();
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
-  const errors = ruleErrors(form, list.filter((b) => b.name !== held?.name).map((b) => b.name), held);
+  // An edit is judged on its latest base: the rule stored now and the list around it.
+  const stored = edit?.base?.row ?? held;
+  const rows = edit?.base?.list.value ?? list;
+  const errors = ruleErrors(form, rows.filter((b) => b.name !== stored?.name).map((b) => b.name), held);
   const valid = Object.keys(errors).length === 0;
   const block = blockOf(form);
-  const effect = valid ? ruleChange(list, held, block, setting) : null;
+  const ticks = useEditTicks(edit, block, ADMISSION_ROW_MERGE, (row) => setForm(ruleFormOf(row)));
+  const effect = valid ? ruleChange(rows, stored, ticks.merged, setting) : null;
   const risk = effect?.text ?? null;
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
@@ -52,7 +60,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
     if (!valid) return;
     setError(null);
     await run.submit(
-      () => save(block, effect?.key ?? ''),
+      () => save(block, effect?.key ?? '', ticks.ticks),
       (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, 'The proxy did not save the rule'))),
     );
   };
@@ -72,7 +80,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
       target={held ? { kind: 'Rule', name: held.name } : { kind: 'New', name: 'Rule' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid, isPending: busy, variant: risk ? 'destructive' : 'suggested' }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid || ticks.waits, isPending: busy, variant: risk ? 'destructive' : 'suggested' }}
       describedBy={risk ? warning : undefined}
     >
       <BoxedGroup captionId={note} caption={nameError ? <StatusText tone="bad">{nameError}</StatusText> : 'Letters, digits and _ : . - only. Refusals and logs name it'}>
@@ -116,6 +124,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
         </BoxedGroup>
       )}
       {risk && <Callout id={warning}>{risk}</Callout>}
+      <MergeParts ticks={ticks} reread={() => reread(block)} onText={setError} />
       <DialogStatus busy={busy} busyText="Saving the rule…" error={error} />
     </ActionDialog>
   );

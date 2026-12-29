@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useRowDialog } from './rowDialog';
 import { useQueryClient } from '@tanstack/react-query';
-import type { AdminConfig, AdmissionBlock, WhoamiResponse } from '../adminApi';
+import type { AdminConfig, AdmissionBlock, SectionRead, WhoamiResponse } from '../adminApi';
 import { ADMISSION_RULES_KEY, useAdminConfig, useAdmissionRules, useOpenAccess, WHOAMI_KEY } from '../queries/config';
 import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, EmptyRow, LinkRow, PropertyRow } from '../kit/BoxedList';
@@ -16,17 +16,18 @@ import { withParams } from '../nextUi';
 import { FilterField } from './ListParts';
 import { ruleFilterOf } from './rulesView';
 import { useToast } from '../kit/toastContext';
-import { deleteEffect, moved, moveEffect, publicRules, RULES_SCOPE_NOTE, ruleChange, ruleRow, withoutRule, withRule, type Effect, type Setting } from './admissionView';
+import { ADMISSION_ROW_MERGE, deleteEffect, moved, moveEffect, publicRules, RULES_SCOPE_NOTE, ruleChange, ruleRow, withoutRule, withRule, type Effect, type Setting } from './admissionView';
 import { RuleDialog } from './AdmissionDialogs';
 import { failureSentence } from './errorText';
 import { leafCaption, settingsHref } from './settingsNav';
-import { sectionListTarget } from './settingWrite';
+import { byName, openRow, readRowAgain, saveRow, sectionListTarget, type EditBase, type RowWrite } from './settingWrite';
 import { usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
 type Wire = { blocks?: AdmissionBlock[] } | null;
-// A dialog holds the rule from when it opened (null: a new one).
-type Edit = { held: AdmissionBlock | null } | null;
+type Read = SectionRead<unknown> | null;
+// A rule dialog: its edit, or null for a new rule.
+type Edit = { edit: EditBase<AdmissionBlock, Read> | null } | null;
 type Change = (cur: AdmissionBlock[]) => AdmissionBlock[] | null;
 /** One change: the list after it, and its effect on a given list with the public-access rules and auth mode of then. */
 interface Op {
@@ -44,6 +45,7 @@ const ruleTarget = (name: string): DialogTarget => ({ kind: 'Rule', name });
 const CONFLICT = 'This change is not saved: the request rules changed in another tab or by another admin';
 const MOVE_FILTERED = 'Clear the filter to move rules';
 const GONE = 'The rules changed in the meantime, so nothing was saved';
+const ROW_CHANGED = 'The request rules changed in another tab or by another admin, so nothing was saved';
 
 /** Settings › Request Rules: the rules that allow, deny or reject an S3 request before authentication, in the order the proxy checks them. */
 export function AdmissionView({ search, navigate, onSessionExpired }: { search: string; navigate: (url: string, opts?: { replace?: boolean }) => void; onSessionExpired: () => void }) {
@@ -99,6 +101,19 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
     },
   };
   const done = () => qc.invalidateQueries({ queryKey: qk.config() });
+  // Edit Rule: the merged rule in the place the server gives it, while its effect is still the one the user saw (`key`).
+  const ruleWrite = (key: string): RowWrite<AdmissionBlock, Read> => ({
+    ...ADMISSION_ROW_MERGE,
+    target,
+    noun: 'rule',
+    changed: ROW_CHANGED,
+    write: (cur, base, merged) => {
+      if (cur.some((b, i) => i !== base.index && b.name === merged.name)) throw new Error(`Another rule is named ${merged.name}, so nothing was saved`);
+      const now = ruleChange(cur, base.row, merged, current());
+      if (now.text !== null && now.key !== key) throw new Error(`${now.text}. Nothing was saved: read the warning, then save again`);
+      return base.withRow(cur, merged);
+    },
+  });
   /**
    * Runs `op` on the list the write starts from (also after Reload and Apply). When its effect there is not the one
    * the user confirmed (`seenKey`: the request classes, conditions and answers, and the words), nothing is saved and the page asks again.
@@ -168,7 +183,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
   // A move acts on the whole order: with a filter the neighbour may be hidden.
   const filtered = shown.length !== list.length;
   const menu = (b: AdmissionBlock, i: number): MenuEntry[][] => [
-    [{ id: 'edit', label: 'Edit Rule…', onAction: () => dialog.open({ held: b }) }],
+    [{ id: 'edit', label: 'Edit Rule…', onAction: () => dialog.open({ edit: openRow(seen, byName(b.name), {}) }) }],
     [
       { id: 'up', label: 'Move Up', disabledReason: filtered ? MOVE_FILTERED : i === 0 ? 'This rule is the first' : undefined, onAction: () => askMove(b, 'up') },
       { id: 'down', label: 'Move Down', disabledReason: filtered ? MOVE_FILTERED : i === list.length - 1 ? 'This rule is the last' : undefined, onAction: () => askMove(b, 'down') },
@@ -176,7 +191,6 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
     [{ id: 'delete', label: 'Delete Rule…', onAction: () => askDelete(b) }],
   ];
 
-  const held = edit?.held ?? null;
   return (
     <>
       <WriteBanner page={page} />
@@ -187,7 +201,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
           icon="empty"
           title="No Request Rules"
           description="Every S3 request goes to authentication. Add a rule to allow, deny or reject requests before that"
-          action={<Button variant="pill" onPress={() => dialog.open({ held: null })}>Add Rule…</Button>}
+          action={<Button variant="pill" onPress={() => dialog.open({ edit: null })}>Add Rule…</Button>}
         />
       ) : (
         <>
@@ -200,7 +214,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
               const row = ruleRow(b);
               return <PropertyRow key={b.name} label={row.title} below={row.subtitle} action={<MenuButton label={`${b.name} Menu`} icon="more" sections={menu(b, list.indexOf(b))} />} />;
             })}
-            <ActionRow icon="add" label="Add Rule…" onPress={() => dialog.open({ held: null })} />
+            <ActionRow icon="add" label="Add Rule…" onPress={() => dialog.open({ edit: null })} />
           </BoxedGroup>
 
           <BoxedGroup level={2} title="Public-Access Rules" caption="Made from the public access of each bucket. Change them on the bucket’s page">
@@ -215,21 +229,37 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
 
       {edit && (
         <RuleDialog
-          held={held}
+          edit={edit.edit}
           list={list}
           setting={setting}
           onClose={dialog.close}
           onSessionExpired={onSessionExpired}
-          save={async (block, key) => {
+          save={async (block, key, ticks) => {
+            const ed = edit.edit;
             const claim = dialog.claim();
-            const op: Op = {
-              change: (cur) => withRule(cur, held, block),
-              effect: (cur, s) => ruleChange(cur, held, block, s),
-              failText: 'The proxy did not save the rule',
-              saved: held ? `Rule ${block.name} saved` : `Rule ${block.name} added`,
-            };
-            await write(op, key, held ? { title: `Save Rule ${block.name}?`, verb: 'Save Rule', busy: 'Saving…', target: ruleTarget(block.name) } : { title: `Add Rule ${block.name}?`, verb: 'Add Rule', busy: 'Adding…', target: ruleTarget(block.name) }, true);
+            if (!ed) {
+              const op: Op = {
+                change: (cur) => withRule(cur, null, block),
+                effect: (cur, s) => ruleChange(cur, null, block, s),
+                failText: 'The proxy did not save the rule',
+                saved: `Rule ${block.name} added`,
+              };
+              await write(op, key, { title: `Add Rule ${block.name}?`, verb: 'Add Rule', busy: 'Adding…', target: ruleTarget(block.name) }, true);
+              claim.close();
+              return;
+            }
+            // One write at a time, with the version of the dialog's base (never the page's).
+            const run = queue.current.then(() => saveRow(ruleWrite(key), ed, block, ticks, (next) => claim.set({ edit: next })));
+            queue.current = run.catch(() => undefined);
+            await run;
             claim.close();
+            toast({ title: `Rule ${block.name} saved` });
+            void done();
+          }}
+          reread={async (draft) => {
+            const ed = edit.edit;
+            const claim = dialog.claim();
+            return ed ? readRowAgain(ruleWrite(''), ed, draft, (next) => claim.set({ edit: next })) : null;
           }}
         />
       )}

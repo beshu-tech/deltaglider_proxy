@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { BoxedGroup, CheckRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
@@ -57,7 +57,7 @@ export function Callout({ id, children }: { id?: string; children: string }) {
 }
 
 /** The fields that you and another admin both changed: the save replaces the other admin's value only for the ticked ones. */
-export function StaleTicks({ conflicts, ticked, onChange }: { conflicts: ReadonlyArray<{ path: string; label: string }>; ticked: readonly string[]; onChange: (ticked: string[]) => void }) {
+function StaleTicks({ conflicts, ticked, onChange }: { conflicts: ReadonlyArray<{ path: string; label: string }>; ticked: readonly string[]; onChange: (ticked: string[]) => void }) {
   if (conflicts.length === 0) return null;
   return (
     <BoxedGroup title="Changed by You and by Another Admin" caption="Tick each field whose value of yours must replace the value that the other admin saved">
@@ -73,11 +73,33 @@ export function StaleTicks({ conflicts, ticked, onChange }: { conflicts: Readonl
   );
 }
 
-/** The last read of the stored row failed, so Save waits: this reads it again and keeps the draft. */
-export function ReadAgain({ onPress, isPending }: { onPress: () => void; isPending: boolean }) {
+/** The ticks part of `useEditTicks`. */
+interface MergeTicks {
+  conflicts: ReadonlyArray<{ path: string; label: string }>;
+  paths: readonly string[];
+  setPaths: (paths: readonly string[]) => void;
+  noBase: boolean;
+}
+
+/** THE merge part of a row dialog: a tick per field that both admins changed, and Read Again while the last read failed (the draft stays). */
+export function MergeParts({ ticks, reread, onText }: { ticks: MergeTicks; reread: () => Promise<string | null>; onText: (text: string | null) => void }) {
+  const [reading, setReading] = useState(false);
+  const again = async () => {
+    setReading(true);
+    try {
+      onText(await reread());
+    } finally {
+      setReading(false);
+    }
+  };
   return (
-    <div className="next-dialog-note next-test-line">
-      <Button onPress={onPress} isPending={isPending}>{isPending ? 'Reading…' : 'Read Again'}</Button>
-    </div>
+    <>
+      <StaleTicks conflicts={ticks.conflicts} ticked={ticks.paths} onChange={ticks.setPaths} />
+      {ticks.noBase && (
+        <div className="next-dialog-note next-test-line">
+          <Button onPress={() => void again()} isPending={reading}>{reading ? 'Reading…' : 'Read Again'}</Button>
+        </div>
+      )}
+    </>
   );
 }

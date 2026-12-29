@@ -21,6 +21,7 @@ const CI = {
   created_at: '2026-12-01 10:00:00',
   permissions: [{ id: 9, effect: 'Allow', actions: ['read', 'write', 'list'], resources: ['releases/firmware/*'] }],
   group_ids: [1],
+  version: 'u1',
 };
 const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: false, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [] };
 
@@ -358,17 +359,34 @@ async function openRuleB() {
   } };
 }
 
-test('rule dialog: Save after a refetch changes the rule it opened, not the one now at its index', async () => {
-  const { user, dialog, refetchWith } = await openRuleB();
-  await refetchWith([RULE_X, RULE_A, RULE_B]);
+/** The rules of ci-uploader as the server keeps them: a PUT with a stale If-Match is refused. */
+function storedRules(perms: unknown[]) {
+  const s = { row: { ...CI, permissions: perms, version: 'u1' } as Record<string, unknown>, n: 1 };
+  http.on('GET', '/_/api/admin/users', () => json([s.row, DANA]));
+  http.on('PUT', '/_/api/admin/users/3', (req) => () => {
+    if (req.headers['if-match'] !== `"${String(s.row.version)}"`) return json({ error: 'stale_version', message: 'changed' }, 409);
+    s.row = { ...s.row, ...(req.body as object), version: `u${++s.n}` };
+    return json(s.row);
+  });
+  return { s, other: (next: unknown[]) => { s.row = { ...s.row, permissions: next, version: `x${++s.n}` }; } };
+}
+
+test('rule dialog: a Save that a change by another admin refused rebases on the stored rules; the next Save changes the rule it opened', async () => {
+  const user = userEvent.setup();
+  const store = storedRules([RULE_A, RULE_B]);
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /downloads/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  store.other([RULE_X, RULE_A, RULE_B]);
   await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
-  expect(sentRules()).toEqual([
+  expect(await within(dialog).findByText(/Your changes are kept: save again/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(store.s.row.permissions).toEqual([
     { ...RULE_X, id: 0 },
     { ...RULE_A, id: 0 },
     { ...RULE_B, id: 0, actions: ['list', 'read'] },
-  ]);
+  ]));
 });
 
 test('rule dialog: Remove after a refetch removes the rule it opened', async () => {
@@ -379,13 +397,17 @@ test('rule dialog: Remove after a refetch removes the rule it opened', async () 
   expect(sentRules()).toEqual([{ ...RULE_X, id: 0 }, { ...RULE_A, id: 0 }]);
 });
 
-test('rule dialog: when the opened rule is gone, Save refuses and says why', async () => {
-  const { user, dialog, refetchWith } = await openRuleB();
-  await refetchWith([RULE_A]);
+test('rule dialog: when another admin removed the opened rule, Save refuses and says why', async () => {
+  const user = userEvent.setup();
+  const store = storedRules([RULE_A, RULE_B]);
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /downloads/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  store.other([RULE_A]);
   await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('This rule changed or was removed since the dialog opened. Cancel, and open the rule again');
-  expect(http.calls.some((c) => c.method === 'PUT')).toBe(false);
+  expect(await within(dialog).findByText('The rule was removed by another admin, so nothing was saved')).toBeInTheDocument();
+  expect(store.s.row.permissions).toEqual([RULE_A]);
 });
 
 test('Remove Rule applies at once; Undo writes the rules back while they are still the ones the removal left', async () => {

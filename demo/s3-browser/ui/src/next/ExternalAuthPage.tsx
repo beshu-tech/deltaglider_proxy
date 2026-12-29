@@ -21,7 +21,7 @@ import { oauthCallbackUrl } from '../oauthCallback';
 import { useAuthProviders } from '../queries/authProviders';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
-import { rebaseRow, saveAuthProvider, saveMappingRule, type StaleRow } from '../queries/rowWrites';
+import { iamRowRead, iamRowTarget, saveAuthProvider } from '../queries/rowWrites';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { useGroupMappingRules } from '../queries/mappingRules';
@@ -34,6 +34,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
 import { failureSentence } from './errorText';
 import { ProviderDialog, RuleDialog } from './ExternalAuthDialogs';
+import { byId, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import {
   createProviderRequest,
   deleteProviderText,
@@ -50,7 +51,7 @@ import {
   ruleRow,
   syncText,
   testResultText,
-  updateProviderPatch,
+  PROVIDER_MERGE,
 } from './externalAuthView';
 import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
 import { FilterField } from './ListParts';
@@ -60,8 +61,9 @@ import { useRowDialog } from './rowDialog';
 import { usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
-// A dialog holds the item from when it opened (null: a new one).
-type Edit<T> = { held: T | null; stale?: StaleRow<T> } | null;
+// A dialog holds what Edit merges onto (null: a new item).
+type Edit<T extends object> = { edit: EditBase<T, string | null> | null } | null;
+const IAM_CHANGED = 'It changed in another tab or by another admin, so nothing was saved';
 type Ask = { kind: 'disable' | 'delete'; p: AuthProvider } | { kind: 'deleteRule'; r: MappingRule } | null;
 
 const GROUPS_HREF = settingsHref({ page: 'groups' });
@@ -141,16 +143,8 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const callbackUrl = oauthCallbackUrl(config.data?.oauth_callback_url, window.location.origin);
 
   // A stale row is read again, so the dialog shows the stored values when it opens the next time.
-  const orRefetch = async <T,>(write: Promise<T>, rebase?: (e: unknown) => void): Promise<T> => {
-    try {
-      return await write;
-    } catch (e) {
-      rebase?.(e);
-      if (!isStaleVersion(e)) throw e;
-      void refetch();
-      throw new Error('Another admin changed this after you opened the dialog, so nothing was saved. Close the dialog and open it again to see the current values', { cause: e });
-    }
-  };
+  const providerWrite = (id: number): RowWrite<AuthProvider, string | null> => ({ ...PROVIDER_MERGE, target: iamRowTarget(qc, 'provider', id), noun: 'provider', changed: IAM_CHANGED });
+  const ruleWrite = (id: number): RowWrite<MappingRule, string | null> => ({ target: iamRowTarget(qc, 'rule', id), noun: 'rule', changed: IAM_CHANGED });
 
   const testSaved = async (p: AuthProvider) => {
     try {
@@ -225,7 +219,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       ? [[{ id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) }]]
       : [
           [
-            { id: 'edit', label: 'Edit Provider…', onAction: () => providerDialog.open({ held: p }) },
+            { id: 'edit', label: 'Edit Provider…', onAction: () => providerDialog.open({ edit: openRow(iamRowRead('provider', p), byId(p.id), {}) }) },
             { id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) },
           ],
           [p.enabled ? { id: 'disable', label: 'Disable Provider…', onAction: () => setAsk({ kind: 'disable', p }) } : { id: 'enable', label: 'Enable Provider', onAction: () => enable(p) }],
@@ -252,7 +246,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           icon="empty"
           title="No Identity Providers"
           description={readOnly ? 'Declare them under access.auth_providers in the YAML configuration, and apply it' : 'Add an OAuth or OIDC provider, such as Google, so people can sign in with it'}
-          action={readOnly ? undefined : <Button variant="pill" onPress={() => providerDialog.open({ held: null })}>Add Provider…</Button>}
+          action={readOnly ? undefined : <Button variant="pill" onPress={() => providerDialog.open({ edit: null })}>Add Provider…</Button>}
         />
       ) : (
         <>
@@ -261,7 +255,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             {all.map((p) => (
               <PropertyRow key={p.id} label={providerLabel(p)} below={providerSubtitle(p)} action={<MenuButton label={`${providerLabel(p)} Menu`} icon="more" sections={providerMenu(p)} />} />
             ))}
-            {!readOnly && <ActionRow icon="add" label="Add Provider…" onPress={() => providerDialog.open({ held: null })} />}
+            {!readOnly && <ActionRow icon="add" label="Add Provider…" onPress={() => providerDialog.open({ edit: null })} />}
           </BoxedGroup>
 
           <BoxedGroup
@@ -292,7 +286,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
                         label={`${row.title} Menu`}
                         icon="more"
                         sections={[[
-                          { id: 'edit', label: 'Edit Rule…', onAction: () => ruleDialog.open({ held: r }) },
+                          { id: 'edit', label: 'Edit Rule…', onAction: () => ruleDialog.open({ edit: openRow(iamRowRead('rule', r), byId(r.id), {}) }) },
                           { id: 'delete', label: 'Delete Rule…', onAction: () => setAsk({ kind: 'deleteRule', r }) },
                         ]]}
                       />
@@ -301,7 +295,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
                 />
               );
             })}
-            {!readOnly && <ActionRow icon="add" label="Add Rule…" onPress={() => ruleDialog.open({ held: null })} isDisabled={groupList.length === 0} describedBy={groupList.length === 0 ? ruleNote : undefined} />}
+            {!readOnly && <ActionRow icon="add" label="Add Rule…" onPress={() => ruleDialog.open({ edit: null })} isDisabled={groupList.length === 0} describedBy={groupList.length === 0 ? ruleNote : undefined} />}
           </BoxedGroup>
 
           <BoxedGroup level={2} title="Preview" caption={preview === null ? 'The groups that the rules give an address. Nothing is saved' : <span role="status">{preview}</span>}>
@@ -337,64 +331,60 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
 
       {providerEdit && (
         <ProviderDialog
-          saved={providerEdit.held}
-          stale={providerEdit.stale}
+          edit={providerEdit.edit}
           callbackUrl={callbackUrl}
           onClose={providerDialog.close}
           onSessionExpired={onSessionExpired}
-          save={async (form, accept) => {
-            const held = providerEdit.held;
-            const origin = providerEdit.stale?.origin ?? held;
+          save={async (form, draft, ticks) => {
+            const ed = providerEdit.edit;
             const claim = providerDialog.claim();
             try {
-              if (held && origin) await orRefetch(saveAuthProvider(qc, held, updateProviderPatch(form, origin), { seen: origin, accept }), (e) => {
-                const again = rebaseRow(e, origin, 'provider');
-                if (!again) return;
-                claim.set({ held: again.held, stale: again.stale });
-                throw new Error(again.text, { cause: e });
-              });
+              if (ed && draft) await saveRow(providerWrite(ed.origin.row.id), ed, draft, ticks, (edit) => claim.set({ edit }));
               else await createAuthProvider(createProviderRequest(form));
             } catch (e) {
-              if (!held || !isGone(e)) throw e;
+              if (!ed || !isGone(e)) throw e;
               claim.close();
               failed(e, 'The proxy did not save the provider');
               return;
             }
             claim.close();
-            toast({ title: held ? `Provider ${form.name.trim()} saved` : `Provider ${form.name.trim()} added` });
+            toast({ title: ed ? `Provider ${form.name.trim()} saved` : `Provider ${form.name.trim()} added` });
             await refetch();
+          }}
+          reread={async (draft) => {
+            const ed = providerEdit.edit;
+            const claim = providerDialog.claim();
+            return ed ? readRowAgain(providerWrite(ed.origin.row.id), ed, draft, (edit) => claim.set({ edit })) : null;
           }}
         />
       )}
       {ruleEdit && (
         <RuleDialog
-          held={ruleEdit.held}
-          stale={ruleEdit.stale}
+          edit={ruleEdit.edit}
           groups={groupList}
           providers={all}
           onClose={ruleDialog.close}
           onSessionExpired={onSessionExpired}
-          save={async (form, accept) => {
-            const held = ruleEdit.held;
-            const origin = ruleEdit.stale?.origin ?? held;
+          save={async (form, draft, ticks) => {
+            const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();
             try {
-              if (held && origin) await orRefetch(saveMappingRule(qc, held, ruleRequest(form), { seen: origin, accept }), (e) => {
-                const again = rebaseRow(e, origin, 'rule');
-                if (!again) return;
-                claim.set({ held: again.held, stale: again.stale });
-                throw new Error(again.text, { cause: e });
-              });
+              if (ed && draft) await saveRow(ruleWrite(ed.origin.row.id), ed, draft, ticks, (edit) => claim.set({ edit }));
               else await createMappingRule(ruleRequest(form));
             } catch (e) {
-              if (!held || !isGone(e)) throw e;
+              if (!ed || !isGone(e)) throw e;
               claim.close();
               failed(e, 'The proxy did not save the rule');
               return;
             }
             claim.close();
-            toast({ title: held ? 'Rule saved' : 'Rule added' });
+            toast({ title: ed ? 'Rule saved' : 'Rule added' });
             await refetch();
+          }}
+          reread={async (draft) => {
+            const ed = ruleEdit.edit;
+            const claim = ruleDialog.claim();
+            return ed ? readRowAgain(ruleWrite(ed.origin.row.id), ed, draft, (edit) => claim.set({ edit })) : null;
           }}
         />
       )}

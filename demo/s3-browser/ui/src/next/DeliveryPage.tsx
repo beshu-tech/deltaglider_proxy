@@ -50,7 +50,7 @@ import { failureSentence } from './errorText';
 import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
 import { DESTINATION_MERGE, destinationPrints } from './secretPrints';
-import { editWrite, EditGoneError, ListChangedError, openEdit, rebaseEdit, rebaseOnto, RowBase, sectionListTarget, throwIfRefused, writeList, type EditBase, type RebaseOptions, type Tick } from './settingWrite';
+import { byName, EditGoneError, ListChangedError, openRow, readRowAgain, saveRow, sectionListTarget, throwIfRefused, writeList, type EditBase, type RebaseOptions, type RowWrite, type Tick } from './settingWrite';
 import { useRowDialog, type DialogClaim } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
@@ -182,18 +182,14 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
     }
     toast({ title: saved });
   };
-  /** Edit Destination: the draft merged onto the base, sent with the base's version (never the page's); a refusal rebases. */
+  const rowWrite: RowWrite<Destination, Read> = { ...REBASE, target, noun: 'destination', changed: DIALOG_CHANGED, write: (cur, base, merged) => withDestination(cur, base.row, merged) };
+  /** Edit Destination: the one row save (`saveRow`); a refusal rebases the open dialog. */
   const saveEdit = async (held: EditBase<Destination, Read>, next: Destination, ticks: readonly Tick[], claim: DialogClaim<{ base: EditBase<Destination, Read> | null }>): Promise<void> => {
-    const { base, merged } = editWrite(held, next, ticks, DESTINATION_MERGE);
     try {
-      page.report(await writeList(target, base.list, (cur) => withDestination(cur, base.row, merged)));
+      page.report(await saveRow(rowWrite, held, next, ticks, (base) => claim.set({ base })));
     } catch (e) {
-      const again = await rebaseEdit(held, e, next, 'destination', DIALOG_CHANGED, REBASE);
-      if (again) {
-        claim.set({ base: again.edit });
-        throw new Error(again.text, { cause: e });
-      }
-      throw e instanceof EditGoneError ? new Error(whyNotApplied(base.list.value, base.row, next)) : shownError(e, CHANGED);
+      if (e instanceof Error && (e.cause instanceof ListChangedError || e.cause instanceof EditGoneError)) throw e;
+      throw e instanceof EditGoneError ? new Error(whyNotApplied(held.base?.list.value ?? [], held.origin.row, next)) : shownError(e, CHANGED);
     } finally {
       await done();
     }
@@ -276,8 +272,8 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
   const counts = outbox.data?.counts;
   const lastError = outbox.data && deliveryStateOf(outbox.data) === 'failing' ? outbox.data.last_delivery_error : null;
   const openDestination = (name: string) => {
-    const base = RowBase.of<Destination, Read>({ value: destinations, version: data }, name, REBASE.printsOf);
-    if (base) dialog.open({ base: openEdit(base) });
+    const base = openRow<Destination, Read>({ value: destinations, version: data }, byName(name), REBASE);
+    if (base) dialog.open({ base });
   };
   return (
     <>
@@ -376,9 +372,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
             const held = edit.base;
             const claim = dialog.claim();
             if (!held) return null;
-            const again = await rebaseOnto(held, await target.load().catch(() => undefined), draft, 'destination', DIALOG_CHANGED, REBASE);
-            if (again) claim.set({ base: again.edit });
-            return again?.text ?? null;
+            return readRowAgain(rowWrite, held, draft, (base) => claim.set({ base }));
           }}
         />
       )}

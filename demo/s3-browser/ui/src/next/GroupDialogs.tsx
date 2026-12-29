@@ -7,11 +7,10 @@ import { BoxedGroup, CheckRows, EntryRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { failureSentence } from './errorText';
-import { DialogStatus, Note, StaleTicks } from './DialogParts';
+import { DialogStatus, MergeParts, Note } from './DialogParts';
 import { useSubmit } from './rowDialog';
-import { useRowTicks } from './rowTicks';
-import type { StaleRow } from '../queries/rowWrites';
-import type { Tick } from './settingWrite';
+import { useEditTicks } from './rowTicks';
+import type { EditBase, Tick } from './settingWrite';
 import { createGroupRequest, newGroupErrors, renameError, type NewGroupForm } from './groupsView';
 import { fieldSentence } from './usersView';
 
@@ -70,27 +69,33 @@ export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
 }
 
 /** Rename Group: the page moves to the new name. */
-export function RenameGroupDialog({ group, stale, groups, rename, onClose, onSessionExpired }: {
-  group: IamGroup;
-  /** The name that another admin set too: it needs a tick before Rename. */
-  stale?: StaleRow<IamGroup>;
+export function RenameGroupDialog({ edit, groups, rename, reread, onClose, onSessionExpired }: {
+  /** What the rename merges onto: the read it opened with and the latest read. */
+  edit: EditBase<IamGroup, string | null>;
   groups: IamGroup[];
-  rename: (name: string, accept: Tick[]) => Promise<void>;
+  /** `draft`: the group that the rename saves; `ticks`: the fields whose value of yours replaces the other admin's. */
+  rename: (name: string, draft: IamGroup, ticks: readonly Tick[]) => Promise<void>;
+  /** Reads the stored group again after a failed read; answers the sentence to show. */
+  reread: (draft: IamGroup) => Promise<string | null>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
   const note = useId();
+  // The group the dialog opened with: its name is the title and the field's first value.
+  const group = edit.origin.row;
   const [name, setName] = useState(group.name);
   const { touch, shown } = useTouched<'name'>();
   const run = useSubmit();
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   const problem = renameError(name, group, groups);
-  const ticks = useRowTicks(stale?.conflicts, group);
+  // The name is the only field: the other admin's changes of the group stay as the base has them.
+  const draft = { ...edit.from, name: name.trim() };
+  const ticks = useEditTicks(edit, draft, {}, (row) => setName(row.name));
   const submit = async () => {
     if (problem) return;
     setError(null);
-    await run.submit(() => rename(name.trim(), ticks.ticks), (e) => setError(dialogError(e, 'The proxy did not rename the group', onSessionExpired)));
+    await run.submit(() => rename(name.trim(), draft, ticks.ticks), (e) => setError(dialogError(e, 'The proxy did not rename the group', onSessionExpired)));
   };
   const nameError = problem === 'Enter a new name' ? undefined : shown('name', problem ?? undefined);
   return (
@@ -117,7 +122,7 @@ export function RenameGroupDialog({ group, stale, groups, rename, onClose, onSes
           isInvalid={Boolean(nameError)}
         />
       </BoxedGroup>
-      <StaleTicks conflicts={ticks.list} ticked={ticks.ticked} onChange={ticks.setTicked} />
+      <MergeParts ticks={ticks} reread={() => reread(draft)} onText={setError} />
       <DialogStatus busy={busy} busyText="Renaming the group…" error={error} />
     </ActionDialog>
   );

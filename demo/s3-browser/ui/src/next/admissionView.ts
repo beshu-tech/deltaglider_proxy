@@ -1,3 +1,4 @@
+import type { MergeOptions } from './settingWrite';
 // Pure logic of Settings › Request Rules on the new interface: rows, the rule form, list edits and the words of each change. No React, no I/O.
 // Server facts: src/admission/{evaluator,mod,grant,spec}.rs; each effect text names its source in its test.
 import type { AdmissionBlock, AdminConfig } from '../adminApi';
@@ -344,3 +345,5 @@ export const RULES_SCOPE_NOTE = [
   'They do not check the admin API’s object routes for an admin session or with open access: bulk copy, move and delete jobs, ZIP download, full listing and search.',
   'A change applies to the next request, also on open connections. It applies on this proxy only: other instances keep their own rules.',
 ].join('\n\n');
+
+export const ADMISSION_ROW_MERGE: MergeOptions = { labels: { action: 'Then', match: 'When a request matches' } };

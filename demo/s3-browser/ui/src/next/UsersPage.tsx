@@ -19,7 +19,8 @@ import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
 import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { saveGroup, saveUser } from '../queries/rowWrites';
+import { permissionsRead, permissionsTarget, saveGroup, saveUser } from '../queries/rowWrites';
+import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { useCloneUser, useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
@@ -60,7 +61,6 @@ import {
   groupSubtitle,
   normalizeRules,
   parseUsersQuery,
-  RULE_GONE,
   ruleActionsText,
   ruleIndex,
   sameRules,
@@ -540,7 +540,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
 }
 
 // The rule as it was when its dialog opened (null: a new rule).
-type RuleEdit = { held: IamPermission | null } | null;
+type RuleEdit = { edit: EditBase<IamPermission, string | null> | null } | null;
 
 /** Settings › Users › one user: Account, Permissions, Groups, Delete. */
 export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
@@ -611,6 +611,13 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       throw e;
     }
     await refresh();
+  };
+
+  const ruleWrite: RowWrite<IamPermission, string | null> = {
+    target: permissionsTarget(qc, 'user', user.id),
+    noun: 'rule',
+    changed: 'It changed in another tab or by another admin, so nothing was saved',
+    write: (cur, base, merged) => withRule(cur, base.index, merged),
   };
 
   // Undo is the inverse write, and only while the rules are still the ones the removal left.
@@ -756,12 +763,12 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
               leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
               title={<span className="kit-mono">{where}</span>}
               subtitle={ruleActionsText(p)}
-              onPress={() => ruleDialog.open({ held: p })}
+              onPress={() => ruleDialog.open({ edit: openRow(permissionsRead(user), bySlot(i), {}) })}
               isDisabled={readOnly}
             />
           );
         })}
-        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => ruleDialog.open({ held: null })} />}
+        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => ruleDialog.open({ edit: null })} />}
       </BoxedGroup>
 
       <BoxedGroup
@@ -803,17 +810,23 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       {ruleEdit && (
         <PermissionRuleDialog
           subject={user.name}
-          initial={ruleEdit.held}
+          edit={ruleEdit.edit}
           onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
-          onRemove={ruleEdit.held === null ? undefined : () => void removeRule(ruleEdit.held as IamPermission)}
-          save={async (rule) => {
+          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<IamPermission, string | null>).origin.row) : undefined}
+          save={async (rule, ticks) => {
+            const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();
-            const at = ruleEdit.held === null ? null : ruleIndex(user.permissions, ruleEdit.held);
-            if (at === -1) throw new Error(RULE_GONE);
-            await saveRules(withRule(user.permissions, at, rule));
+            if (ed) await saveRow(ruleWrite, ed, rule, ticks, (edit) => claim.set({ edit }));
+            else await saveRules(withRule(user.permissions, null, rule));
+            if (ed) await refresh();
             claim.close();
-            toast({ title: at === null ? 'Permission rule added' : 'Permission rule saved' });
+            toast({ title: ed ? 'Permission rule saved' : 'Permission rule added' });
+          }}
+          reread={async (draft) => {
+            const ed = ruleEdit.edit;
+            const claim = ruleDialog.claim();
+            return ed ? readRowAgain(ruleWrite, ed, draft, (edit) => claim.set({ edit })) : null;
           }}
         />
       )}

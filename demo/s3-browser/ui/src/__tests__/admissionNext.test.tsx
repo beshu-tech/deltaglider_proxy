@@ -209,8 +209,8 @@ test('a rule changed elsewhere since the dialog opened is not overwritten', asyn
   const dialog = await screen.findByRole('dialog', { name: 'Edit Rule' });
   stored = { blocks: [BAD_IPS, { ...MAINT, match: { bucket: 'nightly' } }, ZIPS], version: 2 };
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  await user.click(await screen.findByRole('button', { name: 'Reload and Apply' }));
-  expect(await screen.findByText('The rules changed in the meantime, so nothing was saved')).toBeInTheDocument();
+  expect(await within(dialog).findByText(/nothing was saved\. Their change stays: When a request matches\. Your changes are kept/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('textbox', { name: 'Bucket' })).toHaveValue('nightly');
   expect(stored.blocks[1]).toEqual({ ...MAINT, match: { bucket: 'nightly' } });
 });
 
@@ -285,7 +285,7 @@ test('Reload and Apply works out the effect again on the new list and asks again
   await waitFor(() => expect(stored.blocks).toEqual([OPEN]));
 });
 
-test('an edit saved on a list that changed meanwhile asks again when its effect differs', async () => {
+test('an edit refused because the list changed meanwhile shows its effect on the stored list before the next Save', async () => {
   stored = { blocks: [DENY_SECRETS], version: 1 };
   const user = userEvent.setup();
   view();
@@ -297,12 +297,12 @@ test('an edit saved on a list that changed meanwhile asks again when its effect 
   // Another admin adds an allow below it: moving the deny off secrets now opens secrets.
   stored = { blocks: [DENY_SECRETS, OPEN], version: 2 };
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  await user.click(await screen.findByRole('button', { name: 'Reload and Apply' }));
-  const again = await screen.findByRole('alertdialog', { name: 'Save Rule deny-secrets?' });
-  expect(again).toHaveTextContent('Unsigned reads and listings in bucket secrets that match open then get access without authentication; before, deny-secrets refused them');
-  expect(within(again).getByRole('button', { name: 'Save Rule' })).toHaveClass('kit-btn--destructive');
+  expect(await within(dialog).findByText(/nothing was saved\. Your changes are kept: save again/)).toBeInTheDocument();
+  // The dialog works out the effect again on the stored list.
+  expect(dialog).toHaveTextContent('Unsigned reads and listings in bucket secrets that match open then get access without authentication; before, deny-secrets refused them');
+  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toHaveClass('kit-btn--destructive');
   expect(stored.blocks).toEqual([DENY_SECRETS, OPEN]);
-  await user.click(within(again).getByRole('button', { name: 'Save Rule' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(stored.blocks).toEqual([{ ...DENY_SECRETS, match: { bucket: 'other' } }, OPEN]));
 });
 

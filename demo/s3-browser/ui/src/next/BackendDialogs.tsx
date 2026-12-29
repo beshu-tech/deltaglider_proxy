@@ -1,8 +1,7 @@
 import { useId, useState } from 'react';
 import { useSubmit } from './rowDialog';
 import { useQueryClient } from '@tanstack/react-query';
-import { createBackend, getSectionVersioned, type BackendInfo, type CreateBackendRequest } from '../adminApi';
-import { applySection } from '../applySection';
+import { createBackend, type BackendInfo, type CreateBackendRequest } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
 import { CONFIG_NAME_HELP, serverConfigNameText } from '../configName';
 import { StorageAskCancelled } from '../confirmBroker';
@@ -13,9 +12,10 @@ import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, EntryRow, RadioRows, SwitchRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { backendNameError, connectionErrors, connectionOf, connectionSectionBody, type S3Connection } from './backendsView';
-import { Callout, DialogStatus, Note } from './DialogParts';
-import type { WriteAnswer } from './settingWrite';
+import { backendNameError, connectionErrors, CONNECTION_MERGE, connectionRowOf, entryConnection, type BackendEntry, type S3Connection } from './backendsView';
+import { Callout, DialogStatus, MergeParts, Note } from './DialogParts';
+import { useEditTicks } from './rowTicks';
+import type { EditBase, Tick } from './settingWrite';
 
 type ConnField = keyof S3Connection;
 type Shown = (k: ConnField, error: string | undefined) => string | undefined;
@@ -71,46 +71,42 @@ function S3Rows({ value, onChange, errors, shown, touch, secretHelp, secretRequi
  * storage-section write. The server probes the new connection before it
  * commits, and refuses a connection that fails (nothing changes then).
  */
-export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpired }: {
-  backend: BackendInfo;
+export function EditConnectionDialog({ edit, save, reread, onCancel, onSessionExpired }: {
+  /** The backend's entry in the storage section: the read it opened with and the latest read. */
+  edit: EditBase<BackendEntry, unknown>;
+  save: (draft: BackendEntry, ticks: readonly Tick[]) => Promise<void>;
+  reread: (draft: BackendEntry) => Promise<string | null>;
   onCancel: () => void;
-  /** Called after the write, with the server's answer (the page banner keeps its facts). */
-  onSaved: (answer: WriteAnswer) => void;
   onSessionExpired: () => void;
 }) {
-  const qc = useQueryClient();
-  const [conn, setConn] = useState(() => connectionOf(backend));
+  const name = edit.origin.row.name;
+  const [conn, setConn] = useState(() => entryConnection(edit.from));
   const { touch, shown } = useTouched<ConnField>();
   const run = useSubmit();
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
-  const errors = connectionErrors(conn, backend.access_key_id ?? '');
+  const storedKeyId = String((edit.base ?? edit.origin).row.access_key_id ?? '');
+  const errors = connectionErrors(conn, storedKeyId);
   const valid = Object.keys(errors).length === 0;
+  const draft = connectionRowOf(conn, edit.from);
+  // After a rebase: the form shows the entry that the save writes; a typed secret stays.
+  const ticks = useEditTicks(edit, draft, CONNECTION_MERGE, (row) => setConn((c) => ({ ...entryConnection(row), secretAccessKey: c.secretAccessKey })));
 
-  const save = async () => {
+  const submit = async () => {
     if (!valid) return;
     setError(null);
     await run.submit(
-      async () => {
-        const read = await getSectionVersioned<{ backends?: Array<Record<string, unknown>> }>('storage');
-        const res = await applySection(qc, 'storage', connectionSectionBody(backend.name, read.body, conn), read);
-        if (!res.ok) {
-          setError(failureText(res.error ?? '', 'The proxy did not save the connection'));
-          return;
-        }
-        await qc.invalidateQueries({ queryKey: qk.backends.list() });
-        onSaved(res);
-      },
+      () => save(draft, ticks.ticks),
       (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureText(e, 'The proxy did not save the connection'))),
     );
   };
 
   return (
     <ActionDialog
-      title={`Edit Connection of ${backend.name}`}
+      title={`Edit Connection of ${name}`}
       onEscape={onCancel}
       cancel={{ label: 'Cancel', onPress: onCancel }}
-      action={{ label: 'Save', onPress: () => void save(), isDisabled: !valid, isPending: busy }}
+      action={{ label: 'Save', onPress: () => void submit(), isDisabled: !valid || ticks.waits, isPending: busy }}
     >
       <Note>The proxy tests the new connection and saves it only when the test passes</Note>
       <S3Rows
@@ -123,9 +119,10 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
         shown={shown}
         touch={touch}
         autoFocus
-        secretRequired={conn.accessKeyId.trim() !== (backend.access_key_id ?? '')}
+        secretRequired={conn.accessKeyId.trim() !== storedKeyId}
         secretHelp="Empty keeps the stored secret of this access key ID"
       />
+      <MergeParts ticks={ticks} reread={() => reread(draft)} onText={setError} />
       <DialogStatus busy={busy} busyText="Testing the connection…" error={error} />
     </ActionDialog>
   );

@@ -185,7 +185,6 @@ export function ruleIndex(perms: IamPermission[], held: IamPermission): number {
   return perms.findIndex((p) => sameRules([p], [held]));
 }
 
-export const RULE_GONE = 'This rule changed or was removed since the dialog opened. Cancel, and open the rule again';
 
 /** The server's access-key-ID rule (`iam::keygen::access_key_id_is_valid`): ASCII, no spaces, not empty. */
 export function accessKeyIdError(id: string): string | null {

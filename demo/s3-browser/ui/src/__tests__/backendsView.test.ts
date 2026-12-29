@@ -7,7 +7,9 @@ import {
   bucketsByBackend,
   connectionErrors,
   connectionOf,
-  connectionSectionBody,
+  backendWireEntry,
+  connectionRowOf,
+  entryConnection,
   encryptionWords,
   nameList,
   reachability,
@@ -78,25 +80,15 @@ describe('backendsView', () => {
     });
   });
 
-  test('the connection write keeps every other entry and field; an empty secret is left out', () => {
-    const other = { name: 'local-disk', type: 'filesystem', path: '/data' };
-    const target = { name: 'hetzner-fsn1', type: 's3', endpoint: 'https://old', region: 'old', access_key_id: 'AK1', secret_access_key: null, allow_local: false, encryption: { mode: 'none' } };
-    const kept = connectionSectionBody('hetzner-fsn1', { backends: [other, target] }, { ...connectionOf(S3), region: 'nbg1' });
-    expect(kept.backends[0]).toBe(other);
-    expect(kept.backends[1]).toEqual({
-      name: 'hetzner-fsn1',
-      type: 's3',
-      endpoint: 'https://fsn1.example',
-      region: 'nbg1',
-      force_path_style: true,
-      access_key_id: 'AK1',
-      allow_local: false,
-      encryption: { mode: 'none' },
-    });
-    const rotated = connectionSectionBody('hetzner-fsn1', { backends: [target] }, { ...connectionOf(S3), endpoint: '', secretAccessKey: 's3cret' });
-    expect(rotated.backends[0]).toMatchObject({ endpoint: null, secret_access_key: 's3cret' });
-    expect(() => connectionSectionBody('gone', { backends: [target] }, connectionOf(S3))).toThrow(/not in the storage configuration/);
-    expect(() => connectionSectionBody('local-disk', { backends: [other] }, connectionOf(S3))).toThrow(/not an S3 backend/);
+  test('the connection entry: the fields the form changed on the read entry; an empty secret stays null and is not sent', () => {
+    const target = { name: 'hetzner-fsn1', type: 's3', endpoint: 'https://fsn1.example', region: 'old', access_key_id: 'AK1', secret_access_key: null, allow_local: false, encryption: { mode: 'none' } };
+    const kept = connectionRowOf({ ...entryConnection(target), region: 'nbg1' }, target);
+    expect(kept).toEqual({ ...target, region: 'nbg1' });
+    expect(backendWireEntry(kept)).toEqual({ name: 'hetzner-fsn1', type: 's3', endpoint: 'https://fsn1.example', region: 'nbg1', access_key_id: 'AK1', allow_local: false, encryption: { mode: 'none' } });
+    // An untouched form changes nothing: no field of the entry is set.
+    expect(connectionRowOf(entryConnection(target), target)).toEqual(target);
+    const rotated = connectionRowOf({ ...entryConnection(target), endpoint: '', secretAccessKey: 's3cret' }, target);
+    expect(backendWireEntry(rotated)).toMatchObject({ endpoint: null, secret_access_key: 's3cret' });
   });
 
   test('a new backend name: required, simple characters, not taken', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { ConfigConflictError } from '../adminApi';
-import { answerNotes, EditGoneError, editWrite, judgeEdit, mergeEdit, ListChangedError, openEdit, rebaseEdit, rebaseOnto, RowBase, tickBase, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
+import { answerNotes, byName, EditGoneError, editWrite, judgeEdit, mergeEdit, ListChangedError, openEdit, rebaseEdit, rebaseOnto, RowBase, tickBase, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
 
 const same = (a: string[], b: string[]) => a.join() === b.join();
 
@@ -51,7 +51,7 @@ describe('writeList: one list write that loses no edit', () => {
     const t = target();
     await writeList(t, { value: ['a'], version: 'v1' }, (cur) => [...cur, 'c']);
     expect(t.load).not.toHaveBeenCalled();
-    expect(t.put).toHaveBeenCalledWith(['a', 'c'], 'v1');
+    expect(t.put).toHaveBeenCalledWith(['a', 'c'], 'v1', ['a']);
   });
 
   test('a 409 (a stale version) is a changed list, not a failure', async () => {
@@ -68,7 +68,7 @@ describe('writeList: one list write that loses no edit', () => {
   test('with no version: an equal fresh read is written with the edit', async () => {
     const t = target();
     await writeList(t, { value: ['a', 'b'], version: null }, (cur) => cur.filter((x) => x !== 'a'));
-    expect(t.put).toHaveBeenCalledWith(['b'], null);
+    expect(t.put).toHaveBeenCalledWith(['b'], null, ['a', 'b']);
   });
 
   test('an edit that no longer applies (its item is gone) sends nothing', async () => {
@@ -105,7 +105,7 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
   const draft: D = { ...origin, headers: { 'X-Alpha': '__redacted__', 'X-Gamma': 'g' } };
   const opts = { labels: { url: 'URL' }, isSecret: (p: string) => p === 'url' || p.startsWith('headers\u0000') };
   const CHANGED = 'The list changed';
-  const base = (rows: D[], version: string, prints: Map<string, string> | null = null) => RowBase.of<D, string>({ value: rows, version }, 'd2', async () => prints)!;
+  const base = (rows: D[], version: string, prints: Map<string, string> | null = null) => RowBase.of<D, string>({ value: rows, version }, byName('d2'), async () => prints)!;
   const opened = (prints: Map<string, string> | null = null) => openEdit(base([origin], 'v1', prints));
 
   test('a refusal carries a fresh read of the list with its version; a failed read carries none', async () => {
@@ -118,12 +118,12 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
 
   test('a base is one read: its row, its list and the version of that read, and prints probed with that version', async () => {
     const printsOf = vi.fn(async (version: string) => new Map([['url', `fp-${version}`]]));
-    const b = RowBase.of<D, string>({ value: [origin], version: 'v7' }, 'd2', printsOf)!;
+    const b = RowBase.of<D, string>({ value: [origin], version: 'v7' }, byName('d2'), printsOf)!;
     expect(b.row).toEqual(origin);
     expect(b.list).toEqual({ value: [origin], version: 'v7' });
     expect(await b.prints).toEqual(new Map([['url', 'fp-v7']]));
     expect(printsOf).toHaveBeenCalledWith('v7', origin);
-    expect(RowBase.of<D, string>({ value: [], version: 'v7' }, 'd2')).toBeNull();
+    expect(RowBase.of<D, string>({ value: [], version: 'v7' }, byName('d2'))).toBeNull();
   });
 
   test('a field that only the other admin changed keeps their value; a field that only you changed is yours; a header map merges by name', () => {

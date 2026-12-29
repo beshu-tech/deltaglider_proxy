@@ -8,11 +8,10 @@ import { BoxedGroup, Breakable, CheckRow, EntryRow, PropertyRow, SelectRow } fro
 import { Button, IconButton } from '../kit/Button';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { DialogStatus, StaleTicks } from './DialogParts';
+import { DialogStatus, MergeParts } from './DialogParts';
 import { useSubmit } from './rowDialog';
-import { useRowTicks } from './rowTicks';
-import type { StaleRow } from '../queries/rowWrites';
-import type { Tick } from './settingWrite';
+import { useEditTicks } from './rowTicks';
+import type { EditBase, Tick } from './settingWrite';
 import { failureSentence } from './errorText';
 import { fieldSentence } from './usersView';
 import {
@@ -21,13 +20,16 @@ import {
   matchPlaceholder,
   providerErrors,
   providerFormOf,
+  providerRowOf,
   providerTestForm,
   ruleErrors,
   ruleFormOf,
+  ruleRowOf,
   secretWillClear,
   testResultText,
   type ProviderForm,
   type RuleForm,
+  PROVIDER_MERGE,
 } from './externalAuthView';
 import { useCopy } from './useObjectActions';
 
@@ -40,23 +42,27 @@ function dialogError(e: unknown, fallback: string, onSessionExpired: () => void)
 
 type ProviderField = 'name' | 'issuerUrl' | 'clientId';
 
+/** How a provider merges: the client secret is a secret, a mask on both sides. */
 /**
  * Add Provider and Edit Provider: one OIDC provider. The stored client
  * secret is never shown; an empty field keeps it. Test Connection tries
  * the values in the form and saves nothing.
  */
-export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSessionExpired }: {
-  /** Null: a new provider. */
-  saved: AuthProvider | null;
-  /** The fields that another admin changed too: each needs a tick before Save. */
-  stale?: StaleRow<AuthProvider>;
+export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSessionExpired }: {
+  /** What Edit merges onto (the read it opened with and the latest read); null: a new provider. */
+  edit: EditBase<AuthProvider, string | null> | null;
   callbackUrl: string;
-  save: (form: ProviderForm, accept: Tick[]) => Promise<void>;
+  /** `draft`: the provider that Edit saves (null for a new one); `ticks`: the fields whose value of yours replaces the other admin's. */
+  save: (form: ProviderForm, draft: AuthProvider | null, ticks: readonly Tick[]) => Promise<void>;
+  /** Reads the stored provider again after a failed read; answers the sentence to show. */
+  reread: (draft: AuthProvider) => Promise<string | null>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
   const copy = useCopy();
-  const [form, setForm] = useState<ProviderForm>(() => providerFormOf(saved));
+  // The latest base; with no fresh read, the provider the dialog opened with (Save waits).
+  const saved = edit ? (edit.base?.row ?? edit.origin.row) : null;
+  const [form, setForm] = useState<ProviderForm>(() => providerFormOf(edit?.from ?? null));
   const { touch, shown } = useTouched<ProviderField>();
   const run = useSubmit();
   const busy = run.busy;
@@ -67,7 +73,9 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
   const [refusedName, setRefusedName] = useState<string | null>(null);
   const errors = providerErrors(form);
   const valid = Object.keys(errors).length === 0;
-  const ticks = useRowTicks(stale?.conflicts, saved);
+  const draft = edit ? providerRowOf(form, edit.from) : null;
+  // After a rebase the form shows what the save writes; a typed secret stays typed.
+  const ticks = useEditTicks(edit, draft ?? ({} as AuthProvider), PROVIDER_MERGE, (row) => setForm((f) => ({ ...providerFormOf(row), clientSecret: f.clientSecret })));
   const set = <K extends keyof ProviderForm>(k: K) => (value: ProviderForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k === 'name' || k === 'issuerUrl' || k === 'clientId') touch(k as ProviderField);
@@ -79,7 +87,7 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
     if (!valid) return;
     setError(null);
     await run.submit(
-      () => save(form, ticks.ticks),
+      () => save(form, draft, ticks.ticks),
       (e) => {
         const text = dialogError(e, 'The proxy did not save the provider', onSessionExpired);
         const nameText = serverConfigNameText('authentication provider', text);
@@ -167,7 +175,7 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
         <Button onPress={() => void test()} isPending={testing}>{testing ? 'Testing…' : 'Test Connection'}</Button>
         <span role="status">{tested && <StatusText tone={tested.ok ? 'ok' : 'bad'}>{tested.text}</StatusText>}</span>
       </div>
-      <StaleTicks conflicts={ticks.list} ticked={ticks.ticked} onChange={ticks.setTicked} />
+      {draft && <MergeParts ticks={ticks} reread={() => reread(draft)} onText={setError} />}
       <DialogStatus busy={busy} busyText="Saving the provider…" error={error} />
     </ActionDialog>
   );
@@ -176,18 +184,20 @@ export function ProviderDialog({ saved, stale, callbackUrl, save, onClose, onSes
 type RuleField = 'matchField' | 'matchValue' | 'groupId';
 
 /** Add Rule and Edit Rule: who may sign in, and the group a match gets. */
-export function RuleDialog({ held, stale, groups, providers, save, onClose, onSessionExpired }: {
-  /** The rule as it is stored now; null: a new rule. */
-  held: MappingRule | null;
-  /** The fields that another admin changed too: each needs a tick before Save. */
-  stale?: StaleRow<MappingRule>;
+export function RuleDialog({ edit, groups, providers, save, reread, onClose, onSessionExpired }: {
+  /** What Edit merges onto (the read it opened with and the latest read); null: a new rule. */
+  edit: EditBase<MappingRule, string | null> | null;
   groups: IamGroup[];
   providers: AuthProvider[];
-  save: (form: RuleForm, accept: Tick[]) => Promise<void>;
+  /** `draft`: the rule that Edit saves (null for a new one); `ticks`: the fields whose value of yours replaces the other admin's. */
+  save: (form: RuleForm, draft: MappingRule | null, ticks: readonly Tick[]) => Promise<void>;
+  /** Reads the stored rule again after a failed read; answers the sentence to show. */
+  reread: (draft: MappingRule) => Promise<string | null>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
-  const [form, setForm] = useState<RuleForm>(() => ruleFormOf(held, groups));
+  const held = edit ? (edit.base?.row ?? edit.origin.row) : null;
+  const [form, setForm] = useState<RuleForm>(() => ruleFormOf(edit?.from ?? null, groups));
   const { touch, shown } = useTouched<RuleField>();
   const run = useSubmit();
   const busy = run.busy;
@@ -196,7 +206,8 @@ export function RuleDialog({ held, stale, groups, providers, save, onClose, onSe
   const [refusedValue, setRefusedValue] = useState<string | null>(null);
   const errors = ruleErrors(form);
   const valid = Object.keys(errors).length === 0;
-  const ticks = useRowTicks(stale?.conflicts, held);
+  const draft = edit ? ruleRowOf(form, edit.from, groups) : null;
+  const ticks = useEditTicks(edit, draft ?? ({} as MappingRule), {}, (row) => setForm(ruleFormOf(row, groups)));
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k !== 'matchType' && k !== 'providerId') touch(k as RuleField);
@@ -206,7 +217,7 @@ export function RuleDialog({ held, stale, groups, providers, save, onClose, onSe
   const submit = async () => {
     if (!valid) return;
     setError(null);
-    await run.submit(() => save(form, ticks.ticks), (e) => {
+    await run.submit(() => save(form, draft, ticks.ticks), (e) => {
       const text = dialogError(e, 'The proxy did not save the rule', onSessionExpired);
       if (text === fieldSentence(NOT_A_REGEX)) setRefusedValue(text);
       else setError(text);
@@ -228,7 +239,7 @@ export function RuleDialog({ held, stale, groups, providers, save, onClose, onSe
         <SelectRow title="Group" subtitle={bad(shown('groupId', errors.groupId))} value={form.groupId} onChange={set('groupId')} options={groups.map((g) => ({ value: String(g.id), label: g.name }))} />
         <SelectRow title="Provider" value={form.providerId} onChange={set('providerId')} options={[{ value: '', label: 'All providers' }, ...providers.map((p) => ({ value: String(p.id), label: p.display_name || p.name }))]} />
       </BoxedGroup>
-      <StaleTicks conflicts={ticks.list} ticked={ticks.ticked} onChange={ticks.setTicked} />
+      {draft && <MergeParts ticks={ticks} reread={() => reread(draft)} onText={setError} />}
       <DialogStatus busy={busy} busyText="Saving the rule…" error={error} />
     </ActionDialog>
   );
