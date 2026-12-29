@@ -215,11 +215,7 @@ export function changedSecrets(before: Prints, after: Prints): ReadonlySet<strin
 const sameVersion = (a: unknown, b: unknown) => (a instanceof SectionRead && b instanceof SectionRead ? a.sameVersion(b) : a === b);
 let reads = 0;
 
-/**
- * THE base of a row dialog: ONE read gives the stored row, the list and its version, and the prints of the row's
- * secrets probed against that version. `RowBase.of` is the only maker, so a save never pairs a row with the version
- * of another read.
- */
+/** THE base of a row dialog: ONE read gives the row, the list with its version and the prints probed with it; `of` is the only maker. */
 export class RowBase<R extends { name: string }, K = unknown> {
   private constructor(
     readonly row: R,
@@ -304,13 +300,8 @@ export interface RebaseOptions<R, K> extends MergeOptions {
   printsOf?: (version: K, row: R) => Promise<Prints>;
 }
 
-/**
- * THE rule of a row dialog after a refused save or a Read Again. `fresh` is the read (undefined: it failed). A read that
- * differs from the base (row, list or version) is the next base and the draft stays; the text names the fields that
- * another admin changed, and a field that both changed needs a tick given against the new base. `changed` is the
- * sentence for a refusal that names no field of this row. No read: no base, Save waits. A removed row: the base stays.
- * Null: nothing moved, so the caller's own sentence stands.
- */
+/** THE rebase of a row dialog: a read that moved (row, list or version) is the next base, the draft stays; no read: no base. */
+// `changed`: the sentence when no field of the row moved. A removed row keeps the base. Null: nothing moved.
 export async function rebaseOnto<R extends { name: string }, K>(
   edit: EditBase<R, K>,
   fresh: Versioned<unknown, unknown> | undefined,

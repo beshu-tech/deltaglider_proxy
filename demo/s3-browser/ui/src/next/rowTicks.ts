@@ -4,10 +4,7 @@ import { judgeEdit, tickBase, type EditBase, type MergeOptions, type Tick } from
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/**
- * The ticks of a row dialog, each bound to the base value it was given against (`baseOf`). When the base changes
- * (`baseKey`), a tick whose field moved is dropped, so that field waits for a new tick.
- */
+/** The ticks of a row dialog, each bound to its base value (`baseOf`); a new base (`baseKey`) drops a tick whose field moved. */
 export function useTicks(baseKey: unknown, baseOf: (path: string) => unknown) {
   const [ticks, setTicks] = useState<Tick[]>([]);
   const [key, setKey] = useState(baseKey);

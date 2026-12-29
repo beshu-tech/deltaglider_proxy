@@ -180,10 +180,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
     }
     toast({ title: saved });
   };
-  /**
-   * Edit Destination: the draft merged onto the dialog's base, sent with the version of that base (never the page's).
-   * A refusal makes its read the next base; the draft stays, and a field that both admins changed needs a tick.
-   */
+  /** Edit Destination: the draft merged onto the base, sent with the base's version (never the page's); a refusal rebases. */
   const saveEdit = async (held: EditBase<Destination, Read>, next: Destination, ticks: readonly Tick[]): Promise<void> => {
     const { base, merged } = editWrite(held, next, ticks, DESTINATION_MERGE);
     try {
