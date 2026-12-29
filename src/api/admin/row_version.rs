@@ -619,7 +619,7 @@ mod tests {
         let eng = db.test_iam().create_group("Engineering", "", &[]).unwrap();
         let provider = db
             .create_auth_provider(&CreateAuthProviderRequest {
-                name: "corp".into(),
+                name: "corp".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,

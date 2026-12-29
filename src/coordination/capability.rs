@@ -205,7 +205,7 @@ impl BackendCapabilityCache {
         *self.running.write() = config
             .backends
             .iter()
-            .map(|b| (b.name.clone(), fingerprint(&b.backend)))
+            .map(|b| (b.name.to_string(), fingerprint(&b.backend)))
             .collect();
         let plan = super::atomicity::EncryptedPlan::of(config);
         for (name, def) in plan.backends() {

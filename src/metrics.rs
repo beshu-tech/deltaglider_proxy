@@ -1328,7 +1328,7 @@ mod tests {
     fn backend(name: &str, s3: bool) -> crate::config::NamedBackendConfig {
         use crate::config::BackendConfig;
         crate::config::NamedBackendConfig {
-            name: name.into(),
+            name: name.parse().unwrap(),
             backend: if s3 {
                 BackendConfig::S3 {
                     session_token: None,

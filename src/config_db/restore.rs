@@ -502,7 +502,7 @@ fn restore_on(
     let mut provider_ids_taken: HashSet<i64> = existing_providers.values().copied().collect();
     let mut provider_id_map: HashMap<i64, i64> = HashMap::new();
     for bp in &backup.auth_providers {
-        if let Some(&pid) = existing_providers.get(&bp.name) {
+        if let Some(&pid) = existing_providers.get(bp.name.as_str()) {
             provider_id_map.insert(bp.id, pid);
             continue;
         }
@@ -719,7 +719,7 @@ mod tests {
     fn provider(id: i64, name: &str) -> AuthProviderConfig {
         AuthProviderConfig {
             id,
-            name: name.into(),
+            name: name.parse().unwrap(),
             provider_type: "oidc".into(),
             enabled: true,
             priority: 0,

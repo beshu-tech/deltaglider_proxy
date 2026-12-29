@@ -694,7 +694,7 @@ impl Config {
         self.backends
             .iter()
             .filter(|b| keyless(&b.encryption))
-            .map(|b| b.name.clone())
+            .map(|b| b.name.to_string())
             .collect()
     }
 
@@ -876,7 +876,7 @@ mod object_size_tests {
     #[test]
     fn s3_proxy_encrypted_needs_an_s3_backend_that_encrypts() {
         let s3 = |name: &str, encrypted: bool| NamedBackendConfig {
-            name: name.into(),
+            name: name.parse().unwrap(),
             backend: BackendConfig::S3 {
                 endpoint: Some("https://s3.example".into()),
                 region: "us-east-1".into(),
@@ -900,7 +900,7 @@ mod object_size_tests {
             },
         };
         let with = |backends: Vec<NamedBackendConfig>| Config {
-            default_backend: backends.first().map(|b| b.name.clone()),
+            default_backend: backends.first().map(|b| b.name.to_string()),
             backends,
             ..Config::default()
         };
@@ -1042,7 +1042,7 @@ mod backend_resolution_tests {
     #[test]
     fn an_apply_judges_only_the_backends_it_changes() {
         let named = |name: &str, ep: &str| NamedBackendConfig {
-            name: name.into(),
+            name: name.parse().unwrap(),
             backend: s3(ep, false),
             encryption: Default::default(),
         };

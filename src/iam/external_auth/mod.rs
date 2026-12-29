@@ -164,7 +164,7 @@ impl SignInSpec {
             return Err(Unusable::SettingsRefused(why.to_string()));
         }
         Ok(Self {
-            name: row.name.clone(),
+            name: row.name.to_string(),
             client_id: set(&row.client_id).ok_or(Unusable::MissingClientId)?,
             // A blank secret (a restore of an env-sourced one) is none.
             client_secret: set(&row.client_secret).ok_or(Unusable::MissingClientSecret)?,
@@ -256,7 +256,10 @@ impl ExternalAuthManager {
         for config in configs {
             match SignInSpec::from_row(config) {
                 Ok(spec) => {
-                    providers.insert(config.name.clone(), Arc::new(OidcProvider::from_spec(spec)));
+                    providers.insert(
+                        config.name.to_string(),
+                        Arc::new(OidcProvider::from_spec(spec)),
+                    );
                 }
                 Err(Unusable::Disabled) => {}
                 Err(why) => {
@@ -469,7 +472,7 @@ mod tests {
     fn make_provider_config(name: &str, enabled: bool) -> AuthProviderConfig {
         AuthProviderConfig {
             id: 1,
-            name: name.into(),
+            name: name.parse().unwrap(),
             provider_type: "oidc".into(),
             enabled,
             priority: 0,

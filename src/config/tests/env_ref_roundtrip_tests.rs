@@ -252,7 +252,7 @@ fn a_renamed_field_loses_its_template() {
         .iter_mut()
         .find(|b| b.name == "remote")
         .unwrap()
-        .name = "remote-2".into();
+        .name = "remote-2".parse().unwrap();
     let out = cfg.with_file_text(Escape::Minimal);
     let renamed = out.backends.iter().find(|b| b.name == "remote-2").unwrap();
     match &renamed.backend {

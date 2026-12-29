@@ -9,6 +9,7 @@ use super::{ConfigDb, ConfigDbError};
 use crate::admin_entity::AdminEntity;
 use crate::api::admin::row_version::CheckedRow;
 use crate::iam::external_auth::settings::ProviderSettings;
+use crate::names::ProviderName;
 
 // ── Auth Provider types ──
 
@@ -17,7 +18,7 @@ use crate::iam::external_auth::settings::ProviderSettings;
 #[serde(deny_unknown_fields)]
 pub struct AuthProviderConfig {
     pub id: i64,
-    pub name: String,
+    pub name: ProviderName,
     pub provider_type: String,
     pub enabled: bool,
     pub priority: i64,
@@ -81,7 +82,7 @@ pub(crate) fn default_scopes() -> String {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAuthProviderRequest {
-    pub name: String,
+    pub name: ProviderName,
     pub provider_type: String,
     #[serde(default = "crate::types::default_true")]
     pub enabled: bool,
@@ -100,7 +101,7 @@ pub struct CreateAuthProviderRequest {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateAuthProviderRequest {
-    pub name: Option<String>,
+    pub name: Option<ProviderName>,
     pub provider_type: Option<String>,
     pub enabled: Option<bool>,
     pub priority: Option<i64>,
@@ -243,6 +244,25 @@ impl ConfigDb {
             created_at: row.get(11)?,
             updated_at: row.get(12)?,
         })
+    }
+
+    /// Why a stored provider name breaks the name rule (the first such row),
+    /// or `None`. Boot and the merge of a peer copy refuse such a DB.
+    pub fn provider_name_refusal(&self) -> Result<Option<String>, ConfigDbError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name FROM auth_providers ORDER BY id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, name) = row?;
+            if let Some(why) = crate::names::name_error(ProviderName::KIND, &name) {
+                return Ok(Some(format!(
+                    "the config DB holds the authentication provider {name:?} (id {id}): {why} \
+                     Rename it in the admin GUI of the release that made it, then upgrade."
+                )));
+            }
+        }
+        Ok(None)
     }
 
     /// Load all auth providers.
@@ -835,6 +855,36 @@ impl ConfigDb {
 mod tests {
     use super::*;
 
+    /// A stored provider name outside the rule (a row of an older release) is
+    /// named by the refusal, and no read of the rows takes it.
+    #[test]
+    fn a_stored_provider_name_outside_the_rule_is_refused() {
+        let db = ConfigDb::in_memory("pw").unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO auth_providers (name, provider_type) VALUES ('corp', 'oidc')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(db.provider_name_refusal().unwrap(), None);
+        db.conn
+            .execute(
+                "INSERT INTO auth_providers (name, provider_type) VALUES ('a:b', 'oidc')",
+                [],
+            )
+            .unwrap();
+        let why = db.provider_name_refusal().unwrap().expect("refused");
+        assert!(
+            why.starts_with(
+                "the config DB holds the authentication provider \"a:b\" (id 2): \
+                 The authentication provider name can contain only letters"
+            ),
+            "{why}"
+        );
+        assert!(db.load_auth_providers().is_err());
+        assert!(db.get_auth_provider(2).is_err());
+    }
+
     /// B030: `{"provider_id": null}` clears the provider scope ("All
     /// providers"); an absent field keeps it.
     #[test]
@@ -1214,7 +1264,7 @@ mod tests {
 
     fn make_provider_req(name: &str) -> CreateAuthProviderRequest {
         CreateAuthProviderRequest {
-            name: name.into(),
+            name: name.parse().unwrap(),
             provider_type: "oidc".into(),
             enabled: true,
             priority: 0,
@@ -1271,7 +1321,7 @@ mod tests {
         };
         // Moves nothing: the secret stays.
         for r in [
-            with(&|r| r.name = Some("renamed".into())),
+            with(&|r| r.name = Some("renamed".parse().unwrap())),
             with(&|r| r.scopes = Some("openid email".into())),
             with(&|r| r.client_id = Some("other-id".into())),
             with(&|r| r.issuer_url = Some("https://issuer.example.com".into())),

@@ -1033,7 +1033,7 @@ pub async fn whoami(
                 // Only a provider that can sign in is offered.
                 .filter(|p| crate::iam::external_auth::SignInSpec::from_row(p).is_ok())
                 .map(|p| ExternalProviderInfo {
-                    name: p.name,
+                    name: p.name.into(),
                     provider_type: p.provider_type,
                     display_name: p
                         .display_name

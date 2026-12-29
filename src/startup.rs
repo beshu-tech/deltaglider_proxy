@@ -678,6 +678,14 @@ fn init_config_db_attempt(
     finish_interrupted_park(&db_file);
     match deltaglider_proxy::config_db_sync::open_live_db(&db_file, keys, has_sync, lock) {
         Ok((db, opened)) => {
+            match db.provider_name_refusal() {
+                Ok(None) => {}
+                Ok(Some(why)) => exit_with_boot_error(&format!("{}: {why}", db_file.display())),
+                Err(e) => exit_with_boot_error(&format!(
+                    "{}: the authentication providers cannot be read: {e}",
+                    db_file.display()
+                )),
+            }
             // Decide about a lingering .db.bak BEFORE any boot-time mutation.
             let bak_path = db_file.with_extension("db.bak");
             let created = matches!(opened, deltaglider_proxy::config_db::OpenedWith::Created);

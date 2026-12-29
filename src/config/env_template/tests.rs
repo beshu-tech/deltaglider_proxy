@@ -623,7 +623,7 @@ fn a_frozen_field_and_a_destination_of_its_credential_cannot_change() {
         ),
         (
             OIDC,
-            |c| c.auth_providers[0].name = "corp2".into(),
+            |c| c.auth_providers[0].name = "corp2".parse().unwrap(),
             "/auth_providers/[corp]/client_secret",
         ),
     ];

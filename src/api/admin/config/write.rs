@@ -2262,7 +2262,7 @@ mod tests {
             let mut c = masked.clone();
             c.add_named_backend(
                 crate::config::NamedBackendConfig {
-                    name: "second".into(),
+                    name: "second".parse().unwrap(),
                     backend: crate::config::BackendConfig::Filesystem {
                         path: "/data/second".into(),
                     },

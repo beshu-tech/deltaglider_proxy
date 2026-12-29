@@ -786,14 +786,10 @@ pub async fn create_backend(
     headers: HeaderMap,
     AdminJson(body): AdminJson<CreateBackendRequest>,
 ) -> axum::response::Response {
-    let name = body.name.trim().to_string();
-    if name.is_empty() {
-        return mutation(
-            StatusCode::BAD_REQUEST,
-            Some("Backend name cannot be empty".into()),
-        )
-        .into_response();
-    }
+    let name = match crate::names::BackendName::parse(body.name.as_str()) {
+        Ok(name) => name,
+        Err(why) => return mutation(StatusCode::BAD_REQUEST, Some(why)).into_response(),
+    };
 
     // A name in use is refused before any other check, so no probe failure hides it.
     if let Some(error) = state.config.read().await.backend_name_refusal(&name) {
@@ -1019,7 +1015,7 @@ mod tests {
     #[test]
     fn the_backend_list_shows_the_key_id_not_the_secret() {
         let named = crate::config::NamedBackendConfig {
-            name: "hetzner-fsn1".into(),
+            name: "hetzner-fsn1".parse().unwrap(),
             backend: BackendConfig::S3 {
                 session_token: None,
                 endpoint: Some("https://fsn1.example".into()),

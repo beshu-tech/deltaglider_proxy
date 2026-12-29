@@ -620,8 +620,11 @@ pub(super) fn preserve_named_backends_creds(
         .iter()
         .map(|n| (n.name.as_str(), &n.backend))
         .collect();
-    let new_names: std::collections::HashSet<String> =
-        incoming.backends.iter().map(|n| n.name.clone()).collect();
+    let new_names: std::collections::HashSet<String> = incoming
+        .backends
+        .iter()
+        .map(|n| n.name.to_string())
+        .collect();
 
     for new_named in &mut incoming.backends {
         let old_backend = old_by_name.get(new_named.name.as_str());
@@ -670,7 +673,7 @@ pub(super) fn preserve_named_backends_creds(
                 ..
             },
         );
-        if had_creds && !new_names.contains(&old_named.name) {
+        if had_creds && !new_names.contains(old_named.name.as_str()) {
             warnings.push(format!(
                 "backend '{}' removed (or renamed) — its credentials are gone from runtime",
                 old_named.name
@@ -777,7 +780,7 @@ pub async fn test_s3_connection(
     {
         let probe = crate::config::Config {
             backends: vec![crate::config::NamedBackendConfig {
-                name: "test".into(),
+                name: "test".parse().unwrap(),
                 backend: test_config.clone(),
                 encryption: Default::default(),
             }],
@@ -1805,7 +1808,7 @@ advanced:
             ..Config::default()
         };
         run.backends.push(crate::config::NamedBackendConfig {
-            name: "hetzner-fsn1".into(),
+            name: "hetzner-fsn1".parse().unwrap(),
             backend: BackendConfig::S3 {
                 session_token: None,
                 endpoint: Some("https://fsn1.example".into()),

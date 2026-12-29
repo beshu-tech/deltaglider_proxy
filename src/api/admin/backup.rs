@@ -1031,7 +1031,7 @@ fn harvest_config_secrets(
             let (ak, sk) = (literal(access_key_id), literal(secret_access_key));
             if ak.is_some() || sk.is_some() {
                 s.storage_backends.insert(
-                    named.name.clone(),
+                    named.name.to_string(),
                     SecretsStorage {
                         access_key_id: ak,
                         secret_access_key: sk,
@@ -1072,7 +1072,8 @@ fn harvest_iam_secrets(cfg: &Config, iam: &IamBackup, s: &mut BackupSecrets) {
             continue;
         }
         if let Some(cs) = &p.client_secret {
-            s.oauth_client_secrets.insert(p.name.clone(), cs.clone());
+            s.oauth_client_secrets
+                .insert(p.name.to_string(), cs.clone());
         }
     }
     // No env var sets an IAM user, so the running config is the file view.
@@ -1136,7 +1137,7 @@ fn hydrate_config_secrets(
             .any(|field| from_env(&format!("/backends/[{}]/{field}", named.name)));
         if let Some(s) = secrets
             .storage_backends
-            .get(&named.name)
+            .get(named.name.as_str())
             .filter(|_| !env_sourced)
         {
             hydrate_s3_backend_credentials(&mut named.backend, s);
@@ -1195,7 +1196,7 @@ fn hydrate_config_with_backup_secrets(cfg: &mut Config, secrets: &BackupSecrets)
     }
 
     for named in &mut cfg.backends {
-        if let Some(s) = secrets.storage_backends.get(&named.name) {
+        if let Some(s) = secrets.storage_backends.get(named.name.as_str()) {
             fill_s3_backend_credentials(&mut named.backend, s);
         }
     }
@@ -1222,7 +1223,7 @@ fn hydrate_config_with_backup_secrets(cfg: &mut Config, secrets: &BackupSecrets)
     }
     for p in &mut cfg.auth_providers {
         if p.client_secret.as_deref().unwrap_or("").is_empty() {
-            if let Some(cs) = secrets.oauth_client_secrets.get(&p.name) {
+            if let Some(cs) = secrets.oauth_client_secrets.get(p.name.as_str()) {
                 p.client_secret = Some(cs.clone());
             }
         }
@@ -2284,7 +2285,7 @@ async fn apply_oauth_client_secrets(state: &Arc<AdminState>, secrets: &BackupSec
     let providers = db.load_auth_providers().unwrap_or_default();
     let mut updated = 0usize;
     for p in &providers {
-        if let Some(cs) = secrets.oauth_client_secrets.get(&p.name) {
+        if let Some(cs) = secrets.oauth_client_secrets.get(p.name.as_str()) {
             let req = crate::config_db::auth_providers::UpdateAuthProviderRequest {
                 name: None,
                 provider_type: None,
@@ -3194,7 +3195,7 @@ storage:
             }],
             auth_providers: vec![AuthProviderConfig {
                 id: 1,
-                name: "google".into(),
+                name: "google".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 10,

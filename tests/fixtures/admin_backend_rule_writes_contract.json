@@ -9,7 +9,7 @@
   },
   "backend_create_empty": {
     "body": {
-      "error": "Backend name cannot be empty.",
+      "error": "The backend name cannot be empty.",
       "requires_restart": false,
       "success": false
     },

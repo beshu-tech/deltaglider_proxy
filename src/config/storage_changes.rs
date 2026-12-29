@@ -537,7 +537,7 @@ impl Config {
                     (!lost_ids(&prints, &np).is_empty(), np.len(), b.name.clone())
                 });
             if let Some(b) = best {
-                out.insert(ob.name.clone(), b.name.clone());
+                out.insert(ob.name.to_string(), b.name.to_string());
             }
         }
         out
@@ -702,7 +702,7 @@ impl Config {
                 None => {
                     let old_prints = old.site_prints(&ob.name);
                     let renamed = partners
-                        .get(&ob.name)
+                        .get(ob.name.as_str())
                         .and_then(|n| self.backends.iter().find(|b| &b.name == n));
                     match renamed {
                         Some(nb) => {

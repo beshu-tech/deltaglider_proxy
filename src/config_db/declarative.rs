@@ -172,7 +172,7 @@ fn upsert_providers(
         .auth_providers
         .iter()
         .filter(|p| !diff.providers_to_delete.iter().any(|(id, _)| *id == p.id))
-        .map(|p| (p.name.clone(), p.id))
+        .map(|p| (p.name.to_string(), p.id))
         .collect();
 
     for p in &diff.providers_to_create {
@@ -195,8 +195,8 @@ fn upsert_providers(
             ],
         )?;
         let pid = tx.last_insert_rowid();
-        provider_name_to_id.insert(p.name.clone(), pid);
-        stats.providers_created.push(p.name.clone());
+        provider_name_to_id.insert(p.name.to_string(), pid);
+        stats.providers_created.push(p.name.to_string());
     }
     for (pid, p) in &diff.providers_to_update {
         tx.execute(
@@ -220,8 +220,8 @@ fn upsert_providers(
                 pid,
             ],
         )?;
-        provider_name_to_id.insert(p.name.clone(), *pid);
-        stats.providers_updated.push(p.name.clone());
+        provider_name_to_id.insert(p.name.to_string(), *pid);
+        stats.providers_updated.push(p.name.to_string());
     }
     Ok(provider_name_to_id)
 }

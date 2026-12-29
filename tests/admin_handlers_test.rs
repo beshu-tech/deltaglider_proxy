@@ -398,7 +398,7 @@ async fn backends_create_probe_route_and_delete() {
     for (body, want) in [
         (
             json!({ "name": " ", "type": "filesystem", "path": "/x" }),
-            "cannot be empty",
+            "The backend name can contain only letters",
         ),
         (
             json!({ "name": "rel", "type": "filesystem", "path": "relative/dir" }),
@@ -640,7 +640,7 @@ async fn backend_and_rule_writes_answer_as_the_golden_file() {
     record(&mut out, "backend_create_dup", r.send().await.unwrap()).await;
     let r = admin
         .post(&backends)
-        .json(&json!({ "name": " ", "type": "filesystem", "path": "/x" }));
+        .json(&json!({ "name": "", "type": "filesystem", "path": "/x" }));
     record(&mut out, "backend_create_empty", r.send().await.unwrap()).await;
 
     let r = admin

@@ -1082,3 +1082,118 @@ async fn a_stale_write_of_an_iam_row_is_refused_and_changes_nothing() {
     assert_ne!(after["group_ids"], before["group_ids"]);
     assert_eq!(after["version"], before["version"]);
 }
+
+/// A provider name outside the shared name rule is a 400 on every write path, and nothing is stored.
+#[tokio::test]
+async fn provider_writes_refuse_a_name_outside_the_rule() {
+    let (server, admin) = setup().await;
+    let base = format!("{}/_/api/admin", server.endpoint());
+    let long = "p".repeat(65);
+    let bad = [
+        "",
+        "a:b/c?d#e%2F",
+        "<img src=x>",
+        "has space",
+        "..",
+        long.as_str(),
+    ];
+    let names = || async {
+        let list: Vec<serde_json::Value> = admin
+            .get(format!("{base}/ext-auth/providers"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        list.iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let refused = |what: &str, status: StatusCode, body: &str| {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {body}");
+        assert!(
+            body.contains("The authentication provider name"),
+            "{what}: {body}"
+        );
+    };
+    for name in bad {
+        // API create.
+        let resp = admin
+            .post(format!("{base}/ext-auth/providers"))
+            .json(&json!({
+                "name": name, "provider_type": "oidc",
+                "client_id": "c", "client_secret": "s",
+                "issuer_url": "https://accounts.google.com",
+            }))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status();
+        refused(
+            &format!("create {name:?}"),
+            status,
+            &resp.text().await.unwrap(),
+        );
+        // Section PUT and YAML validate/apply of the access section.
+        let provider = json!({ "name": name, "provider_type": "oidc" });
+        let resp = admin
+            .put(format!("{base}/config/section/access"))
+            .json(&json!({ "auth_providers": [provider] }))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status();
+        refused(
+            &format!("section PUT {name:?}"),
+            status,
+            &resp.text().await.unwrap(),
+        );
+        let yaml = format!(
+            "access:\n  auth_providers:\n    - name: {}\n      provider_type: oidc\n",
+            serde_json::to_string(name).unwrap()
+        );
+        for route in ["validate", "apply"] {
+            let resp = admin
+                .post(format!("{base}/config/{route}"))
+                .json(&json!({ "yaml": yaml }))
+                .send()
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body = resp.text().await.unwrap();
+            refused(&format!("{route} {name:?}"), status, &body);
+            assert!(body.contains("access.auth_providers[0].name: "), "{body}");
+        }
+    }
+    // API rename and backup restore.
+    let good = create_provider(&admin, &server.endpoint(), "corp").await;
+    let id = good["id"].as_i64().unwrap();
+    let resp = admin
+        .put(format!("{base}/ext-auth/providers/{id}"))
+        .header("if-match", "*")
+        .json(&json!({ "name": "a:b" }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    refused("rename", status, &resp.text().await.unwrap());
+    let mut backup: serde_json::Value = admin
+        .get(format!("{base}/backup?format=json"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    backup["auth_providers"][0]["name"] = json!("a:b");
+    let resp = admin
+        .post(format!("{base}/backup"))
+        .json(&backup)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    refused("restore", status, &resp.text().await.unwrap());
+    assert_eq!(names().await, ["corp"]);
+}

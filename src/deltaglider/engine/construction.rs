@@ -98,7 +98,7 @@ impl DynEngine {
                         .with_record(policies.encrypts_record())
                         .with_sentinel(policies.sentinel(&slot_key)),
                 );
-                backends.insert(named.name.clone(), Arc::new(wrapped));
+                backends.insert(named.name.to_string(), Arc::new(wrapped));
             }
             let default_name = config.default_backend_name();
 

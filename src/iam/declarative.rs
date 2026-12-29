@@ -120,7 +120,7 @@ pub struct DeclarativeGroup {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclarativeAuthProvider {
-    pub name: String,
+    pub name: crate::names::ProviderName,
     pub provider_type: String,
     #[serde(default = "crate::types::default_true")]
     pub enabled: bool,
@@ -461,7 +461,7 @@ pub fn export_as_declarative_inner(
         db_groups.iter().map(|g| (g.id, g.name.clone())).collect();
     let provider_id_to_name: HashMap<i64, String> = db_providers
         .iter()
-        .map(|p| (p.id, p.name.clone()))
+        .map(|p| (p.id, p.name.to_string()))
         .collect();
 
     let users = db_users
@@ -1027,7 +1027,7 @@ fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff,
     }
     for dp in &db.auth_providers {
         if !yaml_providers.contains_key(dp.name.as_str()) {
-            diff.providers_to_delete.push((dp.id, dp.name.clone()));
+            diff.providers_to_delete.push((dp.id, dp.name.to_string()));
         }
     }
 
@@ -1984,7 +1984,7 @@ mod tests {
     fn diff_redacted_existing_provider_secret_is_idempotent() {
         let yaml = DeclarativeIam {
             auth_providers: vec![DeclarativeAuthProvider {
-                name: "goog".into(),
+                name: "goog".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,
@@ -2000,7 +2000,7 @@ mod tests {
         let current = CurrentIam {
             auth_providers: vec![AuthProviderConfig {
                 id: 1,
-                name: "goog".into(),
+                name: "goog".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,
@@ -2029,7 +2029,7 @@ mod tests {
     #[test]
     fn a_stored_provider_secret_does_not_follow_a_new_destination() {
         let provider = |issuer: &str| DeclarativeAuthProvider {
-            name: "goog".into(),
+            name: "goog".parse().unwrap(),
             provider_type: "oidc".into(),
             enabled: true,
             priority: 0,
@@ -2042,7 +2042,7 @@ mod tests {
         };
         let stored = AuthProviderConfig {
             id: 1,
-            name: "goog".into(),
+            name: "goog".parse().unwrap(),
             provider_type: "oidc".into(),
             enabled: true,
             priority: 0,
@@ -2129,7 +2129,7 @@ mod tests {
         let prov =
             |issuer: &str, extra: Option<crate::iam::external_auth::settings::ProviderSettings>| {
                 DeclarativeAuthProvider {
-                    name: "corp".into(),
+                    name: "corp".parse().unwrap(),
                     provider_type: "oidc".into(),
                     enabled: true,
                     priority: 0,
@@ -2168,7 +2168,7 @@ mod tests {
     fn a_provider_type_other_than_oidc_is_refused() {
         let yaml = DeclarativeIam {
             auth_providers: vec![DeclarativeAuthProvider {
-                name: "corp".into(),
+                name: "corp".parse().unwrap(),
                 provider_type: "google".into(),
                 enabled: true,
                 priority: 0,
@@ -2209,7 +2209,7 @@ mod tests {
     fn diff_rejects_mapping_rule_with_unknown_group() {
         let yaml = DeclarativeIam {
             auth_providers: vec![DeclarativeAuthProvider {
-                name: "goog".into(),
+                name: "goog".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,
@@ -2700,7 +2700,7 @@ mod tests {
         // Two providers.
         let prov_a = db
             .create_auth_provider(&CreateAuthProviderRequest {
-                name: "okta".into(),
+                name: "okta".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,
@@ -2714,7 +2714,7 @@ mod tests {
             .unwrap();
         let prov_b = db
             .create_auth_provider(&CreateAuthProviderRequest {
-                name: "google".into(),
+                name: "google".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,
@@ -2823,7 +2823,7 @@ mod tests {
         // One DISABLED provider whose rule would grant 'eng'.
         let prov = db
             .create_auth_provider(&CreateAuthProviderRequest {
-                name: "legacy-okta".into(),
+                name: "legacy-okta".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: false, // ← disabled: login through it is impossible
                 priority: 0,
@@ -2895,7 +2895,7 @@ mod tests {
 
         let provider = db
             .create_auth_provider(&CreateAuthProviderRequest {
-                name: "okta".into(),
+                name: "okta".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,
@@ -2953,7 +2953,7 @@ mod tests {
         let source = ConfigDb::in_memory("test-pass").unwrap();
         let provider = source
             .create_auth_provider(&CreateAuthProviderRequest {
-                name: "okta".into(),
+                name: "okta".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,

@@ -883,8 +883,8 @@ impl BucketEncryption<'_> {
 /// A named storage backend with its connection configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NamedBackendConfig {
-    /// Human-readable name (e.g., "local", "hetzner", "aws")
-    pub name: String,
+    /// Human-readable name (e.g., "local", "hetzner", "aws"); passes [`crate::names::name_error`].
+    pub name: crate::names::BackendName,
     /// The actual backend configuration
     #[serde(flatten)]
     pub backend: BackendConfig,
@@ -1133,7 +1133,7 @@ pub fn default_backends() -> Vec<NamedBackendConfig> {
 /// The one backend `default` with `backend` as its definition, no encryption.
 pub fn one_backend(backend: BackendConfig) -> Vec<NamedBackendConfig> {
     vec![NamedBackendConfig {
-        name: DEFAULT_BACKEND.to_string(),
+        name: default_backend(),
         backend,
         encryption: BackendEncryptionConfig::default(),
     }]
@@ -1154,6 +1154,13 @@ const BACKEND_DEFINITION_FIELDS: &[&str] = &[
 
 /// The name of the backend that a shorthand or a file without backends makes.
 pub const DEFAULT_BACKEND: &str = "default";
+
+/// [`DEFAULT_BACKEND`] as a [`crate::names::BackendName`].
+pub fn default_backend() -> crate::names::BackendName {
+    DEFAULT_BACKEND
+        .parse()
+        .expect("the default backend name passes the name rule")
+}
 
 impl Default for Config {
     fn default() -> Self {
@@ -1812,7 +1819,7 @@ impl Config {
             {
                 applied.push(vec![
                     env_shadow::SlotSeg::Key("backends".into()),
-                    env_shadow::SlotSeg::Named(named.name.clone()),
+                    env_shadow::SlotSeg::Named(named.name.to_string()),
                     env_shadow::SlotSeg::Key("encryption".into()),
                     env_shadow::SlotSeg::Key(field.into()),
                 ]);
@@ -1972,7 +1979,7 @@ impl Config {
         self.default_backend.clone().unwrap_or_else(|| {
             self.backends
                 .first()
-                .map_or_else(|| DEFAULT_BACKEND.to_string(), |b| b.name.clone())
+                .map_or_else(|| DEFAULT_BACKEND.to_string(), |b| b.name.to_string())
         })
     }
 
@@ -1998,7 +2005,7 @@ impl Config {
             return Err(refusal);
         }
         let previous_default = self.default_backend_name();
-        let name = named.name.clone();
+        let name = named.name.to_string();
         self.backends.push(named);
         self.default_backend = Some(if set_default { name } else { previous_default });
         Ok(())

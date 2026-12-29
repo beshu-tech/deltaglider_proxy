@@ -1004,7 +1004,7 @@ pub(crate) fn resolve_provider_test(
     Ok(ProviderTestConfig {
         name: form
             .name
-            .or_else(|| saved.map(|p| p.name.clone()))
+            .or_else(|| saved.map(|p| p.name.to_string()))
             .unwrap_or_default(),
         client_id,
         client_secret,

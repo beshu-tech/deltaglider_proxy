@@ -686,7 +686,7 @@ fn test_redact_all_secrets_full_paranoia() {
         secret_access_key: Some("secret-should-not-appear".into()),
         bootstrap_password_hash: Some("$2b$12$xxxxxxxxxxxxxxxxxxxxxx".into()),
         backends: vec![NamedBackendConfig {
-            name: "default".into(),
+            name: "default".parse().unwrap(),
             backend: BackendConfig::S3 {
                 session_token: None,
                 endpoint: Some("http://minio:9000".into()),
@@ -708,7 +708,7 @@ fn test_redact_all_secrets_full_paranoia() {
         ..Config::default()
     };
     cfg.backends.push(NamedBackendConfig {
-        name: "hetzner".into(),
+        name: "hetzner".parse().unwrap(),
         backend: BackendConfig::S3 {
             session_token: None,
             endpoint: Some("https://fsn1.your-objectstorage.com".into()),
@@ -1110,7 +1110,7 @@ fn test_env_suffix_normalises_name() {
 fn test_check_rejects_sse_kms_on_filesystem() {
     let mut cfg = Config {
         backends: vec![NamedBackendConfig {
-            name: "local".into(),
+            name: "local".parse().unwrap(),
             backend: BackendConfig::Filesystem {
                 path: "/tmp/x".into(),
             },
@@ -1140,7 +1140,7 @@ fn test_check_warns_aes_without_key() {
     // prior tests — scope the fixture to a unique name).
     let mut cfg = Config {
         backends: vec![NamedBackendConfig {
-            name: "unconfigured-xyz-42".into(),
+            name: "unconfigured-xyz-42".parse().unwrap(),
             backend: BackendConfig::Filesystem {
                 path: "/tmp/x".into(),
             },
@@ -1374,7 +1374,7 @@ fn test_check_detects_key_id_collision_with_different_keys() {
     let mut cfg = Config {
         backends: vec![
             NamedBackendConfig {
-                name: "a".into(),
+                name: "a".parse().unwrap(),
                 backend: BackendConfig::Filesystem {
                     path: "/tmp/a".into(),
                 },
@@ -1388,7 +1388,7 @@ fn test_check_detects_key_id_collision_with_different_keys() {
                 },
             },
             NamedBackendConfig {
-                name: "b".into(),
+                name: "b".parse().unwrap(),
                 backend: BackendConfig::Filesystem {
                     path: "/tmp/b".into(),
                 },
@@ -1421,7 +1421,7 @@ fn test_check_allows_shared_key_id_with_same_key() {
     let mut cfg = Config {
         backends: vec![
             NamedBackendConfig {
-                name: "primary".into(),
+                name: "primary".parse().unwrap(),
                 backend: BackendConfig::Filesystem {
                     path: "/tmp/a".into(),
                 },
@@ -1435,7 +1435,7 @@ fn test_check_allows_shared_key_id_with_same_key() {
                 },
             },
             NamedBackendConfig {
-                name: "replica".into(),
+                name: "replica".parse().unwrap(),
                 backend: BackendConfig::Filesystem {
                     path: "/tmp/b".into(),
                 },
@@ -1465,7 +1465,7 @@ fn test_check_allows_shared_key_id_with_same_key() {
 fn test_check_rejects_invalid_key_id_charset() {
     let mut cfg = Config {
         backends: vec![NamedBackendConfig {
-            name: "bad".into(),
+            name: "bad".parse().unwrap(),
             backend: BackendConfig::Filesystem {
                 path: "/tmp/x".into(),
             },
@@ -1775,17 +1775,17 @@ fn test_check_all_rejects_duplicate_backend_names() {
     let mut cfg = Config {
         backends: vec![
             NamedBackendConfig {
-                name: "shared".into(),
+                name: "shared".parse().unwrap(),
                 backend: BackendConfig::Filesystem { path: "/a".into() },
                 encryption: BackendEncryptionConfig::default(),
             },
             NamedBackendConfig {
-                name: "unique".into(),
+                name: "unique".parse().unwrap(),
                 backend: BackendConfig::Filesystem { path: "/b".into() },
                 encryption: BackendEncryptionConfig::default(),
             },
             NamedBackendConfig {
-                name: "shared".into(),
+                name: "shared".parse().unwrap(),
                 backend: BackendConfig::Filesystem { path: "/c".into() },
                 encryption: BackendEncryptionConfig::default(),
             },
@@ -1806,12 +1806,12 @@ fn test_check_no_warning_when_backend_names_unique() {
     let mut cfg = Config {
         backends: vec![
             NamedBackendConfig {
-                name: "a".into(),
+                name: "a".parse().unwrap(),
                 backend: BackendConfig::Filesystem { path: "/a".into() },
                 encryption: BackendEncryptionConfig::default(),
             },
             NamedBackendConfig {
-                name: "b".into(),
+                name: "b".parse().unwrap(),
                 backend: BackendConfig::Filesystem { path: "/b".into() },
                 encryption: BackendEncryptionConfig::default(),
             },
@@ -2344,12 +2344,12 @@ fn test_check_no_env_suffix_warning_for_distinct_names() {
     let mut cfg = Config {
         backends: vec![
             NamedBackendConfig {
-                name: "one".into(),
+                name: "one".parse().unwrap(),
                 backend: BackendConfig::Filesystem { path: "/a".into() },
                 encryption: BackendEncryptionConfig::default(),
             },
             NamedBackendConfig {
-                name: "two".into(),
+                name: "two".parse().unwrap(),
                 backend: BackendConfig::Filesystem { path: "/b".into() },
                 encryption: BackendEncryptionConfig::default(),
             },
@@ -2382,7 +2382,7 @@ fn test_persist_to_file_preserves_yaml_stored_encryption_keys() {
     let cfg = Config {
         listen_addr: "127.0.0.1:9099".parse().unwrap(),
         backends: vec![NamedBackendConfig {
-            name: "b".into(),
+            name: "b".parse().unwrap(),
             backend: BackendConfig::Filesystem {
                 path: "/tmp/x".into(),
             },

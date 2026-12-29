@@ -264,7 +264,7 @@ impl From<&crate::config::NamedBackendConfig> for BackendInfoResponse {
         let encryption = BackendEncryptionSummary::from_config(&named.name, &named.encryption);
         match &named.backend {
             crate::config::BackendConfig::Filesystem { path } => Self {
-                name: named.name.clone(),
+                name: named.name.to_string(),
                 backend_type: "filesystem".into(),
                 path: Some(path.display().to_string()),
                 endpoint: None,
@@ -290,7 +290,7 @@ impl From<&crate::config::NamedBackendConfig> for BackendInfoResponse {
                 access_key_id,
                 ..
             } => Self {
-                name: named.name.clone(),
+                name: named.name.to_string(),
                 backend_type: "s3".into(),
                 path: None,
                 endpoint: endpoint.clone(),

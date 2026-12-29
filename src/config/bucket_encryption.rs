@@ -76,7 +76,7 @@ impl Config {
         let mut out: Vec<_> = self
             .backends
             .iter()
-            .map(|b| (EncryptionSite::Backend(b.name.clone()), &b.encryption))
+            .map(|b| (EncryptionSite::Backend(b.name.to_string()), &b.encryption))
             .collect();
         out.extend(self.buckets.iter().filter_map(|(name, p)| {
             p.encryption
@@ -91,7 +91,12 @@ impl Config {
         let mut out: Vec<_> = self
             .backends
             .iter_mut()
-            .map(|b| (EncryptionSite::Backend(b.name.clone()), &mut b.encryption))
+            .map(|b| {
+                (
+                    EncryptionSite::Backend(b.name.to_string()),
+                    &mut b.encryption,
+                )
+            })
             .collect();
         out.extend(self.buckets.iter_mut().filter_map(|(name, p)| {
             p.encryption
@@ -142,7 +147,7 @@ impl Config {
         let policy = self.buckets.get(&name);
         if let [only] = self.backends.as_slice() {
             if policy.is_none_or(|p| p.backend.is_none()) {
-                return Some((only.name.clone(), name));
+                return Some((only.name.to_string(), name));
             }
         }
         let policy = policy?;
@@ -442,7 +447,7 @@ impl Config {
             .backends
             .iter()
             .filter(|b| has_key(&b.encryption))
-            .map(|b| b.name.clone())
+            .map(|b| b.name.to_string())
             .collect();
         for o in self.bucket_encryption_overrides() {
             if has_key(o.config) {
@@ -722,7 +727,7 @@ impl Config {
     pub fn dropped_backend_keys(&self, old: &Config, confirmed: &[String]) -> Vec<String> {
         let mut errors = Vec::new();
         for backend in &old.backends {
-            let Some(site) = self.encryption_at(&EncryptionSite::Backend(backend.name.clone()))
+            let Some(site) = self.encryption_at(&EncryptionSite::Backend(backend.name.to_string()))
             else {
                 continue;
             };

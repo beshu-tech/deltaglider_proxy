@@ -118,7 +118,7 @@ impl<B: AsRef<str>> SetupAnswers<B> {
                     set_connection(&mut fresh, backend);
                     cfg.add_named_backend(
                         NamedBackendConfig {
-                            name,
+                            name: name.parse()?,
                             backend: fresh,
                             encryption: Default::default(),
                         },

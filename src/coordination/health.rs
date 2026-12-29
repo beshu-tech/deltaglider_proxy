@@ -1370,7 +1370,7 @@ pub fn probe_targets(
         .iter()
         .map(|named| {
             (
-                named.name.clone(),
+                named.name.to_string(),
                 named.backend.clone(),
                 fallback_for(&named.name),
             )

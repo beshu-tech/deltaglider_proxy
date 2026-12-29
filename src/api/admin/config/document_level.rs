@@ -367,6 +367,10 @@ fn describe_value_error(path: &str, msg: &str) -> Option<String> {
         // The admin API's sentence for the same refusal.
         return Some(crate::api::admin::extract::data_error_sentence(path, msg));
     }
+    // A type's own sentence (a name rule): say where it is.
+    if msg.starts_with("The ") {
+        return Some(format!("{}: {msg}", at(path)));
+    }
     if let Some(rest) = msg.strip_prefix("missing field ") {
         return Some(format!("{} needs the setting {}.", at(path), ticked(rest)));
     }

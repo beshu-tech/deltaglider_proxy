@@ -1588,7 +1588,7 @@ impl StorageSection {
                 ));
             }
             self.backends.push(NamedBackendConfig {
-                name: crate::config::DEFAULT_BACKEND.to_string(),
+                name: crate::config::default_backend(),
                 backend,
                 encryption: Default::default(),
             });

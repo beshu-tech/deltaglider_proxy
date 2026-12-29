@@ -242,7 +242,7 @@ fn encryption_for_bucket_follows_the_effective_backend() {
 
 fn fs_named(name: &str, path: &str) -> NamedBackendConfig {
     NamedBackendConfig {
-        name: name.into(),
+        name: name.parse().unwrap(),
         backend: BackendConfig::Filesystem { path: path.into() },
         encryption: BackendEncryptionConfig::default(),
     }

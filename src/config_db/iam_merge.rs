@@ -1623,7 +1623,7 @@ mod tests {
     fn colliding_ids_are_remapped_and_external_identities_follow_the_name() {
         let t = trio(|db| {
             db.create_auth_provider(&super::super::auth_providers::CreateAuthProviderRequest {
-                name: "okta".into(),
+                name: "okta".parse().unwrap(),
                 provider_type: "oidc".into(),
                 enabled: true,
                 priority: 0,
@@ -2299,7 +2299,7 @@ mod review3_tests {
 
     fn seed_okta(db: &ConfigDb) {
         db.create_auth_provider(&super::super::auth_providers::CreateAuthProviderRequest {
-            name: "okta".into(),
+            name: "okta".parse().unwrap(),
             provider_type: "oidc".into(),
             enabled: true,
             priority: 0,

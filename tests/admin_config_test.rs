@@ -3212,3 +3212,82 @@ async fn the_disk_full_refusal_exposes_its_reason_headers_to_a_browser() {
         pre.headers()
     );
 }
+
+/// A backend name outside the shared name rule is a 400 on every write path, and nothing changes.
+#[tokio::test]
+async fn config_writes_refuse_a_backend_name_outside_the_rule() {
+    let server = TestServer::builder()
+        .auth("BENAME1", "BENAMESECRET1")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let base = format!("{}/_/api/admin", server.endpoint());
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().to_str().unwrap();
+    let backends = || async {
+        let body: serde_json::Value = admin
+            .get(format!("{base}/backends"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        body["backends"].clone()
+    };
+    let before = backends().await;
+    let long = "b".repeat(65);
+    for name in [
+        "",
+        "a:b/c?d#e%2F",
+        "<img src=x>",
+        "has space",
+        "..",
+        long.as_str(),
+    ] {
+        let refused = |what: &str, status: StatusCode, body: &str| {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{what} {name:?}: {body}");
+            assert!(body.contains("The backend name"), "{what} {name:?}: {body}");
+        };
+        let resp = admin
+            .post(format!("{base}/backends"))
+            .json(&json!({ "name": name, "type": "filesystem", "path": path }))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status();
+        refused("create", status, &resp.text().await.unwrap());
+        let section = json!({
+            "backends": [{ "name": name, "type": "filesystem", "path": path }]
+        });
+        for (method, url) in [
+            ("PUT", format!("{base}/config/section/storage")),
+            ("POST", format!("{base}/config/section/storage/validate")),
+        ] {
+            let req = match method {
+                "PUT" => admin.put(&url),
+                _ => admin.post(&url),
+            };
+            let resp = req.json(&section).send().await.unwrap();
+            let status = resp.status();
+            refused(&url, status, &resp.text().await.unwrap());
+        }
+        let yaml = format!(
+            "storage:\n  backends:\n    - name: {}\n      type: filesystem\n      path: {path}\n",
+            serde_json::to_string(name).unwrap()
+        );
+        for route in ["validate", "apply"] {
+            let resp = admin
+                .post(format!("{base}/config/{route}"))
+                .json(&json!({ "yaml": yaml }))
+                .send()
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body = resp.text().await.unwrap();
+            refused(route, status, &body);
+            assert!(body.contains("storage.backends[0].name: "), "{body}");
+        }
+    }
+    assert_eq!(before, backends().await);
+}
