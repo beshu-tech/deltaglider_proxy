@@ -16,7 +16,7 @@ import { renderHookWithQuery } from '../test/render';
 const USERS = JSON.stringify(qk.users.list());
 const GROUPS = JSON.stringify(qk.groups.list());
 const GROUP = { id: 2, name: 'g', description: '', permissions: [], member_ids: [1], created_at: '', version: 'g2' };
-const USER = { id: 1, name: 'x', access_key_id: 'AK', enabled: true, created_at: '', permissions: [], group_ids: [2], version: 'v1' };
+const USER = { id: 1, name: 'x', access_key_id: 'AK', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'v1' };
 
 beforeEach(() => {
   const http = mockFetch();

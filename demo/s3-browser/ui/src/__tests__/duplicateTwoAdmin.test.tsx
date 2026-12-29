@@ -1,5 +1,5 @@
 // Two admins, one row: Duplicate sends the version of the source and of what the copy gets; a stale one is refused and named.
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { RouterProvider } from 'react-aria-components';
@@ -8,7 +8,8 @@ import { ToastProvider } from '../kit/Toast';
 import { GroupsList } from '../next/GroupsPage';
 import { UsersList } from '../next/UsersPage';
 import { json, mockFetch } from '../test/fetchMock';
-import { renderWithQuery } from '../test/render';
+import { useCloneUser } from '../queries/users';
+import { renderHookWithQuery, renderWithQuery } from '../test/render';
 
 const GROUPS = '/_/api/admin/groups';
 const USERS = '/_/api/admin/users';
@@ -123,4 +124,15 @@ test('Duplicate Group sends the version of the group and the members the page sh
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate Group' }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/Engineering-copy?ui=next'));
   expect(groupClones()[1].headers['if-match']).toBe('"g1x"');
+});
+
+test('Duplicate User with no group list on the page is refused and sends nothing: no version the page never showed', async () => {
+  const { result } = renderHookWithQuery(() => useCloneUser());
+  let error: unknown;
+  await act(async () => {
+    error = await result.current.mutateAsync({ user: CI, name: 'ci-uploader-copy' }).catch((e: unknown) => e);
+  });
+  expect(String(error)).toMatch(/The page does not show every group of the user ci-uploader, so nothing was saved/);
+  expect(userClones()).toHaveLength(0);
+  expect(http.callsTo('GET', GROUPS)).toHaveLength(0);
 });

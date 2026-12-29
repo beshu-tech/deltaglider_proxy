@@ -173,7 +173,8 @@ const AGAIN_COPY = 'press Duplicate again';
  */
 export async function duplicateUser(qc: QueryClient, shown: IamUser, name: string): Promise<IamUser> {
   if (!shown.version) throw new Refused(`The proxy sent the user ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
-  const groups = await qc.ensureQueryData({ queryKey: qk.groups.list(), queryFn: getGroups });
+  // Only versions the page shows: with no cached list there is nothing to send.
+  const groups = qc.getQueryData<IamGroup[]>(qk.groups.list()) ?? [];
   const joined = (shown.group_ids ?? []).map((id) => groups.find((g) => g.id === id));
   if (joined.some((g) => !g?.version)) throw new Refused(`The page does not show every group of the user ${shown.name}, so nothing was saved. Reload the page and press again`);
   const refs = (joined as IamGroup[]).map((g) => ({ id: g.id, version: g.version }));
