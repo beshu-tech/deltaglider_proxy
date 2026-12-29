@@ -34,6 +34,8 @@ interface DialogBase {
   cancelLabel?: string;
   /** False when another layer that closes with this one places focus (a discard question inside a dialog). */
   returnsFocus?: () => boolean;
+  /** The action waits for ticks: Enter never runs it (only a press on the button does), like a destructive one. */
+  ticks?: boolean;
   /** The safe answer to a destructive action: it takes the primary place and the destructive action turns quiet red. */
   safe?: { label: string; onAction: () => void };
 }
@@ -45,7 +47,8 @@ export type DialogProps = DialogBase & ({ destructive: true; target: DialogTarge
  * A confirmation or a message (an alert): heading, Cancel first, then the
  * affirmative verb. Esc cancels; focus returns to the trigger on close.
  */
-export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, target, safe, cancelLabel, closeLabel, returnsFocus }: DialogProps) {
+export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, ticks, target, safe, cancelLabel, closeLabel, returnsFocus }: DialogProps) {
+  const pressOnly = Boolean(destructive || ticks);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -90,7 +93,7 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
             onSubmit={(e) => {
               e.preventDefault();
               if (!actionLabel) onCancel();
-              else if (!destructive && !isActionDisabled) run();
+              else if (!pressOnly && !isActionDisabled) run();
             }}
           >
             <Heading slot="title" className="kit-dialog__title">
@@ -124,8 +127,8 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
               </Button>
               <Button
                 variant={safe ? 'dangerQuiet' : destructive ? 'destructive' : 'suggested'}
-                type={destructive ? 'button' : 'submit'}
-                onPress={destructive ? run : undefined}
+                type={pressOnly ? 'button' : 'submit'}
+                onPress={pressOnly ? run : undefined}
                 isDisabled={isActionDisabled}
                 isPending={busy}
               >

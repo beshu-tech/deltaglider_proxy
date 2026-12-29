@@ -12,7 +12,7 @@ export function NextStorageConfirmHost() {
   const host = useStorageAskHost();
   const { ask } = host;
   return (
-    <Dialog isOpen={ask !== null} onCancel={host.cancel} title="Apply the Change?" actionLabel="Apply Change" onAction={host.apply} isActionDisabled={!host.allTicked}>
+    <Dialog isOpen={ask !== null} onCancel={host.cancel} title="Apply the Change?" actionLabel="Apply Change" ticks onAction={host.apply} isActionDisabled={!host.allTicked}>
       {ask && (
         <>
           {ask.openAccess && (

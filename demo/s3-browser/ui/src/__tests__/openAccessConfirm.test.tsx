@@ -60,6 +60,23 @@ describe('the hosts', () => {
     expect(send.mock.calls[1][0]).toEqual({ openAccess: 'open', downgrades: [] });
   });
 
+  test('next: Enter after the tick does not apply; only a press on Apply Change does', async () => {
+    renderWithQuery(<NextStorageConfirmHost />);
+    const send = sender();
+    const done = withStorageConfirm(send);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Apply the Change?' });
+    const user = userEvent.setup();
+    const tick = within(dialog).getByRole('checkbox', { name: OPEN_TEXT });
+    await user.click(tick);
+    expect(tick).toBeChecked();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('alertdialog', { name: 'Apply the Change?' })).toBeInTheDocument();
+    expect(send).toHaveBeenCalledTimes(1);
+    await user.click(within(dialog).getByRole('button', { name: 'Apply Change' }));
+    expect(await done).toEqual({ applied: true });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   test('next: Cancel sends nothing more', async () => {
     renderWithQuery(<NextStorageConfirmHost />);
     const send = sender();
