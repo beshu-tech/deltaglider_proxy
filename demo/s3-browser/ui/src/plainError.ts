@@ -78,6 +78,9 @@ export function healthCauseSentence(cause: string): string {
   return knownErrorSentence(cause) ?? probeCauseSentence('endpoint unreachable', cause);
 }
 
+/** The sentence of a rule expression that does not compile; a dialog shows it at the field. */
+export const NOT_A_REGEX = 'This is not a valid regular expression.';
+
 /** Pure: one plain sentence for a server error text, or null when the
  *  text has no known shape (the caller then shows it as it is). */
 function knownErrorSentence(text: string): string | null {
@@ -92,6 +95,8 @@ function knownErrorSentence(text: string): string | null {
   // A bucket name the server refuses ("bucket: invalid bucket name: A bucket name has 3 to 63 characters"): its reason is the sentence.
   const badName = /^(?:bucket: )?invalid bucket name: ([\s\S]+)$/i.exec(text);
   if (badName) return asSentence(badName[1]);
+  // A mapping rule whose email_regex does not compile (`validate_mapping_rule`): the pattern and the field name stay out of the sentence.
+  if (/^invalid email_regex pattern:/i.test(text)) return NOT_A_REGEX;
   const own = /^replication rule '([^']+)': the destination \S+ contains the source (\S+) \(both are the storage [^)]*\)/.exec(text);
   if (own) return `The destination of rule ${own[1]} contains its own source (${own[2]}). Use a destination prefix outside the source, or another bucket.`;
   const rule = /^replication rule '([^']+)': ([\s\S]+)$/.exec(text);

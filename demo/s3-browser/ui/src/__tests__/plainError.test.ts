@@ -184,3 +184,11 @@ describe('plainError: a bad replication rule (R2-11)', () => {
     expect(text).toBe("Rule r1 is not valid: bad glob '[a'.");
   });
 });
+
+describe('plainError: a mapping rule expression that does not compile (R48-2)', () => {
+  test('the sentence names neither the field identifier nor the pattern', () => {
+    const msg = 'invalid email_regex pattern: ([unclosed';
+    const { text } = plainError(new ApiError(`API /_/api/admin/ext-auth/mappings failed (400): ${msg}`, 400, undefined, msg), 'The proxy could not save the rules.');
+    expect(text).toBe('This is not a valid regular expression.');
+  });
+});

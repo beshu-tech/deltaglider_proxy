@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { testAuthProvider, type AuthProvider, type IamGroup, type MappingRule } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
 import { serverConfigNameText } from '../configName';
+import { NOT_A_REGEX } from '../plainError';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, Breakable, CheckRow, EntryRow, PropertyRow, SelectRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
@@ -180,11 +181,14 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
   const { touch, shown } = useTouched<RuleField>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The server refused the expression: its sentence stands at the Value field until the value or the match type changes.
+  const [refusedValue, setRefusedValue] = useState<string | null>(null);
   const errors = ruleErrors(form);
   const valid = Object.keys(errors).length === 0;
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k !== 'matchType' && k !== 'providerId') touch(k as RuleField);
+    if (k === 'matchType' || k === 'matchValue') setRefusedValue(null);
     setError(null);
   };
   const submit = async () => {
@@ -194,7 +198,9 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
     try {
       await save(form);
     } catch (e) {
-      setError(dialogError(e, 'The proxy did not save the rule', onSessionExpired));
+      const text = dialogError(e, 'The proxy did not save the rule', onSessionExpired);
+      if (text === fieldSentence(NOT_A_REGEX)) setRefusedValue(text);
+      else setError(text);
       setBusy(false);
     }
   };
@@ -210,7 +216,7 @@ export function RuleDialog({ held, groups, providers, save, onClose, onSessionEx
       <BoxedGroup intro="A person who matches may sign in and gets the group">
         <SelectRow title="Match" value={form.matchType} onChange={set('matchType')} options={MATCH_TYPES} autoFocus />
         {claim && <EntryRow label="Claim Name" help={bad(shown('matchField', errors.matchField))} mono isRequired value={form.matchField} onChange={set('matchField')} onBlur={() => touch('matchField')} isInvalid={Boolean(shown('matchField', errors.matchField))} />}
-        <EntryRow label="Value" help={bad(shown('matchValue', errors.matchValue)) ?? (form.matchType === 'email_regex' ? 'The expression must match the whole address' : undefined)} mono isRequired value={form.matchValue} onChange={set('matchValue')} onBlur={() => touch('matchValue')} placeholder={matchPlaceholder(form.matchType)} isInvalid={Boolean(shown('matchValue', errors.matchValue))} />
+        <EntryRow label="Value" help={bad(shown('matchValue', errors.matchValue) ?? refusedValue ?? undefined) ?? (form.matchType === 'email_regex' ? 'The expression must match the whole address' : undefined)} mono isRequired value={form.matchValue} onChange={set('matchValue')} onBlur={() => touch('matchValue')} placeholder={matchPlaceholder(form.matchType)} isInvalid={Boolean(shown('matchValue', errors.matchValue) ?? refusedValue)} />
         <SelectRow title="Group" subtitle={bad(shown('groupId', errors.groupId))} value={form.groupId} onChange={set('groupId')} options={groups.map((g) => ({ value: String(g.id), label: g.name }))} />
         <SelectRow title="Provider" value={form.providerId} onChange={set('providerId')} options={[{ value: '', label: 'All providers' }, ...providers.map((p) => ({ value: String(p.id), label: p.display_name || p.name }))]} />
       </BoxedGroup>

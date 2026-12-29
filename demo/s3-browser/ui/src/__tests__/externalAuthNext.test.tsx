@@ -119,6 +119,24 @@ test('a save the server refuses (422) stays in the dialog with its reason', asyn
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(/allow_local/);
 });
 
+test('a rule whose expression the server refuses says so at the Value field, in plain words, and clears when the value changes', async () => {
+  http.on('POST', `${API}/mappings`, json({ error: 'invalid email_regex pattern: ([unclosed' }, 400));
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Add Rule…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Add Rule' });
+  await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Match' }), 'Email regular expression');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), '([[unclosed');
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
+  const value = within(dialog).getByRole('textbox', { name: 'Value' });
+  expect(await within(dialog).findByText('This is not a valid regular expression')).toBeInTheDocument();
+  expect(value).toBeInvalid();
+  expect(dialog.textContent).not.toMatch(/email_regex|unclosed\./);
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+  await user.type(value, ')');
+  expect(within(dialog).queryByText('This is not a valid regular expression')).toBeNull();
+});
+
 test('Disable the last enabled provider: the confirmation says no external sign-in is left, then disables', async () => {
   http.on('PUT', `${API}/providers/1`, json({ ...GOOGLE, enabled: false }));
   const user = userEvent.setup();
