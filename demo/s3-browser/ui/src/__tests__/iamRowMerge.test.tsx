@@ -121,12 +121,12 @@ test('mapping rule: a change on another field merges; the same field asks a tick
   await user.click(within(await menu('Email pattern *@co.com')).getByRole('menuitem', { name: 'Edit Rule…' }));
   let dialog = await screen.findByRole('dialog');
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'x');
-  other('rule', { group_id: 4 });
+  other('rule', { priority: 7 });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/Their change stays: Group id\. Your changes are kept: save again/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: Priority\. Your changes are kept: save again/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.rule.match_value).toBe('*@co.comx'));
-  expect(store.rule.group_id).toBe(4);
+  expect(store.rule.priority).toBe(7);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
   await user.click(within(await menu('Email pattern *@co.comx')).getByRole('menuitem', { name: 'Edit Rule…' }));
@@ -140,6 +140,21 @@ test('mapping rule: a change on another field merges; the same field asks a tick
   await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Match value' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.rule.match_value).toBe('*@co.comxy'));
+});
+
+test('mapping rule: one admin changes the match, the other the group: two edits of one rule need a tick', async () => {
+  const user = userEvent.setup();
+  ext();
+  await user.click(within(await menu('Email pattern *@co.com')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  const value = within(dialog).getByRole('textbox', { name: 'Value' });
+  await user.clear(value);
+  await user.type(value, '*');
+  other('rule', { group_id: 4 });
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByText(/You both changed: Match value, Group id/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
+  expect(store.rule).toMatchObject({ match_value: '*@co.com', group_id: 4 });
 });
 
 const renameDialog = async (user: ReturnType<typeof userEvent.setup>, to: string) => {

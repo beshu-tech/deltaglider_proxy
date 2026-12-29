@@ -573,7 +573,9 @@ test('a secret rotated after the refusal read its prints is not overwritten by a
   const { user, dialog } = await editThenOther({ events: ['ObjectDeleted'] }, async (d, u) => {
     await u.type(within(d).getByLabelText('URL'), 'https://new.example/in');
   }, { name: 'ci-hook', type: 'webhook', url: MASK });
-  expect(await within(dialog).findByText(/Their change stays: Events/)).toBeInTheDocument();
+  // Their events and your URL are one link: both wait for a tick.
+  expect(await within(dialog).findByText(/You both changed: URL \(a secret\), Events/)).toBeInTheDocument();
+  for (const box of within(dialog).getAllByRole('checkbox', { name: /^Replace / })) await user.click(box);
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await new Promise((r) => setTimeout(r, 300));
   // Invariant: C's URL rotation is named and needs a tick, so the typed URL is not stored yet.
