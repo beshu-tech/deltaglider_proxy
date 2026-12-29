@@ -91,7 +91,7 @@ const FIELD_LABELS: Record<string, string> = { issuer_url: 'Issuer URL', client_
 const fieldLabel = (f: string) => FIELD_LABELS[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ');
 
 /** The fields of a row that differ between two reads, as labels: only what a page shows, never a value. */
-export function changedFields(shown: object, fresh: object): string[] {
+function changedFields(shown: object, fresh: object): string[] {
   const [a, b] = [shown as Record<string, unknown>, fresh as Record<string, unknown>];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => !META.includes(f) && f !== 'secret_access_key' && !same(a[f], b[f])).map(fieldLabel);
 }
