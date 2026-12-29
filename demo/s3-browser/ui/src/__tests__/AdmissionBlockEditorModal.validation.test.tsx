@@ -72,3 +72,10 @@ test('a deny rule with no condition says so and is not saved; a key pattern make
   await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
   expect(onSave.mock.calls[0][0]).toMatchObject({ name: 'only-a-name', match: { path_glob: '**' }, action: 'deny' });
 });
+
+// R47-3: the visible labels name the Bucket and key pattern fields, not their placeholders.
+test('the bucket and key pattern fields are named by their visible labels', () => {
+  renderWithQuery(<AdmissionBlockEditorModal open initial={null} otherNames={[]} onCancel={() => {}} onSave={() => {}} />);
+  expect(screen.getByRole('textbox', { name: 'Bucket' })).toHaveAttribute('placeholder', 'any bucket');
+  expect(screen.getByRole('textbox', { name: 'Object key pattern' })).toHaveAttribute('placeholder', 'any key');
+});

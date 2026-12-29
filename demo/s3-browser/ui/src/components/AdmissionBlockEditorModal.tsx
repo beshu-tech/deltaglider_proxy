@@ -316,12 +316,13 @@ export default function AdmissionBlockEditorModal({
         </FormField>
 
         <div style={TWO_COLUMNS}>
-          <FormField label="Bucket" yamlPath="match.bucket" style={FIELD_GAP}>
+          <FormField label="Bucket" yamlPath="match.bucket" controlId="admission-match-bucket" style={FIELD_GAP}>
             <Controller
               control={control}
               name="match.bucket"
               render={({ field }) => (
                 <Input
+                  id="admission-match-bucket"
                   placeholder="any bucket"
                   value={field.value ?? ''}
                   onChange={(e) => field.onChange(e.target.value || undefined)}
@@ -334,6 +335,7 @@ export default function AdmissionBlockEditorModal({
           <FormField
             label="Object key pattern"
             yamlPath="match.path_glob"
+            controlId="admission-match-path-glob"
             examples={['*.zip', 'builds/**']}
             onExampleClick={(v) => setValue('match.path_glob', String(v))}
             style={FIELD_GAP}
@@ -343,6 +345,7 @@ export default function AdmissionBlockEditorModal({
               name="match.path_glob"
               render={({ field }) => (
                 <Input
+                  id="admission-match-path-glob"
                   placeholder="any key"
                   value={field.value ?? ''}
                   onChange={(e) => field.onChange(e.target.value || undefined)}
