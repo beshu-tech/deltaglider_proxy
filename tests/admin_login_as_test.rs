@@ -4,7 +4,7 @@
 
 use crate::common;
 
-use common::{admin_http_client, TestServer};
+use common::{admin_http_client, row_if_match, TestServer};
 use reqwest::StatusCode;
 use serde_json::json;
 
@@ -333,14 +333,17 @@ async fn test_iam_audit_targets_carry_names() {
         .unwrap();
     let gid = group["id"].as_i64().unwrap();
     let ok = |r: reqwest::Response| assert!(r.status().is_success(), "{}", r.status());
+    let version = row_if_match(&admin, &ep, "groups", gid).await;
     ok(admin
         .post(format!("{ep}/_/api/admin/groups/{gid}/members"))
+        .header("if-match", &version)
         .json(&json!({ "user_id": dana_id }))
         .send()
         .await
         .unwrap());
     ok(admin
         .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{dana_id}"))
+        .header("if-match", &version)
         .send()
         .await
         .unwrap());

@@ -35,6 +35,23 @@ pub async fn admin_http_client_with_password(endpoint: &str, password: &str) -> 
     client
 }
 
+/// The `If-Match` of IAM row `id` in admin list `list` (`users`, `groups`) as the proxy answers it now.
+pub async fn row_if_match(admin: &reqwest::Client, endpoint: &str, list: &str, id: i64) -> String {
+    let rows: serde_json::Value = admin
+        .get(format!("{endpoint}/_/api/admin/{list}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let row = rows
+        .as_array()
+        .and_then(|r| r.iter().find(|r| r["id"] == id))
+        .unwrap_or_else(|| panic!("no {list} row {id}: {rows}"));
+    format!("\"{}\"", row["version"].as_str().unwrap())
+}
+
 /// Send an admin config write; a refusal that names an `open_access` token is
 /// sent again with that token, as the GUI does after the tick.
 pub async fn open_access_confirmed(req: impl Fn() -> reqwest::RequestBuilder) -> reqwest::Response {

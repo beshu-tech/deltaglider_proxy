@@ -1071,9 +1071,16 @@ async fn a_stale_write_of_an_iam_row_is_refused_and_changes_nothing() {
     assert_eq!(rotate.send().await.unwrap().status(), StatusCode::CONFLICT);
     let users = format!("{api}/users");
     let before = listed(&admin, &users, id).await;
+    let gv = common::row_if_match(
+        &admin,
+        &server.endpoint(),
+        "groups",
+        group["id"].as_i64().unwrap(),
+    )
+    .await;
     let joined = admin
         .post(format!("{api}/groups/{}/members", group["id"]))
-        .header("if-match", "*")
+        .header("if-match", gv)
         .json(&json!({ "user_id": id }))
         .send()
         .await

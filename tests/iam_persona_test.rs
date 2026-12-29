@@ -88,7 +88,10 @@ async fn add_to_group(admin: &reqwest::Client, endpoint: &str, group_id: i64, us
             "{}/_/api/admin/groups/{}/members",
             endpoint, group_id
         ))
-        .header("if-match", "*")
+        .header(
+            "if-match",
+            common::row_if_match(admin, endpoint, "groups", group_id).await,
+        )
         .json(&json!({ "user_id": user_id }))
         .send()
         .await

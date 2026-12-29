@@ -704,7 +704,10 @@ async fn export_declarative_iam_round_trips_as_noop() {
             server.endpoint(),
             group_id
         ))
-        .header("if-match", "*")
+        .header(
+            "if-match",
+            common::row_if_match(&admin, &server.endpoint(), "groups", group_id).await,
+        )
         .json(&json!({ "user_id": user_id }))
         .send()
         .await

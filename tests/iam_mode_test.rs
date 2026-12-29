@@ -689,7 +689,10 @@ access:
             "{}/_/api/admin/groups/{eng_id}/members",
             server.endpoint()
         ))
-        .header("if-match", "*")
+        .header(
+            "if-match",
+            common::row_if_match(&admin, &server.endpoint(), "groups", eng_id).await,
+        )
         .json(&json!({ "user_id": dana_id }))
         .send()
         .await
