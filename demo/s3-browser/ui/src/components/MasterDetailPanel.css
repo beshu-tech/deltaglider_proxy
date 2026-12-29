@@ -5,6 +5,13 @@
   container-name: masterdetail;
 }
 
+/* Overflow lives here, not inline: an inline value would beat the narrow-width rule below. */
+.dg-md-split {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
 /* The editor of a detail pane scrolls inside it, so the page header stays. */
 .dg-md-form {
   height: 100%;

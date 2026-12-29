@@ -126,7 +126,7 @@ export default function MasterDetailPanel<T>({
       )}
       {/* Split: side-by-side on a wide container, stacked (list-over-detail) on
           narrow via the container query in MasterDetailPanel.css. */}
-      <div className="dg-md-split" style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+      <div className="dg-md-split">
         {/* Left: List */}
         <div
           className="dg-md-list"
