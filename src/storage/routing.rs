@@ -1181,16 +1181,21 @@ impl StorageBackend for RoutingBackend {
                     // Don't DROP this backend's buckets — synthesize placeholders
                     // flagged unavailable (verbatim origin error), from the union
                     // of CONFIG routes and the LAST-KNOWN-GOOD listing (routes
-                    // alone miss default-backend buckets). Priority 3 so a live
-                    // listing always wins the dedup; no fabricated date.
+                    // alone miss default-backend buckets). A route names the origin
+                    // of its bucket (priority 0, as a live routed listing); an
+                    // unrouted one has 3, so a live listing wins; no fabricated date.
                     let origin = e.to_string();
                     let mut push = |virtual_name: String, real_alias: Option<String>| {
                         if Self::is_listing_plumbing(&virtual_name) {
                             return;
                         }
+                        let routed_here = self
+                            .routes
+                            .get(&virtual_name)
+                            .is_some_and(|route| route.backend_name == *backend_name);
                         candidates.push((
                             virtual_name.clone(),
-                            3,
+                            if routed_here { 0 } else { 3 },
                             backend_name.clone(),
                             BucketListing {
                                 name: virtual_name,
@@ -2959,6 +2964,33 @@ mod tests {
             Some("real-mirror-b"),
             "alias preserved on the unavailable placeholder"
         );
+    }
+
+    /// R50-3: a bucket routed to a backend that is down keeps that backend as
+    /// its origin, also when another (live) backend holds a bucket of the same
+    /// name: requests for the name go to the route, so the listing must too.
+    #[tokio::test]
+    async fn a_routed_bucket_on_a_down_backend_beats_a_same_named_bucket_elsewhere() {
+        let mut backends = HashMap::new();
+        backends.insert(
+            "up".to_string(),
+            Arc::new(DynStorageBackend::new_box(TestBackend::with_buckets(&[
+                "shared",
+            ]))),
+        );
+        backends.insert(
+            "down".to_string(),
+            Arc::new(DynStorageBackend::new_box(TestBackend::failing())),
+        );
+        let mut routes = HashMap::new();
+        routes.insert("shared".to_string(), ("down".to_string(), None));
+        let routing =
+            RoutingBackend::new(backends, routes, "up".to_string()).expect("routing backend");
+
+        let origins = routing.list_bucket_origins().await.expect("must be Ok");
+        let shared = origins.iter().find(|b| b.name == "shared").expect("listed");
+        assert_eq!(shared.backend_name.as_deref(), Some("down"));
+        assert!(shared.unavailable.is_some(), "flagged unavailable");
     }
 
     /// H1 regression: an UNROUTED bucket (no explicit `backend:` policy — the
