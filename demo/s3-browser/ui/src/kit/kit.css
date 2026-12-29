@@ -2043,6 +2043,7 @@
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--kit-border);
+  box-sizing: border-box;
   max-width: 100%;
   border-radius: var(--kit-radius-pill);
   color: var(--kit-text);
