@@ -56,15 +56,17 @@ export function Callout({ id, children }: { id?: string; children: string }) {
   );
 }
 
-/** The fields that you and another admin both changed: the save replaces the other admin's value only for the ticked ones. */
-function StaleTicks({ conflicts, ticked, onChange }: { conflicts: ReadonlyArray<{ path: string; label: string }>; ticked: readonly string[]; onChange: (ticked: string[]) => void }) {
+type TickConflict = { path: string; label: string; mix?: true };
+
+/** The fields that you and another admin changed in one setting: Save waits until each one is ticked. */
+function StaleTicks({ conflicts, ticked, onChange }: { conflicts: ReadonlyArray<TickConflict>; ticked: readonly string[]; onChange: (ticked: string[]) => void }) {
   if (conflicts.length === 0) return null;
   return (
-    <BoxedGroup title="Changed by You and by Another Admin" caption="Tick each field whose value of yours must replace the value that the other admin saved">
+    <BoxedGroup title="Changed by You and by Another Admin" caption="Tick each line to save the value that the form shows: yours replaces theirs, or theirs goes with your change">
       {conflicts.map((c) => (
         <CheckRow
           key={c.path}
-          title={`Replace ${c.label}`}
+          title={c.mix ? `Save with their ${c.label}` : `Replace ${c.label}`}
           isSelected={ticked.includes(c.path)}
           onChange={(on) => onChange(on ? [...ticked, c.path] : ticked.filter((p) => p !== c.path))}
         />
@@ -73,9 +75,9 @@ function StaleTicks({ conflicts, ticked, onChange }: { conflicts: ReadonlyArray<
   );
 }
 
-/** The ticks part of `useEditTicks`. */
+/** The ticks part of `useRowForm`. */
 interface MergeTicks {
-  conflicts: ReadonlyArray<{ path: string; label: string }>;
+  conflicts: ReadonlyArray<TickConflict>;
   paths: readonly string[];
   setPaths: (paths: readonly string[]) => void;
   noBase: boolean;

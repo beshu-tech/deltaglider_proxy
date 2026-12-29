@@ -6,18 +6,20 @@ import { CONNECTION_MERGE } from '../next/backendsView';
 const MASK = '••••';
 const hook = (headers: Record<string, string>) => ({ name: 'ci-hook', type: 'webhook', url: MASK, headers, events: ['ObjectCreated'] });
 
-test('webhook: one admin moves the URL, the other rotates the auth header: a tick on both', () => {
+test('webhook: one admin moves the URL, the other rotates the auth header: their URL stays, named, and waits for a tick', () => {
   // The other admin changed the URL (a secret: the prints show it); you typed a new Authorization value.
   const origin = hook({ Authorization: MASK });
   const draft = hook({ Authorization: 'Bearer NEW' });
   const m = mergeEdit(origin, hook({ Authorization: MASK }), draft, { ...DESTINATION_MERGE, secretsChanged: new Set(['url']) });
-  expect(m.conflicts.map((c) => c.path)).toEqual(expect.arrayContaining(['url', 'headers\u0000Authorization']));
+  expect(m.conflicts).toEqual([{ path: 'url', label: 'URL (a secret)', mix: true }]);
+  expect(m.merged).toMatchObject({ url: MASK, headers: { Authorization: 'Bearer NEW' } });
 });
 
 test('slack: one admin changes the bot token, the other the channel: a tick', () => {
   const s = (channel: string, bot_token: string) => ({ name: 's', type: 'slack', channel, bot_token, events: ['ObjectCreated'] });
   const m = mergeEdit(s('#ops', MASK), s('#ops', MASK), s('#general', MASK), { ...DESTINATION_MERGE, secretsChanged: new Set(['bot_token']) });
-  expect(m.conflicts.map((c) => c.path)).toEqual(expect.arrayContaining(['channel', 'bot_token']));
+  expect(m.conflicts).toEqual([{ path: 'bot_token', label: 'Bot token (a secret)', mix: true }]);
+  expect(m.merged).toMatchObject({ channel: '#general', bot_token: MASK });
 });
 
 test('permission rule, real dialog draft (id 0, stored id 7): only the other admin changed it: theirs whole, no tick', () => {

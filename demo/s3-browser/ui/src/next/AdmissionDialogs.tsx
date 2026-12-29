@@ -7,9 +7,9 @@ import { BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { METHODS } from '../schemas/admissionSchema';
-import { ADMISSION_ROW_MERGE, blockOf, ruleChange, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Setting, type Signed } from './admissionView';
+import { ADMISSION_FORM, ruleChange, ruleErrors, type ActionKind, type RuleField, type RuleForm, type Setting, type Signed } from './admissionView';
 import { Callout, DialogStatus, MergeParts } from './DialogParts';
-import { useEditTicks } from './rowTicks';
+import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
 import { failureSentence } from './errorText';
 
@@ -37,7 +37,7 @@ export function RuleDialog({ edit, list, setting, save, reread, onClose, onSessi
   const methodsLabel = useId();
   const warning = useId();
   const held = edit?.origin.row ?? null;
-  const [form, setForm] = useState<RuleForm>(() => ruleFormOf(edit?.from ?? null));
+  const { form, setForm, draft: block, ticks } = useRowForm(edit, ADMISSION_FORM);
   const { touch, shown } = useTouched<RuleField>();
   const run = useSubmit();
   const busy = run.busy;
@@ -47,8 +47,6 @@ export function RuleDialog({ edit, list, setting, save, reread, onClose, onSessi
   const rows = edit?.base?.list.value ?? list;
   const errors = ruleErrors(form, rows.filter((b) => b.name !== stored?.name).map((b) => b.name), held);
   const valid = Object.keys(errors).length === 0;
-  const block = blockOf(form);
-  const ticks = useEditTicks(edit, block, ADMISSION_ROW_MERGE, (row) => setForm(ruleFormOf(row)));
   const effect = valid ? ruleChange(rows, stored, ticks.merged, setting) : null;
   const risk = effect?.text ?? null;
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {

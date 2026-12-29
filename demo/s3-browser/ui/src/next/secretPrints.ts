@@ -2,8 +2,8 @@
 import type { SectionRead } from '../adminApi';
 import { probeSection } from '../applySection';
 import type { EventDeliveryWire, EventDestinationWire } from '../components/webhookDeliveryPayload';
-import { MERGE_LABELS } from './deliveryView';
-import { fieldPath, type MergeOptions } from './settingWrite';
+import { destinationFormOf, destinationOf, MERGE_LABELS, type Destination, type DestinationForm } from './deliveryView';
+import { fieldPath, type MergeOptions, type RowForm } from './settingWrite';
 
 type AdvancedBody = { event_delivery?: EventDeliveryWire } | null;
 
@@ -12,6 +12,13 @@ export const isSecretField = (path: string) => path === 'url' || path === 'bot_t
 
 /** How a destination merges after a refused save: its labels and its secret fields. */
 export const DESTINATION_MERGE: MergeOptions = { labels: MERGE_LABELS, isSecret: (path) => isSecretField(path) };
+
+/** The form of Add Destination and Edit Destination; `taken`: the names of the other destinations. */
+export const destinationForm = (taken: readonly string[]): RowForm<Destination, DestinationForm> => ({
+  formOf: (row) => destinationFormOf(row, taken),
+  rowOf: (form) => destinationOf(form),
+  merge: DESTINATION_MERGE,
+});
 
 /** The fingerprint of each secret of the destination `name`, by field path; null when the proxy gave none. */
 export async function destinationPrints(read: SectionRead<unknown> | null, name: string): Promise<Map<string, string> | null> {

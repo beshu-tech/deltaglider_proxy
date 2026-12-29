@@ -1,4 +1,4 @@
-import type { MergeOptions } from './settingWrite';
+import type { MergeOptions, RowForm } from './settingWrite';
 // Pure logic of Settings › Backends (src/next/BackendsPage.tsx): words, states and the one connection write body.
 import type { BackendCapabilityVerdict, BackendEncryptionSummary, BackendHealthEntry, BackendInfo } from '../adminApi';
 import { backendKind } from '../backendSummary';
@@ -171,4 +171,11 @@ export function backendNameError(name: string, existing: string[]): string | und
 export const CONNECTION_MERGE: MergeOptions = {
   isSecret: (p) => p === 'secret_access_key',
   labels: { endpoint: 'Endpoint', region: 'Region', force_path_style: 'Path-Style URLs', access_key_id: 'Access Key ID', secret_access_key: 'Secret Access Key' },
+};
+
+/** The form of Edit Connection: a typed secret stays typed after a rebase. */
+export const CONNECTION_FORM: RowForm<BackendEntry, S3Connection> = {
+  formOf: (row, prev) => ({ ...entryConnection(row ?? ({} as BackendEntry)), ...(prev ? { secretAccessKey: prev.secretAccessKey } : {}) }),
+  rowOf: (form, from) => connectionRowOf(form, from ?? ({} as BackendEntry)),
+  merge: CONNECTION_MERGE,
 };

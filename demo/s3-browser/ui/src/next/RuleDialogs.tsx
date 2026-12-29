@@ -15,23 +15,20 @@ import { RelativeTime } from '../components/RelativeTime';
 import { Callout, DialogError, DialogStatus, MergeParts, Note } from './DialogParts';
 import type { SectionRead } from '../adminApi';
 import { useSubmit } from './rowDialog';
-import { useEditTicks } from './rowTicks';
+import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
 import { failureText, sentenceText, failureSentence } from './errorText';
 import { mayRetry } from './retryOffer';
 import { endedText, endedTone } from './ruleRun';
 import {
-  carryUnknown,
+  LIFECYCLE_FORM,
   lifecycleEffect,
   lifecycleErrors,
-  lifecycleFormOf,
-  lifecycleRuleOf,
+  REPLICATION_FORM,
   renameBlock,
   previewEffect,
   replicationEffect,
   replicationErrors,
-  replicationFormOf,
-  replicationRuleOf,
   type Conflict,
   type Effect,
   type LcAction,
@@ -94,16 +91,12 @@ export function ReplicationRuleDialog({ edit, start, rules, ctx, save, reread, o
   const warning = useId();
   // The latest base; with no fresh read, the rule the dialog opened with (Save waits).
   const held = edit ? (edit.base?.row ?? edit.origin.row) : null;
-  // The row the draft changes: after a rebase it holds the other admin's values of the fields that only they changed.
-  const opened = edit?.from ?? start;
-  const [form, setForm] = useState<ReplicationForm>(() => replicationFormOf(opened ?? null));
+  const { form, setForm, draft: rule, ticks } = useRowForm(edit, REPLICATION_FORM, start ?? null);
   const { touch, shown } = useTouched<ReplicationField>();
-  const rule = carryUnknown('replication', opened, replicationRuleOf(form));
   const errors = { ...replicationErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name), ctx.exists) };
   const blocked = renameBlock(held, rule, ctx.row);
   if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
-  const ticks = useEditTicks(edit, rule, {}, (row) => setForm(replicationFormOf(row)));
   // The effect of what the save writes: the draft merged onto the base.
   const effect = valid ? replicationEffect(held, ticks.merged, ctx) : null;
   const s = useSave(() => save(rule, ticks.ticks), onSessionExpired);
@@ -161,15 +154,12 @@ export function LifecycleRuleDialog({ edit, start, rules, ctx, save, reread, onC
   const warning = useId();
   // The latest base; with no fresh read, the rule the dialog opened with (Save waits).
   const held = edit ? (edit.base?.row ?? edit.origin.row) : null;
-  const opened = edit?.from ?? start;
-  const [form, setForm] = useState<LifecycleForm>(() => lifecycleFormOf(opened ?? null));
+  const { form, setForm, draft: rule, ticks } = useRowForm(edit, LIFECYCLE_FORM, start ?? null);
   const { touch, shown } = useTouched<LifecycleField>();
-  const rule = carryUnknown('lifecycle', opened, lifecycleRuleOf(form));
   const errors = { ...lifecycleErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name)) };
   const blocked = renameBlock(held, rule, ctx.row);
   if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
-  const ticks = useEditTicks(edit, rule, {}, (row) => setForm(lifecycleFormOf(row)));
   // The effect of what the save writes: the draft merged onto the base.
   const effect = valid ? lifecycleEffect(held, ticks.merged, ctx) : null;
   const s = useSave(() => save(rule, ticks.ticks), onSessionExpired);

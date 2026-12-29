@@ -10,6 +10,7 @@ import type { LifecyclePreview } from '../adminApi';
 import { isActiveJobStatus, liveCopySummary, nextRunText, type JobRow } from '../jobsView';
 import { formatBytes, relativeTime } from '../utils';
 import { copyRuleName } from '../components/ruleClone';
+import type { RowForm } from './settingWrite';
 import { missingBucketsText } from '../ruleBuckets';
 import { normalizePrefix } from '../storagePath';
 import { filterItems } from '../masterDetailFilter';
@@ -649,3 +650,15 @@ export function deleteRuleText(kind: RuleKind): string {
     ? 'The rule and its run history are removed. The copies on the destination stay. A rule with a run or a verify in progress is not removed: stop it first'
     : 'The rule and its run history are removed. No object changes. A rule with a run in progress is not removed: stop it first';
 }
+
+/** The form of Add Rule and Edit Rule of replication: a key the form does not show stays as `from` has it. */
+export const REPLICATION_FORM: RowForm<ReplicationRuleConfig, ReplicationForm> = {
+  formOf: (row) => replicationFormOf(row),
+  rowOf: (form, from) => carryUnknown('replication', from, replicationRuleOf(form)),
+};
+
+/** The form of Add Rule and Edit Rule of lifecycle: a key the form does not show stays as `from` has it. */
+export const LIFECYCLE_FORM: RowForm<LifecycleRuleConfig, LifecycleForm> = {
+  formOf: (row) => lifecycleFormOf(row),
+  rowOf: (form, from) => carryUnknown('lifecycle', from, lifecycleRuleOf(form)),
+};

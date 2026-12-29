@@ -1,4 +1,4 @@
-import type { MergeOptions } from './settingWrite';
+import type { MergeOptions, RowForm } from './settingWrite';
 // Pure logic of Settings › External Authentication on the new interface: provider and rule forms, their requests, and the words of each change. No React, no I/O.
 import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule, ProviderTestForm } from '../adminApi';
 import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy } from '../providerSecret';
@@ -293,3 +293,16 @@ export const PROVIDER_MERGE: MergeOptions = {
   isSecret: (path) => path === 'client_secret',
   labels: { issuer_url: 'Issuer URL', client_id: 'Client ID', extra_config: 'Network setting' },
 };
+
+/** The form of Edit Provider: a typed client secret stays typed after a rebase. A new provider has no row (`{}`). */
+export const PROVIDER_FORM: RowForm<AuthProvider, ProviderForm> = {
+  formOf: (row, prev) => ({ ...providerFormOf(row), ...(prev ? { clientSecret: prev.clientSecret } : {}) }),
+  rowOf: (form, from) => (from ? providerRowOf(form, from) : ({} as AuthProvider)),
+  merge: PROVIDER_MERGE,
+};
+
+/** The form of Edit Rule of a mapping rule. A new rule has no row (`{}`). */
+export const ruleForm = (groups: IamGroup[]): RowForm<MappingRule, RuleForm> => ({
+  formOf: (row) => ruleFormOf(row, groups),
+  rowOf: (form, from) => (from ? ruleRowOf(form, from, groups) : ({} as MappingRule)),
+});

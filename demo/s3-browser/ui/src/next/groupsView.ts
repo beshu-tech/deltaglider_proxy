@@ -1,5 +1,6 @@
 // Pure logic of Settings › Groups on the new interface: no React, no I/O.
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
+import type { RowForm } from './settingWrite';
 import type { TableSort } from '../kit/logic';
 import { filterItems, DENIED_LABEL } from '../masterDetailFilter';
 import { accessState } from '../accessState';
@@ -87,3 +88,9 @@ export function deleteGroupText(group: Pick<IamGroup, 'member_ids'>): string {
   if (n === 0) return 'The group has no members. This cannot be undone';
   return `Its ${plural(n, 'member')} ${n === 1 ? 'loses' : 'lose'} the rules of this group. This cannot be undone`;
 }
+
+/** The form of Rename Group: the name only; the other fields stay as the base has them. */
+export const RENAME_FORM: RowForm<IamGroup, string> = {
+  formOf: (row) => row?.name ?? '',
+  rowOf: (name, from) => ({ ...(from as IamGroup), name: name.trim() }),
+};

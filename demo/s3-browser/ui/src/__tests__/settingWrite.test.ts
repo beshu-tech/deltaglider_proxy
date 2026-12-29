@@ -134,11 +134,11 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     expect(m.conflicts).toEqual([]);
   });
 
-  test('the headers merge with the receiver as one unit: a header each admin changed asks a tick on both', () => {
+  test('the headers merge with the receiver as one unit: their new header stays with yours, named, and asks a tick', () => {
     const server = { ...origin, headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__' } };
     const m = mergeEdit(origin, server, draft, { ...opts, secretsChanged: new Set(['headers\u0000X-Beta']) });
-    expect(m.conflicts.map((c) => c.path)).toEqual(['headers\u0000X-Beta', 'headers\u0000X-Gamma']);
-    expect(m.merged.headers).toEqual({ 'X-Alpha': '__redacted__', 'X-Gamma': 'g' });
+    expect(m.conflicts).toEqual([{ path: 'headers\u0000X-Beta', label: 'Headers X-Beta (a secret)', mix: true }]);
+    expect(m.merged.headers).toEqual({ 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__', 'X-Gamma': 'g' });
   });
 
   test('a field that both changed to different values is a conflict, and the merge holds your value', () => {
@@ -168,7 +168,7 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     expect(r?.edit.base?.row).toEqual(server);
     expect(r?.edit.base?.list.version).toBe('v2');
     expect(r?.edit.secretsChanged).toEqual(new Set(['url']));
-    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Their change stays: Events. You both changed: URL (a secret), Headers X-Gamma (a secret). Tick each one that your value must replace, then save again');
+    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Their change stays: URL (a secret), Events. Their change and yours are parts of one setting, so the save writes them together: URL (a secret). Tick each one to save the values that the form shows, then save again');
   });
 
   test('a read that moved only the version (or set a field back) is still the next base, with the caller sentence', async () => {

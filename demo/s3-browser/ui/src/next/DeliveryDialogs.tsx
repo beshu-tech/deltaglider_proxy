@@ -7,8 +7,8 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { Callout, DialogStatus, MergeParts, Note } from './DialogParts';
 import { useSubmit } from './rowDialog';
-import { useEditTicks } from './rowTicks';
-import { DESTINATION_MERGE } from './secretPrints';
+import { useRowForm } from './rowTicks';
+import { destinationForm } from './secretPrints';
 import type { SectionRead } from '../adminApi';
 import type { EditBase, Tick } from './settingWrite';
 import {
@@ -17,9 +17,7 @@ import {
   KIND_TEXT,
   destinationEffect,
   destinationErrors,
-  destinationFormOf,
   destinationFormOfType,
-  destinationOf,
   headerErrors,
   tuningEffect,
   tuningErrors,
@@ -84,14 +82,12 @@ export function DestinationDialog({ edit, ctx, save, reread, onClose, onSessionE
   // One id per caption that can hold an error: the field names it in aria-describedby.
   const ids = { name: useId(), url: useId() };
   const others = ctx.settings.destinations.filter((d) => d.name !== held?.name).map((d) => d.name);
-  const [form, setForm] = useState<DestinationForm>(() => destinationFormOf(held, others));
+  // A field that both admins changed asks a tick, given against the current base, before the save replaces the other admin's value.
+  const { form, setForm, draft: next, ticks } = useRowForm(edit, destinationForm(others));
   const [seq, setSeq] = useState(0);
   const { touch, shown } = useTouched<DestinationField>();
   const errors = destinationErrors(form, held, others, ctx.settings.allowLocal);
   const valid = Object.keys(errors).length === 0;
-  const next = destinationOf(form);
-  // A field that both admins changed asks a tick, given against the current base, before the save replaces the other admin's value.
-  const ticks = useEditTicks(edit, next, DESTINATION_MERGE, (row) => setForm(destinationFormOf(row, others)));
   // The effect of what the save writes: the draft merged onto the base.
   const effect = valid ? destinationEffect(held, ticks.merged, ctx) : null;
   const waitsTick = ticks.waits;

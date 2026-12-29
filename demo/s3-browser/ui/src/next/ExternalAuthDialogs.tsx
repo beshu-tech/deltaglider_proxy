@@ -10,7 +10,7 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { DialogStatus, MergeParts } from './DialogParts';
 import { useSubmit } from './rowDialog';
-import { useEditTicks } from './rowTicks';
+import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
 import { failureSentence } from './errorText';
 import { fieldSentence } from './usersView';
@@ -19,17 +19,14 @@ import {
   MATCH_TYPES,
   matchPlaceholder,
   providerErrors,
-  providerFormOf,
-  providerRowOf,
   providerTestForm,
   ruleErrors,
-  ruleFormOf,
-  ruleRowOf,
+  ruleForm,
   secretWillClear,
   testResultText,
   type ProviderForm,
   type RuleForm,
-  PROVIDER_MERGE,
+  PROVIDER_FORM,
 } from './externalAuthView';
 import { useCopy } from './useObjectActions';
 
@@ -62,7 +59,8 @@ export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSes
   const copy = useCopy();
   // The latest base; with no fresh read, the provider the dialog opened with (Save waits).
   const saved = edit ? (edit.base?.row ?? edit.origin.row) : null;
-  const [form, setForm] = useState<ProviderForm>(() => providerFormOf(edit?.from ?? null));
+  // After a rebase the form shows what the save writes; a typed secret stays.
+  const { form, setForm, draft: row, ticks } = useRowForm(edit, PROVIDER_FORM);
   const { touch, shown } = useTouched<ProviderField>();
   const run = useSubmit();
   const busy = run.busy;
@@ -73,9 +71,7 @@ export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSes
   const [refusedName, setRefusedName] = useState<string | null>(null);
   const errors = providerErrors(form);
   const valid = Object.keys(errors).length === 0;
-  const draft = edit ? providerRowOf(form, edit.from) : null;
-  // After a rebase the form shows what the save writes; a typed secret stays typed.
-  const ticks = useEditTicks(edit, draft ?? ({} as AuthProvider), PROVIDER_MERGE, (row) => setForm((f) => ({ ...providerFormOf(row), clientSecret: f.clientSecret })));
+  const draft = edit ? row : null;
   const set = <K extends keyof ProviderForm>(k: K) => (value: ProviderForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k === 'name' || k === 'issuerUrl' || k === 'clientId') touch(k as ProviderField);
@@ -197,7 +193,7 @@ export function RuleDialog({ edit, groups, providers, save, reread, onClose, onS
   onSessionExpired: () => void;
 }) {
   const held = edit ? (edit.base?.row ?? edit.origin.row) : null;
-  const [form, setForm] = useState<RuleForm>(() => ruleFormOf(edit?.from ?? null, groups));
+  const { form, setForm, draft: row, ticks } = useRowForm(edit, ruleForm(groups));
   const { touch, shown } = useTouched<RuleField>();
   const run = useSubmit();
   const busy = run.busy;
@@ -206,8 +202,7 @@ export function RuleDialog({ edit, groups, providers, save, reread, onClose, onS
   const [refusedValue, setRefusedValue] = useState<string | null>(null);
   const errors = ruleErrors(form);
   const valid = Object.keys(errors).length === 0;
-  const draft = edit ? ruleRowOf(form, edit.from, groups) : null;
-  const ticks = useEditTicks(edit, draft ?? ({} as MappingRule), {}, (row) => setForm(ruleFormOf(row, groups)));
+  const draft = edit ? row : null;
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k !== 'matchType' && k !== 'providerId') touch(k as RuleField);

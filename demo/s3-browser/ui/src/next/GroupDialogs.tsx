@@ -9,9 +9,9 @@ import { useTouched } from '../kit/useTouched';
 import { failureSentence } from './errorText';
 import { DialogStatus, MergeParts, Note } from './DialogParts';
 import { useSubmit } from './rowDialog';
-import { useEditTicks } from './rowTicks';
+import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
-import { createGroupRequest, newGroupErrors, renameError, type NewGroupForm } from './groupsView';
+import { createGroupRequest, newGroupErrors, RENAME_FORM, renameError, type NewGroupForm } from './groupsView';
 import { fieldSentence } from './usersView';
 
 /** The sentence of a failed dialog write, or null after a session expiry (the app signs in again). */
@@ -83,15 +83,13 @@ export function RenameGroupDialog({ edit, groups, rename, reread, onClose, onSes
   const note = useId();
   // The group the dialog opened with: its name is the title and the field's first value.
   const group = edit.origin.row;
-  const [name, setName] = useState(group.name);
+  // The name is the only field: the other admin's changes of the group stay as the base has them.
+  const { form: name, setForm: setName, draft, ticks } = useRowForm(edit, RENAME_FORM);
   const { touch, shown } = useTouched<'name'>();
   const run = useSubmit();
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   const problem = renameError(name, group, groups);
-  // The name is the only field: the other admin's changes of the group stay as the base has them.
-  const draft = { ...edit.from, name: name.trim() };
-  const ticks = useEditTicks(edit, draft, {}, (row) => setName(row.name));
   const submit = async () => {
     if (problem) return;
     setError(null);

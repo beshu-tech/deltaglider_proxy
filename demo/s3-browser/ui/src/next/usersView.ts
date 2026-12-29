@@ -10,6 +10,8 @@ import { accessState } from '../accessState';
 import { iamNameError } from '../userName';
 import { FULL_ACCESS_PRESET } from '../userPresets';
 import { quantity as plural } from '../utils';
+import { parseRowsArray, type PrefixRow } from '../conditionPrefixRows';
+import type { RowForm } from './settingWrite';
 
 type Conditions = NonNullable<IamPermission['conditions']>;
 
@@ -302,3 +304,26 @@ export function bulkGroupToast(n: number, group: Pick<IamGroup, 'name'>): string
 export function bulkEnableToast(n: number, enabled: boolean): string {
   return `${plural(n, 'user')} ${enabled ? 'enabled' : 'disabled'}`;
 }
+
+/** The form of a permission rule: the list prefixes are rows and a switch of the classic editor. */
+export interface PermissionForm {
+  effect: 'Allow' | 'Deny';
+  resources: string[];
+  actions: string[];
+  conditions: IamPermission['conditions'];
+  ipText: string;
+  prefixes: { rows: PrefixRow[]; includeRoot: boolean };
+}
+
+/** The form of Add Permission Rule and Edit Permission Rule. */
+export const PERMISSION_FORM: RowForm<IamPermission, PermissionForm> = {
+  formOf: (r) => ({
+    effect: r?.effect === 'Deny' ? 'Deny' : 'Allow',
+    resources: r && r.resources.length > 0 ? r.resources : [''],
+    actions: r?.actions ?? [],
+    conditions: r?.conditions,
+    ipText: getConditionValue(r?.conditions, 'IpAddress', 'aws:SourceIp'),
+    prefixes: parseRowsArray(getConditionArray(r?.conditions, 'StringLike', 's3:prefix')),
+  }),
+  rowOf: (f) => ({ id: 0, effect: f.effect, actions: f.actions, resources: f.resources, ...(f.conditions && Object.keys(f.conditions).length > 0 ? { conditions: f.conditions } : {}) }),
+};

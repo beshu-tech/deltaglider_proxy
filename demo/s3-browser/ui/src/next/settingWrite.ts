@@ -172,11 +172,15 @@ export interface MergeOptions {
   secretsChanged?: SecretsChanged;
   /** Fields the proxy works out from the others: never merged, the base value stays. */
   derived?: readonly string[];
+  /** Paths that an earlier rebase took from the other admin into a unit or linked set with your change (`EditBase.mixed`). */
+  mixed?: readonly string[];
 }
 
 export interface Conflict {
   path: string;
   label: string;
+  /** Their value of this field goes with your change of the same unit or linked set: the save writes their value. */
+  mix?: true;
   /** No change by the other admin shows in this unit: only a secret with no fingerprint (`unseen`) may have changed. */
   maybe?: true;
   /** A secret whose change no fingerprint shows. */
@@ -190,8 +194,10 @@ export interface Merge<R> {
   conflicts: Conflict[];
   /** Fields that only the other admin changed: their value stays. */
   kept: string[];
-  /** The paths of the units that only the other admin changed (no secret): the draft takes their values. */
+  /** The paths that only the other admin changed (a secret: when its mask moved, such as a new header): the draft takes their values. */
   adopted: string[];
+  /** Of `adopted`: the paths taken into a unit or linked set with your change; each asks a tick (`mix`). */
+  mixed: string[];
 }
 
 const labelOf = (path: string, labels: Record<string, string>) => {
@@ -200,7 +206,17 @@ const labelOf = (path: string, labels: Record<string, string>) => {
   return sub === undefined ? name : `${name} ${sub}`;
 };
 
-/** THE three-way merge of a row dialog by unit (`MERGE_UNITS`, else one field): a unit one side changed takes that side whole; one both changed, or linked (`LINKED_FIELDS`) to a unit the other side changed, needs a tick on each field. */
+/** The fields that go with `top` in one write: its unit and the other side of each linked set that holds it. */
+function bundleOf(top: string): Set<string> {
+  const out = new Set(unitOf(top));
+  for (const [one, other] of LINKED_FIELDS) {
+    if (one.includes(top)) for (const name of other) out.add(name);
+    if (other.includes(top)) for (const name of one) out.add(name);
+  }
+  return out;
+}
+
+/** THE three-way merge of a row dialog by unit: a unit both changed (or linked) takes each field from the side that changed it, with a tick. */
 export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: MergeOptions = {}): Merge<R> {
   const labels = opts.labels ?? {};
   const [o, b, d] = [leaves(origin), leaves(base), leaves(draft)];
@@ -208,29 +224,50 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
   const conflicts: Conflict[] = [];
   const kept: string[] = [];
   const adopted: string[] = [];
+  const mixed: string[] = [];
   const put = (path: string, v: unknown) => {
     if (v === undefined) return;
     const [top, sub] = path.split('\u0000');
     if (sub === undefined) merged[top] = v;
     else merged[top] = { ...(merged[top] as Record<string, unknown> | undefined), [sub]: v };
   };
-  const label = (path: string) => (opts.isSecret?.(path) ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels));
+  const isSecret = (path: string) => opts.isSecret?.(path) ?? false;
+  const label = (path: string) => (isSecret(path) ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels));
   const yours = (path: string) => !same(d.get(path), o.get(path));
-  const theirs = (path: string) => {
-    const secret = opts.isSecret?.(path) ?? false;
-    return !same(b.get(path), o.get(path)) || (secret && (opts.secretsChanged ? opts.secretsChanged.has(path) : o.has(path) || b.has(path)));
-  };
+  const theirs = (path: string) => !same(b.get(path), o.get(path)) || (isSecret(path) && (opts.secretsChanged ? opts.secretsChanged.has(path) : o.has(path) || b.has(path)));
   const top = (path: string) => path.split('\u0000')[0];
-  const unseen = (path: string) => (opts.isSecret?.(path) ?? false) && !opts.secretsChanged && (o.has(path) || b.has(path)) && same(b.get(path), o.get(path));
-  const conflictsOf = (group: readonly string[], linkedGroup: boolean): Conflict[] => {
-    const maybe = !linkedGroup && !group.some((path) => theirs(path) && !unseen(path));
-    return group.filter((path) => yours(path) || theirs(path)).map((path) => ({ path, label: label(path), ...(maybe ? { maybe: true as const } : {}), ...(unseen(path) ? { unseen: true as const } : {}) }));
+  const unseen = (path: string) => isSecret(path) && !opts.secretsChanged && (o.has(path) || b.has(path)) && same(b.get(path), o.get(path));
+  const seen = (path: string) => theirs(path) && !unseen(path);
+  // A unit where only a secret that no print shows may have changed: each field of it asks a tick (`maybe`).
+  const maybeConflicts = (group: readonly string[]): Conflict[] =>
+    group.filter((path) => yours(path) || theirs(path)).map((path) => ({ path, label: label(path), maybe: true as const, ...(unseen(path) ? { unseen: true as const } : {}) }));
+  // A unit (or linked set) that both changed: each field from the side that changed it.
+  const mixBlock = (group: readonly string[]) => {
+    for (const path of group) {
+      const [y, t] = [yours(path), theirs(path)];
+      if (!y && t) {
+        // Their value; for a secret their mask, so the stored secret stays.
+        put(path, b.get(path));
+        if (!same(b.get(path), o.get(path))) {
+          adopted.push(path);
+          mixed.push(path);
+        }
+        if (unseen(path)) conflicts.push({ path, label: label(path), unseen: true });
+        else {
+          kept.push(label(path));
+          conflicts.push({ path, label: label(path), mix: true });
+        }
+        continue;
+      }
+      put(path, d.get(path));
+      if (y && t && !same(d.get(path), b.get(path))) conflicts.push({ path, label: label(path), ...(unseen(path) ? { unseen: true as const } : {}) });
+    }
   };
   const derived = [...new Set([...o.keys(), ...b.keys(), ...d.keys()])].filter((path) => opts.derived?.includes(top(path)));
   for (const path of derived) put(path, b.get(path));
   const paths = [...new Set([...o.keys(), ...b.keys(), ...d.keys()])].filter((path) => !derived.includes(path));
   const touched = (names: readonly string[], by: (path: string) => boolean) => paths.some((path) => names.includes(top(path)) && by(path) && !same(d.get(path), b.get(path)));
-  // Paths of linked sets where one side changed one set and the other side the other set: each asks a tick.
+  // Paths of linked sets where one side changed one set and the other side the other set.
   const linked = new Set<string>();
   for (const [one, other] of LINKED_FIELDS) {
     if (!(touched(one, yours) && touched(other, theirs)) && !(touched(one, theirs) && touched(other, yours))) continue;
@@ -239,31 +276,41 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
   // The fields by unit, in the order they come: a field outside `MERGE_UNITS` (a header too) is a unit of its own.
   const units = new Map<string, string[]>();
   for (const path of paths) {
-    const unit = unitOf(path.split('\u0000')[0]);
+    const unit = unitOf(top(path));
     const key = unit.length > 1 || MERGE_UNITS.includes(unit) ? unit.join('\u0001') : path;
     units.set(key, [...(units.get(key) ?? []), path]);
   }
   for (const group of units.values()) {
     if (group.some((path) => linked.has(path))) {
-      for (const path of group) put(path, d.get(path));
-      conflicts.push(...conflictsOf(group, true));
+      mixBlock(group);
       continue;
     }
     if (!group.some(yours)) {
       for (const path of group) {
         put(path, b.get(path));
-        const secret = opts.isSecret?.(path) ?? false;
+        const secret = isSecret(path);
         if (theirs(path) && (!secret || !same(b.get(path), o.get(path)) || opts.secretsChanged?.has(path))) kept.push(label(path));
-        if (!secret && !same(b.get(path), o.get(path))) adopted.push(path);
+        if (!same(b.get(path), o.get(path))) adopted.push(path);
       }
       continue;
     }
-    for (const path of group) put(path, d.get(path));
-    if (group.some(theirs) && group.some((path) => !same(d.get(path), b.get(path)))) {
-      conflicts.push(...conflictsOf(group, false));
+    if (!group.some(theirs) || !group.some((path) => !same(d.get(path), b.get(path)))) {
+      for (const path of group) put(path, d.get(path));
+      continue;
+    }
+    if (group.some(seen)) mixBlock(group);
+    else {
+      for (const path of group) put(path, d.get(path));
+      conflicts.push(...maybeConflicts(group));
     }
   }
-  return { merged: merged as R, conflicts, kept, adopted };
+  // A value an earlier rebase took from the other admin still goes with a change of yours: it asks its tick again.
+  for (const path of opts.mixed ?? []) {
+    if (conflicts.some((c) => c.path === path) || !same(d.get(path), b.get(path))) continue;
+    const bundle = bundleOf(top(path));
+    if (paths.some((p) => bundle.has(top(p)) && yours(p))) conflicts.push({ path, label: label(path), mix: true });
+  }
+  return { merged: merged as R, conflicts, kept, adopted, mixed };
 }
 
 /** The fingerprints of a row's secrets, by field path; null when the proxy gave none. */
@@ -347,10 +394,21 @@ export interface EditBase<R extends object, K = unknown> {
   readonly secretsChanged: SecretsChanged;
   /** After a rebase: the row the dialog shows, the draft merged onto the new base (what the save writes). */
   readonly shown: R | null;
+  /** The paths taken from the other admin into a unit or linked set with your change: each asks a tick while it goes with one. */
+  readonly mixed: readonly string[];
 }
 
 /** The edit of a dialog that just opened: its base is the read it opened with. */
-export const openEdit = <R extends object, K>(base: RowBase<R, K>): EditBase<R, K> => ({ origin: base, from: base.row, base, secretsChanged: new Set(), shown: null });
+export const openEdit = <R extends object, K>(base: RowBase<R, K>): EditBase<R, K> => ({ origin: base, from: base.row, base, secretsChanged: new Set(), shown: null, mixed: [] });
+
+/** How a row dialog shows a row in its form and makes the row its form saves. */
+export interface RowForm<R extends object, F> {
+  /** The form that shows `row` (null: a new row); `prev`: the form now, so a typed secret stays typed. */
+  formOf: (row: R | null, prev?: F) => F;
+  /** The row that `form` saves, as a change of `from` (null: a new row). */
+  rowOf: (form: F, from: R | null) => R;
+  merge?: MergeOptions;
+}
 
 /** A tick: your value of `path` replaces the other admin's value, while the base still holds `base` there. */
 export interface Tick {
@@ -376,7 +434,7 @@ export interface EditJudgment<R> {
 export function judgeEdit<R extends object, K>(edit: EditBase<R, K>, draft: R, ticks: readonly Tick[], opts: MergeOptions = {}): EditJudgment<R> {
   const base = edit.base;
   if (!base) return { merge: null, pending: [], waits: true };
-  const merge = mergeEdit(edit.from, base.row, draft, { ...opts, secretsChanged: edit.secretsChanged });
+  const merge = mergeEdit(edit.from, base.row, draft, { ...opts, secretsChanged: edit.secretsChanged, mixed: edit.mixed });
   const pending = merge.conflicts.filter((c) => !ticks.some((t) => t.path === c.path && same(t.base, tickBase(base, c.path, opts))));
   return { merge, pending, waits: pending.length > 0 };
 }
@@ -425,16 +483,19 @@ export async function rebaseOnto<R extends object, K>(
   if (edit.base && base.sameAs(edit.base)) return null;
   const [before, after] = await Promise.all([edit.origin.prints, base.prints]);
   const secretsChanged = changedSecrets(before, after);
-  const m = mergeEdit(edit.from, base.row, draft, { ...opts, secretsChanged });
-  const next: EditBase<R, K> = { origin: edit.origin, from: withPaths(edit.from, base.row, m.adopted), base, secretsChanged, shown: m.merged };
+  const m = mergeEdit(edit.from, base.row, draft, { ...opts, secretsChanged, mixed: edit.mixed });
+  const mixed = [...new Set([...edit.mixed, ...m.mixed])];
+  const next: EditBase<R, K> = { origin: edit.origin, from: withPaths(edit.from, base.row, m.adopted), base, secretsChanged, shown: m.merged, mixed };
   if (m.kept.length === 0 && m.conflicts.length === 0) return { edit: next, text: `${changed}. Your changes are kept: save again to add them to the stored ${noun}` };
   const parts = [`Another admin changed the ${noun}${name} after you opened this dialog, so nothing was saved`];
   if (m.kept.length > 0) parts.push(`Their change stays: ${m.kept.join(', ')}`);
   const labels = (cs: Conflict[]) => cs.map((c) => c.label).join(', ');
-  const [sure, unseenOnes, yoursOnes] = [m.conflicts.filter((c) => !c.maybe && !c.unseen), m.conflicts.filter((c) => c.unseen), m.conflicts.filter((c) => c.maybe && !c.unseen)];
+  const [sure, unseenOnes, yoursOnes, mixOnes] = [m.conflicts.filter((c) => !c.maybe && !c.unseen && !c.mix), m.conflicts.filter((c) => c.unseen), m.conflicts.filter((c) => c.maybe && !c.unseen), m.conflicts.filter((c) => c.mix)];
   if (sure.length > 0) parts.push(`You both changed: ${labels(sure)}`);
+  if (mixOnes.length > 0) parts.push(`Their change and yours are parts of one setting, so the save writes them together: ${labels(mixOnes)}`);
   if (unseenOnes.length > 0) parts.push(`The proxy cannot show if another admin changed: ${labels(unseenOnes)}${yoursOnes.length > 0 ? `. It goes with your change: ${labels(yoursOnes)}` : ''}`);
-  if (m.conflicts.length > 0) parts.push('Tick each one that your value must replace, then save again');
+  if (mixOnes.length > 0) parts.push('Tick each one to save the values that the form shows, then save again');
+  else if (m.conflicts.length > 0) parts.push('Tick each one that your value must replace, then save again');
   else parts.push('Your changes are kept: save again to add them to the stored ' + noun);
   return { edit: next, text: parts.join('. ') };
 }

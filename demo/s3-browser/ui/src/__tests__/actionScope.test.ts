@@ -18,14 +18,14 @@ test('A turns on mirror deletes, B moves the replication destination: deletes ru
   expect(m.conflicts.length > 0 || JSON.stringify(m.merged.destination) === JSON.stringify(origin.destination)).toBe(true);
 });
 
-test('a linked conflict names the delete field and the scope, and the write keeps your rule whole until you tick', () => {
+test('a linked conflict: the write takes their scope with your delete time, names the scope, and waits for a tick', () => {
   const origin = { name: 'l1', bucket: 'logs', prefix: '', action: 'delete' as unknown, expire_after: '30d', batch_size: 100 };
   const base = { ...origin, bucket: 'prod' };
   const draft = { ...origin, expire_after: '1d', batch_size: 50 };
   const m = mergeEdit<Record<string, unknown>>(origin, base, draft);
-  expect(m.conflicts.map((c) => c.path).sort()).toEqual(['bucket', 'expire_after']);
-  expect(m.merged).toMatchObject({ bucket: 'logs', expire_after: '1d', batch_size: 50 });
-  expect(m.kept).toEqual([]);
+  expect(m.conflicts).toEqual([{ path: 'bucket', label: 'Bucket', mix: true }]);
+  expect(m.merged).toMatchObject({ bucket: 'prod', expire_after: '1d', batch_size: 50 });
+  expect(m.kept).toEqual(['Bucket']);
 });
 
 test('the parts of a lifecycle action merge as one unit', () => {

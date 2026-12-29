@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { judgeEdit, tickBase, type EditBase, type MergeOptions, type Tick } from './settingWrite';
+import { useState, type Dispatch, type SetStateAction } from 'react';
+import { judgeEdit, tickBase, type EditBase, type MergeOptions, type RowForm, type Tick } from './settingWrite';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -17,18 +17,15 @@ function useTicks(baseKey: unknown, baseOf: (path: string) => unknown) {
   return { ticks: live, paths: live.map((t) => t.path), setPaths };
 }
 
-/**
- * THE dialog side of a row edit: the ticks, the judgment and Save's wait. `edit` null is a new row (nothing to merge).
- * After a rebase `onShown` gets the row the save writes, so the form shows the other admin's values that the save keeps.
- */
-export function useEditTicks<R extends object, K>(edit: EditBase<R, K> | null, draft: R, opts: MergeOptions = {}, onShown?: (row: R) => void) {
+/** The ticks, the judgment and Save's wait of a row edit; after a rebase `onShown` gets the row the save writes. */
+function useEditTicks<R extends object, K>(edit: EditBase<R, K> | null, draft: R, opts: MergeOptions, onShown: (row: R) => void) {
   const base = edit?.base ?? null;
   const t = useTicks(base, (path) => (base ? tickBase(base, path, opts) : undefined));
   const [shown, setShown] = useState(edit?.shown ?? null);
   const next = edit?.shown ?? null;
   if (next !== shown) {
     setShown(next);
-    if (next) onShown?.(next);
+    if (next) onShown(next);
   }
   const judged = edit ? judgeEdit(edit, draft, t.ticks, opts) : null;
   return {
@@ -43,4 +40,14 @@ export function useEditTicks<R extends object, K>(edit: EditBase<R, K> | null, d
     /** The last read failed: Save waits for Read Again. */
     noBase: edit !== null && base === null,
   };
+}
+
+
+/** THE form of a row dialog: the draft is a change of the base you saw, and a rebase shows the row the next save writes. */
+export function useRowForm<R extends object, F, K>(edit: EditBase<R, K> | null, binding: RowForm<R, F>, start: R | null = null) {
+  const from = edit?.from ?? start;
+  const [form, setForm] = useState<F>(() => binding.formOf(from));
+  const draft = binding.rowOf(form, from);
+  const ticks = useEditTicks(edit, draft, binding.merge ?? {}, (row) => setForm((f) => binding.formOf(row, f)));
+  return { form, setForm: setForm as Dispatch<SetStateAction<F>>, draft, ticks };
 }

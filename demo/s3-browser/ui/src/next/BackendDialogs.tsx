@@ -12,9 +12,9 @@ import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, EntryRow, RadioRows, SwitchRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { backendNameError, connectionErrors, CONNECTION_MERGE, connectionRowOf, entryConnection, type BackendEntry, type S3Connection } from './backendsView';
+import { backendNameError, connectionErrors, CONNECTION_FORM, type BackendEntry, type S3Connection } from './backendsView';
 import { Callout, DialogStatus, MergeParts, Note } from './DialogParts';
-import { useEditTicks } from './rowTicks';
+import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
 
 type ConnField = keyof S3Connection;
@@ -80,7 +80,8 @@ export function EditConnectionDialog({ edit, save, reread, onCancel, onSessionEx
   onSessionExpired: () => void;
 }) {
   const name = edit.origin.row.name;
-  const [conn, setConn] = useState(() => entryConnection(edit.from));
+  // After a rebase: the form shows the entry that the save writes; a typed secret stays.
+  const { form: conn, setForm: setConn, draft, ticks } = useRowForm(edit, CONNECTION_FORM);
   const { touch, shown } = useTouched<ConnField>();
   const run = useSubmit();
   const busy = run.busy;
@@ -88,9 +89,6 @@ export function EditConnectionDialog({ edit, save, reread, onCancel, onSessionEx
   const storedKeyId = String((edit.base ?? edit.origin).row.access_key_id ?? '');
   const errors = connectionErrors(conn, storedKeyId);
   const valid = Object.keys(errors).length === 0;
-  const draft = connectionRowOf(conn, edit.from);
-  // After a rebase: the form shows the entry that the save writes; a typed secret stays.
-  const ticks = useEditTicks(edit, draft, CONNECTION_MERGE, (row) => setConn((c) => ({ ...entryConnection(row), secretAccessKey: c.secretAccessKey })));
 
   const submit = async () => {
     if (!valid) return;

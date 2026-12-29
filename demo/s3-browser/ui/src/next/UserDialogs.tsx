@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type SetStateAction } from 'react';
 import { useSubmit } from './rowDialog';
-import { useEditTicks } from './rowTicks';
+import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
 import { effectiveActions, isPrefixScoped, reconcileActionsForScope } from '../components/permissionActions';
-import { getConditionArray, getConditionValue, otherConditions, setConditionArray, setConditionValue } from '../components/permissionConditions';
-import { freshRowId, parseRowsArray, serializeRowsArray, type PrefixRow } from '../conditionPrefixRows';
+import { otherConditions, setConditionArray, setConditionValue } from '../components/permissionConditions';
+import { freshRowId, serializeRowsArray, type PrefixRow } from '../conditionPrefixRows';
 import { unknownBucketWarnings } from '../components/permissionWarnings';
 import { isSessionExpired } from '../errorHandling';
 import { useLeaveGuard } from '../leaveGuard';
@@ -39,10 +39,12 @@ import {
   keysEnvText,
   keysFile,
   newUserErrors,
+  PERMISSION_FORM,
   ruleProblems,
   ruleSentence,
   secretCloseStep,
   type NewUserForm,
+  type PermissionForm,
 } from './usersView';
 import { useCopy, useSaveText } from './useObjectActions';
 import { Callout, DialogStatus, MergeParts, Note } from './DialogParts';
@@ -384,30 +386,20 @@ export function PermissionRuleDialog({ subject, edit, save, reread, onCancel, on
   const actionsLabel = useId();
   const resNote = useId();
   const buckets = useBucketNames();
-  const initial = edit?.from ?? null;
-  const [effect, setEffect] = useState<'Allow' | 'Deny'>(initial?.effect === 'Deny' ? 'Deny' : 'Allow');
-  const [resources, setResources] = useState<string[]>(initial && initial.resources.length > 0 ? initial.resources : ['']);
-  const [actions, setActions] = useState<string[]>(initial?.actions ?? []);
-  const [conditions, setConditions] = useState(initial?.conditions);
-  const [ipText, setIpText] = useState(() => getConditionValue(initial?.conditions, 'IpAddress', 'aws:SourceIp'));
-  // The classic editor's model: "" (list from the bucket root) is a switch, the other prefixes are rows.
-  const [prefixes, setPrefixes] = useState(() => parseRowsArray(getConditionArray(initial?.conditions, 'StringLike', 's3:prefix')));
+  const initial = edit?.origin.row ?? null;
   // After a rebase: the form shows the rule that the save writes.
-  const show = (r: IamPermission) => {
-    setEffect(r.effect === 'Deny' ? 'Deny' : 'Allow');
-    setResources(r.resources.length > 0 ? r.resources : ['']);
-    setActions(r.actions);
-    setConditions(r.conditions);
-    setIpText(getConditionValue(r.conditions, 'IpAddress', 'aws:SourceIp'));
-    setPrefixes(parseRowsArray(getConditionArray(r.conditions, 'StringLike', 's3:prefix')));
-  };
+  const { form, setForm, draft: rule, ticks } = useRowForm(edit, PERMISSION_FORM);
+  const { effect, resources, actions, conditions, ipText, prefixes } = form;
+  const field =
+    <K extends keyof PermissionForm>(k: K) =>
+    (v: SetStateAction<PermissionForm[K]>) =>
+      setForm((f) => ({ ...f, [k]: typeof v === 'function' ? (v as (prev: PermissionForm[K]) => PermissionForm[K])(f[k]) : v }));
+  const [setEffect, setResources, setActions, setConditions, setIpText, setPrefixes] = [field('effect'), field('resources'), field('actions'), field('conditions'), field('ipText'), field('prefixes')];
   const run = useSubmit();
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
 
   const scoped = isPrefixScoped(resources);
-  const rule: IamPermission = { id: 0, effect, actions, resources, ...(conditions && Object.keys(conditions).length > 0 ? { conditions } : {}) };
-  const ticks = useEditTicks(edit, rule, {}, show);
   const { patterns, complete } = ruleProblems(rule);
   const valid = complete && patterns.length === 0;
   const unknown = unknownBucketWarnings(resources, buckets);

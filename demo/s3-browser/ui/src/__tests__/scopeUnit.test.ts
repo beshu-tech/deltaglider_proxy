@@ -27,11 +27,11 @@ test('a scope that only the other admin changed is kept whole, next to your chan
   expect(m.merged).toMatchObject({ bucket: 'prod', prefix: 'tmp/', batch_size: 50 });
 });
 
-test('the objects of an event destination (select) merge as one unit', () => {
+test('the objects of an event destination (select) merge as one unit: their bucket with your prefix asks a tick', () => {
   const origin = { name: 'hook', select: { bucket: 'a', prefix: '' } };
   const base = { ...origin, select: { bucket: 'b', prefix: '' } };
   const draft = { ...origin, select: { bucket: 'a', prefix: 'x/' } };
   const m = mergeEdit(origin, base, draft);
-  expect(m.conflicts.length).toBeGreaterThan(0);
-  expect(m.merged.select).toEqual({ bucket: 'a', prefix: 'x/' });
+  expect(m.conflicts).toEqual([{ path: 'select\u0000bucket', label: 'Select bucket', mix: true }]);
+  expect(m.merged.select).toEqual({ bucket: 'b', prefix: 'x/' });
 });
