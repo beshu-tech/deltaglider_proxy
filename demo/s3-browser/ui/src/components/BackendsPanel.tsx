@@ -51,7 +51,8 @@ import {
 import MaskedSecretInput from './MaskedSecretInput';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useFocusRegion } from '../hooks/useRestoreFocus';
-import { isSessionExpired } from '../errorHandling';
+import { ApiError, isSessionExpired } from '../errorHandling';
+import { CONFIG_NAME_HELP, serverConfigNameText } from '../configName';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
 import RowActionsMenu, { type RowActionConfirm } from './RowActionsMenu';
 import { backendEncryptionEnvPath, envOverrideHelp, findEnvOverride } from '../envOverrides';
@@ -226,9 +227,11 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   // Set by the first Create click: from then on, empty required fields say
   // so on the field itself (a disabled Create button said nothing).
   const [createTried, setCreateTried] = useState(false);
-  const nameMissing = !formName.trim();
+  // The server's refusal of the name, shown on the field until the name changes.
+  const [nameRefusal, setNameRefusal] = useState<string | null>(null);
   // The name is checked before the endpoint and the connection test, in the order the API and the new interface use.
   const nameProblem = backendNameError(formName, backends.map((b) => b.name));
+  const nameShown = createTried && nameProblem ? `${nameProblem}.` : nameRefusal;
   // R3-05: a typed or changed new-backend form asks before the sidebar, Back or Cancel drops it.
   const formDirty =
     showForm &&
@@ -259,7 +262,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
     setSaveResult(null);
     setFormError(null);
     const req: CreateBackendRequest = {
-      name: formName.trim(),
+      name: formName,
       type: formType,
       set_default: formSetDefault || backends.length === 0,
     };
@@ -311,7 +314,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
       }
       const result = await createBackend(req, confirm);
       if (result.success) {
-        const name = formName.trim();
+        const name = formName;
         // A toast is visible wherever the page is scrolled; then bring the
         // new card into view so the operator sees what was created.
         message.success(
@@ -326,12 +329,16 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
             .querySelector(`[data-backend-card="${CSS.escape(name)}"]`)
             ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
+      } else if (serverConfigNameText('backend', result.error)) {
+        setNameRefusal(serverConfigNameText('backend', result.error));
       } else {
         setFormError(plainError(result.error || '', 'The proxy did not create the backend.'));
       }
     } catch (e) {
       if (e instanceof StorageAskCancelled) return;
-      setFormError(plainError(e, 'The proxy did not create the backend.'));
+      const refusal = e instanceof ApiError ? serverConfigNameText('backend', e.detail) : null;
+      if (refusal) setNameRefusal(refusal);
+      else setFormError(plainError(e, 'The proxy did not create the backend.'));
     } finally {
       setSaving(false);
     }
@@ -420,7 +427,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   };
 
   const resetForm = () => {
-    setFormName(''); setFormType('filesystem'); setFormPath(''); setFormError(null); setCreateTried(false);
+    setFormName(''); setFormType('filesystem'); setFormPath(''); setFormError(null); setCreateTried(false); setNameRefusal(null);
     setFormEndpoint(''); setFormRegion('us-east-1'); setFormForcePathStyle(true);
     setFormAccessKey(''); setFormSecretKey(''); setFormSetDefault(false);
   };
@@ -827,11 +834,11 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
           <div style={cardStyle} ref={formRef}>
             <SectionHeader icon={<PlusOutlined />} title="New backend" />
             <div>
-              <FormField label="Name" yamlPath="storage.backends[].name">
-                <Input data-testid="backend-name" aria-label="Backend name" value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="For example local, hetzner, aws-prod" status={createTried && nameProblem ? 'error' : undefined} aria-invalid={createTried && Boolean(nameProblem)} style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 13 }} />
-                {createTried && nameProblem && (
+              <FormField label="Name" yamlPath="storage.backends[].name" helpText={CONFIG_NAME_HELP}>
+                <Input data-testid="backend-name" aria-label="Backend name" value={formName} onChange={(e) => { setFormName(e.target.value); setNameRefusal(null); }} placeholder="For example local, hetzner, aws-prod" status={nameShown ? 'error' : undefined} aria-invalid={Boolean(nameShown)} style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 13 }} />
+                {nameShown && (
                   <Text type="danger" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
-                    {nameMissing ? 'Enter a name for the backend.' : `${nameProblem}.`}
+                    {nameShown}
                   </Text>
                 )}
               </FormField>

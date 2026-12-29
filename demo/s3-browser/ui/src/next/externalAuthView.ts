@@ -2,6 +2,7 @@
 import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule, ProviderTestForm } from '../adminApi';
 import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy } from '../providerSecret';
 import { v } from '../validation';
+import { configNameError } from '../configName';
 import { fieldSentence } from './usersView';
 import { sentenceText } from './errorText';
 import { formatDate } from '../dateTime';
@@ -59,7 +60,7 @@ const clientIdCheck = v.required('the client ID');
 /** The field errors of a provider form; a test needs only the issuer and the client ID. */
 export function providerErrors(f: ProviderForm): Partial<Record<'name' | 'issuerUrl' | 'clientId', string>> {
   const out: Partial<Record<'name' | 'issuerUrl' | 'clientId', string>> = {};
-  const name = v.required('the provider name')(f.name);
+  const name = configNameError(f.name);
   const issuer = issuerCheck(f.issuerUrl);
   const client = clientIdCheck(f.clientId);
   if (name) out.name = fieldSentence(name);
@@ -70,7 +71,7 @@ export function providerErrors(f: ProviderForm): Partial<Record<'name' | 'issuer
 
 export function createProviderRequest(f: ProviderForm) {
   return {
-    name: f.name.trim(),
+    name: f.name,
     provider_type: 'oidc',
     enabled: f.enabled,
     display_name: f.displayName || undefined,
@@ -86,7 +87,7 @@ export function createProviderRequest(f: ProviderForm) {
 export function updateProviderPatch(f: ProviderForm, saved: AuthProvider): Record<string, unknown> {
   const held = providerFormOf(saved);
   const patch: Record<string, unknown> = {};
-  if (f.name.trim() !== held.name) patch.name = f.name.trim();
+  if (f.name !== held.name) patch.name = f.name;
   if (f.displayName !== held.displayName) patch.display_name = f.displayName;
   if (f.clientId !== held.clientId && f.clientId) patch.client_id = f.clientId;
   if (f.issuerUrl !== held.issuerUrl && f.issuerUrl) patch.issuer_url = f.issuerUrl;

@@ -73,12 +73,12 @@ describe('provider form', () => {
     expect(providerTestForm(f, p).extra_config).toEqual({ prompt: 'login' });
   });
   test('create: an OIDC provider with the network policy in extra_config', () => {
-    const req = createProviderRequest({ ...providerFormOf(null), name: ' corp ', clientId: 'c', allowLocal: true, caCertPath: ' /ca.pem ' });
+    const req = createProviderRequest({ ...providerFormOf(null), name: 'corp', clientId: 'c', allowLocal: true, caCertPath: ' /ca.pem ' });
     expect(req).toMatchObject({ name: 'corp', provider_type: 'oidc', enabled: true, client_secret: undefined, extra_config: { allow_local: true, ca_cert_path: '/ca.pem' } });
   });
   test('errors: name, issuer URL and client ID', () => {
     expect(providerErrors({ ...providerFormOf(null), issuerUrl: 'ftp://x' })).toEqual({
-      name: 'Enter the provider name',
+      name: 'Enter a name',
       issuerUrl: 'Use an http:// or https:// URL',
       clientId: 'Enter the client ID',
     });

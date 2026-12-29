@@ -3,6 +3,7 @@ import type { BackendCapabilityVerdict, BackendEncryptionSummary, BackendHealthE
 import { backendKind } from '../backendSummary';
 import type { StatusTone } from '../kit/Status';
 import { quantity } from '../utils';
+import { configNameError } from '../configName';
 
 /** The reachability of a backend from the server's last probe; no probe = not known. */
 export function reachability(health: BackendHealthEntry | undefined): { tone: StatusTone; label: string } {
@@ -155,11 +156,10 @@ export function connectionSectionBody(
   return { backends: list.map((b) => (b === entry ? next : b)) };
 }
 
-/** A new backend's name: the server's rules are the reference; this catches the obvious. */
+/** A new backend's name: the shared name rule (`configNameError`), then a name in use. No final period. */
 export function backendNameError(name: string, existing: string[]): string | undefined {
-  const n = name.trim();
-  if (!n) return 'Enter a name';
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(n)) return 'Use letters, digits, dots, hyphens and underscores';
-  if (existing.includes(n)) return `A backend named “${n}” exists`;
+  const rule = configNameError(name);
+  if (rule) return rule.replace(/\.$/, '');
+  if (existing.includes(name)) return `A backend named “${name}” exists`;
   return undefined;
 }

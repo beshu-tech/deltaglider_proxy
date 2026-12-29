@@ -14,6 +14,7 @@
  * Wire a validator to a field with `useFieldValidation` (./useFieldValidation).
  */
 import { iamNameError } from '../userName';
+import { configNameError } from '../configName';
 import { bucketNameError } from '../bucketName';
 import { durationError, type DurationLimit } from '../components/jobs/humanDuration';
 import { isIpv4, isIpv6, sourceIpEntryError } from '../sourceIpField';
@@ -46,6 +47,11 @@ export function required(what = 'a value'): Validator {
 /** User and group names: the server's `iam_name_error`. */
 export function iamName(): Validator {
   return (text) => iamNameError(text);
+}
+
+/** Authentication provider and backend names: the server's `name_error` (src/names.rs). */
+export function configName(): Validator {
+  return (text) => configNameError(text);
 }
 
 /** Replication and lifecycle rule names: `[A-Za-z0-9_.-]{1,64}`

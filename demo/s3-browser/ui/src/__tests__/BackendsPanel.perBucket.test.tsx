@@ -119,7 +119,7 @@ test('Create with an empty name and path marks both fields and sends nothing', a
   const create = screen.getByTestId('backend-create');
   expect(create).toBeEnabled();
   await user.click(create);
-  expect(screen.getByText('Enter a name for the backend.')).toBeInTheDocument();
+  expect(screen.getByText('Enter a name.')).toBeInTheDocument();
   expect(screen.getByTestId('backend-name')).toHaveAttribute('aria-invalid', 'true');
   expect(screen.getByTestId('backend-path')).toHaveAttribute('aria-invalid', 'true');
   expect(http.callsTo('POST', '/_/api/admin/backends')).toHaveLength(0);

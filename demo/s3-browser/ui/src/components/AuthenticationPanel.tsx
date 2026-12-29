@@ -34,6 +34,7 @@ import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy 
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../queries/keys';
 import { ApiError } from '../errorHandling';
+import { CONFIG_NAME_HELP, serverConfigNameText } from '../configName';
 import { isGone } from '../adminFailure';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { IAM_DIRTY_KEYS, confirmDiscardEdits, useDirtyFlag, useFormBaseline } from '../useDirtyFlag';
@@ -616,6 +617,8 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   });
   // The server's save-time refusal (400 or 422), shown in the form, not as a toast.
   const [saveRefusal, setSaveRefusal] = useState<string | null>(null);
+  // The server's refusal of the name, shown on the field until the name changes.
+  const [nameRefusal, setNameRefusal] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
   const [testing, setTesting] = useState(false);
@@ -631,7 +634,8 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   // then follow each keystroke. The buttons stay enabled: a disabled button
   // does not say why.
   const form = useFieldValidation();
-  const nameField = form.text('name', formName, setFormName, v.required('the provider name'));
+  const nameField = form.text('name', formName, (t) => { setFormName(t); setNameRefusal(null); }, v.configName());
+  const nameError = nameField.error ?? nameRefusal ?? undefined;
   const issuerValidator = v.all(v.required('the issuer URL'), v.url());
   const issuerField = form.text('issuer', formIssuerUrl, setFormIssuerUrl, issuerValidator);
   const clientIdValidator = v.required('the client ID');
@@ -687,7 +691,9 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       onSaved();
     } catch (e) {
       if (isStaleVersion(e)) setStale(true);
-      else if (e instanceof ApiError && (e.status === 400 || e.status === 422) && e.detail) setSaveRefusal(e.detail);
+      else if (e instanceof ApiError && e.status === 400 && serverConfigNameText('authentication provider', e.detail)) {
+        setNameRefusal(serverConfigNameText('authentication provider', e.detail));
+      } else if (e instanceof ApiError && (e.status === 400 || e.status === 422) && e.detail) setSaveRefusal(e.detail);
       else message.error(plainError(e, 'The proxy could not save the provider.').text);
     } finally {
       setSaving(false);
@@ -741,7 +747,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         <Input value={formDisplayName} onChange={e => setFormDisplayName(e.target.value)} placeholder="Google Workspace" disabled={readOnly} />
       </FormField>
 
-      <FormField label="Provider name" helpText="A unique identifier, for example google-corp." error={nameField.error} style={{ marginBottom: 16 }}>
+      <FormField label="Provider name" helpText={`A unique identifier, for example google-corp. ${CONFIG_NAME_HELP}`} error={nameError} style={{ marginBottom: 16 }}>
         <Input {...nameField.inputProps} placeholder="google-corp" disabled={readOnly} />
       </FormField>
 

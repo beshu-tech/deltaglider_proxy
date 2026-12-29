@@ -49,6 +49,6 @@ test('a name with a space is refused with the rule', async () => {
   await user.type(screen.getByTestId('backend-name'), 'my backend');
   await user.type(screen.getByTestId('backend-path'), '/var/lib/x');
   await user.click(screen.getByTestId('backend-create'));
-  expect(await screen.findByText('Use letters, digits, dots, hyphens and underscores.')).toBeInTheDocument();
+  expect(await screen.findByText('Remove the spaces. Use letters, digits, dots, dashes and underscores only.')).toBeInTheDocument();
   expect(http.callsTo('POST', '/_/api/admin/backends')).toHaveLength(0);
 });

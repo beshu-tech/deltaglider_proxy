@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { testAuthProvider, type AuthProvider, type IamGroup, type MappingRule } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
+import { serverConfigNameText } from '../configName';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, Breakable, CheckRow, EntryRow, PropertyRow, SelectRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
@@ -8,6 +9,7 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { DialogStatus } from './DialogParts';
 import { failureSentence } from './errorText';
+import { fieldSentence } from './usersView';
 import {
   droppedSettings,
   MATCH_TYPES,
@@ -53,11 +55,14 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null);
+  // The server refused the name: its sentence stands at the name field until the name changes.
+  const [refusedName, setRefusedName] = useState<string | null>(null);
   const errors = providerErrors(form);
   const valid = Object.keys(errors).length === 0;
   const set = <K extends keyof ProviderForm>(k: K) => (value: ProviderForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k === 'name' || k === 'issuerUrl' || k === 'clientId') touch(k as ProviderField);
+    if (k === 'name') setRefusedName(null);
     setError(null);
     setTested(null);
   };
@@ -68,7 +73,10 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
     try {
       await save(form);
     } catch (e) {
-      setError(dialogError(e, 'The proxy did not save the provider', onSessionExpired));
+      const text = dialogError(e, 'The proxy did not save the provider', onSessionExpired);
+      const nameText = serverConfigNameText('authentication provider', text);
+      if (nameText) setRefusedName(fieldSentence(nameText));
+      else setError(text);
       setBusy(false);
     }
   };
@@ -115,7 +123,7 @@ export function ProviderDialog({ saved, callbackUrl, save, onClose, onSessionExp
       )}
       <BoxedGroup>
         <EntryRow label="Display Name" help="The sign-in page shows the display name on its button" autoFocus value={form.displayName} onChange={set('displayName')} placeholder="Google Workspace" />
-        <EntryRow label="Provider Name" help={bad(shown('name', errors.name))} mono isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} placeholder="google-corp" isInvalid={Boolean(shown('name', errors.name))} />
+        <EntryRow label="Provider Name" help={bad(shown('name', errors.name) ?? refusedName ?? undefined)} mono isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} placeholder="google-corp" isInvalid={Boolean(shown('name', errors.name) ?? refusedName)} />
         <EntryRow label="Issuer URL" help={bad(shown('issuerUrl', errors.issuerUrl))} mono isRequired placeholder="https://accounts.google.com" value={form.issuerUrl} onChange={set('issuerUrl')} onBlur={() => touch('issuerUrl')} isInvalid={Boolean(shown('issuerUrl', errors.issuerUrl))} />
         <EntryRow label="Client ID" help={bad(shown('clientId', errors.clientId))} mono isRequired value={form.clientId} onChange={set('clientId')} onBlur={() => touch('clientId')} placeholder="123456.apps.googleusercontent.com" isInvalid={Boolean(shown('clientId', errors.clientId))} />
         <EntryRow

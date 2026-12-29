@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createBackend, getSectionVersioned, type BackendInfo, type CreateBackendRequest } from '../adminApi';
 import { applySection } from '../applySection';
 import { isSessionExpired } from '../errorHandling';
+import { CONFIG_NAME_HELP, serverConfigNameText } from '../configName';
 import { StorageAskCancelled } from '../confirmBroker';
 import { failureText } from './errorText';
 import { qk } from '../queries/keys';
@@ -158,6 +159,8 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
   const { touch, shown } = useTouched<AddField>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The server refused the name: its sentence stands at the name field until the name changes.
+  const [refusedName, setRefusedName] = useState<string | null>(null);
 
   const nameError = backendNameError(name, existing);
   const pathError = kind === 'filesystem' && !isAbsolutePath(path) ? (path.trim() ? ABSOLUTE_PATH_ERROR.replace(/\.$/, '') : 'Enter the data directory') : undefined;
@@ -169,14 +172,20 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
   const edited = <T,>(set: (v: T) => void, field: AddField) => (v: T) => {
     set(v);
     touch(field);
+    if (field === 'name') setRefusedName(null);
     setError(null);
+  };
+  const refused = (text: string) => {
+    const nameText = serverConfigNameText('backend', text);
+    if (nameText) setRefusedName(nameText.replace(/\.$/, ''));
+    else setError(text);
   };
 
   const add = async () => {
     if (!valid || busy) return;
     setBusy(true);
     setError(null);
-    const req: CreateBackendRequest = { name: name.trim(), type: kind, set_default: makeDefault };
+    const req: CreateBackendRequest = { name, type: kind, set_default: makeDefault };
     if (kind === 'filesystem') req.path = path.trim();
     else {
       req.endpoint = conn.endpoint.trim() || undefined;
@@ -188,7 +197,7 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
     try {
       const res = await createBackend(req, downgrade ? { routeDefault: true } : undefined);
       if (!res.success) {
-        setError(failureText(res.error ?? '', 'The proxy did not add the backend'));
+        refused(failureText(res.error ?? '', 'The proxy did not add the backend'));
         return;
       }
       await Promise.all([qc.invalidateQueries({ queryKey: qk.backends.list() }), qc.invalidateQueries({ queryKey: qk.config() })]);
@@ -196,13 +205,13 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
     } catch (e) {
       if (e instanceof StorageAskCancelled) return;
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(failureText(e, 'The proxy did not add the backend'));
+      else refused(failureText(e, 'The proxy did not add the backend'));
     } finally {
       setBusy(false);
     }
   };
 
-  const nameShown = shown('name', nameError);
+  const nameShown = shown('name', nameError) ?? refusedName ?? undefined;
   const pathShown = shown('path', pathError);
   return (
     <ActionDialog
@@ -211,7 +220,7 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
       cancel={{ label: 'Cancel', onPress: onCancel }}
       action={{ label: 'Add Backend', onPress: () => void add(), isDisabled: !valid, isPending: busy }}
     >
-      <BoxedGroup captionId={nameNote} caption={caption(nameShown, 'Letters, digits, dots, hyphens and underscores')}>
+      <BoxedGroup captionId={nameNote} caption={caption(nameShown, CONFIG_NAME_HELP.replace(/\.$/, ''))}>
         <EntryRow label="Name" mono autoFocus isRequired placeholder="hetzner" value={name} onChange={edited(setName, 'name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameShown)} />
       </BoxedGroup>
       <section className="kit-group">

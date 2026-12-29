@@ -89,7 +89,7 @@ test('B20: Create is never a silent disabled button; missing fields are named on
   const create = await screen.findByRole('button', { name: 'Create' });
   expect(create).toBeEnabled();
   await user.click(create);
-  expect(await screen.findByText('Enter the provider name.')).toBeInTheDocument();
+  expect(await screen.findByText('Enter a name.')).toBeInTheDocument();
   expect(screen.getByText('Enter the client ID.')).toBeInTheDocument();
   expect(screen.getByLabelText('Client ID')).toHaveAttribute('aria-invalid', 'true');
   expect(http.callsTo('POST', '/_/api/admin/ext-auth/providers')).toHaveLength(0);
