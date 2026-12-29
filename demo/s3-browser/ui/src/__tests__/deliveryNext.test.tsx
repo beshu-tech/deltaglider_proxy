@@ -15,6 +15,12 @@ const BOT = { name: 'ops-bot', type: 'slack', channel: '#deploys', bot_token: MA
 
 let http: ReturnType<typeof mockFetch>;
 let stored: { body: Record<string, unknown>; version: number };
+/** What the proxy would fingerprint for each secret: a dry run shows `fp:<this>` for it. Change one to say that another admin rotated it. */
+let secrets: Record<string, Record<string, string>>;
+const printed = () => ((stored.body.event_delivery as { destinations: Array<Record<string, unknown>> }).destinations).map((d) => {
+  const of = (field: string) => `fp:${secrets[d.name as string]?.[field] ?? '0000'}`;
+  return { ...d, ...(d.url ? { url: of('url') } : {}), ...(d.bot_token ? { bot_token: of('bot_token') } : {}), ...(d.headers ? { headers: Object.fromEntries(Object.keys(d.headers as object).map((h) => [h, of(`headers.${h}`)])) } : {}) };
+});
 const sectionGet = () => new Response(JSON.stringify(stored.body), { status: 200, headers: { 'content-type': 'application/json', etag: `"v${stored.version}"` } });
 /** RFC 7396, as the server merges a section PUT: objects merge, arrays and scalars replace, null removes. */
 const mergePatch = (target: unknown, patch: unknown): unknown => {
@@ -38,7 +44,9 @@ beforeEach(() => {
   stored = { body: { event_delivery: { enabled: true, destinations: [HOOK, BOT] } }, version: 1 };
   http = mockFetch();
   http.on('GET', ADVANCED, () => sectionGet());
+  secrets = {};
   http.on('PUT', ADVANCED, (req) => sectionPut(req));
+  http.on('POST', `${ADVANCED}/validate`, () => json({ ok: true, diff: { advanced: { 'event_delivery.destinations': { before: printed(), after: [] } } } }));
   http.on('GET', STORAGE, json({ replication: { enabled: false, rules: [] } }));
   http.on('GET', /\/_\/api\/admin\/event-outbox/, () => outbox());
 });
@@ -123,21 +131,68 @@ test('a save after a change elsewhere is refused, keeps the dialog, and writes n
   expect((stored.body.event_delivery as { destinations: Array<{ events?: string[] }> }).destinations[0].events).toEqual(['ObjectDeleted']);
 });
 
-test('after a refused save the dialog takes the stored destination as its base, keeps the draft and saves on the next press', async () => {
+/** Edit Destination ci-hook, then another admin writes `other` (a new version) before the dialog saves. */
+const editThenOther = async (other: Record<string, unknown>, draft: (dialog: HTMLElement, user: ReturnType<typeof userEvent.setup>) => Promise<void>, first: Record<string, unknown> = HOOK) => {
   const user = userEvent.setup();
+  stored = { body: { event_delivery: { enabled: true, destinations: [first, BOT] } }, version: 1 };
   view();
   await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Edit Destination…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Edit Destination ci-hook' });
-  stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, events: ['ObjectDeleted'] }, BOT] } }, version: 2 };
-  await user.type(within(dialog).getByRole('textbox', { name: 'Prefix' }), 'app/');
+  await waitFor(() => expect(http.callsTo('POST', `${ADVANCED}/validate`)).toHaveLength(1));
+  stored = { body: { event_delivery: { enabled: true, destinations: [{ ...first, ...other }, BOT] } }, version: 2 };
+  await draft(dialog, user);
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/Another admin changed the destination ci-hook after you opened this dialog, so nothing was saved\. Events: changed on the server\./)).toBeInTheDocument();
+  return { user, dialog };
+};
+const hook = () => (stored.body.event_delivery as { destinations: Array<Record<string, unknown>> }).destinations[0];
+
+test('after a refused save the dialog takes the stored destination as its base, keeps the draft, and the next save adds it to the other admin change', async () => {
+  const { user, dialog } = await editThenOther({ events: ['ObjectDeleted'] }, async (d, u) => u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/'));
+  expect(await within(dialog).findByText(/Another admin changed the destination ci-hook after you opened this dialog, so nothing was saved\. Their change stays: Events\. Your changes are kept/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Prefix' })).toHaveValue('app/');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(document.body.textContent).not.toMatch(/changed or was removed in the meantime/);
   expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
-  expect((stored.body.event_delivery as { destinations: Array<{ select?: { prefix?: string } }> }).destinations[0].select?.prefix).toBe('app/');
+  expect(hook().events).toEqual(['ObjectDeleted']);
+  expect((hook().select as { prefix?: string }).prefix).toBe('app/');
+});
+
+test('a field that both admins changed asks a tick before the save replaces the other admin value', async () => {
+  const { user, dialog } = await editThenOther({ select: { prefix: 'other/' } }, async (d, u) => u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/'));
+  expect(await within(dialog).findByText(/You both changed: Which objects prefix\. Tick each one that your value must replace/)).toBeInTheDocument();
+  const save = within(dialog).getByRole('button', { name: 'Save' });
+  expect(save).toBeDisabled();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Which objects prefix' }));
+  expect(save).toBeEnabled();
+  await user.click(save);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect((hook().select as { prefix?: string }).prefix).toBe('app/');
+});
+
+test('a secret that another admin changed is named by its fingerprint; an untouched secret goes back as the mask, never as a value', async () => {
+  const { user, dialog } = await editThenOther({}, async (d, u) => {
+    secrets = { 'ci-hook': { url: '9999' } };
+    await u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/');
+  });
+  expect(await within(dialog).findByText(/Their change stays: URL \(a secret\)/)).toBeInTheDocument();
+  expect(dialog.textContent).not.toMatch(/fp:|9999/);
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  expect((puts()[1].body as { event_delivery: { destinations: Array<{ url?: string; headers?: Record<string, string> }> } }).event_delivery.destinations[0]).toMatchObject({ url: MASK, headers: { Authorization: MASK } });
+});
+
+test('a typed secret over a secret that another admin changed asks a tick, and says so without a value', async () => {
+  const { user, dialog } = await editThenOther({}, async (d, u) => {
+    secrets = { 'ci-hook': { url: '9999' } };
+    await u.type(within(d).getByLabelText('URL'), 'https://new.example/in');
+  }, { name: 'ci-hook', type: 'webhook', url: MASK });
+  expect(await within(dialog).findByText(/You both changed: URL \(a secret\)/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace URL (a secret)' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  expect((puts()[1].body as { event_delivery: { destinations: Array<{ url?: string }> } }).event_delivery.destinations[0].url).toBe('https://new.example/in');
 });
 
 test('Delete says what is lost; the list goes without it', async () => {

@@ -12,7 +12,8 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { durationError, LIMITS, limitText } from '../components/jobs/humanDuration';
 import { RelativeTime } from '../components/RelativeTime';
-import { Callout, DialogError, DialogStatus, Note } from './DialogParts';
+import { Callout, DialogError, DialogStatus, Note, StaleTicks } from './DialogParts';
+import { mergeEdit } from './settingWrite';
 import { failureText, sentenceText, failureSentence } from './errorText';
 import { mayRetry } from './retryOffer';
 import { endedText, endedTone } from './ruleRun';
@@ -61,6 +62,8 @@ function EffectNote({ id, effect }: { id: string; effect: Effect | null }) {
 interface RuleDialogProps<R> {
   /** The rule as it was when the dialog opened; null: a new rule (or a duplicate in `start`). */
   held: R | null;
+  /** Set after a refused save: the rule that the dialog opened with. The draft stays, and `held` is the stored rule. */
+  stale?: { origin: R };
   /** The form's first values: a duplicate starts from its source. */
   start?: R;
   rules: readonly R[];
@@ -69,6 +72,13 @@ interface RuleDialogProps<R> {
   save: (rule: R) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
+}
+
+/** After a refused save: the fields that both admins changed, each needing a tick before the save replaces the other admin's value. */
+function useStaleTicks<R extends object>(stale: { origin: R } | undefined, held: R | null, rule: R) {
+  const conflicts = stale && held ? mergeEdit(stale.origin, held, rule).conflicts : [];
+  const [ticked, setTicked] = useState<string[]>([]);
+  return { conflicts, ticked, setTicked, waits: conflicts.some((c) => !ticked.includes(c.path)) };
 }
 
 function useSave(save: () => Promise<void>, onSessionExpired: () => void) {
@@ -92,7 +102,7 @@ function useSave(save: () => Promise<void>, onSessionExpired: () => void) {
 const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
 
 /** Add Rule and Edit Rule of replication. A save that deletes, replaces or writes unencrypted says so first. */
-export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, onSessionExpired }: RuleDialogProps<ReplicationRuleConfig>) {
+export function ReplicationRuleDialog({ held, stale, start, rules, ctx, save, onClose, onSessionExpired }: RuleDialogProps<ReplicationRuleConfig>) {
   const warning = useId();
   const [form, setForm] = useState<ReplicationForm>(() => replicationFormOf(held ?? start ?? null));
   const { touch, shown } = useTouched<ReplicationField>();
@@ -102,6 +112,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
   if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
   const effect = valid ? replicationEffect(held, rule, ctx) : null;
+  const ticks = useStaleTicks(stale, held, rule);
   const s = useSave(() => save(rule), onSessionExpired);
   const set = <K extends keyof ReplicationForm>(k: K, field?: ReplicationField) => (value: ReplicationForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
@@ -114,7 +125,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
       target={held ? { kind: 'Rule', name: held.name } : { kind: 'New', name: 'Rule' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid || ticks.waits, isPending: s.busy }}
       describedBy={effect && effect.lines.length > 0 ? warning : undefined}
     >
       <BoxedGroup caption={bad(shown('name', errors.name)) ?? 'Letters, digits and - _ . only. The run history of the rule uses this name'}>
@@ -146,13 +157,14 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
         <EntryRow label="Batch Size" help={bad(shown('batch_size', errors.batch_size))} mono isRequired value={form.batch} onChange={set('batch', 'batch_size')} onBlur={() => touch('batch_size')} isInvalid={Boolean(shown('batch_size', errors.batch_size))} placeholder="100" />
       </BoxedGroup>
       <EffectNote id={warning} effect={effect} />
+      <StaleTicks conflicts={ticks.conflicts} ticked={ticks.ticked} onChange={ticks.setTicked} />
       <DialogStatus busy={s.busy} busyText="Saving the rule…" error={s.error} />
     </ActionDialog>
   );
 }
 
 /** Add Rule and Edit Rule of lifecycle. A save of a rule that deletes or copies says what and when first. */
-export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, onSessionExpired }: RuleDialogProps<LifecycleRuleConfig>) {
+export function LifecycleRuleDialog({ held, stale, start, rules, ctx, save, onClose, onSessionExpired }: RuleDialogProps<LifecycleRuleConfig>) {
   const warning = useId();
   const [form, setForm] = useState<LifecycleForm>(() => lifecycleFormOf(held ?? start ?? null));
   const { touch, shown } = useTouched<LifecycleField>();
@@ -162,6 +174,7 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
   if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
   const effect = valid ? lifecycleEffect(held, rule, ctx) : null;
+  const ticks = useStaleTicks(stale, held, rule);
   const s = useSave(() => save(rule), onSessionExpired);
   const set = <K extends keyof LifecycleForm>(k: K, field?: LifecycleField) => (value: LifecycleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
@@ -175,7 +188,7 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
       target={held ? { kind: 'Rule', name: held.name } : { kind: 'New', name: 'Rule' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid || ticks.waits, isPending: s.busy }}
       describedBy={effect && effect.lines.length > 0 ? warning : undefined}
     >
       <BoxedGroup caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The run history of the rule uses this name'}>
@@ -219,6 +232,7 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
         <EntryRow label="Batch Size" mono isRequired value={form.batch} onChange={set('batch', 'batch_size')} onBlur={() => touch('batch_size')} isInvalid={Boolean(err('batch_size'))} placeholder="100" />
       </BoxedGroup>
       <EffectNote id={warning} effect={effect} />
+      <StaleTicks conflicts={ticks.conflicts} ticked={ticks.ticked} onChange={ticks.setTicked} />
       <DialogStatus busy={s.busy} busyText="Saving the rule…" error={s.error} />
     </ActionDialog>
   );

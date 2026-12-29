@@ -124,27 +124,83 @@ export async function writeList<V, K>(target: ListTarget<V, K>, base: Versioned<
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const isStringRecord = (v: unknown): v is Record<string, string> => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string');
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** What differs between two name-to-text maps, by name only: a value may be a secret. */
-function nameDifference(server: Record<string, string>, mine: Record<string, string>): string[] {
-  const onlyServer = Object.keys(server).filter((n) => !(n in mine));
-  const onlyMine = Object.keys(mine).filter((n) => !(n in server));
-  const changed = Object.keys(mine).filter((n) => n in server && server[n] !== mine[n]);
-  return [changed.length > 0 && `value changed: ${changed.join(', ')}`, onlyServer.length > 0 && `only on the server: ${onlyServer.join(', ')}`, onlyMine.length > 0 && `only in your draft: ${onlyMine.join(', ')}`].filter((p): p is string => Boolean(p));
-}
+/** The path of a field of a row: its top-level name, or a name inside a map such as headers. Names only; a header name may hold a dot. */
+export const fieldPath = (...parts: string[]) => parts.join('\u0000');
 
-/** The fields that another admin changed in `held` (what the dialog opened with), by name only. A map such as headers says which names differ from the draft. */
-function mergeLines(held: object, server: object, draft: object, labels: Record<string, string>): string[] {
-  const [h, s, d] = [held, server, draft] as Array<Record<string, unknown>>;
-  const out: string[] = [];
-  for (const k of new Set([...Object.keys(h), ...Object.keys(s)])) {
-    if (same(h[k], s[k])) continue;
-    const label = labels[k] ?? k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, ' ');
-    const parts = isStringRecord(s[k] ?? {}) && isStringRecord(d[k] ?? {}) ? nameDifference((s[k] ?? {}) as Record<string, string>, (d[k] ?? {}) as Record<string, string>) : [];
-    out.push(`${label}: ${parts.length > 0 ? parts.join('; ') : 'changed on the server'}`);
+/** The fields of a row as leaves: a plain object (headers, the object selector) is one level of leaves. */
+function leaves(row: object): Map<string, unknown> {
+  const out = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(row)) {
+    if (isObj(v)) for (const [k2, v2] of Object.entries(v)) out.set(fieldPath(k, k2), v2);
+    else out.set(fieldPath(k), v);
   }
   return out;
+}
+
+/** What a secret field is worth in a merge: the paths where the server's stored secret is not the one that the dialog opened with. Null: not known. */
+export type SecretsChanged = ReadonlySet<string> | null;
+
+export interface MergeOptions {
+  labels?: Record<string, string>;
+  /** Is this field a secret that the proxy never sends (a mask stands for it)? */
+  isSecret?: (path: string) => boolean;
+  /** The secrets that changed on the server since the dialog opened (fingerprints). Null or absent: not known, so a typed secret asks a tick. */
+  secretsChanged?: SecretsChanged;
+}
+
+export interface Conflict {
+  path: string;
+  label: string;
+}
+
+export interface Merge<R> {
+  /** The row to write: the other admin's value for each field that only they changed, yours for the rest. */
+  merged: R;
+  /** Fields that you and another admin both changed to different values: each needs a tick before the write replaces the other admin's value. */
+  conflicts: Conflict[];
+  /** Fields that only the other admin changed: their value stays. */
+  kept: string[];
+}
+
+const labelOf = (path: string, labels: Record<string, string>) => {
+  const [top, sub] = path.split('\u0000');
+  const name = labels[top] ?? top.charAt(0).toUpperCase() + top.slice(1).replace(/_/g, ' ');
+  return sub === undefined ? name : `${name} ${sub}`;
+};
+
+/**
+ * THE three-way merge of a row dialog after a refused save: `origin` is the row that the dialog opened with, `base` the
+ * row of a fresh read, `draft` what the dialog would write. A field that only you changed is yours; a field that only
+ * the other admin changed keeps their value; a field that both changed to different values is a conflict, and the
+ * write replaces the other admin's value only after a tick. A secret shows as a mask, so only its fingerprint says that the server changed it.
+ */
+export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: MergeOptions = {}): Merge<R> {
+  const labels = opts.labels ?? {};
+  const [o, b, d] = [leaves(origin), leaves(base), leaves(draft)];
+  const merged: Record<string, unknown> = {};
+  const conflicts: Conflict[] = [];
+  const kept: string[] = [];
+  const put = (path: string, v: unknown) => {
+    if (v === undefined) return;
+    const [top, sub] = path.split('\u0000');
+    if (sub === undefined) merged[top] = v;
+    else merged[top] = { ...(merged[top] as Record<string, unknown> | undefined), [sub]: v };
+  };
+  for (const path of new Set([...o.keys(), ...b.keys(), ...d.keys()])) {
+    const secret = opts.isSecret?.(path) ?? false;
+    const draftChanged = !same(d.get(path), o.get(path));
+    const serverChanged = !same(b.get(path), o.get(path)) || (secret && (opts.secretsChanged ? opts.secretsChanged.has(path) : o.has(path) || b.has(path)));
+    if (!draftChanged) {
+      put(path, b.get(path));
+      if (serverChanged && (!secret || !same(b.get(path), o.get(path)) || opts.secretsChanged?.has(path))) kept.push(secret ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels));
+    } else {
+      put(path, d.get(path));
+      if (serverChanged && !same(d.get(path), b.get(path))) conflicts.push({ path, label: secret ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels) });
+    }
+  }
+  return { merged: merged as R, conflicts, kept };
 }
 
 /** What a dialog does after the list refused its save. */
@@ -156,18 +212,23 @@ export interface RefusedEdit<R> {
 
 /**
  * THE rule of a row dialog after a refused save: its base is the row of a fresh
- * read, never the one it opened with, and the draft stays. The text names the
- * fields that another admin changed. Null: the refusal says nothing of this row
- * (the row is the same on the server, or the dialog adds a new one), so the
- * caller's own sentence stands and the next save works as it is.
+ * read, never the one it opened with, and the draft stays. `origin` is the row that
+ * the dialog opened with (the first one, also after a second refusal). The text names the fields that
+ * another admin changed and keeps their value; a field that both changed asks a tick.
+ * Null: the refusal says nothing of this row (it is the same on the server, or the dialog
+ * adds a new one), so the caller's own sentence stands and the next save works as it is.
  */
-export function refusedEdit<R extends { name: string }>(e: unknown, held: R | null, draft: R, noun: string, labels: Record<string, string> = {}): RefusedEdit<R> | null {
-  if (held === null || !(e instanceof ListChangedError || e instanceof EditGoneError) || !Array.isArray(e.fresh)) return null;
-  const row = (e.fresh as R[]).find((r) => r.name === held.name) ?? null;
-  if (row === null) return { row: null, text: `The ${noun} ${held.name} was removed by another admin, so nothing was saved` };
-  const lines = mergeLines(held, row, draft, labels);
-  if (lines.length === 0) return null;
-  return { row, text: `Another admin changed the ${noun} ${held.name} after you opened this dialog, so nothing was saved. ${lines.join('. ')}. Your changes are kept: save again to replace the stored ${noun} with your draft` };
+export function refusedEdit<R extends { name: string }>(e: unknown, origin: R | null, draft: R, noun: string, opts: MergeOptions = {}): RefusedEdit<R> | null {
+  if (origin === null || !(e instanceof ListChangedError || e instanceof EditGoneError) || !Array.isArray(e.fresh)) return null;
+  const row = (e.fresh as R[]).find((r) => r.name === origin.name) ?? null;
+  if (row === null) return { row: null, text: `The ${noun} ${origin.name} was removed by another admin, so nothing was saved` };
+  const m = mergeEdit(origin, row, draft, opts);
+  if (m.kept.length === 0 && m.conflicts.length === 0) return null;
+  const parts = [`Another admin changed the ${noun} ${origin.name} after you opened this dialog, so nothing was saved`];
+  if (m.kept.length > 0) parts.push(`Their change stays: ${m.kept.join(', ')}`);
+  if (m.conflicts.length > 0) parts.push(`You both changed: ${m.conflicts.map((c) => c.label).join(', ')}. Tick each one that your value must replace, then save again`);
+  else parts.push('Your changes are kept: save again to add them to the stored ' + noun);
+  return { row, text: parts.join('. ') };
 }
 
 /** A list inside a config section: read with its version, written with If-Match. */

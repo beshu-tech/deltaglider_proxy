@@ -286,20 +286,44 @@ test('a save that meets a change elsewhere keeps the dialog, shows the effect on
   expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
 });
 
-test('after a refused save of a rule that changed elsewhere the dialog takes the stored rule as its base and saves on the next press', async () => {
+/** Edit Rule r1, toggle Delete on Destination, then another admin writes `other` into r1 before the dialog saves. */
+const editThenOther = async (other: Partial<ReplicationRuleConfig>, draft?: (dialog: HTMLElement, user: ReturnType<typeof userEvent.setup>) => Promise<void>) => {
   const user = userEvent.setup();
   view('replication');
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
   const dialog = await screen.findByRole('dialog');
   await user.click(within(dialog).getByRole('switch', { name: 'Delete on Destination' }));
-  stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), rules: [{ ...R1, interval: '12h' }] } }, version: 2 };
+  await draft?.(dialog, user);
+  stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), rules: [{ ...R1, ...other }] } }, version: 2 };
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/Another admin changed the rule r1 after you opened this dialog, so nothing was saved\. Interval: changed on the server\./)).toBeInTheDocument();
+  return { user, dialog };
+};
+const r1 = () => (stored.body.replication as { rules: ReplicationRuleConfig[] }).rules[0];
+
+test('after a refused save of a rule that changed elsewhere the dialog takes the stored rule as its base, keeps the draft, and the next save adds it to the other admin change', async () => {
+  const { user, dialog } = await editThenOther({ interval: '12h' });
+  expect(await within(dialog).findByText(/Another admin changed the rule r1 after you opened this dialog, so nothing was saved\. Their change stays: Interval\. Your changes are kept/)).toBeInTheDocument();
   expect(within(dialog).getByRole('switch', { name: 'Delete on Destination' })).toBeChecked();
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  await waitFor(() => expect((stored.body.replication as { rules: ReplicationRuleConfig[] }).rules[0].replicate_deletes).toBe(true));
+  await waitFor(() => expect(r1().replicate_deletes).toBe(true));
+  expect(r1().interval).toBe('12h');
   expect(screen.queryByText(/changed or was removed/)).toBeNull();
   expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
+});
+
+test('a field that both admins changed asks a tick before the save replaces the other admin value', async () => {
+  const { user, dialog } = await editThenOther({ interval: '12h' }, async (d, u) => {
+    const interval = within(d).getByRole('textbox', { name: 'Interval' });
+    await u.clear(interval);
+    await u.type(interval, '6h');
+  });
+  expect(await within(dialog).findByText(/You both changed: Interval\. Tick each one that your value must replace/)).toBeInTheDocument();
+  const save = within(dialog).getByRole('button', { name: 'Save Rule' });
+  expect(save).toBeDisabled();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Interval' }));
+  await user.click(save);
+  await waitFor(() => expect(r1().interval).toBe('6h'));
+  expect(r1().replicate_deletes).toBe(true);
 });
 
 test('Duplicate keeps the fields the form does not show', async () => {

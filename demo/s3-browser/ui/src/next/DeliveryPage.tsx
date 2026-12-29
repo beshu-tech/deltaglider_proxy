@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, deliveryStateOf, getSectionVersioned, SectionVersionMissingError, testEventDestination, type SectionRead, type StorageSectionBody } from '../adminApi';
 import { applySection } from '../applySection';
@@ -27,6 +27,7 @@ import {
   hasTarget,
   isLive,
   isOn,
+  MERGE_LABELS,
   offEffect,
   onEffect,
   localReceiversSubtitle,
@@ -49,7 +50,8 @@ import {
 import { failureSentence } from './errorText';
 import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
-import { EditGoneError, ListChangedError, refusedEdit, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
+import { changedSecrets, currentPrints, destinationPrints, isSecretField } from './secretPrints';
+import { EditGoneError, ListChangedError, mergeEdit, refusedEdit, sectionListTarget, throwIfRefused, writeList, type SecretsChanged } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
@@ -67,8 +69,6 @@ const WAIT = 'A change is being saved';
 const CHANGED = 'The delivery settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. The page now shows the current settings. Check them, then make your change again';
 const TUNING_CHANGED =
   'The delivery settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours. Nothing was saved. Cancel, open Delivery Tuning again, then retry';
-/** The names of the destination fields in the merge lines. */
-const FIELDS = { url: 'URL', bot_token: 'Bot token', icon_emoji: 'Icon emoji', select: 'Which objects', enabled: 'On or off' };
 const LOST = 'The proxy did not answer, so it is not known whether the change was saved. Look at the settings, then retry if the change is not there';
 
 /** No answer came: a network failure or a gateway error. The write may have been stored. */
@@ -97,7 +97,10 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
   const advanced = useQuery({ queryKey: ADVANCED_KEY, queryFn: () => getSectionVersioned<AdvancedBody>('advanced') });
   const storage = useQuery({ queryKey: STORAGE_KEY, queryFn: () => getSectionVersioned<StorageSectionBody | null>('storage'), retry: false });
   const outbox = useEventOutboxSummary();
-  const [edit, setEdit] = useState<{ held: Destination | null } | null>(null);
+  // `held` is the base: the stored destination as the last read gave it. `stale`: the dialog opened with `origin`, and a save was refused.
+  const [edit, setEdit] = useState<{ held: Destination | null; stale?: { origin: Destination; secretsChanged: SecretsChanged } } | null>(null);
+  // The fingerprints of the secrets of the destination that the open dialog started from.
+  const opened = useRef<{ name: string; prints: Promise<Map<string, string> | null> } | null>(null);
   // What Delivery Tuning started from: its save compares with these settings and sends this version.
   const [tuning, setTuning] = useState<{ settings: DeliverySettings; version: SectionRead<unknown> } | null>(null);
   const [ask, setAsk] = useState<Ask>(null);
@@ -165,13 +168,15 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
    * A list write from the list the page shows, with its version: a change elsewhere refuses it, the page reads
    * again and the user looks again. Its dialog holds the page, and it cannot start while a switch saves.
    */
-  const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string, gone: () => string, dialog?: { held: Destination | null; draft: Destination }): Promise<void> => {
+  const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string, gone: () => string, dialog?: { origin: Destination | null; draft: Destination }): Promise<void> => {
     try {
       page.report(await writeList(target, { value: destinations, version: data }, change));
     } catch (e) {
-      // A dialog takes its next base from the fresh read of the refusal and keeps its draft.
-      const again = dialog && refusedEdit(e, dialog.held, dialog.draft, 'destination', FIELDS);
-      if (again?.row) setEdit({ held: again.row });
+      // A dialog takes its next base from the fresh read of the refusal, keeps its draft and keeps the other admin's changes.
+      const refused = e instanceof ListChangedError || e instanceof EditGoneError;
+      const secrets = dialog?.origin && refused ? changedSecrets(await opened.current?.prints.catch(() => null) ?? null, await currentPrints(dialog.origin.name)) : null;
+      const again = dialog && refusedEdit(e, dialog.origin, dialog.draft, 'destination', { labels: MERGE_LABELS, isSecret: isSecretField, secretsChanged: secrets });
+      if (again?.row && dialog?.origin) setEdit({ held: again.row, stale: { origin: dialog.origin, secretsChanged: secrets } });
       if (again) throw new Error(again.text, { cause: e });
       throw e instanceof EditGoneError ? new Error(gone()) : shownError(e, CHANGED);
     } finally {
@@ -321,7 +326,7 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
                 label={`${d.name} Menu`}
                 icon="more"
                 sections={[
-                  [{ id: 'edit', label: 'Edit Destination…', disabledReason: switching ? WAIT : undefined, onAction: () => setEdit({ held: d }) }],
+                  [{ id: 'edit', label: 'Edit Destination…', disabledReason: switching ? WAIT : undefined, onAction: () => { opened.current = { name: d.name, prints: destinationPrints(data, d.name) }; setEdit({ held: d }); } }],
                   [
                     { id: 'test', label: 'Send Test Event', onAction: () => void sendTest(d) },
                     { id: 'toggle', label: isOn(d) ? 'Turn Off…' : 'Turn On…', disabledReason: switching ? WAIT : undefined, onAction: () => askToggle(d) },
@@ -339,11 +344,15 @@ export function DeliveryView({ search, navigate, onSessionExpired }: { search: s
       {edit && (
         <DestinationDialog
           held={held}
+          stale={edit.stale}
           ctx={ctx}
           onClose={() => setEdit(null)}
           onSessionExpired={onSessionExpired}
           save={async (next) => {
-            await saveList((cur) => withDestination(cur, held, next), held ? `Destination ${next.name} saved` : `Destination ${next.name} added`, () => whyNotApplied(destinations, held, next), { held, draft: next });
+            // The write is the draft merged onto the stored destination (the dialog asked a tick for each field that both admins changed).
+            const origin = edit.stale?.origin ?? held;
+            const merged = edit.stale && origin && held ? mergeEdit(origin, held, next, { labels: MERGE_LABELS, isSecret: isSecretField, secretsChanged: edit.stale?.secretsChanged ?? null }).merged : next;
+            await saveList((cur) => withDestination(cur, held, merged), held ? `Destination ${next.name} saved` : `Destination ${next.name} added`, () => whyNotApplied(destinations, held, next), { origin, draft: next });
             setEdit(null);
           }}
         />

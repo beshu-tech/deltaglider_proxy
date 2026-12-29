@@ -46,6 +46,12 @@ export function dryRunSection<Wire>(section: SectionName, body: Wire, read: Sect
   return confirmLoop((c) => validateSection<Wire>(section, body, read, c), confirm);
 }
 
+/** A dry run that only reads the diff of a body (nothing is written, no review follows); null when the user closed an ask. */
+export async function probeSection<Wire>(section: SectionName, body: Wire, read: SectionRead<unknown>): Promise<SectionApplyResponse | null> {
+  const { answer, cancelled } = await confirmLoop((c) => validateSection<Wire>(section, body, read, c));
+  return cancelled ? null : answer;
+}
+
 /**
  * What to tell the operator when a section PUT applied in memory but the
  * config file write failed (`persist_error`); null when it was saved.

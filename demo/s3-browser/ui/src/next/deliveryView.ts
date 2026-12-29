@@ -82,6 +82,9 @@ export function hasTarget(d: Destination): boolean {
   return (u && !c && !t) || (!u && c && t);
 }
 
+/** The names of the destination fields in the merge lines and the ticks of a dialog. */
+export const MERGE_LABELS = { url: 'URL', bot_token: 'Bot token', icon_emoji: 'Icon emoji', select: 'Which objects', enabled: 'On or off' };
+
 export const isOn = (d: Destination) => d.enabled !== false;
 /** A destination that gets events: on, with a receiver. */
 export const isLive = (d: Destination) => isOn(d) && hasTarget(d);

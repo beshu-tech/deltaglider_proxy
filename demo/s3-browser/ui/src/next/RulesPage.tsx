@@ -54,7 +54,7 @@ import { FilterField } from './ListParts';
 import { leafCaption, ruleHref, settingsHref, verifyHref } from './settingsNav';
 import { VerifyPage } from './VerifyPage';
 import { verifyInQuery } from './verifyPageView';
-import { EditGoneError, ListChangedError, refusedEdit, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
+import { EditGoneError, ListChangedError, mergeEdit, refusedEdit, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { withParams } from '../nextUi';
 import { listCount } from '../utils';
@@ -62,7 +62,8 @@ import { WriteBanner } from './WriteBanner';
 
 type Rule = ReplicationRuleConfig | LifecycleRuleConfig;
 type Section = { enabled?: boolean; tick_interval?: string; rules?: Rule[] };
-type Edit = { held: Rule | null; start?: Rule } | null;
+// `held` is the base: the rule as the last read gave it. `stale`: the dialog opened with `origin`, and a save was refused.
+type Edit = { held: Rule | null; start?: Rule; stale?: { origin: Rule } } | null;
 /** A confirmation: its words and its work; the work answers a sentence when it failed. */
 type Ask = { title: string; verb: string; busy: string; target: DialogTarget; text: string | string[]; destructive: boolean; work: () => Promise<string | null> } | null;
 
@@ -228,17 +229,17 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
 
   const target = sectionListTarget<Rule[], StorageSectionBody | null>(qc, 'storage', (body) => stored((body?.[kind] as Section | undefined)?.rules), (list) => ({ [kind]: { rules: list } }) as StorageSectionBody);
   /** A dialog save: a change elsewhere keeps the dialog open, with its effect shown again on the fresh list; the user saves again. */
-  const saveInDialog = async (change: (cur: Rule[]) => Rule[] | null, saved: string, dialog: { held: Rule | null; draft: Rule }): Promise<void> => {
+  const saveInDialog = async (change: (cur: Rule[]) => Rule[] | null, saved: string, dialog: { origin: Rule | null; draft: Rule }): Promise<void> => {
     const run = queue.current.then(async () => {
       const answer = await writeList(target, { value: rules, version: data }, change).catch((e: unknown) => {
         if (e instanceof ListChangedError || e instanceof EditGoneError) return e;
         throw e;
       });
       await done();
-      // The dialog takes its next base from the fresh read of the refusal and keeps its draft.
-      const again = answer instanceof ListChangedError || answer instanceof EditGoneError ? refusedEdit(answer, dialog.held, dialog.draft, 'rule') : null;
-      if (again?.row) {
-        setEdit({ held: again.row });
+      // The dialog takes its next base from the fresh read of the refusal, keeps its draft and keeps the other admin's changes.
+      const again = answer instanceof ListChangedError || answer instanceof EditGoneError ? refusedEdit(answer, dialog.origin, dialog.draft, 'rule') : null;
+      if (again?.row && dialog.origin) {
+        setEdit({ held: again.row, stale: { origin: dialog.origin } });
         throw new Error(again.text, { cause: answer });
       }
       if (answer instanceof ListChangedError) throw new Error(CHANGED);
@@ -444,7 +445,10 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       const block = renameBlock(held, rule, await freshRow(kind, held.name));
       if (block) throw new Error(block);
     }
-    await saveInDialog((cur) => withRule(cur, held, rule), held ? `Rule ${rule.name} saved` : `Rule ${rule.name} added`, { held, draft: rule });
+    // The write is the draft merged onto the stored rule (the dialog asked a tick for each field that both admins changed).
+    const origin = editing?.stale?.origin ?? held;
+    const merged = editing?.stale && held ? mergeEdit(editing.stale.origin, held, rule).merged : rule;
+    await saveInDialog((cur) => withRule(cur, held, merged), held ? `Rule ${rule.name} saved` : `Rule ${rule.name} added`, { origin, draft: rule });
     closeEdit();
   };
   const closeEdit = () => {
@@ -485,10 +489,10 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
       </p>
 
       {editing && kind === 'replication' && (
-        <ReplicationRuleDialog held={held as ReplicationRuleConfig | null} start={editing.start as ReplicationRuleConfig | undefined} rules={rules as ReplicationRuleConfig[]} ctx={editCtx} save={saveRule} onClose={closeEdit} onSessionExpired={onSessionExpired} />
+        <ReplicationRuleDialog held={held as ReplicationRuleConfig | null} stale={editing.stale as { origin: ReplicationRuleConfig } | undefined} start={editing.start as ReplicationRuleConfig | undefined} rules={rules as ReplicationRuleConfig[]} ctx={editCtx} save={saveRule} onClose={closeEdit} onSessionExpired={onSessionExpired} />
       )}
       {editing && kind === 'lifecycle' && (
-        <LifecycleRuleDialog held={held as LifecycleRuleConfig | null} start={editing.start as LifecycleRuleConfig | undefined} rules={rules as LifecycleRuleConfig[]} ctx={editCtx} save={saveRule} onClose={closeEdit} onSessionExpired={onSessionExpired} />
+        <LifecycleRuleDialog held={held as LifecycleRuleConfig | null} stale={editing.stale as { origin: LifecycleRuleConfig } | undefined} start={editing.start as LifecycleRuleConfig | undefined} rules={rules as LifecycleRuleConfig[]} ctx={editCtx} save={saveRule} onClose={closeEdit} onSessionExpired={onSessionExpired} />
       )}
       {tickOpen && (
         <TickDialog

@@ -5,7 +5,9 @@ import { ActionRow, BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } fr
 import { IconButton } from '../kit/Button';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { Callout, DialogStatus, Note } from './DialogParts';
+import { Callout, DialogStatus, Note, StaleTicks } from './DialogParts';
+import { isSecretField } from './secretPrints';
+import { mergeEdit, type SecretsChanged } from './settingWrite';
 import {
   ATTEMPTS_CAPTION,
   EVENT_KINDS,
@@ -16,6 +18,7 @@ import {
   destinationFormOfType,
   destinationOf,
   headerErrors,
+  MERGE_LABELS,
   tuningEffect,
   tuningErrors,
   tuningFormOf,
@@ -73,9 +76,11 @@ const CONNECT = [
 ];
 
 /** Add Destination and Edit Destination. A stored secret is never shown: an empty field keeps it. */
-export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }: {
-  /** The destination as it was when the dialog opened; null: a new one. */
+export function DestinationDialog({ held, stale, ctx, save, onClose, onSessionExpired }: {
+  /** The destination as the proxy holds it (the base of the save); null: a new one. After a refused save it is the stored one, not the one that the dialog opened with. */
   held: Destination | null;
+  /** Set after a refused save: the destination that the dialog opened with, and which secrets another admin changed. The draft stays. */
+  stale?: { origin: Destination; secretsChanged: SecretsChanged };
   ctx: DeliveryContext;
   /** Throws on failure; the dialog shows it. */
   save: (d: Destination) => Promise<void>;
@@ -94,6 +99,10 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
   const valid = Object.keys(errors).length === 0;
   const next = destinationOf(form);
   const effect = valid ? destinationEffect(held, next, ctx) : null;
+  // A field that both admins changed asks a tick before the save replaces the other admin's value.
+  const conflicts = stale && held ? mergeEdit(stale.origin, held, next, { labels: MERGE_LABELS, isSecret: isSecretField, secretsChanged: stale.secretsChanged }).conflicts : [];
+  const [ticked, setTicked] = useState<string[]>([]);
+  const waitsTick = conflicts.some((c) => !ticked.includes(c.path));
   const s = useSave(() => save(next), onSessionExpired, 'The proxy did not save the destination');
   const set = <K extends keyof DestinationForm>(k: K, field?: DestinationField) => (value: DestinationForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
@@ -121,7 +130,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
       target={held ? { kind: 'Destination', name: held.name } : { kind: 'New', name: 'Destination' }}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: held ? 'Save' : 'Add Destination', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
+      action={{ label: held ? 'Save' : 'Add Destination', onPress: () => void s.submit(), isDisabled: !valid || waitsTick, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
       describedBy={effect && effect.lines.length > 0 ? warning : undefined}
     >
       <BoxedGroup captionId={ids.name} caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The proxy keeps stored secrets and the delivery state by this name'}>
@@ -228,6 +237,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
         <TextAreaRow label="Exclude" help={bad(err('exclude')) ?? 'A key that matches an exclude pattern is never sent'} mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(err('exclude'))} />
       </BoxedGroup>
       <EffectNote id={warning} effect={effect} />
+      <StaleTicks conflicts={conflicts} ticked={ticked} onChange={setTicked} />
       <DialogStatus busy={s.busy} busyText="Saving the destination…" error={s.error} />
     </ActionDialog>
   );

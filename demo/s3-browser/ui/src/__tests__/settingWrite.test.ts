@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { ConfigConflictError } from '../adminApi';
-import { answerNotes, EditGoneError, ListChangedError, refusedEdit, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
+import { answerNotes, EditGoneError, mergeEdit, ListChangedError, refusedEdit, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
 
 const same = (a: string[], b: string[]) => a.join() === b.join();
 
@@ -99,9 +99,10 @@ test('a warning starts with a capital; a rule that overlaps itself is named once
   expect(answerNotes({ ok: true, warnings: ['the disk is low.'] })).toEqual(['The disk is low']);
 });
 
-describe('refusedEdit: the base of a dialog after a refused save', () => {
-  const held = { name: 'd2', headers: { 'X-Alpha': '__redacted__' }, url: 'https://a.example/' };
-  const draft = { ...held, headers: { 'X-Alpha': '__redacted__', 'X-Gamma': 'g' } };
+describe('mergeEdit and refusedEdit: the base of a dialog after a refused save', () => {
+  const origin = { name: 'd2', url: '__redacted__', events: ['A'], headers: { 'X-Alpha': '__redacted__' } };
+  const draft = { ...origin, headers: { 'X-Alpha': '__redacted__', 'X-Gamma': 'g' } };
+  const opts = { labels: { url: 'URL' }, isSecret: (p: string) => p === 'url' || p.startsWith('headers\u0000') };
   const refusal = (fresh: unknown) => new ListChangedError('409', fresh);
 
   test('a refusal carries a fresh read of the list', async () => {
@@ -110,19 +111,43 @@ describe('refusedEdit: the base of a dialog after a refused save', () => {
     await expect(writeList(t, { value: ['a'], version: 'v1' }, () => null)).rejects.toMatchObject({ fresh: ['x'] });
   });
 
-  test('names what the other admin changed, headers by name only, and returns the stored row as the next base', () => {
-    const server = { ...held, headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__' }, url: 'https://b.example/' };
-    const r = refusedEdit(refusal([server]), held, draft, 'destination', { url: 'URL' });
+  test('a field that only the other admin changed keeps their value; a field that only you changed is yours; a header map merges by name', () => {
+    const server = { ...origin, events: ['A', 'B'], headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__' } };
+    const m = mergeEdit(origin, server, draft, opts);
+    expect(m.merged).toEqual({ name: 'd2', url: '__redacted__', events: ['A', 'B'], headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__', 'X-Gamma': 'g' } });
+    expect(m.kept).toEqual(['Events', 'Headers X-Beta (a secret)']);
+    expect(m.conflicts).toEqual([]);
+  });
+
+  test('a field that both changed to different values is a conflict, and the merge holds your value', () => {
+    const m = mergeEdit(origin, { ...origin, events: ['B'] }, { ...origin, events: ['C'] }, opts);
+    expect(m.conflicts).toEqual([{ path: 'events', label: 'Events' }]);
+    expect(m.merged.events).toEqual(['C']);
+    expect(mergeEdit(origin, { ...origin, events: ['B'] }, { ...origin, events: ['B'] }, opts).conflicts).toEqual([]);
+  });
+
+  test('a secret shows as a mask: only its fingerprint says that the server changed it; with no fingerprint a typed value asks a tick, an untouched one does not', () => {
+    const typed = { ...origin, url: 'https://new.example/' };
+    expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: new Set() }).conflicts).toEqual([]);
+    expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: new Set(['url']) }).conflicts).toEqual([{ path: 'url', label: 'URL (a secret)' }]);
+    expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: null }).conflicts).toEqual([{ path: 'url', label: 'URL (a secret)' }]);
+    const untouched = mergeEdit(origin, origin, draft, { ...opts, secretsChanged: new Set(['url']) });
+    expect(untouched.conflicts).toEqual([]);
+    expect(untouched.merged.url).toBe('__redacted__');
+    expect(untouched.kept).toEqual(['URL (a secret)']);
+  });
+
+  test('the text names fields only, never a value', () => {
+    const server = { ...origin, events: ['B'], url: '__redacted__' };
+    const r = refusedEdit(refusal([server]), origin, draft, 'destination', { ...opts, secretsChanged: new Set(['url']) });
     expect(r?.row).toEqual(server);
-    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Headers: only on the server: X-Beta; only in your draft: X-Gamma. URL: changed on the server. Your changes are kept: save again to replace the stored destination with your draft');
-    expect(r?.text).not.toContain('https://');
+    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Their change stays: URL (a secret), Events. Your changes are kept: save again to add them to the stored destination');
   });
 
   test('a removed row has no base; an unchanged row or a new row leaves the caller sentence', () => {
-    expect(refusedEdit(refusal([]), held, draft, 'destination')).toEqual({ row: null, text: 'The destination d2 was removed by another admin, so nothing was saved' });
-    expect(refusedEdit(refusal([held]), held, draft, 'destination')).toBeNull();
-    expect(refusedEdit(refusal([held]), null, draft, 'destination')).toBeNull();
-    expect(refusedEdit(new EditGoneError('gone', [held]), held, draft, 'destination')).toBeNull();
-    expect(refusedEdit(new Error('x'), held, draft, 'destination')).toBeNull();
+    expect(refusedEdit(refusal([]), origin, draft, 'destination')).toEqual({ row: null, text: 'The destination d2 was removed by another admin, so nothing was saved' });
+    expect(refusedEdit(refusal([origin]), origin, draft, 'destination', opts)).toBeNull();
+    expect(refusedEdit(refusal([origin]), null, draft, 'destination')).toBeNull();
+    expect(refusedEdit(new Error('x'), origin, draft, 'destination')).toBeNull();
   });
 });

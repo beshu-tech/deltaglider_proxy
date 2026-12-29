@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
+import { BoxedGroup, CheckRow } from '../kit/BoxedList';
 import { Icon } from '../kit/Icon';
 import { dialogBody } from '../kit/Breakable';
 import { splitLinkSegments } from '../linkifyDocUrl';
@@ -51,5 +52,22 @@ export function Callout({ id, children }: { id?: string; children: string }) {
       <Icon name="warning" />
       <span>{dialogBody(children)}</span>
     </p>
+  );
+}
+
+/** The fields that you and another admin both changed: the save replaces the other admin's value only for the ticked ones. */
+export function StaleTicks({ conflicts, ticked, onChange }: { conflicts: ReadonlyArray<{ path: string; label: string }>; ticked: readonly string[]; onChange: (ticked: string[]) => void }) {
+  if (conflicts.length === 0) return null;
+  return (
+    <BoxedGroup title="Changed by You and by Another Admin" caption="Tick each field whose value of yours must replace the value that the other admin saved">
+      {conflicts.map((c) => (
+        <CheckRow
+          key={c.path}
+          title={`Replace ${c.label}`}
+          isSelected={ticked.includes(c.path)}
+          onChange={(on) => onChange(on ? [...ticked, c.path] : ticked.filter((p) => p !== c.path))}
+        />
+      ))}
+    </BoxedGroup>
   );
 }
