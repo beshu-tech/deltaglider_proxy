@@ -30,6 +30,8 @@ export interface MergeSpec<L> {
   /** The label the page shows for a field; `key` null names the fields outside the list. */
   fieldLabel(field: string, key: string | null, rec: Rec | undefined): string;
   format?(field: string, value: unknown): string;
+  /** The whole tail of a conflict line, when naming both values would not say what differs. */
+  difference?(field: string, server: unknown, mine: unknown): string | undefined;
 }
 
 /** A leaf that both sides changed, with its sentence for the review. */
@@ -133,7 +135,7 @@ class Merger<L> {
       else if (this.same(f, sv, bv)) continue;
       else {
         const label = this.spec.recordLabel(key, m);
-        this.conflicts.push({ kind: 'field', record: key, field: f, text: `${label} · ${this.spec.fieldLabel(f, key, m)}: on the server now ${this.fmt(f, sv)}, your value ${this.fmt(f, mv)}` });
+        this.conflicts.push({ kind: 'field', record: key, field: f, text: `${label} · ${this.spec.fieldLabel(f, key, m)}: ${this.spec.difference?.(f, sv, mv) ?? `on the server now ${this.fmt(f, sv)}, your value ${this.fmt(f, mv)}`}` });
         if (this.prefer === 'mine') put(base, f, bv);
         else put(merged, f, sv);
       }

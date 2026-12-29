@@ -56,3 +56,15 @@ test('an Event delivery header line names the headers and never their values', a
   const text = webhookMergeSpec.format!('headerRows', [{ id: 'a', name: 'Authorization', value: 'Bearer s3cret', origName: 'Authorization', masked: false }]);
   expect(text).toBe('Authorization');
 });
+
+// R47-4: a header line says what differs (a name, a changed value, a missing one) and still prints no value.
+test('an Event delivery header conflict says what differs, with no value in it', async () => {
+  const { webhookMergeSpec } = await import('../components/webhookDeliveryPayload');
+  const row = (name: string, value: string, masked: boolean) => ({ id: name, name, value, origName: name, masked });
+  const diff = webhookMergeSpec.difference!;
+  const text = diff('headerRows', [row('X-Alpha', '<masked>', true), row('X-Old', '<masked>', true)], [row('X-Alpha', 'my-secret', false), row('X-New', 'other-secret', false)]);
+  expect(text).toBe('value changed: X-Alpha; only on the server: X-Old; only in your draft: X-New');
+  expect(text).not.toMatch(/secret|masked/);
+  expect(diff('headerRows', [row('A', 'x', false), row('B', 'y', false)], [row('B', 'y', false), row('A', 'x', false)])).toBe('the order differs');
+  expect(diff('url', 'a', 'b')).toBeUndefined();
+});

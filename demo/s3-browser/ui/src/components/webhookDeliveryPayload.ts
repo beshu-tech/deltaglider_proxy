@@ -414,6 +414,21 @@ export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
   };
 }
 
+/** What differs between two header lists, by name only: a value may be a secret. */
+function headerDifference(server: WebhookHeaderRow[], mine: WebhookHeaderRow[]): string {
+  const [s, m] = [new Map(server.map((h) => [h.name, h])), new Map(mine.map((h) => [h.name, h]))];
+  const onlyServer = [...s.keys()].filter((n) => !m.has(n));
+  const onlyMine = [...m.keys()].filter((n) => !s.has(n));
+  const changed = [...m.keys()].filter((n) => s.has(n) && (s.get(n)!.value !== m.get(n)!.value || s.get(n)!.masked !== m.get(n)!.masked));
+  const names = (l: string[]) => l.map((n) => n || '(unnamed)').join(', ');
+  const parts = [
+    changed.length > 0 && `value changed: ${names(changed)}`,
+    onlyServer.length > 0 && `only on the server: ${names(onlyServer)}`,
+    onlyMine.length > 0 && `only in your draft: ${names(onlyMine)}`,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join('; ') : 'the order differs';
+}
+
 /** How a staged delivery form merges onto a new read: flat settings, destinations by loaded name. */
 export const webhookMergeSpec: MergeSpec<WebhookFormState> = {
   split: (f) => {
@@ -428,6 +443,7 @@ export const webhookMergeSpec: MergeSpec<WebhookFormState> = {
     field === 'headerRows' && Array.isArray(v) ? (v as WebhookHeaderRow[]).map(({ name, value, masked }) => ({ name, value, masked })) : v,
   // A header value may be a secret: a line names the headers only.
   format: (field, v) => (field === 'headerRows' && Array.isArray(v) ? (v.length === 0 ? 'none' : (v as WebhookHeaderRow[]).map((h) => h.name || '(unnamed)').join(', ')) : formatMergeValue(v)),
+  difference: (field, server, mine) => (field === 'headerRows' && Array.isArray(server) && Array.isArray(mine) ? headerDifference(server as WebhookHeaderRow[], mine as WebhookHeaderRow[]) : undefined),
   recordLabel: (key, rec) => (key === null ? PAGE_TITLES.delivery : `Destination ${typeof rec?.name === 'string' && rec.name ? rec.name : '(new)'}`),
   fieldLabel: (field, key, rec) => (key !== null && field === 'url' && rec?.type === 'slack' ? SLACK_URL_LABEL : labelsOf(key === null ? DELIVERY_LABELS : DESTINATION_LABELS)(field)),
 };
