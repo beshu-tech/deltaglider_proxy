@@ -3290,4 +3290,58 @@ async fn config_writes_refuse_a_backend_name_outside_the_rule() {
         }
     }
     assert_eq!(before, backends().await);
+
+    // Two names inside the rule that read one DGP_BACKEND_<NAME>_* variable.
+    let shared = "DGP_BACKEND_HETZNER_FSN1_ENCRYPTION_KEY";
+    let second = tempfile::tempdir().unwrap();
+    let mut pair: serde_json::Value = admin
+        .get(format!("{base}/config/section/storage"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let list = pair["backends"]
+        .as_array_mut()
+        .expect("the storage section lists backends");
+    list.push(json!({ "name": "hetzner-fsn1", "type": "filesystem", "path": path }));
+    list.push(json!({ "name": "Hetzner.FSN1", "type": "filesystem", "path": second.path() }));
+    let resp = admin
+        .put(format!("{base}/config/section/storage"))
+        .json(&pair)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
+    assert!(!status.is_success(), "section PUT {status}: {body}");
+    assert!(
+        body.contains("'hetzner-fsn1' and 'Hetzner.FSN1'") && body.contains(shared),
+        "{body}"
+    );
+    assert_eq!(before, backends().await);
+    let create = |name: &'static str, dir: String| {
+        admin
+            .post(format!("{base}/backends"))
+            .json(&json!({ "name": name, "type": "filesystem", "path": dir }))
+            .send()
+    };
+    let resp = create("hetzner-fsn1", path.to_string()).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::CREATED,
+        "{}",
+        resp.text().await.unwrap()
+    );
+    let resp = create("Hetzner.FSN1", second.path().display().to_string())
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains(shared) && body.contains("'hetzner-fsn1'"),
+        "{body}"
+    );
 }
