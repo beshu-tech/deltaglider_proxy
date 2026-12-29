@@ -171,7 +171,7 @@ function buildEncryptionFieldsSectionBody(
 
 /**
  * The env var that supplies a backend's proxy-AES key, as
- * `backend_encryption_env_names` in src/config/mod.rs names it.
+ * `backend_encryption_env_names` in src/names.rs names it.
  */
 export function encryptionKeyEnvVar(backendName: string): string {
   if (backendName === 'default') return 'DGP_ENCRYPTION_KEY';

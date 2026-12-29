@@ -410,17 +410,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // env-var name and emitted as a !secret reference in the summary.
     for named in &cfg.backends {
         if let BackendEncryptionConfig::Aes256GcmProxy { key: Some(k), .. } = &named.encryption {
-            let env_name = format!(
-                "DGP_BACKEND_{}_ENCRYPTION_KEY",
-                named
-                    .name
-                    .chars()
-                    .map(|c| match c {
-                        '-' | '.' => '_',
-                        c => c.to_ascii_uppercase(),
-                    })
-                    .collect::<String>()
-            );
+            let env_name = named.name.encryption_env_names().0;
             out.push_str(&format!(
                 "  backends.{}.encryption.key: !secret {}\n",
                 named.name, env_name
