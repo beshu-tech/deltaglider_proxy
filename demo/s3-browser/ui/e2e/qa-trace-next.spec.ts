@@ -9,7 +9,7 @@
  */
 import { createHmac } from 'node:crypto';
 import { test, expect, request, type Page, proxy } from './fixtures';
-import { putConfirmingOpenAccess } from './openAccess';
+import { deleteUserConfirmingOpenAccess, putConfirmingOpenAccess } from './openAccess';
 import { S3Client, CreateBucketCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
@@ -194,7 +194,7 @@ test.afterAll(async () => {
   if (!listed.ok()) failures.push(`list the users: ${await listed.text()}`);
   for (const who of [READER, NOBODY]) {
     const user = users.find((u) => u.name === who.name);
-    if (user) await step(`delete user ${who.name}`, () => admin.delete(`/_/api/admin/users/${user.id}`, { headers: { 'If-Match': '*' } }));
+    if (user) await step(`delete user ${who.name}`, () => deleteUserConfirmingOpenAccess(admin, user.id));
   }
   // The state itself: the sections read as they did.
   const names = [READER, NOBODY].map((u) => u.name);

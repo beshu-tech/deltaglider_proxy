@@ -21,7 +21,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from './fixtures';
 import { cancelDiscarding, escapeDiscarding } from './dialogs';
 import { nameMismatches } from './axeHelpers';
-import { putConfirmingOpenAccess } from './openAccess';
+import { deleteUserConfirmingOpenAccess, putConfirmingOpenAccess } from './openAccess';
 import { kitThemeCss } from '../src/kit/theme';
 import { METRICS_FIXTURE } from '../src/test/metrics';
 
@@ -3571,7 +3571,7 @@ test.describe('Users', () => {
   test.afterAll(async ({ baseURL }) => {
     // Every user, also the ones the dialog created: no user returns the proxy to open access.
     const ctx = await admin(baseURL);
-    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`, { headers: { 'If-Match': '*' } });
+    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await deleteUserConfirmingOpenAccess(ctx, u.id);
     for (const g of (await (await ctx.get('/_/api/admin/groups')).json()) as Array<{ id: number; name: string }>) {
       if (g.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/groups/${g.id}`, { headers: { 'If-Match': '*' } });
     }
@@ -4294,7 +4294,7 @@ test.describe('First user', () => {
 
   test.afterAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
-    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`, { headers: { 'If-Match': '*' } });
+    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await deleteUserConfirmingOpenAccess(ctx, u.id);
     await ctx.dispose();
   });
 

@@ -8,6 +8,7 @@
 import { request, type APIRequestContext, type Page } from '@playwright/test';
 import type { Shot, Target } from '../shot';
 import { BASE, ADMIN_PASSWORD, ENGINEERING, ENGINEERING_MEMBERS, USERS } from '../seed';
+import { deleteUserConfirmingOpenAccess } from '../../openAccess';
 
 /** Select a row of a master-detail list (users, groups) by its name. */
 async function pick(page: Page, name: string): Promise<void> {
@@ -107,7 +108,7 @@ async function sent(p: Promise<Reply>, what: string): Promise<void> {
 async function withoutUser(page: Page, name: string): Promise<void> {
   const users = await json<Named[]>(page.request.get('/_/api/admin/users'), 'users');
   const u = users.find((x) => x.name === name);
-  if (u) await sent(page.request.delete(`/_/api/admin/users/${u.id}`, { headers: { Origin: BASE, 'If-Match': '*' } }), `delete ${name}`);
+  if (u) await sent(deleteUserConfirmingOpenAccess(page.request, u.id, { Origin: BASE }), `delete ${name}`);
   await page.reload();
 }
 

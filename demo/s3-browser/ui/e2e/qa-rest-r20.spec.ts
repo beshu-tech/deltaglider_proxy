@@ -5,6 +5,7 @@
  */
 import { test, expect, request, type Page, proxy } from './fixtures';
 import { S3Client, CreateBucketCommand } from '@aws-sdk/client-s3';
+import { deleteUserConfirmingOpenAccess } from './openAccess';
 
 const PASSWORD = 'testpass';
 const RUN = Date.now().toString(36);
@@ -54,7 +55,7 @@ test('R20-1 next Users: Delete User of a user that a second session deleted clos
   const id = (await made.json()).id as number;
   await page.reload();
   await page.getByRole('button', { name: `${name} Menu` }).click();
-  expect((await b.delete(`/_/api/admin/users/${id}`, { headers: { 'If-Match': '*' } })).ok()).toBe(true);
+  expect((await deleteUserConfirmingOpenAccess(b, id)).ok()).toBe(true);
   await page.getByRole('menuitem', { name: 'Delete User…' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete User' }).click();
   await expect(page.getByText('This user no longer exists.')).toBeVisible();
