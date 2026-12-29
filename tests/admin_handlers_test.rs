@@ -398,7 +398,7 @@ async fn backends_create_probe_route_and_delete() {
     for (body, want) in [
         (
             json!({ "name": " ", "type": "filesystem", "path": "/x" }),
-            "The backend name can contain only letters",
+            "The backend name \" \" can contain only letters",
         ),
         (
             json!({ "name": "rel", "type": "filesystem", "path": "relative/dir" }),

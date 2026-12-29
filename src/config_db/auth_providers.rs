@@ -885,7 +885,7 @@ mod tests {
         assert!(
             why.starts_with(
                 "the config DB holds the authentication provider \"a:b\" (id 2): \
-                 The authentication provider name can contain only letters"
+                 The authentication provider name \"a:b\" can contain only letters"
             ),
             "{why}"
         );

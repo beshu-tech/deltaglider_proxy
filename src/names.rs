@@ -43,7 +43,10 @@ pub fn name_error(kind: &str, name: &str) -> Option<String> {
             name.chars().count()
         )
     } else if !name.chars().all(is_name_char) {
-        "can contain only letters, digits, dots (.), dashes (-) and underscores (_)".to_string()
+        // Quoted, so a config file with several names says which one.
+        format!(
+            "{name:?} can contain only letters, digits, dots (.), dashes (-) and underscores (_)"
+        )
     } else if matches!(name, "." | "..") {
         "cannot be one dot (.) or two dots (..)".to_string()
     } else {
@@ -229,17 +232,17 @@ mod tests {
             ),
             (
                 "a:b/c?d#e%2F",
-                "The backend name can contain only letters, digits, dots (.), dashes (-) and underscores (_).",
+                "The backend name \"a:b/c?d#e%2F\" can contain only letters, digits, dots (.), dashes (-) and underscores (_).",
             ),
             (
                 "has space",
-                "The backend name can contain only letters, digits, dots (.), dashes (-) and underscores (_).",
+                "The backend name \"has space\" can contain only letters, digits, dots (.), dashes (-) and underscores (_).",
             ),
             (
                 "<img src=x>",
-                "The backend name can contain only letters, digits, dots (.), dashes (-) and underscores (_).",
+                "The backend name \"<img src=x>\" can contain only letters, digits, dots (.), dashes (-) and underscores (_).",
             ),
-            ("é", "The backend name can contain only letters, digits, dots (.), dashes (-) and underscores (_)."),
+            ("é", "The backend name \"é\" can contain only letters, digits, dots (.), dashes (-) and underscores (_)."),
             (".", "The backend name cannot be one dot (.) or two dots (..)."),
             ("..", "The backend name cannot be one dot (.) or two dots (..)."),
         ];
@@ -248,7 +251,7 @@ mod tests {
         }
         assert_eq!(
             ProviderName::parse("a:b").unwrap_err(),
-            "The authentication provider name can contain only letters, digits, dots (.), dashes (-) and underscores (_)."
+            "The authentication provider name \"a:b\" can contain only letters, digits, dots (.), dashes (-) and underscores (_)."
         );
     }
 

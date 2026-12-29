@@ -1499,7 +1499,7 @@ mod tests {
             .to_string();
         assert!(
             err.contains("authentication provider \"corp okta\"")
-                && err.contains("The authentication provider name can contain only"),
+                && err.contains("The authentication provider name \"corp okta\" can contain only"),
             "{err}"
         );
         assert!(local.load_auth_providers().unwrap().is_empty());
