@@ -20,8 +20,8 @@ use crate::iam::{
 use crate::session::AuthMethod;
 
 use super::row_version::{
-    check_batch, check_copied, check_if_match, row_refs, versioned_user, CheckedRow,
-    RowPrecondition, RowRef, Versioned, VersionedJson,
+    check_batch, check_copied, check_delete, check_if_match, row_refs, versioned_user, CheckedRow,
+    RowPrecondition, RowRef, UserDependants, Versioned, VersionedJson,
 };
 use super::{audit_log, trigger_config_sync, AdminError, AdminState, SessionWriter};
 
@@ -942,13 +942,25 @@ pub async fn delete_user(
     AdminPath(user_id): AdminPath<i64>,
     headers: HeaderMap,
     sent: RowPrecondition,
+    named: Option<VersionedJson<UserDependants>>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    match delete_user_inner(&state, session.as_deref(), &actor, user_id, &headers, &sent).await {
+    let named = named.map(|b| b.0);
+    let req = DeleteUserRequest {
+        sent: &sent,
+        named: named.as_ref(),
+    };
+    match delete_user_inner(&state, session.as_deref(), &actor, user_id, &headers, req).await {
         Ok(status) => status.into_response(),
         Err(DeleteRefusal::Removal(e)) => removal_refusal(e).into_response(),
         Err(DeleteRefusal::Other(e)) => e.into_response(),
     }
+}
+
+/// The preconditions of a user delete: the row version and the rows it takes with it.
+struct DeleteUserRequest<'a> {
+    sent: &'a RowPrecondition,
+    named: Option<&'a UserDependants>,
 }
 
 enum DeleteRefusal {
@@ -980,7 +992,7 @@ async fn delete_user_inner(
     actor: &WriteActor,
     user_id: i64,
     headers: &HeaderMap,
-    sent: &RowPrecondition,
+    req: DeleteUserRequest<'_>,
 ) -> Result<StatusCode, DeleteRefusal> {
     let db = state
         .config_db
@@ -988,7 +1000,7 @@ async fn delete_user_inner(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    let row = check_if_match(sent, &db.get_user_by_id(user_id)?)?;
+    let (row, _) = check_delete::<IamUser>(req.sent, req.named, &db, user_id)?;
 
     // A14: under the DB lock, so a concurrent delete or config change sees
     // this one. Deleting a missing id changes nothing (the delete answers 404).
@@ -1170,6 +1182,7 @@ pub async fn rotate_user_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::admin::row_version::CheckedDelete;
     use arc_swap::ArcSwap;
 
     #[test]
@@ -1487,7 +1500,7 @@ mod tests {
 
         for u in db.load_users().unwrap() {
             db.test_iam()
-                .delete_user(&CheckedRow::for_tests(u.id))
+                .delete_user(&CheckedDelete::for_tests(u.id))
                 .unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();
@@ -1521,7 +1534,7 @@ mod tests {
 
         for u in db.load_users().unwrap() {
             db.test_iam()
-                .delete_user(&CheckedRow::for_tests(u.id))
+                .delete_user(&CheckedDelete::for_tests(u.id))
                 .unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();
@@ -1543,7 +1556,7 @@ mod tests {
         rebuild_iam_index(&db, &state).unwrap();
         for u in db.load_users().unwrap() {
             db.test_iam()
-                .delete_user(&CheckedRow::for_tests(u.id))
+                .delete_user(&CheckedDelete::for_tests(u.id))
                 .unwrap();
         }
         rebuild_iam_index(&db, &state).unwrap();

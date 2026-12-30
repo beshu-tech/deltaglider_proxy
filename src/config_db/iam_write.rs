@@ -11,7 +11,7 @@ use super::auth_providers::{
 };
 use super::restore::{BootstrapPair, IamBackup, IamRestoreMode, ImportResult};
 use super::{ConfigDb, ConfigDbError};
-use crate::api::admin::row_version::CheckedRow;
+use crate::api::admin::row_version::{CheckedDelete, CheckedRow};
 use crate::api::admin::SessionActor;
 use crate::iam::{
     CurrentIam, EmptyIamOutcome, Group, IamDiff, IamIndex, IamUser, Permission, ReconcileStats,
@@ -106,9 +106,9 @@ iam_mutators! {
     fn create_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, enabled: bool, permissions: &[Permission]) -> Result<IamUser, ConfigDbError>;
     fn update_user_with_keys(&self, row: &CheckedRow<IamUser>, name: Option<&str>, enabled: Option<bool>, permissions: Option<&[Permission]>, keys: Option<(&str, &str)>) -> Result<IamUser, ConfigDbError>;
     fn set_users_enabled(&self, users: &[CheckedRow<IamUser>], enabled: bool) -> Result<(), ConfigDbError>;
-    fn delete_user(&self, row: &CheckedRow<IamUser>) -> Result<(), ConfigDbError>;
+    fn delete_user(&self, row: &CheckedDelete<IamUser>) -> Result<(), ConfigDbError>;
     fn update_group_with_members(&self, row: &CheckedRow<Group>, name: Option<&str>, description: Option<&str>, permissions: Option<&[Permission]>, members: Option<(&[i64], &[i64])>) -> Result<Group, ConfigDbError>;
-    fn delete_group(&self, row: &CheckedRow<Group>) -> Result<(), ConfigDbError>;
+    fn delete_group(&self, row: &CheckedDelete<Group>) -> Result<(), ConfigDbError>;
     fn create_group_mapping_rule(&self, req: &CreateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
     fn update_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>, req: &UpdateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
     fn delete_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>) -> Result<(), ConfigDbError>;
@@ -409,7 +409,7 @@ mod tests {
             ),
             (
                 "delete",
-                |tx, me| tx.delete_user(&CheckedRow::for_tests(me.id)),
+                |tx, me| tx.delete_user(&CheckedDelete::for_tests(me.id)),
                 true,
             ),
             (
@@ -495,7 +495,9 @@ mod tests {
             tx.remove_user_from_group(&CheckedRow::for_tests(g.id), me.id)
         });
         assert!(refused_name(r).is_some());
-        let r = db.iam_write(&actor, |tx| tx.delete_group(&row()));
+        let r = db.iam_write(&actor, |tx| {
+            tx.delete_group(&CheckedDelete::for_tests(g.id))
+        });
         assert!(refused_name(r).is_some());
         assert_eq!(db.get_group_by_id(g.id).unwrap().member_ids, vec![me.id]);
     }

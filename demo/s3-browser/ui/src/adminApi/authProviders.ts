@@ -1,6 +1,6 @@
 // === External Auth (OAuth/OIDC) ===
 import { adminJson, adminRequest } from './core';
-import { ifMatch, type RowRef } from './rowVersion';
+import { ifMatch, type ProviderDependants, type RowRef } from './rowVersion';
 
 export interface AuthProvider {
   id: number;
@@ -78,9 +78,11 @@ export async function updateAuthProvider(row: RowRef, req: UpdateAuthProviderReq
   });
 }
 
-export async function deleteAuthProvider(row: RowRef): Promise<void> {
+/** Delete a provider, its mapping rules and its sign-in links: `named` lists them as the page shows them. */
+export async function deleteAuthProvider(row: RowRef, named: ProviderDependants): Promise<void> {
   await adminRequest(`/api/admin/ext-auth/providers/${row.id}`, {
     method: 'DELETE',
+    body: named,
     headers: ifMatch(row),
     context: 'Delete auth provider',
   });

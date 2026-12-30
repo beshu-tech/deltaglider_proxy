@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { GroupsList } from '../next/GroupsPage';
 import { UsersList } from '../next/UsersPage';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, mockSignInLists } from '../test/fetchMock';
 import { QueryClient } from '@tanstack/react-query';
 import { holdRow } from '../queries/rowWrites';
 import { useCloneUser } from '../queries/users';
@@ -29,6 +29,7 @@ const navigate = vi.fn();
 
 beforeEach(() => {
   http = mockFetch();
+  mockSignInLists(http);
   vi.stubGlobal('isSecureContext', true);
   store.users = [CI, DANA];
   store.groups = [g(1, 'Engineering', [3]), g(2, 'Ops', [])];

@@ -20,7 +20,8 @@ import {
 import type { RowRef } from '../adminApi';
 import type { Laned } from '../next/heldRow';
 import { qk } from './keys';
-import { holdRow, deleteRowRef, duplicateUser, saveUser } from './rowWrites';
+import { holdRow, deleteRowRef, type DeleteRef, duplicateUser, saveUser } from './rowWrites';
+import type { Cascade } from '../next/deleteCascade';
 
 export function useUsers(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -81,8 +82,8 @@ export function useUpdateUser() {
 export function useDeleteUser() {
   const qc = useQueryClient();
   const invalidate = useInvalidateIamLists();
-  return useMutation<void, Error, RowRef>({
-    mutationFn: (row: RowRef) => deleteRowRef(qc, 'user', row),
+  return useMutation<Cascade | null, Error, DeleteRef>({
+    mutationFn: (row: DeleteRef) => deleteRowRef(qc, 'user', row),
     onSettled: invalidate,
   });
 }

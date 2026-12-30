@@ -149,13 +149,9 @@ export function disableProviderText(p: AuthProvider, all: AuthProvider[]): strin
   return sentenceText(out.join('. '));
 }
 
-/** Delete: the database deletes the provider's mapping rules and sign-in links with it (ON DELETE CASCADE); the users stay. */
-export function deleteProviderText(p: AuthProvider, all: AuthProvider[], rules: MappingRule[], identities: ExternalIdentity[]): string {
-  const out = [`No one can sign in with ${providerLabel(p)} after this. Sessions that are open now stay until they end`];
-  const r = rules.filter((x) => x.provider_id === p.id).length;
-  const i = identities.filter((x) => x.provider_id === p.id).length;
-  if (r > 0) out.push(`${plural(r, 'mapping rule')} for this provider ${r === 1 ? 'is' : 'are'} deleted with it`);
-  if (i > 0) out.push(`The sign-in links of ${plural(i, 'person', 'people')} to it are deleted. Their users stay`);
+/** Delete: the database deletes the provider's mapping rules and sign-in links with it (ON DELETE CASCADE), named by `cascadeSentences`; the users stay. */
+export function deleteProviderText(p: AuthProvider, all: AuthProvider[], cascade: readonly string[]): string {
+  const out = [`No one can sign in with ${providerLabel(p)} after this. Sessions that are open now stay until they end`, ...cascade];
   if (lastEnabled(p, all)) out.push(NO_EXTERNAL);
   return sentenceText(out.join('. '));
 }

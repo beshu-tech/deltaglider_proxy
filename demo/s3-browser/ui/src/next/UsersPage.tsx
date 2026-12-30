@@ -20,6 +20,8 @@ import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { changeMembers, holdRow, laneFor, permissionsRead, permissionsTarget, removeRow, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
+import { useCascade } from '../queries/cascade';
+import { cascadeSentences, cascadeToast } from './deleteCascade';
 import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { useCloneUser, useCreateUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { HeldDialog } from './HeldDialog';
@@ -158,6 +160,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const qc = useQueryClient();
   // Delete and Duplicate send the user the dialog holds; a refusal holds the stored user.
   const deleting = useHeldRow<IamUser>(laneFor(qc, 'user'));
+  const deleteUserWords = useDeleteUserWords(deleting.state !== null);
   const duplicating = useHeldRow<IamUser>(laneFor(qc, 'user'));
   // The keys of a copy: shown one time, in the dialog that follows the name.
   const [duplicated, setDuplicated] = useState<CreatedKeys | null>(null);
@@ -200,9 +203,9 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   };
 
   const remove = async (h: Laned<IamUser>) => {
-    await removeRow(qc, 'user', h);
+    const cascade = await removeRow(qc, 'user', h);
     await invalidate();
-    toast({ title: `User ${h.row.name} deleted` });
+    toast({ title: `User ${h.row.name} deleted${cascade ? cascadeToast('user', cascade) : ''}` });
   };
   const gone = (message: string) => {
     invalidate();
@@ -415,15 +418,22 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
 const NO_SELECTION: ReadonlySet<number> = new Set();
 
-/** The words of Delete User, from the user the dialog holds. */
-const deleteUserWords = (u: IamUser) => ({
-  title: `Delete User ${u.name}?`,
-  verb: 'Delete User',
-  busy: 'Deleting…',
-  target: { kind: 'User', name: u.name },
-  destructive: true,
-  body: <p>Its access keys stop working at once. This cannot be undone</p>,
-});
+/** The words of Delete User, from the user the dialog holds: its groups and sign-in links go with it (what the delete sends). */
+function useDeleteUserWords(open: boolean) {
+  const cascade = useCascade('user', open);
+  return (u: IamUser) => {
+    const goes = cascade.of(u.id);
+    const lines = goes ? cascadeSentences('user', goes, cascade.providers) : ['The page is reading the groups and sign-in links of this user'];
+    return {
+      title: `Delete User ${u.name}?`,
+      verb: 'Delete User',
+      busy: 'Deleting…',
+      target: { kind: 'User', name: u.name },
+      destructive: true,
+      body: <p>{['Its access keys stop working at once', ...lines, 'This cannot be undone'].join('. ')}</p>,
+    };
+  };
+}
 
 /** The users the list shows for `search`, in its order: Select All selects these. */
 function useShownUsers(search: string): IamUser[] {
@@ -568,6 +578,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
   const deleting = useHeldRow<IamUser>(laneFor(qc, 'user'));
+  const deleteUserWords = useDeleteUserWords(deleting.state !== null);
   const signedInKey = useSignedInKey();
   const groupNote = useId();
   const page = usePageWrites(onSessionExpired, () => {
@@ -713,11 +724,11 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   };
 
   const remove = async (h: Laned<IamUser>) => {
-    await removeRow(qc, 'user', h);
+    const cascade = await removeRow(qc, 'user', h);
     await invalidate();
     // Back must not land on the page of a deleted user.
     navigate(LIST_HREF, { replace: true });
-    toast({ title: `User ${h.row.name} deleted` });
+    toast({ title: `User ${h.row.name} deleted${cascade ? cascadeToast('user', cascade) : ''}` });
   };
 
   const created = sqliteUtc(user.created_at);

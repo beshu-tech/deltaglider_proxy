@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useFocusKeeper } from '../kit/focus';
 import { ToastProvider } from '../kit/Toast';
 import { UserDetail, UsersList } from '../next/UsersPage';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, mockSignInLists } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 // A fixed test value, never a real key.
@@ -30,6 +30,7 @@ const navigate = vi.fn();
 
 beforeEach(() => {
   http = mockFetch();
+  mockSignInLists(http);
   navigate.mockReset();
   // user-event puts its own clipboard stub on navigator; the copy uses it in a secure context.
   vi.stubGlobal('isSecureContext', true);

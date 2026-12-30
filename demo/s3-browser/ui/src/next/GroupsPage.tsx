@@ -10,6 +10,8 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
+import { useCascade } from '../queries/cascade';
+import { cascadeSentences, cascadeToast } from './deleteCascade';
 import { qk } from '../queries/keys';
 import { holdRow, iamRowRead, iamRowTarget, laneFor, membersMoved, permissionsRead, permissionsTarget, ruleOf, changeMembers, describeGroup, removeRow } from '../queries/rowWrites';
 import { HeldDialog } from './HeldDialog';
@@ -82,14 +84,21 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
 function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<IamGroup, unknown, void, Mark>; onSessionExpired: () => void; after: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
+  const cascade = useCascade('group', held.state !== null);
   const remove = async (h: Laned<IamGroup>) => {
+    let went: string;
     try {
-      await removeRow(qc, 'group', h);
+      const cascade = await removeRow(qc, 'group', h);
+      went = cascade ? cascadeToast('group', cascade) : '';
     } finally {
       void refetchIam(qc);
     }
     after();
-    toast({ title: `Group ${h.row.name} deleted` });
+    toast({ title: `Group ${h.row.name} deleted${went}` });
+  };
+  const body = (group: IamGroup) => {
+    const goes = cascade.of(group.id);
+    return goes ? deleteGroupText(group, cascadeSentences('group', goes, cascade.providers)) : 'The page is reading the sign-in mapping rules of this group';
   };
   const fail = (e: unknown): string | null => {
     // Deleted elsewhere: the sentence, the dialog or page closes, the row goes.
@@ -106,7 +115,7 @@ function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<Ia
   return (
     <HeldDialog
       held={held}
-      spec={(group) => ({ title: `Delete Group ${group.name}?`, verb: 'Delete Group', busy: 'Deleting…', destructive: true, target: { kind: 'Group', name: group.name }, body: <p>{deleteGroupText(group)}</p> })}
+      spec={(group) => ({ title: `Delete Group ${group.name}?`, verb: 'Delete Group', busy: 'Deleting…', destructive: true, target: { kind: 'Group', name: group.name }, body: <p>{body(group)}</p> })}
       onAction={remove}
       options={{ gone: (message) => (after(), toast(failureToast(message))), fail }}
     />

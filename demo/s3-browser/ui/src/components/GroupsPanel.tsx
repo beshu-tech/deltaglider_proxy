@@ -39,6 +39,8 @@ import { IAM_DIRTY_KEYS, confirmDiscardEdits, useDirtyFlag, useFormBaseline } fr
 import { useApplyHandler } from '../useDirtySection';
 import { confirmDialog } from '../confirmDialog';
 import { deleteGroupText } from '../next/groupsView';
+import { confirmCascade } from '../queries/rowWrites';
+import type { Cascade } from '../next/deleteCascade';
 import { numericCompare } from '../utils';
 import IconButton from './IconButton';
 
@@ -336,6 +338,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
   const createGroupMutation = useCreateGroup();
   const updateGroupMutation = useUpdateGroup();
   const deleteGroupMutation = useDeleteGroup();
+  const qc = useQueryClient();
   // Initialize from `group` once. The edit form is remounted with
   // `key={selectedGroup.id}` (see render site), and the create form mounts
   // fresh — so a keyed remount resets all state from these initializers. No
@@ -446,11 +449,11 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
     }
   };
 
-  const handleDelete = async () => {
+  const handleDelete = async (cascade: Cascade | null) => {
     if (!group || deleting || saving) return;
     setDeleting(true);
     try {
-      await deleteGroupMutation.mutateAsync({ id: group.id, version });
+      await deleteGroupMutation.mutateAsync({ id: group.id, version, cascade });
       onDeleted?.();
     } catch (e) {
       if (isGone(e)) {
@@ -550,8 +553,11 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
           <div>
             {isEdit && (
               <Button danger loading={deleting} disabled={deleting || saving} onClick={async () => {
-                if (!(await confirmDialog({ title: `Delete group "${group?.name}"?`, content: `${deleteGroupText(group ?? { member_ids: [] })}.`, okText: 'Delete', danger: true }))) return;
-                await handleDelete();
+                if (!group) return;
+                // The confirm names the sign-in mapping rules that the delete sends.
+                const { lines, cascade } = await confirmCascade(qc, 'group', group.id);
+                if (!(await confirmDialog({ title: `Delete group "${group.name}"?`, content: `${deleteGroupText(group, lines)}.`, okText: 'Delete', danger: true }))) return;
+                await handleDelete(cascade);
               }}>Delete group</Button>
             )}
             {!isEdit && onCancel && <Button onClick={onCancel}>Cancel</Button>}

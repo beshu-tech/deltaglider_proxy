@@ -27,6 +27,7 @@ use super::config::version::content_hash;
 use super::extract::AdminJson;
 use super::AdminError;
 use crate::config_db::auth_providers::{AuthProviderConfig, ExternalIdentity, GroupMappingRule};
+use crate::config_db::ConfigDb;
 use crate::iam::{Group, IamUser};
 
 /// The code of the 409 of a stale `If-Match`.
@@ -543,6 +544,303 @@ pub(super) fn check_if_match<T: VersionedRow>(
     ))
 }
 
+/// The code of the 428 of a versioned delete that does not name what it deletes with the row.
+pub(super) const DEPENDANTS_REQUIRED: &str = "dependants_required";
+
+/// How the delete check covers one cascade: the row version, or the list the request names.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CoveredBy {
+    /// The row field that holds the children; the row version covers it.
+    RowVersion(&'static str),
+    /// The delete request names the children.
+    Named,
+}
+
+/// One child table that the database deletes with a row (`ON DELETE CASCADE`).
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Cascade {
+    pub table: &'static str,
+    pub column: &'static str,
+    pub covered_by: CoveredBy,
+}
+
+/// A row whose delete takes other rows with it: the request names those rows,
+/// and [`check_delete`] compares them with the stored ones.
+pub(super) trait Cascading: VersionedRow + Sized {
+    /// The table of the row.
+    #[cfg(test)]
+    const TABLE: &'static str;
+    /// Every child table that a delete of the row empties.
+    #[cfg(test)]
+    const CASCADES: &'static [Cascade];
+    /// What a delete request names (the body of the DELETE).
+    type Named;
+    /// The stored row.
+    fn load(db: &ConfigDb, id: i64) -> Result<Self, AdminError>;
+    /// Refuse when `named` is not the set of stored dependants of `row`, each at its version.
+    fn check_named(db: &ConfigDb, row: &Self, named: &Self::Named) -> Result<(), AdminError>;
+}
+
+/// Proof that `If-Match` matched row `T` and the request named every row that the delete
+/// takes with it; only [`check_delete`] makes one.
+#[derive(Debug)]
+pub struct CheckedDelete<T> {
+    id: i64,
+    row: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> CheckedDelete<T> {
+    /// The id of the checked row.
+    pub fn id(&self) -> i64 {
+        self.id
+    }
+
+    /// Test fixtures delete rows directly.
+    #[cfg(test)]
+    pub(crate) const fn for_tests(id: i64) -> Self {
+        Self {
+            id,
+            row: std::marker::PhantomData,
+        }
+    }
+}
+
+/// Load row `id` and its dependants under the delete's DB lock and check the request;
+/// `*` with no body skips the check, a version with no body is 428.
+pub(super) fn check_delete<T: Cascading>(
+    sent: &RowPrecondition,
+    named: Option<&T::Named>,
+    db: &ConfigDb,
+    id: i64,
+) -> Result<(CheckedDelete<T>, T), AdminError> {
+    let row = T::load(db, id)?;
+    check_if_match(sent, &row)?;
+    match named {
+        Some(named) => T::check_named(db, &row, named)?,
+        None if sent.0 == Expected::Any => {}
+        None => {
+            return Err(AdminError::coded(
+                DEPENDANTS_REQUIRED,
+                StatusCode::PRECONDITION_REQUIRED,
+                format!(
+                    "Name the rows that are deleted with the {} in the body, as the page showed \
+                     them, or send If-Match: * to delete over any version. Nothing was deleted.",
+                    T::KIND
+                ),
+            ))
+        }
+    }
+    let id = row.row_id();
+    Ok((
+        CheckedDelete {
+            id,
+            row: std::marker::PhantomData,
+        },
+        row,
+    ))
+}
+
+/// The rows that a group delete takes with it, as the page showed them.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupDependants {
+    /// The mapping rules that give the group, each with its version.
+    pub mapping_rules: Vec<RowRef>,
+}
+
+/// The rows that a provider delete takes with it, as the page showed them.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderDependants {
+    /// The mapping rules of the provider, each with its version.
+    pub mapping_rules: Vec<RowRef>,
+    /// The ids of the sign-in links (external identities) of the provider.
+    pub identities: Vec<i64>,
+}
+
+/// The rows that a user delete takes with it, as the page showed them.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserDependants {
+    /// The ids of the groups that the user is a member of.
+    pub groups: Vec<i64>,
+    /// The ids of the sign-in links (external identities) of the user.
+    pub identities: Vec<i64>,
+}
+
+/// Pure: a mapping rule as a refusal names it ("email domain example.com").
+pub(crate) fn rule_label(r: &GroupMappingRule) -> String {
+    format!("{} {}", r.match_type.replace('_', " "), r.match_value)
+}
+
+/// Pure: a sign-in link as a refusal names it (its email, else its subject).
+fn identity_label(i: &ExternalIdentity) -> String {
+    i.email.clone().unwrap_or_else(|| i.external_sub.clone())
+}
+
+/// The 409 of a delete whose named dependants are not the stored ones.
+fn changed_dependants(kind: &str, what: &str, names: &[String]) -> AdminError {
+    AdminError::coded(
+        STALE_VERSION,
+        StatusCode::CONFLICT,
+        format!(
+            "the {what} deleted with the {kind} changed after you loaded them: {}. Nothing was \
+             deleted. Reload them and delete again",
+            names.join(", ")
+        ),
+    )
+}
+
+/// Pure: refuse rules that are not the stored set `of`, each at its stored version.
+fn check_named_rules(
+    kind: &str,
+    sent: &[RowRef],
+    stored: &[GroupMappingRule],
+) -> Result<(), AdminError> {
+    let of: Vec<i64> = stored.iter().map(|r| r.id).collect();
+    check_copied(sent, &of, stored, rule_label)
+        .map(drop)
+        .map_err(|e| match e {
+            BatchRefusal::Moved(names) | BatchRefusal::Stale(names) => {
+                changed_dependants(kind, "mapping rules", &names)
+            }
+            other => other.into_error(|| changed_dependants(kind, "mapping rules", &[]), "rules"),
+        })
+}
+
+/// Pure: refuse ids that are not the stored set; `name` names a stored id.
+fn check_named_ids(
+    kind: &str,
+    what: &str,
+    sent: &[i64],
+    stored: &[i64],
+    name: impl Fn(i64) -> Option<String>,
+) -> Result<(), AdminError> {
+    let moved = moved_ids(sent, stored);
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = moved
+        .iter()
+        .map(|&id| name(id).unwrap_or_else(|| format!("#{id}")))
+        .collect();
+    Err(changed_dependants(kind, what, &names))
+}
+
+impl Cascading for Group {
+    #[cfg(test)]
+    const TABLE: &'static str = "groups";
+    #[cfg(test)]
+    const CASCADES: &'static [Cascade] = &[
+        Cascade {
+            table: "group_permissions",
+            column: "group_id",
+            covered_by: CoveredBy::RowVersion("permissions"),
+        },
+        Cascade {
+            table: "group_members",
+            column: "group_id",
+            covered_by: CoveredBy::RowVersion("member_ids"),
+        },
+        Cascade {
+            table: "group_mapping_rules",
+            column: "group_id",
+            covered_by: CoveredBy::Named,
+        },
+    ];
+    type Named = GroupDependants;
+    fn load(db: &ConfigDb, id: i64) -> Result<Self, AdminError> {
+        Ok(db.get_group_by_id(id)?)
+    }
+    fn check_named(db: &ConfigDb, row: &Self, named: &GroupDependants) -> Result<(), AdminError> {
+        let mut rules = db.load_group_mapping_rules()?;
+        rules.retain(|r| r.group_id == row.id);
+        check_named_rules(Self::KIND, &named.mapping_rules, &rules)
+    }
+}
+
+impl Cascading for AuthProviderConfig {
+    #[cfg(test)]
+    const TABLE: &'static str = "auth_providers";
+    #[cfg(test)]
+    const CASCADES: &'static [Cascade] = &[
+        Cascade {
+            table: "group_mapping_rules",
+            column: "provider_id",
+            covered_by: CoveredBy::Named,
+        },
+        Cascade {
+            table: "external_identities",
+            column: "provider_id",
+            covered_by: CoveredBy::Named,
+        },
+    ];
+    type Named = ProviderDependants;
+    fn load(db: &ConfigDb, id: i64) -> Result<Self, AdminError> {
+        Ok(db.get_auth_provider(id)?)
+    }
+    fn check_named(
+        db: &ConfigDb,
+        row: &Self,
+        named: &ProviderDependants,
+    ) -> Result<(), AdminError> {
+        let mut rules = db.load_group_mapping_rules()?;
+        rules.retain(|r| r.provider_id == Some(row.id));
+        check_named_rules(Self::KIND, &named.mapping_rules, &rules)?;
+        let mut links = db.list_external_identities()?;
+        links.retain(|i| i.provider_id == row.id);
+        let ids: Vec<i64> = links.iter().map(|i| i.id).collect();
+        check_named_ids(Self::KIND, "sign-in links", &named.identities, &ids, |id| {
+            links.iter().find(|i| i.id == id).map(identity_label)
+        })
+    }
+}
+
+impl Cascading for IamUser {
+    #[cfg(test)]
+    const TABLE: &'static str = "users";
+    #[cfg(test)]
+    const CASCADES: &'static [Cascade] = &[
+        Cascade {
+            table: "permissions",
+            column: "user_id",
+            covered_by: CoveredBy::RowVersion("permissions"),
+        },
+        Cascade {
+            table: "group_members",
+            column: "user_id",
+            covered_by: CoveredBy::Named,
+        },
+        Cascade {
+            table: "external_identities",
+            column: "user_id",
+            covered_by: CoveredBy::Named,
+        },
+    ];
+    type Named = UserDependants;
+    fn load(db: &ConfigDb, id: i64) -> Result<Self, AdminError> {
+        Ok(db.get_user_by_id(id)?)
+    }
+    fn check_named(db: &ConfigDb, row: &Self, named: &UserDependants) -> Result<(), AdminError> {
+        let groups = db.load_groups()?;
+        check_named_ids(
+            Self::KIND,
+            "group memberships",
+            &named.groups,
+            &row.group_ids,
+            |id| groups.iter().find(|g| g.id == id).map(|g| g.name.clone()),
+        )?;
+        let mut links = db.list_external_identities()?;
+        links.retain(|i| i.user_id == row.id);
+        let ids: Vec<i64> = links.iter().map(|i| i.id).collect();
+        check_named_ids(Self::KIND, "sign-in links", &named.identities, &ids, |id| {
+            links.iter().find(|i| i.id == id).map(identity_label)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -910,5 +1208,316 @@ mod tests {
             .unwrap();
         let v4 = iam_set_version(&db).unwrap();
         assert_ne!(v4, v3, "membership remove moves iam_set_version");
+    }
+
+    /// A group, a provider, a user with a membership, a rule of each and a sign-in link.
+    struct Fixture {
+        db: ConfigDb,
+        group: Group,
+        provider: AuthProviderConfig,
+        user: IamUser,
+        rule: GroupMappingRule,
+        link: ExternalIdentity,
+    }
+
+    fn fixture() -> Fixture {
+        use crate::config_db::auth_providers::{
+            CreateAuthProviderRequest, CreateMappingRuleRequest,
+        };
+        let db = ConfigDb::in_memory("test-pass").unwrap();
+        let tx = db.test_iam();
+        let user = tx.create_user("dana", "AK1", "S1", true, &[]).unwrap();
+        let (_, proof) = tx.create_group("Engineering", "", &[]).unwrap();
+        tx.add_user_to_group(&proof, user.id).unwrap();
+        let provider = db
+            .create_auth_provider(&CreateAuthProviderRequest {
+                name: "corp".parse().unwrap(),
+                provider_type: "oidc".into(),
+                enabled: true,
+                priority: 0,
+                display_name: None,
+                client_id: Some("cid".into()),
+                client_secret: Some("cs".into()),
+                issuer_url: Some("https://idp.example.com".into()),
+                scopes: "openid".into(),
+                extra_config: None,
+            })
+            .unwrap();
+        let rule = db
+            .test_iam()
+            .create_group_mapping_rule(&CreateMappingRuleRequest {
+                provider_id: Some(provider.id),
+                priority: 0,
+                match_type: "email_domain".into(),
+                match_field: "email".into(),
+                match_value: "example.com".into(),
+                group_id: proof.id(),
+            })
+            .unwrap();
+        let link = db
+            .create_external_identity(user.id, provider.id, "sub-dana", None, None, None, true)
+            .unwrap();
+        Fixture {
+            group: db.get_group_by_id(proof.id()).unwrap(),
+            user: db.get_user_by_id(user.id).unwrap(),
+            provider: db.get_auth_provider(provider.id).unwrap(),
+            db,
+            rule,
+            link,
+        }
+    }
+
+    fn at(v: &str) -> RowPrecondition {
+        precondition(&sent(v)).unwrap()
+    }
+
+    fn rule_ref(r: &GroupMappingRule) -> RowRef {
+        RowRef {
+            id: r.id,
+            version: row_version(r),
+        }
+    }
+
+    fn refusal<T>(r: Result<T, AdminError>) -> (StatusCode, String, String) {
+        let e = r.err().expect("refused");
+        (e.status_code(), e.code().to_string(), e.to_string())
+    }
+
+    #[test]
+    fn a_group_delete_names_the_mapping_rules_that_give_the_group() {
+        let f = fixture();
+        let v = at(&row_version(&f.group));
+        let check = |rules: Vec<RowRef>| {
+            check_delete::<Group>(
+                &v,
+                Some(&GroupDependants {
+                    mapping_rules: rules,
+                }),
+                &f.db,
+                f.group.id,
+            )
+        };
+        // Empty: the stored rule is not named.
+        let (status, code, text) = refusal(check(vec![]));
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::CONFLICT, STALE_VERSION)
+        );
+        assert!(text.contains("email domain example.com"), "{text}");
+        // A rule at an older version.
+        let old = RowRef {
+            id: f.rule.id,
+            version: "0".repeat(32),
+        };
+        assert_eq!(refusal(check(vec![old])).0, StatusCode::CONFLICT);
+        // No body with a version: the delete must name what it takes.
+        let (status, code, _) = refusal(check_delete::<Group>(&v, None, &f.db, f.group.id));
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::PRECONDITION_REQUIRED, DEPENDANTS_REQUIRED)
+        );
+        // `*` with no body deletes over any version.
+        assert!(check_delete::<Group>(&at("*"), None, &f.db, f.group.id).is_ok());
+        let (proof, _) = check(vec![rule_ref(&f.rule)]).unwrap();
+        f.db.test_iam().delete_group(&proof).unwrap();
+        assert!(f.db.load_group_mapping_rules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_provider_delete_names_its_rules_and_sign_in_links() {
+        let f = fixture();
+        let v = at(&row_version(&f.provider));
+        let check = |rules: Vec<RowRef>, identities: Vec<i64>| {
+            check_delete::<AuthProviderConfig>(
+                &v,
+                Some(&ProviderDependants {
+                    mapping_rules: rules,
+                    identities,
+                }),
+                &f.db,
+                f.provider.id,
+            )
+        };
+        let (_, _, text) = refusal(check(vec![rule_ref(&f.rule)], vec![]));
+        assert!(text.contains("sign-in links"), "{text}");
+        assert!(text.contains("#") || text.contains("sub-dana"), "{text}");
+        assert_eq!(
+            refusal(check(vec![], vec![f.link.id])).0,
+            StatusCode::CONFLICT
+        );
+        assert!(check(vec![rule_ref(&f.rule)], vec![f.link.id]).is_ok());
+    }
+
+    #[test]
+    fn a_user_delete_names_its_groups_and_sign_in_links() {
+        let f = fixture();
+        let v = at(&row_version(&f.user));
+        let check = |groups: Vec<i64>, identities: Vec<i64>| {
+            check_delete::<IamUser>(
+                &v,
+                Some(&UserDependants { groups, identities }),
+                &f.db,
+                f.user.id,
+            )
+        };
+        let (_, _, text) = refusal(check(vec![], vec![f.link.id]));
+        assert!(text.contains("Engineering"), "{text}");
+        assert_eq!(
+            refusal(check(vec![f.group.id], vec![])).0,
+            StatusCode::CONFLICT
+        );
+        assert!(check(vec![f.group.id], vec![f.link.id]).is_ok());
+        // A sign-in rewrites the link's fields: the named set does not move.
+        f.db.update_external_identity(f.link.id, Some("d@example.com"), Some("D"), None, true)
+            .unwrap();
+        assert!(check(vec![f.group.id], vec![f.link.id]).is_ok());
+    }
+
+    /// The tables of a fresh DB and of a v29 DB that the open migrates.
+    fn schema_dbs() -> Vec<ConfigDb> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        drop(ConfigDb::create_v29_for_test(&path, "pw"));
+        let migrated = ConfigDb::open_or_create(&path, "pw").unwrap();
+        vec![ConfigDb::in_memory("pw").unwrap(), migrated]
+    }
+
+    fn strings(db: &ConfigDb, sql: &str) -> Vec<(String, String)> {
+        let mut st = db.conn.prepare(sql).unwrap();
+        st.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    }
+
+    /// Every FK cascade from a user, group or provider (any depth) is in the parent's
+    /// `CASCADES`, and the sync merge drops the same children.
+    #[test]
+    fn every_delete_cascade_of_the_schema_is_named_by_its_parent() {
+        use std::collections::BTreeSet;
+        let declared: BTreeSet<(String, String, String)> = [
+            (Group::TABLE, Group::CASCADES),
+            (IamUser::TABLE, IamUser::CASCADES),
+            (AuthProviderConfig::TABLE, AuthProviderConfig::CASCADES),
+        ]
+        .into_iter()
+        .flat_map(|(parent, cs)| {
+            cs.iter().map(move |c| {
+                (
+                    c.table.to_string(),
+                    c.column.to_string(),
+                    parent.to_string(),
+                )
+            })
+        })
+        .collect();
+        for db in schema_dbs() {
+            let tables = strings(
+                &db,
+                "SELECT name, '' FROM sqlite_master WHERE type = 'table'",
+            );
+            // (child, column, parent) of each FK whose delete acts on the child.
+            let mut acting = Vec::new();
+            for (t, _) in &tables {
+                let mut st = db
+                    .conn
+                    .prepare(
+                        "SELECT \"from\", \"table\", on_delete FROM pragma_foreign_key_list(?1)",
+                    )
+                    .unwrap();
+                let rows = st
+                    .query_map([t], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })
+                    .unwrap()
+                    .map(Result::unwrap);
+                for (col, parent, on_delete) in rows {
+                    if !matches!(on_delete.as_str(), "NO ACTION" | "RESTRICT") {
+                        acting.push((t.clone(), col, parent));
+                    }
+                }
+            }
+            let mut reached: BTreeSet<String> =
+                [Group::TABLE, IamUser::TABLE, AuthProviderConfig::TABLE]
+                    .map(String::from)
+                    .into();
+            let mut found = BTreeSet::new();
+            loop {
+                let before = found.len();
+                for (child, col, parent) in &acting {
+                    if reached.contains(parent) {
+                        found.insert((child.clone(), col.clone(), parent.clone()));
+                    }
+                }
+                reached.extend(found.iter().map(|(c, _, _)| c.clone()));
+                if found.len() == before {
+                    break;
+                }
+            }
+            assert_eq!(
+                found, declared,
+                "a delete cascade is not declared in CASCADES"
+            );
+            // A delete trigger on a parent or a dependant may only stamp sync_mtime.
+            for (name, sql) in strings(
+                &db,
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger'",
+            ) {
+                let upper = sql.to_uppercase();
+                let on_delete_of = reached
+                    .iter()
+                    .any(|t| upper.contains(&format!("DELETE ON {}", t.to_uppercase())));
+                if on_delete_of {
+                    let body = upper.split(" BEGIN ").nth(1).unwrap_or_default();
+                    let stamps_only = body.trim_start().starts_with("UPDATE")
+                        && body.contains("SET SYNC_MTIME =")
+                        && body.matches(';').count() == 1;
+                    assert!(
+                        stamps_only,
+                        "delete trigger {name} writes more than sync_mtime: {sql}"
+                    );
+                }
+            }
+        }
+        // A cascade that the row version covers is a versioned field of the row.
+        fn versioned_field<T: Cascading>(row: &T) {
+            let value = serde_json::to_value(row).unwrap();
+            for c in T::CASCADES {
+                if let CoveredBy::RowVersion(field) = c.covered_by {
+                    assert!(
+                        value.get(field).is_some(),
+                        "{} has no field {field}",
+                        T::KIND
+                    );
+                    assert!(
+                        !T::NOT_VERSIONED.contains(&field),
+                        "{} leaves {field} out",
+                        T::KIND
+                    );
+                }
+            }
+        }
+        let f = fixture();
+        versioned_field(&f.group);
+        versioned_field(&f.user);
+        versioned_field(&f.provider);
+        let merge: BTreeSet<(String, String, String)> =
+            crate::config_db::iam_merge::merge_cascades()
+                .into_iter()
+                .map(|(c, col, p)| (c.to_string(), col.to_string(), p.to_string()))
+                .collect();
+        assert_eq!(
+            merge, declared,
+            "the sync merge drops other children than the schema"
+        );
     }
 }

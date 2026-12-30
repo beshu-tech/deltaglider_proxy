@@ -9,9 +9,10 @@ import { useQuery } from '@tanstack/react-query';
 import { getExternalIdentities, type ExternalIdentity } from '../adminApi';
 import { qk } from './keys';
 
-export function useExternalIdentities() {
+export function useExternalIdentities(opts?: { enabled?: boolean }) {
   return useQuery<ExternalIdentity[]>({
     queryKey: qk.externalIdentities.list(),
     queryFn: getExternalIdentities,
+    enabled: opts?.enabled ?? true,
   });
 }

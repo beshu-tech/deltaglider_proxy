@@ -9,19 +9,16 @@
  * Only hooks consumed by a panel are exported — knip blocks dead exports.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  getMappingRules,
-  createMappingRule,
-  type MappingRule,
-} from '../adminApi';
+import { getMappingRules, type CreateMappingRuleRequest, type MappingRule } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
-import { holdRow, deleteRowRef, saveMappingRule } from './rowWrites';
+import { addMappingRule, holdRow, deleteRowRef, saveMappingRule } from './rowWrites';
 
-export function useGroupMappingRules() {
+export function useGroupMappingRules(opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: qk.groupMappingRules.list(),
     queryFn: getMappingRules,
+    enabled: opts?.enabled ?? true,
   });
 }
 
@@ -32,12 +29,13 @@ function useInvalidateMappingRules() {
   };
 }
 
-type CreateMappingRuleVars = Parameters<typeof createMappingRule>[0];
+type CreateMappingRuleVars = CreateMappingRuleRequest;
 
 export function useCreateMappingRule() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateMappingRules();
   return useMutation<MappingRule, Error, CreateMappingRuleVars>({
-    mutationFn: (vars) => createMappingRule(vars),
+    mutationFn: (vars) => addMappingRule(qc, vars),
     onSuccess: invalidate,
   });
 }
@@ -62,7 +60,7 @@ export function useDeleteMappingRule() {
   const qc = useQueryClient();
   const invalidate = useInvalidateMappingRules();
   return useMutation<void, Error, RowRef>({
-    mutationFn: (row: RowRef) => deleteRowRef(qc, 'rule', row),
+    mutationFn: async (row: RowRef) => void (await deleteRowRef(qc, 'rule', row)),
     onSettled: invalidate,
   });
 }

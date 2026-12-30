@@ -7,7 +7,7 @@ use crate::iam::Permission;
 
 use super::{ConfigDb, ConfigDbError};
 use crate::admin_entity::AdminEntity;
-use crate::api::admin::row_version::CheckedRow;
+use crate::api::admin::row_version::{CheckedDelete, CheckedRow};
 
 impl ConfigDb {
     /// Load permissions for a group by ID.
@@ -243,8 +243,8 @@ impl ConfigDb {
         self.get_group_by_id(group_id)
     }
 
-    /// Delete a group by ID. Permissions and memberships are cascade-deleted.
-    pub(super) fn delete_group(&self, row: &CheckedRow<Group>) -> Result<(), ConfigDbError> {
+    /// Delete a group by ID. Its permissions, memberships and mapping rules are cascade-deleted.
+    pub(super) fn delete_group(&self, row: &CheckedDelete<Group>) -> Result<(), ConfigDbError> {
         let group_id = row.id();
         let rows = self
             .conn

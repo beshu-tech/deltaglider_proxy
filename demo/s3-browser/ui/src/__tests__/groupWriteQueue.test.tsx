@@ -9,7 +9,7 @@ import { ToastProvider } from '../kit/Toast';
 import { GroupDetail } from '../next/GroupsPage';
 import { UsersList } from '../next/UsersPage';
 import { mockBucketList } from '../test/buckets';
-import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
+import { json, mockFetch, mockSignInLists, type RecordedRequest } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const GROUPS = '/_/api/admin/groups';
@@ -49,6 +49,7 @@ function holdFirst(method: string, path: string, answer: (req: RecordedRequest) 
 
 beforeEach(() => {
   http = mockFetch();
+  mockSignInLists(http);
   mockBucketList(http);
   serial = 0;
   store.group = { ...ENG };

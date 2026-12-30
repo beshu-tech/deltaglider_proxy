@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { QueryClient } from '@tanstack/react-query';
 import { expect, test } from 'vitest';
-import type { IamGroup, IamUser, RowRef } from '../adminApi';
+import { deleteAuthProvider, deleteGroup, deleteUser, type IamGroup, type IamUser, type RowRef } from '../adminApi';
 import type { Held } from '../next/heldRow';
 import { describeGroup, removeRow, saveGroup, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 
@@ -53,6 +53,14 @@ test('a write takes a held row: a plain row does not type-check', () => {
     void removeRow(qc, 'user', row);
     // @ts-expect-error a held row with no lane (useHeldRow given none) has no lane mark
     void saveUser(qc, unlaned, {});
+    // @ts-expect-error a delete names the rows that go with it
+    void deleteGroup(row);
+    // @ts-expect-error a delete names the rows that go with it
+    void deleteUser(row);
+    // @ts-expect-error a delete names the rows that go with it
+    void deleteAuthProvider(row);
+    // @ts-expect-error a group delete names its mapping rules, not ids
+    void deleteGroup(row, { groups: [], identities: [] });
   };
   expect(never).toBeTypeOf('function');
 });

@@ -11,6 +11,23 @@ export interface RowRef {
   version: string;
 }
 
+/** The rows that a group delete takes with it, as the page shows them: the proxy refuses the delete (409) when the stored ones differ. */
+export interface GroupDependants {
+  mapping_rules: RowRef[];
+}
+
+/** The rows that a provider delete takes with it, as the page shows them. */
+export interface ProviderDependants {
+  mapping_rules: RowRef[];
+  identities: number[];
+}
+
+/** The rows that a user delete takes with it, as the page shows them. */
+export interface UserDependants {
+  groups: number[];
+  identities: number[];
+}
+
 /** The proxy refuses a row write with no `If-Match` (428). The UI never sends `*`: a row with no version fails closed. */
 export function ifMatch(row: RowRef): Record<string, string> {
   if (!row.version) throw new Error(`The proxy sent row ${row.id} with no version, so nothing was saved. Reload the page and try again`);

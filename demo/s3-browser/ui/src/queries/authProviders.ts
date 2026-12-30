@@ -16,12 +16,14 @@ import {
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
-import { holdRow, deleteRowRef, saveAuthProvider } from './rowWrites';
+import { holdRow, deleteRowRef, type DeleteRef, saveAuthProvider } from './rowWrites';
+import type { Cascade } from '../next/deleteCascade';
 
-export function useAuthProviders() {
+export function useAuthProviders(opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: qk.authProviders.list(),
     queryFn: getAuthProviders,
+    enabled: opts?.enabled ?? true,
   });
 }
 
@@ -61,8 +63,8 @@ export function useUpdateAuthProvider() {
 export function useDeleteAuthProvider() {
   const qc = useQueryClient();
   const invalidate = useInvalidateAuthProviders();
-  return useMutation<void, Error, RowRef>({
-    mutationFn: (row: RowRef) => deleteRowRef(qc, 'provider', row),
+  return useMutation<Cascade | null, Error, DeleteRef>({
+    mutationFn: (row: DeleteRef) => deleteRowRef(qc, 'provider', row),
     // Also after a refusal (the provider may be gone): its mapping rules and linked identities go with it.
     onSettled: () => {
       invalidate();

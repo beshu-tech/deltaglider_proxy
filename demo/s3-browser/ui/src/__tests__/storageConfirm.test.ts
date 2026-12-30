@@ -295,7 +295,7 @@ describe('an IAM write that removes every user of an open server', () => {
   const OPENS = { error: 'refused', open_access: { token: 'open', level: 'open', before: 'open-without-users', after: 'open' } };
   afterEach(() => vi.unstubAllGlobals());
   const calls = [
-    ['deleteUser', () => deleteUser({ id: 7, version: 'v1' })],
+    ['deleteUser', () => deleteUser({ id: 7, version: 'v1' }, { groups: [], identities: [] })],
     ['validateFullIamYaml', () => validateFullIamYaml('access: {}')],
     ['applyFullIamYaml', () => applyFullIamYaml('access: {}', 'v1')],
     ['importBackup iam-only', () => withStorageConfirm((c) => importBackup({ users: [] }, 'iam-only', 'replace', 'keep', c))],

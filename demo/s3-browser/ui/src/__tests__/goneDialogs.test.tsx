@@ -15,7 +15,7 @@ import { ToastProvider } from '../kit/Toast';
 import { GroupDetail } from '../next/GroupsPage';
 import { JobsList } from '../next/JobsPage';
 import { UserDetail, UsersList } from '../next/UsersPage';
-import { gone, json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch, mockSignInLists } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCIUPLOADER01', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [], version: 'u1' };
@@ -28,6 +28,7 @@ const navigate = vi.fn();
 
 beforeEach(() => {
   http = mockFetch();
+  mockSignInLists(http);
   navigate.mockReset();
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [] }));
   http.on('GET', '/_/api/admin/policies', json([]));

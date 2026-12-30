@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import GroupsPanel from '../components/GroupsPanel';
 import UsersPanel from '../components/UsersPanel';
 import { mockBucketList } from '../test/buckets';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, mockSignInLists } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const allow = (actions: string[]) => [{ id: 0, effect: 'Allow', actions, resources: ['*'] }];
@@ -23,6 +23,7 @@ let http: ReturnType<typeof mockFetch>;
 
 beforeEach(() => {
   http = mockFetch();
+  mockSignInLists(http);
   mockBucketList(http);
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [] }));
   http.on('GET', '/_/api/admin/policies', json(PRESETS));

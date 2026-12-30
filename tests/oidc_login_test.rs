@@ -1017,16 +1017,15 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         (
             "DELETE",
             format!("{ep}/_/api/admin/users/{alice}"),
-            json!({}),
+            Value::Null,
         ),
     ] {
-        let r = browser
+        let req = browser
             .request(method.parse().unwrap(), &url)
-            .header("if-match", "*")
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
+            .header("if-match", "*");
+        // `*` with no body deletes over any dependants.
+        let req = if body.is_null() { req } else { req.json(&body) };
+        let r = req.send().await.unwrap();
         let status = r.status();
         let v: Value = r.json().await.unwrap_or_default();
         assert_eq!(status, 409, "{method}: {v}");

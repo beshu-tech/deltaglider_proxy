@@ -9,7 +9,7 @@ use crate::iam::{IamUser, Permission, UsableSecret};
 
 use super::{ConfigDb, ConfigDbError};
 use crate::admin_entity::AdminEntity;
-use crate::api::admin::row_version::CheckedRow;
+use crate::api::admin::row_version::{CheckedDelete, CheckedRow};
 
 /// `base`, or the first of `base-2`, `base-3`, … that `taken` does not hold.
 /// User names are unique (schema v25), because `${iam:username}` expands to
@@ -245,7 +245,7 @@ impl ConfigDb {
     }
 
     /// Delete a user by ID. Permissions are cascade-deleted.
-    pub(super) fn delete_user(&self, row: &CheckedRow<IamUser>) -> Result<(), ConfigDbError> {
+    pub(super) fn delete_user(&self, row: &CheckedDelete<IamUser>) -> Result<(), ConfigDbError> {
         let user_id = row.id();
         let rows = self
             .conn

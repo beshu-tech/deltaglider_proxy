@@ -1,6 +1,6 @@
 // === IAM Group Management ===
 import { adminJson, adminRequest } from './core';
-import { ifMatch, type RowRef } from './rowVersion';
+import { ifMatch, type GroupDependants, type RowRef } from './rowVersion';
 import type { IamPermission } from './users';
 
 export interface IamGroup {
@@ -71,9 +71,11 @@ export async function updateGroup(row: RowRef, req: UpdateGroupRequest): Promise
   return adminJson(`/api/admin/groups/${row.id}`, { method: 'PUT', body: req, headers: ifMatch(row) });
 }
 
-export async function deleteGroup(row: RowRef): Promise<void> {
+/** Delete a group and the mapping rules that give it: `named` lists them as the page shows them. */
+export async function deleteGroup(row: RowRef, named: GroupDependants): Promise<void> {
   await adminRequest(`/api/admin/groups/${row.id}`, {
     method: 'DELETE',
+    body: named,
     headers: ifMatch(row),
     context: `Delete group ${row.id}`,
   });

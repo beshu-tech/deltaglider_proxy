@@ -12,7 +12,10 @@ use std::sync::Arc;
 
 use crate::iam::{normalize_permissions, validate_permissions, Group, Permission};
 
-use super::row_version::{check_if_match, versioned, RowPrecondition, Versioned, VersionedJson};
+use super::row_version::{
+    check_delete, check_if_match, versioned, GroupDependants, RowPrecondition, Versioned,
+    VersionedJson,
+};
 use super::users::{
     after_iam_write, check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index,
 };
@@ -343,20 +346,21 @@ pub async fn update_group(
     Ok(Json(versioned(group, |g| g)))
 }
 
-/// DELETE /api/admin/groups/:id — delete a group.
+/// DELETE /api/admin/groups/:id — delete a group and the mapping rules that give it (named in the body).
 pub async fn delete_group(
     State(state): State<Arc<AdminState>>,
     SessionWriter(actor): SessionWriter,
     AdminPath(group_id): AdminPath<i64>,
     headers: HeaderMap,
     sent: RowPrecondition,
+    named: Option<VersionedJson<GroupDependants>>,
 ) -> Result<StatusCode, AdminError> {
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
-    let row = check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
+    let (row, _) = check_delete::<Group>(&sent, named.as_ref().map(|b| &b.0), &db, group_id)?;
     let target = group_target(&db, group_id);
 
     db.iam_write(&actor, |tx| tx.delete_group(&row))

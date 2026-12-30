@@ -5,7 +5,7 @@ import { RouterProvider } from 'react-aria-components';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { GroupDetail, GroupsList } from '../next/GroupsPage';
-import { gone, json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch, mockSignInLists } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const READ_ALL = { id: 5, effect: 'Allow', actions: ['read'], resources: ['*'] };
@@ -19,6 +19,7 @@ const navigate = vi.fn();
 
 beforeEach(() => {
   http = mockFetch();
+  mockSignInLists(http);
   navigate.mockReset();
   http.on('GET', '/_/api/admin/groups', json([ENG, OPS]));
   http.on('GET', '/_/api/admin/users', json([CI, DANA]));
@@ -92,7 +93,8 @@ test('Delete Group from the row menu asks first, with what the members lose', as
   await user.click(await screen.findByRole('button', { name: 'engineering Menu' }));
   await user.click(screen.getByRole('menuitem', { name: 'Delete Group…' }));
   const ask = screen.getByRole('alertdialog', { name: 'Delete Group engineering?' });
-  expect(ask).toHaveTextContent('Its 1 member loses the rules of this group. This cannot be undone');
+  // The dialog reads the mapping rules when it opens: none give this group.
+  await waitFor(() => expect(ask).toHaveTextContent('Its 1 member loses the rules of this group. This cannot be undone'));
   await user.click(within(ask).getByRole('button', { name: 'Delete Group' }));
   expect(await screen.findByText('Group engineering deleted')).toBeInTheDocument();
   expect(http.callsTo('DELETE', '/_/api/admin/groups/1')).toHaveLength(1);

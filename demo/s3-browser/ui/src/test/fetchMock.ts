@@ -102,3 +102,8 @@ export function mockFetch() {
 export function versioned(body: unknown, etag = '"v1"', status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', etag } });
 }
+
+/** Empty sign-in lists (mapping rules, providers, identities) that a delete dialog reads; a later route overrides one. */
+export function mockSignInLists(http: ReturnType<typeof mockFetch>) {
+  for (const list of ['mappings', 'providers', 'identities']) http.on('GET', `/_/api/admin/ext-auth/${list}`, json([]));
+}

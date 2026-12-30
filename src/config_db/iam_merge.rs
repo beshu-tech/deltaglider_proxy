@@ -329,6 +329,19 @@ const SPECS: &[Spec] = &[
     },
 ];
 
+/// The child rows that the merge drops with a parent: (table, column, parent table).
+#[cfg(test)]
+pub(crate) fn merge_cascades() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut out = Vec::new();
+    for s in SPECS {
+        out.extend(s.fks.iter().map(|(col, p)| (s.table, *col, p.table())));
+        if let (Some((child, col)), Some(p)) = (s.children, s.parent) {
+            out.push((child, col, p.table()));
+        }
+    }
+    out
+}
+
 /// The IAM tables of one DB, keyed by table then by logical key.
 pub(crate) type Snapshot = BTreeMap<&'static str, BTreeMap<String, Entity>>;
 
@@ -1392,6 +1405,7 @@ impl ConfigDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::admin::row_version::CheckedDelete;
     use crate::api::admin::row_version::CheckedRow;
     use crate::iam::Permission;
     use std::path::PathBuf;
@@ -1511,12 +1525,12 @@ mod tests {
         let t = trio(seed_three);
         let local = open(&t.local);
         local
-            .delete_user(&CheckedRow::for_tests(user_id(&local, "u1")))
+            .delete_user(&CheckedDelete::for_tests(user_id(&local, "u1")))
             .unwrap();
         {
             let remote = open(&t.remote);
             remote
-                .delete_user(&CheckedRow::for_tests(user_id(&remote, "u2")))
+                .delete_user(&CheckedDelete::for_tests(user_id(&remote, "u2")))
                 .unwrap();
         }
         let report = local
@@ -1631,7 +1645,7 @@ mod tests {
         let t = trio(seed_three);
         let local = open(&t.local);
         local
-            .delete_user(&CheckedRow::for_tests(user_id(&local, "u1")))
+            .delete_user(&CheckedDelete::for_tests(user_id(&local, "u1")))
             .unwrap();
         {
             let remote = open(&t.remote);
@@ -1745,7 +1759,7 @@ mod tests {
         {
             let remote = open(&t.remote);
             remote
-                .delete_user(&CheckedRow::for_tests(user_id(&remote, "u3")))
+                .delete_user(&CheckedDelete::for_tests(user_id(&remote, "u3")))
                 .unwrap();
         }
         let report = local.merge_iam_from(&t.remote, None, PASS, 0).unwrap();
@@ -2072,10 +2086,10 @@ mod tests {
         let t = trio(seed_three);
         let (base, local, remote) = (open(&t.base), open(&t.local), open(&t.remote));
         local
-            .delete_user(&CheckedRow::for_tests(user_id(&local, "u1")))
+            .delete_user(&CheckedDelete::for_tests(user_id(&local, "u1")))
             .unwrap();
         remote
-            .delete_user(&CheckedRow::for_tests(user_id(&remote, "u2")))
+            .delete_user(&CheckedDelete::for_tests(user_id(&remote, "u2")))
             .unwrap();
         let b = read_snapshot(&base.conn, "main").unwrap();
         let l = read_snapshot(&local.conn, "main").unwrap();
@@ -2211,7 +2225,7 @@ mod tests {
             {
                 let remote = open(&t.remote);
                 remote
-                    .delete_user(&CheckedRow::for_tests(user_id(&remote, "u3")))
+                    .delete_user(&CheckedDelete::for_tests(user_id(&remote, "u3")))
                     .unwrap();
             }
             set_gen(&t.remote, remote_gen);
@@ -2260,6 +2274,7 @@ mod tests {
 #[cfg(test)]
 mod review3_tests {
     use super::*;
+    use crate::api::admin::row_version::CheckedDelete;
     use crate::api::admin::row_version::CheckedRow;
     use crate::iam::Permission;
     use std::path::PathBuf;
@@ -2660,7 +2675,7 @@ mod review3_tests {
         std::fs::remove_file(&t.base).unwrap();
         let local = open(&t.local);
         local
-            .delete_user(&CheckedRow::for_tests(user_id(&local, "u1")))
+            .delete_user(&CheckedDelete::for_tests(user_id(&local, "u1")))
             .unwrap();
         local
             .create_user("l-new", "AKLNEW0000001", "s", true, &[])

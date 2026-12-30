@@ -3,7 +3,6 @@ import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   createAuthProvider,
-  createMappingRule,
   previewMapping,
   syncMemberships,
   testAuthProvider,
@@ -17,7 +16,8 @@ import { oauthCallbackUrl } from '../oauthCallback';
 import { useAuthProviders } from '../queries/authProviders';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
-import { holdRow, iamRowRead, iamRowTarget, laneFor, removeRow, switchRow } from '../queries/rowWrites';
+import { addMappingRule, holdRow, iamRowRead, iamRowTarget, laneFor, removeRow, switchRow } from '../queries/rowWrites';
+import { cascadeOf, cascadeSentences, cascadeToast, NOTHING_GOES } from './deleteCascade';
 import { HeldDialog } from './HeldDialog';
 import type { Laned, RowRead } from './heldRow';
 import { useHeldRow } from './useHeldRow';
@@ -182,13 +182,17 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     toast(failureToast(message));
   };
   const pressProvider = async (h: Laned<AuthProvider>, action: ProviderAction) => {
+    let went = '';
     try {
       if (action === 'disable') await switchRow(qc, 'provider', h, { enabled: false });
-      else await removeRow(qc, 'provider', h);
+      else {
+        const cascade = await removeRow(qc, 'provider', h);
+        went = cascade ? cascadeToast('provider', cascade) : '';
+      }
     } finally {
       await refetch();
     }
-    toast({ title: action === 'disable' ? `Sign-in with ${providerLabel(h.row)} disabled` : `Provider ${providerLabel(h.row)} deleted` });
+    toast({ title: action === 'disable' ? `Sign-in with ${providerLabel(h.row)} disabled` : `Provider ${providerLabel(h.row)} deleted${went}` });
   };
   const pressRule = async (h: Laned<MappingRule>) => {
     try {
@@ -372,7 +376,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             const claim = ruleDialog.claim();
             try {
               if (ed && draft) await saveRow(ruleWrite(ed.origin.row.id), ed, draft, ticks, (edit) => claim.set({ edit }));
-              else await createMappingRule(ruleRequest(form));
+              else await addMappingRule(qc, ruleRequest(form));
             } catch (e) {
               if (!ed || !isGone(e)) throw e;
               claim.close();
@@ -398,7 +402,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           busy: 'Saving…',
           destructive: true,
           target: { kind: 'Provider', name: providerLabel(p) },
-          body: <p>{action === 'disable' ? disableProviderText(p, all) : deleteProviderText(p, all, ruleList, people)}</p>,
+          body: <p>{action === 'disable' ? disableProviderText(p, all) : deleteProviderText(p, all, cascadeSentences('provider', cascadeOf('provider', p.id, { rules: ruleList, identities: people }) ?? NOTHING_GOES, all))}</p>,
         })}
         onAction={pressProvider}
         options={{ gone, fail: pressFailed(providerAsk.close) }}

@@ -1,7 +1,7 @@
 // === IAM User Management ===
 import { withStorageConfirm } from '../confirmBroker';
 import { adminJson, adminRequest, confirmHeaderMap } from './core';
-import { ifMatch, type RowRef } from './rowVersion';
+import { ifMatch, type RowRef, type UserDependants } from './rowVersion';
 
 export interface IamPermission {
   id: number;
@@ -76,7 +76,7 @@ export async function setUsersEnabled(rows: readonly RowRef[], enabled: boolean)
   return adminJson('/api/admin/users', { method: 'PATCH', body: { users: rows.map(({ id, version }) => ({ id, version })), enabled } });
 }
 
-/** A delete of the last user can give keyless requests access: the server asks, and the tick dialog answers. */
-export async function deleteUser(row: RowRef): Promise<void> {
-  await withStorageConfirm((c) => adminRequest(`/api/admin/users/${row.id}`, { method: 'DELETE', headers: { ...ifMatch(row), ...confirmHeaderMap(c) }, context: `Delete user ${row.id}` }));
+/** A delete of the last user can give keyless requests access: the server asks, and the tick dialog answers. `named` lists its groups and sign-in links as the page shows them. */
+export async function deleteUser(row: RowRef, named: UserDependants): Promise<void> {
+  await withStorageConfirm((c) => adminRequest(`/api/admin/users/${row.id}`, { method: 'DELETE', body: named, headers: { ...ifMatch(row), ...confirmHeaderMap(c) }, context: `Delete user ${row.id}` }));
 }

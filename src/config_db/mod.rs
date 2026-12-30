@@ -1293,6 +1293,7 @@ impl From<std::io::Error> for ConfigDbError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::admin::row_version::CheckedDelete;
     use crate::api::admin::row_version::CheckedRow;
 
     #[test]
@@ -1512,7 +1513,7 @@ mod tests {
             .create_user("to-delete", "AKDEL001", "secret", true, &perms)
             .unwrap();
 
-        db.delete_user(&CheckedRow::for_tests(user.id)).unwrap();
+        db.delete_user(&CheckedDelete::for_tests(user.id)).unwrap();
 
         let users = db.load_users().unwrap();
         assert!(users.is_empty());
@@ -1957,7 +1958,7 @@ mod tests {
     #[test]
     fn test_delete_nonexistent_user_returns_error() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
-        let result = db.delete_user(&CheckedRow::for_tests(99999));
+        let result = db.delete_user(&CheckedDelete::for_tests(99999));
         assert!(matches!(result, Err(ConfigDbError::NotFound(_))));
     }
 
@@ -2101,7 +2102,8 @@ mod tests {
             .unwrap();
         db.add_user_to_group(group.id, user.id).unwrap();
 
-        db.delete_group(&CheckedRow::for_tests(group.id)).unwrap();
+        db.delete_group(&CheckedDelete::for_tests(group.id))
+            .unwrap();
 
         // Group gone
         let groups = db.load_groups().unwrap();
@@ -2129,7 +2131,7 @@ mod tests {
             .unwrap();
         db.add_user_to_group(group.id, user.id).unwrap();
 
-        db.delete_user(&CheckedRow::for_tests(user.id)).unwrap();
+        db.delete_user(&CheckedDelete::for_tests(user.id)).unwrap();
 
         // Membership should be cascade-deleted
         let members = db.get_group_members(group.id).unwrap();

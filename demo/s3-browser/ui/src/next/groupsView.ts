@@ -82,11 +82,11 @@ export function renameError(name: string, group: Pick<IamGroup, 'id' | 'name'>, 
   return groups.some((g) => g.id !== group.id && g.name === next) ? 'A group with this name exists' : null;
 }
 
-/** The body of Delete Group: what the members lose. */
-export function deleteGroupText(group: Pick<IamGroup, 'member_ids'>): string {
+/** The body of Delete Group: what the members lose, then the rows that go with it (`cascadeSentences`). */
+export function deleteGroupText(group: Pick<IamGroup, 'member_ids'>, cascade: readonly string[] = []): string {
   const n = group.member_ids.length;
-  if (n === 0) return 'The group has no members. This cannot be undone';
-  return `Its ${plural(n, 'member')} ${n === 1 ? 'loses' : 'lose'} the rules of this group. This cannot be undone`;
+  const members = n === 0 ? 'The group has no members' : `Its ${plural(n, 'member')} ${n === 1 ? 'loses' : 'lose'} the rules of this group`;
+  return [members, ...cascade, 'This cannot be undone'].join('. ');
 }
 
 /** The form of Rename Group: the name only; the other fields stay as the base has them. */

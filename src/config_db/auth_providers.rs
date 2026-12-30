@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ConfigDb, ConfigDbError};
 use crate::admin_entity::AdminEntity;
-use crate::api::admin::row_version::CheckedRow;
+use crate::api::admin::row_version::{CheckedDelete, CheckedRow};
 use crate::iam::external_auth::settings::ProviderSettings;
 use crate::names::ProviderName;
 
@@ -449,7 +449,7 @@ impl ConfigDb {
     /// Delete an auth provider by ID.
     pub fn delete_auth_provider(
         &self,
-        row: &CheckedRow<AuthProviderConfig>,
+        row: &CheckedDelete<AuthProviderConfig>,
     ) -> Result<(), ConfigDbError> {
         let id = row.id();
         let rows = self
@@ -1043,7 +1043,7 @@ mod tests {
         assert_eq!(cleared.display_name, None);
 
         // Delete
-        db.delete_auth_provider(&CheckedRow::for_tests(provider.id))
+        db.delete_auth_provider(&CheckedDelete::for_tests(provider.id))
             .unwrap();
         let providers = db.load_auth_providers().unwrap();
         assert!(providers.is_empty());
@@ -1161,7 +1161,8 @@ mod tests {
         db.create_group_mapping_rule(&req).unwrap();
 
         // Delete group — rule should cascade
-        db.delete_group(&CheckedRow::for_tests(group.id)).unwrap();
+        db.delete_group(&CheckedDelete::for_tests(group.id))
+            .unwrap();
         let rules = db.load_group_mapping_rules().unwrap();
         assert!(rules.is_empty());
     }
@@ -1293,7 +1294,7 @@ mod tests {
             .unwrap();
 
         // Delete user — identity should cascade
-        db.delete_user(&CheckedRow::for_tests(user.id)).unwrap();
+        db.delete_user(&CheckedDelete::for_tests(user.id)).unwrap();
         let identities = db.list_external_identities().unwrap();
         assert!(identities.is_empty());
     }
@@ -1447,7 +1448,7 @@ mod tests {
     #[test]
     fn test_delete_nonexistent_provider() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
-        let result = db.delete_auth_provider(&CheckedRow::for_tests(99999));
+        let result = db.delete_auth_provider(&CheckedDelete::for_tests(99999));
         assert!(
             matches!(result, Err(crate::config_db::ConfigDbError::NotFound(_))),
             "Delete nonexistent provider should return NotFound"
@@ -1481,7 +1482,7 @@ mod tests {
         .unwrap();
 
         // Delete provider — rule scoped to it should be cascade-deleted
-        db.delete_auth_provider(&CheckedRow::for_tests(provider.id))
+        db.delete_auth_provider(&CheckedDelete::for_tests(provider.id))
             .unwrap();
         let rules = db.load_group_mapping_rules().unwrap();
         assert!(
@@ -1499,7 +1500,7 @@ mod tests {
         db.create_external_identity(user.id, provider.id, "sub-1", None, None, None, true)
             .unwrap();
 
-        db.delete_auth_provider(&CheckedRow::for_tests(provider.id))
+        db.delete_auth_provider(&CheckedDelete::for_tests(provider.id))
             .unwrap();
         let ids = db.list_external_identities().unwrap();
         assert!(

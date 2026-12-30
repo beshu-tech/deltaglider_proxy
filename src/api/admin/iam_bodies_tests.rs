@@ -57,6 +57,7 @@ pub(super) fn members() -> Vec<(&'static str, Parser, Value, &'static str)> {
     use super::groups::{
         AddGroupMemberRequest, CloneGroupRequest, CreateGroupRequest, UpdateGroupRequest,
     };
+    use super::row_version::{GroupDependants, ProviderDependants, UserDependants};
     use super::users::{
         CloneUserRequest, CreateUserRequest, RotateKeysRequest, SetUsersEnabledRequest,
         UpdateUserRequest,
@@ -145,6 +146,24 @@ pub(super) fn members() -> Vec<(&'static str, Parser, Value, &'static str)> {
             "UpdateMappingRuleRequest",
             parse::<UpdateMappingRuleRequest>,
             json!({}),
+            "",
+        ),
+        (
+            "GroupDependants",
+            parse::<GroupDependants>,
+            json!({ "mapping_rules": [{ "id": 1, "version": "0".repeat(32) }] }),
+            "/mapping_rules/0",
+        ),
+        (
+            "ProviderDependants",
+            parse::<ProviderDependants>,
+            json!({ "mapping_rules": [], "identities": [1] }),
+            "",
+        ),
+        (
+            "UserDependants",
+            parse::<UserDependants>,
+            json!({ "groups": [1], "identities": [] }),
             "",
         ),
         (

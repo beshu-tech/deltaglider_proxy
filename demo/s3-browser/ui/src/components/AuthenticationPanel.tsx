@@ -16,6 +16,7 @@ import { isStaleVersion } from '../adminApi';
 import { useAuthProviders, useCreateAuthProvider, useUpdateAuthProvider, useDeleteAuthProvider } from '../queries/authProviders';
 import { useGroupMappingRules, useCreateMappingRule, useUpdateMappingRule, useDeleteMappingRule } from '../queries/mappingRules';
 import { useExternalIdentities } from '../queries/externalIdentities';
+import { confirmCascade } from '../queries/rowWrites';
 import { useGroups } from '../queries/groups';
 import { useColors } from '../ThemeContext';
 import { useFormLabelStyle, useCardStyles, contentColumn, CONTENT_FORM, SPACE, CARD_GAP } from './shared-styles';
@@ -611,6 +612,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   const createMutation = useCreateAuthProvider();
   const updateMutation = useUpdateAuthProvider();
   const deleteMutation = useDeleteAuthProvider();
+  const qc = useQueryClient();
 
   const staleRow = useStaleRow('provider', provider);
   // The version the fields came from: a list refetch must not move it under the edit.
@@ -720,14 +722,16 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
 
   const handleDelete = async () => {
     if (!provider) return;
+    // The confirm names the rules and sign-in links that the delete sends.
+    const { lines, cascade } = await confirmCascade(qc, 'provider', provider.id);
     if (!(await confirmDialog({
       title: 'Delete this provider?',
-      content: 'External users linked to it can no longer sign in through this provider.',
+      content: `${['External users linked to it can no longer sign in through this provider', ...lines].join('. ')}.`,
       okText: 'Delete',
       danger: true,
     }))) return;
     try {
-      await deleteMutation.mutateAsync({ id: provider.id, version });
+      await deleteMutation.mutateAsync({ id: provider.id, version, cascade });
       message.success('Provider deleted');
       onDeleted?.();
     } catch (e) {

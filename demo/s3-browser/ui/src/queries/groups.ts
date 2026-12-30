@@ -23,7 +23,8 @@ import type { RowRef } from '../adminApi';
 import type { IamPermission } from '../adminApi';
 import type { Laned } from '../next/heldRow';
 import { qk } from './keys';
-import { holdRow, deleteRowRef, duplicateGroup, saveGroup } from './rowWrites';
+import { holdRow, deleteRowRef, type DeleteRef, duplicateGroup, saveGroup } from './rowWrites';
+import type { Cascade } from '../next/deleteCascade';
 import { useInvalidateIamLists } from './users';
 
 export function useGroups(opts?: { enabled?: boolean }) {
@@ -68,8 +69,8 @@ export function useUpdateGroup() {
 export function useDeleteGroup() {
   const qc = useQueryClient();
   const invalidate = useInvalidateIamLists();
-  return useMutation<void, Error, RowRef>({
-    mutationFn: (row: RowRef) => deleteRowRef(qc, 'group', row),
+  return useMutation<Cascade | null, Error, DeleteRef>({
+    mutationFn: (row: DeleteRef) => deleteRowRef(qc, 'group', row),
     onSettled: invalidate,
   });
 }

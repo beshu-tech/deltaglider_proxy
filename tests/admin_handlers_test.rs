@@ -1972,11 +1972,12 @@ async fn oauth_authorize_reports_an_unreachable_provider_and_crud_errors() {
     assert!(body.contains("Sign-In Not Available"), "{body}");
 
     let provider = json!({ "name": "x" });
+    let no_dependants = json!({ "mapping_rules": [], "identities": [] });
     let mapping = json!({ "match_type": "email_exact", "match_field": "email",
                           "match_value": "a@b.c", "group_id": 1 });
     for (method, path, body) in [
         (reqwest::Method::PUT, "providers/999999", &provider),
-        (reqwest::Method::DELETE, "providers/999999", &provider),
+        (reqwest::Method::DELETE, "providers/999999", &no_dependants),
         (reqwest::Method::PUT, "mappings/999999", &mapping),
         (reqwest::Method::DELETE, "mappings/999999", &mapping),
     ] {
@@ -4036,7 +4037,13 @@ async fn a_group_write_on_a_version_from_before_a_member_change_is_refused() {
             .json(&body)
             .send()
     };
-    let del = |version: &str| admin.delete(api(&group)).header("if-match", version).send();
+    let del = |version: &str| {
+        admin
+            .delete(api(&group))
+            .header("if-match", version)
+            .json(&json!({ "mapping_rules": [] }))
+            .send()
+    };
 
     // A shows "Delete Group r53-g2?" (no members); B adds r53-ua.
     let shown = row_if_match(&admin, &ep, "groups", gid).await;
@@ -4111,6 +4118,246 @@ async fn a_group_write_on_a_version_from_before_a_member_change_is_refused() {
     // The second press, on the stored version, deletes.
     let stored = row_if_match(&admin, &ep, "groups", gid).await;
     assert_eq!(del(&stored).await.unwrap().status(), StatusCode::NO_CONTENT);
+}
+
+/// A delete names the rows that go with it; a change to one of them since the read
+/// refuses the delete.
+#[tokio::test]
+async fn a_delete_is_refused_when_the_rows_it_takes_with_it_changed() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    let post = |path: &str, body: Value| {
+        let req = admin.post(api(path)).json(&body);
+        async move {
+            let (code, v) = json_of(req.send().await.unwrap()).await;
+            assert_eq!(code, StatusCode::CREATED, "{v}");
+            v["id"].as_i64().unwrap()
+        }
+    };
+    let list = |path: &str| {
+        let req = admin.get(api(path));
+        async move { req.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    let rule_ref = |rules: &Value, id: i64| {
+        let r = rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap();
+        json!({ "id": id, "version": r["version"] })
+    };
+    let del = |path: String, version: String, body: Option<Value>| {
+        let mut req = admin.delete(api(&path)).header("if-match", version);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        async move { json_of(req.send().await.unwrap()).await }
+    };
+    let stale = |(code, v): (StatusCode, Value), what: &str| {
+        assert_eq!(
+            (code, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("stale_version")),
+            "{what}: {v}"
+        );
+        v["message"].as_str().unwrap().to_string()
+    };
+
+    let g1 = post("/groups", json!({ "name": "r54-g1" })).await;
+    let pid = post(
+        "/ext-auth/providers",
+        json!({ "name": "r54-idp", "provider_type": "oidc", "enabled": false,
+                "client_id": "c", "client_secret": "secret-0123456789",
+                "issuer_url": "https://idp.example.com" }),
+    )
+    .await;
+
+    // A opens "Delete Group r54-g1?" with no rules; B adds a rule that gives the group.
+    let shown = row_if_match(&admin, &ep, "groups", g1).await;
+    let r1 = post(
+        "/ext-auth/mappings",
+        json!({ "provider_id": pid, "match_type": "email_domain",
+                "match_value": "r54.example", "group_id": g1 }),
+    )
+    .await;
+    let group = format!("/groups/{g1}");
+    let text = stale(
+        del(
+            group.clone(),
+            shown.clone(),
+            Some(json!({ "mapping_rules": [] })),
+        )
+        .await,
+        "a delete that did not see the new rule",
+    );
+    assert!(text.contains("email domain r54.example"), "{text}");
+    assert_eq!(
+        list("/ext-auth/mappings").await.as_array().unwrap().len(),
+        1
+    );
+    // A version with no body names nothing: refused before anything is deleted.
+    let (code, v) = del(group.clone(), shown.clone(), None).await;
+    assert_eq!(
+        (code, v["error"].as_str()),
+        (
+            StatusCode::PRECONDITION_REQUIRED,
+            Some("dependants_required")
+        ),
+        "{v}"
+    );
+    // An edit of the group is not refused by the rule.
+    let (code, v) = json_of(
+        admin
+            .put(api(&group))
+            .header("if-match", &shown)
+            .json(&json!({ "description": "kept" }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    // B edits the rule after A read it.
+    let shown = row_if_match(&admin, &ep, "groups", g1).await;
+    let seen = rule_ref(&list("/ext-auth/mappings").await, r1);
+    let (code, v) = json_of(
+        admin
+            .put(api(&format!("/ext-auth/mappings/{r1}")))
+            .header(
+                "if-match",
+                format!("\"{}\"", seen["version"].as_str().unwrap()),
+            )
+            .json(&json!({ "match_value": "r54b.example" }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    stale(
+        del(
+            group.clone(),
+            shown.clone(),
+            Some(json!({ "mapping_rules": [seen] })),
+        )
+        .await,
+        "a delete that did not see the rule edit",
+    );
+    let now = rule_ref(&list("/ext-auth/mappings").await, r1);
+    let (code, v) = del(group, shown, Some(json!({ "mapping_rules": [now] }))).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{v}");
+    assert_eq!(list("/ext-auth/mappings").await, json!([]));
+
+    // A provider with a rule and a sign-in link; a user in a group with two links.
+    let g2 = post("/groups", json!({ "name": "r54-g2" })).await;
+    let p2 = post(
+        "/ext-auth/providers",
+        json!({ "name": "r54-idp2", "provider_type": "oidc", "enabled": false,
+                "client_id": "c", "client_secret": "secret-0123456789",
+                "issuer_url": "https://idp2.example.com" }),
+    )
+    .await;
+    let uid = create_user(&admin, &ep, "r54-dana", json!([])).await["id"]
+        .as_i64()
+        .unwrap();
+    let (code, v) = json_of(
+        admin
+            .put(api(&format!("/groups/{g2}")))
+            .header("if-match", row_if_match(&admin, &ep, "groups", g2).await)
+            .json(&json!({ "add_member_ids": [uid] }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let r2 = post(
+        "/ext-auth/mappings",
+        json!({ "provider_id": pid, "match_type": "email_exact",
+                "match_value": "dana@r54.example", "group_id": g2 }),
+    )
+    .await;
+    config_db_batch(
+        &server,
+        &format!(
+            "INSERT INTO external_identities (user_id, provider_id, external_sub, email) VALUES \
+             ({uid}, {pid}, 'sub-1', 'dana@r54.example'), ({uid}, {p2}, 'sub-2', 'dana@idp2.example');"
+        ),
+    );
+    let links = list("/ext-auth/identities").await;
+    let link_of = |p: i64| {
+        links
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["provider_id"] == p)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (l1, l2) = (link_of(pid), link_of(p2));
+
+    let provider = format!("/ext-auth/providers/{pid}");
+    let pv = row_if_match(&admin, &ep, "ext-auth/providers", pid).await;
+    let rules = list("/ext-auth/mappings").await;
+    let text = stale(
+        del(
+            provider.clone(),
+            pv.clone(),
+            Some(json!({ "mapping_rules": [rule_ref(&rules, r2)], "identities": [] })),
+        )
+        .await,
+        "a provider delete that did not see the sign-in link",
+    );
+    assert!(text.contains("dana@r54.example"), "{text}");
+    stale(
+        del(
+            provider.clone(),
+            pv.clone(),
+            Some(json!({ "mapping_rules": [], "identities": [l1] })),
+        )
+        .await,
+        "a provider delete that did not see the rule",
+    );
+    let (code, v) = del(
+        provider,
+        pv,
+        Some(json!({ "mapping_rules": [rule_ref(&rules, r2)], "identities": [l1] })),
+    )
+    .await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{v}");
+
+    let user = format!("/users/{uid}");
+    let uv = row_if_match(&admin, &ep, "users", uid).await;
+    let text = stale(
+        del(
+            user.clone(),
+            uv.clone(),
+            Some(json!({ "groups": [], "identities": [l2] })),
+        )
+        .await,
+        "a user delete that did not see the group",
+    );
+    assert!(text.contains("r54-g2"), "{text}");
+    stale(
+        del(
+            user.clone(),
+            uv.clone(),
+            Some(json!({ "groups": [g2], "identities": [] })),
+        )
+        .await,
+        "a user delete that did not see the link",
+    );
+    let (code, v) = del(
+        user,
+        uv,
+        Some(json!({ "groups": [g2], "identities": [l2] })),
+    )
+    .await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{v}");
+    assert_eq!(list("/ext-auth/identities").await, json!([]));
 }
 
 /// Run SQL on the running server's config DB, as a write that skips the admin API would.

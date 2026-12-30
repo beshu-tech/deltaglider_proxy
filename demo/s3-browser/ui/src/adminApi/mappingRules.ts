@@ -15,7 +15,7 @@ export interface MappingRule {
   version: string;
 }
 
-interface CreateMappingRuleRequest {
+export interface CreateMappingRuleRequest {
   provider_id?: number | null;
   priority?: number;
   match_type: string;

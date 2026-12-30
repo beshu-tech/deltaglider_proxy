@@ -7,7 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { GroupDetail } from '../next/GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar } from '../next/UsersPage';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, mockSignInLists } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const GROUPS = '/_/api/admin/groups';
@@ -30,6 +30,7 @@ const widen = () => {
 
 beforeEach(() => {
   http = mockFetch();
+  mockSignInLists(http);
   serial = 0;
   store.group = { ...ENG };
   store.users = [CI, DANA, EVE];

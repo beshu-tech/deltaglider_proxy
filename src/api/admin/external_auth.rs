@@ -27,7 +27,8 @@ use crate::rate_limiter;
 use crate::session::AuthMethod;
 
 use super::row_version::{
-    check_if_match, versioned, versioned_provider, RowPrecondition, VersionedJson,
+    check_delete, check_if_match, versioned, versioned_provider, ProviderDependants,
+    RowPrecondition, VersionedJson,
 };
 use super::{
     audit_log, audit_log_traffic, trigger_config_sync,
@@ -914,12 +915,13 @@ pub async fn update_provider(
     Json(versioned_provider(updated, mask_client_secret)).into_response()
 }
 
-/// DELETE /api/admin/ext-auth/providers/:id — delete a provider.
+/// DELETE /api/admin/ext-auth/providers/:id — delete a provider, its mapping rules and its sign-in links (named in the body).
 pub async fn delete_provider(
     State(state): State<Arc<AdminState>>,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
     sent: RowPrecondition,
+    named: Option<VersionedJson<ProviderDependants>>,
 ) -> Result<impl IntoResponse, AdminError> {
     let target = {
         let db = state
@@ -927,8 +929,8 @@ pub async fn delete_provider(
             .as_ref()
             .ok_or_else(AdminError::no_config_db)?;
         let db = db.lock().await;
-        let current = db.get_auth_provider(id)?;
-        let row = check_if_match(&sent, &current)?;
+        let (row, current) =
+            check_delete::<AuthProviderConfig>(&sent, named.as_ref().map(|b| &b.0), &db, id)?;
         db.delete_auth_provider(&row)?;
         super::named_target(Some(&current.name), id)
     };

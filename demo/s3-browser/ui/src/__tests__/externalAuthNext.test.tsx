@@ -157,9 +157,10 @@ test('Delete Provider names what goes with it (its rules and sign-in links)', as
   await user.click(within(await menu('Google')).getByRole('menuitem', { name: 'Delete Provider…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Provider Google?' });
   expect(ask).toHaveTextContent('1 mapping rule for this provider is deleted with it');
-  expect(ask).toHaveTextContent('The sign-in links of 1 person to it are deleted. Their users stay');
+  expect(ask).toHaveTextContent('The sign-in links of 1 person to it are deleted: alice@co.com. Their users stay');
   await user.click(within(ask).getByRole('button', { name: 'Delete Provider' }));
   await waitFor(() => expect(http.callsTo('DELETE', `${API}/providers/1`)).toHaveLength(1));
+  expect(http.callsTo('DELETE', `${API}/providers/1`)[0].body).toEqual({ mapping_rules: [{ id: 7, version: 'r1' }], identities: [1] });
 });
 
 test('rules: Add Rule waits for a group and a value; Edit Rule changes the rule it opened; Delete Rule asks', async () => {
