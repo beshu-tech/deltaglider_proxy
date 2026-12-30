@@ -2,9 +2,8 @@
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, expect, test } from 'vitest';
 import type { IamGroup, IamUser } from '../adminApi';
-import { mintHeld } from '../next/heldRow';
 import { qk } from '../queries/keys';
-import { changeMembers, describeGroup, duplicateUser, saveUser, switchUsers } from '../queries/rowWrites';
+import { changeMembers, describeGroup, duplicateUser, holdRow, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 
 const GROUPS = '/_/api/admin/groups';
@@ -47,7 +46,7 @@ const seeded = () => {
   return qc;
 };
 const threeSaves = async (qc: QueryClient) => {
-  for (const text of ['a', 'ab', '']) await describeGroup(qc, cachedGroup(qc), text);
+  for (const text of ['a', 'ab', '']) await describeGroup(qc, holdRow(qc, 'group', cachedGroup(qc)), text);
 };
 
 test('a row that returns to an earlier content: a press on the row the page shows is no refusal', async () => {
@@ -66,7 +65,7 @@ test('a row that returns to an earlier content: another admin who lands on an ol
   // Another admin writes "a": the content, so the version, of an earlier step of this page.
   group = { ...group, description: 'a' };
   group.version = groupVersion(group);
-  await expect(describeGroup(qc, shown, 'mine')).rejects.toThrow(/Another admin changed the group eng/);
+  await expect(describeGroup(qc, holdRow(qc, 'group', shown), 'mine')).rejects.toThrow(/Another admin changed the group eng/);
   expect(group.description).toBe('a');
 });
 
@@ -99,10 +98,10 @@ test('a bulk Disable waits for the single Enable of the same user and sends the 
     return json({ changed: b.users.map((r) => r.id), users: b.users.map((r) => ({ id: r.id, version: user.version })) });
   });
   const release = holdAnswer('PUT', `${USERS}/4`, putUser);
-  const enabling = saveUser(qc, { id: 4, version: shown.version }, { enabled: true });
+  const enabling = saveUser(qc, holdRow(qc, 'user', { id: 4, version: shown.version }), { enabled: true });
   await new Promise((r) => setTimeout(r, 20));
   // Held on the version that the page showed before the Enable.
-  const disabling = switchUsers(qc, [shown], false);
+  const disabling = switchUsers(qc, [holdRow(qc, 'user', shown)], false);
   release();
   await enabling;
   await expect(disabling).resolves.toMatchObject({ changed: [4] });
@@ -115,9 +114,9 @@ test('Duplicate User waits for the Enable of the source user and sends the versi
   const shown = { ...user };
   http.on('POST', `${USERS}/4/clone`, (req) => (req.headers['if-match'] === `"${user.version}"` ? json({ ...user, id: 9, name: 'dana-copy', version: 'u9' }, 201) : STALE()));
   const release = holdAnswer('PUT', `${USERS}/4`, putUser);
-  const enabling = saveUser(qc, { id: 4, version: shown.version }, { enabled: true });
+  const enabling = saveUser(qc, holdRow(qc, 'user', { id: 4, version: shown.version }), { enabled: true });
   await new Promise((r) => setTimeout(r, 20));
-  const copying = duplicateUser(qc, mintHeld(shown, shown.version), 'dana-copy');
+  const copying = duplicateUser(qc, holdRow(qc, 'user', shown), 'dana-copy');
   release();
   await enabling;
   await expect(copying).resolves.toMatchObject({ id: 9 });
@@ -138,9 +137,51 @@ test('a refusal after the page\'s own queued write names only the change of the 
     group.version = `${groupVersion(group)}:wide`;
     return () => gate.then(() => answer);
   });
-  const describing = describeGroup(qc, cachedGroup(qc), 'Build team');
+  const describing = describeGroup(qc, holdRow(qc, 'group', cachedGroup(qc)), 'Build team');
   const removing = changeMembers(qc, 1, { remove: [3] });
   release();
   await describing;
   await expect(removing).rejects.toThrow(/^Another admin changed the group eng \(permissions\) after this page showed it, so nothing was saved/);
+});
+
+test('a bulk Disable then a press refused by another admin: the line does not name the Disable', async () => {
+  const ver = (u: IamUser) => `uh:${u.enabled}:${u.permissions.length}`;
+  user = { ...user, enabled: true };
+  user.version = ver(user);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  http.on('PATCH', USERS, (req) => () =>
+    gate.then(() => {
+      const b = req.body as { users: Array<{ version: string }>; enabled: boolean };
+      if (b.users.some((r) => r.version !== user.version)) return STALE();
+      user = { ...user, enabled: b.enabled };
+      user.version = ver(user);
+      const answer = json({ changed: [4], users: [{ id: 4, version: user.version }] });
+      // Another admin widens dana right after the Disable.
+      user = { ...user, permissions: [{ id: 1, effect: 'Allow', actions: ['*'], resources: ['*'] }] } as IamUser;
+      user.version = ver(user);
+      return answer;
+    }),
+  );
+  http.on('PUT', `${USERS}/4`, (req) => (req.headers['if-match'] !== `"${user.version}"` ? STALE() : json(user)));
+  const qc = seeded();
+  const shown = { ...user };
+  const disabling = switchUsers(qc, [holdRow(qc, 'user', shown)], false);
+  let err: unknown;
+  const pressing = switchRow(qc, 'user', holdRow(qc, 'user', shown), { enabled: true }).catch((e) => (err = e));
+  release();
+  await Promise.all([disabling, pressing]);
+  expect(String((err as Error)?.message)).toMatch(/dana \(permissions\)/);
+});
+
+test('a save from a row read before a queued press follows that press, in flight and after it answered', async () => {
+  http.on('PUT', `${USERS}/4`, putUser);
+  const qc = seeded();
+  const read = holdRow(qc, 'user', { ...user });
+  const pressing = switchRow(qc, 'user', holdRow(qc, 'user', { ...user }), { enabled: true });
+  const saving = saveUser(qc, read, { permissions: [] });
+  await Promise.all([pressing, saving]);
+  // The press has answered and the lane is empty: the same stale read still follows it.
+  await saveUser(qc, read, { permissions: [] });
+  expect(http.callsTo('PUT', `${USERS}/4`).map((c) => c.headers['if-match'])).toEqual(['"uh:false"', '"uh:true"', '"uh:true"']);
 });

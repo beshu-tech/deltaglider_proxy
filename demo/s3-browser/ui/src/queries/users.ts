@@ -20,7 +20,7 @@ import {
 import type { RowRef } from '../adminApi';
 import type { Held } from '../next/heldRow';
 import { qk } from './keys';
-import { deleteRowRef, duplicateUser, saveUser } from './rowWrites';
+import { holdRow, deleteRowRef, duplicateUser, saveUser } from './rowWrites';
 
 export function useUsers(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -71,7 +71,7 @@ export function useUpdateUser() {
   const qc = useQueryClient();
   const invalidate = useInvalidateUsers();
   return useMutation<IamUser, Error, UpdateUserVars>({
-    mutationFn: ({ row, patch }) => saveUser(qc, row, patch),
+    mutationFn: ({ row, patch }) => saveUser(qc, holdRow(qc, 'user', row), patch),
     // Also after a refusal: a stale row must be read again.
     onSettled: invalidate,
     ...SECRET_RESULT,

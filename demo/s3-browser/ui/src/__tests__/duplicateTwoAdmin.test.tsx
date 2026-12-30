@@ -8,7 +8,8 @@ import { ToastProvider } from '../kit/Toast';
 import { GroupsList } from '../next/GroupsPage';
 import { UsersList } from '../next/UsersPage';
 import { json, mockFetch } from '../test/fetchMock';
-import { mintHeld } from '../next/heldRow';
+import { QueryClient } from '@tanstack/react-query';
+import { holdRow } from '../queries/rowWrites';
 import { useCloneUser } from '../queries/users';
 import { renderHookWithQuery, renderWithQuery } from '../test/render';
 
@@ -154,7 +155,7 @@ test('Duplicate User with no group list on the page is refused and sends nothing
   const { result } = renderHookWithQuery(() => useCloneUser());
   let error: unknown;
   await act(async () => {
-    error = await result.current.mutateAsync({ user: mintHeld(CI, CI.version), name: 'ci-uploader-copy' }).catch((e: unknown) => e);
+    error = await result.current.mutateAsync({ user: holdRow(new QueryClient(), 'user', CI), name: 'ci-uploader-copy' }).catch((e: unknown) => e);
   });
   expect(String(error)).toMatch(/The page does not show every group of the user ci-uploader, so nothing was saved/);
   expect(userClones()).toHaveLength(0);

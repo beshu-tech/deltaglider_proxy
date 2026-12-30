@@ -13,6 +13,7 @@ import { presetNameOf } from '../next/usersView';
 import { userPresets } from '../userPresets';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { qk } from '../queries/keys';
+import { laneFor } from '../queries/rowWrites';
 import { userPermissionSummary, filterItems, DENIED_LABEL } from '../masterDetailFilter';
 import MasterDetailPanel from './MasterDetailPanel';
 import UserForm from './UserForm';
@@ -157,7 +158,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
   };
 
   // The user the dialog holds: each press sends its version; a refusal holds the stored user.
-  const cloning = useHeldRow<IamUser>();
+  const cloning = useHeldRow<IamUser>(laneFor(qc, 'user'));
   const askClone = async (user: IamUser) => {
     if (await confirmDiscardEdits(IAM_DIRTY_KEYS.users)) cloning.open(user, user.version);
   };

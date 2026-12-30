@@ -36,7 +36,7 @@ import {
   type MappingRule,
   type RowRef,
 } from '../adminApi';
-import { RowStale, type Change, type Held } from '../next/heldRow';
+import { mintHeld, RowStale, type Change, type Held, type Mark } from '../next/heldRow';
 import type { RuleRow } from '../next/usersView';
 import { Refused } from '../next/retryOffer';
 import type { ListTarget } from '../next/settingWrite';
@@ -48,47 +48,105 @@ type Patch<F extends (row: RowRef, patch: never) => unknown> = Parameters<F>[1];
 
 type Kind = 'user' | 'provider' | 'group' | 'rule';
 
-/** What one write of a lane sent and was answered; empty while it runs, and for a write that failed. */
-type Sent = { sent: string | null; answered: string | null; row: unknown };
-type Lane = { tail: Promise<void>; open: Sent[] };
-const LANES = new WeakMap<QueryClient, Map<string, Lane>>();
-const lanesOf = (qc: QueryClient): Map<string, Lane> => {
-  const held = LANES.get(qc);
+/** One write of this page on a row: what it sent and what the proxy answered (nothing while it runs, and for a write that failed). `next` is the write after it. */
+interface Link {
+  sent: string | null;
+  answered: string | null;
+  row: unknown;
+  next: Link | null;
+}
+/** The two ends of the chain of one row, held weakly: the last write that ended (where a read marks) and the last one queued. */
+interface Ends {
+  tail: WeakRef<Link>;
+  settled: WeakRef<Link>;
+}
+const CHAINS = new WeakMap<QueryClient, Map<string, Ends>>();
+const TAILS = new WeakMap<QueryClient, Map<string, Promise<void>>>();
+const mapOf = <V>(all: WeakMap<QueryClient, Map<string, V>>, qc: QueryClient): Map<string, V> => {
+  const held = all.get(qc);
   if (held) return held;
-  const made = new Map<string, Lane>();
-  LANES.set(qc, made);
+  const made = new Map<string, V>();
+  all.set(qc, made);
   return made;
 };
+const newLink = (): Link => ({ sent: null, answered: null, row: undefined, next: null });
+/** The map drops the chains that nothing holds once it holds this many. */
+const SWEEP_AT = 64;
 
-/** A write's turn in the lane of one row: the version to send, after the writes queued ahead of it, and the record of its own answer. */
+/** The chain of a row: a chain lives while a mark or a running write holds it, so no history is kept that nobody can ask for. */
+function chainOf(qc: QueryClient, key: string): { ends: Ends; tail: Link; settled: Link } {
+  const all = mapOf(CHAINS, qc);
+  const ends = all.get(key);
+  const tail = ends?.tail.deref();
+  if (ends && tail) return { ends, tail, settled: ends.settled.deref() ?? tail };
+  if (all.size >= SWEEP_AT) for (const [k, e] of all) if (!e.tail.deref()) all.delete(k);
+  const first = newLink();
+  const made = { tail: new WeakRef(first), settled: new WeakRef(first) };
+  all.set(key, made);
+  return { ends: made, tail: first, settled: first };
+}
+
+/** Where a row stands in its write lane now: a write that holds this mark follows every write of this page that has not ended yet or ended after it. */
+const laneMark = (qc: QueryClient, kind: Kind, id: number): Mark => chainOf(qc, `${kind}:${id}`).settled as unknown as Mark;
+
+/**
+ * The row as the page reads it now, held with its mark in the lane. A write that runs later takes this and nothing else (a plain row is no `Held`),
+ * so it follows the writes of this page that came after the read, whether or not the lane has drained since.
+ */
+export const holdRow = <R extends RowRef>(qc: QueryClient, kind: Kind, row: R): Held<R, string> => mintHeld(row, row.version, laneMark(qc, kind, row.id));
+
+/** The `lane` of `useHeldRow` for rows of one kind: each read of a row is marked in its write lane. */
+export const laneFor =
+  (qc: QueryClient, kind: Kind) =>
+  (row: { id: number }): Mark =>
+    laneMark(qc, kind, row.id);
+
+/** The lane of a held row: its kind, id and the mark of its read. */
+function laneOf(kind: Kind, held: Held<{ id: number }, unknown>): readonly [Kind, number, Mark] {
+  if (!held.mark) throw new Error(`The ${kind} was held with no lane mark: make it with holdRow, or with useHeldRow given a lane`);
+  return [kind, held.row.id, held.mark];
+}
+
+/** A write's turn in the lane of one row: the version to send, after the writes that this page queued before it, and the record of its own answer. */
 interface Turn {
-  /** `row` with the version that the writes ahead of this one answered: a write that sent the held version hands over its answer. */
+  /** `row` with the version that the writes after its mark answered: a write that sent the held version hands over its answer. */
   follow: (row: RowRef) => RowRef;
   /** The row as this page last got it back: the answer of the last write that `follow` went through, else `row`. A refusal names what changed since then. */
   latest: <R extends RowRef>(row: R) => R;
   note: (sent: string, answered: string, row?: unknown) => void;
 }
+type Turns = (kind: Kind, id: number) => Turn;
 
 /**
  * One write at a time per row: the write starts when the writes queued ahead of it on the same rows have ended, answered or refused.
- * The turn knows only those writes, so a version that comes back (versions are content hashes) never matches an old answer,
- * and nothing is kept once the lane is empty. A write on several rows (a bulk Disable) waits in every lane.
+ * Its turn walks the chain of the row from the mark of the held row to the write itself, in order: a version that comes back
+ * (versions are content hashes) never matches an old answer, because the walk goes by order and never looks a version up.
+ * A write on several rows (a bulk Disable) waits in every lane.
  */
-function inLanes<T>(qc: QueryClient, rows: ReadonlyArray<readonly [Kind, number]>, run: (turns: Turn[]) => Promise<T>): Promise<T> {
-  const lanes = lanesOf(qc);
-  const keys = [...new Set(rows.map(([kind, id]) => `${kind}:${id}`))];
-  const entries = keys.map((key) => {
-    const lane = lanes.get(key) ?? { tail: Promise.resolve(), open: [] };
-    lanes.set(key, lane);
-    const mine: Sent = { sent: null, answered: null, row: undefined };
-    const ahead = [...lane.open];
-    lane.open.push(mine);
-    return { key, lane, mine, ahead };
-  });
-  const turnOf = (e: (typeof entries)[number]): Turn => {
-    // THE walk through the writes ahead: the version to send and the row that its answer gave.
-    const walk = <R extends RowRef>(row: R): R =>
-      e.ahead.reduce<R>((held, w) => (w.answered !== null && w.sent === held.version ? ({ ...(w.row ?? held), version: w.answered } as R) : held), row);
+function inLanes<T>(qc: QueryClient, rows: ReadonlyArray<readonly [Kind, number, Mark]>, run: (turns: Turns) => Promise<T>): Promise<T> {
+  const tails = mapOf(TAILS, qc);
+  const entries = new Map<string, { ends: Ends; mine: Link; from: Link; anchor: Link }>();
+  for (const [kind, id, mark] of rows) {
+    const key = `${kind}:${id}`;
+    if (entries.has(key)) continue;
+    const { ends, tail, settled } = chainOf(qc, key);
+    const mine = newLink();
+    tail.next = mine;
+    ends.tail = new WeakRef(mine);
+    // The anchor keeps the last ended write alive while this one runs: a read that marks meanwhile marks there.
+    entries.set(key, { ends, mine, from: mark as unknown as Link, anchor: settled });
+  }
+  const turns: Turns = (kind, id) => {
+    const e = entries.get(`${kind}:${id}`);
+    if (!e) throw new Error(`No turn in the lane of the ${kind} ${id}`);
+    // THE walk through the writes before this one: the version to send and the row that its answer gave.
+    const walk = <R extends RowRef>(row: R): R => {
+      let held = row;
+      for (let n: Link | null = e.from; n && n !== e.mine; n = n.next) {
+        if (n.answered !== null && n.sent === held.version) held = { ...((n.row ?? held) as R), version: n.answered };
+      }
+      return held;
+    };
     return {
       follow: (row) => ({ id: row.id, version: walk(row).version }),
       latest: walk,
@@ -99,23 +157,26 @@ function inLanes<T>(qc: QueryClient, rows: ReadonlyArray<readonly [Kind, number]
       },
     };
   };
-  const result = Promise.all(entries.map((e) => e.lane.tail)).then(() => run(entries.map(turnOf)));
+  const result = Promise.all([...entries.keys()].map((key) => tails.get(key) ?? Promise.resolve())).then(() => run(turns));
   const settled = result
     .then(
       () => undefined,
       () => undefined,
     )
     .then(() => {
-      for (const e of entries) {
-        e.lane.open.splice(e.lane.open.indexOf(e.mine), 1);
-        if (e.lane.open.length === 0 && lanes.get(e.key) === e.lane) lanes.delete(e.key);
+      for (const [key, e] of entries) {
+        e.ends.settled = new WeakRef(e.mine);
+        if (tails.get(key) === settled) tails.delete(key);
       }
     });
-  for (const e of entries) e.lane.tail = settled;
+  for (const key of entries.keys()) tails.set(key, settled);
   return result;
 }
 
-const inLane = <T>(qc: QueryClient, kind: Kind, id: number, run: (turn: Turn) => Promise<T>): Promise<T> => inLanes(qc, [[kind, id]], ([turn]) => run(turn));
+const inLane = <T>(qc: QueryClient, kind: Kind, held: Held<{ id: number }, unknown>, run: (turn: Turn) => Promise<T>): Promise<T> => {
+  const [, id, mark] = laneOf(kind, held);
+  return inLanes(qc, [[kind, id, mark]], (turns) => run(turns(kind, id)));
+};
 
 async function writeRow<T extends RowRef & { id: number }>(turn: Turn, row: RowRef, patch: Record<string, unknown>, send: (row: RowRef, patch: never) => Promise<T>): Promise<T> {
   const saved = await send(row, patch as never);
@@ -153,10 +214,10 @@ async function mappingRuleNow(qc: QueryClient, turn: Turn, row: RowRef, patch: P
   return saved;
 }
 
-export const saveUser = (qc: QueryClient, row: RowRef, patch: Patch<typeof updateUser>) => inLane(qc, 'user', row.id, (turn) => userNow(qc, turn, row, patch));
-export const saveGroup = (qc: QueryClient, row: RowRef, patch: Patch<typeof updateGroup>) => inLane(qc, 'group', row.id, (turn) => groupNow(qc, turn, row, patch));
-export const saveAuthProvider = (qc: QueryClient, row: RowRef, patch: Patch<typeof updateAuthProvider>) => inLane(qc, 'provider', row.id, (turn) => authProviderNow(qc, turn, row, patch));
-export const saveMappingRule = (qc: QueryClient, row: RowRef, patch: Patch<typeof updateMappingRule>) => inLane(qc, 'rule', row.id, (turn) => mappingRuleNow(qc, turn, row, patch));
+export const saveUser = (qc: QueryClient, held: Held<RowRef>, patch: Patch<typeof updateUser>) => inLane(qc, 'user', held, (turn) => userNow(qc, turn, turn.follow(held.row), patch));
+export const saveGroup = (qc: QueryClient, held: Held<RowRef>, patch: Patch<typeof updateGroup>) => inLane(qc, 'group', held, (turn) => groupNow(qc, turn, turn.follow(held.row), patch));
+export const saveAuthProvider = (qc: QueryClient, held: Held<RowRef>, patch: Patch<typeof updateAuthProvider>) => inLane(qc, 'provider', held, (turn) => authProviderNow(qc, turn, turn.follow(held.row), patch));
+export const saveMappingRule = (qc: QueryClient, held: Held<RowRef>, patch: Patch<typeof updateMappingRule>) => inLane(qc, 'rule', held, (turn) => mappingRuleNow(qc, turn, turn.follow(held.row), patch));
 
 /** Fields that only describe the row or that the proxy works out: never part of a write. */
 const META: readonly string[] = ['version', 'id', 'created_at', 'updated_at', 'extra_config_refused', 'sign_in_blocked'];
@@ -257,12 +318,13 @@ const nowText = (rows: unknown, noun: string, again: string) => (rows ? `The pag
  * It waits for the writes of this page that came before it on the same row, and sends the version that they answered.
  * A refusal puts the stored row on the page and throws a sentence that names what changed; nothing is sent until the admin presses again.
  */
-async function pressRow(qc: QueryClient, kind: keyof typeof PRESSES, shown: Shown, patch: Record<string, unknown>, again = AGAIN): Promise<void> {
+async function pressRow(qc: QueryClient, kind: keyof typeof PRESSES, held: Held<Shown>, patch: Record<string, unknown>, again = AGAIN): Promise<void> {
   const k = pressOf(kind);
+  const shown = held.row;
   // The row as this page last got it back: a refusal names what changed since then.
   let base = shown;
   try {
-    await inLane(qc, kind, shown.id, (turn) => {
+    await inLane(qc, kind, held, (turn) => {
       base = turn.latest(shown);
       return k.now(qc, turn, turn.follow(refOf(k, shown)), patch);
     });
@@ -297,7 +359,7 @@ export async function removeRow<N extends keyof Removable>(qc: QueryClient, kind
   const shown = held.row;
   let base: Shown = shown;
   try {
-    await inLane(qc, kind, shown.id, (turn) => {
+    await inLane(qc, kind, held, (turn) => {
       base = turn.latest(shown);
       return k.remove(turn.follow(refOf(k, shown)));
     });
@@ -309,10 +371,10 @@ export async function removeRow<N extends keyof Removable>(qc: QueryClient, kind
 }
 
 /** The delete of a classic row editor: the version of the row it opened; a refusal shows its stale banner (no merge base). */
-export const deleteRowRef = (qc: QueryClient, kind: keyof Removable, row: RowRef) => inLane(qc, kind, row.id, () => pressOf(kind).remove(row));
+export const deleteRowRef = (qc: QueryClient, kind: keyof Removable, row: RowRef) => inLane(qc, kind, holdRow(qc, kind, row), (turn) => pressOf(kind).remove(turn.follow(row)));
 
 /** Enable or Disable of one user or provider: `pressRow`. */
-export const switchRow = (qc: QueryClient, kind: 'user' | 'provider', shown: IamUser | AuthProvider, patch: { enabled: boolean }) => pressRow(qc, kind, shown, patch);
+export const switchRow = (qc: QueryClient, kind: 'user' | 'provider', held: Held<IamUser | AuthProvider>, patch: { enabled: boolean }) => pressRow(qc, kind, held, patch);
 
 /**
  * THE membership write: the users to add and to remove, with the version of the group in the cache when it runs.
@@ -322,11 +384,11 @@ export const switchRow = (qc: QueryClient, kind: 'user' | 'provider', shown: Iam
 export async function changeMembers(qc: QueryClient, groupId: number, change: { add?: number[]; remove?: number[] }, again?: string): Promise<void> {
   const shown = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((g) => g.id === groupId);
   if (!shown) throw new Refused('The page does not show this group, so nothing was saved. Reload the page and press again');
-  return pressRow(qc, 'group', shown, { ...(change.add?.length ? { add_member_ids: change.add } : {}), ...(change.remove?.length ? { remove_member_ids: change.remove } : {}) }, again);
+  return pressRow(qc, 'group', holdRow(qc, 'group', shown), { ...(change.add?.length ? { add_member_ids: change.add } : {}), ...(change.remove?.length ? { remove_member_ids: change.remove } : {}) }, again);
 }
 
-/** The description of a group, saved against `from` (the group as it was when the admin began to type): a refusal is a `RowStale` that names the change. */
-export const describeGroup = (qc: QueryClient, from: IamGroup, description: string) =>
+/** The description of a group, saved against `from` (the group held when the admin began to type, with its mark): a refusal is a `RowStale` that names the change. */
+export const describeGroup = (qc: QueryClient, from: Held<IamGroup>, description: string) =>
   pressRow(qc, 'group', from, { description }, 'press Enter to save your text, which stays in the field');
 
 /**
@@ -334,19 +396,20 @@ export const describeGroup = (qc: QueryClient, from: IamGroup, description: stri
  * applies none: the page shows the stored users and a sentence names the ones that changed. The answer's versions
  * go into the cache, so an Undo sends them.
  */
-export async function switchUsers(qc: QueryClient, shown: readonly IamUser[], enabled: boolean): Promise<{ changed: number[]; users: RowRef[] }> {
+export async function switchUsers(qc: QueryClient, held: ReadonlyArray<Held<IamUser>>, enabled: boolean): Promise<{ changed: number[]; users: RowRef[] }> {
+  const shown = held.map((h) => h.row);
   if (shown.some((u) => !u.version)) throw new Refused('The proxy sent a user with no version, so nothing was saved. Reload the page and press again');
   // The versions that the request sent: what the refusal is judged against.
   let sent: readonly IamUser[] = shown;
   try {
     // One turn in the lane of each user: the writes of this page that came before the Disable are answered first.
-    return await inLanes(qc, shown.map((u) => ['user', u.id] as const), async (turns) => {
-      sent = shown.map((u, i) => ({ ...u, version: turns[i].follow(u).version }));
+    return await inLanes(qc, held.map((h) => laneOf('user', h)), async (turns) => {
+      sent = shown.map((u) => ({ ...u, version: turns('user', u.id).follow(u).version }));
       const answer = await setUsersEnabled(sent, enabled);
       const now = new Map(answer.users.map((r) => [r.id, r.version]));
-      sent.forEach((u, i) => {
+      sent.forEach((u) => {
         const next = now.get(u.id);
-        if (next) turns[i].note(u.version, next);
+        if (next) turns('user', u.id).note(u.version, next, { ...u, enabled, version: next });
       });
       qc.setQueryData<IamUser[]>(qk.users.list(), (rows) => rows?.map((r) => (now.has(r.id) ? { ...r, enabled, version: now.get(r.id) as string } : r)));
       return answer;
@@ -376,7 +439,8 @@ export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: 
   let refs: RowRef[] = [];
   try {
     // A turn in the lanes of the user and of its groups: the writes of this page that came before are answered first.
-    return await inLanes(qc, [['user', shown.id], ...(shown.group_ids ?? []).map((id) => ['group', id] as const)], async ([turn]) => {
+    return await inLanes(qc, [laneOf('user', held), ...(shown.group_ids ?? []).map((id) => ['group', id, laneMark(qc, 'group', id)] as const)], async (turns) => {
+      const turn = turns('user', shown.id);
       // Only versions the page shows: with no cached list there is nothing to send.
       groups = qc.getQueryData<IamGroup[]>(qk.groups.list()) ?? [];
       const joined = (shown.group_ids ?? []).map((id) => groups.find((g) => g.id === id));
@@ -413,7 +477,7 @@ export async function duplicateGroup(qc: QueryClient, held: Held<IamGroup>, name
   if (!shown.version) throw new Refused(`The proxy sent the group ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
   let base = shown;
   try {
-    return await inLane(qc, 'group', shown.id, (turn) => {
+    return await inLane(qc, 'group', held, (turn) => {
       base = turn.latest(shown);
       return cloneGroup(turn.follow(refOf(pressOf('group'), shown)), { name, ...(copyMembers ? { copy_members: true } : {}) });
     });
@@ -450,7 +514,7 @@ export const iamRowRead = <N extends keyof IamKinds>(kind: N, row: IamKinds[N]):
 
 /** One IAM row as a list of one, with its version: the write sends the fields that differ from the base row, with If-Match. */
 export function iamRowTarget<N extends keyof IamKinds>(qc: QueryClient, kind: N, id: number): ListTarget<IamKinds[N][], string | null> {
-  const k = KINDS[kind] as unknown as { read: () => Promise<IamKinds[N][]>; save: (qc: QueryClient, row: RowRef, patch: Record<string, unknown>) => Promise<unknown> };
+  const k = KINDS[kind] as unknown as { read: () => Promise<IamKinds[N][]>; save: (qc: QueryClient, held: Held<RowRef>, patch: Record<string, unknown>) => Promise<unknown> };
   return {
     load: async () => {
       const row = (await k.read()).find((r) => r.id === id);
@@ -462,7 +526,7 @@ export function iamRowTarget<N extends keyof IamKinds>(qc: QueryClient, kind: N,
       // A row with no version would be written with `*`: fail closed.
       if (!version) throw new Error(NO_VERSION);
       const patch = Object.fromEntries(Object.keys(next).filter((f) => !META.includes(f) && !same(next[f], base[f])).map((f) => [f, next[f]]));
-      if (Object.keys(patch).length > 0) await checked(() => k.save(qc, { id, version }, patch));
+      if (Object.keys(patch).length > 0) await checked(() => k.save(qc, holdRow(qc, kind, { id, version }), patch));
     },
     same,
   };
@@ -497,9 +561,9 @@ export function permissionsTarget(qc: QueryClient, kind: 'user' | 'group', id: n
     },
     put: async (rules, version) => {
       if (!version) throw new Error(NO_VERSION);
-      const row = { id, version };
+      const held = holdRow(qc, kind, { id, version });
       const permissions = rules.map(ruleOf);
-      await checked<unknown>(() => (kind === 'user' ? saveUser(qc, row, { permissions }) : saveGroup(qc, row, { permissions })));
+      await checked<unknown>(() => (kind === 'user' ? saveUser(qc, held, { permissions }) : saveGroup(qc, held, { permissions })));
     },
     same,
   };

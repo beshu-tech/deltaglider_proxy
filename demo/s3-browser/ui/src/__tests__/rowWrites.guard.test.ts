@@ -6,7 +6,10 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { QueryClient } from '@tanstack/react-query';
 import { expect, test } from 'vitest';
+import type { IamGroup, IamUser } from '../adminApi';
+import { describeGroup, removeRow, saveGroup, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 
 const SRC = join(import.meta.dirname, '..');
 const RAW = /\b(updateUser|updateGroup|updateAuthProvider|updateMappingRule|setUsersEnabled|cloneUser|cloneGroup|deleteUser|deleteGroup|deleteAuthProvider|deleteMappingRule)\b/;
@@ -19,11 +22,33 @@ test('the raw updates of IAM rows are named only in adminApi and rowWrites', () 
   expect(named).toEqual(['queries/rowWrites.ts']);
 });
 
-test('a held row is minted only by useHeldRow: a confirm press never sends a row that a closure kept', () => {
+test('a held row is minted only by useHeldRow and holdRow: a write never sends a row that a closure kept, and every one carries its lane mark', () => {
   const named = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
     .filter((f) => /\.tsx?$/.test(f) && !f.startsWith('__tests__') && !/\.test\.tsx?$/.test(f))
     .filter((f) => /\bmintHeld\b/.test(readFileSync(join(SRC, f), 'utf8')))
     .map((f) => relative('.', f))
     .sort();
-  expect(named).toEqual(['next/heldRow.ts', 'next/useHeldRow.ts']);
+  expect(named).toEqual(['next/heldRow.ts', 'next/useHeldRow.ts', 'queries/rowWrites.ts']);
+});
+
+test('a write takes a held row: a plain row does not type-check', () => {
+  const qc = new QueryClient();
+  const row = { id: 1, version: 'v1' };
+  const [dana, eng] = [{} as IamUser, {} as IamGroup];
+  // Never called: `tsc` is the test, and each line below fails it when the `@ts-expect-error` has no error to expect.
+  const never = () => {
+    // @ts-expect-error a plain row has no lane mark
+    void saveUser(qc, row, {});
+    // @ts-expect-error a plain row has no lane mark
+    void saveGroup(qc, row, {});
+    // @ts-expect-error a plain row has no lane mark
+    void switchRow(qc, 'user', dana, { enabled: true });
+    // @ts-expect-error a plain row has no lane mark
+    void describeGroup(qc, eng, 'text');
+    // @ts-expect-error a plain row has no lane mark
+    void switchUsers(qc, [row], true);
+    // @ts-expect-error a plain row has no lane mark
+    void removeRow(qc, 'user', row);
+  };
+  expect(never).toBeTypeOf('function');
 });

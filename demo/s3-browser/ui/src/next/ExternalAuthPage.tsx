@@ -17,7 +17,7 @@ import { oauthCallbackUrl } from '../oauthCallback';
 import { useAuthProviders } from '../queries/authProviders';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
-import { iamRowRead, iamRowTarget, removeRow, switchRow } from '../queries/rowWrites';
+import { holdRow, iamRowRead, iamRowTarget, laneFor, removeRow, switchRow } from '../queries/rowWrites';
 import { HeldDialog } from './HeldDialog';
 import type { Held } from './heldRow';
 import { useHeldRow } from './useHeldRow';
@@ -92,8 +92,8 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const ruleDialog = useRowDialog<NonNullable<Edit<MappingRule>>>();
   const ruleEdit = ruleDialog.state;
   // Disable and Delete send the row the dialog holds; a refusal holds the stored row.
-  const providerAsk = useHeldRow<AuthProvider, unknown, ProviderAction>();
-  const ruleAsk = useHeldRow<MappingRule>();
+  const providerAsk = useHeldRow<AuthProvider, unknown, ProviderAction>(laneFor(qc, 'provider'));
+  const ruleAsk = useHeldRow<MappingRule>(laneFor(qc, 'rule'));
   const [signInQ, setSignInQ] = useState('');
   const [email, setEmail] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
@@ -158,7 +158,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     void page
       .run(
         async () => {
-          await switchRow(qc, 'provider', p, { enabled: true });
+          await switchRow(qc, 'provider', holdRow(qc, 'provider', p), { enabled: true });
           await refetch();
         },
         { failText: 'The proxy did not enable the provider', retry: () => enable(p) },
@@ -182,7 +182,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   };
   const pressProvider = async (h: Held<AuthProvider>, action: ProviderAction) => {
     try {
-      if (action === 'disable') await switchRow(qc, 'provider', h.row, { enabled: false });
+      if (action === 'disable') await switchRow(qc, 'provider', h, { enabled: false });
       else await removeRow(qc, 'provider', h);
     } finally {
       await refetch();

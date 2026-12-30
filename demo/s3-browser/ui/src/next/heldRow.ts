@@ -3,9 +3,13 @@ import { LINKED_FIELDS } from '../mergeUnits';
 import { Refused } from './retryOffer';
 
 let reads = 0;
-let minter: <R, K>(row: R, version: K) => Held<R, K>;
+let minter: <R, K>(row: R, version: K, mark: Mark | null) => Held<R, K>;
 
-/** The row a confirm press acts on, with the version it sends. Only `useHeldRow` makes one, so a writer that takes it never gets a row a closure kept. */
+declare const markBrand: unique symbol;
+/** Where the row stood in the write lane of its row when it was read (`queries/rowWrites.ts`): its write follows the writes of this page after that point. */
+export type Mark = { readonly [markBrand]: true };
+
+/** The row a confirm press acts on, with the version it sends and the lane mark of its read. Only `useHeldRow` and `holdRow` make one, so a writer that takes it never gets a row a closure kept. */
 export class Held<R, K = unknown> {
   // A private field makes the type nominal: a plain row is no `Held`.
   private constructor(
@@ -13,12 +17,14 @@ export class Held<R, K = unknown> {
     readonly version: K,
     /** Which read this is: a tick holds for this read only. */
     readonly read: number,
+    /** The place in the lane of its row at that read; none for a row with no lane (not an IAM row). */
+    readonly mark: Mark | null,
   ) {}
   get row(): R {
     return this.held;
   }
   static {
-    minter = <R, K>(row: R, version: K) => new Held<R, K>(row, version, ++reads);
+    minter = <R, K>(row: R, version: K, mark: Mark | null) => new Held<R, K>(row, version, ++reads, mark);
   }
 }
 
@@ -50,5 +56,5 @@ export function linkedChanges(links: readonly string[], changed: readonly Change
   return changed.filter((c) => other.has(c.path.split('\u0000')[0]));
 }
 
-/** For `useHeldRow` only (guard `heldRow.guard.test.ts`). */
-export const mintHeld = <R, K>(row: R, version: K): Held<R, K> => minter(row, version);
+/** For `useHeldRow` and `holdRow` only (guard `rowWrites.guard.test.ts`). */
+export const mintHeld = <R, K>(row: R, version: K, mark: Mark | null = null): Held<R, K> => minter(row, version, mark);

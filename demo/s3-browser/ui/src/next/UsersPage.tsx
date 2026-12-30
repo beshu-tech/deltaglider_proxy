@@ -19,7 +19,7 @@ import { useAdminConfig, useIamMode, useSignedInKey } from '../queries/config';
 import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { changeMembers, permissionsRead, permissionsTarget, removeRow, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
+import { changeMembers, holdRow, laneFor, permissionsRead, permissionsTarget, removeRow, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { useCloneUser, useCreateUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { HeldDialog } from './HeldDialog';
@@ -157,8 +157,8 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const phone = useIsNarrow(BREAKPOINT.phone);
   const qc = useQueryClient();
   // Delete and Duplicate send the user the dialog holds; a refusal holds the stored user.
-  const deleting = useHeldRow<IamUser>();
-  const duplicating = useHeldRow<IamUser>();
+  const deleting = useHeldRow<IamUser>(laneFor(qc, 'user'));
+  const duplicating = useHeldRow<IamUser>(laneFor(qc, 'user'));
   // The keys of a copy: shown one time, in the dialog that follows the name.
   const [duplicated, setDuplicated] = useState<CreatedKeys | null>(null);
   const signedInKey = useSignedInKey();
@@ -190,7 +190,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   const setEnabled = async (u: IamUser, enabled: boolean) => {
     try {
-      await switchRow(qc, 'user', u, { enabled });
+      await switchRow(qc, 'user', holdRow(qc, 'user', u), { enabled });
       invalidate();
       toast({ title: `User ${u.name} ${enabled ? 'enabled' : 'disabled'}` });
     } catch (e) {
@@ -486,7 +486,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const setEnabled = async (rows: readonly IamUser[], enabled: boolean, undoable: boolean) => {
     setSwitching(true);
     try {
-      const { changed, users: now } = await switchUsers(qc, rows, enabled);
+      const { changed, users: now } = await switchUsers(qc, rows.map((u) => holdRow(qc, 'user', u)), enabled);
       invalidate();
       if (!undoable) return;
       onSelectedChange(new Set());
@@ -564,7 +564,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const ruleEdit = ruleDialog.state;
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
-  const deleting = useHeldRow<IamUser>();
+  const deleting = useHeldRow<IamUser>(laneFor(qc, 'user'));
   const signedInKey = useSignedInKey();
   const groupNote = useId();
   const page = usePageWrites(onSessionExpired, () => {
@@ -579,7 +579,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     page,
     async (on) => {
       if (!found) return null;
-      await switchRow(qc, 'user', found, { enabled: on });
+      await switchRow(qc, 'user', holdRow(qc, 'user', found), { enabled: on });
       await refresh();
     },
     'The proxy did not change the user',
@@ -607,7 +607,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   // `row` is the user whose rules `perms` was made from.
   const saveRules = async (perms: IamPermission[], row: IamUser = user) => {
     try {
-      await saveUser(qc, row, { permissions: perms });
+      await saveUser(qc, holdRow(qc, 'user', row), { permissions: perms });
     } catch (e) {
       if (isStaleVersion(e)) void refresh();
       throw e;
@@ -694,7 +694,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
 
   const rotate = async (): Promise<string | null> => {
     try {
-      const rotated = await saveUser(qc, user, { secret_access_key: generateSecret() });
+      const rotated = await saveUser(qc, holdRow(qc, 'user', user), { secret_access_key: generateSecret() });
       // The key this browser signs with: sign with the new secret (as the classic form does).
       if (rotated.secret_access_key && getCredentials().accessKeyId === user.access_key_id) setCredentials(rotated.access_key_id, rotated.secret_access_key);
       await refresh();

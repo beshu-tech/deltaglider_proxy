@@ -7,6 +7,8 @@ import { isStaleVersion, memberDelta, type IamGroup, type IamUser } from '../adm
 import { useIamMode } from '../queries/config';
 import CloneNameModal from './CloneNameModal';
 import { useHeldRow } from '../next/useHeldRow';
+import { useQueryClient } from '@tanstack/react-query';
+import { laneFor } from '../queries/rowWrites';
 import { useGroups, useCreateGroup, useUpdateGroup, useDeleteGroup, useCloneGroup } from '../queries/groups';
 import { useUsers } from '../queries/users';
 import { useCardStyles } from './shared-styles';
@@ -53,6 +55,7 @@ interface GroupsPanelProps {
 
 export default function GroupsPanel({ onSessionExpired, onSavingChange, initialGroupId, onGroupSelected, search }: GroupsPanelProps) {
   const colors = useColors();
+  const qc = useQueryClient();
   const { navigate } = useNavigation();
   // URL deep-link: ?group=<id> pre-selects a group on direct load and is kept
   // in sync on every selection change (replace, not push, to avoid history
@@ -176,7 +179,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
   };
 
   // The group the dialog holds: each press sends its version; a refusal holds the stored group.
-  const cloning = useHeldRow<IamGroup>();
+  const cloning = useHeldRow<IamGroup>(laneFor(qc, 'group'));
   const askClone = async (group: IamGroup) => {
     if (await confirmDiscardEdits(IAM_DIRTY_KEYS.groups)) cloning.open(group, group.version);
   };

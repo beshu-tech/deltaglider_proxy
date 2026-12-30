@@ -23,7 +23,7 @@ import type { RowRef } from '../adminApi';
 import type { IamPermission } from '../adminApi';
 import type { Held } from '../next/heldRow';
 import { qk } from './keys';
-import { deleteRowRef, duplicateGroup, saveGroup } from './rowWrites';
+import { holdRow, deleteRowRef, duplicateGroup, saveGroup } from './rowWrites';
 import { useInvalidateIamLists } from './users';
 
 export function useGroups(opts?: { enabled?: boolean }) {
@@ -59,7 +59,7 @@ export function useUpdateGroup() {
   const qc = useQueryClient();
   const invalidate = useInvalidateIamLists();
   return useMutation<IamGroup, Error, UpdateGroupVars>({
-    mutationFn: ({ row, patch }) => saveGroup(qc, row, patch),
+    mutationFn: ({ row, patch }) => saveGroup(qc, holdRow(qc, 'group', row), patch),
     // Also after a refusal: a stale row must be read again.
     onSettled: invalidate,
   });

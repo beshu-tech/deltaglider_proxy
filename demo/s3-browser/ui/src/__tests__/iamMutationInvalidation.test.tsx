@@ -12,7 +12,8 @@ import { useCreateUser, useDeleteUser, useCloneUser, useUpdateUser } from '../qu
 import { useCloneGroup, useCreateGroup, useDeleteGroup, useUpdateGroup } from '../queries/groups';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery } from '../test/render';
-import { mintHeld } from '../next/heldRow';
+import { QueryClient } from '@tanstack/react-query';
+import { holdRow } from '../queries/rowWrites';
 
 const USERS = JSON.stringify(qk.users.list());
 const GROUPS = JSON.stringify(qk.groups.list());
@@ -57,11 +58,11 @@ describe('the query keys each IAM mutation invalidates', () => {
     // The groups list shows member ids: the user leaves its groups.
     ['delete user', () => useDeleteUser(), { id: 1, version: 'v1' }, BOTH],
     // A clone can copy the group memberships.
-    ['clone user', () => useCloneUser(), { user: mintHeld(USER, USER.version), name: 'y' }, BOTH],
+    ['clone user', () => useCloneUser(), { user: holdRow(new QueryClient(), 'user', USER), name: 'y' }, BOTH],
     ['create group', () => useCreateGroup(), { name: 'x', permissions: [] }, BOTH],
     ['update group', () => useUpdateGroup(), { row: { id: 1, version: 'v1' }, patch: { name: 'x' } }, BOTH],
     ['delete group', () => useDeleteGroup(), { id: 1, version: 'v1' }, BOTH],
-    ['clone group', () => useCloneGroup(), { group: mintHeld({ ...GROUP, id: 1 }, GROUP.version), name: 'y', copyMembers: true }, BOTH],
+    ['clone group', () => useCloneGroup(), { group: holdRow(new QueryClient(), 'group', { ...GROUP, id: 1 }), name: 'y', copyMembers: true }, BOTH],
   ] as const)('%s', async (_name, useHook, vars, expected) => {
     expect(await invalidatedBy(useHook as never, vars)).toEqual([...expected].sort());
   });

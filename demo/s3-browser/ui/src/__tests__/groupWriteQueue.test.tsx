@@ -157,7 +157,7 @@ test('user list: Duplicate User shows its result only after the groups list is r
   expect(await screen.findByRole('dialog', { name: 'User Duplicated' })).toBeInTheDocument();
 });
 
-test('group page: a write queued behind another one and refused after the page was left shows its line in the global toast', async () => {
+test('group page: a refusal of a queued write that ends after the page was left shows its line in the global toast (pins the route of the line; no fix)', async () => {
   const user = userEvent.setup();
   const WIDER = [{ id: 9, effect: 'Allow', actions: ['*'], resources: ['*'] }];
   let release!: () => void;

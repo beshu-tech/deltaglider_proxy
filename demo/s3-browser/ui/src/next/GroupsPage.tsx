@@ -11,7 +11,7 @@ import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { iamRowRead, iamRowTarget, membersMoved, permissionsRead, permissionsTarget, ruleOf, changeMembers, describeGroup, removeRow } from '../queries/rowWrites';
+import { holdRow, iamRowRead, iamRowTarget, laneFor, membersMoved, permissionsRead, permissionsTarget, ruleOf, changeMembers, describeGroup, removeRow } from '../queries/rowWrites';
 import { HeldDialog } from './HeldDialog';
 import { RowStale, type Held } from './heldRow';
 import { useHeldRow, type HeldRow } from './useHeldRow';
@@ -126,8 +126,8 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
   useSessionExpiredOn(groups.error, onSessionExpired);
   const phone = useIsNarrow(BREAKPOINT.phone);
   // Delete and Duplicate send the group the dialog holds; a refusal holds the stored group.
-  const deleting = useHeldRow<IamGroup>();
-  const duplicating = useHeldRow<IamGroup>();
+  const deleting = useHeldRow<IamGroup>(laneFor(qc, 'group'));
+  const duplicating = useHeldRow<IamGroup>(laneFor(qc, 'group'));
   const copyGroup = useCloneGroup();
   const { q, sort } = parseGroupsQuery(search);
   const all = useMemo(() => groups.data ?? [], [groups.data]);
@@ -335,7 +335,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const [adding, setAdding] = useState(false);
   const renameDialog = useRowDialog<{ edit: EditBase<IamGroup, string | null> }>();
   const renaming = renameDialog.state;
-  const deleting = useHeldRow<IamGroup>();
+  const deleting = useHeldRow<IamGroup>(laneFor(qc, 'group'));
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
   const [memberQ, setMemberQ] = useState('');
   const memberNote = useId();
@@ -346,8 +346,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const group = byName ?? groups.data?.find((g) => g.id === groupId.current);
   // The name this page gave the group itself: its own rename is no news.
   const ownName = useRef<string | null>(null);
-  // The group as it was when the user began to type; a refusal moves it to the stored group.
-  const described = useRef<IamGroup | null>(null);
+  // The group as it was when the user began to type, marked in its write lane; a refusal moves it to the stored group.
+  const described = useRef<Held<IamGroup> | null>(null);
   // The text of a save that a stale version refused: the field shows it again.
   const refused = useRef<string | null>(null);
   const describing = useRef<Promise<unknown>>(Promise.resolve());
@@ -358,18 +358,18 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       if (!group) return null;
       // One save at a time: the next one goes on from the result of this one.
       const save = describing.current.then(async () => {
-        const from = described.current ?? group;
+        const from = described.current ?? holdRow(qc, 'group', group);
         try {
           await describeGroup(qc, from, text);
         } catch (e) {
           if (e instanceof RowStale && e.fresh) {
             refused.current = text;
-            if (described.current?.version === from.version) described.current = e.fresh.row as IamGroup;
+            if (described.current === from) described.current = holdRow(qc, 'group', e.fresh.row as IamGroup);
           }
           throw e;
         }
-        const saved = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((g) => g.id === from.id);
-        if (saved && described.current?.version === from.version) described.current = saved;
+        const saved = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((g) => g.id === from.row.id);
+        if (saved && described.current === from) described.current = holdRow(qc, 'group', saved);
       });
       describing.current = save.catch(() => undefined);
       try {
@@ -516,7 +516,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       </header>
 
       <BoxedGroup level={2} title="Group">
-        <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = group; }} takeRefused={() => { const t = refused.current; refused.current = null; return t; }} isDisabled={readOnly} />
+        <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = holdRow(qc, 'group', group); }} takeRefused={() => { const t = refused.current; refused.current = null; return t; }} isDisabled={readOnly} />
         {!readOnly && <ActionRow label="Rename Group…" onPress={() => { const edit = openRow(iamRowRead('group', group), byId(group.id), {}); if (edit) renameDialog.open({ edit }); }} />}
       </BoxedGroup>
 

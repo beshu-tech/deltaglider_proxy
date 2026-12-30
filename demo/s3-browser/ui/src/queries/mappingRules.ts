@@ -16,7 +16,7 @@ import {
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
-import { deleteRowRef, saveMappingRule } from './rowWrites';
+import { holdRow, deleteRowRef, saveMappingRule } from './rowWrites';
 
 export function useGroupMappingRules() {
   return useQuery({
@@ -52,7 +52,7 @@ export function useUpdateMappingRule() {
   const qc = useQueryClient();
   const invalidate = useInvalidateMappingRules();
   return useMutation<MappingRule, Error, UpdateMappingRuleVars>({
-    mutationFn: ({ row, patch }) => saveMappingRule(qc, row, patch),
+    mutationFn: ({ row, patch }) => saveMappingRule(qc, holdRow(qc, 'rule', row), patch),
     // Also after a refusal: a stale row must be read again.
     onSettled: invalidate,
   });

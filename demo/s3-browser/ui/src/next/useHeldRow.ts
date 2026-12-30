@@ -1,6 +1,6 @@
 // THE state of a confirm dialog on a row: the held row, its ticks, and the press.
 import { useRef, useState } from 'react';
-import { linkedChanges, mintHeld, RowStale, type Change, type Held } from './heldRow';
+import { linkedChanges, mintHeld, RowStale, type Change, type Held, type Mark } from './heldRow';
 
 const TICK_FIRST = 'Tick each change of the other admin that goes with yours, then press again';
 
@@ -21,8 +21,11 @@ export interface PressOptions {
   fail: (e: unknown) => string | null;
 }
 
-/** THE state of a confirm dialog on a row: each press sends the held row; a refusal holds the stored row and answers the line. */
-export function useHeldRow<R, K = unknown, A = void>() {
+/**
+ * THE state of a confirm dialog on a row: each press sends the held row; a refusal holds the stored row and answers the line.
+ * `lane` marks each read of the row in its write lane (an IAM row), so the press follows the writes of the page that came after the read.
+ */
+export function useHeldRow<R, K = unknown, A = void>(lane?: (row: R) => Mark) {
   const [state, setState] = useState<HeldState<R, K, A> | null>(null);
   const live = useRef<HeldState<R, K, A> | null>(null);
   const session = useRef(0);
@@ -32,7 +35,7 @@ export function useHeldRow<R, K = unknown, A = void>() {
   };
   const open = (row: R, version: K, action: A) => {
     session.current += 1;
-    put({ held: mintHeld(row, version), action, ticks: [], ticked: [] });
+    put({ held: mintHeld(row, version, lane?.(row) ?? null), action, ticks: [], ticked: [] });
   };
   const close = () => {
     session.current += 1;
@@ -61,7 +64,7 @@ export function useHeldRow<R, K = unknown, A = void>() {
         return null;
       }
       const ticks = linkedChanges(opts.links ?? [], stale.changed);
-      put({ held: mintHeld(stale.fresh.row, stale.fresh.version), action: now.action, ticks, ticked: [] });
+      put({ held: mintHeld(stale.fresh.row, stale.fresh.version, lane?.(stale.fresh.row) ?? null), action: now.action, ticks, ticked: [] });
       return ticks.length > 0 ? `${stale.message}. ${TICK_FIRST}` : stale.message;
     }
   };

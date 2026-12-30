@@ -16,7 +16,7 @@ import {
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
-import { deleteRowRef, saveAuthProvider } from './rowWrites';
+import { holdRow, deleteRowRef, saveAuthProvider } from './rowWrites';
 
 export function useAuthProviders() {
   return useQuery({
@@ -52,7 +52,7 @@ export function useUpdateAuthProvider() {
   const qc = useQueryClient();
   const invalidate = useInvalidateAuthProviders();
   return useMutation<AuthProvider, Error, UpdateAuthProviderVars>({
-    mutationFn: ({ row, patch }) => saveAuthProvider(qc, row, patch),
+    mutationFn: ({ row, patch }) => saveAuthProvider(qc, holdRow(qc, 'provider', row), patch),
     // Also after a refusal: a stale row must be read again.
     onSettled: invalidate,
   });
