@@ -19,7 +19,7 @@ async function refusedSave(printsOf?: (version: string) => Promise<Prints>) {
   // The dialog shows the row of the rebase, with the form values that you typed kept.
   const next = PROVIDER_FORM.rowOf(PROVIDER_FORM.formOf(r.edit.shown as never, form), r.edit.from as never) as unknown as P;
   const ticks = judgeEdit(r.edit, next, [], PROVIDER_MERGE).pending.map((c) => c.label);
-  return { text: r.text, ticks };
+  return { text: r.text ?? '', ticks };
 }
 
 describe('R53-3 Edit Provider: the sentence under the ticks and the tick lines name the same fields, in plain words', () => {

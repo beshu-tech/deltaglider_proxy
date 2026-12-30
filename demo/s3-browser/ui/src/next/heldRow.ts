@@ -15,8 +15,12 @@ export class RowRead {
     readonly tag: string,
     readonly mark: Mark,
   ) {}
-  /** The same stored version: the marks may differ. */
+  /** The same read: the same stored version and the same mark. A newer read of the same version is another base. */
   sameVersion(other: unknown): boolean {
+    return other instanceof RowRead && other.tag === this.tag && other.mark === this.mark;
+  }
+  /** The same stored version; the marks may differ. */
+  sameTag(other: unknown): boolean {
     return other instanceof RowRead && other.tag === this.tag;
   }
 }

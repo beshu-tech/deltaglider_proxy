@@ -345,6 +345,8 @@ export function changedSecrets(before: Prints, after: Prints): ReadonlySet<strin
 }
 
 const sameVersion = (a: unknown, b: unknown) => (a instanceof SectionRead && b instanceof SectionRead ? a.sameVersion(b) : a instanceof RowRead ? a.sameVersion(b) : a === b);
+/** The same stored version, whichever read gave it (an IAM row's lane mark may differ). */
+const sameStoredVersion = (a: unknown, b: unknown) => (a instanceof RowRead ? a.sameTag(b) : sameVersion(a, b));
 let reads = 0;
 
 /** Where the row of a dialog is in a read: its index, or -1 (removed). `prev`: the base the dialog holds now. */
@@ -399,6 +401,11 @@ export class RowBase<R extends object, K = unknown> {
   /** Nothing moved: the same version and the same list. */
   sameAs(other: RowBase<R, K>): boolean {
     return sameVersion(this.list.version, other.list.version) && same(this.list.value, other.list.value);
+  }
+
+  /** The same stored version and list, maybe from a newer read. */
+  sameStored(other: RowBase<R, K>): boolean {
+    return sameStoredVersion(this.list.version, other.list.version) && same(this.list.value, other.list.value);
   }
 
   /** `list` of the same version with this row replaced by `row`, at its index (its place is the server's). */
@@ -470,10 +477,10 @@ export function editWrite<R extends object, K>(edit: EditBase<R, K>, draft: R, t
   return { base: edit.base, merged: j.merge.merged };
 }
 
-/** The dialog's next edit after a refused save, and the sentence to show. */
+/** The dialog's next edit after a refused save, and the sentence to show (null: nothing moved, only the read is newer). */
 export interface Rebase<R extends object, K> {
   edit: EditBase<R, K>;
-  text: string;
+  text: string | null;
 }
 
 export interface RebaseOptions<R, K> extends MergeOptions {
@@ -504,6 +511,8 @@ export async function rebaseOnto<R extends object, K>(
   const base = RowBase.of(fresh as Versioned<R[], K>, edit.origin.locate, opts.printsOf, edit.base ?? edit.origin);
   if (base === null) return { edit, text: `The ${noun}${name} was removed by another admin, so nothing was saved` };
   if (edit.base && base.sameAs(edit.base)) return null;
+  // The same stored row in a newer read: the dialog takes it, so its next save walks from the newer mark.
+  if (edit.base && base.sameStored(edit.base)) return { edit: { ...edit, base }, text: null };
   const [before, after] = await Promise.all([edit.origin.prints, base.prints]);
   const secretsChanged = changedSecrets(before, after);
   const m = mergeEdit(edit.from, base.row, draft, { ...opts, secretsChanged, mixed: edit.mixed });
@@ -565,7 +574,7 @@ export async function saveRow<R extends object, K>(how: RowWrite<R, K>, edit: Ed
     if (!again && (e instanceof ListChangedError || e instanceof EditGoneError)) throw new Error(`${how.changed}. Your changes are kept: save again`, { cause: e });
     if (!again) throw e;
     rebased(again.edit);
-    throw new Error(again.text, { cause: e });
+    throw new Error(again.text ?? `${how.changed}. Your changes are kept: save again`, { cause: e });
   }
 }
 

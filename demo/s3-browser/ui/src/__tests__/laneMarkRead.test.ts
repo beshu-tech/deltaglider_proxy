@@ -2,7 +2,9 @@
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, expect, test } from 'vitest';
 import { getGroups, type IamGroup, type IamUser } from '../adminApi';
-import { RowStale } from '../next/heldRow';
+import { RowStale, type RowRead } from '../next/heldRow';
+import { bySlot, openRow, saveRow, type EditBase, type RowWrite } from '../next/settingWrite';
+import type { RuleRow } from '../next/usersView';
 import { qk } from '../queries/keys';
 import { changeMembers, describeGroup, holdRow, iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, saveUser, staleChange, switchRow, switchUsers } from '../queries/rowWrites';
 import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
@@ -110,7 +112,7 @@ test('a rule dialog read before two writes of the page saves after them', async 
   expect(group).toMatchObject({ description: 'x', member_ids: [], permissions: [{ actions: ['read'] }] });
 });
 
-test('a rule dialog that loads while a write of the page runs follows it when the read missed it', async () => {
+test('a rule dialog that loads while a write of the page runs, then another write ends: the save follows both when the read missed the first', async () => {
   const qc = seeded();
   const release = slowRead(http);
   const target = permissionsTarget(qc, 'group', 1);
@@ -118,8 +120,60 @@ test('a rule dialog that loads while a write of the page runs follows it when th
   await changeMembers(qc, 1, { remove: [3] });
   release();
   const read = await loading;
+  await describeGroup(qc, holdRow(qc, 'group', cached(qc)), 'x');
   await target.put([{ id: 0, effect: 'Allow', actions: ['read'], resources: ['*'] }], read.version, read.value);
-  expect(group).toMatchObject({ member_ids: [], permissions: [{ actions: ['read'] }] });
+  expect(group).toMatchObject({ description: 'x', member_ids: [], permissions: [{ actions: ['read'] }] });
+});
+
+/** dana with one rule, as a rule dialog of the page opened on her just before the page's Disable of her ran. */
+const danaDialog = async () => {
+  const uver = (u: IamUser) => `uh:${u.enabled}:${JSON.stringify(u.permissions.map((p) => p.actions))}`;
+  const state = { user: { id: 4, name: 'dana', access_key_id: 'AK4', enabled: true, created_at: '', permissions: [{ id: 1, effect: 'Allow', actions: ['read'], resources: ['*'] }], group_ids: [], version: '' } as IamUser };
+  const set = (next: Partial<IamUser>) => {
+    state.user = { ...state.user, ...next };
+    state.user.version = uver(state.user);
+  };
+  set({});
+  http.on('PUT', `${USERS}/4`, (req) => {
+    if (req.headers['if-match'] !== `"${state.user.version}"`) return STALE();
+    set(req.body as Partial<IamUser>);
+    return json(state.user);
+  });
+  http.on('GET', USERS, () => json([state.user]));
+  const qc = new QueryClient();
+  qc.setQueryData(qk.users.list(), [state.user]);
+  const how: RowWrite<RuleRow, RowRead | null> = { target: permissionsTarget(qc, 'user', 4), noun: 'rule', changed: 'It changed' };
+  const dialog = { edit: openRow(permissionsRead(qc, 'user', state.user), bySlot(0), {}) as EditBase<RuleRow, RowRead | null> };
+  const shown = state.user.version;
+  await switchRow(qc, 'user', holdRow(qc, 'user', qc.getQueryData<IamUser[]>(qk.users.list())![0]), { enabled: false });
+  const disabled = state.user.version;
+  const draft = { ...dialog.edit.origin.row, actions: ['read', 'write'] };
+  const save = () =>
+    saveRow(how, dialog.edit, draft, [], (next) => {
+      dialog.edit = next;
+    }).then(
+      () => 'saved',
+      (e: Error) => e.message,
+    );
+  return { state, set, save, shown, disabled, ifMatches: () => http.callsTo('PUT', `${USERS}/4`).map((c) => c.headers['if-match']) };
+};
+
+test('another admin reverts a write of the page that a dialog follows: the refusal read is the next base, so the next save goes through', async () => {
+  const d = await danaDialog();
+  d.set({ enabled: true });
+  expect(await d.save()).toBe('It changed. Your changes are kept: save again');
+  expect(await d.save()).toBe('saved');
+  expect(d.state.user).toMatchObject({ enabled: true, permissions: [{ actions: ['read', 'write'] }] });
+  expect(d.ifMatches().slice(1)).toEqual([`"${d.disabled}"`, `"${d.shown}"`]);
+});
+
+test('another admin reverts a write of the page that a dialog follows, then writes it back: the next save is refused', async () => {
+  const d = await danaDialog();
+  d.set({ enabled: true });
+  expect(await d.save()).toBe('It changed. Your changes are kept: save again');
+  d.set({ enabled: false });
+  expect(await d.save()).not.toBe('saved');
+  expect(d.state.user).toMatchObject({ enabled: false, permissions: [{ actions: ['read'] }] });
 });
 
 test('a bulk Disable behind a permissions save of the page, then a press refused for a rename: the line names only the rename', async () => {
