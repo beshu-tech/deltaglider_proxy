@@ -383,14 +383,16 @@ function refOf(k: Press, shown: Shown): RowRef {
 }
 
 /** THE refusal of a row press: the stored rows go on the page, and a `RowStale` with the stored row names what changed. */
-async function refusedRow(qc: QueryClient, k: Press, shown: Shown, again: string): Promise<never> {
+async function refusedRow(qc: QueryClient, k: Press, shown: Shown, again: string, deleted?: { moved: string }): Promise<never> {
   const rows = await afterRefusal(qc, k.read, k.key);
   const fresh = rows?.find((r) => r.id === shown.id);
   const name = nameOf(shown);
   if (rows && !fresh) throw new RowStale(`The ${k.noun}${name ? ` ${name}` : ''} was deleted by another admin, so nothing was saved`, null);
   const now = fresh ? { row: fresh, version: fresh.version } : { row: shown, version: shown.version };
   const userName = await memberNames(qc, shown, fresh);
-  throw new RowStale(`Another admin changed ${changedRow(k.noun, shown, fresh, userName)} after this page showed it, so nothing was saved. ${nowText(rows, k.noun, again)}`, now, fresh ? changedFields(k.noun, shown, fresh, userName) : []);
+  // A refused delete names every row its next press sends that the page did not show before.
+  const too = deleted?.moved ? ` What goes with it changed too: ${deleted.moved}.` : '';
+  throw new RowStale(`Another admin changed ${changedRow(k.noun, shown, fresh, userName)} after this page showed it, so nothing was ${deleted ? 'deleted' : 'saved'}.${too} ${nowText(rows, k.noun, again)}`, now, fresh ? changedFields(k.noun, shown, fresh, userName) : []);
 }
 
 type Removable = { user: IamUser; group: IamGroup; provider: AuthProvider; rule: MappingRule };
@@ -467,8 +469,9 @@ async function deleteInLanes(qc: QueryClient, kind: keyof Removable, held: Laned
 
 const AGAIN_DELETE = 'press Delete again';
 
-/** After a refused delete: the lists read again; when the row did not change, the stored row and the line that names how the rows going with it changed, else null. */
-async function cascadeRefusal(qc: QueryClient, kind: keyof Removable, sent: DeleteSent): Promise<{ fresh: Shown; text: string } | null> {
+/** After a refused delete, the lists read again: `rows` when only the rows going with it changed (the line names them), `row` when the row changed too (`moved` names the rows' change, '' for none), null for no cascade. */
+type CascadeRefusal = { readonly changed: 'rows'; readonly fresh: Shown; readonly text: string } | { readonly changed: 'row'; readonly moved: string };
+async function cascadeRefusal(qc: QueryClient, kind: keyof Removable, sent: DeleteSent): Promise<CascadeRefusal | null> {
   const k = pressOf(kind);
   const shown = sent.base;
   const rows = await afterRefusal(qc, k.read, k.key);
@@ -477,13 +480,13 @@ async function cascadeRefusal(qc: QueryClient, kind: keyof Removable, sent: Dele
   const lists = CASCADE_LISTS[kind];
   // Read the lists also when the row changed: the next press then names the stored rows.
   const read = await Promise.all(lists.map((l) => afterRefusal<unknown>(qc, CASCADE_SOURCES[l].read as () => Promise<unknown[]>, CASCADE_SOURCES[l].key)));
-  if (fresh.version !== shown.version) return null;
   const now = cascadeOf(kind, shown.id, { ...cachedLists(qc), ...Object.fromEntries(lists.flatMap((l, i) => (read[i] ? [[l, read[i]]] : []))) });
   const moved = now ? cascadeMoved(sent.cascade, now, qc.getQueryData<AuthProvider[]>(qk.authProviders.list()) ?? []) : '';
+  if (fresh.version !== shown.version) return { changed: 'row', moved };
   const name = nameOf(shown);
   const what = moved ? `Another admin changed what goes with the ${k.noun}${name ? ` ${name}` : ''}: ${moved}` : `The rows that go with the ${k.noun}${name ? ` ${name}` : ''} changed after this page showed them`;
   const again = read.every(Boolean) ? `The page shows them now: ${AGAIN_DELETE}` : `The page could not read them: reload the page, check them, and ${AGAIN_DELETE}`;
-  return { fresh, text: `${what}, so nothing was deleted. ${again}` };
+  return { changed: 'rows', fresh, text: `${what}, so nothing was deleted. ${again}` };
 }
 
 /** THE delete of a held IAM row with the rows that go with it; a refusal holds the stored row and names what changed. Answers those rows. */
@@ -493,9 +496,9 @@ export async function removeRow<N extends keyof Removable>(qc: QueryClient, kind
     return await deleteInLanes(qc, kind, held, sent);
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
-    const moved = await cascadeRefusal(qc, kind, sent);
-    if (!moved) return refusedRow(qc, pressOf(kind), sent.base, AGAIN_DELETE);
-    throw new RowStale(moved.text, { row: moved.fresh, version: moved.fresh.version });
+    const refusal = await cascadeRefusal(qc, kind, sent);
+    if (refusal?.changed === 'rows') throw new RowStale(refusal.text, { row: refusal.fresh, version: refusal.fresh.version });
+    return refusedRow(qc, pressOf(kind), sent.base, AGAIN_DELETE, { moved: refusal?.moved ?? '' });
   }
 }
 
@@ -518,8 +521,8 @@ export async function deleteRowRef(qc: QueryClient, kind: keyof Removable, { con
     return await deleteInLanes(qc, kind, holdRow(qc, kind, row as unknown as Shown), sent, named);
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
-    const moved = await cascadeRefusal(qc, kind, sent);
-    throw moved ? new Refused(moved.text) : e;
+    const refusal = await cascadeRefusal(qc, kind, sent);
+    throw refusal?.changed === 'rows' ? new Refused(refusal.text) : e;
   }
 }
 

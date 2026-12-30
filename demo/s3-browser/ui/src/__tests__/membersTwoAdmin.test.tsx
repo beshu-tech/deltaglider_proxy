@@ -105,7 +105,7 @@ test('group page: Delete Group after another admin added a member is refused, th
   expect(within(dialog).getByText(/The group has no members/)).toBeInTheDocument();
   store.group = { ...store.group, member_ids: [4], version: 'gx1' };
   await user.click(within(dialog).getByRole('button', { name: 'Delete Group' }));
-  expect(await within(dialog).findByText(/Another admin changed the group engineering \(members: dana joined\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the group engineering \(members: dana joined\) after this page showed it, so nothing was deleted/)).toBeInTheDocument();
   expect(within(dialog).getByText(/Its 1 member loses the rules of this group/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Delete Group' }));
   await waitFor(() => expect(http.callsTo('DELETE', `${GROUPS}/1`)).toHaveLength(2));

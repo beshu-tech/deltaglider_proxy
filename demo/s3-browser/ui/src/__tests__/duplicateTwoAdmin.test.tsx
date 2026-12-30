@@ -173,7 +173,7 @@ test('R51-1: Delete User after another admin changed the user names it, and the 
   const dialog = await screen.findByRole('alertdialog', { name: 'Delete User dana?' });
   store.users = [CI, { ...DANA, enabled: false, version: 'u4x' }];
   await user.click(within(dialog).getByRole('button', { name: 'Delete User' }));
-  expect(await within(dialog).findByText(/Another admin changed the user dana \(enabled\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the user dana \(enabled\) after this page showed it, so nothing was deleted/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Delete User' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   expect(http.callsTo('DELETE', `${USERS}/4`).map((c) => c.headers['if-match'])).toEqual(['"u4"', '"u4x"']);

@@ -222,7 +222,35 @@ test('another admin changes the group and adds a rule: the refusal reads both, s
   rules.push({ id: 11, provider_id: 2, priority: 0, match_type: 'email_exact', match_field: 'email', match_value: 'eve@example.com', group_id: 1, created_at: '', version: 'r:11:eve@example.com:1' });
   const err = await removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1))).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(RowStale);
+  // The second press sends rule 11, so this refusal names it.
+  expect((err as RowStale).message).toMatch(/^Another admin changed the group eng \(members: dana left\) after this page showed it, so nothing was deleted\. What goes with it changed too: .*eve@example\.com/);
   await removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)));
   expect(sentBody(/groups\/1$/)[1]).toEqual({ mapping_rules: [{ id: 10, version: 'r:10:example.com:1' }, { id: 11, version: 'r:11:eve@example.com:1' }] });
   expect(groups).toEqual([]);
+});
+
+test('another admin switches the user off and adds a sign-in link: the refusal names the link the second press sends', async () => {
+  const qc = seeded();
+  users[0].enabled = false;
+  users[0].version = uv(users[0]);
+  links.push({ id: 21, user_id: 4, provider_id: 2, external_sub: 's-21', email: 'eve@example.com', created_at: '' });
+  const err = await removeRow(qc, 'user', holdRow(qc, 'user', cached<IamUser>(qc, qk.users.list(), 4))).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(RowStale);
+  expect((err as RowStale).message).toMatch(/so nothing was deleted\. What goes with it changed too: .*eve@example\.com/);
+  await removeRow(qc, 'user', holdRow(qc, 'user', cached<IamUser>(qc, qk.users.list(), 4)));
+  expect(sentBody(/users\/4$/)[1]).toEqual({ groups: [1], identities: [20, 21] });
+  expect(users).toEqual([]);
+});
+
+test('another admin switches the provider off and adds a rule: the refusal names the rule the second press sends', async () => {
+  const qc = seeded();
+  providers[0].enabled = false;
+  providers[0].version = pv(providers[0]);
+  rules.push({ id: 11, provider_id: 2, priority: 0, match_type: 'email_exact', match_field: 'email', match_value: 'eve@example.com', group_id: 1, created_at: '', version: 'r:11:eve@example.com:1' });
+  const err = await removeRow(qc, 'provider', holdRow(qc, 'provider', cached<AuthProvider>(qc, qk.authProviders.list(), 2))).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(RowStale);
+  expect((err as RowStale).message).toMatch(/so nothing was deleted\. What goes with it changed too: .*eve@example\.com/);
+  await removeRow(qc, 'provider', holdRow(qc, 'provider', cached<AuthProvider>(qc, qk.authProviders.list(), 2)));
+  expect(sentBody(/providers\/2$/)[1]).toEqual({ mapping_rules: [{ id: 10, version: 'r:10:example.com:1' }, { id: 11, version: 'r:11:eve@example.com:1' }], identities: [20] });
+  expect(providers).toEqual([]);
 });
