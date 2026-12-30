@@ -10,7 +10,7 @@ export interface IamGroup {
   permissions: IamPermission[];
   member_ids: number[];
   created_at: string;
-  /** Moves with every change of the row; a write sends it back (see RowRef). */
+  /** Moves with every change of the row, its members included; a write sends it back (see RowRef). */
   version: string;
 }
 
@@ -62,8 +62,8 @@ export async function createGroup(req: CreateGroupRequest): Promise<IamGroup> {
   return adminJson('/api/admin/groups', { method: 'POST', body: req });
 }
 
-/** Copy the group the page shows; `member_ids`, when sent, must be the members the page shows, and the copy gets them. */
-export async function cloneGroup(row: RowRef, req: { name?: string; member_ids?: number[] } = {}): Promise<IamGroup> {
+/** Copy the group the page shows; with `copy_members` the copy gets its members (the version covers them). */
+export async function cloneGroup(row: RowRef, req: { name?: string; copy_members?: boolean } = {}): Promise<IamGroup> {
   return adminJson(`/api/admin/groups/${row.id}/clone`, { method: 'POST', body: req, headers: ifMatch(row) });
 }
 

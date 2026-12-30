@@ -1187,7 +1187,7 @@ async fn groups_crud_members_clone_and_errors() {
             .send()
     };
     let (code, c) = json_of(
-        clone(gid, &team, json!({ "member_ids": [alice_id] }))
+        clone(gid, &team, json!({ "copy_members": true }))
             .await
             .unwrap(),
     )
@@ -1205,18 +1205,28 @@ async fn groups_crud_members_clone_and_errors() {
     // Members.
     let bob = create_user(&admin, &ep, "g-bob", json!([])).await;
     let bob_id = bob["id"].as_i64().unwrap();
-    let team_version = row_if_match(&admin, &ep, "groups", gid).await;
-    let add = |uid: i64| {
+    let add = |uid: i64, version: String| {
         admin
             .post(format!("{ep}/_/api/admin/groups/{gid}/members"))
-            .header("if-match", &team_version)
+            .header("if-match", version)
             .json(&json!({ "user_id": uid }))
             .send()
     };
-    assert_eq!(add(bob_id).await.unwrap().status(), StatusCode::OK);
+    let (code, added) = json_of(
+        add(bob_id, row_if_match(&admin, &ep, "groups", gid).await)
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{added}");
+    let team_version = format!("\"{}\"", added["version"].as_str().unwrap());
+    assert_eq!(team_version, row_if_match(&admin, &ep, "groups", gid).await);
     // A member or group that does not exist is the caller's 404 (the
     // DB's FOREIGN KEY check), not a 400 or a 500.
-    assert_eq!(add(999_999).await.unwrap().status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        add(999_999, team_version.clone()).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
     let code = admin
         .post(format!("{ep}/_/api/admin/groups/999999/members"))
         .header("if-match", "*")
@@ -1250,14 +1260,17 @@ async fn groups_crud_members_clone_and_errors() {
         .collect();
     members.sort();
     assert_eq!(members, [alice_id, bob_id]);
-    let code = admin
-        .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{bob_id}"))
-        .header("if-match", &team_version)
-        .send()
-        .await
-        .unwrap()
-        .status();
-    assert_eq!(code, StatusCode::NO_CONTENT);
+    let (code, removed) = json_of(
+        admin
+            .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{bob_id}"))
+            .header("if-match", &team_version)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{removed}");
+    assert_eq!(removed["member_ids"], json!([alice_id]), "{removed}");
     assert_audited(&admin, &ep, "remove_member", "g-bob").await;
 
     // Delete.
@@ -1750,14 +1763,17 @@ async fn group_edit_keeps_a_member_change_that_another_writer_made() {
     let gid = g["id"].as_i64().unwrap();
     // The form reads [dana, bob]. Another writer then removes dana and adds carol.
     let other = row_if_match(&admin, &ep, "groups", gid).await;
-    let code = admin
-        .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{dana}"))
-        .header("if-match", &other)
-        .send()
-        .await
-        .unwrap()
-        .status();
-    assert_eq!(code, StatusCode::NO_CONTENT);
+    let (code, v) = json_of(
+        admin
+            .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{dana}"))
+            .header("if-match", &other)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let other = format!("\"{}\"", v["version"].as_str().unwrap());
     let code = admin
         .post(format!("{ep}/_/api/admin/groups/{gid}/members"))
         .header("if-match", &other)
@@ -3947,7 +3963,7 @@ async fn a_group_copy_against_a_changed_source_or_member_set_is_refused() {
     assert!(stale(&got), "stale source: {got:?}");
     let shown = row_if_match(&admin, &ep, "groups", eng).await;
 
-    // Another admin adds mallory (no change of the group version): the copy's members changed.
+    // Another admin adds mallory: the group version moves, so the copy with the members is refused.
     let r = admin
         .post(api(&format!("/groups/{eng}/members")))
         .header("if-match", &shown)
@@ -3956,26 +3972,24 @@ async fn a_group_copy_against_a_changed_source_or_member_set_is_refused() {
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
-    assert_eq!(row_if_match(&admin, &ep, "groups", eng).await, shown);
+    let answered: Value = r.json().await.unwrap();
+    let now = row_if_match(&admin, &ep, "groups", eng).await;
+    assert_ne!(now, shown, "a member change moves the group version");
+    assert_eq!(
+        now,
+        format!("\"{}\"", answered["version"].as_str().unwrap())
+    );
     let before = group_count().await;
     let got = copy(
         shown.clone(),
-        json!({ "name": "eng-copy", "member_ids": [dana] }),
+        json!({ "name": "eng-copy", "copy_members": true }),
     )
     .await;
     assert!(stale(&got), "moved members: {got:?}");
-    assert!(
-        got.1["message"].as_str().unwrap().contains("mallory"),
-        "{got:?}"
-    );
     assert_eq!(group_count().await, before, "a refused copy wrote a group");
 
-    // The current version and the stored members: the copy gets them.
-    let (code, c) = copy(
-        shown,
-        json!({ "name": "eng-copy", "member_ids": [mallory, dana] }),
-    )
-    .await;
+    // The current version: the copy gets the stored members.
+    let (code, c) = copy(now, json!({ "name": "eng-copy", "copy_members": true })).await;
     assert_eq!(code, StatusCode::CREATED, "{c}");
     let mut members: Vec<i64> = c["member_ids"]
         .as_array()
@@ -3985,6 +3999,118 @@ async fn a_group_copy_against_a_changed_source_or_member_set_is_refused() {
         .collect();
     members.sort();
     assert_eq!(members, [dana, mallory]);
+}
+
+#[tokio::test]
+async fn a_group_write_on_a_version_from_before_a_member_change_is_refused() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    let id = |u: &Value| u["id"].as_i64().unwrap();
+    let ua = id(&create_user(&admin, &ep, "r53-ua", json!([])).await);
+    create_user(&admin, &ep, "r53-keep", json!([])).await;
+    let (code, g) = json_of(
+        admin
+            .post(api("/groups"))
+            .json(&json!({ "name": "r53-g2" }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{g}");
+    let gid = id(&g);
+    let group = format!("/groups/{gid}");
+    let stale = |code: StatusCode, v: &Value, what: &str| {
+        assert_eq!(
+            (code, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("stale_version")),
+            "{what}: {v}"
+        );
+    };
+    let put = |version: &str, body: Value| {
+        admin
+            .put(api(&group))
+            .header("if-match", version)
+            .json(&body)
+            .send()
+    };
+    let del = |version: &str| admin.delete(api(&group)).header("if-match", version).send();
+
+    // A shows "Delete Group r53-g2?" (no members); B adds r53-ua.
+    let shown = row_if_match(&admin, &ep, "groups", gid).await;
+    let (code, v) = json_of(
+        put(&shown, json!({ "add_member_ids": [ua] }))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let (code, v) = json_of(del(&shown).await.unwrap()).await;
+    stale(code, &v, "a delete that did not see the new member");
+    let (code, v) = json_of(put(&shown, json!({ "name": "r53-g3" })).await.unwrap()).await;
+    stale(code, &v, "a rename");
+    let clone = |version: &str, body: Value| {
+        admin
+            .post(api(&format!("{group}/clone")))
+            .header("if-match", version)
+            .json(&body)
+            .send()
+    };
+    let (code, v) = json_of(
+        clone(&shown, json!({ "copy_members": true }))
+            .await
+            .unwrap(),
+    )
+    .await;
+    stale(code, &v, "a copy with the members");
+    let now = row_if_match(&admin, &ep, "groups", gid).await;
+    let (code, v) = json_of(clone(&now, json!({ "member_ids": [ua] })).await.unwrap()).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "member_ids is gone: {v}");
+    let (code, c) = json_of(clone(&now, json!({ "copy_members": true })).await.unwrap()).await;
+    assert_eq!(code, StatusCode::CREATED, "{c}");
+    assert_eq!(c["member_ids"], json!([ua]), "{c}");
+
+    // B removes the only member: the delete of the read before is refused.
+    let (code, v) = json_of(
+        put(&now, json!({ "remove_member_ids": [ua] }))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let (code, v) = json_of(del(&now).await.unwrap()).await;
+    stale(code, &v, "a delete that did not see the member leave");
+
+    // A user delete removes its memberships: it moves the group version too.
+    let current = row_if_match(&admin, &ep, "groups", gid).await;
+    let (code, v) = json_of(
+        put(&current, json!({ "add_member_ids": [ua] }))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let with_member = format!("\"{}\"", v["version"].as_str().unwrap());
+    let r = admin
+        .delete(api(&format!("/users/{ua}")))
+        .header("if-match", "*")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r.status(),
+        StatusCode::NO_CONTENT,
+        "{}",
+        r.text().await.unwrap()
+    );
+    let (code, v) = json_of(del(&with_member).await.unwrap()).await;
+    stale(code, &v, "a delete that did not see the user delete");
+
+    // The second press, on the stored version, deletes.
+    let stored = row_if_match(&admin, &ep, "groups", gid).await;
+    assert_eq!(del(&stored).await.unwrap().status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -4026,30 +4152,29 @@ async fn a_member_write_against_a_changed_group_is_refused() {
             .clone()
     };
 
-    // Two member changes on the version the page showed both pass.
-    for (who, body) in [
-        (x, json!({ "add_member_ids": [x] })),
-        (y, json!({ "add_member_ids": [y] })),
-    ] {
-        let r = admin
+    // A member change moves the version: a second change on the shown version is refused.
+    let add = |version: &str, who: i64| {
+        admin
             .put(api(&format!("/groups/{gid}")))
-            .header("if-match", &v1)
-            .json(&body)
+            .header("if-match", version)
+            .json(&json!({ "add_member_ids": [who] }))
             .send()
-            .await
-            .unwrap();
-        assert_eq!(
-            r.status(),
-            StatusCode::OK,
-            "{who}: {}",
-            r.text().await.unwrap()
-        );
-    }
+    };
+    let (code, v) = json_of(add(&v1, x).await.unwrap()).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let (code, refused) = json_of(add(&v1, y).await.unwrap()).await;
     assert_eq!(
-        tag(&group().await),
-        v1,
-        "a member change moved the group version"
+        (code, refused["error"].as_str()),
+        (StatusCode::CONFLICT, Some("stale_version")),
+        "{refused}"
     );
+    let (code, v) = json_of(add(&tag(&v), y).await.unwrap()).await;
+    assert_eq!(
+        code,
+        StatusCode::OK,
+        "the press on the answered version: {v}"
+    );
+    let v1 = tag(&group().await);
 
     // Another admin widens the rules: every membership write on v1 is refused.
     let r = admin
@@ -4080,34 +4205,51 @@ async fn a_member_write_against_a_changed_group_is_refused() {
     }
     assert_eq!(group().await["member_ids"], json!([x, y]));
 
-    // The per-member routes check the version too: none, then the current one.
+    // The per-member routes check the version too: none, then the current one; each answers the new one.
     let r = admin
         .delete(api(&format!("/groups/{gid}/members/{x}")))
         .send()
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::PRECONDITION_REQUIRED);
-    let r = admin
-        .delete(api(&format!("/groups/{gid}/members/{x}")))
-        .header("if-match", &v2)
-        .send()
-        .await
-        .unwrap();
+    let (code, v) = json_of(
+        admin
+            .delete(api(&format!("/groups/{gid}/members/{x}")))
+            .header("if-match", &v2)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let (code, v) = json_of(
+        admin
+            .post(api(&format!("/groups/{gid}/members")))
+            .header("if-match", &v2)
+            .json(&json!({ "user_id": x }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_eq!(
-        r.status(),
-        StatusCode::NO_CONTENT,
-        "{}",
-        r.text().await.unwrap()
+        (code, v["error"].as_str()),
+        (StatusCode::CONFLICT, Some("stale_version")),
+        "the remove moved the version: {v}"
     );
-    let r = admin
-        .post(api(&format!("/groups/{gid}/members")))
-        .header("if-match", &v2)
-        .json(&json!({ "user_id": x }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::OK, "{}", r.text().await.unwrap());
-    assert_eq!(group().await["member_ids"], json!([x, y]));
+    let (code, v) = json_of(
+        admin
+            .post(api(&format!("/groups/{gid}/members")))
+            .header("if-match", tag(&group().await))
+            .json(&json!({ "user_id": x }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["member_ids"], json!([x, y]));
+    assert_eq!(tag(&v), tag(&group().await));
 }
 
 async fn enabled_of(admin: &reqwest::Client, ep: &str) -> Vec<(String, bool)> {

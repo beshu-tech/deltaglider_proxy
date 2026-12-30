@@ -3,7 +3,6 @@ import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { createGroup, type IamGroup, type IamPermission } from '../adminApi';
-import type { RowRef } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
 import { isGone } from '../adminFailure';
@@ -12,9 +11,9 @@ import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, changeMembers, removeRow, saveGroup } from '../queries/rowWrites';
+import { iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, changeMembers, describeGroup, removeRow } from '../queries/rowWrites';
 import { HeldDialog } from './HeldDialog';
-import type { Held } from './heldRow';
+import { RowStale, type Held } from './heldRow';
 import { useHeldRow, type HeldRow } from './useHeldRow';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
@@ -280,13 +279,14 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
 }
 
 /** The description applies on Enter or when the field is left; Esc puts the stored text back. */
-function DescriptionRow({ stored, setting, isDisabled, onStart }: { stored: string; onStart: () => void; setting: ReturnType<typeof useInstantSetting<string>>; isDisabled: boolean }) {
+function DescriptionRow({ stored, setting, isDisabled, onStart, takeRefused }: { stored: string; onStart: () => void; setting: ReturnType<typeof useInstantSetting<string>>; isDisabled: boolean; takeRefused: () => string | null }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     if (draft === null) return;
     const next = draft.trim();
     setDraft(null);
-    if (next !== stored) void setting.set(next);
+    // A refused save puts the typed text back: the next Enter or blur sends it on the stored version.
+    if (next !== stored) void setting.set(next).then((ok) => { const kept = ok ? null : takeRefused(); if (kept !== null) setDraft((d) => d ?? kept); });
   };
   return (
     <EntryRow
@@ -346,8 +346,10 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const group = byName ?? groups.data?.find((g) => g.id === groupId.current);
   // The name this page gave the group itself: its own rename is no news.
   const ownName = useRef<string | null>(null);
-  // The group as it was when the user began to type.
-  const described = useRef<RowRef | null>(null);
+  // The group as it was when the user began to type; a refusal moves it to the stored group.
+  const described = useRef<IamGroup | null>(null);
+  // The text of a save that a stale version refused: the field shows it again.
+  const refused = useRef<string | null>(null);
   const describing = useRef<Promise<unknown>>(Promise.resolve());
   const description = useInstantSetting(
     group?.description ?? '',
@@ -357,8 +359,17 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       // One save at a time: the next one goes on from the result of this one.
       const save = describing.current.then(async () => {
         const from = described.current ?? group;
-        const saved = await saveGroup(qc, from, { description: text });
-        if (described.current?.version === from.version) described.current = saved;
+        try {
+          await describeGroup(qc, from, text);
+        } catch (e) {
+          if (e instanceof RowStale && e.fresh) {
+            refused.current = text;
+            if (described.current?.version === from.version) described.current = e.fresh.row as IamGroup;
+          }
+          throw e;
+        }
+        const saved = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((g) => g.id === from.id);
+        if (saved && described.current?.version === from.version) described.current = saved;
       });
       describing.current = save.catch(() => undefined);
       try {
@@ -437,7 +448,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     const show = () => setHidden((s) => new Set([...s].filter((id) => id !== userId)));
     const ok = await page.run(
       async () => {
-        await changeMembers(qc, group, { remove: [userId] });
+        await changeMembers(qc, group.id, { remove: [userId] });
         await refetchIam(qc);
       },
       { failText: 'The proxy did not remove the member', retry: () => void removeMember(userId, userName) },
@@ -449,7 +460,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   // From the dialog (a refusal stays in it) and from an Undo (a refusal is a toast with Retry).
   const addMembers = async (ids: number[], inDialog: boolean) => {
     const write = async () => {
-      await changeMembers(qc, group, { add: ids });
+      await changeMembers(qc, group.id, { add: ids });
       await refetchIam(qc);
     };
     if (inDialog) {
@@ -471,7 +482,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const removeAdded = (ids: number[]) =>
     page.run(
       async () => {
-        await changeMembers(qc, group, { remove: ids });
+        await changeMembers(qc, group.id, { remove: ids });
         await refetchIam(qc);
       },
       { failText: 'The proxy did not remove the members', retry: () => void removeAdded(ids) },
@@ -491,7 +502,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       </header>
 
       <BoxedGroup level={2} title="Group">
-        <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = group; }} isDisabled={readOnly} />
+        <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = group; }} takeRefused={() => { const t = refused.current; refused.current = null; return t; }} isDisabled={readOnly} />
         {!readOnly && <ActionRow label="Rename Group…" onPress={() => { const edit = openRow(iamRowRead('group', group), byId(group.id), {}); if (edit) renameDialog.open({ edit }); }} />}
       </BoxedGroup>
 

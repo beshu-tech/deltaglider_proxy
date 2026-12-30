@@ -98,7 +98,7 @@ test('Duplicate Group: a group with members asks whether the copy gets them; the
   await user.click(within(dialog).getByRole('checkbox', { name: 'Copy the 2 members into the new group' }));
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate Group' }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/Engineering-copy?ui=next'));
-  expect(http.callsTo('POST', '/_/api/admin/groups/1/clone')[0].body).toEqual({ name: 'Engineering-copy', member_ids: [3, 4] });
+  expect(http.callsTo('POST', '/_/api/admin/groups/1/clone')[0].body).toEqual({ name: 'Engineering-copy', copy_members: true });
 });
 
 test('Duplicate Group: a group with no members offers no member choice, and the copy starts with none', async () => {

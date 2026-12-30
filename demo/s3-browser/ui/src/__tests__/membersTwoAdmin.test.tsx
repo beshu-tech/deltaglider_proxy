@@ -38,16 +38,22 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [] }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
   http.on('GET', '/_/api/admin/policies', json([]));
-  // The group PUT checks If-Match like the proxy: member_ids are outside the version.
+  // The group PUT checks If-Match like the proxy: the version covers the members, so each change moves it.
   http.on('PUT', `${GROUPS}/1`, (req) => () => {
     if (req.headers['if-match'] !== `"${String(store.group.version)}"`) return STALE();
-    const b = req.body as { add_member_ids?: number[]; remove_member_ids?: number[] };
+    const b = req.body as { add_member_ids?: number[]; remove_member_ids?: number[]; description?: string };
     const members = new Set([...(store.group.member_ids as number[]), ...(b.add_member_ids ?? [])]);
     (b.remove_member_ids ?? []).forEach((id) => members.delete(id));
-    store.group = { ...store.group, member_ids: [...members] };
+    store.group = { ...store.group, ...(b.description !== undefined ? { description: b.description } : {}), member_ids: [...members].sort((x, y) => x - y), version: `gm${++serial}` };
     return json(store.group);
   });
+  http.on('DELETE', `${GROUPS}/1`, (req) => () => (req.headers['if-match'] === `"${String(store.group.version)}"` ? new Response(null, { status: 204 }) : STALE()));
 });
+
+/** Another admin adds dana: the group version moves. */
+const addDana = () => {
+  store.group = { ...store.group, member_ids: [3, 4], version: `gx${++serial}` };
+};
 
 const screenOf = (ui: ReactElement) =>
   renderWithQuery(
@@ -58,18 +64,69 @@ const screenOf = (ui: ReactElement) =>
 const groupPuts = () => http.callsTo('PUT', `${GROUPS}/1`);
 const NAMED = /Another admin changed the group engineering \(permissions\) after this page showed it, so nothing was saved/;
 
-test('group page: remove, Undo and Add Members send the version of the group the page shows, never *', async () => {
+test('group page: remove, Undo and Add Members each send the version the last answer gave, never one a closure kept', async () => {
   const user = userEvent.setup();
   screenOf(<GroupDetail name="engineering" navigate={vi.fn()} onSessionExpired={vi.fn()} />);
   await user.click(await screen.findByRole('button', { name: 'Remove ci-uploader' }));
   await user.click(await screen.findByRole('button', { name: 'Undo' }));
   await waitFor(() => expect(groupPuts()).toHaveLength(2));
+  await waitFor(() => expect(store.group.member_ids).toEqual([3]));
   await user.click(screen.getByRole('button', { name: 'Add Members…' }));
   const dialog = screen.getByRole('dialog', { name: 'Add Members to engineering' });
   await user.click(within(dialog).getByRole('checkbox', { name: /^dana/ }));
   await user.click(within(dialog).getByRole('button', { name: 'Add Member' }));
   await waitFor(() => expect(groupPuts()).toHaveLength(3));
-  expect(groupPuts().map((c) => c.headers['if-match'])).toEqual(['"g1"', '"g1"', '"g1"']);
+  expect(groupPuts().map((c) => c.headers['if-match'])).toEqual(['"g1"', '"gm1"', '"gm2"']);
+  await user.click(await screen.findByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(groupPuts()).toHaveLength(4));
+  expect(groupPuts()[3].headers['if-match']).toBe('"gm3"');
+  await waitFor(() => expect(store.group.member_ids).toEqual([3]));
+  expect(screen.queryByText(/Another admin changed/)).toBeNull();
+});
+
+test('group page: a member removal after another admin added dana is refused with a line that names dana', async () => {
+  const user = userEvent.setup();
+  screenOf(<GroupDetail name="engineering" navigate={vi.fn()} onSessionExpired={vi.fn()} />);
+  const remove = await screen.findByRole('button', { name: 'Remove ci-uploader' });
+  addDana();
+  await user.click(remove);
+  expect(await screen.findByText(/Another admin changed the group engineering \(members: dana joined\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(store.group.member_ids).toEqual([3, 4]);
+});
+
+test('group page: Delete Group after another admin added a member is refused, the dialog names the member, and the second press deletes', async () => {
+  const user = userEvent.setup();
+  const navigate = vi.fn();
+  store.group = { ...store.group, member_ids: [] };
+  screenOf(<GroupDetail name="engineering" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Delete Group…' }));
+  const dialog = await screen.findByRole('alertdialog', { name: 'Delete Group engineering?' });
+  expect(within(dialog).getByText(/The group has no members/)).toBeInTheDocument();
+  store.group = { ...store.group, member_ids: [4], version: 'gx1' };
+  await user.click(within(dialog).getByRole('button', { name: 'Delete Group' }));
+  expect(await within(dialog).findByText(/Another admin changed the group engineering \(members: dana joined\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/Its 1 member loses the rules of this group/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Delete Group' }));
+  await waitFor(() => expect(http.callsTo('DELETE', `${GROUPS}/1`)).toHaveLength(2));
+  expect(http.callsTo('DELETE', `${GROUPS}/1`).map((c) => c.headers['if-match'])).toEqual(['"g1"', '"gx1"']);
+});
+
+test('group page: a description saved after another admin added a member is refused and named, the text stays, and Enter saves it', async () => {
+  const user = userEvent.setup();
+  screenOf(<GroupDetail name="engineering" navigate={vi.fn()} onSessionExpired={vi.fn()} />);
+  const field = await screen.findByRole('textbox', { name: 'Description' });
+  await user.type(field, 'Build team');
+  addDana();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText(/Another admin changed the group engineering \(members: dana joined\) after this page showed it, so nothing was saved\. The page shows the stored group now: press Enter to save your text, which stays in the field/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  await waitFor(() => expect(field).toHaveValue('Build team'));
+  expect(store.group.description).toBe('');
+  await user.click(field);
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(store.group.description).toBe('Build team'));
+  expect(groupPuts().map((c) => c.headers['if-match'])).toEqual(['"g1"', '"gx1"']);
+  expect(store.group.member_ids).toEqual([3, 4]);
 });
 
 test('group page: Add Members after another admin widened the group is refused and named; nothing else is sent until a new press', async () => {
@@ -79,13 +136,14 @@ test('group page: Add Members after another admin widened the group is refused a
   const dialog = screen.getByRole('dialog', { name: 'Add Members to engineering' });
   await user.click(within(dialog).getByRole('checkbox', { name: /^dana/ }));
   widen();
+  const widened = String(store.group.version);
   await user.click(within(dialog).getByRole('button', { name: 'Add Member' }));
   expect(await within(dialog).findByText(NAMED)).toBeInTheDocument();
   expect(store.group.member_ids).toEqual([3]);
   expect(groupPuts()).toHaveLength(1);
   await user.click(within(dialog).getByRole('button', { name: 'Add Member' }));
   await waitFor(() => expect(store.group.member_ids).toEqual([3, 4]));
-  expect(groupPuts().map((c) => c.headers['if-match'])).toEqual(['"g1"', `"${String(store.group.version)}"`]);
+  expect(groupPuts().map((c) => c.headers['if-match'])).toEqual(['"g1"', `"${widened}"`]);
 });
 
 test('group page: Add Members after another admin renamed the group stays on the group, names the new name, and the address follows once the dialog is closed', async () => {
@@ -140,7 +198,7 @@ test('user page: Remove From a widened group is refused and named; its Undo goes
   await waitFor(() => expect(groupPuts()).toHaveLength(2));
   expect(groupPuts().map((c) => [c.headers['if-match'], c.body])).toEqual([
     ['"g1"', { remove_member_ids: [3] }],
-    ['"g1"', { add_member_ids: [3] }],
+    ['"gm1"', { add_member_ids: [3] }],
   ]);
   widen();
   await user.click(await screen.findByRole('button', { name: 'Remove From engineering' }));

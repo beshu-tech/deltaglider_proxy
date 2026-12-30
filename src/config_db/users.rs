@@ -85,11 +85,11 @@ impl ConfigDb {
         Ok(map)
     }
 
-    /// Load every group membership keyed by `user_id` for batch hydration.
+    /// Load every group membership, indexed by `user_id`, for batch hydration.
     fn load_all_user_group_ids(&self) -> Result<HashMap<i64, Vec<i64>>, ConfigDbError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT user_id, group_id FROM group_members")?;
+            .prepare("SELECT user_id, group_id FROM group_members ORDER BY user_id, group_id")?;
         let rows = stmt
             .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;

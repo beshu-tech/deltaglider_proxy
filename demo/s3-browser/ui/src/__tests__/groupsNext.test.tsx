@@ -183,7 +183,7 @@ test('a rule list changed elsewhere: the proxy refuses the stale version, the ed
   expect(screen.queryByRole('button', { name: 'Reload and Apply' })).toBeNull();
 });
 
-test('the description sends the version from when the user began to type, and a stale one offers no Retry', async () => {
+test('the description sends the version from when the user began to type; a stale one names the change, keeps the text, offers no Retry, and Enter saves it on the stored version', async () => {
   const user = userEvent.setup();
   http.on('PUT', '/_/api/admin/groups/1', STALE);
   const { client } = screenOf(detail());
@@ -193,10 +193,14 @@ test('the description sends the version from when the user began to type, and a 
   http.on('GET', '/_/api/admin/groups', json([{ ...ENG, description: 'Theirs', version: 'g2' }, OPS]));
   await client.invalidateQueries();
   await user.type(field, '{Enter}');
-  expect(await screen.findByText(/The group changed after you loaded it/i)).toBeInTheDocument();
+  expect(await screen.findByText(/Another admin changed the group engineering \(description\) after this page showed it, so nothing was saved\. The page shows the stored group now: press Enter to save your text, which stays in the field/)).toBeInTheDocument();
   expect(versions()).toEqual(['"g1"']);
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-  await waitFor(() => expect(field).toHaveValue('Theirs'));
+  await waitFor(() => expect(field).toHaveValue('Build and release!'));
+  http.on('PUT', '/_/api/admin/groups/1', (req) => (req.headers['if-match'] === '"g2"' ? json({ ...ENG, description: 'Build and release!', version: 'g3' }) : STALE()));
+  await user.type(field, '{Enter}');
+  await waitFor(() => expect(versions()).toEqual(['"g1"', '"g2"']));
+  expect(puts()[1]).toEqual({ description: 'Build and release!' });
 });
 
 test('a description typed while the last one is saved goes with the version of that save', async () => {

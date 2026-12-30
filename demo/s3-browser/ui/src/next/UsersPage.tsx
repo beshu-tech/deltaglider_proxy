@@ -227,7 +227,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     const notes = isFirstUser ? [FIRST_USER_CREATED] : [];
     if (group) {
       try {
-        await changeMembers(qc, group, { add: [user.id] }, 'add the user on its page');
+        await changeMembers(qc, group.id, { add: [user.id] }, 'add the user on its page');
       } catch (e) {
         notes.push(`The user is not in ${group.name}: ${failureSentence(e, 'the proxy did not add it', 'Add it on the user page')}`);
       }
@@ -508,7 +508,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const addAll = async (g: IamGroup): Promise<string | null> => {
     const plan = bulkGroupPlan(chosen, g);
     try {
-      await changeMembers(qc, g, { add: chosen.map((u) => u.id) });
+      await changeMembers(qc, g.id, { add: chosen.map((u) => u.id) });
       invalidate();
       setAdding(false);
       onSelectedChange(new Set());
@@ -657,7 +657,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   // From the dialog (it stays open with a refusal) and from an Undo (a refusal is a notice).
   const addToGroup = async (g: IamGroup, inDialog = false): Promise<string | null> => {
     try {
-      await changeMembers(qc, g, { add: [user.id] });
+      await changeMembers(qc, g.id, { add: [user.id] });
       setAdding(false);
       invalidate();
       toast({ title: `${user.name} added to ${g.name}` });
@@ -682,7 +682,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         return next;
       });
     try {
-      await changeMembers(qc, g, { remove: [user.id] });
+      await changeMembers(qc, g.id, { remove: [user.id] });
       await Promise.all([refresh(), qc.invalidateQueries({ queryKey: qk.groups.list() })]);
       show();
       toast({ title: `${user.name} removed from ${g.name}`, action: { label: 'Undo', undo: true, onAction: () => void addToGroup(g) } });

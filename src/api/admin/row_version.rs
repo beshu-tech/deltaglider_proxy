@@ -12,9 +12,9 @@
 //! The version is a keyed hash of the row's content ([`content_hash`]), so
 //! every writer (the admin API, a sync merge, a backup import) moves it with
 //! no bookkeeping, and after a sync it is the same on every instance that
-//! shares the DB key. It leaves out what an editor does not own: group memberships (they
-//! change at every OIDC login, and an edit sends only the members it adds or
-//! removes), `updated_at`, and the row ids of the permissions.
+//! shares the DB key. A group's version covers its members: every write on a group
+//! sees the member set the admin saw. It leaves out a user's groups (the group owns
+//! the membership), `updated_at`, and the row ids of the permissions.
 
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
@@ -216,7 +216,7 @@ impl VersionedRow for IamUser {
 
 impl VersionedRow for Group {
     const KIND: &'static str = "group";
-    const NOT_VERSIONED: &'static [&'static str] = &["member_ids"];
+    const NOT_VERSIONED: &'static [&'static str] = &[];
     fn row_id(&self) -> i64 {
         self.id
     }
@@ -324,8 +324,10 @@ fn row_version<T: VersionedRow>(row: &T) -> String {
             }
         }
         // Their order has no meaning, and a sync merge can change it.
-        if let Some(rows) = fields.get_mut("permissions").and_then(Value::as_array_mut) {
-            rows.sort_by_cached_key(Value::to_string);
+        for name in ["permissions", "member_ids"] {
+            if let Some(rows) = fields.get_mut(name).and_then(Value::as_array_mut) {
+                rows.sort_by_cached_key(Value::to_string);
+            }
         }
     }
     content_hash(T::KIND, &value)
@@ -418,7 +420,7 @@ fn moved_ids(sent: &[i64], stored: &[i64]) -> Vec<i64> {
 }
 
 /// Pure: refuse a copy whose `sent` ids are not the stored set `of` (rows of `stored`).
-pub(super) fn check_same_set<T: VersionedRow>(
+fn check_same_set<T: VersionedRow>(
     sent: &[i64],
     of: &[i64],
     stored: &[T],
@@ -673,6 +675,22 @@ mod tests {
     }
 
     #[test]
+    fn a_group_version_moves_with_its_members_in_any_order() {
+        let with = |members: Value| {
+            let mut g = group(1, "Engineering");
+            g.member_ids = serde_json::from_value(members).unwrap();
+            row_version(&g)
+        };
+        assert_ne!(with(json!([])), with(json!([1])), "a member joined");
+        assert_ne!(with(json!([1, 2])), with(json!([1])), "a member left");
+        assert_eq!(
+            with(json!([1, 2])),
+            with(json!([2, 1])),
+            "order has no meaning"
+        );
+    }
+
+    #[test]
     fn a_copy_gets_only_the_stored_set_at_its_shown_versions() {
         let stored = [group(1, "Engineering"), group(2, "Ops")];
         let at = |id: i64| RowRef {
@@ -845,14 +863,18 @@ mod tests {
         let dana_before = db.load_users().unwrap().remove(0);
         let eng_before = db.load_groups().unwrap().remove(0);
 
-        // Adding a group membership moves the set version, not the single-row versions.
+        // A membership add moves the set and group versions, not the user version.
         db.test_iam()
             .add_user_to_group(&CheckedRow::for_tests(eng.id), dana.id)
             .unwrap();
         let dana_after = db.load_users().unwrap().remove(0);
         let eng_after = db.load_groups().unwrap().remove(0);
         assert_eq!(row_version(&dana_before), row_version(&dana_after));
-        assert_eq!(row_version(&eng_before), row_version(&eng_after));
+        assert_ne!(
+            row_version(&eng_before),
+            row_version(&eng_after),
+            "a membership add moves the group version"
+        );
         let v1 = iam_set_version(&db).unwrap();
         assert_ne!(v1, v0, "membership add moves iam_set_version");
 

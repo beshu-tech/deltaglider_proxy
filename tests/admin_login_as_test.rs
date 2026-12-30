@@ -341,6 +341,7 @@ async fn test_iam_audit_targets_carry_names() {
         .send()
         .await
         .unwrap());
+    let version = row_if_match(&admin, &ep, "groups", gid).await;
     ok(admin
         .delete(format!("{ep}/_/api/admin/groups/{gid}/members/{dana_id}"))
         .header("if-match", &version)

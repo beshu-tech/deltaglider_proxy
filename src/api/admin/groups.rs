@@ -12,9 +12,7 @@ use std::sync::Arc;
 
 use crate::iam::{normalize_permissions, validate_permissions, Group, Permission};
 
-use super::row_version::{
-    check_if_match, check_same_set, versioned, RowPrecondition, Versioned, VersionedJson,
-};
+use super::row_version::{check_if_match, versioned, RowPrecondition, Versioned, VersionedJson};
 use super::users::{
     after_iam_write, check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index,
 };
@@ -78,9 +76,9 @@ pub(crate) fn member_changes(
 #[serde(deny_unknown_fields)]
 pub struct CloneGroupRequest {
     pub name: Option<String>,
-    /// The stored members of the source, as the client read them; the copy gets them. None = no members.
+    /// The copy gets the members of the source; the `If-Match` version covers them.
     #[serde(default)]
-    pub member_ids: Option<Vec<i64>>,
+    pub copy_members: bool,
 }
 
 #[derive(Deserialize)]
@@ -182,7 +180,7 @@ pub async fn create_group(
 }
 
 /// POST /api/admin/groups/:id/clone — duplicate a group. `If-Match` is the
-/// version of the source; `member_ids` must be its stored members (409 `stale_version` otherwise).
+/// version of the source, members included; `copy_members` copies them.
 pub async fn clone_group(
     State(state): State<Arc<AdminState>>,
     SessionWriter(actor): SessionWriter,
@@ -201,19 +199,11 @@ pub async fn clone_group(
         tracing::warn!("Failed to load source group {} for clone: {}", group_id, e);
     })?;
     let source_row = check_if_match(&sent, &source)?;
-    let members = body
-        .as_ref()
-        .and_then(|b| b.member_ids.clone())
-        .unwrap_or_default();
-    if body.as_ref().is_some_and(|b| b.member_ids.is_some()) {
-        let users = db.load_users()?;
-        check_same_set(&members, &source.member_ids, &users, |u| u.name.clone()).map_err(|r| {
-            r.into_error(
-                || AdminError::gone(crate::admin_entity::AdminEntity::User),
-                "members",
-            )
-        })?;
-    }
+    let members = if body.as_ref().is_some_and(|b| b.copy_members) {
+        source.member_ids.clone()
+    } else {
+        Vec::new()
+    };
 
     let name = body
         .as_ref()
@@ -385,7 +375,8 @@ pub async fn delete_group(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// POST /api/admin/groups/:id/members — add a user to a group (`If-Match`: the group version).
+/// POST /api/admin/groups/:id/members — add a user to a group (`If-Match`: the group
+/// version). Answers the group with its new version.
 pub async fn add_group_member(
     State(state): State<Arc<AdminState>>,
     SessionWriter(actor): SessionWriter,
@@ -393,7 +384,7 @@ pub async fn add_group_member(
     headers: HeaderMap,
     sent: RowPrecondition,
     VersionedJson(body): VersionedJson<AddGroupMemberRequest>,
-) -> Result<StatusCode, AdminError> {
+) -> Result<Json<Versioned<Group>>, AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -417,6 +408,7 @@ pub async fn add_group_member(
         user_target(&db, body.user_id),
         group_target(&db, group_id)
     );
+    let group = db.get_group_by_id(group_id);
 
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
@@ -426,17 +418,18 @@ pub async fn add_group_member(
         || audit_log("add_member", "admin", &target, &headers),
     )?;
     tracing::info!("User {} added to group {}", body.user_id, group_id);
-    Ok(StatusCode::OK)
+    Ok(Json(versioned(group?, |g| g)))
 }
 
-/// DELETE /api/admin/groups/:id/members/:user_id — remove a user from a group (`If-Match`: the group version).
+/// DELETE /api/admin/groups/:id/members/:user_id — remove a user from a group (`If-Match`:
+/// the group version). Answers the group with its new version.
 pub async fn remove_group_member(
     State(state): State<Arc<AdminState>>,
     SessionWriter(actor): SessionWriter,
     AdminPath((group_id, user_id)): AdminPath<(i64, i64)>,
     headers: HeaderMap,
     sent: RowPrecondition,
-) -> Result<StatusCode, AdminError> {
+) -> Result<Json<Versioned<Group>>, AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -458,6 +451,7 @@ pub async fn remove_group_member(
         user_target(&db, user_id),
         group_target(&db, group_id)
     );
+    let group = db.get_group_by_id(group_id);
 
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
@@ -467,7 +461,7 @@ pub async fn remove_group_member(
         || audit_log("remove_member", "admin", &target, &headers),
     )?;
     tracing::info!("User {} removed from group {}", user_id, group_id);
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(versioned(group?, |g| g)))
 }
 
 /// Audit label of a group: `name (id N)`.

@@ -34,7 +34,7 @@ impl ConfigDb {
     pub fn get_group_members(&self, group_id: i64) -> Result<Vec<i64>, ConfigDbError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT user_id FROM group_members WHERE group_id = ?1")?;
+            .prepare("SELECT user_id FROM group_members WHERE group_id = ?1 ORDER BY user_id")?;
         let ids = stmt
             .query_map(params![group_id], |row| row.get(0))?
             .collect::<Result<Vec<i64>, _>>()?;
@@ -45,7 +45,7 @@ impl ConfigDb {
     pub fn get_user_group_ids(&self, user_id: i64) -> Result<Vec<i64>, ConfigDbError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT group_id FROM group_members WHERE user_id = ?1")?;
+            .prepare("SELECT group_id FROM group_members WHERE user_id = ?1 ORDER BY group_id")?;
         let ids = stmt
             .query_map(params![user_id], |row| row.get(0))?
             .collect::<Result<Vec<i64>, _>>()?;

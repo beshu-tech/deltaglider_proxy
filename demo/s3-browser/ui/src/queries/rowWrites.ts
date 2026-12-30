@@ -104,17 +104,40 @@ const pressOf = (kind: keyof typeof PRESSES) => PRESSES[kind] as unknown as Pres
 const FIELD_LABELS: Record<string, string> = { ...PROVIDER_LABELS, access_key_id: 'Access key ID', group_ids: 'Groups', member_ids: 'Members' };
 const fieldLabel = (f: string) => inSentence(FIELD_LABELS[f] ?? f.replace(/_/g, ' '));
 
+/** The name of a user for a sentence; a user that no read names is named by its id. */
+type UserName = (id: number) => string;
+const namesOf = (users: readonly IamUser[]): UserName => (id) => users.find((u) => u.id === id)?.name ?? `user ${id}`;
+
+/** The user names for the members that moved between two group reads: the cached users, or a read when the cache lacks one. */
+async function memberNames(qc: QueryClient, was: Shown, now: Shown | undefined): Promise<UserName> {
+  const cached = qc.getQueryData<IamUser[]>(qk.users.list()) ?? [];
+  const [a, b] = [('member_ids' in was ? was.member_ids : []) ?? [], (now && 'member_ids' in now ? now.member_ids : []) ?? []];
+  const moved = [...a.filter((id) => !b.includes(id)), ...b.filter((id) => !a.includes(id))];
+  if (moved.every((id) => cached.some((u) => u.id === id))) return namesOf(cached);
+  return namesOf((await afterRefusal(qc, getUsers, qk.users.list())) ?? cached);
+}
+
+/** "members: dana joined, bob left": who joined and who left between two member lists. */
+function membersLabel(was: unknown, now: unknown, userName: UserName): string {
+  const [a, b] = [new Set(Array.isArray(was) ? (was as number[]) : []), new Set(Array.isArray(now) ? (now as number[]) : [])];
+  const joined = [...b].filter((id) => !a.has(id)).map((id) => `${userName(id)} joined`);
+  const left = [...a].filter((id) => !b.has(id)).map((id) => `${userName(id)} left`);
+  const parts = [...joined, ...left];
+  return parts.length > 0 ? `${fieldLabel('member_ids')}: ${parts.join(', ')}` : fieldLabel('member_ids');
+}
+
 /** The fields of a row that differ between two reads, with labels: only what a page shows; a new name is shown, as it is how the page finds the row. */
-function changedFields(shown: object, fresh: object): Change[] {
+function changedFields(shown: object, fresh: object, userName: UserName = (id) => `user ${id}`): Change[] {
   const [a, b] = [shown as Record<string, unknown>, fresh as Record<string, unknown>];
+  const label = (f: string) => (f === 'name' && typeof b.name === 'string' ? `${fieldLabel(f)}: now ${b.name}` : f === 'member_ids' ? membersLabel(a[f], b[f], userName) : fieldLabel(f));
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((f) => !META.includes(f) && f !== 'secret_access_key' && !same(a[f], b[f]))
-    .map((f) => ({ path: f, label: f === 'name' && typeof b.name === 'string' ? `${fieldLabel(f)}: now ${b.name}` : fieldLabel(f) }));
+    .map((f) => ({ path: f, label: label(f) }));
 }
 
 /** THE words for one row that another admin changed: "the user u-a (Permissions)", the fields as `changedFields` names them. */
-function changedRow(noun: string, shown: Shown, fresh: Shown | undefined): string {
-  const fields = fresh ? changedFields(shown, fresh) : [];
+function changedRow(noun: string, shown: Shown, fresh: Shown | undefined, userName?: UserName): string {
+  const fields = fresh ? changedFields(shown, fresh, userName) : [];
   const name = nameOf(shown);
   return `the ${noun}${name ? ` ${name}` : ''}${fields.length > 0 ? ` (${fields.map((f) => f.label).join(', ')})` : ''}`;
 }
@@ -159,7 +182,8 @@ async function refusedRow(qc: QueryClient, k: Press, shown: Shown, again: string
   const name = nameOf(shown);
   if (rows && !fresh) throw new RowStale(`The ${k.noun}${name ? ` ${name}` : ''} was deleted by another admin, so nothing was saved`, null);
   const now = fresh ? { row: fresh, version: fresh.version } : { row: shown, version: shown.version };
-  throw new RowStale(`Another admin changed ${changedRow(k.noun, shown, fresh)} after this page showed it, so nothing was saved. ${nowText(rows, k.noun, again)}`, now, fresh ? changedFields(shown, fresh) : []);
+  const userName = await memberNames(qc, shown, fresh);
+  throw new RowStale(`Another admin changed ${changedRow(k.noun, shown, fresh, userName)} after this page showed it, so nothing was saved. ${nowText(rows, k.noun, again)}`, now, fresh ? changedFields(shown, fresh, userName) : []);
 }
 
 type Removable = { user: IamUser; group: IamGroup; provider: AuthProvider; rule: MappingRule };
@@ -184,11 +208,19 @@ export const deleteRowRef = (kind: keyof Removable, row: RowRef) => pressOf(kind
 export const switchRow = (qc: QueryClient, kind: 'user' | 'provider', shown: IamUser | AuthProvider, patch: { enabled: boolean }) => pressRow(qc, kind, shown, patch);
 
 /**
- * THE membership write: the users to add and to remove, with the version of the group the page shows.
- * The group version covers its name, description and rules, never its members: a change of those refuses the write.
+ * THE membership write: the users to add and to remove, with the version of the group in the cache when it runs.
+ * It takes an id, never a row: an Undo or Retry that runs later sends the version of the last answer, never one a closure kept.
+ * The group version covers its members too: any change of the group since that read refuses the write.
  */
-export const changeMembers = (qc: QueryClient, shown: IamGroup, change: { add?: number[]; remove?: number[] }, again?: string) =>
-  pressRow(qc, 'group', shown, { ...(change.add?.length ? { add_member_ids: change.add } : {}), ...(change.remove?.length ? { remove_member_ids: change.remove } : {}) }, again);
+export async function changeMembers(qc: QueryClient, groupId: number, change: { add?: number[]; remove?: number[] }, again?: string): Promise<void> {
+  const shown = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((g) => g.id === groupId);
+  if (!shown) throw new Refused('The page does not show this group, so nothing was saved. Reload the page and press again');
+  return pressRow(qc, 'group', shown, { ...(change.add?.length ? { add_member_ids: change.add } : {}), ...(change.remove?.length ? { remove_member_ids: change.remove } : {}) }, again);
+}
+
+/** The description of a group, saved against `from` (the group as it was when the admin began to type): a refusal is a `RowStale` that names the change. */
+export const describeGroup = (qc: QueryClient, from: IamGroup, description: string) =>
+  pressRow(qc, 'group', from, { description }, 'press Enter to save your text, which stays in the field');
 
 /**
  * Enable or Disable of many users in one request, each with the version the page shows. A refusal of a stale row
@@ -239,7 +271,7 @@ export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: 
     const groupRow = (id: number) => {
       const was = groups.find((g) => g.id === id);
       const nowRow = fresh?.find((g) => g.id === id);
-      return was ? changedRow('group', was, nowRow) : `the group ${nowRow?.name ?? `group ${id}`}`;
+      return was ? changedRow('group', was, nowRow, namesOf(users ?? [])) : `the group ${nowRow?.name ?? `group ${id}`}`;
     };
     const what = [...(now && now.version !== shown.version ? [changedRow('user', shown, now)] : []), ...[...new Set([...moved, ...stale])].map(groupRow)];
     const who = what.length > 0 ? what.join(', ') : `the user ${shown.name} or its groups`;
@@ -248,19 +280,20 @@ export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: 
   }
 }
 
-/** THE Duplicate Group: the version of the group the page shows, and its members as the page shows them when the copy gets them. */
+/** THE Duplicate Group: the version of the group the page shows; it covers the members that the copy gets. */
 export async function duplicateGroup(qc: QueryClient, held: Held<IamGroup>, name: string, copyMembers: boolean): Promise<IamGroup> {
   const shown = held.row;
   if (!shown.version) throw new Refused(`The proxy sent the group ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
   try {
-    return await cloneGroup(shown, { name, ...(copyMembers ? { member_ids: shown.member_ids } : {}) });
+    return await cloneGroup(shown, { name, ...(copyMembers ? { copy_members: true } : {}) });
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
     const rows = await afterRefusal(qc, getGroups, qk.groups.list());
     const fresh = rows?.find((g) => g.id === shown.id);
     if (rows && !fresh) throw new RowStale(`The group ${shown.name} was deleted by another admin, so nothing was saved`, null);
     const row = fresh ?? shown;
-    throw new RowStale(`Another admin changed ${changedRow('group', shown, fresh)} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`, { row, version: row.version }, fresh ? changedFields(shown, fresh) : []);
+    const userName = await memberNames(qc, shown, fresh);
+    throw new RowStale(`Another admin changed ${changedRow('group', shown, fresh, userName)} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`, { row, version: row.version }, fresh ? changedFields(shown, fresh, userName) : []);
   }
 }
 
