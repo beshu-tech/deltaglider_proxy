@@ -260,7 +260,7 @@ test('wired to the action bar: the copy closes the picker, shows its progress, a
       <>
         <button onClick={() => s3.toggleKey(folderRowKey('builds/nightly/'))}>pick</button>
         {(s3.selectedKeys.size > 0 || s3.bulkRunning) && (
-          <BulkActionBar
+          <BulkActionBar includeOrigins
             selectedCount={s3.selectedKeys.size}
             onCopy={s3.bulkCopy}
             progress={s3.bulkProgress}

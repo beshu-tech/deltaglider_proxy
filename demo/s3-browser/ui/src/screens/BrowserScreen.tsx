@@ -110,6 +110,7 @@ export default function BrowserScreen({
           onCancel={s3.cancelBulk}
           currentPrefix={s3.prefix}
           bucket={bucket}
+          includeOrigins={caps.bucketOrigins}
           selectionKeys={s3.selectedKeys}
           onSessionExpired={onSessionExpired}
         />

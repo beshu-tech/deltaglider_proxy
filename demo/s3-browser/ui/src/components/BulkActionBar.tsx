@@ -41,6 +41,8 @@ interface Props {
   currentPrefix?: string;
   /** The bucket being browsed: the delete question names the selection with it. */
   bucket?: string;
+  /** The destination picker reads the admin bucket origins too: only an administrator sign-in may. */
+  includeOrigins: boolean;
   /** The raw selection keys: the destination picker refuses to copy them onto themselves. */
   selectionKeys?: Iterable<RowKey>;
   /** The running bulk delete, copy or move (null/absent = none): the bar shows it instead of the actions. */
@@ -53,7 +55,7 @@ interface Props {
   onSessionExpired?: () => void;
 }
 
-export default function BulkActionBar({ selectedCount, onDelete, onCopy, onMove, onDownloadZip, progress, onCancel, hint, currentPrefix, bucket, selectionKeys, onSessionExpired }: Props) {
+export default function BulkActionBar({ selectedCount, onDelete, onCopy, onMove, onDownloadZip, progress, onCancel, hint, currentPrefix, bucket, includeOrigins, selectionKeys, onSessionExpired }: Props) {
   const colors = useColors();
   // "2 selected objects" / "1 selected object": the names of the bulk buttons.
   const selected = pluralize(selectedCount, 'selected object');
@@ -248,6 +250,7 @@ export default function BulkActionBar({ selectedCount, onDelete, onCopy, onMove,
         onCancel={closeModal}
         loading={operating}
         currentPrefix={currentPrefix}
+        includeOrigins={includeOrigins}
         selectionKeys={selectionKeys}
       />
     </>

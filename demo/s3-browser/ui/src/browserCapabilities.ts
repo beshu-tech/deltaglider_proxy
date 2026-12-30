@@ -48,6 +48,8 @@ export interface BrowserCapabilities {
   canDeleteInspected: boolean;
   /** One object's own Delete (a row menu): the permission, and no job holds the bucket. */
   canDeleteObject: (key: string) => boolean;
+  /** The admin bucket origins may be read: only an administrator sign-in reaches them (a files-only user gets a 403). */
+  bucketOrigins: boolean;
   /** Bulk-bar actions: the permission AND a session that allows bulk requests. */
   bulk: { delete: boolean; copy: boolean; move: boolean; zip: boolean };
   /** Copy To and Move To of one row (its row menu): the bulk rules for that row alone. */
@@ -137,6 +139,7 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
   return {
     canAdmin,
     canCreateBucket: canUse(identity, 'admin'),
+    bucketOrigins: session.canLoadBucketOrigins,
     canReadFolder: readFolderBlock === null,
     canListFolder: !hasBucket || canUse(identity, 'list', bucket, prefix),
     canListObject: (key) => !hasBucket || canUse(identity, 'list', bucket, key),

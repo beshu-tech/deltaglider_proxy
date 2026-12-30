@@ -20,6 +20,8 @@ interface Props {
   loading: boolean;
   /** The folder the user is browsing; the destination path starts there. */
   currentPrefix?: string;
+  /** Read the admin bucket origins too: false for a user who is no administrator (the request gets a 403). */
+  includeOrigins: boolean;
   /** The checked rows — used to refuse a copy onto itself. */
   selectionKeys?: Iterable<RowKey>;
 }
@@ -38,7 +40,7 @@ function SectionLabel({ color, children, id }: { color: string; children: React.
   );
 }
 
-export default function DestinationPickerModal({ open, mode, itemCount, onConfirm, onCancel, loading, currentPrefix = '', selectionKeys = [] }: Props) {
+export default function DestinationPickerModal({ open, mode, itemCount, onConfirm, onCancel, loading, currentPrefix = '', includeOrigins, selectionKeys = [] }: Props) {
   const colors = useColors();
   const [buckets, setBuckets] = useState<string[]>([]);
   const [sourceBucket, setSourceBucket] = useState(getBucket());
@@ -56,7 +58,7 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
   const keysText = JSON.stringify(keys);
   useEffect(() => {
     if (open) {
-      listBuckets().then(bs => setBuckets(bs.filter(b => !b.unavailable).map(b => b.name))).catch(() => {});
+      listBuckets({ includeOrigins }).then(bs => setBuckets(bs.filter(b => !b.unavailable).map(b => b.name))).catch(() => {});
       const bucket = getBucket();
       setSourceBucket(bucket);
       setDestBucket(bucket);
@@ -66,7 +68,7 @@ export default function DestinationPickerModal({ open, mode, itemCount, onConfir
       // selection lives there: the picker never opens blocked.
       setDestPrefix(initialDestPrefix(bucket, keysRef.current, currentPrefix));
     }
-  }, [open, currentPrefix, keysText]);
+  }, [open, currentPrefix, keysText, includeOrigins]);
 
   const clean = normalizeDestPrefix(destPrefix);
   const preview = `${destBucket}/${clean ? clean + '/' : ''}`;

@@ -249,7 +249,7 @@ describe('bulkDelete', () => {
         <>
           <button onClick={() => s3.toggleKey(folderRowKey('builds/nightly/'))}>pick</button>
           {(s3.selectedKeys.size > 0 || s3.bulkRunning) && (
-            <BulkActionBar
+            <BulkActionBar includeOrigins
               selectedCount={s3.selectedKeys.size}
               onDelete={s3.bulkDelete}
               progress={s3.bulkProgress}

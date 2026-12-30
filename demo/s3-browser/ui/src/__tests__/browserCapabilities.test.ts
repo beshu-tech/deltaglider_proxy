@@ -255,3 +255,13 @@ describe('why: the reason of every action that is off', () => {
     for (const a of ['delete', 'copy', 'move', 'zip'] as const) expect(caps.why.bulk[a] === null, a).toBe(caps.bulk[a]);
   });
 });
+
+describe('bucketOrigins', () => {
+  test.each([
+    ['administrator sign-in', ADMIN_SESSION, true],
+    ['files-only sign-in', FILES_SESSION, false],
+    ['no session', NO_SESSION, false],
+  ])('%s', (_name, session, expected) => {
+    expect(deriveBrowserCapabilities(input({ session })).bucketOrigins).toBe(expected);
+  });
+});

@@ -12,9 +12,10 @@ import type { BulkTransferOutcome } from '../bulkTransfer';
 import { ApiError } from '../errorHandling';
 import { renderWithQuery } from '../test/render';
 
+const listed = vi.hoisted(() => ({ args: [] as unknown[] }));
 vi.mock('../s3client', () => ({
   getBucket: () => 'releases',
-  listBuckets: async () => [{ name: 'releases' }, { name: 'archive' }, { name: 'broken', unavailable: true }],
+  listBuckets: async (opts?: unknown) => (listed.args.push(opts), [{ name: 'releases' }, { name: 'archive' }, { name: 'broken', unavailable: true }]),
 }));
 
 const jobView = vi.hoisted(() => ({
@@ -44,6 +45,7 @@ function bar(props: Partial<Parameters<typeof BulkActionBar>[0]> = {}) {
     <BulkActionBar
       selectedCount={2}
       currentPrefix="builds/"
+      includeOrigins
       selectionKeys={[objectRowKey('builds/app.zip'), folderRowKey('builds/nightly/')]}
       {...props}
     />,
@@ -149,16 +151,16 @@ describe('delete', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
 
     // A delete only starts its server job in the bar: the bucket shows it then.
-    view.rerender(<BulkActionBar selectedCount={2} {...props} progress={{ action: 'delete', phase: 'sending', done: 0, total: 9800, stopping: false }} />);
+    view.rerender(<BulkActionBar selectedCount={2} includeOrigins {...props} progress={{ action: 'delete', phase: 'sending', done: 0, total: 9800, stopping: false }} />);
     expect(within(toolbar).getByRole('status')).toHaveTextContent('Starting the delete of 9,800 objects…');
     expect(within(toolbar).queryByRole('progressbar')).toBeNull();
 
-    view.rerender(<BulkActionBar selectedCount={2} {...props} progress={{ action: 'copy', phase: 'sending', done: 3400, total: 9800, stopping: true }} />);
+    view.rerender(<BulkActionBar selectedCount={2} includeOrigins {...props} progress={{ action: 'copy', phase: 'sending', done: 3400, total: 9800, stopping: true }} />);
     expect(within(toolbar).getByRole('status')).toHaveTextContent('Stopping after this page… 3,400 of 9,800 done');
     expect(within(toolbar).getByRole('button', { name: 'Cancel copy' })).toBeDisabled();
 
     // A copy or move shows the same, with its own verb.
-    view.rerender(<BulkActionBar selectedCount={2} {...props} progress={{ action: 'move', phase: 'sending', done: 500, total: 1201, stopping: false }} />);
+    view.rerender(<BulkActionBar selectedCount={2} includeOrigins {...props} progress={{ action: 'move', phase: 'sending', done: 500, total: 1201, stopping: false }} />);
     expect(within(toolbar).getByRole('status')).toHaveTextContent('Moving 500 of 1,201 · 41%…');
     expect(within(toolbar).getByRole('progressbar', { name: 'Bulk move progress' })).toHaveAttribute('aria-valuenow', '41');
     await user.click(within(toolbar).getByRole('button', { name: 'Cancel move' }));
@@ -211,6 +213,16 @@ describe('copy / move destination', () => {
     const ok = within(dialog).getByRole('button', { name: `${op} 2 items` });
     return { user, dialog, path, ok };
   }
+
+  // R52-2: a files-only user gets a 403 on the admin bucket origins.
+  test.each([[true, { includeOrigins: true }], [false, { includeOrigins: false }]] as const)('the picker lists buckets with includeOrigins %s', async (flag, expected) => {
+    listed.args.length = 0;
+    const user = userEvent.setup();
+    bar({ onCopy: vi.fn(), includeOrigins: flag });
+    await user.click(screen.getByRole('button', { name: 'Copy 2 selected objects' }));
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(listed.args).toEqual([expected]));
+  });
 
   // UX harvest C33: the browsed folder IS the source here, so the picker
   // starts at its parent instead of opening in its own blocked state.
