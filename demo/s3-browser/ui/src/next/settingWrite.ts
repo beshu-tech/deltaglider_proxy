@@ -204,8 +204,9 @@ export interface Merge<R> {
 
 const labelOf = (path: string, labels: Record<string, string>) => {
   const [top, sub] = path.split('\u0000');
+  if (sub !== undefined && labels[`${top}.${sub}`]) return inSentence(labels[`${top}.${sub}`]);
   const name = inSentence(labels[top] ?? top.replace(/_/g, ' '));
-  return sub === undefined ? name : `${name} ${sub}`;
+  return sub === undefined ? name : `${name} ${sub.replace(/_/g, ' ')}`;
 };
 
 /** The fields that go with `top` in one write: its unit and the other side of each linked set that holds it. */
@@ -490,16 +491,19 @@ export async function rebaseOnto<R extends object, K>(
   const m = mergeEdit(edit.from, base.row, draft, { ...opts, secretsChanged, mixed: edit.mixed });
   const mixed = [...new Set([...edit.mixed, ...m.mixed])];
   const next: EditBase<R, K> = { origin: edit.origin, from: withPaths(edit.from, base.row, m.adopted), base, secretsChanged, shown: m.merged, mixed };
-  if (m.kept.length === 0 && m.conflicts.length === 0) return { edit: next, text: `${changed}. Your changes are kept: save again to add them to the stored ${noun}` };
+  // The lines that the dialog asks ticks for next: the sentence names the same fields.
+  const asked = judgeEdit(next, m.merged, [], opts).pending;
+  if (m.kept.length === 0 && asked.length === 0) return { edit: next, text: `${changed}. Your changes are kept: save again to add them to the stored ${noun}` };
   const parts = [`Another admin changed the ${noun}${name} after you opened this dialog, so nothing was saved`];
   if (m.kept.length > 0) parts.push(`Their change stays: ${m.kept.join(', ')}`);
   const labels = (cs: Conflict[]) => cs.map((c) => c.label).join(', ');
-  const [sure, unseenOnes, yoursOnes, mixOnes] = [m.conflicts.filter((c) => !c.maybe && !c.unseen && !c.mix), m.conflicts.filter((c) => c.unseen), m.conflicts.filter((c) => c.maybe && !c.unseen), m.conflicts.filter((c) => c.mix)];
+  const [sure, unseenOnes, yoursOnes, mixOnes] = [asked.filter((c) => !c.maybe && !c.unseen && !c.mix), asked.filter((c) => c.unseen), asked.filter((c) => c.maybe && !c.unseen), asked.filter((c) => c.mix)];
   if (sure.length > 0) parts.push(`You both changed: ${labels(sure)}`);
   if (mixOnes.length > 0) parts.push(`Their change and yours are parts of one setting, so the save writes them together: ${labels(mixOnes)}`);
   if (unseenOnes.length > 0) parts.push(`The proxy cannot show if another admin changed: ${labels(unseenOnes)}${yoursOnes.length > 0 ? `. It goes with your change: ${labels(yoursOnes)}` : ''}`);
+  else if (yoursOnes.length > 0) parts.push(`These go with your change: ${labels(yoursOnes)}`);
   if (mixOnes.length > 0) parts.push('Tick each one to save the values that the form shows, then save again');
-  else if (m.conflicts.length > 0) parts.push('Tick each one that your value must replace, then save again');
+  else if (asked.length > 0) parts.push('Tick each one that your value must replace, then save again');
   else parts.push('Your changes are kept: save again to add them to the stored ' + noun);
   return { edit: next, text: parts.join('. ') };
 }

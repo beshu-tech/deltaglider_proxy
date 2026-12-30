@@ -7,6 +7,7 @@ import { configNameError } from '../configName';
 import { fieldSentence } from './usersView';
 import { sentenceText } from './errorText';
 import { formatDate } from '../dateTime';
+import { PROVIDER_LABELS } from '../fieldLabels';
 import { quantity as plural } from '../utils';
 
 
@@ -291,7 +292,7 @@ export function identityRow(i: ExternalIdentity, providers: AuthProvider[]): { t
 export const PROVIDER_MERGE: MergeOptions = {
   derived: ['extra_config_refused', 'sign_in_blocked'],
   isSecret: (path) => path === 'client_secret',
-  labels: { issuer_url: 'Issuer URL', client_id: 'Client ID', extra_config: 'Network setting' },
+  labels: PROVIDER_LABELS,
 };
 
 /** The form of Edit Provider: a typed client secret stays typed after a rebase. A new provider has no row (`{}`). */

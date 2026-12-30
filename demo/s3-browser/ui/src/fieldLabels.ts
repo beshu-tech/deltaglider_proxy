@@ -23,6 +23,18 @@ export function labelsOf(labels: FieldLabels): (field: string) => string {
   return (field) => labels[field] ?? field;
 }
 
+/** An auth provider's fields; a sub-field of `extra_config` is `extra_config.<key>`. Edit Provider merge lines and the one-click write lines read it. */
+export const PROVIDER_LABELS: FieldLabels = {
+  display_name: 'Display name',
+  issuer_url: 'Issuer URL',
+  client_id: 'Client ID',
+  client_secret: 'Client secret',
+  scopes: 'Scopes',
+  extra_config: 'Network setting',
+  'extra_config.allow_local': 'Allow http:// and private addresses',
+  'extra_config.ca_cert_path': 'CA certificate file',
+};
+
 /** System page (`advanced`). */
 export const SYSTEM_LABELS = {
   listen_addr: 'Listen address',
