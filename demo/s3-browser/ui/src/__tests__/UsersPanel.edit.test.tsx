@@ -58,17 +58,17 @@ async function renameAndRekey(newName: string, newKey: string) {
 
 test('a rename with a new access key is one PUT carrying both', async () => {
   http.on('PUT', '/_/api/admin/users/1', (req: RecordedRequest) =>
-    json({ ...DANA, name: (req.body as { name: string }).name, access_key_id: 'AKNEWKEY001', secret_access_key: 'fresh-secret' }),
+    json({ ...DANA, name: (req.body as { name: string }).name, access_key_id: 'AKNEWKEY0000000001', secret_access_key: 'fresh-secret' }),
   );
-  await renameAndRekey('dana2', 'AKNEWKEY001');
+  await renameAndRekey('dana2', 'AKNEWKEY0000000001');
   await waitFor(() => expect(http.callsTo('PUT', '/_/api/admin/users/1')).toHaveLength(1));
-  expect(http.callsTo('PUT', '/_/api/admin/users/1')[0].body).toMatchObject({ name: 'dana2', access_key_id: 'AKNEWKEY001' });
+  expect(http.callsTo('PUT', '/_/api/admin/users/1')[0].body).toMatchObject({ name: 'dana2', access_key_id: 'AKNEWKEY0000000001' });
   expect(http.callsTo('POST', '/_/api/admin/users/1/rotate-keys')).toHaveLength(0);
 });
 
 test('a refused edit shows the refusal and sends nothing else', async () => {
   http.on('PUT', '/_/api/admin/users/1', json({ error: 'A user with this access key id exists' }, 409));
-  await renameAndRekey('dana2', 'AKTAKEN0001');
+  await renameAndRekey('dana2', 'AKTAKEN000000000001');
   expect((await screen.findAllByText(/access key id exists/i)).length).toBeGreaterThan(0);
   expect(http.callsTo('PUT', '/_/api/admin/users/1')).toHaveLength(1);
   expect(http.callsTo('POST', '/_/api/admin/users/1/rotate-keys')).toHaveLength(0);
@@ -144,4 +144,33 @@ test('Delete user of the signed-in user: the refusal text shows in the form (UX 
   await user.click(screen.getByRole('button', { name: 'Delete user' }));
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
   expect((await screen.findAllByText(/You cannot delete dana: you are signed in as this user/)).length).toBeGreaterThan(0);
+});
+
+test('R54-5 a key ID or secret under 16 characters shows its rule before the confirm, and sends nothing', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<Host />);
+  const key = await screen.findByPlaceholderText('AKDANA');
+  await user.clear(key);
+  await user.type(key, 'abc');
+  await user.click(screen.getByRole('button', { name: 'Save user' }));
+  expect(await screen.findByText(/access key ID must have at least 16 characters/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Update credentials' })).toBeNull();
+  await user.clear(key);
+  await user.type(key, 'AKDANA');
+  await user.type(screen.getByPlaceholderText('Unchanged'), 'short');
+  await user.click(screen.getByRole('button', { name: 'Save user' }));
+  expect(await screen.findByText(/secret access key must have at least 16 characters/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Update credentials' })).toBeNull();
+  expect(http.callsTo('PUT', '/_/api/admin/users/1')).toHaveLength(0);
+});
+
+test('R54-5 the confirm of a typed secret does not say the secret is shown only once', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<Host />);
+  await screen.findByDisplayValue('dana');
+  await user.type(screen.getByPlaceholderText('Unchanged'), 'a-typed-secret-of-enough-length');
+  await user.click(screen.getByRole('button', { name: 'Save user' }));
+  const confirm = await screen.findByRole('dialog');
+  expect(confirm).toHaveTextContent('Update the credentials?');
+  expect(confirm).not.toHaveTextContent('shown only once');
 });

@@ -29,3 +29,9 @@ export function useDialogFailure(onSessionExpired: () => void) {
     return failureSentence(e, fallback);
   };
 }
+
+/** `useDialogFailure` for a dialog that closes itself: `(e, fallback)` answers the sentence to show, or null (nothing stays, or the dialog closed). */
+export function useDialogError(onSessionExpired: () => void, onClose: () => void) {
+  const failed = useDialogFailure(onSessionExpired);
+  return (e: unknown, fallback: string): string | null => failed(e, fallback, onClose);
+}

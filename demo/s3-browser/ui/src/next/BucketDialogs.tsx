@@ -5,7 +5,7 @@ import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import { BUCKET_PROBE_CAP, BUCKET_PROBE_TIMEOUT_MS, bucketDeleteRefusalText, classifyBucketDeleteRefusal } from '../bucketDelete';
 import { describeBucketEncryption } from '../bucketEncryption';
 import { bucketNameError, exampleBucketName } from '../bucketName';
-import { ApiError, isSessionExpired } from '../errorHandling';
+import { ApiError } from '../errorHandling';
 import { StorageAskCancelled } from '../confirmBroker';
 import { qk } from '../queries/keys';
 import { countBucketObjects } from '../s3client';
@@ -16,15 +16,8 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { deleteBucketText, newBucketNameError, normalPrefix, prefixError, prefixNote, type ContentCheck } from './bucketsView';
 import { DialogStatus } from './DialogParts';
-import { failureSentence } from './errorText';
+import { useDialogError } from './dialogFailure';
 import { fieldSentence } from './usersView';
-
-/** The sentence of a failed dialog write, or null after a session expiry (the app signs in again). */
-function dialogError(e: unknown, fallback: string, onSessionExpired: () => void): string | null {
-  if (!isSessionExpired(e)) return failureSentence(e, fallback);
-  onSessionExpired();
-  return null;
-}
 
 /** The admin route and S3 both say "taken" for an existing name; a 409 for lack of atomic writes is not that. */
 function isTakenName(e: unknown): boolean {
@@ -44,6 +37,7 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const encNote = useId();
   const [name, setName] = useState('');
   const [backend, setBackend] = useState(defaultBackend ?? backends[0]?.name ?? '');
@@ -78,7 +72,7 @@ export function NewBucketDialog({ existing, backends, defaultBackend, create, on
       if (isTakenName(e)) {
         setTaken(trimmed);
         touch('name');
-      } else setError(dialogError(e, 'The proxy did not create the bucket', onSessionExpired));
+      } else setError(dialogError(e, 'The proxy did not create the bucket'));
       setBusy(false);
     }
   };
@@ -135,6 +129,7 @@ export function AddPrefixDialog({ bucket, existing, add, onClose, onSessionExpir
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const note = useId();
   const [text, setText] = useState('');
   const { touch, shown } = useTouched<'prefix'>();
@@ -148,7 +143,7 @@ export function AddPrefixDialog({ bucket, existing, add, onClose, onSessionExpir
     try {
       await add(normalPrefix(text));
     } catch (e) {
-      setError(dialogError(e, 'The proxy did not add the prefix', onSessionExpired));
+      setError(dialogError(e, 'The proxy did not add the prefix'));
       setBusy(false);
     }
   };
@@ -218,6 +213,7 @@ export function DeleteBucketDialog({ bucket, settings, counted, onCancel, remove
   remove: (name: string) => Promise<void>;
   onSessionExpired: () => void;
 }) {
+  const dialogError = useDialogError(onSessionExpired, onCancel);
   const check = useContentCheck(bucket);
   const { text, blocked } = deleteBucketText(bucket ?? '', check, settings, counted);
   const run = async (): Promise<string | null> => {
@@ -229,7 +225,7 @@ export function DeleteBucketDialog({ bucket, settings, counted, onCancel, remove
       // The proxy's BucketNotEmpty names what remains (bucketDelete.ts).
       const refusal = e instanceof ApiError ? classifyBucketDeleteRefusal(e.code, e.detail ?? e.message) : null;
       if (refusal) return fieldSentence(bucketDeleteRefusalText(bucket, refusal));
-      return dialogError(e, 'The proxy did not delete the bucket', onSessionExpired);
+      return dialogError(e, 'The proxy did not delete the bucket');
     }
   };
   return (

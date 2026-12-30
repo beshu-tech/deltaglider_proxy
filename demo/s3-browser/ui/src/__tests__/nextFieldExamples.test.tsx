@@ -122,7 +122,7 @@ const SCREENS: Screen[] = [
   },
   {
     page: 'Settings > Groups > New Group',
-    open: () => void render(<NewGroupDialog groups={[]} create={vi.fn()} {...BASE} />),
+    open: () => void renderWithQuery(<NewGroupDialog groups={[]} create={vi.fn()} {...BASE} />),
     fields: [
       ['Name', 0, 'developers'],
       ['Description', 0, 'Build and release team'],
@@ -130,7 +130,7 @@ const SCREENS: Screen[] = [
   },
   {
     page: 'Settings > External Authentication > Add Provider',
-    open: () => void render(<ProviderDialog edit={null} callbackUrl="https://dgp.example/cb" save={vi.fn()} reread={vi.fn()} {...BASE} />),
+    open: () => void renderWithQuery(<ProviderDialog edit={null} callbackUrl="https://dgp.example/cb" save={vi.fn()} reread={vi.fn()} {...BASE} />),
     fields: [
       ['Issuer URL', 0, 'https://accounts.google.com'],
       ['Client ID', 0, '123456.apps.googleusercontent.com'],

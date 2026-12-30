@@ -14,6 +14,7 @@ import { focusAfterRemoval, focusOpener, focusWhenBack, takeRemoved } from './fo
  * focus pauses the timer; a toast with a deadline (`until`) is held by focus
  * only, so a keyboard user who reached its button keeps it, and shows the seconds left.
  * A replaced toast with `resume` is asked back when the toast that replaced it leaves.
+ * A failure toast (`stay`) is never replaced: a later toast waits and shows when the failure closes.
  * The Undo of a toast with a deadline stays on Ctrl/Cmd+Z after the toast closed, up to its last moment.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -26,6 +27,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const current = useRef<ToastMessage | null>(null);
   // Replaced toasts that asked to come back (`resume`), newest last.
   const behind = useRef<ToastMessage[]>([]);
+  // Toasts that came while a failure toast stayed, oldest first.
+  const waiting = useRef<ToastMessage[]>([]);
   // Where focus goes when the toast ends with focus on its own button.
   const opener = useRef<HTMLElement | null>(null);
   // The control that left with the action an Undo reverts: it gets focus back with the row.
@@ -40,6 +43,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     gone.current = [...gone.current.filter((g) => g.end > Date.now()), ...(end > Date.now() ? [{ run: t.action.onAction, end }] : [])];
   }, []);
   const show = useCallback((t: ToastMessage) => {
+    if (current.current?.stay) {
+      if (t.title !== current.current.title && !waiting.current.some((w) => w.title === t.title)) waiting.current.push(t);
+      return;
+    }
     if (current.current?.resume) behind.current.push(current.current);
     if (!region.current?.contains(document.activeElement)) opener.current = focusOpener();
     removedBy.current = t.action?.undo ? takeRemoved() : null;
@@ -55,6 +62,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToast(null);
     // The focused button leaves with the toast: focus goes back to the opener, else to the page.
     if (held) focusAfterRemoval(opener.current);
+    while (waiting.current.length > 0) {
+      const next = waiting.current.shift()!;
+      if (next.until === undefined || next.until > Date.now()) {
+        show(next);
+        return;
+      }
+    }
     while (behind.current.length > 0) {
       const back = behind.current.pop()!;
       if (back.until === undefined || back.until > Date.now()) {
@@ -62,7 +76,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         return;
       }
     }
-  }, [keep]);
+  }, [keep, show]);
 
   // Focus inside always holds; hover holds a toast that has room to hold (`holdUntil`) or no deadline.
   const held = focused || (hovered && (toast?.holdUntil !== undefined || toast?.until === undefined));

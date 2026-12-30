@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { testAuthProvider, type AuthProvider, type IamGroup, type MappingRule } from '../adminApi';
-import { isSessionExpired } from '../errorHandling';
 import { serverConfigNameText } from '../configName';
 import { NOT_A_REGEX } from '../plainError';
 import { ActionDialog } from '../kit/ActionDialog';
@@ -13,7 +12,7 @@ import { useSubmit } from './rowDialog';
 import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
 import type { RowRead } from './heldRow';
-import { failureSentence } from './errorText';
+import { useDialogError } from './dialogFailure';
 import { fieldSentence } from './usersView';
 import {
   droppedSettings,
@@ -30,13 +29,6 @@ import {
   PROVIDER_FORM,
 } from './externalAuthView';
 import { useCopy } from './useObjectActions';
-
-/** The sentence of a failed dialog write, or null after a session expiry (the app signs in again). */
-function dialogError(e: unknown, fallback: string, onSessionExpired: () => void): string | null {
-  if (!isSessionExpired(e)) return failureSentence(e, fallback);
-  onSessionExpired();
-  return null;
-}
 
 type ProviderField = 'name' | 'issuerUrl' | 'clientId';
 
@@ -58,6 +50,7 @@ export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSes
   onSessionExpired: () => void;
 }) {
   const copy = useCopy();
+  const dialogError = useDialogError(onSessionExpired, onClose);
   // The latest base; with no fresh read, the provider the dialog opened with (Save waits).
   const saved = edit ? (edit.base?.row ?? edit.origin.row) : null;
   // After a rebase the form shows what the save writes; a typed secret stays.
@@ -86,7 +79,7 @@ export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSes
     await run.submit(
       () => save(form, draft, ticks.ticks),
       (e) => {
-        const text = dialogError(e, 'The proxy did not save the provider', onSessionExpired);
+        const text = dialogError(e, 'The proxy did not save the provider');
         const nameText = serverConfigNameText('authentication provider', text);
         if (nameText) setRefusedName(fieldSentence(nameText));
         else setError(text);
@@ -103,7 +96,7 @@ export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSes
       const r = await testAuthProvider(saved?.id ?? null, providerTestForm(form, saved));
       setTested({ ok: r.success, text: testResultText(r) });
     } catch (e) {
-      const text = dialogError(e, 'The proxy did not run the test', onSessionExpired);
+      const text = dialogError(e, 'The proxy did not run the test');
       if (text) setTested({ ok: false, text });
     } finally {
       setTesting(false);
@@ -193,6 +186,7 @@ export function RuleDialog({ edit, groups, providers, save, reread, onClose, onS
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const held = edit ? (edit.base?.row ?? edit.origin.row) : null;
   const { form, setForm, draft: row, ticks } = useRowForm(edit, ruleForm(groups));
   const { touch, shown } = useTouched<RuleField>();
@@ -214,7 +208,7 @@ export function RuleDialog({ edit, groups, providers, save, reread, onClose, onS
     if (!valid) return;
     setError(null);
     await run.submit(() => save(form, draft, ticks.ticks), (e) => {
-      const text = dialogError(e, 'The proxy did not save the rule', onSessionExpired);
+      const text = dialogError(e, 'The proxy did not save the rule');
       if (text === fieldSentence(NOT_A_REGEX)) setRefusedValue(text);
       else setError(text);
     });

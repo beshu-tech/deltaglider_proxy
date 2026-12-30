@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { generateId, generateSecret } from '../credentialGeneration';
+import { generateId, generateSecret, typedCredentialError } from '../credentialGeneration';
 
 // Deterministic fill: ramp 0,1,2,... so output is reproducible. Lets us assert
 // the exact alphabet mapping (b % alphabet.length).
@@ -41,4 +41,13 @@ test('default CSPRNG path (smoke)', () => {
   assert.notEqual(a, b, 'two CSPRNG ids should differ');
   assert.ok(a.startsWith('AK') && a.length === 20);
   assert.equal(generateSecret().length, 40);
+});
+
+test('typedCredentialError: a typed key ID or secret under 16 characters is refused; empty is not typed', () => {
+  assert.equal(typedCredentialError('', ''), null);
+  assert.equal(typedCredentialError('AKDANA', ''), 'The access key ID must have at least 16 characters, use ASCII characters and have no spaces.');
+  assert.equal(typedCredentialError('AKDANA00000000001', ''), null);
+  assert.equal(typedCredentialError('has a space 0123456', ''), 'The access key ID must have at least 16 characters, use ASCII characters and have no spaces.');
+  assert.equal(typedCredentialError('', 'short'), 'The secret access key must have at least 16 characters.');
+  assert.equal(typedCredentialError('', 'a-secret-of-16-chars'), null);
 });

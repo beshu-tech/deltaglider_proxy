@@ -275,6 +275,8 @@ test('a provider and a rule that another admin deleted: Save and Delete say so b
     expect(await screen.findByText(new RegExp(`^${text}`))).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(screen.queryByRole('button', { name: `${row} Menu` })).toBeNull());
+    // A failure toast stays until closed, and the next one waits behind it.
+    await user.click(screen.getByRole('button', { name: 'Close' }));
   }
 });
 

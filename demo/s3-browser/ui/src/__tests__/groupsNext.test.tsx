@@ -126,7 +126,7 @@ test('declarative IAM: read-only with the reason, and no control that writes', a
   }
 });
 
-test('the detail: the description applies on Enter; a failed request puts the stored text back and offers Retry', async () => {
+test('the detail: the description applies on Enter; a failed request keeps the typed text and offers Retry', async () => {
   const user = userEvent.setup();
   let refuse = true;
   http.on('PUT', '/_/api/admin/groups/1', () => (refuse ? json({ error: 'unavailable' }, 503) : json(ENG)));
@@ -136,7 +136,7 @@ test('the detail: the description applies on Enter; a failed request puts the st
   await user.type(field, 'Builders{Enter}');
   expect(puts()).toEqual([{ description: 'Builders' }]);
   await screen.findByRole('button', { name: 'Retry' });
-  expect(field).toHaveValue('Build and release');
+  expect(field).toHaveValue('Builders');
   refuse = false;
   await user.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(puts()).toHaveLength(2));

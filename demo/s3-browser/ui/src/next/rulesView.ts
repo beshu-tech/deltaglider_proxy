@@ -457,7 +457,7 @@ export function ruleState(row: RowFacts | undefined, on: boolean): { text: strin
   if (row.status === 'running') return { text: row.paused ? (row.pause_waived ? 'Running once; the rule stays paused' : 'Pausing') : 'Running', tone: 'neutral' };
   if (row.status === 'cancelling') return { text: 'Stopping', tone: 'neutral' };
   if (row.status === 'queued') return { text: 'Waiting to start', tone: 'neutral' };
-  if (row.enabled === false) return { text: 'Off', tone: 'neutral' };
+  if (row.enabled === false) return { text: row.paused ? 'Off and paused' : 'Off', tone: 'neutral' };
   if (row.paused) return { text: 'Paused', tone: 'warn' };
   if (!on) return { text: 'Not running: the switch is off', tone: 'warn' };
   const held = row.detail?.deferred;

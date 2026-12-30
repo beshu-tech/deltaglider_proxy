@@ -1,12 +1,11 @@
 import { useId, useState } from 'react';
 import type { IamGroup, IamUser } from '../adminApi';
-import { isSessionExpired } from '../errorHandling';
 import { IAM_NAME_HELP } from '../userName';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, CheckRows, EntryRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { failureSentence } from './errorText';
+import { useDialogError } from './dialogFailure';
 import { DialogStatus, MergeParts, Note } from './DialogParts';
 import { useSubmit } from './rowDialog';
 import { useRowForm } from './rowTicks';
@@ -15,13 +14,6 @@ import type { RowRead } from './heldRow';
 import { createGroupRequest, newGroupErrors, RENAME_FORM, renameError, type NewGroupForm } from './groupsView';
 import { fieldSentence } from './usersView';
 
-/** The sentence of a failed dialog write, or null after a session expiry (the app signs in again). */
-function dialogError(e: unknown, fallback: string, onSessionExpired: () => void): string | null {
-  if (!isSessionExpired(e)) return failureSentence(e, fallback);
-  onSessionExpired();
-  return null;
-}
-
 /** New Group: a name and a description. The rules and the members come after, on the group page. */
 export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
   groups: IamGroup[];
@@ -29,6 +21,7 @@ export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const [form, setForm] = useState<NewGroupForm>({ name: '', description: '' });
   const { touch, shown } = useTouched<keyof NewGroupForm>();
   const [busy, setBusy] = useState(false);
@@ -47,7 +40,7 @@ export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
     try {
       await create(createGroupRequest(form));
     } catch (e) {
-      setError(dialogError(e, 'The proxy did not create the group', onSessionExpired));
+      setError(dialogError(e, 'The proxy did not create the group'));
       setBusy(false);
     }
   };
@@ -81,6 +74,7 @@ export function RenameGroupDialog({ edit, groups, rename, reread, onClose, onSes
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const note = useId();
   // The group the dialog opened with: its name is the title and the field's first value.
   const group = edit.origin.row;
@@ -94,7 +88,7 @@ export function RenameGroupDialog({ edit, groups, rename, reread, onClose, onSes
   const submit = async () => {
     if (problem) return;
     setError(null);
-    await run.submit(() => rename(name.trim(), draft, ticks.ticks), (e) => setError(dialogError(e, 'The proxy did not rename the group', onSessionExpired)));
+    await run.submit(() => rename(name.trim(), draft, ticks.ticks), (e) => setError(dialogError(e, 'The proxy did not rename the group')));
   };
   const nameError = problem === 'Enter a new name' ? undefined : shown('name', problem ?? undefined);
   return (
@@ -135,6 +129,7 @@ export function AddMembersDialog({ group, users, add, onClose, onSessionExpired 
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const labelId = useId();
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -146,7 +141,7 @@ export function AddMembersDialog({ group, users, add, onClose, onSessionExpired 
     try {
       await add(chosen.map(Number));
     } catch (e) {
-      setError(dialogError(e, 'The proxy did not add the members', onSessionExpired));
+      setError(dialogError(e, 'The proxy did not add the members'));
       setBusy(false);
     }
   };

@@ -89,7 +89,7 @@ export interface ToastMessage {
   title: string;
   /** A directly relevant button (Undo, Retry). */
   action?: ToastAction;
-  /** A failure that asks the reader to act: it stays until closed (or replaced), never by a timer. */
+  /** A failure that asks the reader to act: it stays until closed, never by a timer, and no later toast replaces it. */
   stay?: boolean;
   /** Epoch ms when the toast goes (an Undo that ends): hover does not hold it, focus inside does. */
   until?: number;

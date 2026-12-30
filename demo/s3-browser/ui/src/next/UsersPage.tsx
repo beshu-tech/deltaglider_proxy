@@ -226,15 +226,18 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const create = async (req: Parameters<typeof createUser.mutateAsync>[0], group: IamGroup | undefined): Promise<CreatedKeys> => {
     const user = await createUser.mutateAsync(req);
     const notes = isFirstUser ? [FIRST_USER_CREATED] : [];
+    // The access line names the group only when the user is in it.
+    let joined = group;
     if (group) {
       try {
         await changeMembers(qc, group.id, { add: [user.id] }, 'add the user on its page');
       } catch (e) {
+        joined = undefined;
         notes.push(`The user is not in ${group.name}: ${failureSentence(e, 'the proxy did not add it', 'Add it on the user page')}`);
       }
       invalidate();
     }
-    return keysOf(user, { access: startingAccessText(group, presetLabel(req.permissions)), notes, typed: req.secret_access_key !== undefined });
+    return keysOf(user, { access: startingAccessText(joined, presetLabel(req.permissions)), notes, typed: req.secret_access_key !== undefined });
   };
   const columns: Column<IamUser, UserColumn | 'select' | 'access' | 'groups' | 'menu'>[] = [
     ...(canSelect

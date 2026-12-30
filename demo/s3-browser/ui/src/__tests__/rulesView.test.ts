@@ -309,6 +309,8 @@ describe('rulesView: rows', () => {
     [{ status: 'running', paused: true, enabled: true, pause_waived: true, detail: {} }, true, 'Running once; the rule stays paused'],
     [{ status: 'cancelling', enabled: true, detail: {} }, true, 'Stopping'],
     [{ status: 'completed', enabled: false, detail: {} }, true, 'Off'],
+    // R54-6: Pause on an Off rule: the chip says so, as the menu says Resume.
+    [{ status: 'completed', enabled: false, paused: true, detail: {} }, true, 'Off and paused'],
     [{ status: 'completed', enabled: true, paused: true, detail: {} }, true, 'Paused'],
     [{ status: 'completed', enabled: true, detail: {} }, false, 'Not running: the switch is off'],
     [{ status: 'completed', enabled: true, detail: { deferred: 'bucket x has a job.' } }, true, 'Held: bucket x has a job'],

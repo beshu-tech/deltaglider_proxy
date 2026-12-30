@@ -281,12 +281,21 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
 /** The description applies on Enter or when the field is left; Esc puts the stored text back. */
 function DescriptionRow({ stored, setting, isDisabled, onStart, takeRefused }: { stored: string; onStart: () => void; setting: ReturnType<typeof useInstantSetting<string>>; isDisabled: boolean; takeRefused: () => string | null }) {
   const [draft, setDraft] = useState<string | null>(null);
+  // The text of a failed save stays in the field: Retry or Enter sends it again, a blur does not (Retry would send it twice).
+  const failed = useRef(false);
   const commit = () => {
     if (draft === null) return;
     const next = draft.trim();
     setDraft(null);
-    // A refused save puts the typed text back: the next Enter or blur sends it on the stored version.
-    if (next !== stored) void setting.set(next).then((ok) => { const kept = ok ? null : takeRefused(); if (kept !== null) setDraft((d) => d ?? kept); });
+    failed.current = false;
+    if (next !== stored) {
+      void setting.set(next).then((ok) => {
+        if (ok) return;
+        const kept = takeRefused() ?? next;
+        failed.current = true;
+        setDraft((d) => d ?? kept);
+      });
+    }
   };
   return (
     <EntryRow
@@ -294,13 +303,17 @@ function DescriptionRow({ stored, setting, isDisabled, onStart, takeRefused }: {
       value={draft ?? setting.value}
       onChange={(text) => {
         if (draft === null) onStart();
+        failed.current = false;
         setDraft(text);
       }}
-      onBlur={commit}
+      onBlur={() => {
+        if (!failed.current) commit();
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') commit();
         else if (e.key === 'Escape' && draft !== null) {
           e.stopPropagation();
+          failed.current = false;
           setDraft(null);
         }
       }}
@@ -413,14 +426,14 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const done = () => refetchIam(qc);
   const target = permissionsTarget(qc, 'group', group.id);
   const seen = permissionsRead(qc, 'group', group);
-  // The rule dialog names a member change from the members it opened with.
-  const opened = ruleEdit?.edit?.origin.row.member_ids;
-  const describe = (path: string, base: object): FieldWords | undefined => {
-    const moves = path === 'member_ids' && opened ? membersMoved(qc, opened, (base as RuleRow).member_ids ?? []) : '';
+  // A dialog names a member change from the members it opened with.
+  const membersWords = (opened: readonly number[] | undefined) => (path: string, base: object): FieldWords | undefined => {
+    const moves = path === 'member_ids' && opened ? membersMoved(qc, opened, (base as { member_ids?: number[] }).member_ids ?? []) : '';
     return moves ? { label: `members: ${moves}`, owner: `group ${group.name}`, tick: `Save the rule for the new member set (${moves})` } : undefined;
   };
+  const describe = membersWords(ruleEdit?.edit?.origin.row.member_ids);
   const ruleWrite: RowWrite<RuleRow, RowRead | null> = { target, noun: 'rule', changed: CHANGED, describe, write: (cur, base, merged) => withRule(cur, base.index, merged) };
-  const renameWrite: RowWrite<IamGroup, RowRead | null> = { target: iamRowTarget(qc, 'group', group.id), noun: 'group', changed: CHANGED };
+  const renameWrite: RowWrite<IamGroup, RowRead | null> = { target: iamRowTarget(qc, 'group', group.id), noun: 'group', changed: CHANGED, describe: membersWords(renaming?.edit?.origin.row.member_ids) };
   // A rule list write that the proxy refused: what moved since the page read the group, from the read after the refusal.
   const rulesRefused = (what: string, rulesOnly: string) => () => {
     const now = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((g) => g.id === group.id);

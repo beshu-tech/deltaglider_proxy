@@ -32,7 +32,7 @@ import {
 import CredentialsModal from './CredentialsModal';
 import PillButton from './PillButton';
 import { confirmDialog } from '../confirmDialog';
-import { generateId, generateSecret } from '../credentialGeneration';
+import { generateId, generateSecret, typedCredentialError } from '../credentialGeneration';
 import { ApiError } from '../errorHandling';
 import { focusFirstInvalid } from '../kit/focus';
 import { IAM_DIRTY_KEYS, useDirtyFlag, useFormBaseline } from '../useDirtyFlag';
@@ -249,9 +249,15 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       content: `This is the first IAM user. ${firstUserSwitchText(firstUser.bootstrapAccessKey)}`,
       okText: 'Create user and switch',
     }))) return;
+    // The rule shows before the confirm: the server would refuse the press after it.
+    const keyRule = hasKeyChanges ? typedCredentialError(accessKeyId.trim() === user?.access_key_id ? '' : accessKeyId, secretKey) : null;
+    if (keyRule) {
+      setError({ text: keyRule });
+      return;
+    }
     if (hasKeyChanges && !(await confirmDialog({
       title: 'Update the credentials?',
-      content: 'The new secret is shown only once. Be ready to save it.',
+      content: secretKey.trim() ? 'The new secret is the one you typed. Save it where you keep your secrets.' : 'The new access key ID takes effect at once, and the old one stops working.',
       okText: 'Update credentials',
     }))) return;
     await handleSave();
