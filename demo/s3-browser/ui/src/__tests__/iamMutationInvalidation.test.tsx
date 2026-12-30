@@ -15,8 +15,8 @@ import { renderHookWithQuery } from '../test/render';
 import { QueryClient } from '@tanstack/react-query';
 import { holdRow, nameCascade, type Confirmed } from '../queries/rowWrites';
 
-/** A confirm that showed no rows going with the delete. */
-const NONE = nameCascade(new QueryClient(), 'group', 1, { rules: [], identities: [], groups: [] }) as Confirmed;
+/** A confirm of the delete of `kind` 1 that showed no rows going with it. */
+const none = (kind: 'user' | 'group') => nameCascade(new QueryClient(), kind, 1, { rules: [], identities: [], groups: [] }) as Confirmed;
 
 const USERS = JSON.stringify(qk.users.list());
 const GROUPS = JSON.stringify(qk.groups.list());
@@ -59,12 +59,12 @@ describe('the query keys each IAM mutation invalidates', () => {
     ['create user', () => useCreateUser(), { name: 'x', permissions: [] }, [USERS]],
     ['update user', () => useUpdateUser(), { row: { id: 1, version: 'v1' }, patch: { name: 'x' } }, [USERS]],
     // The groups list shows member ids: the user leaves its groups.
-    ['delete user', () => useDeleteUser(), { id: 1, version: 'v1', confirmed: NONE }, BOTH],
+    ['delete user', () => useDeleteUser(), { id: 1, version: 'v1', confirmed: none('user') }, BOTH],
     // A clone can copy the group memberships.
     ['clone user', () => useCloneUser(), { user: holdRow(new QueryClient(), 'user', USER), name: 'y' }, BOTH],
     ['create group', () => useCreateGroup(), { name: 'x', permissions: [] }, BOTH],
     ['update group', () => useUpdateGroup(), { row: { id: 1, version: 'v1' }, patch: { name: 'x' } }, BOTH],
-    ['delete group', () => useDeleteGroup(), { id: 1, version: 'v1', confirmed: NONE }, BOTH],
+    ['delete group', () => useDeleteGroup(), { id: 1, version: 'v1', confirmed: none('group') }, BOTH],
     ['clone group', () => useCloneGroup(), { group: holdRow(new QueryClient(), 'group', { ...GROUP, id: 1 }), name: 'y', copyMembers: true }, BOTH],
   ] as const)('%s', async (_name, useHook, vars, expected) => {
     expect(await invalidatedBy(useHook as never, vars)).toEqual([...expected].sort());

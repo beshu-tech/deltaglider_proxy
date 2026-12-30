@@ -8,6 +8,8 @@ import { useGroups } from './groups';
 import { useGroupMappingRules } from './mappingRules';
 import { DeleteStale, nameCascade, NOT_SHOWN, unreadLine, type Confirmed } from './rowWrites';
 
+const UNREAD: Confirmed = { shown: 'unread' };
+
 /**
  * The rows a delete of `kind` row `id` (null: the dialog is closed) takes with it, as the dialog shows them: frozen when the lists first
  * give them, so a refetch never changes what the admin read; only a refusal replaces them, and its line names the change.
@@ -28,6 +30,8 @@ export function useDeleteCascade(kind: CascadeKind, id: number | null): { lines:
   } else if (confirmed === null) {
     confirmed = nameCascade(qc, kind, id, { rules: rules.data, identities: identities.data, groups: groups.data });
     if (confirmed) setFrozen({ id, confirmed });
+    // A list that failed to load: the dialog says so, and a press refuses before a request.
+    else if ([rules, identities, groups].some((q) => q.isError && !q.data)) confirmed = UNREAD;
   }
   const shown = confirmed;
   return {

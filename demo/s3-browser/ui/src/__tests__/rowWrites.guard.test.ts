@@ -33,6 +33,15 @@ test('a held row is minted only by useHeldRow and holdRow: a write never sends a
   expect(named).toEqual(['next/heldRow.ts', 'next/useHeldRow.ts', 'queries/rowWrites.ts']);
 });
 
+test('the rows a delete sends are named only from the lists a page read: by rowWrites and the dialog hook', () => {
+  const named = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
+    .filter((f) => /\.tsx?$/.test(f) && !f.startsWith('__tests__') && !/\.test\.tsx?$/.test(f))
+    .filter((f) => /\bnameCascade\b/.test(readFileSync(join(SRC, f), 'utf8')))
+    .map((f) => relative('.', f))
+    .sort();
+  expect(named).toEqual(['queries/cascade.ts', 'queries/rowWrites.ts']);
+});
+
 test('a write takes a held row: a plain row does not type-check', () => {
   const qc = new QueryClient();
   const row = { id: 1, version: 'v1' };

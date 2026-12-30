@@ -127,6 +127,19 @@ test('Delete Group: a refetch while the dialog is open does not change the rules
   expect(http.callsTo('DELETE', '/_/api/admin/groups/1').map((c) => c.body)).toEqual([{ mapping_rules: [{ id: 12, version: 'r12' }] }]);
 });
 
+test('Delete Group: a rules read that fails says so, and the press sends nothing', async () => {
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/ext-auth/mappings', () => json({ error: 'internal', message: 'internal server error' }, 500));
+  screenOf(list());
+  await user.click(await screen.findByRole('button', { name: 'engineering Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete Group…' }));
+  const ask = screen.getByRole('alertdialog', { name: 'Delete Group engineering?' });
+  await waitFor(() => expect(ask).toHaveTextContent('The page could not read the mapping rules that go with the group'));
+  await user.click(within(ask).getByRole('button', { name: 'Delete Group' }));
+  expect(await within(ask).findByText(/could not read the mapping rules that go with the group, so nothing was deleted\. Close the dialog and open it again/)).toBeInTheDocument();
+  expect(http.callsTo('DELETE', '/_/api/admin/groups/1')).toHaveLength(0);
+});
+
 test('Delete Group of a group that another admin deleted: the sentence, the dialog closes and the row goes (R19-3)', async () => {
   const user = userEvent.setup();
   let groups = [ENG, OPS];

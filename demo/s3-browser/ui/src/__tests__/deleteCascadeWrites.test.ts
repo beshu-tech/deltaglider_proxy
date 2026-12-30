@@ -273,7 +273,7 @@ test('the group and its rules change, the rules read fails once, and the open di
   groups[0].version = gv(groups[0]);
   rules.push(R11());
   const err = await removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)), shownNow(qc, 'group', 1)).catch((e: unknown) => e);
-  expect((err as Error).message).toMatch(/^Another admin changed the group eng \(members: dana left\) after this page showed it, so nothing was deleted\. The page could not read the mapping rules that go with it\./);
+  expect((err as Error).message).toBe('Another admin changed the group eng (members: dana left) after this page showed it, so nothing was deleted. The page could not read the mapping rules that go with it. Close the dialog and open it again');
   await vi.waitFor(() => expect(qc.getQueryData<MappingRule[]>(qk.groupMappingRules.list())!.map((r) => r.id)).toEqual([10, 11]));
   await expect(removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)), nextOf(err))).rejects.toThrow(/could not read the mapping rules that go with the group, so nothing was deleted/);
   expect(sentBody(/groups\/1$/)).toHaveLength(1);
@@ -322,4 +322,27 @@ test('a delete that waits behind a write of this page while a refetch adds a rul
   expect((err as Error).message).toMatch(/^Another admin changed what goes with the group eng: a mapping rule was added: email is mallory@example\.com/);
   expect(sentBody(/groups\/1$/)).toEqual([]);
   expect(rules).toHaveLength(2);
+});
+
+test('the rows a dialog showed for one user do not delete another user: refused before a request', async () => {
+  users.push({ id: 5, name: 'bob', access_key_id: 'AK5', enabled: true, created_at: '', permissions: [], group_ids: [], version: 'u:bob:true' } as IamUser);
+  const qc = seeded();
+  const dana = shownNow(qc, 'user', 4);
+  await expect(removeRow(qc, 'user', holdRow(qc, 'user', cached<IamUser>(qc, qk.users.list(), 5)), dana)).rejects.toThrow(
+    new Refused('The page showed the rows that go with another user, so nothing was deleted. Close the dialog and open it again'),
+  );
+  await expect(deleteRowRef(qc, 'group', { id: 1, version: groups[0].version, confirmed: dana })).rejects.toThrow(/showed the rows that go with another user, so nothing was deleted/);
+  expect(http.calls.filter((c) => c.method === 'DELETE')).toEqual([]);
+});
+
+test('the group read fails after a refusal: the dialog shows the rules as unread, and the line says what works', async () => {
+  const qc = seeded();
+  groups[0].member_ids = [];
+  groups[0].version = gv(groups[0]);
+  http.on('GET', `${API}/groups`, () => json({ error: 'internal', message: 'internal server error' }, 500));
+  const err = await removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)), shownNow(qc, 'group', 1)).catch((e: unknown) => e);
+  expect((err as Error).message).toMatch(/so nothing was deleted\. The page could not read the mapping rules that go with it\. The page could not read the stored group: close the dialog and open it again$/);
+  expect(nextOf(err)).toEqual({ shown: 'unread' });
+  await expect(removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)), nextOf(err))).rejects.toThrow(/could not read the mapping rules that go with the group, so nothing was deleted\. Close the dialog and open it again/);
+  expect(sentBody(/groups\/1$/)).toHaveLength(1);
 });
