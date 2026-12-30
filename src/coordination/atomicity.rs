@@ -318,16 +318,6 @@ pub async fn proven_for_bucket(
     require_for_bucket(app, config, place, what).await
 }
 
-/// The refusal of `what` when the place of its bucket could not be
-/// resolved ([`crate::config::BucketPlace::resolve`]).
-pub fn unresolved_refusal(reason: String, what: &str) -> AtomicityRefusal {
-    AtomicityRefusal {
-        backend: "(unknown)".to_string(),
-        verdict: CapabilityVerdict::Unknown { reason },
-        what: what.to_string(),
-    }
-}
-
 /// The apply gate (config apply, validate, section and field writes, CLI
 /// apply, backend and bucket create): every backend where the change from
 /// `old` to `new` makes the proxy encrypt with a key
