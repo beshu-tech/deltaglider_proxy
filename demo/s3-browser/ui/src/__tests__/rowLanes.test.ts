@@ -123,3 +123,24 @@ test('Duplicate User waits for the Enable of the source user and sends the versi
   await expect(copying).resolves.toMatchObject({ id: 9 });
   expect(http.callsTo('POST', `${USERS}/4/clone`)[0].headers['if-match']).toBe('"uh:true"');
 });
+
+test('a refusal after the page\'s own queued write names only the change of the other admin', async () => {
+  const qc = seeded();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let first = true;
+  http.on('PUT', `${GROUPS}/1`, (req) => {
+    if (!first) return putGroup(req);
+    first = false;
+    // The description is stored; then another admin widens the group before the next write of the page starts.
+    const answer = putGroup(req);
+    group = { ...group, permissions: [{ id: 9, effect: 'Allow', actions: ['*'], resources: ['*'] }] };
+    group.version = `${groupVersion(group)}:wide`;
+    return () => gate.then(() => answer);
+  });
+  const describing = describeGroup(qc, cachedGroup(qc), 'Build team');
+  const removing = changeMembers(qc, 1, { remove: [3] });
+  release();
+  await describing;
+  await expect(removing).rejects.toThrow(/^Another admin changed the group eng \(permissions\) after this page showed it, so nothing was saved/);
+});

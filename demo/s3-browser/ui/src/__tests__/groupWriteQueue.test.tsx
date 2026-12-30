@@ -189,7 +189,7 @@ test('group page: a write queued behind another one and refused after the page w
   await user.click(screen.getByRole('button', { name: 'Leave the page' }));
   expect(screen.queryByRole('textbox', { name: 'Description' })).toBeNull();
   release();
-  expect(await screen.findByText(/Another admin changed the group engineering \(.*permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await screen.findByText(/Another admin changed the group engineering \(permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
   expect(groupPuts().map((c) => c.headers['if-match'])).toEqual(['"g1"', '"gm1"']);
   expect(store.group.member_ids).toEqual([3]);
 });

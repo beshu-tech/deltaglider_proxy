@@ -49,7 +49,7 @@ type Patch<F extends (row: RowRef, patch: never) => unknown> = Parameters<F>[1];
 type Kind = 'user' | 'provider' | 'group' | 'rule';
 
 /** What one write of a lane sent and was answered; empty while it runs, and for a write that failed. */
-type Sent = { sent: string | null; answered: string | null };
+type Sent = { sent: string | null; answered: string | null; row: unknown };
 type Lane = { tail: Promise<void>; open: Sent[] };
 const LANES = new WeakMap<QueryClient, Map<string, Lane>>();
 const lanesOf = (qc: QueryClient): Map<string, Lane> => {
@@ -64,7 +64,9 @@ const lanesOf = (qc: QueryClient): Map<string, Lane> => {
 interface Turn {
   /** `row` with the version that the writes ahead of this one answered: a write that sent the held version hands over its answer. */
   follow: (row: RowRef) => RowRef;
-  note: (sent: string, answered: string) => void;
+  /** The row as this page last got it back: the answer of the last write that `follow` went through, else `row`. A refusal names what changed since then. */
+  latest: <R extends RowRef>(row: R) => R;
+  note: (sent: string, answered: string, row?: unknown) => void;
 }
 
 /**
@@ -78,18 +80,25 @@ function inLanes<T>(qc: QueryClient, rows: ReadonlyArray<readonly [Kind, number]
   const entries = keys.map((key) => {
     const lane = lanes.get(key) ?? { tail: Promise.resolve(), open: [] };
     lanes.set(key, lane);
-    const mine: Sent = { sent: null, answered: null };
+    const mine: Sent = { sent: null, answered: null, row: undefined };
     const ahead = [...lane.open];
     lane.open.push(mine);
     return { key, lane, mine, ahead };
   });
-  const turnOf = (e: (typeof entries)[number]): Turn => ({
-    follow: (row) => ({ id: row.id, version: e.ahead.reduce((version, w) => (w.answered !== null && w.sent === version ? w.answered : version), row.version) }),
-    note: (sent, answered) => {
-      e.mine.sent = sent;
-      e.mine.answered = answered;
-    },
-  });
+  const turnOf = (e: (typeof entries)[number]): Turn => {
+    // THE walk through the writes ahead: the version to send and the row that its answer gave.
+    const walk = <R extends RowRef>(row: R): R =>
+      e.ahead.reduce<R>((held, w) => (w.answered !== null && w.sent === held.version ? ({ ...(w.row ?? held), version: w.answered } as R) : held), row);
+    return {
+      follow: (row) => ({ id: row.id, version: walk(row).version }),
+      latest: walk,
+      note: (sent, answered, row) => {
+        e.mine.sent = sent;
+        e.mine.answered = answered;
+        e.mine.row = row;
+      },
+    };
+  };
   const result = Promise.all(entries.map((e) => e.lane.tail)).then(() => run(entries.map(turnOf)));
   const settled = result
     .then(
@@ -110,7 +119,8 @@ const inLane = <T>(qc: QueryClient, kind: Kind, id: number, run: (turn: Turn) =>
 
 async function writeRow<T extends RowRef & { id: number }>(turn: Turn, row: RowRef, patch: Record<string, unknown>, send: (row: RowRef, patch: never) => Promise<T>): Promise<T> {
   const saved = await send(row, patch as never);
-  if (saved.version) turn.note(row.version, saved.version);
+  // A rotation answers the new secret once: the lane never keeps it.
+  if (saved.version) turn.note(row.version, saved.version, { ...saved, secret_access_key: undefined });
   return saved;
 }
 
@@ -249,11 +259,16 @@ const nowText = (rows: unknown, noun: string, again: string) => (rows ? `The pag
  */
 async function pressRow(qc: QueryClient, kind: keyof typeof PRESSES, shown: Shown, patch: Record<string, unknown>, again = AGAIN): Promise<void> {
   const k = pressOf(kind);
+  // The row as this page last got it back: a refusal names what changed since then.
+  let base = shown;
   try {
-    await inLane(qc, kind, shown.id, (turn) => k.now(qc, turn, turn.follow(refOf(k, shown)), patch));
+    await inLane(qc, kind, shown.id, (turn) => {
+      base = turn.latest(shown);
+      return k.now(qc, turn, turn.follow(refOf(k, shown)), patch);
+    });
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
-    return refusedRow(qc, k, shown, again);
+    return refusedRow(qc, k, base, again);
   }
 }
 
@@ -280,11 +295,15 @@ type Removable = { user: IamUser; group: IamGroup; provider: AuthProvider; rule:
 export async function removeRow<N extends keyof Removable>(qc: QueryClient, kind: N, held: Held<Removable[N]>): Promise<void> {
   const k = pressOf(kind);
   const shown = held.row;
+  let base: Shown = shown;
   try {
-    await inLane(qc, kind, shown.id, (turn) => k.remove(turn.follow(refOf(k, shown))));
+    await inLane(qc, kind, shown.id, (turn) => {
+      base = turn.latest(shown);
+      return k.remove(turn.follow(refOf(k, shown)));
+    });
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
-    return refusedRow(qc, k, shown, 'press Delete again');
+    return refusedRow(qc, k, base, 'press Delete again');
   }
   qc.setQueryData<Shown[]>(k.key, (rows) => rows?.filter((r) => r.id !== shown.id));
 }
@@ -352,6 +371,7 @@ export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: 
   if (!shown.version) throw new Refused(`The proxy sent the user ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
   // What the request sent: the refusal is judged against it.
   let sent: RowRef = shown;
+  let base = shown;
   let groups: IamGroup[] = [];
   let refs: RowRef[] = [];
   try {
@@ -363,6 +383,7 @@ export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: 
       if (joined.some((g) => !g?.version)) throw new Refused(`The page does not show every group of the user ${shown.name}, so nothing was saved. Reload the page and press again`);
       refs = (joined as IamGroup[]).map((g) => ({ id: g.id, version: g.version }));
       sent = turn.follow(shown);
+      base = turn.latest(shown);
       return cloneUser(sent, { name, groups: refs });
     });
   } catch (e) {
@@ -370,7 +391,7 @@ export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: 
     const [users, fresh] = await Promise.all([afterRefusal(qc, getUsers, qk.users.list()), afterRefusal(qc, getGroups, qk.groups.list())]);
     const now = users?.find((u) => u.id === shown.id);
     if (users && !now) throw new RowStale(`The user ${shown.name} was deleted by another admin, so nothing was saved`, null);
-    const was = new Set(shown.group_ids ?? []);
+    const was = new Set(base.group_ids ?? []);
     const moved = [...new Set([...was, ...(now?.group_ids ?? [])])].filter((id) => now && was.has(id) !== (now.group_ids ?? []).includes(id));
     const stale = refs.filter((r) => fresh && fresh.find((g) => g.id === r.id)?.version !== r.version).map((r) => r.id);
     // A group of the page that is gone from the stored list is named as the page showed it.
@@ -379,10 +400,10 @@ export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: 
       const nowRow = fresh?.find((g) => g.id === id);
       return was ? changedRow('group', was, nowRow, namesOf(users ?? [])) : `the group ${nowRow?.name ?? `group ${id}`}`;
     };
-    const what = [...(now && now.version !== sent.version ? [changedRow('user', shown, now)] : []), ...[...new Set([...moved, ...stale])].map(groupRow)];
+    const what = [...(now && now.version !== sent.version ? [changedRow('user', base, now)] : []), ...[...new Set([...moved, ...stale])].map(groupRow)];
     const who = what.length > 0 ? what.join(', ') : `the user ${shown.name} or its groups`;
     const row = now ?? shown;
-    throw new RowStale(`Another admin changed ${who} after this page showed it, so nothing was saved. ${nowText(users && fresh, 'users and groups', AGAIN_COPY)}`, { row, version: row.version }, now ? changedFields('user', shown, now) : []);
+    throw new RowStale(`Another admin changed ${who} after this page showed it, so nothing was saved. ${nowText(users && fresh, 'users and groups', AGAIN_COPY)}`, { row, version: row.version }, now ? changedFields('user', base, now) : []);
   }
 }
 
@@ -390,16 +411,20 @@ export async function duplicateUser(qc: QueryClient, held: Held<IamUser>, name: 
 export async function duplicateGroup(qc: QueryClient, held: Held<IamGroup>, name: string, copyMembers: boolean): Promise<IamGroup> {
   const shown = held.row;
   if (!shown.version) throw new Refused(`The proxy sent the group ${shown.name} with no version, so nothing was saved. Reload the page and press again`);
+  let base = shown;
   try {
-    return await inLane(qc, 'group', shown.id, (turn) => cloneGroup(turn.follow(refOf(pressOf('group'), shown)), { name, ...(copyMembers ? { copy_members: true } : {}) }));
+    return await inLane(qc, 'group', shown.id, (turn) => {
+      base = turn.latest(shown);
+      return cloneGroup(turn.follow(refOf(pressOf('group'), shown)), { name, ...(copyMembers ? { copy_members: true } : {}) });
+    });
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
     const rows = await afterRefusal(qc, getGroups, qk.groups.list());
     const fresh = rows?.find((g) => g.id === shown.id);
     if (rows && !fresh) throw new RowStale(`The group ${shown.name} was deleted by another admin, so nothing was saved`, null);
     const row = fresh ?? shown;
-    const userName = await memberNames(qc, shown, fresh);
-    throw new RowStale(`Another admin changed ${changedRow('group', shown, fresh, userName)} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`, { row, version: row.version }, fresh ? changedFields('group', shown, fresh, userName) : []);
+    const userName = await memberNames(qc, base, fresh);
+    throw new RowStale(`Another admin changed ${changedRow('group', base, fresh, userName)} after this page showed it, so nothing was saved. ${nowText(rows, 'group', AGAIN_COPY)}`, { row, version: row.version }, fresh ? changedFields('group', base, fresh, userName) : []);
   }
 }
 
